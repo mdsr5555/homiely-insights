@@ -38,14 +38,18 @@ class Product(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(200))
     slug: Mapped[str] = mapped_column(String(200), unique=True)
-    sku_prefix: Mapped[str | None] = mapped_column(String(50))
+    sku_prefix: Mapped[str | None] = mapped_column(String(50))  # unused since v0.2
+    # The parent ASIN (or lone child ASIN) this product was created from.
+    source_asin: Mapped[str | None] = mapped_column(String(20), unique=True)
+    # Set when merged into another product; this one is then hidden.
+    merged_into_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"))
     lead_time_days: Mapped[int] = mapped_column(Integer, default=60, server_default="60")
     safety_days: Mapped[int] = mapped_column(Integer, default=14, server_default="14")
     target_cover_days: Mapped[int] = mapped_column(Integer, default=90, server_default="90")
     active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     notes: Mapped[str | None] = mapped_column(Text)
 
-    skus: Mapped[list["Sku"]] = relationship(back_populates="product")
+    skus: Mapped[list["Sku"]] = relationship(back_populates="product", foreign_keys="Sku.product_id")
 
 
 class Sku(Base):
@@ -61,6 +65,12 @@ class Sku(Base):
     ean: Mapped[str | None] = mapped_column(String(20))
     pack_qty: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    # From the listings report: "active" or "inactive" (None = not in the report).
+    listing_status: Mapped[str | None] = mapped_column(String(20))
+    # From the Catalog Items API. Parent ASINs are never shown or counted as SKUs.
+    parent_asin: Mapped[str | None] = mapped_column(String(20))
+    is_parent: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    catalog_checked_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
 
     product: Mapped[Product | None] = relationship(back_populates="skus")
 
