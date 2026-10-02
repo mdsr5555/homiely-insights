@@ -99,8 +99,13 @@ TIMEZONE=Europe/London
 
 **skus**: id, product_id (nullable until assigned), seller_sku (unique), asin, fnsku, title, variant_label (e.g. "10m Roll – Twin Pack"), ean, pack_qty (default 1), active
 
+**Shared barcodes and variants** (no extra tables; worked out from `skus`):
+- **Stock pool** = (FNSKU, marketplace). Amazon holds stock against the FNSKU (barcode), and several seller SKUs can share one FNSKU (e.g. `BPB-2P-O` and `BPB-2P-O - Fr` both have FNSKU `B0FPGGGX47`). Amazon then reports the *same* stock under each of those SKUs. SKUs with different FNSKUs (e.g. `BPB-2P-R - Fr` with `X002OJ4FTP`) are separate stock. A SKU with no FNSKU is its own pool.
+- **Variant** = SKUs with the same ASIN (if the ASIN is missing: same seller SKU once a trailing ` - Fr` is removed). Seller SKUs ending in ` - Fr` are French listings of the same variant.
+
 **inventory_snapshots**: id, sku_id, marketplace (UK/FR), captured_at, fulfillable, fc_processing, fc_transshipment, pending_customer_orders, inbound_working, inbound_shipped, inbound_receiving, unfulfillable
 - Keep every snapshot for 7 days. After that, keep one per SKU per marketplace per day (the last of the day).
+- The API returns every SKU for both UK and FR, so many snapshots are all zeros. They are stored as-is and hidden when displayed (see section 8).
 
 **daily_sales**: sku_id, marketplace, date, units, orders, revenue, currency. Unique on (sku_id, marketplace, date).
 
@@ -145,6 +150,16 @@ velocity = 0.5 × avg_7d + 0.3 × avg_30d + 0.2 × avg_90d
 - Once inventory history exists, exclude days the SKU was out of stock (fulfillable = 0) from the averages, so stockouts don't make demand look lower.
 - For SKUs with less than 30 days of history, use whatever is available and flag it as "new / low confidence".
 
+**Counting Amazon stock: shared barcodes** (`services/stock.py`, unit-tested)
+- Use the latest snapshot of each SKU per marketplace.
+- **Count each (FNSKU, marketplace) pool once.** Never add up SKUs that share an FNSKU, because they report the same units. If they disagree, use the newest snapshot (ties: lowest SKU id).
+- Add up pools with different FNSKUs.
+- Variant stock = sum of the variant's distinct pools, shown per marketplace (UK and FR side by side), with the seller SKUs attached to it listed.
+- Product stock = sum of the distinct pools of all its SKUs (de-duplicated across the whole product, not by adding variant totals).
+- Display buckets: available = fulfillable; reserved = fc_processing + fc_transshipment + pending_customer_orders; inbound = inbound_working + inbound_shipped + inbound_receiving; unfulfillable.
+- **Hide a marketplace row** for a variant if it has no available, reserved, inbound or unfulfillable stock there.
+- All later SKU-level maths in this section (velocity, cover, reorder) must apply the same rule: work per stock pool, never double-count a shared FNSKU.
+
 **Amazon stock (per marketplace)**
 ```
 amazon_stock = fulfillable + fc_processing + fc_transshipment + inbound_working + inbound_shipped + inbound_receiving
@@ -171,7 +186,7 @@ pipeline = amazon_UK + amazon_FR + storage + in-transit shipment units (status p
   ```
   Round up to a whole number.
 
-Product-level figures are the sum of their SKUs. Product status = worst status among its SKUs.
+Product-level figures are the sum of their SKUs' distinct stock pools (shared FNSKUs counted once). Product status = worst status among its SKUs.
 
 ## 9. Screens
 

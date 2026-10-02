@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.1.0 (unreleased)
+## v0.1.0 (2026-10-02)
 
 Foundation and inventory sync.
 
@@ -11,3 +11,7 @@ Foundation and inventory sync.
   adds any new SKUs, saves a stock snapshot, and thins snapshots older than 7 days to one per day.
 - Each run is recorded in `sync_runs`.
 - `scripts/create_user.py` creates a login or resets its password.
+- Stock rules in `app/services/stock.py`: SKUs sharing an FNSKU are counted once per
+  marketplace; SKUs are grouped into variants by ASIN (`- Fr` SKUs are French listings);
+  marketplaces with no stock are hidden.
+- Fixed: `alembic upgrade head` failing with "No module named 'app'".
