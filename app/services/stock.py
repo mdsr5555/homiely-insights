@@ -144,6 +144,16 @@ def build_variants(skus: Iterable[Any], rows: Iterable[SkuStock]) -> list[Varian
     return sorted(variants.values(), key=lambda v: v.label.lower())
 
 
+def shared_fnskus(session: Session) -> dict[str, list[str]]:
+    """FNSKUs used by more than one seller SKU -> those seller SKUs."""
+    by_fnsku: dict[str, list[str]] = defaultdict(list)
+    for seller_sku, fnsku in session.execute(
+        select(Sku.seller_sku, Sku.fnsku).where(Sku.fnsku.is_not(None)).order_by(Sku.seller_sku)
+    ):
+        by_fnsku[fnsku].append(seller_sku)
+    return {f: skus for f, skus in by_fnsku.items() if len(skus) > 1}
+
+
 def latest_stock(session: Session, sku_ids: Sequence[int] | None = None) -> list[SkuStock]:
     """The newest snapshot for every SKU and marketplace."""
     newest = select(

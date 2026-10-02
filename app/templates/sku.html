@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% from "_macros.html" import stock_table, market %}
+{% block title %}{{ sku.seller_sku }} · Homiely Insights{% endblock %}
+{% block content %}
+{% if sku.product %}
+<a href="/products/{{ sku.product.slug }}" class="text-sm text-slate-500 hover:underline">← {{ sku.product.name }}</a>
+{% else %}
+<a href="/settings#assign" class="text-sm text-amber-700 hover:underline">Not linked to a product: assign →</a>
+{% endif %}
+
+<h1 class="text-2xl font-semibold font-mono mt-2">{{ sku.seller_sku }}</h1>
+{% if sku.title %}<p class="text-slate-600 mt-1">{{ sku.title }}</p>{% endif %}
+
+<dl class="grid grid-cols-2 sm:grid-cols-4 gap-3 my-4 text-sm">
+  <div class="rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">ASIN</dt><dd class="font-mono">{{ sku.asin or '–' }}</dd></div>
+  <div class="rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">FNSKU (barcode)</dt><dd class="font-mono">{{ sku.fnsku or '–' }}</dd></div>
+  <div class="rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Variant</dt><dd>{{ sku.variant_label or '–' }}</dd></div>
+  <div class="rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Pack quantity</dt><dd>{{ sku.pack_qty }}</dd></div>
+</dl>
+
+<section class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
+  <h2 class="text-sm font-medium text-slate-500 mb-1">Current Amazon stock</h2>
+  {{ stock_table(stock) }}
+  {% if shares_stock %}
+  <p class="text-xs text-slate-500 mt-2">
+    This barcode is shared with
+    {% for s in shares_stock %}<a href="/skus/{{ s.id }}" class="font-mono underline">{{ s.seller_sku }}</a>{{ ', ' if not loop.last }}{% endfor %}:
+    it's the same stock, counted once in product totals.
+  </p>
+  {% endif %}
+</section>
+
+{% if variant_skus %}
+<p class="text-sm text-slate-600 mb-4">Same variant (ASIN):
+  {% for s in variant_skus %}<a href="/skus/{{ s.id }}" class="font-mono underline">{{ s.seller_sku }}</a>{{ ', ' if not loop.last }}{% endfor %}
+</p>
+{% endif %}
+
+<section class="rounded-xl bg-white border border-slate-200 p-4">
+  <h2 class="text-sm font-medium text-slate-500 mb-2">Recent stock updates</h2>
+  {% if history %}
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm tabular-nums">
+      <thead>
+        <tr class="text-xs text-slate-500">
+          <th class="text-left font-normal py-1">When</th><th class="text-left font-normal py-1"></th>
+          <th class="text-right font-normal py-1">Avail.</th><th class="text-right font-normal py-1">Resv.</th>
+          <th class="text-right font-normal py-1">Inbound</th><th class="text-right font-normal py-1">Unfulf.</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for snap, s in history %}
+        <tr class="border-t border-slate-100">
+          <td class="py-1.5 whitespace-nowrap">{{ snap.captured_at|localtime }}</td>
+          <td class="py-1.5">{{ market(snap.marketplace) }}</td>
+          <td class="py-1.5 text-right">{{ s.available|num }}</td>
+          <td class="py-1.5 text-right">{{ s.reserved|num }}</td>
+          <td class="py-1.5 text-right">{{ s.inbound|num }}</td>
+          <td class="py-1.5 text-right">{{ s.unfulfillable|num }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="text-sm text-slate-500">No stock updates yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

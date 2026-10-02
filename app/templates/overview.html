@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% from "_macros.html" import stock_table, sync_status %}
+{% block content %}
+<div class="flex flex-wrap items-baseline justify-between gap-2 mb-4">
+  <h1 class="text-2xl font-semibold">Overview</h1>
+  {{ sync_status(sync) }}
+</div>
+
+{% if unassigned %}
+<a href="/settings#assign" class="block mb-4 rounded-lg px-4 py-3 bg-amber-50 border border-amber-200 text-amber-900 text-sm hover:bg-amber-100">
+  <strong>{{ unassigned }}</strong> variant{{ 's' if unassigned != 1 }} not linked to a product yet. Tap to assign →
+</a>
+{% endif %}
+
+{% if not cards %}
+<div class="rounded-xl bg-white border border-slate-200 p-6 text-center">
+  <p class="text-slate-600 mb-3">No products yet{% if sku_count %}, but {{ sku_count }} SKUs have been found on Amazon{% endif %}.</p>
+  <a href="/settings#products" class="inline-block rounded-lg bg-emerald-600 text-white px-4 py-3 font-medium">Create your first product</a>
+</div>
+{% endif %}
+
+<div class="grid gap-4 sm:grid-cols-2">
+  {% for card in cards %}
+  <a href="/products/{{ card.product.slug }}" class="block rounded-xl bg-white border border-slate-200 p-4 hover:border-emerald-400">
+    <div class="flex items-baseline justify-between mb-2">
+      <h2 class="font-semibold text-lg">{{ card.product.name }}</h2>
+      <span class="text-xs text-slate-500">{{ card.variant_count }} variant{{ 's' if card.variant_count != 1 }}</span>
+    </div>
+    {{ stock_table(card.stock) }}
+  </a>
+  {% endfor %}
+</div>
+{% endblock %}

@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block title %}Settings · Homiely Insights{% endblock %}
+{% block content %}
+{% set input = "mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base" %}
+<h1 class="text-2xl font-semibold mb-6">Settings</h1>
+
+{# ---------------- Products ---------------- #}
+<section id="products" class="mb-10">
+  <h2 class="text-lg font-semibold mb-3">Products</h2>
+  {% if products %}
+  <div class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100 mb-4">
+    {% for p in products %}
+    <a href="/settings/products/{{ p.id }}" class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 hover:bg-slate-50">
+      <span>
+        <span class="font-medium">{{ p.name }}</span>
+        {% if p.sku_prefix %}<span class="ml-2 text-xs font-mono bg-slate-100 rounded px-1.5 py-0.5">{{ p.sku_prefix }}</span>{% endif %}
+        {% if not p.active %}<span class="ml-2 text-xs text-slate-500">(inactive)</span>{% endif %}
+      </span>
+      <span class="text-xs text-slate-500">lead {{ p.lead_time_days }}d · safety {{ p.safety_days }}d · target {{ p.target_cover_days }}d · Edit →</span>
+    </a>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <details class="rounded-xl bg-white border border-slate-200 p-4" {{ 'open' if not products }}>
+    <summary class="cursor-pointer font-medium text-emerald-700">+ Add a product</summary>
+    <form method="post" action="/settings/products" class="mt-4 grid gap-4 sm:grid-cols-2">
+      <label class="block sm:col-span-2"><span class="text-sm text-slate-600">Name</span>
+        <input name="name" required class="{{ input }}" placeholder="Garden Edging"></label>
+      <label class="block sm:col-span-2"><span class="text-sm text-slate-600">SKU prefix <span class="text-slate-400">(e.g. GE for GE-10M-BK-N40-S1)</span></span>
+        <input name="sku_prefix" class="{{ input }} font-mono" placeholder="GE"></label>
+      <label class="block"><span class="text-sm text-slate-600">Lead time (days)</span>
+        <input type="number" name="lead_time_days" value="60" min="0" max="1000" required class="{{ input }}"></label>
+      <label class="block"><span class="text-sm text-slate-600">Safety stock (days)</span>
+        <input type="number" name="safety_days" value="14" min="0" max="1000" required class="{{ input }}"></label>
+      <label class="block"><span class="text-sm text-slate-600">Target cover (days)</span>
+        <input type="number" name="target_cover_days" value="90" min="0" max="1000" required class="{{ input }}"></label>
+      <label class="block sm:col-span-2"><span class="text-sm text-slate-600">Notes</span>
+        <textarea name="notes" rows="2" class="{{ input }}"></textarea></label>
+      <div class="sm:col-span-2"><button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-3 hover:bg-emerald-700">Add product</button></div>
+    </form>
+  </details>
+</section>
+
+{# ---------------- SKU assignment ---------------- #}
+<section id="assign" class="mb-10">
+  <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+    <h2 class="text-lg font-semibold">Link SKUs to products</h2>
+    {% if suggestable %}
+    <form method="post" action="/settings/assign-suggested">
+      <button class="rounded-lg bg-emerald-600 text-white text-sm font-medium px-4 py-2.5 hover:bg-emerald-700">Accept all {{ suggestable }} suggestion{{ 's' if suggestable != 1 }}</button>
+    </form>
+    {% endif %}
+  </div>
+  <p class="text-sm text-slate-500 mb-3">SKUs are grouped into variants by ASIN, so a UK SKU and its "- Fr" listing move together. Suggestions come from each product's SKU prefix.</p>
+  {% if not assign_rows %}
+  <p class="text-slate-500">No SKUs yet. They appear after the first stock update from Amazon.</p>
+  {% endif %}
+  <div class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100">
+    {% for row in assign_rows %}
+    {% set v = row.variant %}
+    {% set selected = row.current if row.current not in (None, 'mixed') else (row.suggested.id if row.suggested and row.current is none else none) %}
+    <form method="post" action="/settings/assign" class="px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-2">
+      {% for s in v.skus %}<input type="hidden" name="sku_ids" value="{{ s.id }}">{% endfor %}
+      <div class="flex-1 min-w-0">
+        <div class="text-sm font-medium truncate">{{ v.label }}</div>
+        <div class="text-xs font-mono text-slate-500 truncate">{% for s in v.skus %}{{ s.seller_sku }}{{ ' · ' if not loop.last }}{% endfor %}</div>
+        {% if row.current is none %}
+        <div class="text-xs text-amber-700">Not linked{% if row.suggested %} · suggested: {{ row.suggested.name }}{% endif %}</div>
+        {% elif row.current == 'mixed' %}
+        <div class="text-xs text-amber-700">SKUs are linked to different products. Pick one.</div>
+        {% endif %}
+      </div>
+      <div class="flex gap-2">
+        <select name="product_id" class="rounded-lg border border-slate-300 px-2 py-2.5 text-sm min-w-0 flex-1 sm:w-48">
+          <option value="">— none —</option>
+          {% for p in products %}<option value="{{ p.id }}" {{ 'selected' if p.id == selected }}>{{ p.name }}</option>{% endfor %}
+        </select>
+        <button class="rounded-lg border border-slate-300 px-4 py-2.5 text-sm hover:bg-slate-100">Save</button>
+      </div>
+    </form>
+    {% endfor %}
+  </div>
+</section>
+
+{# ---------------- Users ---------------- #}
+<section id="users" class="mb-10">
+  <h2 class="text-lg font-semibold mb-3">Users</h2>
+  <div class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100 text-sm">
+    {% for u in users %}
+    <div class="px-4 py-3 flex justify-between gap-2">
+      <span>{{ u.email }}</span>
+      <span class="text-slate-500">{{ 'active' if u.is_active else 'disabled' }}</span>
+    </div>
+    {% endfor %}
+  </div>
+  <p class="text-xs text-slate-500 mt-2">To add a login or reset a password, run <code class="bg-slate-100 px-1 rounded">docker compose exec web python -m scripts.create_user email@example.com</code> on the server.</p>
+</section>
+
+{# ---------------- Sync status ---------------- #}
+<section id="sync">
+  <h2 class="text-lg font-semibold mb-3">Amazon sync</h2>
+  {% if sync_runs %}
+  <div class="rounded-xl bg-white border border-slate-200 overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead><tr class="text-xs text-slate-500"><th class="text-left font-normal px-4 py-2">Started</th><th class="text-left font-normal py-2">Job</th><th class="text-left font-normal py-2">Result</th><th class="text-right font-normal px-4 py-2">Rows</th></tr></thead>
+      <tbody>
+        {% for r in sync_runs %}
+        <tr class="border-t border-slate-100 align-top">
+          <td class="px-4 py-2 whitespace-nowrap">{{ r.started_at|localtime }}</td>
+          <td class="py-2">{{ r.job }}</td>
+          <td class="py-2">
+            <span class="inline-block rounded-full px-2 py-0.5 text-xs {{ {'success': 'bg-emerald-100 text-emerald-800', 'failed': 'bg-red-100 text-red-800'}.get(r.status, 'bg-slate-100 text-slate-700') }}">{{ r.status }}</span>
+            {% if r.error %}<div class="text-xs text-red-700 mt-1 break-words">{{ r.error }}</div>{% endif %}
+          </td>
+          <td class="px-4 py-2 text-right tabular-nums">{{ r.rows|num }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="text-sm text-slate-500">No syncs have run yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

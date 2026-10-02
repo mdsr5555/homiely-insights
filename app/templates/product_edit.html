@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Edit {{ product.name }} · Homiely Insights{% endblock %}
+{% block content %}
+{% set input = "mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base" %}
+<a href="/settings#products" class="text-sm text-slate-500 hover:underline">← Settings</a>
+<h1 class="text-2xl font-semibold mt-2 mb-4">Edit {{ product.name }}</h1>
+<form method="post" action="/settings/products/{{ product.id }}" class="rounded-xl bg-white border border-slate-200 p-4 grid gap-4 sm:grid-cols-2 max-w-2xl">
+  <label class="block sm:col-span-2"><span class="text-sm text-slate-600">Name</span>
+    <input name="name" value="{{ product.name }}" required class="{{ input }}"></label>
+  <label class="block sm:col-span-2"><span class="text-sm text-slate-600">SKU prefix</span>
+    <input name="sku_prefix" value="{{ product.sku_prefix or '' }}" class="{{ input }} font-mono"></label>
+  <label class="block"><span class="text-sm text-slate-600">Lead time (days)</span>
+    <input type="number" name="lead_time_days" value="{{ product.lead_time_days }}" min="0" max="1000" required class="{{ input }}"></label>
+  <label class="block"><span class="text-sm text-slate-600">Safety stock (days)</span>
+    <input type="number" name="safety_days" value="{{ product.safety_days }}" min="0" max="1000" required class="{{ input }}"></label>
+  <label class="block"><span class="text-sm text-slate-600">Target cover (days)</span>
+    <input type="number" name="target_cover_days" value="{{ product.target_cover_days }}" min="0" max="1000" required class="{{ input }}"></label>
+  <label class="flex items-center gap-2 self-end pb-3"><input type="checkbox" name="active" value="true" class="h-5 w-5" {{ 'checked' if product.active }}>
+    <span class="text-sm">Active (shown on Overview)</span></label>
+  <label class="block sm:col-span-2"><span class="text-sm text-slate-600">Notes</span>
+    <textarea name="notes" rows="3" class="{{ input }}">{{ product.notes or '' }}</textarea></label>
+  <div class="sm:col-span-2 flex gap-3">
+    <button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-3 hover:bg-emerald-700">Save</button>
+    <a href="/products/{{ product.slug }}" class="rounded-lg border border-slate-300 px-5 py-3">View product</a>
+  </div>
+</form>
+{% endblock %}
