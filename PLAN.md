@@ -87,17 +87,25 @@ SP_REFRESH_TOKEN=
 SESSION_SECRET=
 APP_DOMAIN=inventory.homiely.com
 TIMEZONE=Europe/London
+ENABLED_MARKETPLACES=UK
 ```
 
+- **`ENABLED_MARKETPLACES`** (comma-separated, default `UK`): the only marketplaces that are synced, shown and used in calculations. **FR is switched off for now.** All FR code stays in place, so setting `UK,FR` turns it back on with no code changes.
 - SP-API region: **Europe** (`https://sellingpartnerapi-eu.amazon.com`). One refresh token covers UK and FR.
 - Marketplace IDs: **UK `A1F83G8C2ARO7P`** (GBP), **FR `A13V1IB3VIYZZH`** (EUR).
 - Never log or print credentials. Never hard-code them.
 
 ## 6. Data model
 
-**products**: id, name, slug, sku_prefix, lead_time_days (default 60), safety_days (default 14), target_cover_days (default 90), active, notes
+**products**: id, name, slug, sku_prefix (unused since v0.2), source_asin (unique), merged_into_id, lead_time_days (default 60), safety_days (default 14), target_cover_days (default 90), active, notes
+- **Created automatically, never by hand.** Each parent ASIN becomes a product, named from the parent's catalog title. A child ASIN with no parent becomes its own product. `source_asin` is that parent (or lone child) ASIN.
+- The user can only rename a product, edit its lead time / safety / target days and notes, and **merge** it into another product. A merged product is kept but hidden (`merged_into_id` points to the product it was merged into), so later syncs keep sending its SKUs to the right place. Old links to it redirect.
+- Renames are kept: syncs never overwrite a product's name.
 
-**skus**: id, product_id (nullable until assigned), seller_sku (unique), asin, fnsku, title, variant_label (e.g. "10m Roll – Twin Pack"), ean, pack_qty (default 1), active
+**skus**: id, product_id (set automatically), seller_sku (unique), asin, fnsku, title, variant_label (e.g. "10m Roll – Twin Pack"), ean, pack_qty (default 1), active, listing_status, parent_asin, is_parent, catalog_checked_at
+- `listing_status`: `active` / `inactive` from the listings report (`NULL` = not in the report, e.g. a SKU only seen in FBA inventory).
+- `parent_asin`: the child's variation parent, from the Catalog Items API.
+- **Parent ASINs are never SKUs or variants.** Their rows (from the listings report) have `is_parent = true` and are excluded from every list, count and stock total. They never get a product.
 
 **Shared barcodes and variants** (no extra tables; worked out from `skus`):
 - **Stock pool** = (FNSKU, marketplace). Amazon holds stock against the FNSKU (barcode), and several seller SKUs can share one FNSKU (e.g. `BPB-2P-O` and `BPB-2P-O - Fr` both have FNSKU `B0FPGGGX47`). Amazon then reports the *same* stock under each of those SKUs. SKUs with different FNSKUs (e.g. `BPB-2P-R - Fr` with `X002OJ4FTP`) are separate stock. A SKU with no FNSKU is its own pool.
@@ -124,9 +132,22 @@ TIMEZONE=Europe/London
 
 ## 7. Data sync (worker)
 
-**sync_inventory**: every 2 hours
-- SP-API FBA Inventory `getInventorySummaries`, `details=true`, granularity `Marketplace`, for UK and FR. Handle `nextToken` pagination.
-- Upsert unknown SKUs into `skus` (product unassigned), then write a snapshot row.
+All jobs work only on the marketplaces in `ENABLED_MARKETPLACES` (UK for now). The worker runs one job at a time.
+
+**sync_listings**: daily at 05:00 UK time, plus once when the worker starts
+- Report `GET_MERCHANT_LISTINGS_ALL_DATA` per enabled marketplace, so **every SKU exists in `skus`**, even one that has never had FBA stock.
+- Store each SKU's title, ASIN and listing status (`active` if active in any enabled marketplace, otherwise `inactive`).
+- Then refresh the catalog for all ASINs (below).
+
+**sync_inventory**: every 2 hours, plus once when the worker starts
+- SP-API FBA Inventory `getInventorySummaries`, `details=true`, granularity `Marketplace`, per enabled marketplace. Handle `nextToken` pagination.
+- Upsert unknown SKUs into `skus`, then write a snapshot row.
+- Then refresh the catalog for ASINs not yet checked.
+
+**Catalog refresh** (runs at the end of both jobs)
+- Catalog Items API **2022-04-01** `searchCatalogItems`, `includedData=relationships,summaries`, up to 20 ASINs per call, first enabled marketplace.
+- Record each child's `parent_asin`; flag parent ASINs (`is_parent`); look up parents too, for their titles.
+- Create any missing products and link every SKU to its product (section 6).
 
 **sync_sales**: daily at 06:00 UK time, covering the last 3 days (orders update after the fact)
 - Report `GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL` per marketplace.
@@ -151,7 +172,7 @@ velocity = 0.5 × avg_7d + 0.3 × avg_30d + 0.2 × avg_90d
 - For SKUs with less than 30 days of history, use whatever is available and flag it as "new / low confidence".
 
 **Counting Amazon stock: shared barcodes** (`services/stock.py`, unit-tested)
-- Use the latest snapshot of each SKU per marketplace.
+- Use the latest snapshot of each SKU per **enabled** marketplace. Snapshots of disabled marketplaces and of parent ASINs are ignored everywhere.
 - **Count each (FNSKU, marketplace) pool once.** Never add up SKUs that share an FNSKU, because they report the same units. If they disagree, use the newest snapshot (ties: lowest SKU id).
 - Add up pools with different FNSKUs.
 - Variant stock = sum of the variant's distinct pools, shown per marketplace (UK and FR side by side), with the seller SKUs attached to it listed.
@@ -193,12 +214,14 @@ Product-level figures are the sum of their SKUs' distinct stock pools (shared FN
 Every page has a simple top nav: **Overview · Storage · Shipments · Settings**. Large touch targets, readable on a phone. Numbers right-aligned. Status shown as coloured badges.
 
 1. **Login**
-2. **Overview**: one row per product: name, status badge, total stock (UK / FR / storage / on the way), units sold last 30 days, days of cover. Click → product page. Unassigned SKUs shown in a banner with a link to assign them.
+2. **Overview**: one row per product: name, status badge, total stock (UK / FR / storage / on the way), units sold last 30 days, days of cover. Click → product page. SKUs not yet in a product (waiting for catalog data) shown in a banner.
 3. **Product page**: table of its SKUs with: variant, UK stock, FR stock, storage, on the way, sold 7d / 30d / 90d, daily rate, days left, run-out date, status, suggested order qty. Click → SKU page.
 4. **SKU detail**: key numbers at the top, a sales chart (daily units, last 90 days, UK and FR), a stock timeline (today → run-out, with incoming shipments marked), and recent storage movements.
 5. **Storage**: every SKU with its current storage quantity and "last counted" date. Inline edit to enter a new count. A **Send to Amazon** button per SKU (units + UK/FR) that records a `sent_to_amazon` movement.
 6. **Shipments**: list (in transit first) and a form: reference, supplier, ship date, ETA (pre-filled), and lines of SKU + units + destination. "Mark arrived" button. Arrival of STORAGE lines creates `received` movements automatically. FBA lines don't change storage; Amazon's own numbers take over once received.
-7. **Settings**: products (create, edit, lead time, safety and target days), SKU-to-product assignment (suggest a product by SKU prefix), users, last sync status.
+7. **Settings**: products (rename, lead time, safety and target days, notes, merge into another product; no manual create), SKUs not yet in a product (waiting for catalog data), users, last sync status.
+
+Wherever this section mentions FR, it only applies while FR is in `ENABLED_MARKETPLACES`.
 
 ## 10. Deployment
 
@@ -242,7 +265,9 @@ The server uses a **read-only GitHub deploy key**.
 
 **v0.2: Web app basics**
 - Login, Overview, Product, SKU pages showing current stock.
-- Settings: create products and assign SKUs (prefix suggestions).
+- `ENABLED_MARKETPLACES` (UK only for now).
+- `sync_listings` (every SKU, with listing status) and catalog parents; products created automatically from parent ASINs.
+- Settings: rename / edit / merge products.
 - Caddy + HTTPS deployment on the VPS.
 - Done when: the user logs in at `https://inventory.homiely.com` on phone and desktop and sees live stock per product and SKU.
 

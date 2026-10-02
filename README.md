@@ -16,6 +16,7 @@ Copy `.env.example` to `.env` and fill it in. `.env` holds secrets and is never 
 | `SESSION_SECRET` | Long random text that protects login cookies. Make one with `openssl rand -hex 32`. If it changes, everyone has to log in again. |
 | `APP_DOMAIN` | `inventory.homiely.com` on the server; `localhost` on your own computer. |
 | `TIMEZONE` | `Europe/London` |
+| `ENABLED_MARKETPLACES` | `UK` for now. `UK,FR` switches France back on. Restart afterwards: `docker compose up -d`. |
 
 ## Deploying or updating on the server
 
@@ -44,6 +45,7 @@ Then open https://inventory.homiely.com. The first time, Caddy needs up to a min
 |---|---|
 | Create a login or reset a password | `docker compose exec web python -m scripts.create_user you@example.com` |
 | Run an inventory sync now | `docker compose exec worker python -m worker.jobs sync_inventory` |
+| Fetch all listings and products now (takes a few minutes) | `docker compose exec worker python -m worker.jobs sync_listings` |
 | Watch the worker's log | `docker compose logs -f worker` |
 | Watch Caddy's log (HTTPS problems) | `docker compose logs -f caddy` |
 | Run the tests (they use a throwaway database, never the real one) | `docker compose run --rm web pytest` |

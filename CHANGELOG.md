@@ -11,8 +11,17 @@ Web app basics.
   side and its seller SKUs. Shared barcodes are counted once; empty marketplaces are hidden.
 - **SKU page**: ASIN, FNSKU, current stock, which SKUs share its barcode or variant, and
   recent stock updates.
-- **Settings**: create and edit products, link SKUs to products by variant (with prefix
-  suggestions and "accept all"), list users, and show recent syncs.
+- **Settings**: rename products, edit lead time / safety / target days and notes, merge
+  one product into another; list SKUs not yet in a product, users, and recent syncs.
+- `ENABLED_MARKETPLACES` setting (default `UK`): only these are synced and shown. FR is off
+  for now; its code is kept.
+- New `sync_listings` job (daily at 05:00 and on worker start): the full listings report,
+  so every SKU exists with its title and listing status (active/inactive).
+- Catalog Items API (2022-04-01) finds each SKU's parent ASIN. Parent ASINs are never shown
+  or counted as SKUs.
+- Products are created automatically, one per parent ASIN (or per lone child). Products made
+  by hand during testing are kept and linked to their parent ASIN.
+- Migration `0002`: new columns on `skus` and `products`.
 - Caddy serves the app over HTTPS at `APP_DOMAIN`, with security headers.
 - `scripts/backup.sh`: nightly database backup, kept 14 days.
 
