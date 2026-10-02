@@ -3,40 +3,55 @@
 Private stock and reorder dashboard for Homiely's Amazon UK and FR listings.
 See [PLAN.md](PLAN.md) for the full brief and [CHANGELOG.md](CHANGELOG.md) for progress.
 
-Everything runs in Docker, so you only need **Docker Desktop** installed and running.
+Everything runs in Docker: database, web app, background worker and Caddy (HTTPS).
 
-## First-time setup (local)
+## Settings (`.env`)
 
-1. Copy the settings template and fill it in:
-   ```
-   copy .env.example .env
-   ```
-   Open `.env` and set at least `POSTGRES_PASSWORD` (any long random text) and the three
-   `SP_...` Amazon values. `.env` holds secrets and is never committed.
+Copy `.env.example` to `.env` and fill it in. `.env` holds secrets and is never committed.
 
-2. Build and start everything (database, web app, worker):
-   ```
-   docker compose up -d --build
-   ```
+| Setting | What to put |
+|---|---|
+| `POSTGRES_PASSWORD` | Any long random text. On the server, keep the existing value. |
+| `SP_CLIENT_ID`, `SP_CLIENT_SECRET`, `SP_REFRESH_TOKEN` | Your Amazon SP-API keys. |
+| `SESSION_SECRET` | Long random text that protects login cookies. Make one with `openssl rand -hex 32`. If it changes, everyone has to log in again. |
+| `APP_DOMAIN` | `inventory.homiely.com` on the server; `localhost` on your own computer. |
+| `TIMEZONE` | `Europe/London` |
 
-3. Create the database tables:
-   ```
-   docker compose exec web alembic upgrade head
-   ```
+## Deploying or updating on the server
 
-4. Create your login (it asks for the password twice):
-   ```
-   docker compose exec web python -m scripts.create_user you@example.com
-   ```
+Run these on the VPS, in `/opt/homiely-insights`.
+
+**One-off, before the first HTTPS deploy:**
+1. In Hostinger DNS, add an **A record**: name `inventory`, pointing to the VPS IP address.
+2. Open the web ports in the firewall:
+   `sudo ufw allow 80/tcp && sudo ufw allow 443/tcp && sudo ufw allow 443/udp`
+3. Add to `.env`: `SESSION_SECRET=` followed by the output of `openssl rand -hex 32`, and check `APP_DOMAIN=inventory.homiely.com`.
+4. Set up nightly backups (03:00, kept 14 days). Run `sudo crontab -e` and add:
+   `0 3 * * * /opt/homiely-insights/scripts/backup.sh >> /var/log/homiely-backup.log 2>&1`
+
+**Every update:**
+```
+cd /opt/homiely-insights
+git pull
+docker compose up -d --build
+docker compose exec web alembic upgrade head
+```
+Then open https://inventory.homiely.com. The first time, Caddy needs up to a minute to get the certificate.
 
 ## Everyday commands
 
 | What | Command |
 |---|---|
-| Is the web app alive? | open http://localhost:8000/health |
-| Watch the worker's log | `docker compose logs -f worker` |
+| Create a login or reset a password | `docker compose exec web python -m scripts.create_user you@example.com` |
 | Run an inventory sync now | `docker compose exec worker python -m worker.jobs sync_inventory` |
-| See recent syncs | `docker compose exec db psql -U homiely -d insights -c "select job, started_at, status, rows, error from sync_runs order by id desc limit 5"` |
-| Count SKUs and snapshots | `docker compose exec db psql -U homiely -d insights -c "select (select count(*) from skus) skus, (select count(*) from inventory_snapshots) snapshots"` |
-| Run the tests | `docker compose run --rm web pytest` |
+| Watch the worker's log | `docker compose logs -f worker` |
+| Watch Caddy's log (HTTPS problems) | `docker compose logs -f caddy` |
+| Run the tests (they use a throwaway database, never the real one) | `docker compose run --rm web pytest` |
+| Back up the database now | `/opt/homiely-insights/scripts/backup.sh` |
 | Stop everything | `docker compose down` (your data is kept) |
+
+## On your own computer
+
+Set `APP_DOMAIN=localhost` in `.env`, then run the same `docker compose up -d --build` and
+`alembic upgrade head` commands. Open http://localhost:8000 in Chrome or Firefox.
+(https://localhost also works, but shows a certificate warning.)

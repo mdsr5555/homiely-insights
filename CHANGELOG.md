@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.2.0 (unreleased)
+
+Web app basics.
+
+- Login with email and password (session cookie, 30 days). Every page needs a login.
+- **Overview**: one card per product with UK and FR stock (available, reserved, inbound,
+  unfulfillable), the last stock update time, and a banner for SKUs not linked to a product.
+- **Product page**: totals, then each variant (grouped by ASIN) with UK and FR stock side by
+  side and its seller SKUs. Shared barcodes are counted once; empty marketplaces are hidden.
+- **SKU page**: ASIN, FNSKU, current stock, which SKUs share its barcode or variant, and
+  recent stock updates.
+- **Settings**: create and edit products, link SKUs to products by variant (with prefix
+  suggestions and "accept all"), list users, and show recent syncs.
+- Caddy serves the app over HTTPS at `APP_DOMAIN`, with security headers.
+- `scripts/backup.sh`: nightly database backup, kept 14 days.
+
 ## v0.1.0 (2026-10-02)
 
 Foundation and inventory sync.
