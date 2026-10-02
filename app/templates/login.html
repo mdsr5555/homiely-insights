@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% set hide_nav = true %}
+{% block title %}Log in · Homiely Insights{% endblock %}
+{% block content %}
+<div class="max-w-sm mx-auto mt-12">
+  <h1 class="text-2xl font-semibold text-emerald-700 mb-1">Homiely Insights</h1>
+  <p class="text-slate-500 mb-6">Log in to see your stock.</p>
+  {% if error %}
+  <div class="mb-4 rounded-lg px-4 py-3 text-sm bg-red-50 text-red-800 border border-red-200">{{ error }}</div>
+  {% endif %}
+  <form method="post" action="/login" class="space-y-4 bg-white border border-slate-200 rounded-xl p-5">
+    <label class="block">
+      <span class="text-sm text-slate-600">Email</span>
+      <input type="email" name="email" value="{{ email or '' }}" required autofocus autocomplete="username"
+             class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-3 text-base">
+    </label>
+    <label class="block">
+      <span class="text-sm text-slate-600">Password</span>
+      <input type="password" name="password" required autocomplete="current-password"
+             class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-3 text-base">
+    </label>
+    <button class="w-full rounded-lg bg-emerald-600 text-white font-medium py-3 hover:bg-emerald-700">Log in</button>
+  </form>
+</div>
+{% endblock %}

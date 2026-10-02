@@ -1,10 +1,43 @@
-"""FastAPI app. Pages arrive in v0.2; for now only a health check."""
-from fastapi import FastAPI
+"""FastAPI app: middleware, routes and the health check."""
+from fastapi import FastAPI, Request
+from fastapi.exception_handlers import http_exception_handler
 from sqlalchemy import text
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.sessions import SessionMiddleware
 
+from app import auth
+from app.config import get_settings
 from app.db import get_engine
+from app.routes import overview, products, settings, skus
+from app.templating import templates
 
-app = FastAPI(title="Homiely Insights")
+_session_secret = get_settings().session_secret.get_secret_value()
+if len(_session_secret) < 32:
+    raise RuntimeError("SESSION_SECRET must be set to at least 32 random characters (see README)")
+
+app = FastAPI(title="Homiely Insights", docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=_session_secret,
+    session_cookie="homiely_session",
+    max_age=30 * 24 * 3600,
+    same_site="lax",
+    https_only=True,  # browsers still accept this on http://localhost
+)
+
+
+@app.exception_handler(StarletteHTTPException)
+async def friendly_errors(request: Request, exc: StarletteHTTPException):
+    if exc.status_code == 404:
+        return templates.TemplateResponse(request, "not_found.html", {}, status_code=404)
+    return await http_exception_handler(request, exc)
+
+
+app.include_router(auth.router)
+app.include_router(overview.router)
+app.include_router(products.router)
+app.include_router(skus.router)
+app.include_router(settings.router)
 
 
 @app.get("/health")

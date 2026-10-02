@@ -10,3 +10,5 @@ apscheduler>=3.10,<4
 argon2-cffi>=23.1
 pytest>=8
 httpx>=0.27
+itsdangerous>=2.1
+python-multipart>=0.0.9

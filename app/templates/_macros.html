@@ -1,0 +1,43 @@
+{% macro market(code) -%}
+<span class="inline-flex items-center gap-1.5 font-medium">{{ '🇬🇧' if code == 'UK' else '🇫🇷' }} {{ code }}</span>
+{%- endmacro %}
+
+{# UK and FR stock side by side. Marketplaces with no stock are already filtered out. #}
+{% macro stock_table(stock, empty_text="No stock in UK or FR.") %}
+{% if stock %}
+<table class="w-full text-sm">
+  <thead>
+    <tr class="text-xs text-slate-500">
+      <th class="text-left font-normal py-1"></th>
+      <th class="text-right font-normal py-1">Available</th>
+      <th class="text-right font-normal py-1">Reserved</th>
+      <th class="text-right font-normal py-1">Inbound</th>
+      <th class="text-right font-normal py-1"><span class="hidden sm:inline">Unfulfillable</span><span class="sm:hidden">Unfulf.</span></th>
+    </tr>
+  </thead>
+  <tbody class="tabular-nums">
+    {% for code, s in stock.items() %}
+    <tr class="border-t border-slate-100">
+      <td class="py-2">{{ market(code) }}</td>
+      <td class="py-2 text-right text-base font-semibold">{{ s.available|num }}</td>
+      <td class="py-2 text-right">{{ s.reserved|num }}</td>
+      <td class="py-2 text-right">{{ s.inbound|num }}</td>
+      <td class="py-2 text-right {{ 'text-red-600' if s.unfulfillable else '' }}">{{ s.unfulfillable|num }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="text-sm text-slate-500 py-2">{{ empty_text }}</p>
+{% endif %}
+{% endmacro %}
+
+{% macro sync_status(sync) %}
+{% if sync.newest and sync.newest.status == 'failed' %}
+<p class="text-sm text-red-700">⚠ The last stock update failed ({{ sync.newest.started_at|localtime }}). Last good update: {{ sync.success.finished_at|localtime if sync.success else 'never' }}.</p>
+{% elif sync.success %}
+<p class="text-sm text-slate-500">Stock updated {{ sync.success.finished_at|localtime }}</p>
+{% else %}
+<p class="text-sm text-slate-500">No stock update has run yet.</p>
+{% endif %}
+{% endmacro %}
