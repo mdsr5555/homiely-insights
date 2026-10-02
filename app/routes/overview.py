@@ -1,4 +1,4 @@
-"""Overview: one card per product with its UK and FR stock."""
+"""Overview: one card per product with its stock in each enabled marketplace."""
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -22,10 +22,21 @@ def last_sync(db: Session, job: str = "sync_inventory") -> dict[str, SyncRun | N
     return {"newest": newest, "success": success}
 
 
+def shown_products(db: Session) -> list[Product]:
+    """Products that haven't been merged away, by name."""
+    return list(
+        db.scalars(select(Product).where(Product.merged_into_id.is_(None)).order_by(Product.name))
+    )
+
+
+def child_skus(db: Session) -> list[Sku]:
+    """Every SKU except parent ASINs, which are never shown or counted."""
+    return list(db.scalars(select(Sku).where(Sku.is_parent.is_(False))))
+
+
 @router.get("/")
 def overview(request: Request, db: Session = Depends(get_db)):
-    products = db.scalars(select(Product).where(Product.active).order_by(Product.name)).all()
-    skus = db.scalars(select(Sku)).all()
+    skus = child_skus(db)
     rows = latest_stock(db)
 
     skus_by_product: dict[int | None, list[Sku]] = {}
@@ -33,8 +44,10 @@ def overview(request: Request, db: Session = Depends(get_db)):
         skus_by_product.setdefault(sku.product_id, []).append(sku)
 
     cards = []
-    for product in products:
+    for product in shown_products(db):
         product_skus = skus_by_product.get(product.id, [])
+        if not product_skus:
+            continue
         ids = {s.id for s in product_skus}
         cards.append(
             {
@@ -44,9 +57,13 @@ def overview(request: Request, db: Session = Depends(get_db)):
             }
         )
 
-    unassigned = len(build_variants(skus_by_product.get(None, []), []))
     return templates.TemplateResponse(
         request,
         "overview.html",
-        {"cards": cards, "unassigned": unassigned, "sync": last_sync(db), "sku_count": len(skus)},
+        {
+            "cards": cards,
+            "unlinked": len(skus_by_product.get(None, [])),
+            "sync": last_sync(db),
+            "sku_count": len(skus),
+        },
     )

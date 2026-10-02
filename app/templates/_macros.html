@@ -2,8 +2,8 @@
 <span class="inline-flex items-center gap-1.5 font-medium">{{ '🇬🇧' if code == 'UK' else '🇫🇷' }} {{ code }}</span>
 {%- endmacro %}
 
-{# UK and FR stock side by side. Marketplaces with no stock are already filtered out. #}
-{% macro stock_table(stock, empty_text="No stock in UK or FR.") %}
+{# Stock per enabled marketplace, side by side. Empty marketplaces are already filtered out. #}
+{% macro stock_table(stock, empty_text="No Amazon stock.") %}
 {% if stock %}
 <table class="w-full text-sm">
   <thead>

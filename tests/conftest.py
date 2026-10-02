@@ -7,6 +7,7 @@ _db_file = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
 _db_file.close()
 os.environ["DATABASE_URL"] = f"sqlite:///{_db_file.name}"
 os.environ["SESSION_SECRET"] = "test-secret-" + "x" * 40
+os.environ["ENABLED_MARKETPLACES"] = "UK"
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

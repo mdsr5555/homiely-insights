@@ -5,7 +5,7 @@
 {% if sku.product %}
 <a href="/products/{{ sku.product.slug }}" class="text-sm text-slate-500 hover:underline">← {{ sku.product.name }}</a>
 {% else %}
-<a href="/settings#assign" class="text-sm text-amber-700 hover:underline">Not linked to a product: assign →</a>
+<span class="text-sm text-amber-700">Not in a product yet (waiting for Amazon catalog details)</span>
 {% endif %}
 
 <h1 class="text-2xl font-semibold font-mono mt-2">{{ sku.seller_sku }}</h1>
@@ -14,8 +14,9 @@
 <dl class="grid grid-cols-2 sm:grid-cols-4 gap-3 my-4 text-sm">
   <div class="rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">ASIN</dt><dd class="font-mono">{{ sku.asin or '–' }}</dd></div>
   <div class="rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">FNSKU (barcode)</dt><dd class="font-mono">{{ sku.fnsku or '–' }}</dd></div>
-  <div class="rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Variant</dt><dd>{{ sku.variant_label or '–' }}</dd></div>
-  <div class="rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Pack quantity</dt><dd>{{ sku.pack_qty }}</dd></div>
+  <div class="rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Listing</dt>
+    <dd class="{{ 'text-emerald-700' if sku.listing_status == 'active' else 'text-slate-500' }}">{{ (sku.listing_status or 'not in listings report')|capitalize }}</dd></div>
+  <div class="rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Parent ASIN</dt><dd class="font-mono">{{ sku.parent_asin or '–' }}</dd></div>
 </dl>
 
 <section class="rounded-xl bg-white border border-slate-200 p-4 mb-4">

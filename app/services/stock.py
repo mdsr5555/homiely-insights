@@ -15,6 +15,7 @@ from typing import Any
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.models import MARKETPLACES, InventorySnapshot, Sku
 
 FR_SUFFIX = " - fr"
@@ -127,6 +128,8 @@ def build_variants(skus: Iterable[Any], rows: Iterable[SkuStock]) -> list[Varian
     """Group SKUs by ASIN and total each group's stock (shared pools counted once)."""
     variants: dict[str, Variant] = {}
     for sku in skus:
+        if getattr(sku, "is_parent", False):
+            continue  # parent ASINs are never variants
         key = variant_key(sku.asin, sku.seller_sku)
         variant = variants.setdefault(key, Variant(key=key, asin=sku.asin))
         variant.skus.append(sku)
@@ -148,19 +151,25 @@ def shared_fnskus(session: Session) -> dict[str, list[str]]:
     """FNSKUs used by more than one seller SKU -> those seller SKUs."""
     by_fnsku: dict[str, list[str]] = defaultdict(list)
     for seller_sku, fnsku in session.execute(
-        select(Sku.seller_sku, Sku.fnsku).where(Sku.fnsku.is_not(None)).order_by(Sku.seller_sku)
+        select(Sku.seller_sku, Sku.fnsku)
+        .where(Sku.fnsku.is_not(None), Sku.is_parent.is_(False))
+        .order_by(Sku.seller_sku)
     ):
         by_fnsku[fnsku].append(seller_sku)
     return {f: skus for f, skus in by_fnsku.items() if len(skus) > 1}
 
 
 def latest_stock(session: Session, sku_ids: Sequence[int] | None = None) -> list[SkuStock]:
-    """The newest snapshot for every SKU and marketplace."""
-    newest = select(
-        InventorySnapshot.sku_id,
-        InventorySnapshot.marketplace,
-        func.max(InventorySnapshot.captured_at).label("captured_at"),
-    ).group_by(InventorySnapshot.sku_id, InventorySnapshot.marketplace)
+    """The newest snapshot for every (non-parent) SKU in each enabled marketplace."""
+    newest = (
+        select(
+            InventorySnapshot.sku_id,
+            InventorySnapshot.marketplace,
+            func.max(InventorySnapshot.captured_at).label("captured_at"),
+        )
+        .where(InventorySnapshot.marketplace.in_(get_settings().marketplaces))
+        .group_by(InventorySnapshot.sku_id, InventorySnapshot.marketplace)
+    )
     if sku_ids is not None:
         newest = newest.where(InventorySnapshot.sku_id.in_(sku_ids))
     newest = newest.subquery()
@@ -176,6 +185,7 @@ def latest_stock(session: Session, sku_ids: Sequence[int] | None = None) -> list
             ),
         )
         .join(Sku, Sku.id == InventorySnapshot.sku_id)
+        .where(Sku.is_parent.is_(False))
     )
     return [
         SkuStock(

@@ -4,6 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import current_user
+from app.config import get_settings
 from app.db import get_db
 from app.models import InventorySnapshot, Sku
 from app.services.stock import StockLevels, latest_stock, variant_key, visible
@@ -17,18 +18,21 @@ HISTORY_ROWS = 30
 @router.get("/skus/{sku_id}")
 def sku_page(sku_id: int, request: Request, db: Session = Depends(get_db)):
     sku = db.get(Sku, sku_id)
-    if sku is None:
+    if sku is None or sku.is_parent:
         raise HTTPException(status_code=404, detail="SKU not found")
 
     # Other SKUs on the same ASIN (same variant), and those sharing this barcode.
-    others = db.scalars(select(Sku).where(Sku.id != sku.id)).all()
+    others = db.scalars(select(Sku).where(Sku.id != sku.id, Sku.is_parent.is_(False))).all()
     key = variant_key(sku.asin, sku.seller_sku)
     variant_skus = [s for s in others if variant_key(s.asin, s.seller_sku) == key]
     shares_stock = [s for s in others if sku.fnsku and s.fnsku == sku.fnsku]
 
     history = db.scalars(
         select(InventorySnapshot)
-        .where(InventorySnapshot.sku_id == sku.id)
+        .where(
+            InventorySnapshot.sku_id == sku.id,
+            InventorySnapshot.marketplace.in_(get_settings().marketplaces),
+        )
         .order_by(InventorySnapshot.captured_at.desc(), InventorySnapshot.marketplace)
         .limit(HISTORY_ROWS)
     ).all()
