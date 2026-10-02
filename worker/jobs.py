@@ -12,6 +12,7 @@ from app.config import get_settings
 from app.db import session_scope
 from app.models import InventorySnapshot, Sku, SyncRun
 from app.services import amazon
+from app.services.products import assign_products
 
 log = logging.getLogger(__name__)
 
@@ -49,22 +50,23 @@ def _run_job(name: str, work: Callable[[], int]) -> bool:
     return status == "success"
 
 
-def _upsert_skus(session: Session, parsed: list[dict[str, Any]]) -> dict[str, Sku]:
-    """Make sure every seller SKU exists. New ones have no product until assigned."""
-    codes = {p["seller_sku"] for p in parsed}
+def _upsert_skus(
+    session: Session, rows: list[dict[str, Any]], fields: tuple[str, ...]
+) -> dict[str, Sku]:
+    """Make sure every seller SKU exists, updating `fields` from Amazon when present."""
+    codes = {r["seller_sku"] for r in rows}
     existing = {
-        s.seller_sku: s
-        for s in session.scalars(select(Sku).where(Sku.seller_sku.in_(codes)))
+        s.seller_sku: s for s in session.scalars(select(Sku).where(Sku.seller_sku.in_(codes)))
     }
-    for p in parsed:
-        sku = existing.get(p["seller_sku"])
+    for r in rows:
+        sku = existing.get(r["seller_sku"])
         if sku is None:
-            sku = Sku(seller_sku=p["seller_sku"])
+            sku = Sku(seller_sku=r["seller_sku"])
             session.add(sku)
             existing[sku.seller_sku] = sku
-        for field in ("asin", "fnsku", "title"):
-            if p[field]:
-                setattr(sku, field, p[field])
+        for field in fields:
+            if r.get(field):
+                setattr(sku, field, r[field])
     session.flush()
     return existing
 
@@ -91,16 +93,59 @@ def prune_snapshots(session: Session, now: datetime) -> int:
     return result.rowcount
 
 
+def refresh_catalog(only_unchecked: bool) -> int:
+    """Look up parent ASINs in the catalog, flag parents, and link SKUs to products.
+
+    Returns the number of ASINs looked up.
+    """
+    marketplace = get_settings().marketplaces[0]
+    with session_scope() as session:
+        skus = session.scalars(select(Sku).where(Sku.asin.is_not(None))).all()
+        targets = sorted(
+            {s.asin for s in skus if not only_unchecked or s.catalog_checked_at is None}
+        )
+
+    infos: dict[str, amazon.CatalogInfo] = {}
+    if targets:
+        for item in amazon.fetch_catalog_items(targets, marketplace):
+            info = amazon.parse_catalog_item(item, marketplace)
+            infos[info.asin] = info
+        # Parents we haven't seen yet: fetch them too, for their titles.
+        missing = sorted({i.parent_asin for i in infos.values() if i.parent_asin} - infos.keys())
+        for item in amazon.fetch_catalog_items(missing, marketplace):
+            info = amazon.parse_catalog_item(item, marketplace)
+            infos[info.asin] = info
+
+    now = datetime.now(UTC)
+    with session_scope() as session:
+        skus = session.scalars(select(Sku).where(Sku.asin.is_not(None))).all()
+        for sku in skus:
+            if sku.asin in targets:
+                info = infos.get(sku.asin)
+                sku.parent_asin = info.parent_asin if info else None
+                sku.is_parent = bool(info and info.is_parent)
+                sku.catalog_checked_at = now
+        # Any ASIN that is some SKU's parent is a parent, even if its own lookup failed.
+        parents = {s.parent_asin for s in skus if s.parent_asin}
+        for sku in skus:
+            if sku.asin in parents:
+                sku.is_parent = True
+        created = assign_products(session, {a: i.title for a, i in infos.items()})
+    if created:
+        log.info("Created %s new products", created)
+    return len(targets)
+
+
 def _sync_inventory() -> int:
     total = 0
     failures: list[str] = []
-    for marketplace in amazon.MARKETPLACES:
+    for marketplace in get_settings().marketplaces:
         # Each marketplace is saved on its own, so one failing doesn't lose the other.
         try:
             captured_at = datetime.now(UTC)
             parsed = [amazon.parse_summary(s) for s in amazon.iter_inventory_summaries(marketplace)]
             with session_scope() as session:
-                skus = _upsert_skus(session, parsed)
+                skus = _upsert_skus(session, parsed, ("asin", "fnsku", "title"))
                 for p in parsed:
                     session.add(
                         InventorySnapshot(
@@ -123,16 +168,54 @@ def _sync_inventory() -> int:
     if pruned:
         log.info("Pruned %s old snapshots", pruned)
 
+    # New SKUs may have appeared: find their parents and products.
+    refresh_catalog(only_unchecked=True)
+
     if failures:
         raise RuntimeError(f"{total} rows saved, but: " + " | ".join(failures))
     return total
+
+
+def merge_listings(per_marketplace: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """One row per seller SKU: active if active in any enabled marketplace."""
+    merged: dict[str, dict[str, Any]] = {}
+    for listings in per_marketplace:
+        for row in listings:
+            current = merged.setdefault(row["seller_sku"], dict(row))
+            if row["status"] == "active":
+                current["status"] = "active"
+            current["asin"] = current["asin"] or row["asin"]
+            current["title"] = current["title"] or row["title"]
+    for row in merged.values():
+        row["listing_status"] = row.pop("status")
+    return list(merged.values())
+
+
+def _sync_listings() -> int:
+    per_marketplace = []
+    for marketplace in get_settings().marketplaces:
+        listings = amazon.parse_listings(amazon.fetch_listings_report(marketplace))
+        log.info("sync_listings %s: %s listings", marketplace, len(listings))
+        per_marketplace.append(listings)
+    rows = merge_listings(per_marketplace)
+    with session_scope() as session:
+        _upsert_skus(session, rows, ("asin", "title", "listing_status"))
+    refresh_catalog(only_unchecked=False)
+    return len(rows)
 
 
 def sync_inventory() -> bool:
     return _run_job("sync_inventory", _sync_inventory)
 
 
-JOBS: dict[str, Callable[[], bool]] = {"sync_inventory": sync_inventory}
+def sync_listings() -> bool:
+    return _run_job("sync_listings", _sync_listings)
+
+
+JOBS: dict[str, Callable[[], bool]] = {
+    "sync_inventory": sync_inventory,
+    "sync_listings": sync_listings,
+}
 
 
 if __name__ == "__main__":
