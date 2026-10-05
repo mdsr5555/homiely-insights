@@ -213,7 +213,9 @@ def test_low_confidence_keeps_colour_but_says_check_manually():
 
 
 def test_thresholds_can_be_changed():
-    st = stock_status(100, rate(2), TODAY, lead_time_days=30, target_cover_days=45)
-    assert st.colour == "orange"  # 50 days: not under 30, but under 45
+    st = stock_status(100, rate(2), TODAY, lead_time_days=30, target_cover_days=60)
+    assert st.colour == "orange"  # 50 days: not under 30, but under 60
     assert st.order_by == TODAY + timedelta(days=50 - 30)
-    assert st.suggested_order == 50  # 2 a day x (30 + 45) days = 150, minus 100 in stock
+    assert st.suggested_order == 80  # 2 a day x (30 + 60) days = 180, minus 100 in stock
+    # 50 days with a 45-day target is no longer short: green.
+    assert stock_status(100, rate(2), TODAY, lead_time_days=30, target_cover_days=45).colour == "green"
