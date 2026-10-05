@@ -8,6 +8,7 @@ from fastapi import Request
 from fastapi.templating import Jinja2Templates
 
 from app.config import get_settings
+from app.services.logo import logo_url
 
 
 def flash(request: Request, message: str, kind: str = "ok") -> None:
@@ -16,7 +17,7 @@ def flash(request: Request, message: str, kind: str = "ok") -> None:
 
 
 def _context(request: Request) -> dict[str, Any]:
-    return {"flash": request.session.pop("flash", None)}
+    return {"flash": request.session.pop("flash", None), "logo_url": logo_url()}
 
 
 def _num(value: int | None) -> str:

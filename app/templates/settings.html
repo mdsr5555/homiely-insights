@@ -1,40 +1,33 @@
 {% extends "base.html" %}
 {% block title %}Settings · Homiely Insights{% endblock %}
 {% block content %}
-{% set input = "mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base" %}
 <h1 class="text-2xl font-semibold mb-6">Settings</h1>
 
-{# ---------------- Forecast ---------------- #}
-<section id="forecast" class="mb-10">
-  <h2 class="text-lg font-semibold mb-1">Forecast settings</h2>
-  <p class="text-sm text-slate-500 mb-3">These apply to every SKU and will drive the reorder forecast.</p>
-  <form method="post" action="/settings/forecast" class="rounded-xl bg-white border border-slate-200 p-4 grid gap-4 sm:grid-cols-2 max-w-2xl">
-    <label class="block"><span class="text-sm text-slate-600">Lead time (days)</span>
-      <input type="number" name="lead_time_days" value="{{ forecast.lead_time_days }}" min="0" max="{{ max_days }}" required class="{{ input }}">
-      <span class="text-xs text-slate-500">From shipping in China to arriving at Amazon.</span></label>
-    <label class="block"><span class="text-sm text-slate-600">Safety stock (days)</span>
-      <input type="number" name="safety_days" value="{{ forecast.safety_days }}" min="0" max="{{ max_days }}" required class="{{ input }}">
-      <span class="text-xs text-slate-500">Extra days of stock kept as a buffer.</span></label>
-    <label class="block"><span class="text-sm text-slate-600">Target cover (days)</span>
-      <input type="number" name="target_cover_days" value="{{ forecast.target_cover_days }}" min="0" max="{{ max_days }}" required class="{{ input }}">
-      <span class="text-xs text-slate-500">How many days of sales each order should cover.</span></label>
-    <div>
-      <span class="text-sm text-slate-600">Sales history to use</span>
-      <div class="flex gap-2">
-        <input type="number" name="history_value" value="{{ history_value }}" min="1" max="{{ history_max }}" required aria-label="History length"
-               class="{{ input }} flex-1 min-w-0">
-        <select name="history_unit" aria-label="Unit" class="mt-1 rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white">
-          <option value="days" {{ 'selected' if history_unit == 'days' }}>days</option>
-          <option value="months" {{ 'selected' if history_unit == 'months' }}>months</option>
-        </select>
+{# ---------------- Logo ---------------- #}
+<section id="logo" class="mb-10">
+  <h2 class="text-lg font-semibold mb-1">Logo</h2>
+  <p class="text-sm text-slate-500 mb-3">Shown in the top bar instead of the name. PNG, JPG or WebP, up to 2 MB. A wide logo with a transparent background looks best.</p>
+  <div class="rounded-xl bg-white border border-slate-200 p-4 max-w-2xl">
+    {% if logo %}
+    <div class="flex flex-wrap items-center gap-4 mb-4">
+      <div class="rounded-lg border border-slate-200 bg-white px-4 py-3">
+        <img src="{{ logo }}" alt="Current logo" class="h-10 w-auto max-w-[220px] object-contain">
       </div>
-      <span class="text-xs text-slate-500">Between {{ history_min }} days and 12 months. Recent weeks count more. A month is 30 days.</span>
+      <form method="post" action="/settings/logo/remove" onsubmit="return confirm('Remove the logo? The top bar will show the name instead.')">
+        <button class="rounded-lg border border-red-300 text-red-700 px-4 py-2.5 text-sm hover:bg-red-50">Remove logo</button>
+      </form>
     </div>
-    <div class="sm:col-span-2">
-      <button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-3 hover:bg-emerald-700">Save forecast settings</button>
-      <span class="text-xs text-slate-500 ml-2">Last changed {{ forecast.updated_at|localtime }}</span>
-    </div>
-  </form>
+    {% else %}
+    <p class="text-sm text-slate-500 mb-3">No logo yet: the top bar shows "Homiely".</p>
+    {% endif %}
+    <form method="post" action="/settings/logo" enctype="multipart/form-data" class="flex flex-col sm:flex-row sm:items-center gap-3">
+      <input type="file" name="logo" required accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+             onchange="const f = this.files[0], p = document.getElementById('logo-preview'); if (f) { if (f.size > 2097152) { alert('That file is over 2 MB. Please choose a smaller image.'); this.value = ''; p.hidden = true; return; } p.src = URL.createObjectURL(f); p.hidden = false; }"
+             class="text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-4 file:py-2.5 file:text-sm hover:file:bg-slate-200">
+      <img id="logo-preview" hidden alt="Preview of the new logo" class="h-10 w-auto max-w-[220px] object-contain border border-dashed border-slate-300 rounded-lg p-1">
+      <button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2.5 hover:bg-emerald-700 sm:ml-auto">{{ 'Replace logo' if logo else 'Upload logo' }}</button>
+    </form>
+  </div>
 </section>
 
 {# ---------------- Users ---------------- #}
