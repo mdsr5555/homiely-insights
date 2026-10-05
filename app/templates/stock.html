@@ -1,31 +1,36 @@
 {% extends "base.html" %}
-{% from "_macros.html" import sync_status, sku_heading, market %}
+{% from "_macros.html" import sync_status, sku_heading, market, confidence_badge %}
 {% block title %}Stock · Homiely Insights{% endblock %}
 {% block content %}
-{% macro figure(label, value, strong=false, muted=false, warn=false) -%}
-<div class="rounded-lg bg-slate-50 px-2.5 py-2">
-  <div class="text-[11px] uppercase tracking-wide text-slate-500 leading-tight">{{ label }}</div>
-  <div class="tabular-nums {{ 'text-lg font-semibold' if strong else 'font-medium' }} {{ 'text-slate-400' if muted }} {{ 'text-red-600' if warn }}">{{ value }}</div>
+{# A stat box: short label (full name on hover / long-press), value. Never wider than its box. #}
+{% macro figure(label, full, value, strong=false, muted=false, warn=false) -%}
+<div class="min-w-0 rounded-lg bg-slate-50 px-2 py-1.5" title="{{ full }}">
+  <div class="truncate text-[11px] uppercase tracking-wide text-slate-500 leading-tight">{{ label }}</div>
+  <div class="truncate tabular-nums {{ 'text-lg font-semibold' if strong else 'font-medium' }} {{ 'text-slate-400' if muted }} {{ 'text-red-600' if warn }}">{{ value }}</div>
 </div>
 {%- endmacro %}
+{% set editor = can(me, 'edit_skus') %}
 <div class="flex flex-wrap items-baseline justify-between gap-2 mb-4">
   <h1 class="text-2xl font-semibold">Stock</h1>
   {{ sync_status(sync) }}
 </div>
 
 {% if not cards %}
-<div class="rounded-xl bg-white border border-slate-200 p-8 text-center">
+<div class="rounded-xl bg-white border border-slate-200 p-6 sm:p-8 text-center">
   <p class="text-lg font-medium mb-1">No SKUs on your Stock tab yet</p>
+  {% if editor %}
   <p class="text-slate-500 mb-5">Tick the SKUs you want to keep an eye on, and they'll appear here.</p>
   <a href="/products" class="inline-block rounded-lg bg-emerald-600 text-white px-5 py-3 font-medium hover:bg-emerald-700">Choose SKUs on the Products tab</a>
+  {% else %}
+  <p class="text-slate-500">An administrator chooses which SKUs appear here.</p>
+  {% endif %}
 </div>
 {% else %}
-
 
 <div class="grid gap-4 lg:grid-cols-2">
   {% for card in cards %}
   {% set sku = card.sku %}
-  <section class="rounded-xl bg-white border border-slate-200 p-4 {{ 'opacity-70' if sku.listing_status == 'inactive' }}">
+  <section class="min-w-0 rounded-xl bg-white border border-slate-200 p-3 sm:p-4 {{ 'opacity-70' if sku.listing_status == 'inactive' }}">
     <div class="flex mb-3">
       {% call sku_heading(sku) %}
         ASIN <span class="font-mono">{{ sku.asin or '–' }}</span>
@@ -38,31 +43,36 @@
     {% for code, s in card.stock.items() %}
     <h3 class="text-xs font-medium text-slate-500 mb-1.5">Stock{% if card.stock|length > 1 %} · {{ market(code) }}{% endif %}</h3>
     <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5 mb-3">
-      {{ figure("Available", s.available|num, strong=true) }}
-      {{ figure("Reserved", s.reserved|num) }}
-      {{ figure("Inbound", s.inbound|num) }}
-      {{ figure("Unfulfillable", s.unfulfillable|num, warn=s.unfulfillable > 0) }}
-      {{ figure("In transit", "N/A", muted=true) }}
-      {{ figure("In production", "N/A", muted=true) }}
+      {{ figure("Avail", "Available", s.available|num, strong=true) }}
+      {{ figure("Resv", "Reserved", s.reserved|num) }}
+      {{ figure("Inbound", "Inbound", s.inbound|num) }}
+      {{ figure("Unfulf.", "Unfulfillable", s.unfulfillable|num, warn=s.unfulfillable > 0) }}
+      {{ figure("In transit", "In transit (from future Shipments tab)", "N/A", muted=true) }}
+      {{ figure("In prod.", "In production (from future Production tab)", "N/A", muted=true) }}
     </div>
     {% endfor %}
 
-    <h3 class="text-xs font-medium text-slate-500 mb-1.5">Forecast</h3>
-    <div class="flex items-baseline gap-2 mb-3">
+    <h3 class="text-xs font-medium text-slate-500 mb-1.5">Forecast<a href="#forecast-note" class="text-slate-400 no-underline" title="How this is worked out">*</a></h3>
+    <div class="flex flex-wrap items-center gap-x-2 gap-y-1 mb-3">
       <span class="text-lg font-semibold tabular-nums">{{ card.forecast|num }}</span>
-      <span class="text-sm text-slate-600">units expected to sell in the next {{ forecast_days }} days</span>
-      {% if card.rate.low_confidence %}<span class="rounded-full bg-amber-100 text-amber-800 text-[11px] px-2 py-0.5" title="Less than 30 days of sales history">low confidence</span>{% endif %}
+      <span class="text-sm text-slate-600">units in the next {{ forecast_days }} days</span>
+      {{ confidence_badge(card.rate.confidence) }}
     </div>
 
     <h3 class="text-xs font-medium text-slate-500 mb-1.5">Sales (units sold)</h3>
-    <div class="grid grid-cols-5 gap-1.5">
+    <div class="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
       {% for days, label in periods.items() %}
-      {{ figure(label, sales[sku.id][days]|num) }}
+      {{ figure(label, "Units sold in the last " ~ label, sales[sku.id][days]|num) }}
       {% endfor %}
     </div>
   </section>
   {% endfor %}
 </div>
+{% if editor %}
 <p class="text-sm text-slate-500 mt-4"><a href="/products?ticked=true" class="text-emerald-700 underline">Change which SKUs are shown</a></p>
+{% endif %}
+<div id="forecast-note" class="mt-6 text-xs text-slate-500 leading-relaxed">
+  <span class="font-medium">*</span> {% include "_forecast_note.html" %}
+</div>
 {% endif %}
 {% endblock %}

@@ -69,7 +69,7 @@ def tick(db, *skus):
 
 
 def test_pages_require_login(client):
-    for path in ["/", "/products", "/settings", "/skus/1"]:
+    for path in ["/", "/stock", "/products", "/settings", "/skus/1", "/notifications"]:
         response = client.get(path, follow_redirects=False)
         assert response.status_code == 303
         assert response.headers["location"] == "/login"
@@ -209,7 +209,7 @@ def test_stock_card_shows_stock_forecast_and_sales(logged_in, db):
     assert html.count(">N/A</div>") == 2
     # 3 a day for 100 days -> 180 in the next 60 days.
     assert ">180</span>" in html and "next 60 days" in html
-    assert "low confidence" not in html
+    assert "High confidence" in html  # 100 steady days, no stockouts
     # Units sold in 7d, 30d, 3m, 6m and 1y (today has no sales yet): 18, 87, 267, 300, 300.
     for value in [18, 87, 267]:
         assert f">{value}</div>" in html
@@ -223,7 +223,7 @@ def test_stock_card_flags_low_confidence(logged_in, db):
     orange, *_ = seed(db)
     add_sales(db, orange, per_day=1, days=10)
     tick(db, orange)
-    assert "low confidence" in logged_in.get("/stock").text
+    assert "Low confidence" in logged_in.get("/stock").text
 
 
 # ---------------------------------------------------------------- sku page
@@ -285,7 +285,7 @@ def test_sku_forecast_counts_shared_stock_once(logged_in, db):
 def test_sku_forecast_without_history(logged_in, db):
     orange, *_ = seed(db)
     html = logged_in.get(f"/skus/{orange.id}/forecast", params={"days": 7}).text
-    assert "no sales history" in html and "low confidence" in html
+    assert "no sales history" in html and "Low confidence" in html
 
 
 def test_sku_forecast_rejects_unknown_periods(logged_in, db):

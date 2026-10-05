@@ -6,6 +6,7 @@ import pytest
 from app.services.forecast import (
     NO_HISTORY,
     amazon_stock,
+    forecast_confidence,
     forecast_units,
     sales_rate,
     stock_coverage,
@@ -121,3 +122,33 @@ def test_stock_runs_out_before_the_period_ends():
 def test_nothing_selling_means_stock_always_covers():
     cover = stock_coverage(0, 0.0, 365, TODAY)
     assert cover.covers and cover.days_of_stock is None
+
+
+# ---------------------------------------------------------------- confidence
+
+
+def test_confidence_high_needs_history_volume_steadiness_and_stock():
+    assert forecast_confidence(120, 200, [2.0, 2.0, 2.0, 2.0], 0.0) == "High"
+
+
+def test_confidence_under_30_days_is_always_low():
+    assert forecast_confidence(29, 1000, [5.0, 5.0, 5.0, 5.0], 0.0) == "Low"
+
+
+def test_confidence_medium():
+    # history 1 + volume 1 + steady enough (variation 0.48) 2 + 20% out of stock 1 = 5
+    assert forecast_confidence(60, 50, [1.0, 0.5, 2.0, 1.0], 0.2) == "Medium"
+
+
+def test_confidence_low_for_erratic_patchy_sales():
+    # history 2 + volume 1 + very uneven 0 + half the time out of stock 0 = 3
+    assert forecast_confidence(180, 30, [5.0, 0.0, 0.0, 0.0, 5.0, 0.0], 0.5) == "Low"
+
+
+def test_confidence_from_sales_rate():
+    assert sales_rate(steady(2, 400), TODAY, days_ago(400)).confidence == "High"
+    assert sales_rate(steady(1, 30), TODAY, days_ago(30)).confidence == "Medium"
+    assert sales_rate(steady(1, 10), TODAY, days_ago(10)).confidence == "Low"
+    # Steady but out of stock 40% of the time: drops a level.
+    out = {days_ago(n) for n in range(100, 172)}
+    assert sales_rate(steady(2, 180), TODAY, days_ago(180), out_of_stock=out).confidence == "Medium"

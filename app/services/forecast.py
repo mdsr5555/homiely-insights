@@ -19,14 +19,54 @@ STOCK_TAB_FORECAST_DAYS = 60
 PERIODS = {7: "7 days", 30: "30 days", 90: "3 months", 180: "6 months", 365: "1 year"}
 
 
+HIGH, MEDIUM, LOW = "High", "Medium", "Low"
+
+
 @dataclass(frozen=True)
 class SalesRate:
     per_day: float
     days_used: int  # days in the window the rate is based on (out-of-stock days left out)
-    low_confidence: bool  # fewer than 30 days of history
+    confidence: str = LOW  # High / Medium / Low, see forecast_confidence()
+
+    @property
+    def low_confidence(self) -> bool:
+        return self.confidence == LOW
 
 
-NO_HISTORY = SalesRate(per_day=0.0, days_used=0, low_confidence=True)
+NO_HISTORY = SalesRate(per_day=0.0, days_used=0, confidence=LOW)
+
+# Confidence: four checks, 0-2 points each (8 at most).
+STEADY_WEEK_MIN_DAYS = 4  # weeks with fewer in-stock days are too short to judge steadiness
+
+
+def _points(value: float, good: float, ok: float, higher_is_better: bool = True) -> int:
+    if higher_is_better:
+        return 2 if value >= good else 1 if value >= ok else 0
+    return 2 if value <= good else 1 if value <= ok else 0
+
+
+def forecast_confidence(
+    days_used: int, units: int, weekly_rates: list[float], out_of_stock_share: float
+) -> str:
+    """How far to trust the forecast: High, Medium or Low.
+
+    - history: days of sales history used (90+ days: 2 points, 30+: 1)
+    - volume: units sold in those days (100+: 2, 20+: 1)
+    - steadiness: how much weekly sales vary; standard deviation / average
+      (up to 0.5: 2, up to 1.0: 1; needs at least 2 full-ish weeks)
+    - stockouts: share of the window out of stock (up to 10%: 2, up to 30%: 1)
+
+    Under 30 days of history is always Low. 7-8 points is High, 4-6 Medium, 0-3 Low.
+    """
+    if days_used < LOW_CONFIDENCE_DAYS:
+        return LOW
+    score = _points(days_used, 90, LOW_CONFIDENCE_DAYS) + _points(units, 100, 20)
+    mean = sum(weekly_rates) / len(weekly_rates) if weekly_rates else 0.0
+    if len(weekly_rates) >= 2 and mean > 0:
+        spread = (sum((r - mean) ** 2 for r in weekly_rates) / len(weekly_rates)) ** 0.5
+        score += _points(spread / mean, 0.5, 1.0, higher_is_better=False)
+    score += _points(out_of_stock_share, 0.10, 0.30, higher_is_better=False)
+    return HIGH if score >= 7 else MEDIUM if score >= 4 else LOW
 
 
 def sales_rate(
@@ -52,23 +92,35 @@ def sales_rate(
         return NO_HISTORY
 
     weeks: dict[int, list[int]] = defaultdict(lambda: [0, 0])  # week -> [units, days]
+    window_days = stockout_days = 0
     day = end
     while day >= first:
-        if day not in out_of_stock:
+        window_days += 1
+        if day in out_of_stock:
+            stockout_days += 1
+        else:
             week = weeks[(end - day).days // 7]
             week[0] += daily_units.get(day, 0)
             week[1] += 1
         day -= timedelta(days=1)
 
     weighted = total_weight = 0.0
-    days_used = 0
+    days_used = units_used = 0
     for week, (units, days) in weeks.items():
         weight = 0.5 ** (week / HALF_LIFE_WEEKS)
         weighted += weight * units / days
         total_weight += weight
         days_used += days
+        units_used += units
     per_day = weighted / total_weight if total_weight else 0.0
-    return SalesRate(per_day, days_used, days_used < LOW_CONFIDENCE_DAYS)
+
+    confidence = forecast_confidence(
+        days_used,
+        units_used,
+        [u / d for u, d in weeks.values() if d >= STEADY_WEEK_MIN_DAYS],
+        stockout_days / window_days,
+    )
+    return SalesRate(per_day, days_used, confidence)
 
 
 def forecast_units(per_day: float, days: int) -> int:

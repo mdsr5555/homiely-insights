@@ -61,6 +61,13 @@
 </div>
 {% endmacro %}
 
+{# Forecast confidence: High / Medium / Low (see _forecast_note.html). #}
+{% macro confidence_badge(level) -%}
+<span class="inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium
+             {{ {'High': 'bg-emerald-100 text-emerald-800', 'Medium': 'bg-amber-100 text-amber-800'}.get(level, 'bg-red-100 text-red-800') }}"
+      title="Forecast confidence">{{ level }} confidence</span>
+{%- endmacro %}
+
 {% macro sync_status(sync) %}
 {% if sync.newest and sync.newest.status == 'failed' %}
 <p class="text-sm text-red-700">⚠ The last stock update failed ({{ sync.newest.started_at|localtime }}). Last good update: {{ sync.success.finished_at|localtime if sync.success else 'never' }}.</p>
