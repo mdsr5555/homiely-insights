@@ -1,4 +1,4 @@
-"""SKU page: identifiers, current stock, recent snapshots and a forecast for one seller SKU."""
+"""SKU page: identifiers, status, current stock, sales and a forecast for one seller SKU."""
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -6,9 +6,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import current_user
-from app.config import get_settings
 from app.db import get_db
-from app.models import InventorySnapshot, Sku
+from app.models import Sku
 from app.services.forecast import (
     HISTORY_DAYS,
     PERIODS,
@@ -16,13 +15,19 @@ from app.services.forecast import (
     forecast_units,
     stock_coverage,
 )
-from app.services.sales import latest_snapshot, local_today, pool_skus, sales_rates, sales_totals
-from app.services.stock import StockLevels, latest_stock, visible
+from app.services.sales import (
+    latest_snapshot,
+    local_today,
+    pool_skus,
+    sales_rates,
+    sales_totals,
+    sku_statuses,
+)
+from app.services.stock import latest_stock, visible
 from app.templating import templates
 
 router = APIRouter(dependencies=[Depends(current_user)])
 
-HISTORY_ROWS = 30
 DEFAULT_FORECAST_DAYS = 30
 
 
@@ -69,27 +74,17 @@ def sku_page(
     others = db.scalars(select(Sku).where(Sku.id != sku.id, Sku.is_parent.is_(False))).all()
     same_asin = [s for s in others if sku.asin and s.asin == sku.asin]
     shares_stock = [s for s in others if sku.fnsku and s.fnsku == sku.fnsku]
-
-    history = db.scalars(
-        select(InventorySnapshot)
-        .where(
-            InventorySnapshot.sku_id == sku.id,
-            InventorySnapshot.marketplace.in_(get_settings().marketplaces),
-        )
-        .order_by(InventorySnapshot.captured_at.desc(), InventorySnapshot.marketplace)
-        .limit(HISTORY_ROWS)
-    ).all()
+    status, _ = sku_statuses(db, [sku], local_today())[sku.id]
 
     return templates.TemplateResponse(
         request,
         "sku.html",
         {
             "sku": sku,
+            "status": status,
             "stock": visible({r.marketplace: r.levels for r in latest_stock(db, [sku.id])}),
             "same_asin": same_asin,
             "shares_stock": shares_stock,
-            "history": [(snap, StockLevels.from_snapshot(snap)) for snap in history],
-            "multi_market": len({snap.marketplace for snap in history}) > 1,
             "periods": PERIODS,
             "sales": sales_totals(db, [sku.id], local_today())[sku.id],
             "selected_days": days or DEFAULT_FORECAST_DAYS,

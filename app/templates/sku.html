@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import stock_table, market, sku_image %}
+{% from "_macros.html" import stock_table, sku_image, status_dot %}
 {% block title %}{{ sku.seller_sku }} · Homiely Insights{% endblock %}
 {% block content %}
 <a href="/products" class="text-sm text-slate-500 hover:underline">← Products</a>
@@ -13,13 +13,34 @@
   </div>
 </div>
 
-<dl class="grid grid-cols-2 sm:grid-cols-4 gap-3 my-4 text-sm">
-  <div class="rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">ASIN</dt><dd class="font-mono break-all">{{ sku.asin or '–' }}</dd></div>
-  <div class="rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">FNSKU (barcode)</dt><dd class="font-mono break-all">{{ sku.fnsku or '–' }}</dd></div>
-  <div class="rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Listing</dt>
+<dl class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 my-4 text-sm">
+  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">ASIN</dt><dd class="font-mono break-all">{{ sku.asin or '–' }}</dd></div>
+  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">FNSKU (barcode)</dt><dd class="font-mono break-all">{{ sku.fnsku or '–' }}</dd></div>
+  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">{{ sku.gtin_type or 'GTIN' }}</dt><dd class="font-mono break-all">{{ sku.gtin or '–' }}</dd></div>
+  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Listing</dt>
     <dd class="{{ 'text-emerald-700' if sku.listing_status == 'active' else 'text-slate-500' }}">{{ (sku.listing_status or 'not in listings report')|capitalize }}</dd></div>
-  <div class="rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Parent ASIN</dt><dd class="font-mono break-all">{{ sku.parent_asin or '–' }}</dd></div>
+  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Parent ASIN</dt><dd class="font-mono break-all">{{ sku.parent_asin or '–' }}</dd></div>
 </dl>
+
+<section class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
+  <h2 class="text-sm font-medium text-slate-500 mb-2">Stock status</h2>
+  <p class="flex items-center gap-2 mb-2">
+    {{ status_dot(status, "w-4 h-4") }}
+    <span class="text-lg font-semibold">{{ status.label }}</span>
+  </p>
+  {% if status.no_recent_sales %}
+  <p class="text-sm text-slate-600">No recent sales, so there's nothing to order for now.</p>
+  {% else %}
+  <dl class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">
+    <div class="min-w-0 rounded-lg bg-slate-50 px-2.5 py-2"><dt class="text-xs text-slate-500">Days left</dt><dd class="font-semibold tabular-nums">{{ status.days_left|round|int|num }}</dd></div>
+    <div class="min-w-0 rounded-lg bg-slate-50 px-2.5 py-2"><dt class="text-xs text-slate-500">Runs out</dt><dd class="font-semibold">{{ status.run_out|shortdate }}</dd></div>
+    <div class="min-w-0 rounded-lg bg-slate-50 px-2.5 py-2"><dt class="text-xs text-slate-500">Order by</dt><dd class="font-semibold {{ 'text-red-700' if status.colour == 'red' }}">{{ status.order_by|shortdate }}</dd></div>
+    <div class="min-w-0 rounded-lg bg-slate-50 px-2.5 py-2"><dt class="text-xs text-slate-500">Suggested order</dt><dd class="font-semibold tabular-nums">{{ status.suggested_order|num }}</dd></div>
+  </dl>
+  {% endif %}
+  {% if status.check_manually %}<p class="text-xs text-amber-700 mt-2">Check manually: this is based on limited or patchy sales history.</p>{% endif %}
+  <p class="text-xs text-slate-500 mt-2">Based on {{ status.pipeline|num }} units we have or have coming (Amazon available, reserved and inbound; storage, transit and production count once those features exist).</p>
+</section>
 
 <section class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
   <h2 class="text-sm font-medium text-slate-500 mb-1">Current Amazon stock</h2>
@@ -49,37 +70,6 @@
     </div>
     {% endfor %}
   </div>
-</section>
-
-<section class="rounded-xl bg-white border border-slate-200 p-4">
-  <h2 class="text-sm font-medium text-slate-500 mb-2">Recent stock updates</h2>
-  {% if history %}
-  <div>
-    <table class="w-full table-fixed text-xs sm:text-sm tabular-nums">
-      <thead>
-        <tr class="text-xs text-slate-500">
-          <th class="text-left font-normal py-1 w-[34%]">When</th>{% if multi_market %}<th class="text-left font-normal py-1"></th>{% endif %}
-          <th class="text-right font-normal py-1">Avail.</th><th class="text-right font-normal py-1">Resv.</th>
-          <th class="text-right font-normal py-1">Inbound</th><th class="text-right font-normal py-1">Unfulf.</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for snap, s in history %}
-        <tr class="border-t border-slate-100">
-          <td class="py-1.5 pr-1">{{ snap.captured_at|shorttime }}</td>
-          {% if multi_market %}<td class="py-1.5">{{ market(snap.marketplace) }}</td>{% endif %}
-          <td class="py-1.5 text-right">{{ s.available|num }}</td>
-          <td class="py-1.5 text-right">{{ s.reserved|num }}</td>
-          <td class="py-1.5 text-right">{{ s.inbound|num }}</td>
-          <td class="py-1.5 text-right">{{ s.unfulfillable|num }}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  {% else %}
-  <p class="text-sm text-slate-500">No stock updates yet.</p>
-  {% endif %}
 </section>
 
 <section id="forecast" class="rounded-xl bg-white border border-slate-200 p-4 mt-4">

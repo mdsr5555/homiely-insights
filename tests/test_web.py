@@ -1,3 +1,5 @@
+import json
+import re
 from datetime import UTC, datetime, timedelta
 
 from app.models import DailySales, InventorySnapshot, Sku
@@ -111,8 +113,16 @@ def test_tabs_and_settings_gear(logged_in, db):
     assert [t for t in ["Stock", "Products", "Shipments", "Production", "Settings"] if f">{t}</a>" in nav] == [
         "Stock", "Products", "Shipments", "Production"
     ]
-    assert 'title="Settings" aria-label="Settings"' in html  # the gear, next to the bell
     assert 'aria-label="Sections"' in html  # compact menu for very narrow phones
+    # Settings lives in the account menu, above Log out (no gear in the top bar).
+    assert 'aria-label="Settings"' not in html
+    menu = html.split('aria-label="Account menu"')[1].split("</details>")[0]
+    assert menu.index('href="/settings"') < menu.index('action="/logout"')
+
+
+def test_inventory_manager_has_no_settings_in_menu(as_manager, db):
+    menu = as_manager.get("/stock").text.split('aria-label="Account menu"')[1].split("</details>")[0]
+    assert 'href="/settings"' not in menu and 'action="/logout"' in menu
 
 
 def test_shipments_and_production_are_coming_soon(logged_in, as_manager, db):
@@ -122,10 +132,53 @@ def test_shipments_and_production_are_coming_soon(logged_in, as_manager, db):
             assert response.status_code == 200 and "Coming soon" in response.text
 
 
-def test_overview_is_a_charts_placeholder(logged_in, db):
+def test_overview_with_nothing_ticked(logged_in, as_manager, db):
+    seed(db)
     html = logged_in.get("/").text
-    assert "Charts coming soon" in html
-    assert 'href="/stock"' in html
+    assert "Nothing to show yet" in html and 'href="/products"' in html
+    assert "An administrator chooses" in as_manager.get("/").text
+
+
+def _overview_seed(db):
+    orange, orange_fr, red, *_ = seed(db)
+    add_sales(db, orange, per_day=3, days=100)  # 1,234 in stock: ~411 days left, green
+    add_sales(db, red, per_day=1, days=60)  # 7 in stock: 7 days left, red
+    tick(db, orange, red)
+    return orange, red
+
+
+def test_overview_health_and_action_needed(logged_in, as_manager, db):
+    orange, red = _overview_seed(db)
+    for client in (logged_in, as_manager):  # every role sees the Overview
+        html = client.get("/").text
+        health = html.split('aria-label="Stock health"')[1].split("</section>")[0]
+        assert [int(n) for n in re.findall(r'text-3xl font-semibold tabular-nums mt-1">(\d+)<', health)] == [1, 0, 1]
+
+        action = html.split("Action needed")[1].split("Sales trend")[0]
+        assert f'href="/skus/{red.id}"' in action and f'href="/skus/{orange.id}"' not in action
+        assert ">7</strong> days left" in action
+        run_out = local_today() + timedelta(days=7)
+        order_by = run_out - timedelta(days=60)
+        assert f"runs out {run_out.day} {run_out:%b}" in action
+        assert f"order by {order_by.day} {order_by:%b}" in action
+        assert "suggested order <strong" in action and ">143</strong>" in action  # 150 - 7
+
+
+def test_overview_sales_trend_movers_and_best_sellers(logged_in, db):
+    orange, red = _overview_seed(db)
+    html = logged_in.get("/").text
+    assert 'id="sales-trend"' in html and "Chart.js" in html
+    values = json.loads(re.search(r"data: (\[[\d, ]*\])", html).group(1))
+    assert len(values) == 90
+    assert values[-1] == 0 and values[-2] == 4  # today none yet; yesterday 3 + 1
+
+    best = html.split("Best sellers")[1]
+    assert best.index("BPB-2P-O") < best.index("BPB-2P-R")  # 87 vs 29 units
+    assert ">87</span>" in best
+
+    movers = html.split("Top movers")[1].split("Best sellers")[0]
+    assert "Falling" in movers  # 87 vs 90, and 29 vs 30
+    assert "-3%" in movers
 
 
 # ---------------------------------------------------------------- products tab
@@ -220,12 +273,15 @@ def test_stock_card_shows_stock_forecast_and_sales(logged_in, db):
     html = logged_in.get("/stock").text
     assert f'href="/skus/{orange.id}"' in html and "Grow Bags Orange 2 Pack" in html
     assert "BPB-2P-R" not in html  # not ticked
-    for label in [">Avail<", ">Resv<", ">Inbound<", ">Unfulf.<", ">Transit<", ">In prod.<", "Units sold in last"]:
-        assert label in html
+    labels = re.findall(r'uppercase text-slate-500 leading-tight">([^<]+)<', html)
+    assert labels[:7] == ["Avail", "Resv", "Inbound", "Unfulf.", "Storage", "Transit", "Production"]
+    assert "Units sold in last" in html and "In prod." not in html
     assert ">1,234</div>" in html
-    assert html.count(">N/A</div>") == 2
-    # 3 a day for 100 days -> 180 in the next 60 days.
-    assert ">180</span>" in html and "next 60 days" in html
+    assert html.count(">N/A</div>") == 2  # Transit and Production; Storage shows 0
+    # 3 a day for 100 days -> 270 in the next 90 days.
+    assert "Forecast (90 days)" in html and ">270</span>" in html
+    # Status: 1,234 in stock at 3 a day (BPB-2P-O - Fr shares the stock but has no sales).
+    assert 'aria-label="OK"' in html and ">411</strong> days left" in html
     assert "High confidence" in html  # 100 steady days, no stockouts
     # Units sold in 7d, 30d, 3m, 6m and 1y (today has no sales yet): 18, 87, 267, 300, 300.
     for value in [18, 87, 267]:
@@ -234,6 +290,22 @@ def test_stock_card_shows_stock_forecast_and_sales(logged_in, db):
     assert "shares stock with BPB-2P-O - Fr" in html
     assert "Total for" not in html  # no totals grid any more
     assert "9,999" not in html and "🇫🇷" not in html
+
+
+def test_stock_search_and_sort(logged_in, db):
+    orange, red = _overview_seed(db)  # red: 7 days left, 29 sold in 30 days; orange: 411 days, 87
+    low = logged_in.get("/stock").text
+    assert low.index(f'href="/skus/{red.id}"') < low.index(f'href="/skus/{orange.id}"')
+    assert 'aria-label="Order now"' in low
+    best = logged_in.get("/stock", params={"sort": "best"}).text
+    assert best.index(f'href="/skus/{orange.id}"') < best.index(f'href="/skus/{red.id}"')
+    assert '<option value="best" selected>' in best
+
+    found = logged_in.get("/stock", params={"q": "red 2"}).text
+    assert f'href="/skus/{red.id}"' in found and f'href="/skus/{orange.id}"' not in found
+    nothing = logged_in.get("/stock", params={"q": "zzz"}).text
+    assert "No SKUs match" in nothing and "No SKUs on your Stock tab yet" not in nothing
+    assert logged_in.get("/stock", params={"sort": "nonsense"}).status_code == 200
 
 
 def test_stock_card_flags_low_confidence(logged_in, db):
@@ -252,6 +324,22 @@ def test_sku_page(logged_in, db):
     assert "1,234" in html
     assert "This barcode is shared with" in html
     assert "🇫🇷" not in html
+
+
+def test_sku_page_status_gtin_and_no_history(logged_in, db):
+    orange, _, red, *_ = seed(db)
+    red.gtin, red.gtin_type = "5012345678900", "EAN"
+    db.commit()
+    add_sales(db, red, per_day=1, days=60)
+    html = logged_in.get(f"/skus/{red.id}").text
+    assert ">EAN</dt>" in html and "5012345678900" in html
+    assert "Stock status" in html and 'aria-label="Order now"' in html
+    assert ">143</dd>" in html  # suggested order
+    assert "Recent stock updates" not in html
+
+    html = logged_in.get(f"/skus/{orange.id}").text
+    assert ">GTIN</dt>" in html  # no barcode yet: labelled GTIN, shown as –
+    assert "No recent sales" in html
 
 
 def test_sku_page_units_sold_in_last(logged_in, db):

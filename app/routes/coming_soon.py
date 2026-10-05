@@ -14,7 +14,7 @@ PAGES = {
     ),
     "production": (
         "Production",
-        "Track stock being made at suppliers. It will feed the \"In prod.\" figures on the Stock tab.",
+        "Track stock being made at suppliers. It will feed the \"Production\" figures on the Stock tab.",
     ),
 }
 

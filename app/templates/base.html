@@ -60,13 +60,6 @@
           {% if unread %}<span class="absolute top-0.5 right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-semibold leading-[18px] text-center">{{ unread if unread < 100 else '99+' }}</span>{% endif %}
         </a>
 
-        {% if can(me, 'settings') %}
-        <a href="/settings" {{ 'aria-current=page' if path.startswith('/settings') }} title="Settings" aria-label="Settings"
-           class="p-2 rounded-lg hover:bg-slate-100 {{ 'bg-emerald-50 text-emerald-800' if path.startswith('/settings') else 'text-slate-600' }}">
-          <svg viewBox="0 0 24 24" class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
-        </a>
-        {% endif %}
-
         {% set initials = (me.display_name.split()|map('first')|join)[:2]|upper %}
         <details class="relative">
           <summary class="list-none flex items-center gap-2 p-1 lg:pr-2 rounded-lg hover:bg-slate-100 cursor-pointer" aria-label="Account menu">
@@ -83,6 +76,13 @@
               <div class="text-xs text-slate-500">{{ me.role_label }}</div>
               <div class="text-xs text-slate-500 truncate">{{ me.email }}</div>
             </div>
+            {% if can(me, 'settings') %}
+            <a href="/settings" {{ 'aria-current=page' if path.startswith('/settings') }}
+               class="flex items-center gap-2 px-2 py-2.5 rounded-lg hover:bg-slate-100 {{ 'bg-emerald-50 text-emerald-800 font-medium' if path.startswith('/settings') }}">
+              <svg viewBox="0 0 24 24" class="w-4 h-4 text-slate-500" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>
+              Settings
+            </a>
+            {% endif %}
             <form method="post" action="/logout">
               <button class="w-full text-left px-2 py-2.5 rounded-lg hover:bg-slate-100">Log out</button>
             </form>

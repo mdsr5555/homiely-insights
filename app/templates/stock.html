@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% from "_macros.html" import sync_status, sku_heading, market, confidence_badge %}
+{% from "_macros.html" import sync_status, sku_heading, market, confidence_badge, status_dot, status_text %}
 {% block title %}Stock · Homiely Insights{% endblock %}
 {% block content %}
 {# A stat box: short label (full name on hover / long-press), value. Never wider than its box. #}
 {% macro figure(label, full, value, strong=false, muted=false, warn=false) -%}
 <div class="min-w-0 rounded-lg bg-slate-50 px-2 py-1.5" title="{{ full }}">
-  <div class="truncate text-[11px] uppercase text-slate-500 leading-tight">{{ label }}</div>
+  <div class="whitespace-nowrap overflow-hidden text-[11px] uppercase text-slate-500 leading-tight">{{ label }}</div>
   <div class="truncate tabular-nums {{ 'text-lg font-semibold' if strong else 'font-medium' }} {{ 'text-slate-400' if muted }} {{ 'text-red-600' if warn }}">{{ value }}</div>
 </div>
 {%- endmacro %}
@@ -15,7 +15,7 @@
   {{ sync_status(sync) }}
 </div>
 
-{% if not cards %}
+{% if not any_ticked %}
 <div class="rounded-xl bg-white border border-slate-200 p-6 sm:p-8 text-center">
   <p class="text-lg font-medium mb-1">No SKUs on your Stock tab yet</p>
   {% if editor %}
@@ -27,46 +27,74 @@
 </div>
 {% else %}
 
-<div class="grid gap-4 lg:grid-cols-2">
-  {% for card in cards %}
-  {% set sku = card.sku %}
-  <section class="min-w-0 rounded-xl bg-white border border-slate-200 p-3 sm:p-4 {{ 'opacity-70' if sku.listing_status == 'inactive' }}">
-    <div class="flex mb-3">
-      {% call sku_heading(sku) %}
-        ASIN <span class="font-mono">{{ sku.asin or '–' }}</span>
-        {% if sku.fnsku in shared %}
-        · <span title="Same barcode (FNSKU), same stock">shares stock with {{ shared[sku.fnsku]|reject('equalto', sku.seller_sku)|join(', ') }}</span>
-        {% endif %}
-      {% endcall %}
-    </div>
+{# Works without JavaScript (press Enter / change the sort); with htmx the cards update as you type. #}
+<form method="get" action="/stock" class="flex flex-col sm:flex-row gap-3 mb-4"
+      hx-get="/stock" hx-trigger="input changed delay:300ms from:#q, change from:#sort, submit"
+      hx-target="#stock-cards" hx-select="#stock-cards" hx-swap="outerHTML" hx-push-url="true">
+  <input id="q" type="search" name="q" value="{{ q }}" placeholder="Search SKU or title…" autocomplete="off"
+         class="w-full sm:flex-1 min-w-0 rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white">
+  <label class="flex items-center gap-2 text-sm text-slate-600">
+    <span class="whitespace-nowrap">Sort</span>
+    <select id="sort" name="sort" class="min-w-0 flex-1 sm:flex-none rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white">
+      {% for value, label in sorts.items() %}<option value="{{ value }}" {{ 'selected' if value == sort }}>{{ label }}</option>{% endfor %}
+    </select>
+  </label>
+  <noscript><button class="rounded-lg border border-slate-300 px-4 py-2.5">Apply</button></noscript>
+</form>
 
-    {% for code, s in card.stock.items() %}
-    <h3 class="text-xs font-medium text-slate-500 mb-1.5">Stock{% if card.stock|length > 1 %} · {{ market(code) }}{% endif %}</h3>
-    <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5 mb-3">
-      {{ figure("Avail", "Available", s.available|num, strong=true) }}
-      {{ figure("Resv", "Reserved", s.reserved|num) }}
-      {{ figure("Inbound", "Inbound", s.inbound|num) }}
-      {{ figure("Unfulf.", "Unfulfillable", s.unfulfillable|num, warn=s.unfulfillable > 0) }}
-      {{ figure("Transit", "In transit (from the future Shipments tab)", "N/A", muted=true) }}
-      {{ figure("In prod.", "In production (from the future Production tab)", "N/A", muted=true) }}
-    </div>
-    {% endfor %}
+<div id="stock-cards">
+  {% if not cards %}
+  <p class="rounded-xl bg-white border border-slate-200 p-6 text-center text-slate-500">No SKUs match. <a href="/stock" class="text-emerald-700 underline">Clear the search</a></p>
+  {% endif %}
+  <div class="grid gap-4 lg:grid-cols-2">
+    {% for card in cards %}
+    {% set sku = card.sku %}
+    {% set st = card.status %}
+    <section class="min-w-0 rounded-xl bg-white border border-slate-200 p-3 sm:p-4 {{ 'opacity-70' if sku.listing_status == 'inactive' }}">
+      <div class="flex mb-2">
+        {% call sku_heading(sku) %}
+          ASIN <span class="font-mono">{{ sku.asin or '–' }}</span>
+          {% if sku.fnsku in shared %}
+          · <span title="Same barcode (FNSKU), same stock">shares stock with {{ shared[sku.fnsku]|reject('equalto', sku.seller_sku)|join(', ') }}</span>
+          {% endif %}
+        {% endcall %}
+      </div>
 
-    <h3 class="text-xs font-medium text-slate-500 mb-1.5">Forecast<a href="#forecast-note" class="text-slate-400 no-underline" title="How this is worked out">*</a></h3>
-    <div class="flex flex-wrap items-center gap-x-2 gap-y-1 mb-3">
-      <span class="text-lg font-semibold tabular-nums">{{ card.forecast|num }}</span>
-      <span class="text-sm text-slate-600">units in the next {{ forecast_days }} days</span>
-      {{ confidence_badge(card.rate.confidence) }}
-    </div>
+      <p class="flex items-center gap-2 text-sm mb-3">
+        {{ status_dot(st) }}
+        <span class="font-medium">{{ st.label }}</span>
+        <span class="text-slate-600 min-w-0">· {{ status_text(st) }}</span>
+      </p>
 
-    <h3 class="text-xs font-medium text-slate-500 mb-1.5">Units sold in last</h3>
-    <div class="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
-      {% for days, label in periods.items() %}
-      {{ figure(label, "Units sold in the last " ~ label, sales[sku.id][days]|num) }}
+      {% for code, s in card.stock.items() %}
+      <h3 class="text-xs font-medium text-slate-500 mb-1.5">Stock{% if card.stock|length > 1 %} · {{ market(code) }}{% endif %}</h3>
+      <div class="grid grid-cols-3 sm:grid-cols-4 gap-1.5 mb-3">
+        {{ figure("Avail", "Available", s.available|num, strong=true) }}
+        {{ figure("Resv", "Reserved", s.reserved|num) }}
+        {{ figure("Inbound", "Inbound", s.inbound|num) }}
+        {{ figure("Unfulf.", "Unfulfillable", s.unfulfillable|num, warn=s.unfulfillable > 0) }}
+        {{ figure("Storage", "In our storage unit (from the future Storage feature)", 0|num, muted=true) }}
+        {{ figure("Transit", "In transit (from the future Shipments tab)", "N/A", muted=true) }}
+        {{ figure("Production", "In production (from the future Production tab)", "N/A", muted=true) }}
+      </div>
       {% endfor %}
-    </div>
-  </section>
-  {% endfor %}
+
+      <h3 class="text-xs font-medium text-slate-500 mb-1.5">Forecast ({{ forecast_days }} days)<a href="#forecast-note" class="text-slate-400 no-underline" title="How this is worked out">*</a></h3>
+      <div class="flex flex-wrap items-center gap-x-2 gap-y-1 mb-3">
+        <span class="text-lg font-semibold tabular-nums">{{ card.forecast|num }}</span>
+        <span class="text-sm text-slate-600">units expected to sell</span>
+        {{ confidence_badge(card.rate.confidence) }}
+      </div>
+
+      <h3 class="text-xs font-medium text-slate-500 mb-1.5">Units sold in last</h3>
+      <div class="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
+        {% for days, label in periods.items() %}
+        {{ figure(label, "Units sold in the last " ~ label, sales[sku.id][days]|num) }}
+        {% endfor %}
+      </div>
+    </section>
+    {% endfor %}
+  </div>
 </div>
 {% if editor %}
 <p class="text-sm text-slate-500 mt-4"><a href="/products?ticked=true" class="text-emerald-700 underline">Change which SKUs are shown</a></p>
