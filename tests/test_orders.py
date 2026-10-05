@@ -128,7 +128,7 @@ def order_form(supplier, sku_lines, **header):
     return data
 
 
-def make_order(db, supplier, sku, units, status="confirmed", shipped=0, year=2026, seq=None):
+def make_order(db, supplier, sku, units, status="in_production", shipped=0, year=2026, seq=None):
     seq = seq or next_po_number(db, year)[0]
     order = PurchaseOrder(po_number=format_po_number(year, seq), year=year, seq=seq, supplier_id=supplier.id,
                           order_date=date(year, 10, 1), currency="USD", status=status,
@@ -274,13 +274,13 @@ def test_edit_an_order_keeps_its_number(logged_in, db):
     html = logged_in.get(f"/orders/{order.id}/edit").text
     assert "PO-2026-001" in html and 'name="line_units" value="100"' in html
 
-    data = order_form(supplier, [(orange_fr, 25, "4")], order_date="2027-01-10", status="confirmed")
+    data = order_form(supplier, [(orange_fr, 25, "4")], order_date="2027-01-10", status="in_production")
     assert logged_in.post(f"/orders/{order.id}/edit", data=data, follow_redirects=False).status_code == 303
     db.expire_all()
     order = db.get(PurchaseOrder, order.id)
     assert order.po_number == "PO-2026-001"  # the number never changes
     assert [(line.sku_id, line.units) for line in order.lines] == [(orange_fr.id, 25)]
-    assert order.status == "confirmed" and [h.to_status for h in order.history][-1] == "confirmed"
+    assert order.status == "in_production" and [h.to_status for h in order.history][-1] == "in_production"
 
 
 def test_status_changes_are_logged_and_only_drafts_can_be_deleted(logged_in, db):
@@ -337,14 +337,14 @@ def test_orders_list_search_and_filters(logged_in, db):
     orange, orange_fr, *_ = seed(db)
     ningbo = add_supplier(db)
     other = add_supplier(db, name="Shenzhen Pots")
-    first = make_order(db, ningbo, orange, 100, status="confirmed")
+    first = make_order(db, ningbo, orange, 100, status="in_production")
     second = make_order(db, other, orange_fr, 40, status="draft")
     second.order_date = date(2026, 10, 3)
     db.commit()
 
     html = logged_in.get("/orders").text
     assert html.index("PO-2026-002") < html.index("PO-2026-001")  # newest first
-    assert "$200.00" in html and "Ready 15 Nov" in html and "Confirmed" in html
+    assert "$200.00" in html and "Ready 15 Nov" in html and "In production" in html
 
     def found(**params):
         html = logged_in.get("/orders", params=params).text
@@ -353,7 +353,7 @@ def test_orders_list_search_and_filters(logged_in, db):
     assert found(q="002") == ["PO-2026-002"]
     assert found(q="BPB-2P-O - Fr") == ["PO-2026-002"]
     assert found(q="bpb-2p-o") == ["PO-2026-001", "PO-2026-002"]
-    assert found(status="confirmed") == ["PO-2026-001"]
+    assert found(status="in_production") == ["PO-2026-001"]
     assert found(supplier=str(other.id)) == ["PO-2026-002"]
     assert found(sku_id=orange.id, open="true") == ["PO-2026-001"]
     assert first.id != second.id
@@ -362,16 +362,15 @@ def test_orders_list_search_and_filters(logged_in, db):
 # ---------------------------------------------------------------- stock integration
 
 
-def test_production_units_count_confirmed_in_production_and_ready_minus_shipped(db):
+def test_production_units_count_in_production_orders_minus_shipped(db):
     orange, orange_fr, red, *_ = seed(db)
     supplier = add_supplier(db)
-    make_order(db, supplier, orange, 100, status="confirmed")
+    make_order(db, supplier, orange, 100, status="in_production")
     make_order(db, supplier, orange, 50, status="in_production", shipped=20)
-    make_order(db, supplier, orange, 10, status="ready")
-    for status in ("draft", "partly_shipped", "shipped", "closed", "cancelled"):
+    for status in ("draft", "shipped", "completed", "cancelled"):
         make_order(db, supplier, orange, 1000, status=status)
-    make_order(db, supplier, red, 7, status="ready")
-    assert production_units(db, [orange.id, orange_fr.id, red.id]) == {orange.id: 140, orange_fr.id: 0, red.id: 7}
+    make_order(db, supplier, red, 7, status="in_production")
+    assert production_units(db, [orange.id, orange_fr.id, red.id]) == {orange.id: 130, orange_fr.id: 0, red.id: 7}
     assert production_units(db, []) == {}
 
 
@@ -392,7 +391,7 @@ def test_production_shows_on_stock_cards_and_counts_in_the_pipeline(logged_in, d
     assert "In production" in open_orders and "Ready 15 Nov" in open_orders
 
     linked = logged_in.get("/orders", params={"sku_id": orange.id, "open": "true"}).text
-    assert "PO-2026-001" in linked and "Confirmed, in production or ready" in linked
+    assert "PO-2026-001" in linked and "In production</span>" in linked
 
 
 # ---------------------------------------------------------------- permissions
@@ -415,7 +414,7 @@ def test_inventory_managers_can_view_orders_but_not_change_them(as_manager, db):
         ("post", "/orders/new", order_form(supplier, [(orange, 1, "1")])),
         ("get", f"/orders/{order.id}/edit", None),
         ("post", f"/orders/{order.id}/edit", order_form(supplier, [(orange, 1, "1")])),
-        ("post", f"/orders/{order.id}/status", {"status": "confirmed"}),
+        ("post", f"/orders/{order.id}/status", {"status": "in_production"}),
         ("post", f"/orders/{order.id}/delete", None),
         ("post", f"/orders/{order.id}/attachments", None),
         ("get", "/suppliers", None),

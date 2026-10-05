@@ -15,6 +15,7 @@ from app.db import get_db
 from app.models import (
     CURRENCIES,
     CURRENCY_SYMBOLS,
+    MANUAL_ORDER_STATUSES,
     ORDER_STATUSES,
     PRODUCTION_STATUSES,
     PurchaseOrder,
@@ -32,6 +33,7 @@ from app.services.orders import (
     attachment_path,
     check_attachment,
     check_deposit,
+    check_payment_dates,
     default_ready_date,
     delete_attachment_file,
     next_po_number,
@@ -41,6 +43,12 @@ from app.services.orders import (
     set_status,
 )
 from app.services.sales import local_today
+from app.services.shipments import (
+    SHIPPABLE_ORDER_STATUSES,
+    arrival_note,
+    shipped_by_sku,
+    update_order_status,
+)
 from app.services.skus import listed_skus
 from app.templating import flash, templates
 
@@ -183,6 +191,38 @@ def _line_values(order: PurchaseOrder) -> list[dict[str, str]]:
     ]
 
 
+def status_choices(order: PurchaseOrder | None) -> dict[str, str]:
+    """Statuses an admin can pick (Shipped is automatic, so only shown when it's current)."""
+    current = order.status if order else None
+    return {k: v for k, v in ORDER_STATUSES.items() if k in MANUAL_ORDER_STATUSES or k == current}
+
+
+def check_status_choice(order: PurchaseOrder | None, status: str) -> None:
+    if status == "shipped" and (order is None or order.status != "shipped"):
+        raise OrderError("Shipped is set automatically once every unit is on a shipment.")
+    if status not in status_choices(order):
+        raise OrderError("Choose a status.")
+    has_shipments = order is not None and any(s.status != "cancelled" for s in order.shipments)
+    if status in ("draft", "cancelled") and has_shipments:
+        raise OrderError(f"This order has shipments, so it can't go back to {ORDER_STATUSES[status].lower()}. Cancel its shipments first.")
+
+
+def check_shipped_units(order: PurchaseOrder, lines) -> None:
+    """An order can't have fewer units of a SKU than are already on its shipments."""
+    if order.id is None:
+        return
+    new_units: dict[int, int] = {}
+    for line in lines:
+        new_units[line.sku_id] = new_units.get(line.sku_id, 0) + line.units
+    names = {line.sku_id: line.sku.seller_sku for line in order.lines}
+    for sku_id, shipped in shipped_by_sku(order).items():
+        if new_units.get(sku_id, 0) < shipped:
+            raise OrderError(
+                f"{names.get(sku_id, 'A SKU')}: {shipped:,} units are already on shipments, "
+                "so the order can't have fewer."
+            )
+
+
 def _form_page(
     request: Request,
     db: Session,
@@ -202,7 +242,7 @@ def _form_page(
             "lines": lines or [dict.fromkeys(LINE_FIELDS, "")],
             "skus": _orderable_skus(db, sku_ids),
             "suppliers": _goods_suppliers(db, supplier_id),
-            "statuses": ORDER_STATUSES,
+            "statuses": status_choices(order),
             "currencies": CURRENCIES,
             "symbols": CURRENCY_SYMBOLS,
             "error": error,
@@ -226,16 +266,17 @@ def _save(db: Session, order: PurchaseOrder, form: OrderForm, user: User, is_new
     currency = h["currency"] or supplier.default_currency or "USD"
     if currency not in CURRENCIES:
         raise OrderError("Choose a currency.")
-    if h["status"] not in ORDER_STATUSES:
-        raise OrderError("Choose a status.")
+    check_status_choice(order, h["status"])
     allowed = {s.id for s in _orderable_skus(db, {line.sku_id for line in order.lines})}
     lines = parse_lines(form.lines, allowed)
+    check_shipped_units(order, lines)
     deposit_type = h["deposit_type"] if h["deposit_type"] in ("percent", "amount") else "percent"
     deposit_value = _decimal(h["deposit_value"], "Deposit")
     total = sum((line.units * line.unit_price for line in lines), start=0)
     check_deposit(deposit_type, deposit_value, total)
     deposit_paid = _date(h["deposit_paid_date"], "deposit paid date")
     balance_paid = _date(h["balance_paid_date"], "balance paid date")
+    check_payment_dates(order_date, deposit_paid, balance_paid)
     ready = _date(h["expected_ready_date"], "expected ready date") or default_ready_date(order_date, supplier)
     files = []
     for upload in form.files:
@@ -260,6 +301,7 @@ def _save(db: Session, order: PurchaseOrder, form: OrderForm, user: User, is_new
     order.packaging_notes = h["packaging_notes"].strip() or None
     apply_lines(order, lines)
     set_status(db, order, h["status"], user)
+    update_order_status(order)  # e.g. Shipped if every unit is already on shipments
     return files
 
 
@@ -382,10 +424,18 @@ def edit_order(
 @router.get("/{order_id}")
 def order_page(order_id: int, request: Request, db: Session = Depends(get_db)):
     order = _get_order(db, order_id)
+    today = local_today()
     return templates.TemplateResponse(
         request,
         "order.html",
-        {"order": order, "statuses": ORDER_STATUSES, "symbols": CURRENCY_SYMBOLS, "today": local_today()},
+        {
+            "order": order,
+            "statuses": status_choices(order),
+            "symbols": CURRENCY_SYMBOLS,
+            "today": today,
+            "can_ship": order.status in SHIPPABLE_ORDER_STATUSES and order.remaining_units > 0,
+            "arrivals": {s.id: arrival_note(s.eta, today) for s in order.shipments},
+        },
     )
 
 
@@ -399,7 +449,9 @@ def change_status(
 ):
     order = _get_order(db, order_id)
     try:
+        check_status_choice(order, status)
         changed = set_status(db, order, status, user)
+        update_order_status(order)
     except OrderError as exc:
         flash(request, str(exc), "error")
     else:
@@ -415,6 +467,9 @@ def delete_order(
     order = _get_order(db, order_id)
     if order.status != "draft":
         flash(request, "Only draft orders can be deleted. Cancel it instead.", "error")
+        return RedirectResponse(f"/orders/{order.id}", status_code=303)
+    if order.shipments:
+        flash(request, "This order has shipments (even if cancelled), so it's kept. Cancel it instead.", "error")
         return RedirectResponse(f"/orders/{order.id}", status_code=303)
     for attachment in order.attachments:
         delete_attachment_file(attachment)

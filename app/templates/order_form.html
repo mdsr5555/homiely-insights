@@ -86,14 +86,16 @@
       <span class="block text-xs text-slate-500 mt-0.5">Deposit: <strong id="deposit-amount" class="tabular-nums">–</strong></span>
     </div>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Deposit paid on</span>
-      <input type="date" name="deposit_paid_date" value="{{ h.deposit_paid_date }}" class="{{ input }}"></label>
+      <input id="deposit_paid_date" type="date" name="deposit_paid_date" value="{{ h.deposit_paid_date }}" min="{{ h.order_date }}" class="{{ input }}">
+      <span class="block text-xs text-slate-500 mt-0.5">Not before the order date.</span></label>
     <div class="min-w-0">
       <span class="text-sm text-slate-600">Balance</span>
       <div class="mt-1 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 font-semibold tabular-nums" id="balance-amount">–</div>
       <span class="block text-xs text-slate-500 mt-0.5">Order total minus the deposit.</span>
     </div>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Balance paid on</span>
-      <input type="date" name="balance_paid_date" value="{{ h.balance_paid_date }}" class="{{ input }}"></label>
+      <input id="balance_paid_date" type="date" name="balance_paid_date" value="{{ h.balance_paid_date }}" min="{{ h.deposit_paid_date or h.order_date }}" class="{{ input }}">
+      <span class="block text-xs text-slate-500 mt-0.5">Not before the order date or the deposit date.</span></label>
   </section>
 
   {# ---------------- Notes and files ---------------- #}
@@ -203,6 +205,20 @@
     recalc();
   });
   orderDate.addEventListener("change", setReadyDefault);
+
+  // Payment dates: not before the order date; the balance not before the deposit either.
+  const depositPaid = document.getElementById("deposit_paid_date");
+  const balancePaid = document.getElementById("balance_paid_date");
+  function setPaymentMins() {
+    depositPaid.min = orderDate.value || "";
+    balancePaid.min = [orderDate.value, depositPaid.value].filter(Boolean).sort().pop() || "";
+    depositPaid.setCustomValidity(depositPaid.value && orderDate.value && depositPaid.value < orderDate.value
+      ? "The deposit paid date can't be before the order date." : "");
+    balancePaid.setCustomValidity(balancePaid.value && balancePaid.min && balancePaid.value < balancePaid.min
+      ? "The balance paid date can't be before the order date or the deposit paid date." : "");
+  }
+  [orderDate, depositPaid, balancePaid].forEach((el) => el.addEventListener("change", setPaymentMins));
+  setPaymentMins();
   ready.addEventListener("input", () => { readyTouched = ready.value !== ""; });
   currency.addEventListener("change", () => { currencyTouched = true; recalc(); });
   form.addEventListener("input", recalc);

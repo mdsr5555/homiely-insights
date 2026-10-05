@@ -7,6 +7,7 @@ from app.db import get_db
 from app.routes.overview import last_sync
 from app.services.forecast import STOCK_TAB_FORECAST_DAYS
 from app.services.orders import production_units
+from app.services.shipments import missing_fba_ids, storage_units, transit_units
 from app.services.sales import (
     forecasts,
     local_today,
@@ -38,6 +39,9 @@ def stock_page(request: Request, q: str = "", sort: str = "low", db: Session = D
     sales = sales_totals(db, ids, today)
     predicted = forecasts(db, ids, today, STOCK_TAB_FORECAST_DAYS)
     production = production_units(db, ids)
+    storage = storage_units(db, ids)
+    transit = transit_units(db, ids)
+    no_fba_id = missing_fba_ids(db, ids)
 
     cards = []
     for sku in skus:
@@ -53,6 +57,9 @@ def stock_page(request: Request, q: str = "", sort: str = "low", db: Session = D
                 "status": status,
                 "forecast": predicted[sku.id],
                 "production": production[sku.id],
+                "storage": storage[sku.id],
+                "transit": transit[sku.id],
+                "no_fba_id": no_fba_id.get(sku.id, []),
                 "rate": rate,
             }
         )

@@ -179,10 +179,17 @@
 {# Order status badge (PLAN.md section 9). #}
 {% macro order_status_badge(order) -%}
 <span class="inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium
-             {{ {'draft': 'bg-slate-100 text-slate-700', 'confirmed': 'bg-sky-100 text-sky-800',
-                 'in_production': 'bg-amber-100 text-amber-800', 'ready': 'bg-emerald-100 text-emerald-800',
-                 'partly_shipped': 'bg-violet-100 text-violet-800', 'shipped': 'bg-indigo-100 text-indigo-800',
-                 'closed': 'bg-slate-200 text-slate-600', 'cancelled': 'bg-red-100 text-red-700'}.get(order.status, 'bg-slate-100 text-slate-700') }}">{{ order.status_label }}</span>
+             {{ {'draft': 'bg-slate-100 text-slate-700', 'in_production': 'bg-amber-100 text-amber-800',
+                 'shipped': 'bg-indigo-100 text-indigo-800', 'completed': 'bg-emerald-100 text-emerald-800',
+                 'cancelled': 'bg-red-100 text-red-700'}.get(order.status, 'bg-slate-100 text-slate-700') }}">{{ order.status_label }}</span>
+{%- endmacro %}
+
+{# Shipment status badge (PLAN.md section 9). #}
+{% macro shipment_status_badge(shipment) -%}
+<span class="inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium
+             {{ {'booked': 'bg-slate-100 text-slate-700', 'in_transit': 'bg-sky-100 text-sky-800',
+                 'delivered': 'bg-violet-100 text-violet-800', 'received': 'bg-emerald-100 text-emerald-800',
+                 'cancelled': 'bg-red-100 text-red-700'}.get(shipment.status, 'bg-slate-100 text-slate-700') }}">{{ shipment.status_label }}</span>
 {%- endmacro %}
 
 {# Money in the order's currency: $1,234.50 / ¥8,000.00 / £12.00 #}

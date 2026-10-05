@@ -131,10 +131,10 @@ def test_inventory_manager_has_no_settings_or_suppliers_in_menu(as_manager, db):
     assert 'action="/logout"' in menu
 
 
-def test_shipments_coming_soon_and_production_moved_to_orders(logged_in, as_manager, db):
+def test_shipments_tab_and_production_moved_to_orders(logged_in, as_manager, db):
     for client in (logged_in, as_manager):
         response = client.get("/shipments")
-        assert response.status_code == 200 and "Coming soon" in response.text
+        assert response.status_code == 200 and "No shipments yet" in response.text
         response = client.get("/production", follow_redirects=False)
         assert response.status_code == 301 and response.headers["location"] == "/orders"
 
@@ -164,11 +164,8 @@ def test_overview_health_and_action_needed(logged_in, as_manager, db):
         action = html.split("Action needed")[1].split("Sales trend")[0]
         assert f'href="/skus/{red.id}"' in action and f'href="/skus/{orange.id}"' not in action
         assert ">7</strong> days left" in action
-        run_out = local_today() + timedelta(days=7)
-        order_by = run_out - timedelta(days=60)
-        assert f"runs out {run_out.day} {run_out:%b}" in action
-        assert f"order by {order_by.day} {order_by:%b}" in action
-        assert "suggested order <strong" in action and ">143</strong>" in action  # 150 - 7
+        assert "runs out" not in action and "order by" not in action  # dates are on the SKU page
+        assert "Suggested order: <strong class=\"tabular-nums\">143</strong> units" in action  # 150 - 7
 
 
 def test_overview_sales_trend_movers_and_best_sellers(logged_in, db):
@@ -284,7 +281,8 @@ def test_stock_card_shows_stock_forecast_and_sales(logged_in, db):
     assert labels[:7] == ["Avail", "Resv", "Inbound", "Unfulf.", "Storage", "Transit", "Production"]
     assert "In prod." not in html and "Units sold in last" not in html
     assert ">1,234</div>" in html
-    assert html.count(">N/A</div>") == 1  # Transit; Storage shows 0
+    assert ">N/A</div>" not in html  # Storage, Transit and Production are real figures now
+    assert f'href="/shipments?sku_id={orange.id}&amp;open=1"' in html  # Transit lists the shipments
     # Production: units on open orders (none yet), linking to them.
     assert f'href="/orders?sku_id={orange.id}&amp;open=1"' in html
     # 3 a day for 100 days -> 270 in the next 90 days.

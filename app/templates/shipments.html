@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% from "_macros.html" import sku_image, shipment_status_badge %}
+{% from "_icons.html" import icon %}
+{% block title %}Shipments · Homiely Insights{% endblock %}
+{% block content %}
+{% set editor = can(me, 'edit_shipments') %}
+<div class="flex flex-wrap items-center justify-between gap-3 mb-1">
+  <h1 class="text-2xl font-semibold">Shipments</h1>
+  {% if editor %}
+  <a href="/shipments/new" class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 text-white font-medium px-4 py-2.5 text-sm hover:bg-emerald-700">
+    {{ icon('plus', 'w-4 h-4') }} New shipment
+  </a>
+  {% endif %}
+</div>
+<p class="text-sm text-slate-500 mb-4">Goods on their way from suppliers to Amazon UK, Amazon FR or our storage unit; ones on the way first. Units not yet received count as <strong class="font-medium">Transit</strong> on the Stock tab.</p>
+
+{# Works without JavaScript (press Enter); with htmx the list updates as you type. #}
+<form method="get" action="/shipments" role="search" class="flex flex-wrap items-center gap-2 mb-3"
+      hx-get="/shipments" hx-trigger="input changed delay:300ms from:#q, change from:#destination, change from:#status, submit"
+      hx-target="#shipment-list" hx-select="#shipment-list" hx-swap="outerHTML" hx-push-url="true">
+  {% if sku %}<input type="hidden" name="sku_id" value="{{ sku.id }}">{% endif %}
+  {% if open %}<input type="hidden" name="open" value="true">{% endif %}
+  <label class="relative flex-1 min-w-[12rem]">
+    <span class="sr-only">Search</span>
+    <span class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-slate-400">{{ icon('search', 'w-4 h-4') }}</span>
+    <input id="q" type="search" name="q" value="{{ q }}" placeholder="Shipment, PO, SKU or tracking number…" autocomplete="off"
+           class="w-full h-9 rounded-full border border-slate-300 bg-white pl-8 pr-3 text-base sm:text-sm">
+  </label>
+  <label><span class="sr-only">Destination</span>
+    <select id="destination" name="destination" class="h-9 max-w-[10rem] rounded-full border border-slate-300 bg-white px-3 text-sm">
+      <option value="">All destinations</option>
+      {% for value, label in destinations.items() %}<option value="{{ value }}" {{ 'selected' if value == destination }}>{{ label }}</option>{% endfor %}
+    </select></label>
+  <label><span class="sr-only">Status</span>
+    <select id="status" name="status" class="h-9 max-w-[10rem] rounded-full border border-slate-300 bg-white px-3 text-sm">
+      <option value="">All statuses</option>
+      {% for value, label in statuses.items() %}<option value="{{ value }}" {{ 'selected' if value == status }}>{{ label }}</option>{% endfor %}
+    </select></label>
+  <noscript><button class="h-9 rounded-full border border-slate-300 px-4 text-sm">Apply</button></noscript>
+</form>
+
+{% if sku or open %}
+<div class="flex flex-wrap items-center gap-2 mb-3 text-sm">
+  {% if sku %}
+  <span class="inline-flex items-center gap-2 rounded-full bg-emerald-50 border border-emerald-200 pl-1 pr-3 py-0.5">
+    {{ sku_image(sku, "w-6 h-6") }} <span>SKU <span class="font-mono">{{ sku.seller_sku }}</span></span>
+  </span>
+  {% endif %}
+  {% if open %}<span class="rounded-full bg-emerald-50 border border-emerald-200 px-3 py-0.5">On the way (not yet received)</span>{% endif %}
+  <a href="/shipments" class="text-emerald-700 underline">Show all shipments</a>
+</div>
+{% endif %}
+
+<div id="shipment-list">
+  {% if shipments %}
+  <ul class="grid gap-3">
+    {% for s in shipments %}
+    {% set line_skus = s.lines|map(attribute='sku')|list %}
+    {% set note, overdue = arrivals[s.id] %}
+    <li class="rounded-xl bg-white border {{ 'border-red-300' if s.in_transit and overdue else 'border-slate-200' }} hover:border-emerald-300 {{ 'opacity-60' if s.status == 'cancelled' }}">
+      <a href="/shipments/{{ s.id }}" class="block p-3 sm:p-4">
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span class="font-mono font-semibold">{{ s.shipment_number }}</span>
+          {{ shipment_status_badge(s) }}
+          <span class="text-sm text-slate-600">{{ s.destination_label }}</span>
+          <span class="text-xs text-slate-500 font-mono">{{ s.order.po_number }}</span>
+          {% if s.in_transit %}
+          <span class="ml-auto text-sm {{ 'text-red-700 font-semibold' if overdue else 'text-slate-600' }}">{{ note }}</span>
+          {% endif %}
+        </div>
+        <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div class="flex items-center -space-x-1.5" aria-label="SKUs: {{ line_skus|map(attribute='seller_sku')|join(', ') }}">
+            {% for sku in line_skus[:5] %}<span class="rounded-lg ring-2 ring-white" title="{{ sku.seller_sku }}">{{ sku_image(sku, "w-9 h-9") }}</span>{% endfor %}
+            {% if line_skus|length > 5 %}<span class="w-9 h-9 rounded-lg ring-2 ring-white bg-slate-100 text-xs text-slate-600 flex items-center justify-center">+{{ line_skus|length - 5 }}</span>{% endif %}
+          </div>
+          <dl class="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+            <div><dt class="sr-only">Units</dt><dd><strong class="tabular-nums">{{ s.total_units|num }}</strong> units</dd></div>
+            {% if s.cartons %}<div><dt class="sr-only">Cartons</dt><dd class="tabular-nums">{{ s.cartons|num }} carton{{ 's' if s.cartons != 1 }}</dd></div>{% endif %}
+            {% if s.courier_label %}<div><dt class="sr-only">Courier</dt><dd class="text-slate-600">{{ s.courier_label }}</dd></div>{% endif %}
+            <div><dt class="sr-only">ETA</dt><dd class="text-slate-600">ETA {{ s.eta|shortdate if s.eta else 'not set' }}</dd></div>
+          </dl>
+        </div>
+        {% if s.needs_fba_id %}
+        <p class="mt-2 inline-flex items-center gap-1 text-xs text-amber-800">{{ icon('alert', 'w-3.5 h-3.5') }} Add the FBA shipment ID, so units Amazon already shows as Inbound aren't counted twice.</p>
+        {% endif %}
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="rounded-xl bg-white border border-slate-200 p-6 text-center text-slate-500">
+    {% if q or destination or status or sku or open %}No shipments match. <a href="/shipments" class="text-emerald-700 underline">Show all shipments</a>
+    {% elif editor %}No shipments yet. <a href="/shipments/new" class="text-emerald-700 underline">Create the first one</a>, or use <strong class="font-medium">Create shipment</strong> on an order.
+    {% else %}No shipments yet.{% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

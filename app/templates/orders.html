@@ -12,7 +12,7 @@
   </a>
   {% endif %}
 </div>
-<p class="text-sm text-slate-500 mb-4">Purchase orders to our goods suppliers, newest first. Units on confirmed, in-production and ready orders count as <strong class="font-medium">Production</strong> on the Stock tab.</p>
+<p class="text-sm text-slate-500 mb-4">Purchase orders to our goods suppliers, newest first. Units on in-production orders that aren't on a shipment yet count as <strong class="font-medium">Production</strong> on the Stock tab.</p>
 
 {# Works without JavaScript (press Enter); with htmx the list updates as you type. #}
 <form method="get" action="/orders" role="search" class="flex flex-wrap items-center gap-2 mb-3"
@@ -46,7 +46,7 @@
     {{ sku_image(sku, "w-6 h-6") }} <span>SKU <span class="font-mono">{{ sku.seller_sku }}</span></span>
   </span>
   {% endif %}
-  {% if open %}<span class="rounded-full bg-emerald-50 border border-emerald-200 px-3 py-0.5">Confirmed, in production or ready</span>{% endif %}
+  {% if open %}<span class="rounded-full bg-emerald-50 border border-emerald-200 px-3 py-0.5">In production</span>{% endif %}
   <a href="/orders" class="text-emerald-700 underline">Show all orders</a>
 </div>
 {% endif %}
@@ -61,6 +61,7 @@
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span class="font-mono font-semibold">{{ order.po_number }}</span>
           {{ order_status_badge(order) }}
+          {% if order.status == 'in_production' and order.shipped_units %}<span class="text-xs text-slate-600 tabular-nums">{{ order.shipped_units|num }} / {{ order.total_units|num }} shipped</span>{% endif %}
           <span class="text-sm text-slate-600 truncate min-w-0">{{ order.supplier.name }}</span>
           <span class="ml-auto text-xs text-slate-500">Ordered {{ order.order_date|shortdate }}</span>
         </div>

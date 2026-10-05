@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import stock_table, sku_image, status_dot, channel_sales_table, order_status_badge %}
+{% from "_macros.html" import stock_table, sku_image, status_dot, channel_sales_table, order_status_badge, shipment_status_badge %}
 {% block title %}{{ sku.seller_sku }} · Homiely Insights{% endblock %}
 {% block content %}
 <a href="/products" class="text-sm text-slate-500 hover:underline">← Products</a>
@@ -39,7 +39,7 @@
   </dl>
   {% endif %}
   {% if status.check_manually %}<p class="text-xs text-amber-700 mt-2">Check manually: this is based on limited or patchy sales history.</p>{% endif %}
-  <p class="text-xs text-slate-500 mt-2">Based on {{ status.pipeline|num }} units we have or have coming (Amazon available, reserved and inbound, plus units on confirmed, in-production and ready orders; storage and transit count once those features exist).</p>
+  <p class="text-xs text-slate-500 mt-2">Based on {{ status.pipeline|num }} units we have or have coming (Amazon available, reserved and inbound, plus storage, transit and production).</p>
 </section>
 
 <section class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
@@ -72,6 +72,28 @@
   </ul>
   {% else %}
   <p class="text-sm text-slate-500">No open purchase orders for this SKU.</p>
+  {% endif %}
+</section>
+
+<section id="on-the-way" class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
+  <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2">
+    <h2 class="text-sm font-medium text-slate-500">Shipments on the way</h2>
+    <a href="/shipments?sku_id={{ sku.id }}" class="text-xs text-emerald-700 underline">All shipments for this SKU</a>
+  </div>
+  {% if on_the_way %}
+  <ul class="divide-y divide-slate-100 text-sm">
+    {% for s, units, note, overdue in on_the_way %}
+    <li class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
+      <a href="/shipments/{{ s.id }}" class="font-mono font-medium text-emerald-800 underline">{{ s.shipment_number }}</a>
+      {{ shipment_status_badge(s) }}
+      <span>{{ s.destination_label }}</span>
+      <span class="tabular-nums">{{ units|num }} unit{{ 's' if units != 1 }}</span>
+      <span class="ml-auto {{ 'text-red-700 font-medium' if overdue else 'text-slate-500' }}">{{ note }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="text-sm text-slate-500">Nothing on the way for this SKU.</p>
   {% endif %}
 </section>
 

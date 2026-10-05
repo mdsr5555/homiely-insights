@@ -15,6 +15,7 @@ from app.services.forecast import (
     stock_coverage,
 )
 from app.services.orders import orders_for_sku
+from app.services.shipments import arrival_note, shipments_for_sku
 from app.services.sales import (
     forecasts,
     latest_snapshot,
@@ -85,6 +86,7 @@ def sku_page(
             "same_asin": same_asin,
             "shares_stock": shares_stock,
             "open_orders": orders_for_sku(db, sku.id),
+            "on_the_way": [(s, units, *arrival_note(s.eta, local_today())) for s, units in shipments_for_sku(db, sku.id)],
             "periods": PERIODS,
             "sales_by_channel": sales_by_channel(db, [sku.id], local_today())[sku.id],
             "selected_days": days or DEFAULT_FORECAST_DAYS,

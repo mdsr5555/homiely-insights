@@ -1,0 +1,155 @@
+{% extends "base.html" %}
+{% from "_macros.html" import sku_image, shipment_status_badge %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ s.shipment_number }} · Homiely Insights{% endblock %}
+{% block content %}
+{% set editor = can(me, 'edit_shipments') %}
+{% set note, overdue = arrival %}
+<a href="/shipments" class="text-sm text-slate-500 hover:underline">← Shipments</a>
+
+<div class="flex flex-wrap items-center gap-x-3 gap-y-2 mt-2 mb-1">
+  <h1 class="text-2xl font-semibold font-mono">{{ s.shipment_number }}</h1>
+  {{ shipment_status_badge(s) }}
+  {% if s.in_transit %}<span class="text-sm {{ 'text-red-700 font-semibold' if overdue else 'text-slate-600' }}">{{ note }}</span>{% endif %}
+  {% if editor and s.status != 'cancelled' %}
+  <div class="ml-auto flex flex-wrap gap-2">
+    <a href="/shipments/{{ s.id }}/edit" class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50">{{ icon('pencil', 'w-4 h-4') }} Edit</a>
+  </div>
+  {% endif %}
+</div>
+<p class="text-slate-600 mb-4">
+  {{ s.destination_label }} · order <a href="/orders/{{ s.order.id }}" class="font-mono underline">{{ s.order.po_number }}</a> from {{ s.order.supplier.name }}
+</p>
+
+{% if s.needs_fba_id %}
+<div class="mb-4 flex items-start gap-2 rounded-lg px-4 py-3 text-sm bg-amber-50 text-amber-900 border border-amber-200">
+  {{ icon('alert', 'w-4 h-4 mt-0.5') }}
+  <span>No FBA shipment ID yet. Until you add one, these units stay in <strong class="font-medium">Transit</strong> on the Stock tab, and once Amazon starts receiving them they may also show as Inbound (counted twice).{% if editor %} <a href="/shipments/{{ s.id }}/edit" class="underline">Add it</a>.{% endif %}</span>
+</div>
+{% endif %}
+
+<dl class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-4 text-sm">
+  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Dispatched</dt><dd class="font-medium">{{ s.dispatch_date|shortdate if s.dispatch_date else '–' }}</dd></div>
+  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">ETA</dt><dd class="font-medium {{ 'text-red-700' if s.in_transit and overdue }}">{{ s.eta|shortdate if s.eta else '–' }}</dd></div>
+  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Units</dt><dd class="font-semibold tabular-nums">{{ s.total_units|num }}{% if s.total_received is not none %} <span class="font-normal text-slate-500">({{ s.total_received|num }} received)</span>{% endif %}</dd></div>
+  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Cartons</dt><dd class="font-medium tabular-nums">{{ s.cartons|num if s.cartons is not none else '–' }}</dd></div>
+  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Carton size</dt><dd class="font-medium">{% if s.carton_length_cm and s.carton_width_cm and s.carton_height_cm %}{{ s.carton_length_cm|plain }} × {{ s.carton_width_cm|plain }} × {{ s.carton_height_cm|plain }} cm{% else %}–{% endif %}</dd></div>
+  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Total weight</dt><dd class="font-medium">{{ (s.weight_kg|plain ~ ' kg') if s.weight_kg else '–' }}</dd></div>
+</dl>
+
+<div class="grid gap-4 lg:grid-cols-2 mb-4">
+  <section class="rounded-xl bg-white border border-slate-200 p-4">
+    <h2 class="text-lg font-semibold mb-2">Transport</h2>
+    <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+      <dt class="text-slate-500">Forwarder</dt><dd>{{ s.forwarder.name if s.forwarder else '–' }}{% if s.forwarder_ref %} · <span class="font-mono">{{ s.forwarder_ref }}</span>{% endif %}</dd>
+      <dt class="text-slate-500">Mode</dt><dd>{{ s.transport_label or '–' }}</dd>
+      <dt class="text-slate-500">Vessel / voyage</dt><dd>{{ [s.vessel, s.voyage]|select|join(' / ') or '–' }}</dd>
+      <dt class="text-slate-500">Courier</dt><dd>{{ s.courier_label or '–' }}</dd>
+      {% if s.is_amazon %}
+      <dt class="text-slate-500">FBA shipment</dt>
+      <dd>
+        {% if s.fba_shipment_id %}<span class="font-mono">{{ s.fba_shipment_id }}</span>
+          {% if s.amazon_status %} · Amazon: <strong class="font-medium">{{ s.amazon_status|replace('_', ' ')|lower|capitalize }}</strong>{% endif %}
+          {% if s.amazon_checked_at %}<span class="block text-xs text-slate-500">Checked {{ s.amazon_checked_at|localtime }}{% if s.amazon_counts_it %}: Amazon counts these units as Inbound, so they're not in Transit.{% endif %}</span>
+          {% else %}<span class="block text-xs text-slate-500">Not checked with Amazon yet (it happens with each stock update).</span>{% endif %}
+        {% else %}–{% endif %}
+      </dd>
+      {% endif %}
+    </dl>
+    <h3 class="text-xs font-medium text-slate-500 mt-3 mb-1">Tracking</h3>
+    {% if tracking %}
+    <ul class="flex flex-wrap gap-2 text-sm">
+      {% for number, url in tracking %}
+      <li>{% if url %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 font-mono text-emerald-800 hover:bg-emerald-50">{{ number }} {{ icon('external', 'w-3 h-3') }}</a>
+          {% else %}<span class="inline-block rounded-full bg-slate-100 px-2.5 py-1 font-mono">{{ number }}</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="text-sm text-slate-500">No tracking numbers.</p>{% endif %}
+  </section>
+
+  <section class="rounded-xl bg-white border border-slate-200 p-4">
+    <h2 class="text-lg font-semibold mb-2">Status</h2>
+    {% if editor and s.status not in ('received', 'cancelled') %}
+    <form method="post" action="/shipments/{{ s.id }}/status" class="flex flex-wrap items-center gap-2 mb-3"
+          onsubmit="return this.status.value !== 'cancelled' || confirm('Cancel this shipment? Its units go back to the order as not shipped.')">
+      <label class="sr-only" for="status">New status</label>
+      <select id="status" name="status" class="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white">
+        {% for value, label in statuses.items() %}<option value="{{ value }}" {{ 'selected' if value == s.status }}>{{ label }}</option>{% endfor %}
+      </select>
+      <button class="rounded-lg border border-slate-300 px-4 py-2 text-sm hover:bg-slate-50">Change status</button>
+    </form>
+    {% endif %}
+    <h3 class="text-xs font-medium text-slate-500 mb-1">History</h3>
+    <ol class="text-sm divide-y divide-slate-100">
+      {% for h in s.history|sort(attribute='id', reverse=true) %}
+      <li class="py-1.5 flex flex-wrap gap-x-2">
+        <span>{% if h.from_label %}{{ h.from_label }} → {% else %}Created as {% endif %}<strong class="font-medium">{{ h.to_label }}</strong></span>
+        <span class="text-slate-500">{{ h.user_name or 'someone' }} · {{ h.created_at|localtime }}</span>
+      </li>
+      {% endfor %}
+    </ol>
+  </section>
+</div>
+
+{# ---------------- Contents and receiving ---------------- #}
+<section id="receive" class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
+  <h2 class="text-lg font-semibold mb-2">Contents</h2>
+  {% set receiving = editor and s.status not in ('received', 'cancelled') %}
+  {% if receiving %}<form method="post" action="/shipments/{{ s.id }}/receive" id="receive-form"
+        onsubmit="return confirm('Mark {{ s.shipment_number }} received with these units?{{ ' They will be added to storage.' if s.destination == 'private_uk' }}')">{% endif %}
+  <ul class="divide-y divide-slate-100">
+    {% for line in s.lines %}
+    <li class="flex items-center gap-3 py-2">
+      {{ sku_image(line.sku, "w-10 h-10") }}
+      <div class="min-w-0 flex-1">
+        <a href="/skus/{{ line.sku.id }}" class="font-mono font-medium text-sm hover:underline break-all">{{ line.sku.seller_sku }}</a>
+        <div class="text-xs text-slate-500 truncate">{{ line.sku.title or '' }}</div>
+      </div>
+      <div class="text-right text-sm tabular-nums">
+        <div><strong>{{ line.units|num }}</strong> shipped</div>
+        {% if line.received_units is not none %}
+        <div class="{{ 'text-red-700 font-medium' if line.shortfall else 'text-emerald-700' }}">{{ line.received_units|num }} received{% if line.shortfall %} ({{ line.shortfall|num }} short){% endif %}</div>
+        {% endif %}
+      </div>
+      {% if receiving %}
+      <input type="hidden" name="line_id" value="{{ line.id }}">
+      <label class="w-24 shrink-0"><span class="sr-only">Units of {{ line.sku.seller_sku }} received</span>
+        <input name="received" value="{{ line.units }}" type="number" min="0" step="1" inputmode="numeric" required data-shipped="{{ line.units }}"
+               class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-right tabular-nums text-base sm:text-sm bg-white data-[short]:border-red-400 data-[short]:bg-red-50"></label>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% if receiving %}
+    <div class="mt-3 flex flex-wrap items-center gap-3">
+      <p id="shortfall" class="text-sm text-red-700 font-medium" aria-live="polite"></p>
+      <button class="ml-auto rounded-lg bg-emerald-600 text-white font-medium px-4 py-2 text-sm hover:bg-emerald-700">Mark received</button>
+    </div>
+    <p class="text-xs text-slate-500 mt-1">Enter the units that actually arrived (filled in with the units shipped).{% if s.destination == 'private_uk' %} They're added to the storage unit's stock.{% endif %}</p>
+  </form>
+  <script>
+  (function () {
+    const form = document.getElementById("receive-form");
+    function check() {
+      let short = 0;
+      form.querySelectorAll("[data-shipped]").forEach((i) => {
+        const gap = Number(i.dataset.shipped) - (parseInt(i.value, 10) || 0);
+        i.toggleAttribute("data-short", gap > 0);
+        if (gap > 0) short += gap;
+      });
+      document.getElementById("shortfall").textContent = short ? short.toLocaleString("en-GB") + " units short" : "";
+    }
+    form.addEventListener("input", check);
+    check();
+  })();
+  </script>
+  {% endif %}
+</section>
+
+{% if s.notes %}
+<section class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
+  <h2 class="text-sm font-medium text-slate-500 mb-1">Notes</h2>
+  <p class="text-sm whitespace-pre-line break-words">{{ s.notes }}</p>
+</section>
+{% endif %}
+{% endblock %}

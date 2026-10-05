@@ -19,6 +19,7 @@ from app.routes import (
     overview,
     products,
     settings,
+    shipments,
     skus,
     stock,
     suppliers,
@@ -60,6 +61,7 @@ app.include_router(skus.router)
 app.include_router(settings.router)
 app.include_router(users.router)
 app.include_router(notifications.router)
+app.include_router(shipments.router)
 app.include_router(orders.router)
 app.include_router(suppliers.router)
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")

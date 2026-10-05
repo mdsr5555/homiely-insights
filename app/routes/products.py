@@ -32,14 +32,16 @@ def products_page(
     q: str = "",
     ticked: bool = False,
     archived: bool = False,
+    fbm: bool = False,
     db: Session = Depends(get_db),
 ):
-    skus = listed_skus(db, search=q, only_ticked=ticked, archived=archived)
+    # FBA SKUs only, unless "Show FBM" is ticked.
+    skus = listed_skus(db, search=q, only_ticked=ticked, archived=archived, include_fbm=fbm)
     stock = stock_by_sku(latest_stock(db, [s.id for s in skus]))
     return templates.TemplateResponse(
         request,
         "products.html",
-        {"skus": skus, "stock": stock, "q": q, "ticked": ticked, "archived": archived},
+        {"skus": skus, "stock": stock, "q": q, "ticked": ticked, "archived": archived, "fbm": fbm},
     )
 
 

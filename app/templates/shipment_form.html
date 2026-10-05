@@ -1,0 +1,181 @@
+{% extends "base.html" %}
+{% from "_macros.html" import sku_image %}
+{% block title %}{{ shipment.shipment_number if shipment else 'New shipment' }} · Homiely Insights{% endblock %}
+{% block content %}
+{% set input = "mt-1 w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white" %}
+{% set locked = shipment and shipment.status == 'received' %}
+<a href="{{ '/shipments/' ~ shipment.id if shipment else '/shipments' }}" class="text-sm text-slate-500 hover:underline">← {{ shipment.shipment_number if shipment else 'Shipments' }}</a>
+<h1 class="text-2xl font-semibold mt-2 mb-4">{{ 'Edit ' ~ shipment.shipment_number if shipment else 'New shipment' }}</h1>
+
+{% if error %}<div class="mb-4 rounded-lg px-4 py-3 text-sm bg-red-50 text-red-800 border border-red-200" role="alert">{{ error }} Nothing was saved.</div>{% endif %}
+
+{% if not order %}
+{# Step 1 (new shipments): choose the order. Works without JavaScript. #}
+<form method="get" action="/shipments/new" class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 max-w-xl">
+  <label class="block min-w-0"><span class="text-sm text-slate-600">Order</span>
+    <select name="order_id" required class="{{ input }}">
+      <option value="">Choose an order…</option>
+      {% for o in orders %}<option value="{{ o.id }}">{{ o.po_number }} · {{ o.supplier.name }} · {{ o.remaining_units|num }} units left</option>{% endfor %}
+    </select></label>
+  {% if not orders %}<p class="text-sm text-slate-500">No orders are in production with units left to ship. Set an order to <strong class="font-medium">In production</strong> first.</p>{% endif %}
+  <div><button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2.5 hover:bg-emerald-700" {{ 'disabled' if not orders }}>Continue</button></div>
+</form>
+{% else %}
+
+<form id="shipment-form" method="post" action="{{ '/shipments/' ~ shipment.id ~ '/edit' if shipment else '/shipments/new' }}" class="grid gap-4">
+  <input type="hidden" name="order_id" value="{{ order.id }}">
+
+  {# ---------------- Order and route ---------------- #}
+  <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
+    <div class="min-w-0">
+      <span class="text-sm text-slate-600">Shipment number</span>
+      <div class="mt-1 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2 font-mono text-sm text-slate-700">{{ shipment.shipment_number if shipment else 'SH-… (given when saved)' }}</div>
+    </div>
+    <div class="min-w-0">
+      <span class="text-sm text-slate-600">Order</span>
+      <div class="mt-1 flex items-center gap-2 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm">
+        <a href="/orders/{{ order.id }}" class="font-mono font-medium text-emerald-800 underline">{{ order.po_number }}</a>
+        {% if not shipment %}<a href="/shipments/new" class="ml-auto text-xs text-slate-500 underline">change</a>{% endif %}
+      </div>
+    </div>
+    <div class="min-w-0">
+      <span class="text-sm text-slate-600">Supplier</span>
+      <div class="mt-1 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm truncate">{{ order.supplier.name }}</div>
+    </div>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Destination</span>
+      <select id="destination" name="destination" class="{{ input }}">
+        {% for value, label in destinations.items() %}<option value="{{ value }}" {{ 'selected' if value == v.destination }}>{{ label }}</option>{% endfor %}
+      </select></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Freight forwarder</span>
+      <select name="forwarder_id" class="{{ input }}">
+        <option value="">None / not yet</option>
+        {% for f in forwarders %}<option value="{{ f.id }}" {{ 'selected' if f.id|string == v.forwarder_id }}>{{ f.name }}{{ ' (deactivated)' if not f.active }}</option>{% endfor %}
+      </select>
+      {% if not forwarders %}<span class="block text-xs text-slate-500 mt-0.5">Add forwarders on the Suppliers page (type: Freight forwarder).</span>{% endif %}</label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Forwarder reference</span>
+      <input name="forwarder_ref" value="{{ v.forwarder_ref }}" maxlength="100" placeholder="e.g. J10080025" autocomplete="off" class="{{ input }}"></label>
+  </section>
+
+  {# ---------------- Contents ---------------- #}
+  <section class="rounded-xl bg-white border border-slate-200 p-4">
+    <h2 class="text-lg font-semibold mb-1">Contents</h2>
+    <p class="text-sm text-slate-500 mb-3">
+      {% if locked %}This shipment has been received, so its contents can't change.
+      {% else %}Filled in with what's left to ship (or the planned split for this destination). Change as needed; a SKU can't ship more than is left.{% endif %}
+    </p>
+    <ul class="divide-y divide-slate-100">
+      {% for row in rows %}
+      <li class="flex items-center gap-3 py-2" data-content-row
+          {% for dest, units in row.defaults.items() %}data-default-{{ dest }}="{{ units }}" {% endfor %}>
+        {{ sku_image(row.sku, "w-10 h-10") }}
+        <div class="min-w-0 flex-1">
+          <div class="font-mono font-medium text-sm truncate">{{ row.sku.seller_sku }}</div>
+          <div class="text-xs text-slate-500">{{ row.remaining|num }} left to ship</div>
+        </div>
+        <input type="hidden" name="line_sku" value="{{ row.sku.id }}">
+        <label class="w-24 shrink-0"><span class="sr-only">Units of {{ row.sku.seller_sku }}</span>
+          <input name="line_units" value="{{ row.value }}" type="number" min="0" max="{{ row.remaining }}" step="1" inputmode="numeric"
+                 data-units {{ 'disabled' if locked }}
+                 class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-right tabular-nums text-base sm:text-sm bg-white disabled:bg-slate-50"></label>
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="mt-2 text-sm text-right"><span id="total-units" class="font-semibold tabular-nums">0</span> units</p>
+  </section>
+
+  {# ---------------- Cartons and transport ---------------- #}
+  <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 grid-cols-2 sm:grid-cols-5">
+    <h2 class="col-span-2 sm:col-span-5 text-lg font-semibold">Cartons and transport</h2>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Cartons</span>
+      <input name="cartons" value="{{ v.cartons }}" type="number" min="0" step="1" inputmode="numeric" class="{{ input }}"></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Length (cm)</span>
+      <input name="carton_length" value="{{ v.carton_length }}" type="number" min="0" step="0.1" inputmode="decimal" class="{{ input }}"></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Width (cm)</span>
+      <input name="carton_width" value="{{ v.carton_width }}" type="number" min="0" step="0.1" inputmode="decimal" class="{{ input }}"></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Height (cm)</span>
+      <input name="carton_height" value="{{ v.carton_height }}" type="number" min="0" step="0.1" inputmode="decimal" class="{{ input }}"></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Total weight (kg)</span>
+      <input name="weight_kg" value="{{ v.weight_kg }}" type="number" min="0" step="0.01" inputmode="decimal" class="{{ input }}"></label>
+    <p class="col-span-2 sm:col-span-5 text-xs text-slate-500 -mt-1">Filled in from the order's packing details where known.</p>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Mode</span>
+      <select name="transport_mode" class="{{ input }}">
+        <option value="">–</option>
+        {% for value, label in modes.items() %}<option value="{{ value }}" {{ 'selected' if value == v.transport_mode }}>{{ label }}</option>{% endfor %}
+      </select></label>
+    <label class="block min-w-0 col-span-1 sm:col-span-2"><span class="text-sm text-slate-600">Vessel</span>
+      <input name="vessel" value="{{ v.vessel }}" maxlength="200" autocomplete="off" class="{{ input }}"></label>
+    <label class="block min-w-0 col-span-2 sm:col-span-2"><span class="text-sm text-slate-600">Voyage</span>
+      <input name="voyage" value="{{ v.voyage }}" maxlength="100" autocomplete="off" class="{{ input }}"></label>
+    <label class="block min-w-0 col-span-1 sm:col-span-2"><span class="text-sm text-slate-600">Dispatch date</span>
+      <input id="dispatch_date" type="date" name="dispatch_date" value="{{ v.dispatch_date }}" class="{{ input }}"></label>
+    <label class="block min-w-0 col-span-1 sm:col-span-2"><span class="text-sm text-slate-600">ETA</span>
+      <input id="eta" type="date" name="eta" value="{{ v.eta }}" min="{{ v.dispatch_date }}" class="{{ input }}">
+      <span class="block text-xs text-slate-500 mt-0.5">Dispatch + 60 days unless you change it; not before dispatch.</span></label>
+  </section>
+
+  {# ---------------- Last mile ---------------- #}
+  <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 sm:grid-cols-2">
+    <h2 class="sm:col-span-2 text-lg font-semibold">Delivery</h2>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Courier (last mile)</span>
+      <select name="courier" class="{{ input }}">
+        <option value="">–</option>
+        {% for value, label in couriers.items() %}<option value="{{ value }}" {{ 'selected' if value == v.courier }}>{{ label }}</option>{% endfor %}
+      </select></label>
+    <label id="fba-field" class="block min-w-0" {{ 'hidden' if v.destination == 'private_uk' }}><span class="text-sm text-slate-600">FBA shipment ID</span>
+      <input name="fba_shipment_id" value="{{ v.fba_shipment_id }}" maxlength="20" placeholder="e.g. FBA15K2X9QZ1" autocomplete="off" class="{{ input }} font-mono uppercase">
+      <span class="block text-xs text-slate-500 mt-0.5">From Seller Central. Lets the app see when Amazon counts these units as Inbound, so they aren't counted twice.</span></label>
+    <label class="block min-w-0 sm:col-span-2"><span class="text-sm text-slate-600">Tracking numbers</span>
+      <textarea name="tracking" rows="3" class="{{ input }} font-mono" placeholder="Paste them here: one per line, or separated by spaces">{{ v.tracking }}</textarea></label>
+    <label class="block min-w-0 sm:col-span-2"><span class="text-sm text-slate-600">Notes</span>
+      <textarea name="notes" rows="3" maxlength="5000" class="{{ input }}">{{ v.notes }}</textarea></label>
+  </section>
+
+  <div class="flex flex-wrap items-center gap-3">
+    <button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2.5 hover:bg-emerald-700">{{ 'Save shipment' if shipment else 'Create shipment' }}</button>
+    <a href="{{ '/shipments/' ~ shipment.id if shipment else '/shipments' }}" class="rounded-lg border border-slate-300 px-4 py-2.5 text-slate-700 hover:bg-slate-50">Cancel</a>
+  </div>
+</form>
+
+<script>
+(function () {
+  const form = document.getElementById("shipment-form");
+  const destination = document.getElementById("destination");
+  const dispatch = document.getElementById("dispatch_date");
+  const eta = document.getElementById("eta");
+  const isNew = {{ (shipment is none)|tojson }};
+  let etaTouched = !isNew;
+  const touched = new Set();
+
+  function total() {
+    let sum = 0;
+    form.querySelectorAll("[data-units]").forEach((i) => { sum += parseInt(i.value, 10) || 0; });
+    document.getElementById("total-units").textContent = sum.toLocaleString("en-GB");
+  }
+  form.querySelectorAll("[data-units]").forEach((i) => i.addEventListener("input", () => { touched.add(i); total(); }));
+
+  // A new destination: suggest its units (the planned split), unless you've typed your own.
+  destination.addEventListener("change", () => {
+    document.getElementById("fba-field").hidden = destination.value === "private_uk";
+    if (!isNew) return;
+    form.querySelectorAll("[data-content-row]").forEach((row) => {
+      const input = row.querySelector("[data-units]");
+      if (!touched.has(input)) input.value = row.getAttribute("data-default-" + destination.value) || 0;
+    });
+    total();
+  });
+
+  // ETA: dispatch + 60 days until you set it yourself; never before dispatch.
+  eta.addEventListener("input", () => { etaTouched = eta.value !== ""; });
+  dispatch.addEventListener("change", () => {
+    eta.min = dispatch.value || "";
+    if (!etaTouched && dispatch.value) {
+      const d = new Date(dispatch.value + "T00:00:00Z");
+      d.setUTCDate(d.getUTCDate() + 60);
+      eta.value = d.toISOString().slice(0, 10);
+    }
+  });
+  total();
+})();
+</script>
+{% endif %}
+{% endblock %}

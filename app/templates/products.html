@@ -12,7 +12,7 @@
 
 {# Works without JavaScript (press Enter); with htmx the list updates as you type. #}
 <form method="get" action="/products" class="flex flex-col sm:flex-row sm:items-center gap-3 mb-4"
-      hx-get="/products" hx-trigger="input changed delay:300ms from:#q, change from:#ticked, change from:#archived, submit"
+      hx-get="/products" hx-trigger="input changed delay:300ms from:#q, change from:#ticked, change from:#archived, change from:#fbm, submit"
       hx-target="#sku-list" hx-select="#sku-list" hx-swap="outerHTML" hx-push-url="true">
   <input id="q" type="search" name="q" value="{{ q }}" placeholder="Search SKU or title…" autocomplete="off"
          class="w-full sm:flex-1 min-w-0 rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white">
@@ -25,11 +25,15 @@
       <input id="archived" type="checkbox" name="archived" value="true" {{ 'checked' if archived }} class="h-5 w-5 accent-emerald-600">
       Show archived
     </label>
+    <label class="inline-flex items-center gap-2 text-sm cursor-pointer select-none" title="FBM = fulfilled by merchant (you ship it). By default only FBA SKUs are listed.">
+      <input id="fbm" type="checkbox" name="fbm" value="true" {{ 'checked' if fbm }} class="h-5 w-5 accent-emerald-600">
+      Show FBM
+    </label>
   </div>
 </form>
 
 <div id="sku-list">
-  <p class="text-xs text-slate-500 mb-2">{{ skus|length }} {{ 'archived ' if archived }}SKU{{ 's' if skus|length != 1 }}{% if q or ticked %} matching{% endif %}</p>
+  <p class="text-xs text-slate-500 mb-2">{{ skus|length }} {{ 'archived ' if archived }}SKU{{ 's' if skus|length != 1 }}{% if q or ticked %} matching{% endif %}{% if not fbm %} · FBA only{% endif %}</p>
   {% if skus %}
   <ul class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100">
     {% for sku in skus %}

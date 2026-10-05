@@ -48,9 +48,7 @@
           </div>
           <div class="text-xs text-slate-600 mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
             <span><strong class="tabular-nums">{{ st.days_left|round|int|num }}</strong> days left</span>
-            <span>runs out {{ st.run_out|shortdate }}</span>
-            <span class="{{ 'text-red-700 font-medium' if st.colour == 'red' }}">order by {{ st.order_by|shortdate }}</span>
-            <span>suggested order <strong class="tabular-nums">{{ st.suggested_order|num }}</strong></span>
+            <span>Suggested order: <strong class="tabular-nums">{{ st.suggested_order|num }}</strong> unit{{ 's' if st.suggested_order != 1 }}</span>
             {% if st.check_manually %}<span class="text-amber-700">check manually</span>{% endif %}
           </div>
         </div>
