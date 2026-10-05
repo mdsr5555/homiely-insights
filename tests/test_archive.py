@@ -40,8 +40,7 @@ def test_show_archived_filter_and_unarchive(logged_in, db):
     html = logged_in.get("/products", params={"archived": "true"}).text
     assert f'href="/skus/{orange.id}"' in html
     assert f'href="/skus/{orange_fr.id}"' not in html  # only archived ones
-    assert 'name="archived" value="false"' in html  # each row's Unarchive button
-    assert "Unarchive selected" in html
+    assert 'name="archived" value="false"' in html  # each row's restore button
     assert "1 archived SKU" in html
 
     # Without JavaScript: back to the archived list with a message.
@@ -54,42 +53,30 @@ def test_show_archived_filter_and_unarchive(logged_in, db):
     assert f'href="/skus/{orange.id}"' in logged_in.get("/stock").text  # back, still ticked
 
 
-def test_bulk_archive_and_unarchive(logged_in, db):
-    orange, orange_fr, red, *_ = seed(db)
-    response = logged_in.post(
-        "/skus/bulk-archive",
-        data={"action": "archive", "sku_ids": [orange.id, red.id], "q": "bpb"},
-        follow_redirects=False,
-    )
-    assert response.headers["location"] == "/products?q=bpb"
-    assert _archived(db, orange) and _archived(db, red) and not _archived(db, orange_fr)
-    assert "Archived 2 SKUs." in logged_in.get(response.headers["location"]).text
-
-    logged_in.post("/skus/bulk-archive", data={"action": "unarchive", "sku_ids": [orange.id]})
-    assert not _archived(db, orange) and _archived(db, red)
-
-
-def test_bulk_needs_a_selection_and_a_known_action(logged_in, db):
-    seed(db)
-    assert "Tick at least one SKU first." in logged_in.post(
-        "/skus/bulk-archive", data={"action": "archive"}
-    ).text
-    assert logged_in.post("/skus/bulk-archive", data={"action": "delete", "sku_ids": [1]}).status_code == 400
-
-
 def test_parents_cannot_be_archived(logged_in, db):
     *_, parent, _ = seed(db)
     assert logged_in.post(f"/skus/{parent.id}/archive", data={"archived": "true"}).status_code == 404
-    logged_in.post("/skus/bulk-archive", data={"action": "archive", "sku_ids": [parent.id]})
     assert not _archived(db, parent)
 
 
-def test_products_page_has_bulk_controls_for_editors(logged_in, db):
-    seed(db)
+def test_rows_have_archive_icon_with_confirmation_and_no_bulk_bar(logged_in, db):
+    orange, *_ = seed(db)
     html = logged_in.get("/products").text
-    assert 'id="bulk"' in html and "Select all" in html and "Archive selected" in html
-    assert 'form="bulk" name="sku_ids"' in html
-    assert "Show archived" in html
+    assert 'title="Archive"' in html
+    assert f'<dialog id="archive-{orange.id}"' in html
+    assert f"Archive {orange.seller_sku}?" in html
+    assert "It will be hidden from Products and Stock. You can restore it from Show archived." in html
+    assert "Select all" not in html and "Archive selected" not in html and 'id="bulk"' not in html
+    assert 'title="Restore"' not in html
+
+
+def test_archived_rows_have_a_restore_icon_without_confirmation(logged_in, db):
+    orange, *_ = seed(db)
+    logged_in.post(f"/skus/{orange.id}/archive", data={"archived": "true"})
+    html = logged_in.get("/products", params={"archived": "true"}).text
+    assert 'title="Restore"' in html
+    assert "<dialog" not in html  # restoring doesn't ask first
+    assert 'title="Archive"' not in html
 
 
 def test_archived_badge_on_sku_page(logged_in, db):

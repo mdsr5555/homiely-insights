@@ -1,13 +1,12 @@
 """Products tab: every listed child SKU, one row each.
 
-Admins tick "Show in Stock" and archive/unarchive (one at a time or in bulk). Inventory
+Admins tick "Show in Stock" and archive/restore SKUs. Inventory
 managers see the list read-only; the server refuses their changes too.
 """
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
-from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.auth import current_user, require
@@ -72,37 +71,11 @@ def set_archived(
     db: Session = Depends(get_db),
     user: User = Depends(require("edit_skus")),
 ):
-    """Archive or unarchive one SKU. With htmx, the row disappears from the current list."""
+    """Archive or restore one SKU. With htmx, the row disappears from the current list."""
     sku = _get_child_sku(db, sku_id)
     sku.archived = archived
     if request.headers.get("HX-Request"):
         # Archiving moves the SKU out of the list being shown, so its row just goes.
         return HTMLResponse("")
-    flash(request, f"{'Archived' if archived else 'Unarchived'} {sku.seller_sku}.")
+    flash(request, f"{'Archived' if archived else 'Restored'} {sku.seller_sku}.")
     return RedirectResponse(_products_url(archived=showing_archived), status_code=303)
-
-
-@router.post("/skus/bulk-archive")
-def bulk_archive(
-    request: Request,
-    action: str = Form(...),
-    sku_ids: list[int] = Form([]),
-    q: str = Form(""),
-    ticked: bool = Form(False),
-    showing_archived: bool = Form(False),
-    db: Session = Depends(get_db),
-    user: User = Depends(require("edit_skus")),
-):
-    if action not in ("archive", "unarchive"):
-        raise HTTPException(status_code=400, detail="Unknown action")
-    if not sku_ids:
-        flash(request, "Tick at least one SKU first.", "error")
-    else:
-        result = db.execute(
-            update(Sku)
-            .where(Sku.id.in_(sku_ids), Sku.is_parent.is_(False))
-            .values(archived=action == "archive")
-        )
-        count = result.rowcount
-        flash(request, f"{action.capitalize()}d {count} SKU{'s' if count != 1 else ''}.")
-    return RedirectResponse(_products_url(q, ticked, showing_archived), status_code=303)
