@@ -8,10 +8,11 @@ from fastapi import Request
 from fastapi.templating import Jinja2Templates
 
 from app.config import get_settings
-from app.models import CHANNEL_LABELS
+from app.models import CHANNEL_LABELS, CURRENCY_SYMBOLS
 from app.services.accounts import can
 from app.services.forecast import PERIODS
 from app.services.logo import logo_url
+from app.services.orders import plain_number
 
 
 def flash(request: Request, message: str, kind: str = "ok", link: str | None = None) -> None:
@@ -82,3 +83,5 @@ templates.env.filters["shortdate"] = _shortdate
 templates.env.globals["CHANNEL_LABELS"] = CHANNEL_LABELS
 templates.env.globals["PERIOD_LABELS"] = PERIODS
 templates.env.globals["PERIOD_SHORT"] = {7: "7d", 30: "30d", 90: "3m", 180: "6m", 365: "1y"}
+templates.env.globals["CURRENCY_SYMBOLS"] = CURRENCY_SYMBOLS
+templates.env.filters["plain"] = plain_number

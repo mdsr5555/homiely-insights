@@ -103,7 +103,7 @@ def test_nav_tabs_and_active_highlight(logged_in, db):
     assert '<a href="/" title="Overview" aria-current=page' in html  # name/logo -> Overview
     assert 'src="/logo' not in html  # no logo uploaded: the name "Homiely" shows instead
     assert ">Overview</a>" not in html  # no Overview tab
-    for tab in ["/stock", "/products", "/shipments", "/production", "/settings"]:
+    for tab in ["/stock", "/products", "/shipments", "/orders", "/settings", "/suppliers"]:
         assert f'href="{tab}" aria-current=page' not in html
         page = logged_in.get(tab).text
         assert f'href="{tab}" aria-current=page' in page
@@ -113,26 +113,30 @@ def test_nav_tabs_and_active_highlight(logged_in, db):
 def test_tabs_and_settings_gear(logged_in, db):
     html = logged_in.get("/stock").text
     nav = html.split('aria-label="Main"')[1].split("</nav>")[0]
-    assert [t for t in ["Stock", "Products", "Shipments", "Production", "Settings"] if f">{t}</a>" in nav] == [
-        "Stock", "Products", "Shipments", "Production"
+    assert [t for t in ["Stock", "Products", "Shipments", "Orders", "Production", "Settings"] if f">{t}</a>" in nav] == [
+        "Stock", "Products", "Shipments", "Orders"
     ]
     assert 'aria-label="Sections"' in html  # compact menu for very narrow phones
-    # Settings lives in the account menu, above Log out (no gear in the top bar).
+    # Settings and Suppliers live in the account menu, above Log out (no gear in the top bar).
     assert 'aria-label="Settings"' not in html
     menu = html.split('aria-label="Account menu"')[1].split("</details>")[0]
-    assert menu.index('href="/settings"') < menu.index('action="/logout"')
+    assert menu.index('href="/settings"') < menu.index('href="/suppliers"') < menu.index('action="/logout"')
+    # One icon set (Lucide): the gear, the factory and the log-out arrow.
+    assert 'd="M12.22 2h-.44' in menu and 'd="M2 20a2 2 0 0 0 2 2h16' in menu and 'points="16 17 21 12 16 7"' in menu
 
 
-def test_inventory_manager_has_no_settings_in_menu(as_manager, db):
+def test_inventory_manager_has_no_settings_or_suppliers_in_menu(as_manager, db):
     menu = as_manager.get("/stock").text.split('aria-label="Account menu"')[1].split("</details>")[0]
-    assert 'href="/settings"' not in menu and 'action="/logout"' in menu
+    assert 'href="/settings"' not in menu and 'href="/suppliers"' not in menu
+    assert 'action="/logout"' in menu
 
 
-def test_shipments_and_production_are_coming_soon(logged_in, as_manager, db):
-    for path in ["/shipments", "/production"]:
-        for client in (logged_in, as_manager):
-            response = client.get(path)
-            assert response.status_code == 200 and "Coming soon" in response.text
+def test_shipments_coming_soon_and_production_moved_to_orders(logged_in, as_manager, db):
+    for client in (logged_in, as_manager):
+        response = client.get("/shipments")
+        assert response.status_code == 200 and "Coming soon" in response.text
+        response = client.get("/production", follow_redirects=False)
+        assert response.status_code == 301 and response.headers["location"] == "/orders"
 
 
 def test_overview_with_nothing_ticked(logged_in, as_manager, db):
@@ -280,12 +284,15 @@ def test_stock_card_shows_stock_forecast_and_sales(logged_in, db):
     assert labels[:7] == ["Avail", "Resv", "Inbound", "Unfulf.", "Storage", "Transit", "Production"]
     assert "In prod." not in html and "Units sold in last" not in html
     assert ">1,234</div>" in html
-    assert html.count(">N/A</div>") == 2  # Transit and Production; Storage shows 0
+    assert html.count(">N/A</div>") == 1  # Transit; Storage shows 0
+    # Production: units on open orders (none yet), linking to them.
+    assert f'href="/orders?sku_id={orange.id}&amp;open=1"' in html
     # 3 a day for 100 days -> 270 in the next 90 days.
     assert "Forecast (90 days)" in html and ">270</span>" in html
     # Status: 1,234 in stock at 3 a day (BPB-2P-O - Fr shares the stock but has no sales).
     assert 'aria-label="OK"' in html and ">411</strong> days left" not in html  # just the dot on cards
-    assert "High confidence" in html  # 100 steady days, no stockouts
+    # 100 steady days, no stockouts, but under a year of history: no seasons to compare yet.
+    assert "Medium confidence" in html and "High confidence" not in html
     # Units sold in 7d, 30d, 3m, 6m and 1y (today has no sales yet): 18, 87, 267, 300, 300.
     for value in [18, 87, 267]:
         assert f">{value}</td>" in html
@@ -376,8 +383,10 @@ def test_sku_forecast_via_htmx(logged_in, db):
     html = logged_in.get(f"/skus/{orange.id}/forecast", params={"days": 30}).text
     assert "<html" not in html  # just the result, for htmx to swap in
     assert ">60</span>" in html and "next 30 days" in html
-    assert "2.0</strong> units a day" in html
-    assert "Based on 60 days of sales" in html
+    assert "Base rate" in html and "2.0/day" in html and "× 1.00" in html
+    assert "2.0 a day × 1.00 × 30 days = 60 units." in html
+    assert "less than a year of sales history" in html  # no seasonal adjustment yet
+    assert "uses 60 days of sales" in html
     assert "covers the next 30 days" in html  # 1,234 units at 2 a day
 
 
@@ -526,7 +535,7 @@ def test_trend_partial_period_product_and_weekly_points(logged_in, db):
 
     html, values = _trend(logged_in, period=90, product=red.id)
     assert len(values) == 90 and sum(values) == 60 and ">60 units<" in html  # red only
-    assert "one SKU" in html
+    assert "last 3 months, BPB-2P-R." in html  # the chosen SKU is named in the caption
 
     html, values = _trend(logged_in, period=365)
     assert len(values) == 53  # weekly points: 52 full weeks + 1 short one
@@ -595,14 +604,17 @@ def test_trend_product_picker_has_pictures_titles_and_search(logged_in, db):
     html, _ = _trend(logged_in, product=orange.id)
     picker = html.split("data-picker>")[1].split("<noscript>")[0]
     assert 'role="listbox"' in picker and "data-picker-search" in picker and 'aria-haspopup="listbox"' in picker
-    opts = re.findall(r'<li id="product-opt-(\w+)" role="option"', picker)
+    opts = re.findall(r'<li role="option" data-value="(\w+)"', picker)
     assert opts == ["all", str(orange.id), str(red.id)]  # All products first, then by SKU
     assert "Grow Bags Red 2 Pack" in picker  # the title as a sub-line
     assert 'src="https://m.media-amazon.com/images/I/orange._SL500_.jpg"' in picker
-    assert f'id="product-opt-{orange.id}" role="option" data-value="{orange.id}"' in picker
-    assert 'aria-selected="true"' in picker.split(f'id="product-opt-{orange.id}"')[1].split("</li>")[0]
+    assert 'aria-selected="true"' in picker.split(f'data-value="{orange.id}"')[1].split("</li>")[0]
     # The chosen SKU shows on the closed picker button.
-    assert '<span id="product-current" class="min-w-0 flex-1 truncate font-mono">BPB-2P-O</span>' in picker
+    current = picker.split("data-picker-current")[1].split("</button>")[0]
+    assert "BPB-2P-O" in current and "orange._SL500_.jpg" in current
+    # The shared script (app/static/picker.js) runs it.
+    assert "homielyPicker.initAll" in html
+    assert logged_in.get("/static/picker.js").status_code == 200
 
 
 def test_overview_lists_have_thumbnails(logged_in, db):

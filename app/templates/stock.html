@@ -1,13 +1,19 @@
 {% extends "base.html" %}
 {% from "_macros.html" import sync_status, sku_heading, market, confidence_badge, status_dot, channel_sales_table %}
+{% from "_icons.html" import icon %}
 {% block title %}Stock · Homiely Insights{% endblock %}
 {% block content %}
 {# A stat box: short label (full name on hover / long-press), value. Never wider than its box. #}
-{% macro figure(label, full, value, strong=false, muted=false, warn=false) -%}
-<div class="min-w-0 rounded-lg bg-slate-50 px-2 py-1.5" title="{{ full }}">
+{% macro figure(label, full, value, strong=false, muted=false, warn=false, href=none) -%}
+{% set inner -%}
   <div class="whitespace-nowrap overflow-hidden text-[11px] uppercase text-slate-500 leading-tight">{{ label }}</div>
-  <div class="truncate tabular-nums {{ 'text-lg font-semibold' if strong else 'font-medium' }} {{ 'text-slate-400' if muted }} {{ 'text-red-600' if warn }}">{{ value }}</div>
-</div>
+  <div class="truncate tabular-nums {{ 'text-lg font-semibold' if strong else 'font-medium' }} {{ 'text-slate-400' if muted }} {{ 'text-red-600' if warn }} {{ 'text-emerald-800 underline decoration-dotted underline-offset-2' if href }}">{{ value }}</div>
+{%- endset %}
+{% if href %}
+<a href="{{ href }}" class="block min-w-0 rounded-lg bg-slate-50 px-2 py-1.5 hover:bg-emerald-50 hover:ring-1 hover:ring-emerald-200" title="{{ full }}">{{ inner }}</a>
+{% else %}
+<div class="min-w-0 rounded-lg bg-slate-50 px-2 py-1.5" title="{{ full }}">{{ inner }}</div>
+{% endif %}
 {%- endmacro %}
 {% set editor = can(me, 'edit_skus') %}
 <div class="flex flex-wrap items-baseline justify-between gap-2 mb-4">
@@ -27,19 +33,27 @@
 </div>
 {% else %}
 
-{# Works without JavaScript (press Enter / change the sort); with htmx the cards update as you type. #}
-<form method="get" action="/stock" class="flex flex-col sm:flex-row gap-3 mb-4"
+{# Works without JavaScript (press Enter / change the sort); with htmx the cards update as you type.
+   One compact row: search (with a magnifier) and the sort pill, both 36px high. #}
+<form method="get" action="/stock" role="search" class="flex items-center gap-2 mb-4"
       hx-get="/stock" hx-trigger="input changed delay:300ms from:#q, change from:#sort, submit"
       hx-target="#stock-cards" hx-select="#stock-cards" hx-swap="outerHTML" hx-push-url="true">
-  <input id="q" type="search" name="q" value="{{ q }}" placeholder="Search SKU or title…" autocomplete="off"
-         class="w-full sm:flex-1 min-w-0 rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white">
-  <label class="flex items-center gap-2 text-sm text-slate-600">
-    <span class="whitespace-nowrap">Sort</span>
-    <select id="sort" name="sort" class="min-w-0 flex-1 sm:flex-none rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white">
+  <label class="relative flex-1 min-w-0">
+    <span class="sr-only">Search</span>
+    <span class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-slate-400">{{ icon('search', 'w-4 h-4') }}</span>
+    <input id="q" type="search" name="q" value="{{ q }}" placeholder="Search SKU or title…" autocomplete="off"
+           class="w-full h-9 rounded-full border border-slate-300 bg-white pl-8 pr-3 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+  </label>
+  <label class="relative shrink-0">
+    <span class="sr-only">Sort</span>
+    <span class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-slate-400">{{ icon('arrow-up-down', 'w-4 h-4') }}</span>
+    <select id="sort" name="sort"
+            class="h-9 max-w-[11rem] sm:max-w-none appearance-none rounded-full border border-slate-300 bg-white pl-8 pr-7 text-sm truncate focus:outline-none focus:ring-2 focus:ring-emerald-500">
       {% for value, label in sorts.items() %}<option value="{{ value }}" {{ 'selected' if value == sort }}>{{ label }}</option>{% endfor %}
     </select>
+    <span class="pointer-events-none absolute inset-y-0 right-2 flex items-center text-slate-400">{{ icon('chevron-down', 'w-4 h-4') }}</span>
   </label>
-  <noscript><button class="rounded-lg border border-slate-300 px-4 py-2.5">Apply</button></noscript>
+  <noscript><button class="h-9 rounded-full border border-slate-300 px-4 text-sm">Apply</button></noscript>
 </form>
 
 <div id="stock-cards">
@@ -71,15 +85,15 @@
         {{ figure("Unfulf.", "Unfulfillable", s.unfulfillable|num, warn=s.unfulfillable > 0) }}
         {{ figure("Storage", "In our storage unit (from the future Storage feature)", 0|num, muted=true) }}
         {{ figure("Transit", "In transit (from the future Shipments tab)", "N/A", muted=true) }}
-        {{ figure("Production", "In production (from the future Production tab)", "N/A", muted=true) }}
+        {{ figure("Production", "On confirmed, in-production and ready purchase orders, not yet shipped. Click to see the orders.", card.production|num, href="/orders?sku_id=" ~ sku.id ~ "&open=1") }}
       </div>
       {% endfor %}
 
       <h3 class="text-xs font-medium text-slate-500 mb-1.5">Forecast ({{ forecast_days }} days)<a href="#forecast-note" class="text-slate-400 no-underline" title="How this is worked out">*</a></h3>
       <div class="flex flex-wrap items-center gap-x-2 gap-y-1 mb-3">
-        <span class="text-lg font-semibold tabular-nums">{{ card.forecast|num }}</span>
+        <span class="text-lg font-semibold tabular-nums">{{ card.forecast.units|num }}</span>
         <span class="text-sm text-slate-600">units expected to sell</span>
-        {{ confidence_badge(card.rate.confidence) }}
+        {{ confidence_badge(card.forecast.confidence) }}
       </div>
 
       <h3 class="text-xs font-medium text-slate-500 mb-1">Units sold</h3>

@@ -109,3 +109,83 @@
 <p class="text-sm text-slate-500">No stock update has run yet.</p>
 {% endif %}
 {% endmacro %}
+
+{# A searchable SKU picker with pictures (app/static/picker.js). The plain <select> holds
+   the value and is what you get without JavaScript. `all_label` adds an "all" choice;
+   otherwise the empty choice shows `placeholder`. #}
+{% macro sku_picker(name, skus, selected, label, all_label=none, placeholder="Choose a SKU…") %}
+{% set selected = selected|string %}
+{% set ns = namespace(chosen=none) %}
+{% for sku in skus %}{% if sku.id|string == selected %}{% set ns.chosen = sku %}{% endif %}{% endfor %}
+<div class="relative min-w-0" data-picker>
+  <select name="{{ name }}" aria-label="{{ label }}" data-picker-select
+          class="w-full min-w-0 rounded-lg border border-slate-300 px-2 py-2 text-sm bg-white">
+    {% if all_label %}<option value="all" {{ 'selected' if selected == 'all' }}>{{ all_label }}</option>
+    {% else %}<option value="">{{ placeholder }}</option>{% endif %}
+    {% for sku in skus %}<option value="{{ sku.id }}" {{ 'selected' if sku.id|string == selected }}>{{ sku.seller_sku }}</option>{% endfor %}
+  </select>
+  <button type="button" data-picker-button hidden aria-haspopup="listbox" aria-expanded="false"
+          class="w-full min-w-0 flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm text-left hover:border-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+    <span class="sr-only">{{ label }}: </span>
+    <span data-picker-current class="min-w-0 flex-1 flex items-center gap-2">
+      {% if ns.chosen %}{{ _picker_sku(ns.chosen) }}
+      {% elif all_label %}{{ _picker_all(all_label) }}
+      {% else %}<span class="py-1 text-slate-500">{{ placeholder }}</span>{% endif %}
+    </span>
+    <svg viewBox="0 0 20 20" class="w-4 h-4 shrink-0 text-slate-400" fill="currentColor" aria-hidden="true"><path d="M5.5 7.5 10 12l4.5-4.5"/></svg>
+  </button>
+  <div data-picker-panel hidden
+       class="absolute z-30 mt-1 left-0 right-0 sm:left-auto sm:right-0 sm:w-80 max-w-[calc(100vw-2rem)] rounded-xl bg-white border border-slate-200 shadow-lg">
+    <div class="p-2 border-b border-slate-100">
+      <input type="search" data-picker-search placeholder="Search SKU or title…" autocomplete="off"
+             role="combobox" aria-expanded="true" aria-autocomplete="list" aria-label="Search products"
+             class="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-base sm:text-sm">
+    </div>
+    <ul role="listbox" aria-label="{{ label }}" class="max-h-72 overflow-y-auto p-1">
+      {% if all_label %}
+      <li role="option" data-value="all" data-search="{{ all_label|lower }}" aria-selected="{{ 'true' if selected == 'all' else 'false' }}"
+          class="flex items-center gap-2 px-2 py-2 rounded-lg cursor-pointer aria-selected:bg-emerald-50 data-[active]:bg-slate-100">
+        <span data-picker-display class="min-w-0 flex-1 flex items-center gap-2">{{ _picker_all(all_label) }}</span>
+      </li>
+      {% endif %}
+      {% for sku in skus %}
+      <li role="option" data-value="{{ sku.id }}" data-search="{{ (sku.seller_sku ~ ' ' ~ (sku.title or ''))|lower }}"
+          aria-selected="{{ 'true' if sku.id|string == selected else 'false' }}"
+          class="flex items-center gap-2 px-2 py-2 rounded-lg cursor-pointer aria-selected:bg-emerald-50 data-[active]:bg-slate-100">
+        <span data-picker-display class="min-w-0 flex-1 flex items-center gap-2">{{ _picker_sku(sku) }}</span>
+      </li>
+      {% endfor %}
+      <li data-picker-empty hidden class="px-2 py-3 text-sm text-slate-500">No products match.</li>
+    </ul>
+  </div>
+</div>
+{% endmacro %}
+
+{% macro _picker_sku(sku) -%}
+{{ sku_image(sku, "w-8 h-8") }}
+<span class="min-w-0 flex-1">
+  <span class="block text-sm font-mono font-medium truncate">{{ sku.seller_sku }}</span>
+  <span class="block text-xs text-slate-500 truncate">{{ sku.title or '' }}</span>
+</span>
+{%- endmacro %}
+
+{% macro _picker_all(label) -%}
+<span class="w-8 h-8 shrink-0 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center" aria-hidden="true">
+  <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+</span>
+<span class="text-sm font-medium">{{ label }}</span>
+{%- endmacro %}
+
+{# Order status badge (PLAN.md section 9). #}
+{% macro order_status_badge(order) -%}
+<span class="inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium
+             {{ {'draft': 'bg-slate-100 text-slate-700', 'confirmed': 'bg-sky-100 text-sky-800',
+                 'in_production': 'bg-amber-100 text-amber-800', 'ready': 'bg-emerald-100 text-emerald-800',
+                 'partly_shipped': 'bg-violet-100 text-violet-800', 'shipped': 'bg-indigo-100 text-indigo-800',
+                 'closed': 'bg-slate-200 text-slate-600', 'cancelled': 'bg-red-100 text-red-700'}.get(order.status, 'bg-slate-100 text-slate-700') }}">{{ order.status_label }}</span>
+{%- endmacro %}
+
+{# Money in the order's currency: $1,234.50 / ¥8,000.00 / £12.00 #}
+{% macro money(value, currency) -%}
+{{ CURRENCY_SYMBOLS.get(currency, '') }}{{ '{:,.2f}'.format(value or 0) }}
+{%- endmacro %}

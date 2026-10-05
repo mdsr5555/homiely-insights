@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import stock_table, sku_image, status_dot, channel_sales_table %}
+{% from "_macros.html" import stock_table, sku_image, status_dot, channel_sales_table, order_status_badge %}
 {% block title %}{{ sku.seller_sku }} · Homiely Insights{% endblock %}
 {% block content %}
 <a href="/products" class="text-sm text-slate-500 hover:underline">← Products</a>
@@ -39,7 +39,7 @@
   </dl>
   {% endif %}
   {% if status.check_manually %}<p class="text-xs text-amber-700 mt-2">Check manually: this is based on limited or patchy sales history.</p>{% endif %}
-  <p class="text-xs text-slate-500 mt-2">Based on {{ status.pipeline|num }} units we have or have coming (Amazon available, reserved and inbound; storage, transit and production count once those features exist).</p>
+  <p class="text-xs text-slate-500 mt-2">Based on {{ status.pipeline|num }} units we have or have coming (Amazon available, reserved and inbound, plus units on confirmed, in-production and ready orders; storage and transit count once those features exist).</p>
 </section>
 
 <section class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
@@ -51,6 +51,27 @@
     {% for s in shares_stock %}<a href="/skus/{{ s.id }}" class="font-mono underline">{{ s.seller_sku }}</a>{{ ', ' if not loop.last }}{% endfor %}:
     it's the same stock, counted once in totals.
   </p>
+  {% endif %}
+</section>
+
+<section id="open-orders" class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
+  <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2">
+    <h2 class="text-sm font-medium text-slate-500">Open orders</h2>
+    <a href="/orders?sku_id={{ sku.id }}" class="text-xs text-emerald-700 underline">All orders for this SKU</a>
+  </div>
+  {% if open_orders %}
+  <ul class="divide-y divide-slate-100 text-sm">
+    {% for order, units in open_orders %}
+    <li class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
+      <a href="/orders/{{ order.id }}" class="font-mono font-medium text-emerald-800 underline">{{ order.po_number }}</a>
+      {{ order_status_badge(order) }}
+      <span class="tabular-nums">{{ units|num }} unit{{ 's' if units != 1 }}</span>
+      <span class="text-slate-500 ml-auto">Ready {{ order.expected_ready_date|shortdate if order.expected_ready_date else 'date not set' }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="text-sm text-slate-500">No open purchase orders for this SKU.</p>
   {% endif %}
 </section>
 

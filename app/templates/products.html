@@ -36,6 +36,10 @@
     <li class="flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-3">
       <div class="flex min-w-0 flex-1 {{ 'opacity-60' if sku.listing_status == 'inactive' }}">
         {% call sku_heading(sku) %}
+          {% if sku.fulfillment_channel %}
+          <span class="inline-block align-[1px] rounded px-1.5 py-px mr-0.5 text-[10px] font-semibold tracking-wide {{ 'bg-sky-100 text-sky-800' if sku.fulfillment_channel == 'FBA' else 'bg-amber-100 text-amber-800' }}"
+                title="{{ 'Fulfilled by Amazon' if sku.fulfillment_channel == 'FBA' else 'Fulfilled by merchant (us)' }}">{{ sku.fulfillment_channel }}</span>
+          {% endif %}
           ASIN <span class="font-mono">{{ sku.asin or '–' }}</span>
           {% for code, levels in stock.get(sku.id, {}).items() %}
           · {{ code }} available <strong class="text-slate-700 tabular-nums">{{ levels.available|num }}</strong>

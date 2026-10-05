@@ -9,6 +9,7 @@
   <title>{% block title %}Homiely Insights{% endblock %}</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js"></script>
+  <script src="/static/picker.js"></script>
   <style>
     summary::-webkit-details-marker { display: none; }
     /* The hidden attribute always wins, even on elements with a display class like "flex". */
@@ -20,11 +21,12 @@
   </style>
 </head>
 {# overflow-x-clip: a last safety net so a phone never scrolls sideways. #}
+{% from "_icons.html" import icon %}
 <body class="bg-slate-50 text-slate-900 min-h-screen overflow-x-clip">
   {% if not hide_nav and me %}
   {% set path = request.url.path %}
   {# Main sections: (link, label, other paths that count as this section). #}
-  {% set sections = [('/stock', 'Stock', none), ('/products', 'Products', '/skus/'), ('/shipments', 'Shipments', none), ('/production', 'Production', none)] %}
+  {% set sections = [('/stock', 'Stock', none), ('/products', 'Products', '/skus/'), ('/shipments', 'Shipments', none), ('/orders', 'Orders', none)] %}
   {% macro is_active(href, also, path) -%}
     {{- 'yes' if path == href or path.startswith(href ~ '/') or (also and path.startswith(also)) -}}
   {%- endmacro %}
@@ -85,12 +87,22 @@
             {% if can(me, 'settings') %}
             <a href="/settings" {{ 'aria-current=page' if path.startswith('/settings') }}
                class="flex items-center gap-2 px-2 py-2.5 rounded-lg hover:bg-slate-100 {{ 'bg-emerald-50 text-emerald-800 font-medium' if path.startswith('/settings') }}">
-              <svg viewBox="0 0 24 24" class="w-4 h-4 text-slate-500" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>
+              {{ icon('settings', 'w-4 h-4', 'text-slate-500') }}
               Settings
             </a>
             {% endif %}
+            {% if can(me, 'suppliers') %}
+            <a href="/suppliers" {{ 'aria-current=page' if path.startswith('/suppliers') }}
+               class="flex items-center gap-2 px-2 py-2.5 rounded-lg hover:bg-slate-100 {{ 'bg-emerald-50 text-emerald-800 font-medium' if path.startswith('/suppliers') }}">
+              {{ icon('factory', 'w-4 h-4', 'text-slate-500') }}
+              Suppliers
+            </a>
+            {% endif %}
             <form method="post" action="/logout">
-              <button class="w-full text-left px-2 py-2.5 rounded-lg hover:bg-slate-100">Log out</button>
+              <button class="w-full flex items-center gap-2 text-left px-2 py-2.5 rounded-lg hover:bg-slate-100">
+                {{ icon('log-out', 'w-4 h-4', 'text-slate-500') }}
+                Log out
+              </button>
             </form>
           </div>
         </details>

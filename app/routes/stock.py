@@ -5,8 +5,10 @@ from sqlalchemy.orm import Session
 from app.auth import current_user
 from app.db import get_db
 from app.routes.overview import last_sync
-from app.services.forecast import STOCK_TAB_FORECAST_DAYS, forecast_units
+from app.services.forecast import STOCK_TAB_FORECAST_DAYS
+from app.services.orders import production_units
 from app.services.sales import (
+    forecasts,
     local_today,
     primary_marketplace,
     sales_by_channel,
@@ -34,6 +36,8 @@ def stock_page(request: Request, q: str = "", sort: str = "low", db: Session = D
     per_sku = stock_by_sku(latest_stock(db, ids))
     statuses = sku_statuses(db, skus, today)
     sales = sales_totals(db, ids, today)
+    predicted = forecasts(db, ids, today, STOCK_TAB_FORECAST_DAYS)
+    production = production_units(db, ids)
 
     cards = []
     for sku in skus:
@@ -47,7 +51,8 @@ def stock_page(request: Request, q: str = "", sort: str = "low", db: Session = D
                 "sku": sku,
                 "stock": {primary: stock.get(primary, StockLevels()), **shown},
                 "status": status,
-                "forecast": forecast_units(rate.per_day, STOCK_TAB_FORECAST_DAYS),
+                "forecast": predicted[sku.id],
+                "production": production[sku.id],
                 "rate": rate,
             }
         )

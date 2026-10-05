@@ -1,0 +1,277 @@
+{% extends "base.html" %}
+{% from "_order_line.html" import order_line %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ order.po_number if order else 'New order' }} · Homiely Insights{% endblock %}
+{% block content %}
+{% set input = "mt-1 w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white" %}
+{% set small = "mt-0.5 w-full min-w-0 rounded-lg border border-slate-300 px-2 py-1.5 text-base sm:text-sm bg-white tabular-nums" %}
+
+<a href="{{ '/orders/' ~ order.id if order else '/orders' }}" class="text-sm text-slate-500 hover:underline">← {{ order.po_number if order else 'Orders' }}</a>
+<h1 class="text-2xl font-semibold mt-2 mb-4">{{ 'Edit ' ~ order.po_number if order else 'New order' }}</h1>
+
+{% if error %}<div class="mb-4 rounded-lg px-4 py-3 text-sm bg-red-50 text-red-800 border border-red-200" role="alert">{{ error }} Nothing was saved{% if request.method == 'POST' %}; if you chose files, please choose them again{% endif %}.</div>{% endif %}
+
+<form id="order-form" method="post" enctype="multipart/form-data"
+      action="{{ '/orders/' ~ order.id ~ '/edit' if order else '/orders/new' }}" class="grid gap-4">
+
+  {# ---------------- Header ---------------- #}
+  <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
+    <div class="min-w-0">
+      <span class="text-sm text-slate-600">PO number</span>
+      <div class="mt-1 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2 font-mono text-sm text-slate-700" title="Given automatically, in order, per year">
+        {{ order.po_number if order else 'PO-' ~ (h.order_date[:4] or 'YYYY') ~ '-… (given when saved)' }}
+      </div>
+    </div>
+    <div class="min-w-0">
+      <label for="supplier_id" class="text-sm text-slate-600">Supplier</label>
+      <div class="mt-1 flex gap-2">
+        <select id="supplier_id" name="supplier_id" required class="{{ input }} !mt-0 flex-1">
+          <option value="">Choose a supplier…</option>
+          {% for s in suppliers %}
+          <option value="{{ s.id }}" data-currency="{{ s.default_currency or '' }}" data-days="{{ s.default_production_days or '' }}"
+                  {{ 'selected' if s.id|string == h.supplier_id }}>{{ s.name }}{{ ' (deactivated)' if not s.active }}</option>
+          {% endfor %}
+        </select>
+        {% if can(me, 'suppliers') %}
+        <button type="button" id="add-supplier" class="shrink-0 inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 text-sm text-emerald-700 hover:bg-emerald-50" title="Add a supplier">
+          {{ icon('plus', 'w-4 h-4') }}<span class="hidden sm:inline">Add</span>
+        </button>
+        {% endif %}
+      </div>
+    </div>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Order date</span>
+      <input id="order_date" type="date" name="order_date" value="{{ h.order_date }}" required class="{{ input }}"></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Currency</span>
+      <select id="currency" name="currency" class="{{ input }}">
+        {% for c in currencies %}<option value="{{ c }}" {{ 'selected' if c == (h.currency or 'USD') }}>{{ c }} ({{ symbols[c] }})</option>{% endfor %}
+      </select></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Status</span>
+      <select name="status" class="{{ input }}">
+        {% for value, label in statuses.items() %}<option value="{{ value }}" {{ 'selected' if value == h.status }}>{{ label }}</option>{% endfor %}
+      </select></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Expected ready date</span>
+      <input id="expected_ready_date" type="date" name="expected_ready_date" value="{{ h.expected_ready_date }}" class="{{ input }}">
+      <span class="block text-xs text-slate-500 mt-0.5">Filled in from the supplier's production days; change it if you know better.</span></label>
+  </section>
+
+  {# ---------------- Lines ---------------- #}
+  <section class="rounded-xl bg-white border border-slate-200 p-4">
+    <h2 class="text-lg font-semibold mb-3">Lines</h2>
+    <div id="lines" class="grid gap-3">
+      {% for l in lines %}{{ order_line(l, skus, input, small) }}{% endfor %}
+    </div>
+    <template id="line-template">{{ order_line({}, skus, input, small) }}</template>
+    <div class="mt-3 flex flex-wrap items-center gap-3">
+      <button type="button" id="add-line" class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm text-emerald-700 hover:bg-emerald-50">{{ icon('plus', 'w-4 h-4') }} Add line</button>
+      <p class="ml-auto text-sm" aria-live="polite">
+        <span id="total-units" class="font-semibold tabular-nums">0</span> units ·
+        Order total <span id="total-value" class="text-lg font-semibold tabular-nums">–</span>
+      </p>
+    </div>
+  </section>
+
+  {# ---------------- Payments ---------------- #}
+  <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 sm:grid-cols-2">
+    <h2 class="sm:col-span-2 text-lg font-semibold">Payments</h2>
+    <div class="min-w-0">
+      <span class="text-sm text-slate-600">Deposit</span>
+      <div class="mt-1 flex gap-2">
+        <input id="deposit_value" name="deposit_value" value="{{ h.deposit_value }}" type="number" min="0" step="0.01" inputmode="decimal"
+               class="{{ input }} !mt-0 flex-1" aria-label="Deposit">
+        <select id="deposit_type" name="deposit_type" class="{{ input }} !mt-0 !w-auto" aria-label="Deposit as">
+          <option value="percent" {{ 'selected' if h.deposit_type != 'amount' }}>%</option>
+          <option value="amount" {{ 'selected' if h.deposit_type == 'amount' }}>Amount</option>
+        </select>
+      </div>
+      <span class="block text-xs text-slate-500 mt-0.5">Deposit: <strong id="deposit-amount" class="tabular-nums">–</strong></span>
+    </div>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Deposit paid on</span>
+      <input type="date" name="deposit_paid_date" value="{{ h.deposit_paid_date }}" class="{{ input }}"></label>
+    <div class="min-w-0">
+      <span class="text-sm text-slate-600">Balance</span>
+      <div class="mt-1 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 font-semibold tabular-nums" id="balance-amount">–</div>
+      <span class="block text-xs text-slate-500 mt-0.5">Order total minus the deposit.</span>
+    </div>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Balance paid on</span>
+      <input type="date" name="balance_paid_date" value="{{ h.balance_paid_date }}" class="{{ input }}"></label>
+  </section>
+
+  {# ---------------- Notes and files ---------------- #}
+  <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 sm:grid-cols-2">
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Notes</span>
+      <textarea name="notes" rows="3" maxlength="5000" class="{{ input }}">{{ h.notes }}</textarea></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Packaging and label notes</span>
+      <textarea name="packaging_notes" rows="3" maxlength="5000" class="{{ input }}">{{ h.packaging_notes }}</textarea></label>
+    <label class="block min-w-0 sm:col-span-2"><span class="text-sm text-slate-600">Attach files</span>
+      <input id="attachments" type="file" name="attachments" multiple accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+             class="mt-1 block w-full min-w-0 max-w-full text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-4 file:py-2 file:text-sm hover:file:bg-slate-200">
+      <span class="block text-xs text-slate-500 mt-0.5">PDF, JPG or PNG, up to 10 MB each (proforma invoices, artwork, photos).{% if order %} Files already attached are on the order page.{% endif %}</span></label>
+  </section>
+
+  <div class="flex flex-wrap items-center gap-3">
+    <button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2.5 hover:bg-emerald-700">{{ 'Save order' if order else 'Create order' }}</button>
+    <a href="{{ '/orders/' ~ order.id if order else '/orders' }}" class="rounded-lg border border-slate-300 px-4 py-2.5 text-slate-700 hover:bg-slate-50">Cancel</a>
+  </div>
+</form>
+
+{% if can(me, 'suppliers') %}
+{# Quick "Add supplier": a goods supplier, saved straight away and chosen on this order. #}
+<dialog id="supplier-dialog" class="rounded-xl p-0 w-[min(32rem,calc(100vw-2rem))] backdrop:bg-slate-900/40">
+  <form id="supplier-quick" class="p-4 grid gap-3 sm:grid-cols-2">
+    <h2 class="sm:col-span-2 text-lg font-semibold">Add a goods supplier</h2>
+    <p id="supplier-error" hidden role="alert" class="sm:col-span-2 rounded-lg px-3 py-2 text-sm bg-red-50 text-red-800 border border-red-200"></p>
+    <label class="block min-w-0 sm:col-span-2"><span class="text-sm text-slate-600">Name <span class="text-red-600" aria-hidden="true">*</span></span>
+      <input name="name" required maxlength="200" class="{{ input }}"></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Company</span>
+      <input name="company" maxlength="200" class="{{ input }}"></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Contact person</span>
+      <input name="contact_person" maxlength="200" class="{{ input }}"></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Default currency</span>
+      <select name="default_currency" class="{{ input }}"><option value="">Not set</option>{% for c in currencies %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Production days</span>
+      <input name="default_production_days" type="number" min="0" max="1000" step="1" inputmode="numeric" class="{{ input }}"></label>
+    <p class="sm:col-span-2 text-xs text-slate-500">You can add the address and other details later on the Suppliers page.</p>
+    <div class="sm:col-span-2 flex justify-end gap-2">
+      <button type="button" data-close class="rounded-lg border border-slate-300 px-4 py-2 text-slate-700 hover:bg-slate-50">Cancel</button>
+      <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 py-2 hover:bg-emerald-700">Add supplier</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+
+<script>
+(function () {
+  const form = document.getElementById("order-form");
+  const lines = document.getElementById("lines");
+  const symbols = {{ symbols|tojson }};
+  const currency = document.getElementById("currency");
+  const supplier = document.getElementById("supplier_id");
+  const orderDate = document.getElementById("order_date");
+  const ready = document.getElementById("expected_ready_date");
+  const isNew = {{ (order is none)|tojson }};
+  let readyTouched = !isNew && ready.value !== "";
+  let currencyTouched = !isNew;
+
+  const num = (el) => { const v = parseFloat(el && el.value); return isNaN(v) ? 0 : v; };
+  const money = (v) => (symbols[currency.value] || "") + v.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  function recalc() {
+    let units = 0, total = 0;
+    lines.querySelectorAll("[data-line]").forEach((line) => {
+      const u = num(line.querySelector("[data-units]"));
+      const p = num(line.querySelector("[data-price]"));
+      units += u; total += u * p;
+      line.querySelector("[data-line-total]").textContent = u && p ? money(u * p) : "–";
+      // Planned split: never more than the line's units; show what's left.
+      let split = 0, any = false;
+      line.querySelectorAll("[data-split]").forEach((s) => { if (s.value !== "") any = true; split += num(s); });
+      const out = line.querySelector("[data-unallocated]");
+      const summary = line.querySelector("[data-unallocated-summary]");
+      line.querySelectorAll("[data-split]").forEach((s) => s.setCustomValidity(split > u && u > 0 ? "The split is more than the line's units." : ""));
+      if (!any) { out.textContent = ""; summary.textContent = ""; }
+      else if (split > u) {
+        out.textContent = "Split is " + (split - u).toLocaleString("en-GB") + " more than the line's units.";
+        out.className = "col-span-3 sm:col-span-2 text-xs py-1.5 text-red-700 font-medium";
+        summary.textContent = "· over by " + (split - u).toLocaleString("en-GB");
+      } else {
+        out.textContent = "Unallocated: " + (u - split).toLocaleString("en-GB") + " units";
+        out.className = "col-span-3 sm:col-span-2 text-xs py-1.5 text-slate-600";
+        summary.textContent = "· unallocated " + (u - split).toLocaleString("en-GB");
+      }
+    });
+    document.getElementById("total-units").textContent = units.toLocaleString("en-GB");
+    document.getElementById("total-value").textContent = money(total);
+    const dv = num(document.getElementById("deposit_value"));
+    const deposit = document.getElementById("deposit_type").value === "percent" ? total * Math.min(dv, 100) / 100 : Math.min(dv, total);
+    document.getElementById("deposit-amount").textContent = dv ? money(deposit) : "none";
+    document.getElementById("balance-amount").textContent = money(total - (dv ? deposit : 0));
+  }
+
+  function setReadyDefault() {
+    const opt = supplier.selectedOptions[0];
+    const days = opt && parseInt(opt.dataset.days, 10);
+    if (readyTouched || !days || !orderDate.value) return;
+    const d = new Date(orderDate.value + "T00:00:00Z");
+    d.setUTCDate(d.getUTCDate() + days);
+    ready.value = d.toISOString().slice(0, 10);
+  }
+
+  supplier.addEventListener("change", () => {
+    const opt = supplier.selectedOptions[0];
+    if (!currencyTouched && opt && opt.dataset.currency) currency.value = opt.dataset.currency;
+    setReadyDefault();
+    recalc();
+  });
+  orderDate.addEventListener("change", setReadyDefault);
+  ready.addEventListener("input", () => { readyTouched = ready.value !== ""; });
+  currency.addEventListener("change", () => { currencyTouched = true; recalc(); });
+  form.addEventListener("input", recalc);
+  form.addEventListener("change", recalc);
+
+  function addLine() {
+    const node = document.getElementById("line-template").content.firstElementChild.cloneNode(true);
+    lines.appendChild(node);
+    window.homielyPicker && window.homielyPicker.init(node.querySelector("[data-picker]"));
+    recalc();
+    const button = node.querySelector("[data-picker-button]");
+    if (button) button.focus();
+  }
+  document.getElementById("add-line").addEventListener("click", addLine);
+  lines.addEventListener("click", (e) => {
+    const remove = e.target.closest("[data-remove-line]");
+    if (!remove) return;
+    const line = remove.closest("[data-line]");
+    if (lines.querySelectorAll("[data-line]").length === 1) {
+      // Keep one (empty) line so the form always has somewhere to type.
+      const blank = document.getElementById("line-template").content.firstElementChild.cloneNode(true);
+      line.replaceWith(blank);
+      window.homielyPicker && window.homielyPicker.init(blank.querySelector("[data-picker]"));
+    } else {
+      line.remove();
+    }
+    recalc();
+  });
+
+  // Files: check type and size before uploading (the server checks again).
+  const files = document.getElementById("attachments");
+  files.addEventListener("change", () => {
+    for (const f of files.files) {
+      if (f.size > 10 * 1024 * 1024) { alert(f.name + " is over 10 MB. Please choose a smaller file."); files.value = ""; return; }
+      if (!/\.(pdf|jpe?g|png)$/i.test(f.name)) { alert(f.name + " isn't a PDF, JPG or PNG."); files.value = ""; return; }
+    }
+  });
+
+  // Quick "Add supplier".
+  const dialog = document.getElementById("supplier-dialog");
+  const addButton = document.getElementById("add-supplier");
+  if (dialog && addButton) {
+    const quick = document.getElementById("supplier-quick");
+    const error = document.getElementById("supplier-error");
+    addButton.addEventListener("click", () => { error.hidden = true; quick.reset(); dialog.showModal(); quick.elements.name.focus(); });
+    dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
+    quick.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      error.hidden = true;
+      try {
+        const response = await fetch("/suppliers/quick", { method: "POST", body: new FormData(quick), headers: { Accept: "application/json" } });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Couldn't add the supplier.");
+        const option = new Option(data.name, data.id, true, true);
+        option.dataset.currency = data.currency || "";
+        option.dataset.days = data.production_days || "";
+        supplier.add(option);
+        supplier.dispatchEvent(new Event("change", { bubbles: true }));
+        dialog.close();
+      } catch (err) {
+        error.textContent = err.message || "Couldn't add the supplier.";
+        error.hidden = false;
+      }
+    });
+  }
+
+  window.homielyPicker && window.homielyPicker.initAll(lines);
+  setReadyDefault();
+  recalc();
+})();
+</script>
+{% endblock %}

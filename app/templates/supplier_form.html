@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}{{ supplier.name if supplier else 'Add supplier' }} · Homiely Insights{% endblock %}
+{% block content %}
+{% macro field(name, label, type="text", maxlength=200, required=false, hint=none, autocomplete="off") %}
+<label class="block min-w-0">
+  <span class="text-sm text-slate-600">{{ label }}{% if required %} <span class="text-red-600" aria-hidden="true">*</span>{% endif %}</span>
+  <input type="{{ type }}" name="{{ name }}" value="{{ v.get(name, '') }}" maxlength="{{ maxlength }}" autocomplete="{{ autocomplete }}" {{ 'required' if required }}
+         class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white">
+  {% if hint %}<span class="block text-xs text-slate-500 mt-0.5">{{ hint }}</span>{% endif %}
+</label>
+{% endmacro %}
+<a href="/suppliers" class="text-sm text-slate-500 hover:underline">← Suppliers</a>
+<h1 class="text-2xl font-semibold mt-2 mb-4">{{ 'Edit ' ~ supplier.name if supplier else 'Add supplier' }}</h1>
+
+{% if error %}<div class="mb-4 rounded-lg px-4 py-3 text-sm bg-red-50 text-red-800 border border-red-200" role="alert">{{ error }}</div>{% endif %}
+
+<form method="post" action="{{ '/suppliers/' ~ supplier.id ~ '/edit' if supplier else '/suppliers/new' }}"
+      class="rounded-xl bg-white border border-slate-200 p-4 sm:p-5 max-w-3xl grid gap-4 sm:grid-cols-2">
+  <fieldset class="sm:col-span-2">
+    <legend class="text-sm text-slate-600 mb-1">Type <span class="text-red-600" aria-hidden="true">*</span></legend>
+    <div class="flex flex-wrap gap-2">
+      {% for value, label in types.items() %}
+      <label class="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 cursor-pointer has-[:checked]:border-emerald-500 has-[:checked]:bg-emerald-50">
+        <input type="radio" name="type" value="{{ value }}" {{ 'checked' if v.get('type', 'goods') == value }} required class="accent-emerald-600"
+               onchange="document.getElementById('goods-only').hidden = this.value !== 'goods'">
+        {{ label }}
+      </label>
+      {% endfor %}
+    </div>
+  </fieldset>
+  {{ field("name", "Name", required=true, hint="What you call them, e.g. \"Ningbo Bags\".") }}
+  {{ field("company", "Company") }}
+  <label class="block min-w-0 sm:col-span-2">
+    <span class="text-sm text-slate-600">Address</span>
+    <textarea name="address" rows="2" maxlength="1000" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base">{{ v.get('address', '') }}</textarea>
+  </label>
+  {{ field("city", "City", maxlength=100) }}
+  {{ field("country", "Country", maxlength=100) }}
+  {{ field("contact_person", "Contact person") }}
+  {{ field("email", "Email", type="email", maxlength=320) }}
+  {{ field("phone", "Phone / WeChat", maxlength=100) }}
+  {{ field("website", "Website / Alibaba link", type="url", maxlength=500, hint="Starts with https://") }}
+
+  <div id="goods-only" class="sm:col-span-2 grid gap-4 sm:grid-cols-2 rounded-lg bg-slate-50 p-3" {{ 'hidden' if v.get('type', 'goods') != 'goods' }}>
+    <p class="sm:col-span-2 text-xs text-slate-500">Goods suppliers only: new orders start with these.</p>
+    <label class="block min-w-0">
+      <span class="text-sm text-slate-600">Default currency</span>
+      <select name="default_currency" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white">
+        <option value="">Not set</option>
+        {% for c in currencies %}<option value="{{ c }}" {{ 'selected' if v.get('default_currency') == c }}>{{ c }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="block min-w-0">
+      <span class="text-sm text-slate-600">Production days</span>
+      <input type="number" name="default_production_days" value="{{ v.get('default_production_days', '') }}" min="0" max="1000" step="1" inputmode="numeric"
+             class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white">
+      <span class="block text-xs text-slate-500 mt-0.5">Usual days from order to ready; sets the expected ready date.</span>
+    </label>
+  </div>
+
+  <label class="block min-w-0 sm:col-span-2">
+    <span class="text-sm text-slate-600">Notes</span>
+    <textarea name="notes" rows="3" maxlength="5000" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base">{{ v.get('notes', '') }}</textarea>
+  </label>
+
+  <div class="sm:col-span-2 flex flex-wrap items-center gap-3">
+    <button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2.5 hover:bg-emerald-700">{{ 'Save' if supplier else 'Add supplier' }}</button>
+    <a href="/suppliers" class="rounded-lg border border-slate-300 px-4 py-2.5 text-slate-700 hover:bg-slate-50">Cancel</a>
+    {% if supplier %}<span class="text-xs text-slate-500 ml-auto">{{ 'Active' if supplier.active else 'Deactivated' }}: change this from the Suppliers list.</span>{% endif %}
+  </div>
+</form>
+{% endblock %}
