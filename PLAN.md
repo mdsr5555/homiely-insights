@@ -73,6 +73,7 @@ homiely-insights/
   scripts/
     create_user.py     # create/reset a login
     set_role.py        # change a user's role
+    check_sku_image.py # explain where a SKU's picture comes from (read-only)
     backup.sh          # nightly pg_dump
   docs/
     GUIDE.md           # plain-English guide and runbook for the owner
@@ -184,6 +185,7 @@ All jobs work only on the marketplaces in `ENABLED_MARKETPLACES` (UK for now). T
 **sync_listings**: daily at 05:00 UK time, plus once when the worker starts
 - Report `GET_MERCHANT_LISTINGS_ALL_DATA` per enabled marketplace, so **every SKU exists in `skus`**, even one that has never had FBA stock.
 - Store each SKU's title, ASIN and listing status (`active` if active in any enabled marketplace, otherwise `inactive`).
+- **The listings report is the only source that can change a SKU's ASIN.** The inventory and orders syncs only fill the ASIN in when a SKU has none, so they can never move a SKU onto another product's ASIN (and picture).
 - Then refresh the catalog for all ASINs (below).
 
 **sync_inventory**: every 2 hours, plus once when the worker starts
@@ -195,7 +197,8 @@ All jobs work only on the marketplaces in `ENABLED_MARKETPLACES` (UK for now). T
 - Catalog Items API **2022-04-01** `searchCatalogItems`, `includedData=relationships,summaries,images,identifiers`, up to 20 ASINs per call, first enabled marketplace.
 - Record each child's `parent_asin` and flag parent ASINs (`is_parent`), so parents never appear. No products are created.
 - Store the GTIN (else EAN, else UPC) in `skus.gtin` / `gtin_type`.
-- Store the MAIN image for that marketplace in `skus.image_url`: the largest one 200–500px wide; if none, the smallest wider one; otherwise the largest available.
+- Store the MAIN image of the **SKU's own (child) ASIN** for that marketplace in `skus.image_url`: the largest one 200–500px wide; if none, the smallest wider one; otherwise the largest available. Never the parent's image, never another marketplace's. If the catalog has no UK MAIN image for the ASIN, the stored picture is **cleared** (the app shows a placeholder), so an old or wrong picture never lingers.
+- To see where a SKU's picture comes from: `python -m scripts.check_sku_image SELLER-SKU` (read-only). It shows the ASIN, FNSKU, parent, other SKUs sharing them, the stored picture and Amazon's live UK images for the ASIN, and says whether the app or Amazon's catalog is at fault.
 
 **sync_sales**: daily at 06:00 UK time, covering the last 3 days (orders update after the fact)
 - Report `GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL` per enabled marketplace (UK), from midnight UK time 3 days ago until now.
@@ -296,10 +299,10 @@ There are no product-level figures: status, cover and order quantities are per S
 1. **Login**, with a **Forgot your password?** link. **Forgot password** asks for an email and always shows the same neutral message. **Set password** (from an invite or reset link) asks for the new password twice (at least 10 characters).
 2. **Overview** (`/`, every role): based on the SKUs ticked "Show in Stock" and not archived.
    - **Health summary**: counts of red · orange · green.
-   - **Action needed**: red then orange SKUs, most urgent (fewest days left) first. Each row: image, SKU, status dot, days left, run-out date, order-by date, suggested order; clicking opens the SKU page.
-   - **Sales trend**: a Chart.js line chart with three controls above it that update the chart without reloading the page (htmx; without JavaScript the page reloads): **Show** (Units sold / Sales (£), the VAT-inclusive revenue, with a small grey note saying so), **Period** (7 days · 30 days · 3 months · 6 months · 1 year; one point per day up to 3 months, one per week for 6 months and 1 year, weeks counted back from today) and **Product** ("All products" or one SKU from the Stock tab, listed by SKU). Defaults: Units sold, 30 days, All products. The period total is shown next to the title (e.g. "412 units" or "£5,230").
-   - **Top movers**: biggest rises and drops in units sold, last 30 days vs the previous 30 days, with % change ("new" when nothing sold before). SKUs with fewer than 5 units in both periods are ignored. Up to 5 each.
-   - **Best sellers**: top 5 SKUs by units sold in the last 30 days.
+   - **Action needed**: red then orange SKUs, most urgent (fewest days left) first. Each row: a 32px thumbnail, SKU, status dot, days left, run-out date, order-by date, suggested order; clicking opens the SKU page.
+   - **Sales trend**: a Chart.js chart: **bars** for daily points (7 days to 3 months) and a **straight line** (no smoothing) for weekly points (6 months, 1 year, weeks counted back from today). The y-axis always starts at 0; x-axis dates ("5 Oct") skip automatically so they never overlap; the tooltip shows the date (or "Week from …") and the value in units or £. The chart sits in a fixed-height box (240px on phones, 300px from 640px wide, set in plain CSS so it's right on first load) with `responsive: true, maintainAspectRatio: false`; the previous chart is destroyed before each redraw. Three controls above it update it without reloading the page (htmx; without JavaScript the page reloads): **Show** (Units sold / Sales (£), the VAT-inclusive revenue, with a small grey note saying so), **Period** (7 days · 30 days · 3 months · 6 months · 1 year) and **Product**. Product is a custom picker: each option shows a thumbnail, the SKU and the title as a grey sub-line; a search box at the top filters the list; "All products" comes first, then the SKUs ticked "Show in Stock" and not archived, by SKU. It works with the keyboard (arrow keys, Enter, Escape), closes on an outside click or tap, and falls back to a plain dropdown without JavaScript. Defaults: Units sold, 30 days, All products. The period total is shown next to the title (e.g. "412 units" or "£5,230").
+   - **Top movers**: biggest rises and drops in units sold, last 30 days vs the previous 30 days, with % change and a 32px thumbnail ("new" when nothing sold before). SKUs with fewer than 5 units in both periods are ignored. Up to 5 each.
+   - **Best sellers**: top 5 SKUs by units sold in the last 30 days, each with a 32px thumbnail.
    - If nothing is ticked: a friendly message (linking to Products for admins).
 3. **Stock** (`/stock`): SKUs ticked "Show in Stock" on the Products tab, except archived ones, one card per SKU in the SKU row layout. **No totals** across SKUs. At the top: a **search box** (SKU or title, filters as you type) and a **sort** dropdown: **Low stock first** (fewest days left; SKUs with no recent sales last) or **Best selling first** (most units sold in the last 30 days). Each card shows:
    - **Status**: just the coloured **dot** next to the SKU (hover or long-press for the label). Days left, dates and the suggested order are on the SKU page and the Overview.

@@ -116,16 +116,21 @@ Everyone can see it.
   - a **suggested order** quantity.
 
   Tap a row to open that SKU.
-- **Sales trend**: a chart with three controls above it (it updates straight away):
+- **Sales trend**: bars for each day (up to 3 months) or a line for each week (6 months, 1 year),
+  starting from 0. Tap or hover over a point to see the date and the value. Three controls
+  above it (it updates straight away):
   - **Show**: units sold, or sales in £ (order prices including VAT, as Amazon reports them);
   - **Period**: 7 days, 30 days, 3 months, 6 months or 1 year (one point per day up to 3 months, then one per week);
-  - **Product**: all products, or one SKU.
+  - **Product**: all products, or one SKU. The list shows each SKU's picture and title, with a
+    search box at the top.
 
   It starts on units sold, 30 days, all products. The total for the period is shown next to the title.
 - **Top movers**: the SKUs whose sales rose or fell the most, comparing the last 30 days with
   the 30 days before ("new" means it sold nothing before). SKUs selling fewer than 5 units in
   both periods are left out, because small numbers swing wildly.
 - **Best sellers**: the top 5 SKUs by units sold in the last 30 days.
+
+The Action needed, Top movers and Best sellers lists show a small picture of each SKU.
 
 ### Stock
 
@@ -590,6 +595,33 @@ since that backup is lost.
    docker compose exec worker python -m worker.jobs sync_inventory
    ```
 5. Check Settings → Amazon sync shows **success**.
+
+### When a product shows the wrong picture
+
+Each SKU shows the main UK picture of its **own** ASIN, from Amazon's catalog, refreshed every
+morning. To see where a SKU's picture comes from:
+
+```
+docker compose exec worker python -m scripts.check_sku_image BPB-4P-OO
+```
+
+It changes nothing. It shows:
+- the SKU's ASIN, barcode (FNSKU) and parent;
+- any other SKUs sharing them;
+- the picture the app has stored;
+- Amazon's live UK pictures for that ASIN, with the one the app uses marked.
+
+It ends with a verdict:
+
+- **"The stored picture isn't this ASIN's current MAIN image"** or **"…is the PARENT's"**:
+  the next listings sync fixes it. To fix it now, run
+  `docker compose exec worker python -m worker.jobs sync_listings`.
+- **"The app shows this ASIN's own UK MAIN image, exactly as Amazon's catalog holds it"**,
+  but the picture is of the wrong product: Amazon's catalog itself is wrong. Fix the main
+  image in **Seller Central → Catalogue → Manage All Inventory → Edit → Images**. The app picks
+  up the new picture the next morning.
+- **A note that the titles differ**: check in Seller Central that the SKU is really listed on
+  that ASIN. If it was listed on the wrong ASIN, fix the listing there.
 
 ### When email doesn't send
 

@@ -23,6 +23,13 @@
 - **Sales channels**: `daily_sales` has a `channel` (amazon / ebay / tiktok; existing rows are
   Amazon). Totals, forecasts and status use all channels combined (Amazon only, so far).
 - **Settings** moved from the top bar into the account menu, above Log out (admins only).
+- **Sales trend chart**: bars for daily points, a straight line for weekly ones, y-axis from 0,
+  readable date labels and tooltips; a fixed-height box so it's never cut off. The Product
+  control is now a picker with thumbnails, titles and a search box.
+- **Thumbnails** (32px) in Action needed, Top movers and Best sellers.
+- **Product pictures**: a SKU always shows its own ASIN's UK MAIN image (or a placeholder);
+  an old picture is no longer kept when the catalog has none, and only the listings report
+  can change a SKU's ASIN. New `scripts/check_sku_image.py` explains any SKU's picture.
 - Migrations `0007` (`skus.gtin`, `skus.gtin_type`) and `0008` (`daily_sales.channel`).
 
 ## v0.2.0 (2026-10-05)

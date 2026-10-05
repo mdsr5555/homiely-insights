@@ -59,6 +59,7 @@ Then open https://inventory.homiely.com. The first time, Caddy needs up to a min
 | Fetch the last 3 days of sales now | `docker compose exec worker python -m worker.jobs sync_sales` |
 | **Once:** load the last year of sales (30-60 minutes; keeps going if you close the window) | `nohup docker compose exec -T worker python -m worker.jobs backfill_sales > ~/backfill.log 2>&1 &` then watch with `tail -f ~/backfill.log` (Ctrl+C stops watching, not the backfill) |
 | Watch the worker's log | `docker compose logs -f worker` |
+| Explain where a SKU's picture comes from (read-only) | `docker compose exec worker python -m scripts.check_sku_image SELLER-SKU` |
 | Watch Caddy's log (HTTPS problems) | `docker compose logs -f caddy` |
 | Run the tests (they use a throwaway database, never the real one) | `docker compose build web` then `docker compose run --rm web pytest -q` (the build makes sure the latest code is tested) |
 | Back up the database now | `/opt/homiely-insights/scripts/backup.sh` |
