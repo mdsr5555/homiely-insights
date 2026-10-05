@@ -63,7 +63,8 @@ def trend_context(
         "product": str(chosen.id) if chosen else "all",
         "weekly": period > DAILY_POINTS_UP_TO,
         "labels": [f"{d.day} {d:%b}" for d, _ in points],
-        "values": [round(v, 2) for _, v in points],
+        # Not "values": in a template, t.values would find the dict's .values() method instead.
+        "series": [round(v, 2) for _, v in points],
         "total": f"£{total:,.0f}" if metric == "sales" else f"{int(total):,} unit{'s' if total != 1 else ''}",
     }
 

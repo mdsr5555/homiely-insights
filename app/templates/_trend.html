@@ -56,7 +56,7 @@
           labels: {{ t.labels|tojson }},
           datasets: [{
             label: {{ ('Sales' if t.metric == 'sales' else 'Units sold')|tojson }},
-            data: {{ t.values|tojson }},
+            data: {{ t.series|tojson }},
             borderColor: "#059669",
             backgroundColor: "rgba(5, 150, 105, 0.12)",
             fill: true,
