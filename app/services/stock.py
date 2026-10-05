@@ -1,14 +1,12 @@
-"""How Amazon stock is counted and grouped (PLAN.md sections 6 and 8).
+"""How Amazon stock is counted (PLAN.md sections 6 and 8).
 
-- Stock pool: Amazon stores stock against an FNSKU (barcode). Seller SKUs that share
-  an FNSKU are reported with the *same* stock, so each (FNSKU, marketplace) pool is
-  counted once and never summed across those SKUs.
-- Variant: SKUs with the same ASIN. A "<sku> - Fr" SKU is the French listing of the
-  same variant. A variant's stock is the sum of its distinct pools.
+Stock pool: Amazon stores stock against an FNSKU (barcode). Seller SKUs that share an
+FNSKU are reported with the *same* stock, so each (FNSKU, marketplace) pool is counted
+once and never summed across those SKUs. A single SKU simply shows its own pool.
 """
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -17,8 +15,6 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.models import MARKETPLACES, InventorySnapshot, Sku
-
-FR_SUFFIX = " - fr"
 
 
 @dataclass(frozen=True)
@@ -62,22 +58,9 @@ class SkuStock:
     levels: StockLevels
 
 
-def is_french_listing(seller_sku: str) -> bool:
-    return seller_sku.lower().endswith(FR_SUFFIX)
-
-
-def base_sku(seller_sku: str) -> str:
-    """'BPB-2P-O - Fr' -> 'BPB-2P-O'."""
-    return seller_sku[: -len(FR_SUFFIX)] if is_french_listing(seller_sku) else seller_sku
-
-
 def pool_key(fnsku: str | None, seller_sku: str) -> str:
     # Without an FNSKU we can't know what is shared, so the SKU is its own pool.
     return fnsku or f"sku:{seller_sku}"
-
-
-def variant_key(asin: str | None, seller_sku: str) -> str:
-    return asin or f"sku:{base_sku(seller_sku)}"
 
 
 def dedupe_pools(rows: Iterable[SkuStock]) -> list[SkuStock]:
@@ -107,44 +90,15 @@ def visible(stock: dict[str, StockLevels]) -> dict[str, StockLevels]:
     return {m: levels for m, levels in stock.items() if not levels.is_empty}
 
 
-@dataclass
-class Variant:
-    key: str
-    asin: str | None
-    skus: list[Any] = field(default_factory=list)
-    stock: dict[str, StockLevels] = field(default_factory=dict)
-
-    @property
-    def visible_stock(self) -> dict[str, StockLevels]:
-        return visible(self.stock)
-
-    @property
-    def label(self) -> str:
-        sku = self.skus[0]
-        return sku.variant_label or sku.title or base_sku(sku.seller_sku)
-
-
-def build_variants(skus: Iterable[Any], rows: Iterable[SkuStock]) -> list[Variant]:
-    """Group SKUs by ASIN and total each group's stock (shared pools counted once)."""
-    variants: dict[str, Variant] = {}
-    for sku in skus:
-        if getattr(sku, "is_parent", False):
-            continue  # parent ASINs are never variants
-        key = variant_key(sku.asin, sku.seller_sku)
-        variant = variants.setdefault(key, Variant(key=key, asin=sku.asin))
-        variant.skus.append(sku)
-
-    rows_by_sku: dict[int, list[SkuStock]] = defaultdict(list)
+def stock_by_sku(rows: Iterable[SkuStock]) -> dict[int, dict[str, StockLevels]]:
+    """sku_id -> {marketplace: levels}: what each SKU itself reports."""
+    result: dict[int, dict[str, StockLevels]] = defaultdict(dict)
     for row in rows:
-        rows_by_sku[row.sku_id].append(row)
-
-    for variant in variants.values():
-        # Main listing first, then French listings.
-        variant.skus.sort(key=lambda s: (is_french_listing(s.seller_sku), s.seller_sku))
-        variant.stock = total_by_marketplace(
-            row for sku in variant.skus for row in rows_by_sku[sku.id]
-        )
-    return sorted(variants.values(), key=lambda v: v.label.lower())
+        result[row.sku_id][row.marketplace] = row.levels
+    return {
+        sku_id: {m: by_mkt[m] for m in MARKETPLACES if m in by_mkt}
+        for sku_id, by_mkt in result.items()
+    }
 
 
 def shared_fnskus(session: Session) -> dict[str, list[str]]:

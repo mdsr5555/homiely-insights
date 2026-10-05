@@ -4,9 +4,8 @@ from types import SimpleNamespace
 from app.services.stock import (
     SkuStock,
     StockLevels,
-    base_sku,
-    build_variants,
     dedupe_pools,
+    stock_by_sku,
     total_by_marketplace,
     visible,
 )
@@ -73,40 +72,21 @@ def test_skus_without_fnsku_are_never_merged():
     }
 
 
-def test_variant_groups_by_asin_and_dedupes_pools():
-    other = sku(6, "BPB-2P-B", asin="B0OTHER", fnsku="X00OTHER")
-    rows = [
-        row(ORANGE, "UK", available=50),
-        row(ORANGE_FR, "UK", available=50),
-        row(RED_FR, "UK", available=5),
-        row(ORANGE, "FR", available=20),
-        row(ORANGE_FR, "FR", available=20),
-        row(other, "UK", available=9),
-    ]
-    variants = {v.key: v for v in build_variants([RED_FR, ORANGE_FR, ORANGE, other], rows)}
-
-    v = variants[ASIN]
-    assert [s.seller_sku for s in v.skus] == ["BPB-2P-O", "BPB-2P-O - Fr", "BPB-2P-R - Fr"]
-    assert v.stock == {"UK": StockLevels(available=55), "FR": StockLevels(available=20)}
-    assert variants["B0OTHER"].stock == {"UK": StockLevels(available=9)}
-
-
 def test_empty_marketplace_rows_are_hidden():
     stock = {"UK": StockLevels(available=5), "FR": StockLevels()}
     assert visible(stock) == {"UK": StockLevels(available=5)}
     assert visible({"FR": StockLevels(unfulfillable=1)}) == {"FR": StockLevels(unfulfillable=1)}
 
-    variant = build_variants([ORANGE], [row(ORANGE, "UK", reserved=2), row(ORANGE, "FR")])[0]
-    assert list(variant.visible_stock) == ["UK"]
 
-
-def test_base_sku_strips_french_suffix():
-    assert base_sku("BPB-2P-O - Fr") == "BPB-2P-O"
-    assert base_sku("BPB-2P-O") == "BPB-2P-O"
-
-
-def test_variant_without_asin_falls_back_to_base_sku():
-    uk, fr = sku(7, "GE-10M-BK", asin=None), sku(8, "GE-10M-BK - Fr", asin=None)
-    variants = build_variants([uk, fr], [])
-    assert len(variants) == 1
-    assert [s.seller_sku for s in variants[0].skus] == ["GE-10M-BK", "GE-10M-BK - Fr"]
+def test_stock_by_sku_shows_each_skus_own_pool():
+    # Each SKU shows the shared pool on its own card; only totals de-duplicate.
+    rows = [row(ORANGE, "UK", available=50), row(ORANGE_FR, "UK", available=50), row(RED_FR, "FR", available=7)]
+    assert stock_by_sku(rows) == {
+        ORANGE.id: {"UK": StockLevels(available=50)},
+        ORANGE_FR.id: {"UK": StockLevels(available=50)},
+        RED_FR.id: {"FR": StockLevels(available=7)},
+    }
+    assert total_by_marketplace(rows) == {
+        "UK": StockLevels(available=50),
+        "FR": StockLevels(available=7),
+    }
