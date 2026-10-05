@@ -42,18 +42,18 @@
     <span class="sr-only">Search</span>
     <span class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-slate-400">{{ icon('search', 'w-4 h-4') }}</span>
     <input id="q" type="search" name="q" value="{{ q }}" placeholder="Search SKU or title…" autocomplete="off"
-           class="w-full h-9 rounded-full border border-slate-300 bg-white pl-8 pr-3 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+           class="w-full h-10 rounded-full border border-slate-300 bg-white pl-8 pr-3 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
   </label>
   <label class="relative shrink-0">
     <span class="sr-only">Sort</span>
     <span class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-slate-400">{{ icon('arrow-up-down', 'w-4 h-4') }}</span>
     <select id="sort" name="sort"
-            class="h-9 max-w-[11rem] sm:max-w-none appearance-none rounded-full border border-slate-300 bg-white pl-8 pr-7 text-sm truncate focus:outline-none focus:ring-2 focus:ring-emerald-500">
+            class="h-10 max-w-[11rem] sm:max-w-none appearance-none rounded-full border border-slate-300 bg-white pl-8 pr-7 text-sm truncate focus:outline-none focus:ring-2 focus:ring-emerald-500">
       {% for value, label in sorts.items() %}<option value="{{ value }}" {{ 'selected' if value == sort }}>{{ label }}</option>{% endfor %}
     </select>
     <span class="pointer-events-none absolute inset-y-0 right-2 flex items-center text-slate-400">{{ icon('chevron-down', 'w-4 h-4') }}</span>
   </label>
-  <noscript><button class="h-9 rounded-full border border-slate-300 px-4 text-sm">Apply</button></noscript>
+  <noscript><button class="h-10 rounded-full border border-slate-300 px-4 text-sm">Apply</button></noscript>
 </form>
 
 <div id="stock-cards">

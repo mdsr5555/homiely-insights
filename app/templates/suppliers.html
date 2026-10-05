@@ -8,7 +8,7 @@
     {{ icon('plus', 'w-4 h-4') }} Add supplier
   </a>
 </div>
-<p class="text-sm text-slate-500 mb-4">One list of goods suppliers (who make the products) and freight forwarders (who ship them). Suppliers aren't deleted, only deactivated, so old orders keep their details.</p>
+<p class="text-sm text-slate-500 mb-4">One list of goods suppliers (who make the products) and freight forwarders (who ship them). Ones used by an order or shipment can't be deleted, only deactivated, so old orders keep their details.</p>
 
 {# Works without JavaScript (press Enter); with htmx the list updates as you type. #}
 <form method="get" action="/suppliers" role="search" class="flex flex-wrap items-center gap-2 mb-4"
@@ -18,19 +18,19 @@
     <span class="sr-only">Search</span>
     <span class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-slate-400">{{ icon('search', 'w-4 h-4') }}</span>
     <input id="q" type="search" name="q" value="{{ q }}" placeholder="Search name, company, contact, city…" autocomplete="off"
-           class="w-full h-9 rounded-full border border-slate-300 bg-white pl-8 pr-3 text-base sm:text-sm">
+           class="w-full h-10 rounded-full border border-slate-300 bg-white pl-8 pr-3 text-base sm:text-sm">
   </label>
   <label><span class="sr-only">Type</span>
-    <select id="type" name="type" class="h-9 rounded-full border border-slate-300 bg-white px-3 text-sm">
+    <select id="type" name="type" class="h-10 rounded-full border border-slate-300 bg-white px-3 text-sm">
       <option value="">All types</option>
       {% for value, label in types.items() %}<option value="{{ value }}" {{ 'selected' if value == type }}>{{ label }}s</option>{% endfor %}
     </select></label>
   <label><span class="sr-only">Show</span>
-    <select id="show" name="show" class="h-9 rounded-full border border-slate-300 bg-white px-3 text-sm">
+    <select id="show" name="show" class="h-10 rounded-full border border-slate-300 bg-white px-3 text-sm">
       <option value="active" {{ 'selected' if show == 'active' }}>Active only</option>
       <option value="all" {{ 'selected' if show == 'all' }}>Include deactivated</option>
     </select></label>
-  <noscript><button class="h-9 rounded-full border border-slate-300 px-4 text-sm">Apply</button></noscript>
+  <noscript><button class="h-10 rounded-full border border-slate-300 px-4 text-sm">Apply</button></noscript>
 </form>
 
 <div id="supplier-list">
@@ -58,12 +58,20 @@
       </div>
       <div class="flex shrink-0 items-center gap-1">
         <a href="/suppliers/{{ s.id }}/edit" class="p-2 rounded-lg text-slate-500 hover:bg-slate-100" title="Edit {{ s.name }}" aria-label="Edit {{ s.name }}">{{ icon('pencil', 'w-4 h-4') }}</a>
+        {% if can(me, 'deactivate_suppliers') %}
         <form method="post" action="/suppliers/{{ s.id }}/active"
               {# tojson escapes quotes (as ' / \"), so it's safe inside a single-quoted attribute. #}
               {% if s.active %}onsubmit='return confirm({{ ("Deactivate " ~ s.name ~ "? It stays on its existing orders but can't be chosen for new ones.")|tojson }})'{% endif %}>
           <input type="hidden" name="active" value="{{ 'false' if s.active else 'true' }}">
           <button class="rounded-lg border px-2.5 py-1.5 text-xs {{ 'border-slate-300 text-slate-600 hover:bg-slate-50' if s.active else 'border-emerald-300 text-emerald-700 hover:bg-emerald-50' }}">{{ 'Deactivate' if s.active else 'Reactivate' }}</button>
         </form>
+        {% endif %}
+        {% if can(me, 'delete_suppliers') %}
+        <form method="post" action="/suppliers/{{ s.id }}/delete"
+              onsubmit='return confirm({{ ("Delete " ~ s.name ~ " for good? Only possible if no order or shipment uses it.")|tojson }})'>
+          <button class="p-2 rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700" title="Delete {{ s.name }}" aria-label="Delete {{ s.name }}">{{ icon('trash', 'w-4 h-4') }}</button>
+        </form>
+        {% endif %}
       </div>
     </li>
     {% endfor %}

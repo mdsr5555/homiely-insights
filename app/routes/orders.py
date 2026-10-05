@@ -20,6 +20,7 @@ from app.db import get_db
 from app.models import (
     CURRENCIES,
     CURRENCY_SYMBOLS,
+    INCOTERMS,
     ORDER_STATUSES,
     PRODUCTION_STATUSES,
     PurchaseOrder,
@@ -30,6 +31,8 @@ from app.models import (
     User,
 )
 from app.services import agreement, asana
+from app.services.accounts import can
+from app.services.company import get_profile, missing_labels
 from app.services.orders import (
     LineForm,
     OrderError,
@@ -52,7 +55,15 @@ from app.services.orders import (
     set_status,
 )
 from app.services.sales import local_today
-from app.services.shipments import SHIPPABLE_ORDER_STATUSES, all_received, arrival_note, shipped_by_sku
+from app.services.shipments import (
+    SHIPPABLE_ORDER_STATUSES,
+    after_status_change,
+    all_received,
+    arrival_note,
+    default_eta,
+    reverse_order_storage,
+    shipped_by_sku,
+)
 from app.services.skus import listed_skus
 from app.templating import flash, templates
 
@@ -61,6 +72,7 @@ router = APIRouter(prefix="/orders", dependencies=[Depends(current_user)])
 HEADER_FIELDS = (
     "supplier_id", "order_date", "currency", "deposit_type", "deposit_value",
     "deposit_paid_date", "balance_paid_date", "expected_ready_date", "notes", "packaging_notes",
+    "incoterm", "free_delivery", "customisation",
 )
 LINE_FIELDS = ("sku", "units", "price", "per_carton", "length", "width", "height", "weight", "uk", "fr", "private")
 NEW_FIELDS = ("assignee_id", "target_unit_price", "target_date", "notes")
@@ -84,6 +96,9 @@ class OrderForm:
         expected_ready_date: str = Form(""),
         notes: str = Form(""),
         packaging_notes: str = Form(""),
+        incoterm: str = Form(""),
+        free_delivery: str = Form(""),
+        customisation: str = Form(""),
         line_sku: list[str] = Form([]),
         line_units: list[str] = Form([]),
         line_price: list[str] = Form([]),
@@ -102,6 +117,7 @@ class OrderForm:
             "deposit_type": deposit_type, "deposit_value": deposit_value,
             "deposit_paid_date": deposit_paid_date, "balance_paid_date": balance_paid_date,
             "expected_ready_date": expected_ready_date, "notes": notes, "packaging_notes": packaging_notes,
+            "incoterm": incoterm, "free_delivery": free_delivery, "customisation": customisation,
         }
         self.lines = LineForm(
             sku=line_sku, units=line_units, price=line_price, per_carton=line_per_carton,
@@ -212,7 +228,7 @@ def _header_values(order: PurchaseOrder) -> dict[str, str]:
         "supplier_id": text(order.supplier_id),
         # A new order has no order date or currency yet: today, and the supplier's currency.
         "order_date": text(order.order_date or local_today()),
-        "currency": order.currency or (order.supplier.default_currency if order.supplier else "") or "",
+        "currency": order.currency or "USD",  # USD unless changed (picking a supplier can change it)
         "deposit_type": order.deposit_type or "percent",
         "deposit_value": plain_number(order.deposit_value),
         "deposit_paid_date": text(order.deposit_paid_date),
@@ -220,6 +236,9 @@ def _header_values(order: PurchaseOrder) -> dict[str, str]:
         "expected_ready_date": text(order.expected_ready_date),
         "notes": order.notes or "",
         "packaging_notes": order.packaging_notes or "",
+        "incoterm": order.incoterm or "",
+        "free_delivery": {True: "yes", False: "no"}.get(order.free_delivery_to_forwarder, ""),
+        "customisation": order.customisation or "",
     }
 
 
@@ -270,6 +289,7 @@ def _details_page(
         {
             "order": order,
             "mode": mode,
+            "incoterms": INCOTERMS,
             "h": header,
             "lines": lines or [dict.fromkeys(LINE_FIELDS, "")],
             "skus": _orderable_skus(db, sku_ids),
@@ -366,6 +386,12 @@ def _save_details(db: Session, order: PurchaseOrder, form: OrderForm, user: User
     balance_paid = _date(h["balance_paid_date"], "balance paid date")
     check_payment_dates(order_date, deposit_paid, balance_paid)
     ready = _date(h["expected_ready_date"], "expected ready date") or default_ready_date(order_date, supplier)
+    if h["incoterm"] not in INCOTERMS:
+        raise OrderError("Choose an incoterm: EXW, FOB or DDP.")
+    free_delivery = {"yes": True, "no": False}.get(h["free_delivery"]) if h["incoterm"] == "EXW" else None
+    for name, label in (("customisation", "Customisation"), ("notes", "Notes"), ("packaging_notes", "Packaging notes")):
+        if len(h[name]) > 5000:
+            raise OrderError(f"{label}: too long (5,000 characters at most).")
     files = []
     for upload in form.files:
         data = upload.file.read(10 * 1024 * 1024 + 1)
@@ -384,6 +410,9 @@ def _save_details(db: Session, order: PurchaseOrder, form: OrderForm, user: User
     order.expected_ready_date = ready
     order.notes = h["notes"].strip() or None
     order.packaging_notes = h["packaging_notes"].strip() or None
+    order.incoterm = h["incoterm"]
+    order.free_delivery_to_forwarder = free_delivery
+    order.customisation = h["customisation"].strip() or None
     apply_lines(order, lines)
     return files
 
@@ -588,6 +617,7 @@ def edit_new_order(
 def order_page(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)):
     order = _get_order(db, order_id)
     today = local_today()
+    company = get_profile(db)
     return templates.TemplateResponse(
         request,
         "order.html",
@@ -596,31 +626,73 @@ def order_page(order_id: int, request: Request, db: Session = Depends(get_db), u
             "symbols": CURRENCY_SYMBOLS,
             "today": today,
             "admin": is_order_admin(user),
+            "super_admin": can(user, "force_order_status"),
+            "can_delete": can(user, "delete_orders"),
+            "statuses": ORDER_STATUSES,
+            "incoterms": INCOTERMS,
             "can_submit": can_submit(user, order),
             "can_retry_asana": can_retry_asana(user, order) and not order.asana_task_url,
-            "can_ship": order.status in SHIPPABLE_ORDER_STATUSES and order.remaining_units > 0,
-            "all_received": order.status == "shipped" and all_received(order),
+            # DDP: the supplier delivers, so there are no shipments to create.
+            "can_ship": order.status in SHIPPABLE_ORDER_STATUSES and not order.is_ddp and order.remaining_units > 0,
+            "all_received": order.status == "shipped" and not order.is_ddp and all_received(order),
             "has_agreement": order.status in AGREEMENT_STATUSES,
+            "company_missing": missing_labels(company),
             "arrivals": {s.id: arrival_note(s.eta, today) for s in order.shipments},
+            "ddp_arrival": arrival_note(order.ddp_eta, today) if order.is_ddp and order.ddp_eta else None,
+            "default_eta": default_eta(today),
         },
     )
 
 
+def _after(db: Session, order: PurchaseOrder, old: str, user: User) -> None:
+    db.flush()
+    after_status_change(db, order, old, user)
+
+
 def _action(request: Request, db: Session, order_id: int, action: str, user: User, done: str):
-    """Mark as shipped, Mark as completed and Cancel (each confirmed in the browser first)."""
+    """Mark as completed and Cancel (each confirmed in the browser first)."""
     order = _get_order(db, order_id)
+    old = order.status
     try:
         move(order, action, user)
     except OrderError as exc:
         flash(request, str(exc), "error")
     else:
+        _after(db, order, old, user)
         flash(request, done.format(po=order.po_number))
     return RedirectResponse(f"/orders/{order.id}", status_code=303)
 
 
 @router.post("/{order_id}/ship")
-def mark_shipped(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("edit_orders"))):
-    return _action(request, db, order_id, "ship", user, "{po} is now shipped. You can create its shipments.")
+def mark_shipped(
+    order_id: int,
+    request: Request,
+    ddp_dispatch_date: str = Form(""),
+    ddp_eta: str = Form(""),
+    db: Session = Depends(get_db),
+    user: User = Depends(require("edit_orders")),
+):
+    """Mark as shipped. A DDP order also needs the supplier's dispatch date and the ETA."""
+    order = _get_order(db, order_id)
+    old = order.status
+    try:
+        if order.is_ddp and order.status == "in_production":
+            dispatch = _date(ddp_dispatch_date, "dispatch date", required=True)
+            eta = _date(ddp_eta, "ETA", required=True)
+            if eta < dispatch:
+                raise OrderError("The ETA can't be before the dispatch date.")
+            order.ddp_dispatch_date, order.ddp_eta = dispatch, eta
+        move(order, "ship", user)
+    except OrderError as exc:
+        db.rollback()
+        flash(request, str(exc), "error")
+    else:
+        _after(db, order, old, user)
+        if order.is_ddp:
+            flash(request, f"{order.po_number} is now shipped. Its units count as Transit until you mark it completed.")
+        else:
+            flash(request, f"{order.po_number} is now shipped. You can create its shipments.")
+    return RedirectResponse(f"/orders/{order_id}", status_code=303)
 
 
 @router.post("/{order_id}/complete")
@@ -631,6 +703,28 @@ def mark_completed(order_id: int, request: Request, db: Session = Depends(get_db
 @router.post("/{order_id}/cancel")
 def cancel_order(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("edit_orders"))):
     return _action(request, db, order_id, "cancel", user, "{po} is cancelled.")
+
+
+@router.post("/{order_id}/status")
+def force_status(
+    order_id: int,
+    request: Request,
+    status: str = Form(""),
+    db: Session = Depends(get_db),
+    user: User = Depends(require("force_order_status")),
+):
+    """Super admins: move an order to any status, backwards too. All its data is kept."""
+    order = _get_order(db, order_id)
+    old = order.status
+    if status not in ORDER_STATUSES:
+        flash(request, "Choose a status.", "error")
+    elif status == old:
+        flash(request, f"{order.po_number} is already {order.status_label.lower()}.")
+    else:
+        set_status(db, order, status, user)
+        _after(db, order, old, user)
+        flash(request, f"{order.po_number} moved from {ORDER_STATUSES[old].lower()} to {order.status_label.lower()}.")
+    return RedirectResponse(f"/orders/{order.id}", status_code=303)
 
 
 @router.post("/{order_id}/asana/retry")
@@ -656,7 +750,7 @@ def download_agreement(order_id: int, db: Session = Depends(get_db)):
     if order.status not in AGREEMENT_STATUSES:
         raise HTTPException(status_code=404, detail="No agreement until the order is in production")
     return Response(
-        agreement.agreement_pdf(order),
+        agreement.agreement_pdf(order, get_profile(db)),
         media_type="application/pdf",
         headers={
             "Content-Disposition": f'attachment; filename="Agreement {order.po_number}.pdf"',
@@ -667,16 +761,37 @@ def download_agreement(order_id: int, db: Session = Depends(get_db)):
 
 @router.post("/{order_id}/delete")
 def delete_order(
-    order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("edit_orders"))
+    order_id: int,
+    request: Request,
+    confirm: str = Form(""),
+    db: Session = Depends(get_db),
+    user: User = Depends(require("delete_orders")),
 ):
+    """Super admins: delete an order at any status, with its shipments, attachments and Asana
+    task. Units its shipments (or DDP completion) added to storage are reversed in the ledger."""
     order = _get_order(db, order_id)
-    if order.status != "finding_supplier" or order.shipments:
-        flash(request, "Only orders still finding a supplier can be deleted. Cancel it instead.", "error")
+    if confirm.strip().upper() != order.po_number.upper():
+        flash(request, f"Type {order.po_number} to confirm the delete.", "error")
         return RedirectResponse(f"/orders/{order.id}", status_code=303)
+    po_number = order.po_number
+    asana_warning = asana.delete_task(order)
+    reversed_units = reverse_order_storage(db, order, user)
+    shipments = len(order.shipments)
+    for shipment in list(order.shipments):
+        db.delete(shipment)
     for attachment in order.attachments:
         delete_attachment_file(attachment)
     db.delete(order)
-    flash(request, f"Deleted {order.po_number}.")
+    message = f"Deleted {po_number}"
+    if shipments:
+        message += f" and its {shipments} shipment{'s' if shipments != 1 else ''}"
+    message += "."
+    if reversed_units:
+        message += f" {sum(reversed_units.values()):,} units were taken back out of storage."
+    if asana_warning:
+        flash(request, f"{message} {asana_warning}", "error")
+    else:
+        flash(request, message)
     return RedirectResponse("/orders", status_code=303)
 
 

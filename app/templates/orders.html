@@ -24,19 +24,19 @@
     <span class="sr-only">Search</span>
     <span class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-slate-400">{{ icon('search', 'w-4 h-4') }}</span>
     <input id="q" type="search" name="q" value="{{ q }}" placeholder="Search PO number or SKU…" autocomplete="off"
-           class="w-full h-9 rounded-full border border-slate-300 bg-white pl-8 pr-3 text-base sm:text-sm">
+           class="w-full h-10 rounded-full border border-slate-300 bg-white pl-8 pr-3 text-base sm:text-sm">
   </label>
   <label><span class="sr-only">Status</span>
-    <select id="status" name="status" class="h-9 max-w-[10rem] rounded-full border border-slate-300 bg-white px-3 text-sm">
+    <select id="status" name="status" class="h-10 max-w-[10rem] rounded-full border border-slate-300 bg-white px-3 text-sm">
       <option value="">All statuses</option>
       {% for value, label in statuses.items() %}<option value="{{ value }}" {{ 'selected' if value == status }}>{{ label }}</option>{% endfor %}
     </select></label>
   <label><span class="sr-only">Supplier</span>
-    <select id="supplier" name="supplier" class="h-9 max-w-[12rem] rounded-full border border-slate-300 bg-white px-3 text-sm">
+    <select id="supplier" name="supplier" class="h-10 max-w-[12rem] rounded-full border border-slate-300 bg-white px-3 text-sm">
       <option value="">All suppliers</option>
       {% for s in suppliers %}<option value="{{ s.id }}" {{ 'selected' if s.id|string == supplier }}>{{ s.name }}</option>{% endfor %}
     </select></label>
-  <noscript><button class="h-9 rounded-full border border-slate-300 px-4 text-sm">Apply</button></noscript>
+  <noscript><button class="h-10 rounded-full border border-slate-300 px-4 text-sm">Apply</button></noscript>
 </form>
 
 {% if sku or open %}

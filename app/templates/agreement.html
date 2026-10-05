@@ -6,11 +6,18 @@
               total_value, deposit_type, deposit_value, deposit_amount, balance_amount,
               expected_ready_date, packaging_notes, notes)
     supplier  the supplier (name, company, address, city, country, contact_person, email, phone)
+    company   our company profile from Settings (legal_name, trading_name, company_number,
+              vat_number, address, city, postcode, country, email, phone, website,
+              signatory_name, signatory_title)
+    incoterms the incoterm descriptions, e.g. incoterms[order.incoterm]
     logo      the uploaded logo as an embedded image, or nothing
     today     the date the PDF was made
-  Each line has sku (seller_sku, title), units, unit_price and line_total.
+  Each line has sku (seller_sku, title, colour, size), units, unit_price and line_total.
+  The order also has incoterm, free_delivery_to_forwarder and customisation.
 #}
 {% set c = CURRENCY_SYMBOLS.get(order.currency, '') %}
+{% set buyer = company.legal_name or 'Shopping Centre Limited' %}
+{% set trading = company.trading_name or 'Homiely' %}
 {% macro money(value) %}{{ CURRENCY_SYMBOLS.get(order.currency, '') }}{{ '{:,.2f}'.format(value or 0) }}{% endmacro %}
 <!doctype html>
 <html lang="en-GB">
@@ -51,10 +58,12 @@
   <div class="parties">
     <div>
       <div class="label">Buyer</div>
-      <strong>Shopping Centre Limited (Homiely)</strong><br>
-      [Company address]<br>
-      Company number: [Company number]<br>
-      [Contact name, email]
+      <strong>{{ buyer }}{% if trading and trading != buyer %} ({{ trading }}){% endif %}</strong><br>
+      {{ (company.address or '[Registered address]')|replace('\n', ', ') }}<br>
+      {{ [company.city, company.postcode, company.country]|select|join(', ') or '[City, postcode, country]' }}<br>
+      Company number: {{ company.company_number or '[Company number]' }}{% if company.vat_number %} · VAT {{ company.vat_number }}{% endif %}
+      {% if company.email or company.phone %}<br>{{ [company.email, company.phone]|select|join(' · ') }}{% endif %}
+      {% if company.website %}<br>{{ company.website }}{% endif %}
     </div>
     <div>
       <div class="label">Supplier</div>
@@ -69,13 +78,14 @@
   <h2>Goods</h2>
   <table>
     <thead>
-      <tr><th>SKU</th><th>Description</th><th class="num">Units</th><th class="num">Unit price</th><th class="num">Total</th></tr>
+      <tr><th>SKU</th><th>Description</th><th>Colour / size</th><th class="num">Units</th><th class="num">Unit price</th><th class="num">Total</th></tr>
     </thead>
     <tbody>
       {% for line in order.lines %}
       <tr>
         <td>{{ line.sku.seller_sku }}</td>
         <td>{{ line.sku.title or '' }}</td>
+        <td>{{ [line.sku.colour, line.sku.size]|select|join(' / ') or '–' }}</td>
         <td class="num">{{ line.units|num }}</td>
         <td class="num">{{ c }}{{ line.unit_price|plain }}</td>
         <td class="num">{{ money(line.line_total) }}</td>
@@ -83,7 +93,7 @@
       {% endfor %}
     </tbody>
     <tfoot>
-      <tr><td colspan="2">Order total ({{ order.currency }})</td><td class="num">{{ order.total_units|num }}</td><td></td><td class="num">{{ money(order.total_value) }}</td></tr>
+      <tr><td colspan="3">Order total ({{ order.currency }})</td><td class="num">{{ order.total_units|num }}</td><td></td><td class="num">{{ money(order.total_value) }}</td></tr>
     </tfoot>
   </table>
 
@@ -99,7 +109,13 @@
   </p>
 
   <h2>Delivery</h2>
+  {% if order.incoterm %}<p>Incoterm: <strong>{{ order.incoterm }}</strong> ({{ incoterms[order.incoterm].split(': ', 1)[1] }}).{% if order.incoterm == 'EXW' and order.free_delivery_to_forwarder is not none %} Free delivery to our freight forwarder in China: <strong>{{ 'Yes' if order.free_delivery_to_forwarder else 'No' }}</strong>.{% endif %}</p>{% endif %}
   <p>Expected ready date: <strong>{{ order.expected_ready_date.strftime('%d %B %Y') if order.expected_ready_date else 'to be confirmed' }}</strong>.</p>
+
+  {% if order.customisation %}
+  <h2>Customisation</h2>
+  <p style="white-space: pre-line">{{ order.customisation }}</p>
+  {% endif %}
 
   {% if order.packaging_notes %}
   <h2>Packaging and labelling</h2>
@@ -117,9 +133,9 @@
 
   <div class="signatures">
     <div>
-      <div class="label">For the buyer: Shopping Centre Limited (Homiely)</div>
+      <div class="label">For the buyer: {{ buyer }}</div>
       <div class="line"></div>
-      Name, signature and date
+      {% if company.signatory_name %}{{ company.signatory_name }}{% if company.signatory_title %}, {{ company.signatory_title }}{% endif %}<br>Signature and date{% else %}Name, signature and date{% endif %}
     </div>
     <div>
       <div class="label">For the supplier: {{ supplier.company or supplier.name }}</div>

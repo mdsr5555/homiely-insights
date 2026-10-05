@@ -16,6 +16,16 @@
     [hidden] { display: none !important; }
     /* Chart box: plain CSS (not Tailwind classes, which the Tailwind script generates a
        moment after load) so Chart.js always measures the real height. */
+    /* One height for every single-line field, the SKU picker and buttons (40px), so
+       controls side by side in a row line up. Plain CSS so it beats per-page classes. */
+    input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=hidden]),
+    select, [data-picker-button] {
+      height: 2.5rem; padding-top: 0; padding-bottom: 0; box-sizing: border-box;
+    }
+    button, a.inline-flex[class*="rounded-lg"] { min-height: 2.5rem; }
+    /* The closed picker shows a smaller picture and just the SKU, to fit the 40px. */
+    [data-picker-current] .w-8 { width: 1.75rem; height: 1.75rem; }
+    [data-picker-current] .text-xs { display: none; }
     .chart-box { position: relative; width: 100%; height: 240px; overflow: visible; }
     @media (min-width: 640px) { .chart-box { height: 300px; } }
   </style>

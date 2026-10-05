@@ -186,7 +186,7 @@ def test_agreement_html_has_the_order_details(logged_in, db):
     order = submitted_order(logged_in, db)
     html = unescape(agreement.agreement_html(order))
     for text in ["Purchase agreement", order.po_number, "05 October 2026", "Shopping Centre Limited (Homiely)",
-                 "[Company address]", "[Company number]", "Ningbo Bags Co. Ltd", "12 Harbour Road", "Ningbo, China",
+                 "[Registered address]", "[Company number]", "Ningbo Bags Co. Ltd", "12 Harbour Road", "Ningbo, China",
                  "BPB-2P-O", "Grow Bags Orange 2 Pack", "$2.5", "$250.00", "$370.00", "Deposit: ", "$111.00",
                  "Balance: ", "$259.00", "01 December 2026", "FNSKU on every bag", "[Governing law",
                  "For the buyer", "For the supplier", "Name, signature and date"]:

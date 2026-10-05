@@ -78,8 +78,11 @@
     <div class="min-w-0">
       <span class="text-sm text-slate-600">Deposit</span>
       <div class="mt-1 flex gap-2">
-        <input id="deposit_value" name="deposit_value" value="{{ h.deposit_value }}" type="number" min="0" step="0.01" inputmode="decimal"
-               class="{{ input }} !mt-0 flex-1" aria-label="Deposit">
+        <span class="relative flex-1 min-w-0">
+          <span data-deposit-unit class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-sm text-slate-500">{{ '%' if h.deposit_type != 'amount' else symbols.get(h.currency, '$') }}</span>
+          <input id="deposit_value" name="deposit_value" value="{{ h.deposit_value }}" type="number" min="0" step="0.01" inputmode="decimal"
+                 class="{{ input }} !mt-0 pl-7" aria-label="Deposit">
+        </span>
         <select id="deposit_type" name="deposit_type" class="{{ input }} !mt-0 !w-auto" aria-label="Deposit as">
           <option value="percent" {{ 'selected' if h.deposit_type != 'amount' }}>%</option>
           <option value="amount" {{ 'selected' if h.deposit_type == 'amount' }}>Amount</option>
@@ -98,6 +101,35 @@
     <label class="block min-w-0"><span class="text-sm text-slate-600">Balance paid on</span>
       <input id="balance_paid_date" type="date" name="balance_paid_date" value="{{ h.balance_paid_date }}" min="{{ h.deposit_paid_date or h.order_date }}" class="{{ input }}">
       <span class="block text-xs text-slate-500 mt-0.5">Not before the order date or the deposit date.</span></label>
+  </section>
+
+  {# ---------------- Delivery terms ---------------- #}
+  <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3">
+    <h2 class="text-lg font-semibold">Delivery terms</h2>
+    <fieldset>
+      <legend class="text-sm text-slate-600 mb-1">Incoterm <span class="text-red-600" aria-hidden="true">*</span></legend>
+      <div class="grid gap-2 sm:grid-cols-3">
+        {% for code, hint in incoterms.items() %}
+        <label class="flex items-start gap-2 rounded-lg border border-slate-300 px-3 py-2 cursor-pointer has-[:checked]:border-emerald-500 has-[:checked]:bg-emerald-50">
+          <input type="radio" name="incoterm" value="{{ code }}" {{ 'checked' if h.incoterm == code }} required class="mt-1 accent-emerald-600" data-incoterm>
+          {% set text = hint.split(': ', 1)[1] %}<span><strong class="font-semibold">{{ code }}</strong><span class="block text-xs text-slate-600">{{ text[0]|upper }}{{ text[1:] }}.</span></span>
+        </label>
+        {% endfor %}
+      </div>
+    </fieldset>
+    <fieldset id="free-delivery" {{ 'hidden' if h.incoterm != 'EXW' }}>
+      <legend class="text-sm text-slate-600 mb-1">Free delivery to our freight forwarder in China?</legend>
+      <div class="flex gap-2">
+        {% for value, label in (('yes', 'Yes'), ('no', 'No')) %}
+        <label class="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 cursor-pointer has-[:checked]:border-emerald-500 has-[:checked]:bg-emerald-50">
+          <input type="radio" name="free_delivery" value="{{ value }}" {{ 'checked' if h.free_delivery == value }} class="accent-emerald-600"> {{ label }}
+        </label>
+        {% endfor %}
+      </div>
+    </fieldset>
+    <p id="ddp-note" class="text-xs text-slate-500" {{ 'hidden' if h.incoterm != 'DDP' }}>With DDP there are no shipments to create: when the order is marked shipped you'll be asked for the dispatch date and ETA, and its units count as Transit until it's completed.</p>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Customisation</span>
+      <textarea name="customisation" rows="3" maxlength="5000" class="{{ input }}" placeholder="Logo, flyer or insert, custom packaging…">{{ h.customisation }}</textarea></label>
   </section>
 
   {# ---------------- Notes and files ---------------- #}
@@ -222,6 +254,25 @@
   setPaymentMins();
   ready.addEventListener("input", () => { readyTouched = ready.value !== ""; });
   currency.addEventListener("change", () => { currencyTouched = true; recalc(); });
+
+  // Currency symbols inside the price fields; % or the symbol for the deposit.
+  function symbolsUpdate() {
+    const symbol = symbols[currency.value] || "";
+    form.querySelectorAll("[data-currency-symbol]").forEach((s) => { s.textContent = symbol; });
+    const unit = form.querySelector("[data-deposit-unit]");
+    if (unit) unit.textContent = document.getElementById("deposit_type").value === "percent" ? "%" : symbol;
+  }
+  form.addEventListener("change", symbolsUpdate);
+  document.getElementById("add-line").addEventListener("click", () => setTimeout(symbolsUpdate));
+  symbolsUpdate();
+
+  // Free delivery to the forwarder only matters for EXW; DDP has its own note.
+  function incotermUpdate() {
+    const picked = form.querySelector("[data-incoterm]:checked");
+    document.getElementById("free-delivery").hidden = !picked || picked.value !== "EXW";
+    document.getElementById("ddp-note").hidden = !picked || picked.value !== "DDP";
+  }
+  form.querySelectorAll("[data-incoterm]").forEach((r) => r.addEventListener("change", incotermUpdate));
   form.addEventListener("input", recalc);
   form.addEventListener("change", recalc);
 

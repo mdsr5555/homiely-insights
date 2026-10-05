@@ -118,7 +118,7 @@ def add_supplier(db, name="Ningbo Bags", **fields):
 def order_form(supplier, sku_lines, **header):
     """Form data for the full order form (Move to production, Edit). sku_lines: [(sku, units, price), ...]."""
     data = {
-        "supplier_id": str(supplier.id), "order_date": "2026-10-05", "currency": "USD",
+        "supplier_id": str(supplier.id), "order_date": "2026-10-05", "currency": "USD", "incoterm": "FOB",
         "deposit_type": "percent", "deposit_value": "30",
         "line_sku": [str(s.id) for s, _, _ in sku_lines],
         "line_units": [str(u) for _, u, _ in sku_lines],
@@ -193,8 +193,9 @@ def test_suppliers_used_on_orders_are_never_deleted(logged_in, db):
     supplier = add_supplier(db)
     make_order(db, supplier, orange, 100)
     html = logged_in.get("/suppliers").text
-    assert "/delete" not in html and "Deactivate" in html
-    logged_in.post(f"/suppliers/{supplier.id}/active", data={"active": "false"})
+    assert f"/suppliers/{supplier.id}/delete" in html and "Deactivate" in html  # super admin
+    page = unescape(logged_in.post(f"/suppliers/{supplier.id}/delete").text)
+    assert "is used by an order or shipment, so it can't be deleted. Deactivate it instead." in page
     db.expire_all()
     assert db.get(Supplier, supplier.id) is not None
 
@@ -401,16 +402,19 @@ def test_ship_complete_and_cancel_are_logged(logged_in, db):
     assert fresh(db, finding).status == "cancelled"
 
 
-def test_only_orders_finding_a_supplier_can_be_deleted(logged_in, db):
+def test_super_admins_delete_orders_after_typing_the_po_number(logged_in, as_admin, db):
     orange, *_ = seed(db)
     supplier = add_supplier(db)
-    order = make_order(db, supplier, orange, 100)
-    logged_in.post(f"/orders/{order.id}/delete")
+    order = make_order(db, supplier, orange, 100)  # in production: any status can be deleted
+    assert 'data-expected="PO-2026-001"' in logged_in.get(f"/orders/{order.id}").text  # type it to confirm
+    logged_in.post(f"/orders/{order.id}/delete", data={"confirm": "PO-2026-999"})  # wrong number
     assert fresh(db, order) is not None
-    finding_id = start_order(logged_in, db, [(orange, 5)]).id
-    logged_in.post(f"/orders/{finding_id}/delete")
+    assert as_admin.post(f"/orders/{order.id}/delete", data={"confirm": "PO-2026-001"}).status_code == 403
+    assert "delete-dialog" not in as_admin.get(f"/orders/{order.id}").text
+    order_id = order.id
+    logged_in.post(f"/orders/{order_id}/delete", data={"confirm": "po-2026-001"})
     db.expire_all()
-    assert db.scalar(select(PurchaseOrder).where(PurchaseOrder.id == finding_id)) is None
+    assert db.scalar(select(PurchaseOrder).where(PurchaseOrder.id == order_id)) is None
 
 
 def test_attachments_upload_download_and_remove(logged_in, as_manager, db):
@@ -528,8 +532,8 @@ def test_inventory_managers_view_orders_start_new_ones_and_submit_their_own(as_m
         ("post", f"/orders/{theirs.id}/cancel", None),
         ("post", f"/orders/{theirs.id}/delete", None),
         ("post", f"/orders/{in_production.id}/attachments", None),
-        ("get", "/suppliers", None),
-        ("post", "/suppliers/quick", {"name": "Sneaky"}),
+        ("post", f"/suppliers/{supplier.id}/active", {"active": "false"}),
+        ("post", f"/suppliers/{supplier.id}/delete", None),
     ]:
         response = getattr(as_manager, method)(path, data=data) if data else getattr(as_manager, method)(path)
         assert response.status_code == 403, (method, path)
@@ -541,7 +545,7 @@ def test_inventory_managers_view_orders_start_new_ones_and_submit_their_own(as_m
     assert fresh(db, theirs).status == "in_production"
     assert fresh(db, theirs).history[-1].user_name == "Mia Manager"
     assert fresh(db, others).status == "finding_supplier" and fresh(db, in_production).status == "in_production"
-    assert db.scalar(select(Supplier).where(Supplier.name == "Sneaky")) is None
+    assert db.get(Supplier, supplier.id).active
 
 
 def test_admins_can_do_everything_on_orders(as_admin, db):

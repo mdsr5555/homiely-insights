@@ -125,9 +125,9 @@ def test_tabs_and_settings_gear(logged_in, db):
     assert 'd="M12.22 2h-.44' in menu and 'd="M2 20a2 2 0 0 0 2 2h16' in menu and 'points="16 17 21 12 16 7"' in menu
 
 
-def test_inventory_manager_has_no_settings_or_suppliers_in_menu(as_manager, db):
+def test_inventory_manager_menu_has_suppliers_but_not_settings(as_manager, db):
     menu = as_manager.get("/stock").text.split('aria-label="Account menu"')[1].split("</details>")[0]
-    assert 'href="/settings"' not in menu and 'href="/suppliers"' not in menu
+    assert 'href="/settings"' not in menu and 'href="/suppliers"' in menu
     assert 'action="/logout"' in menu
 
 

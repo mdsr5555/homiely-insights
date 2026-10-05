@@ -118,7 +118,8 @@ def _shippable_orders(db: Session, include_id: int | None = None) -> list[Purcha
         .where(or_(PurchaseOrder.status.in_(SHIPPABLE_ORDER_STATUSES), PurchaseOrder.id == (include_id or -1)))
         .order_by(PurchaseOrder.order_date.desc(), PurchaseOrder.id.desc())
     ).all()
-    return [o for o in orders if o.id == include_id or sum(remaining_by_sku(o).values()) > 0]
+    # DDP orders never get shipments: the supplier delivers.
+    return [o for o in orders if o.id == include_id or (not o.is_ddp and sum(remaining_by_sku(o).values()) > 0)]
 
 
 def _forwarders(db: Session, include_id: int | None = None) -> list[Supplier]:
@@ -243,7 +244,7 @@ def _apply(db: Session, shipment: Shipment, form: ShipmentForm, user: User, is_n
     if is_new:
         order_id = int(v["order_id"]) if v["order_id"].isdigit() else None
         order = db.scalar(_order_query().where(PurchaseOrder.id == order_id)) if order_id else None
-        if order is None or order.status not in SHIPPABLE_ORDER_STATUSES:
+        if order is None or order.status not in SHIPPABLE_ORDER_STATUSES or order.is_ddp:
             raise ShipmentError("Choose a shipped order (Mark as shipped on the order first) with units left to ship.")
     else:
         order = shipment.order

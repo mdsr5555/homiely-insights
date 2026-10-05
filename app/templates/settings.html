@@ -31,13 +31,37 @@
   </div>
 </section>
 
+{# ---------------- Company profile (super admins) ---------------- #}
+{% if can(me, 'company_profile') %}
+<section id="company" class="mb-10">
+  <h2 class="text-lg font-semibold mb-1">Company profile</h2>
+  <p class="text-sm text-slate-500 mb-3">Our details as the buyer on purchase agreements (and their signature block).
+    {% if company.missing %}<span class="text-amber-700">Still needed for agreements: {{ company.missing|map('replace', '_', ' ')|join(', ') }}.</span>{% endif %}</p>
+  <form method="post" action="/settings/company" class="rounded-xl bg-white border border-slate-200 p-4 max-w-3xl grid gap-3 sm:grid-cols-2">
+    {% for name, spec in company_fields.items() %}
+    {% set label, limit = spec %}
+    {% if name == 'address' %}
+    <label class="block min-w-0 sm:col-span-2"><span class="text-sm text-slate-600">{{ label }}{% if name in company.REQUIRED %} <span class="text-red-600" aria-hidden="true">*</span>{% endif %}</span>
+      <textarea name="address" rows="2" maxlength="{{ limit }}" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm">{{ company.address or '' }}</textarea></label>
+    {% else %}
+    <label class="block min-w-0"><span class="text-sm text-slate-600">{{ label }}{% if name in company.REQUIRED %} <span class="text-red-600" aria-hidden="true">*</span>{% endif %}</span>
+      <input name="{{ name }}" value="{{ company[name] or '' }}" maxlength="{{ limit }}" autocomplete="off"
+             {% if name == 'email' %}type="email"{% elif name == 'website' %}type="url" placeholder="https://"{% endif %}
+             class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white"></label>
+    {% endif %}
+    {% endfor %}
+    <div class="sm:col-span-2"><button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2 hover:bg-emerald-700">Save company profile</button></div>
+  </form>
+</section>
+{% endif %}
+
 {# ---------------- Users ---------------- #}
 {% set assignable = roles if me.role == 'super_admin' else roles|reject('equalto', 'super_admin')|list %}
 <section id="users" class="mb-10">
   <h2 class="text-lg font-semibold mb-1">Users</h2>
   <p class="text-sm text-slate-500 mb-3">
     <strong>Super admin</strong>: everything. <strong>Admin</strong>: everything except managing super admins.
-    <strong>Inventory manager</strong>: can view Stock, Products, SKU pages, Shipments and Orders, start new orders, and fill in and submit orders assigned to them.
+    <strong>Inventory manager</strong>: can view Stock, Products, SKU pages, Shipments and Orders, add and edit suppliers, start new orders, and fill in and submit orders assigned to them.
   </p>
 
   <details class="rounded-xl bg-white border border-slate-200 p-4 mb-3">

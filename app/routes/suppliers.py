@@ -1,8 +1,8 @@
 """Suppliers: one master list of goods suppliers and freight forwarders.
 
-Super admins and admins only (the menu item is hidden from inventory managers, and the
-server refuses them too). Suppliers are never deleted, only deactivated, so old orders
-keep pointing at them.
+Every role can view, add and edit suppliers. Super admins and admins can deactivate them;
+only super admins can delete one, and only if no order or shipment uses it (deactivate it
+otherwise, so old orders keep pointing at it). The server enforces all of this.
 """
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -11,8 +11,8 @@ from sqlalchemy.orm import Session
 
 from app.auth import require
 from app.db import get_db
-from app.models import CURRENCIES, SUPPLIER_TYPES, Supplier
-from app.services.orders import supplier_in_use
+from app.models import CURRENCIES, SUPPLIER_TYPES, Supplier, User
+from app.services.orders import supplier_in_use, supplier_used_anywhere
 from app.templating import flash, templates
 
 router = APIRouter(prefix="/suppliers", dependencies=[Depends(require("suppliers"))])
@@ -192,7 +192,13 @@ def edit_supplier(supplier_id: int, request: Request, f: SupplierForm = Depends(
 
 
 @router.post("/{supplier_id}/active")
-def set_supplier_active(supplier_id: int, request: Request, active: bool = Form(...), db: Session = Depends(get_db)):
+def set_supplier_active(
+    supplier_id: int,
+    request: Request,
+    active: bool = Form(...),
+    db: Session = Depends(get_db),
+    user: User = Depends(require("deactivate_suppliers")),
+):
     supplier = _get(db, supplier_id)
     supplier.active = active
     if active:
@@ -201,4 +207,20 @@ def set_supplier_active(supplier_id: int, request: Request, active: bool = Form(
         flash(request, f"Deactivated {supplier.name}. It stays on its existing orders but can't be chosen for new ones.")
     else:
         flash(request, f"Deactivated {supplier.name}.")
+    return RedirectResponse("/suppliers", status_code=303)
+
+
+@router.post("/{supplier_id}/delete")
+def delete_supplier(
+    supplier_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require("delete_suppliers")),
+):
+    supplier = _get(db, supplier_id)
+    if supplier_used_anywhere(db, supplier.id):
+        flash(request, f"{supplier.name} is used by an order or shipment, so it can't be deleted. Deactivate it instead.", "error")
+        return RedirectResponse("/suppliers?show=all", status_code=303)
+    db.delete(supplier)
+    flash(request, f"Deleted {supplier.name}.")
     return RedirectResponse("/suppliers", status_code=303)

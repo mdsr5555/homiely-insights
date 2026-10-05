@@ -11,7 +11,8 @@
     <label class="col-span-2 sm:col-span-2 block min-w-0"><span class="text-xs text-slate-500">Units</span>
       <input name="line_units" value="{{ l.units }}" type="number" min="1" step="1" inputmode="numeric" data-units class="{{ small }}"></label>
     <label class="col-span-2 sm:col-span-2 block min-w-0"><span class="text-xs text-slate-500">Unit price</span>
-      <input name="line_price" value="{{ l.price }}" type="number" min="0" step="0.0001" inputmode="decimal" data-price class="{{ small }}"></label>
+      <span class="relative mt-0.5 block"><span data-currency-symbol class="pointer-events-none absolute inset-y-0 left-2 flex items-center text-sm text-slate-500">$</span>
+      <input name="line_price" value="{{ l.price }}" type="number" min="0" step="0.0001" inputmode="decimal" data-price class="{{ small }} !mt-0 pl-6"></span></label>
     <div class="col-span-2 sm:col-span-2 min-w-0">
       <span class="text-xs text-slate-500">Line total</span>
       <div class="mt-0.5 py-1.5 font-semibold tabular-nums truncate" data-line-total aria-live="polite">–</div>

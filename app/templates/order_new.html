@@ -33,8 +33,9 @@
         {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if u.id|string == v.assignee_id }}>{{ u.name or u.email }}{{ ' (you)' if u.id == me.id }}</option>{% endfor %}
       </select>
       <span class="block text-xs text-slate-500 mt-0.5">They get an Asana task, and can fill in and submit the order themselves.</span></label>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Target unit price</span>
-      <input name="target_unit_price" value="{{ v.target_unit_price }}" type="number" min="0" step="0.0001" inputmode="decimal" class="{{ input }}"></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Target unit price (USD)</span>
+      <span class="relative mt-1 block"><span class="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-slate-500">$</span>
+      <input name="target_unit_price" value="{{ v.target_unit_price }}" type="number" min="0" step="0.0001" inputmode="decimal" class="{{ input }} !mt-0 pl-7"></span></label>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Target date</span>
       <input name="target_date" value="{{ v.target_date }}" type="date" class="{{ input }}"></label>
     <div class="hidden sm:block"></div>
