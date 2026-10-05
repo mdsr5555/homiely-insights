@@ -152,18 +152,27 @@ ENABLED_MARKETPLACES=UK
 **storage_movements**: a ledger for the storage unit, never edited, only appended.
 - id, sku_id, created_at, created_by, type, quantity, note
 - types: `count` (sets the absolute quantity), `adjust` (+/-), `sent_to_amazon` (-, with destination UK/FR), `received` (+, from a China shipment)
-- Current storage quantity = latest `count` + sum of all other movements after it.
+- Current storage quantity = latest `count` + sum of all other movements after it. Shown as **Storage** on the Stock tab and counted in the pipeline.
+- `shipment_id` (since migration 0010): for `received` movements, the shipment that delivered the units. Receiving a **Private UK** shipment adds one `received` movement per SKU (the units that actually arrived).
 
 **suppliers**: id, type (`goods` = goods supplier, `forwarder` = freight forwarder), name (required), company, address, city, country, contact_person, email, phone (phone or WeChat), website (website or Alibaba link, must start with http(s)://), notes, active, default_currency (`USD` / `CNY` / `GBP`, goods suppliers only), default_production_days (goods suppliers only), created_at
 - One master list. **Never deleted**, only deactivated, so old orders keep their supplier. Deactivated suppliers can't be chosen for new orders.
 
 **purchase_orders**: id, po_number (unique, `PO-YYYY-NNN`), year, seq (unique per year), supplier_id, order_date, currency, status, deposit_type (`percent` / `amount`), deposit_value, deposit_paid_date, balance_paid_date, expected_ready_date, notes, packaging_notes, created_by, created_at, updated_at
 - **PO numbers** are given automatically when an order is created: the order date's year and the next number in that year (`PO-2026-001`, `PO-2026-002`, …; a new year starts again at 001). They never change, even if the order date is edited.
-- **Statuses:** `draft` → `confirmed` → `in_production` → `ready` → `partly_shipped` → `shipped` → `closed`, plus `cancelled` (asks for confirmation). Only drafts can be deleted; anything else is cancelled instead.
+- **Statuses:** `draft` → `in_production` → `shipped` → `completed`, plus `cancelled` (asks for confirmation). Migration 0010 moved old orders: Confirmed / Ready / Partly shipped → In production, Closed → Completed (the status history keeps its old entries, still labelled as they were).
+  - **Shipped** is automatic: set when every unit is on a (non-cancelled) shipment. It can't be picked by hand.
+  - **Completed** is set automatically when all units are shipped and all those shipments are Received; admins can also set it by hand.
+  - An order goes back from Shipped to In production if a shipment is cancelled.
+  - An order with shipments can't go back to Draft or be Cancelled (cancel its shipments first), and can't have fewer units of a SKU than are already on shipments.
+  - Automatic changes are logged in the history as "Automatic".
+  - Only drafts with no shipments can be deleted; anything else is cancelled instead.
+  - An In production order that has shipped some units shows "120 / 300 shipped".
+- **Payment dates:** the deposit paid date can't be before the order date; the balance paid date can't be before the order date or the deposit paid date. Checked in the browser and on the server.
 - Deposit: a % of the order total or a fixed amount (not more than 100% / the total). Balance = order total − deposit (worked out, not stored).
 - `expected_ready_date` defaults to order date + the supplier's production days.
 
-**purchase_order_lines**: id, order_id, position, sku_id, units (> 0), unit_price, units_per_carton, carton_length_cm, carton_width_cm, carton_height_cm, carton_weight_kg, split_amazon_uk, split_amazon_fr, split_private_uk, shipped_units (0 until Shipments exists)
+**purchase_order_lines**: id, order_id, position, sku_id, units (> 0), unit_price, units_per_carton, carton_length_cm, carton_width_cm, carton_height_cm, carton_weight_kg, split_amazon_uk, split_amazon_fr, split_private_uk, shipped_units (kept in step with the order's non-cancelled shipments)
 - Order lines can only use active, non-archived listed SKUs (lines already on an order stay valid).
 - The **planned split** (Amazon UK / Amazon FR / Private UK) is optional and can't add up to more than the line's units; the rest is shown as unallocated.
 - Remaining = units − shipped.
@@ -173,12 +182,19 @@ ENABLED_MARKETPLACES=UK
 **purchase_order_attachments**: id, order_id, filename (as uploaded), stored_name (random), content_type, size_bytes, uploaded_by, created_at
 - PDF, JPG or PNG only (checked by the file's real contents), up to 10 MB each. The files live in the `uploads` volume under `orders/<order id>/`, never in git or the database. Every role can open them; only admins can add or remove them.
 
-**shipments**: id, reference, supplier, ship_date, eta (default ship_date + the 60-day lead time), status (`planned`, `in_transit`, `arrived`, `cancelled`), notes, created_at
+**shipments** (replaced in migration 0010; the v0.1 tables were never used): id, shipment_number (unique, `SH-YYYY-NNN`, by dispatch year, or the current year without a dispatch date), year, seq, order_id (one purchase order per shipment), forwarder_id (a Freight forwarder supplier), forwarder_ref (e.g. J10080025), destination (`amazon_uk` / `amazon_fr` / `private_uk`), cartons, carton_length_cm, carton_width_cm, carton_height_cm, weight_kg (total), transport_mode (`sea` / `air` / `rail` / `truck`), vessel, voyage, dispatch_date, eta (default dispatch + 60 days; never before dispatch), courier (`dpd`, `ups`, `dhl`, `fedex`, `royal_mail`, `evri`, `other`), fba_shipment_id (Amazon destinations only, e.g. FBA15K2X9QZ1), notes, status, amazon_status, amazon_checked_at, received_at, created_by, created_at, updated_at
+- **Statuses:** `booked` → `in_transit` → `delivered` → `received`, plus `cancelled`. Received only comes from **Mark received**; a received shipment's status and contents can't change.
+- `amazon_status`: Amazon's own status for the FBA shipment (Fulfillment Inbound API), refreshed after each inventory sync.
 
-**shipment_lines**: id, shipment_id, sku_id, destination (`UK_FBA`, `FR_FBA`, `STORAGE`), units
+**shipment_lines**: id, shipment_id, position, sku_id, units (> 0), received_units (set when received)
+- A SKU can't ship more than is left on the order (order units − units on its other non-cancelled shipments).
+
+**shipment_tracking**: id, shipment_id, position, number. One row per courier tracking number (pasted one per line or separated by spaces; letters, digits and dashes).
+
+**shipment_history**: id, shipment_id, from_status, to_status, user_id, user_name, created_at.
 
 **users**: id, name, email (unique, stored lower-case), password_hash (`NULL` until an invited user sets one), role, is_active, session_version, created_at
-- **Roles:** `super_admin` (everything), `admin` (everything except creating, changing or disabling super admins, or making anyone super admin), `inventory_manager` (read-only Stock, Products, SKU pages and Orders: can't tick "Show in Stock", archive/unarchive, create or edit orders, see Suppliers, or open Settings). Controls are hidden for roles that can't use them **and** refused by the server. Accounts that existed before roles became super admins.
+- **Roles:** `super_admin` (everything), `admin` (everything except creating, changing or disabling super admins, or making anyone super admin), `inventory_manager` (read-only Stock, Products, SKU pages, Shipments and Orders: can't tick "Show in Stock", archive/unarchive, create or edit orders or shipments, mark shipments received, see Suppliers, or open Settings). Controls are hidden for roles that can't use them **and** refused by the server. Accounts that existed before roles became super admins.
 - **Status** (worked out): `invited` (no password yet), `active`, `disabled` (`is_active` false).
 - Safety rules: nobody can change their own role, disable or delete themselves, and there is always at least one active super admin (which also means the last super admin can't be deleted). Admins can't rename, change, disable or delete super admins.
 - **Delete** permanently removes the user, their set-password links and their notifications (after a confirmation: "Delete [name]? This can't be undone."). Use Disable to keep the account but block logins.
@@ -213,6 +229,7 @@ All jobs work only on the marketplaces in `ENABLED_MARKETPLACES` (UK for now). T
 - SP-API FBA Inventory `getInventorySummaries`, `details=true`, granularity `Marketplace`, per enabled marketplace. Handle `nextToken` pagination.
 - Upsert unknown SKUs into `skus`, then write a snapshot row.
 - Then refresh the catalog for ASINs not yet checked.
+- Then the **FBA inbound check**: for shipments to Amazon UK / FR that are Booked, In transit or Delivered and have an FBA shipment ID, ask the Fulfillment Inbound API (v0 `getShipments`, up to 50 IDs per call; needs the **Amazon Fulfillment** role) for Amazon's status and store it. Once it's `SHIPPED`, `IN_TRANSIT`, `DELIVERED`, `CHECKED_IN`, `RECEIVING` or `CLOSED`, Amazon counts the units as Inbound, so Transit leaves them out. Errors (e.g. a missing role) are logged and never fail the inventory sync; those units simply stay in Transit. Also runnable by hand: `python -m worker.jobs sync_inbound`.
 
 **Catalog refresh** (runs at the end of both jobs)
 - Catalog Items API **2022-04-01** `searchCatalogItems`, `includedData=relationships,summaries,images,identifiers`, up to 20 ASINs per call, first enabled marketplace.
@@ -307,8 +324,10 @@ amazon_stock = fulfillable + fc_processing + fc_transshipment + inbound_working 
 **Stock status: Option A, days of cover** (`stock_status()` in `services/forecast.py`, unit-tested). Two settings, with defaults in `app/config.py` (overridable in `.env`): **lead time `LEAD_TIME_DAYS` = 60** and **target cover `TARGET_COVER_DAYS` = 90**.
 ```
 pipeline        = Amazon available + reserved + inbound + storage + transit + production
-                  (production = units on Confirmed / In production / Ready orders minus units
-                   shipped; storage and transit are 0 until those features exist)
+  storage    = the storage ledger quantity
+  transit    = units on Booked / In transit / Delivered shipments (not yet received), except
+               Amazon-bound ones whose FBA shipment Amazon already counts as inbound
+  production = units on In production orders minus units already on shipments
 days left       = pipeline ÷ daily sales rate (the forecast's velocity above)
 status          = 🔴 red     if days left < lead time (60)
                   🟠 orange  if days left < target cover (90)
@@ -322,7 +341,10 @@ suggested order = daily rate × (lead time + target cover) − pipeline, at leas
 - **Shared barcodes:** SKUs sharing an FNSKU share one pile of stock, so days left uses the **combined** sales rate of every SKU on that FNSKU against the SKU's (shared) pipeline.
 - Shown as a coloured dot (with the label Order now / Order soon / OK) on each Stock card (just the dot), on the SKU page (with days left, run-out, order-by and suggested order) and in the Overview's Action needed list (with the same details).
 
-**Later (with Storage and Shipments):** fill storage and transit into the pipeline; "top up from storage" when Amazon cover in a marketplace is under 21 days and storage > 0.
+- An Amazon-bound shipment **without** an FBA shipment ID stays in Transit (the app can't tell when Amazon starts counting it), with a small warning on the Stock card and the shipment to add one.
+- Transit counts every destination (Amazon UK, Amazon FR, Private UK), as the pipeline is everything we have or have coming.
+
+**Later (with Storage):** a Storage page (counts, adjustments, send to Amazon); "top up from storage" when Amazon cover in a marketplace is under 21 days and storage > 0.
 
 There are no product-level figures: status, cover and order quantities are per SKU. (SKUs sharing an FNSKU share their pool's stock and velocity.)
 
@@ -332,7 +354,7 @@ There are no product-level figures: status, cover and order quantities are per S
 
 **Top bar:**
 - Left: the **logo** (uploaded in Settings; the text "Homiely" if none), linking to the Overview. 32px tall on phones, 40px on desktop.
-- Tabs: **Stock · Products · Shipments · Orders** (Shipments is a "Coming soon" placeholder for now; the old `/production` address redirects to Orders). The active tab is clearly highlighted (coloured underline and background); SKU pages count as Products. On a phone the tabs sit on their own row underneath, sharing the full width; below 340px wide they fold into a compact menu, so the page never scrolls sideways.
+- Tabs: **Stock · Products · Shipments · Orders** (the old `/production` address redirects to Orders). The active tab is clearly highlighted (coloured underline and background); SKU pages count as Products. On a phone the tabs sit on their own row underneath, sharing the full width; below 340px wide they fold into a compact menu, so the page never scrolls sideways.
 - Right: a **notification bell** with an unread count (password reset requests, for super admins), and an **account menu** showing the user's initials (plus name and role on wide screens). The menu shows name, role and email, then **Settings** and **Suppliers** (admins and super admins only), then **Log out**. It works without JavaScript.
 - **Icons:** one consistent inline SVG set, [Lucide](https://lucide.dev) (`templates/_icons.html`): the settings gear, factory (Suppliers), log-out, search and so on.
 
@@ -341,20 +363,20 @@ There are no product-level figures: status, cover and order quantities are per S
 1. **Login**, with a **Forgot your password?** link. **Forgot password** asks for an email and always shows the same neutral message. **Set password** (from an invite or reset link) asks for the new password twice (at least 10 characters).
 2. **Overview** (`/`, every role): based on the SKUs ticked "Show in Stock" and not archived.
    - **Health summary**: counts of red · orange · green.
-   - **Action needed**: red then orange SKUs, most urgent (fewest days left) first. Each row: a 32px thumbnail, SKU, status dot, days left, run-out date, order-by date, suggested order; clicking opens the SKU page.
+   - **Action needed**: red then orange SKUs, most urgent (fewest days left) first. Each row: a 32px thumbnail, SKU, status dot, days left and "Suggested order: 76 units" (the run-out and order-by dates are on the SKU page); clicking opens the SKU page.
    - **Sales trend**: a Chart.js chart: **bars** for daily points (7 days to 3 months) and a **straight line** (no smoothing) for weekly points (6 months, 1 year, weeks counted back from today). The y-axis always starts at 0; x-axis dates ("5 Oct") skip automatically so they never overlap; the tooltip shows the date (or "Week from …") and the value in units or £. The chart sits in a fixed-height box (240px on phones, 300px from 640px wide, set in plain CSS so it's right on first load) with `responsive: true, maintainAspectRatio: false`; the previous chart is destroyed before each redraw. Three controls above it update it without reloading the page (htmx; without JavaScript the page reloads): **Show** (Units sold / Sales (£), the VAT-inclusive revenue, with a small grey note saying so), **Period** (7 days · 30 days · 3 months · 6 months · 1 year) and **Product**. Product is a custom picker: each option shows a thumbnail, the SKU and the title as a grey sub-line; a search box at the top filters the list; "All products" comes first, then the SKUs ticked "Show in Stock" and not archived, by SKU. It works with the keyboard (arrow keys, Enter, Escape), closes on an outside click or tap, and falls back to a plain dropdown without JavaScript. Defaults: Units sold, 30 days, All products. The period total is shown next to the title (e.g. "412 units" or "£5,230").
    - **Top movers**: biggest rises and drops in units sold, last 30 days vs the previous 30 days, with % change and a 32px thumbnail ("new" when nothing sold before). SKUs with fewer than 5 units in both periods are ignored. Up to 5 each.
    - **Best sellers**: top 5 SKUs by units sold in the last 30 days, each with a 32px thumbnail.
    - If nothing is ticked: a friendly message (linking to Products for admins).
 3. **Stock** (`/stock`): SKUs ticked "Show in Stock" on the Products tab, except archived ones, one card per SKU in the SKU row layout. **No totals** across SKUs. At the top, one compact toolbar row (36px high, side by side on phones too): a rounded **search box** with a magnifier icon (SKU or title, filters as you type) and a **sort** pill: **Low stock first** (fewest days left; SKUs with no recent sales last) or **Best selling first** (most units sold in the last 30 days). Each card shows:
    - **Status**: just the coloured **dot** next to the SKU (hover or long-press for the label). Days left, dates and the suggested order are on the SKU page and the Overview.
-   - **Stock** in small boxes (3 per row on a phone, 4 on wider screens) with short labels and the full name as a tooltip, in this order: **Avail** (Available), **Resv** (Reserved), **Inbound**, **Unfulf.** (Unfulfillable), **Storage** (0 for now), **Transit** (In transit) and **Production** (units on Confirmed / In production / Ready orders minus units shipped; clicking it lists those orders). Transit shows "N/A" until the Shipments tab exists. Every label fits on one line, uncut, at 360px wide.
+   - **Stock** in small boxes (3 per row on a phone, 4 on wider screens) with short labels and the full name as a tooltip, in this order: **Avail** (Available), **Resv** (Reserved), **Inbound**, **Unfulf.** (Unfulfillable), **Storage** (the storage ledger), **Transit** (units on shipments not yet received, see section 8; clicking it lists those shipments) and **Production** (units on In production orders not yet on a shipment; clicking it lists those orders). A small warning appears under the boxes when an Amazon-bound shipment of the SKU has no FBA shipment ID. Every label fits on one line, uncut, at 360px wide.
    - **Forecast (90 days)**: units expected to sell in the next 90 days (seasonally adjusted), with a **High / Medium / Low confidence** badge (section 8).
    - **Units sold**: a small table, rows **Amazon** · **eBay** · **TikTok Shop**, columns **7d · 30d · 3m · 6m · 1y** (today included). Amazon shows the real figures; channels with no sales yet (eBay, TikTok Shop) show 0 in grey. Fits 360px with no sideways scrolling. The SKU page shows the same table.
    - A note when the SKU shares a barcode (and so its stock) with another SKU.
    - At the bottom of the page, a short grey footnote marked with an asterisk, explaining in plain English how the forecast, confidence and status are worked out.
    - If nothing is ticked: a friendly message (linking to the Products tab for admins).
-4. **Products** (`/products`): every child SKU listed on Amazon UK (active and inactive), one row per SKU, no grouping. Each row: SKU row layout with a small **FBA / FBM** tag, ASIN and current UK available stock. For admins and super admins, the right of each row has:
+4. **Products** (`/products`): every child SKU listed on Amazon UK (active and inactive), one row per SKU, no grouping. Each row: SKU row layout with a small **FBA / FBM** tag, ASIN and current UK available stock. By default only **FBA** SKUs are listed (SKUs whose channel isn't known yet count as FBA); a **Show FBM** tick box next to the other filters includes FBM SKUs too. For admins and super admins, the right of each row has:
    - a **"Show in Stock"** tick box that saves immediately (htmx, no save button; if saving fails, the box flips back and says so);
    - a small **archive icon** (tooltip "Archive"). It opens a confirmation window: "Archive [SKU]? It will be hidden from Products and Stock. You can restore it from Show archived." Confirming removes the row straight away.
 
@@ -368,11 +390,18 @@ There are no product-level figures: status, cover and order quantities are per S
    Below the result is the same forecast and confidence explanation as the Stock tab. Later: a sales chart, a stock timeline and storage movements.
 6. **Notifications** (the bell): the user's notifications, newest first; new ones are highlighted, and opening the page marks them read. A password reset request shows who asked, with a **Reset** button for super admins (emails the user a 24-hour single-use link).
 7. **Storage** (later): every SKU with its current storage quantity and "last counted" date. Inline edit to enter a new count. A **Send to Amazon** button per SKU (units + marketplace) that records a `sent_to_amazon` movement.
-8. **Shipments** (`/shipments`, "Coming soon" for now): list (in transit first) and a form: reference, supplier, ship date, ETA (pre-filled from the 60-day lead time), and lines of SKU + units + destination. "Mark arrived" button. Arrival of STORAGE lines creates `received` movements automatically. FBA lines don't change storage; Amazon's own numbers take over once received. Feeds "Transit" on the Stock tab.
-9. **Orders** (`/orders`, every role can view; admins and super admins create and edit): purchase orders to goods suppliers.
+8. **Shipments** (`/shipments`, between Products and Orders; every role can view, admins and super admins create, edit and receive):
+   - **List**: shipments on the way first (soonest ETA first), then the rest. Each card: shipment number, status, destination, PO number, SKU thumbnails, units, cartons, courier and an ETA countdown ("arrives in 12 days"; overdue in red). Filters: destination and status. Search: shipment number, PO number, SKU, tracking number or FBA shipment ID. A Transit box on a Stock card opens this list filtered to that SKU and "on the way".
+   - **New shipment**: from the Shipments tab (step 1: choose an order In production or Shipped that still has units to ship) or with **Create shipment** on an order page (order already chosen). The form shows the shipment number (automatic), the order and its supplier (read-only), the freight forwarder (Suppliers of type Freight forwarder) and their reference, and the destination.
+     - **Contents**: one row per SKU of the order, with thumbnail, units left to ship and the units on this shipment, pre-filled with what's left, or (when the order line has a planned split) what's left of the plan for this destination; changing the destination re-suggests the units unless you've typed your own. Can't exceed what's left (browser and server).
+     - **Cartons**: number, size L × W × H (cm) and total weight (kg), pre-filled from the order lines' packing details.
+     - **Transport**: mode (Sea / Air / Rail / Truck), vessel and voyage; dispatch date and ETA (dispatch + 60 days unless changed; not before dispatch).
+     - **Delivery**: courier (DPD, UPS, DHL, FedEx, Royal Mail, Evri, Other), tracking numbers (pasted), the FBA shipment ID (shown only for Amazon destinations) and notes.
+   - **Shipment page**: all details, contents (shipped and, once received, received units with any shortfall in red), tracking numbers as links to the courier's tracking page (Other: plain text), Amazon's status for the FBA shipment and when it was checked, a status change (cancelling asks for confirmation) and the status history. **Mark received** asks for the units that arrived per SKU (pre-filled with the units shipped), highlights any shortfall as you type, and on confirm records them; for Private UK the units are added to storage.
+9. **Orders** (`/orders`, every role can view; admins and super admins create and edit): purchase orders to goods suppliers. The order page has a **Create shipment** button (orders In production or Shipped with units left) and a **Shipments** section listing the order's shipments.
    - **List**: newest first; search by PO number or SKU; filter by status and supplier (and, from a Stock card's Production box, by SKU and "confirmed, in production or ready"). Each card: PO number, status badge, supplier, order date, SKU thumbnails, total units, order value and expected ready date. Fits a phone.
    - **New / edit form**: PO number (automatic, read-only), supplier (active goods suppliers only, with an **Add** button that opens a small window to add one without leaving the form), order date (default today), currency (default from the supplier), status, expected ready date (default order date + the supplier's production days). **Lines**: a SKU picker with thumbnails and search (active, non-archived SKUs), units, unit price and line total; optional carton details (units per carton, L × W × H in cm, weight in kg) and planned split (Amazon UK / Amazon FR / Private UK, with the unallocated remainder shown live and checked by the server). Live order total. **Payments**: deposit (% or amount) and its paid date; balance (worked out) and its paid date. Notes, packaging / label notes, and attachments (PDF / JPG / PNG, up to 10 MB each). A mistake shows a message and keeps everything typed; nothing is saved until it's all valid.
-   - **Order page**: all details, lines with thumbnails, per-line Shipped / Remaining (0 shipped until Shipments exists), cartons and split, payment status (paid / not paid), status change (cancelling asks for confirmation) with the status history (who, when), notes and attachments (open, add, remove). Drafts can be deleted.
+   - **Order page**: all details, lines with thumbnails, per-line Shipped / Remaining (from its shipments), "120 / 300 shipped" while In production, cartons and split, payment status (paid / not paid), status change (Draft, In production, Completed, Cancelled; Shipped is automatic; cancelling asks for confirmation) with the status history (who, when, or "Automatic"), its shipments, notes and attachments (open, add, remove). Drafts without shipments can be deleted.
    - Inventory managers see the list and order pages without any create / edit / status / delete / attachment controls, and the server refuses those actions.
 10. **Suppliers** (`/suppliers`, in the account menu; admins and super admins only): one list of goods suppliers and freight forwarders with a type filter, search (name, company, contact, city, country) and "Include deactivated". **Add supplier** opens a form: type, name (required), company, address, city, country, contact person, email, phone / WeChat, website / Alibaba link, notes, and for goods suppliers a default currency (USD / CNY / GBP) and production days. Edit, deactivate and reactivate; never deleted.
 11. **Settings** (in the account menu; admins and super admins only):
@@ -440,9 +469,8 @@ The server uses a **read-only GitHub deploy key**.
 - Done when: the user logs in at `https://inventory.homiely.com` on phone and desktop, picks SKUs on the Products tab and sees their live stock, sales and forecast on the Stock tab.
 
 **v0.3: Suppliers, orders, storage and shipments**
-- (Done on `dev`: Suppliers master list; Orders tab with PO numbers, lines, splits, payments, attachments, statuses and history; production units on the Stock tab and in the pipeline; Open orders on SKU pages; FBA / FBM tags; Lucide icons; the compact Stock toolbar; seasonal forecasts and the 5-year sales backfill.)
-- Storage page (counts, adjustments, send to Amazon).
-- Shipments page (create, list, mark arrived), filling shipped units on order lines.
+- (Done on `dev`: Suppliers master list; Orders tab with PO numbers, lines, splits, payments, attachments, statuses and history; Shipments tab (create from an order, contents limited to what is left, cartons, transport, tracking links, FBA shipment IDs checked with Amazon, Mark received into storage); Storage, Transit and Production on the Stock tab and in the pipeline; open orders and shipments on SKU pages; FBA / FBM tags and the Show FBM filter; Lucide icons; the compact Stock toolbar; seasonal forecasts and the 5-year sales backfill.)
+- Still to do: a Storage page (counts, adjustments, send to Amazon); the ledger already receives Private UK shipments.
 - Done when: stock totals include storage and on-the-way units.
 
 **v0.4: Reorder logic**

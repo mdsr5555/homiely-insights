@@ -60,6 +60,36 @@
 - The SKU picker is now shared (`app/static/picker.js`) by the Overview chart and order lines.
 - Migration `0009` (suppliers, purchase orders, lines, history, attachments,
   `skus.fulfillment_channel`).
+- **Simpler order statuses**: Draft → In production → Shipped → Completed, or Cancelled. Existing
+  orders moved (Confirmed / Ready / Partly shipped → In production, Closed → Completed); the
+  history keeps the old entries. Shipped is set automatically when every unit is on a shipment,
+  Completed when all those shipments are received (admins can also complete by hand); "120 / 300
+  shipped" shows while in production. Orders with shipments can't go back to Draft, be cancelled
+  or drop below the units already shipped.
+- **Payment dates**: the deposit and balance can't be paid before the order date, nor the
+  balance before the deposit (checked in the browser and on the server).
+- **Shipments tab** (replaces the placeholder): automatic `SH-YYYY-NNN` numbers; created from the
+  tab or with **Create shipment** on an order; forwarder and reference; destination Amazon UK /
+  Amazon FR / Private UK; contents pre-filled with what's left (or the planned split), never
+  more than is left; cartons, size and weight from the order's packing details; mode, vessel,
+  voyage, dispatch date and ETA (dispatch + 60 days); courier and pasted tracking numbers as
+  tracking links; FBA shipment ID for Amazon destinations; notes. Statuses Booked → In transit →
+  Delivered → Received, or Cancelled, with history. **Mark received** records the units that
+  arrived (shortfalls highlighted); Private UK units go into the storage ledger. The list puts
+  shipments on the way first with an ETA countdown (overdue in red), filters and search.
+- **Stock tab**: Storage (storage ledger), Transit (shipments not yet received) and Production
+  (In production orders not yet shipped) are real figures and all count in the pipeline. After
+  each inventory sync the app asks Amazon (Fulfillment Inbound API) about FBA shipments; once
+  Amazon counts one as inbound it leaves Transit, so nothing is counted twice. Amazon-bound
+  shipments without an FBA shipment ID stay in Transit with a warning. Transit and Production
+  link to the shipments and orders. SKU pages list shipments on the way.
+- **Products**: only FBA SKUs by default; **Show FBM** includes FBM ones.
+- **Overview → Action needed**: rows show days left and "Suggested order: N units" (dates are on
+  the SKU page).
+- Shipments are created and edited by super admins and admins; inventory managers can view.
+- Migration `0010` (order statuses, `shipments`, `shipment_lines`, `shipment_tracking`,
+  `shipment_history`, `storage_movements.shipment_id`; the unused v0.1 shipment tables are
+  replaced).
 
 ## v0.2.0 (2026-10-05)
 

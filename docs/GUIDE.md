@@ -110,13 +110,9 @@ A summary of the SKUs on your Stock tab (those ticked **Show in Stock** and not 
 Everyone can see it.
 
 - **Health**: how many SKUs are red, orange and green.
-- **Action needed**: the red SKUs, then the orange ones, the most urgent first. Each row shows:
-  - days of stock left;
-  - the date it runs out;
-  - the date to **order by** (60 days before it runs out);
-  - a **suggested order** quantity.
-
-  Tap a row to open that SKU.
+- **Action needed**: the red SKUs, then the orange ones, the most urgent first. Each row shows
+  the days of stock left and the suggestion, e.g. "Suggested order: 76 units". Tap a row to
+  open that SKU; its page has the run-out and order-by dates.
 - **Sales trend**: bars for each day (up to 3 months) or a line for each week (6 months, 1 year),
   starting from 0. Tap or hover over a point to see the date and the value. Three controls
   above it (it updates straight away):
@@ -153,9 +149,13 @@ Each card shows:
   | **Resv** | Reserved: being picked for orders, moved between warehouses, or being processed. |
   | **Inbound** | On its way into Amazon (shipments you've created, in transit or being received). |
   | **Unfulf.** | Unfulfillable: damaged or otherwise unsellable. Shown in red when above 0. |
-  | **Storage** | Stock in the storage unit. Shows 0 until the storage feature exists. |
-  | **Transit** | Stock shipped from suppliers. Will come from the Shipments tab; N/A for now. |
-  | **Production** | Units on Confirmed, In production and Ready orders, minus anything shipped (Orders tab). Tap it to see those orders. |
+  | **Storage** | Stock in the storage unit: Private UK shipments add to it when you mark them received. |
+  | **Transit** | Units on shipments not yet received (Shipments tab). Amazon-bound ones drop out as soon as Amazon counts them as Inbound, so nothing is counted twice. Tap it to see those shipments. |
+  | **Production** | Units on In production orders that aren't on a shipment yet (Orders tab). Tap it to see those orders. |
+
+  If an Amazon-bound shipment has no **FBA shipment ID**, a small amber warning appears under
+  the boxes: the app can't tell when Amazon starts counting it, so it stays in Transit (and may
+  also show in Inbound). Add the ID on the shipment.
 
 - **Forecast (90 days)**: units expected to sell in the next 90 days, allowing for the season,
   with a **High / Medium / Low confidence** badge (explained below).
@@ -177,6 +177,8 @@ it) tag from the listings report, ASIN and UK available stock.
 - **Search** by SKU or title (the list updates as you type).
 - **Show only ticked**: just the SKUs on the Stock tab.
 - **Show archived**: just the archived SKUs.
+- **Show FBM**: by default only **FBA** SKUs are listed (the count says "FBA only"); tick this
+  to include FBM ones too.
 - **Show in Stock** tick box: puts the SKU on the Stock tab (and the Overview). It saves
   immediately.
 - **Archive icon** (box): asks "Archive [SKU]? It will be hidden from Products and Stock. You
@@ -192,6 +194,7 @@ Click a SKU to open its **SKU page**. It shows:
 - current stock and the Units sold table;
 - **Open orders**: purchase orders with this SKU that aren't finished (PO number, status, units,
   expected ready date);
+- **Shipments on the way**: its shipments not yet received, with the ETA countdown;
 - a **Forecast** section.
 
 In the Forecast section, pick 7 days, 30 days, 3 months, 6 months or 1 year and press
@@ -227,25 +230,38 @@ value and the expected ready date. Tap a card to open the order.
   **Private UK**. The split can't add up to more than the line's units; what's left is shown
   as "unallocated".
 - **Payments**: the deposit as a % or an amount, and the date you paid it; the balance (order
-  total minus deposit) is worked out for you, with the date you paid it.
+  total minus deposit) is worked out for you, with the date you paid it. Payment dates can't be
+  before the order date, and the balance can't be paid before the deposit.
 - **Notes**, **packaging / label notes** and **attachments** (PDF, JPG or PNG, up to 10 MB each:
   proforma invoices, artwork, photos). Files are stored on the server, not in GitHub.
 - If something's wrong, the form says which line and what, keeps everything you typed, and
   saves nothing (files need choosing again).
 
-**Statuses**: Draft → Confirmed → In production → Ready → Partly shipped → Shipped → Closed, or
-Cancelled (it asks you to confirm). Change it on the order page; every change is kept in the
-history with who and when. Only **drafts** can be deleted; cancel anything else.
+**Statuses**: Draft → In production → Shipped → Completed, or Cancelled (it asks you to
+confirm). Every change is kept in the history with who and when.
+- **In production**: set it yourself when the supplier starts. Once some units are on
+  shipments, the order shows e.g. "120 / 300 shipped".
+- **Shipped** happens by itself when every unit is on a shipment (you can't pick it).
+- **Completed** happens by itself when all those shipments are received; you can also set it
+  yourself (for example to close an order with a few units never sent).
+- Changes the app makes itself show as "Automatic" in the history. If a shipment is
+  cancelled, a Shipped order goes back to In production.
+- Once an order has shipments it can't go back to Draft or be cancelled (cancel the shipments
+  first), and you can't lower a SKU's units below what's already shipped.
+- Only **drafts** without shipments can be deleted; cancel anything else.
+
+(Orders from before this change were moved automatically: Confirmed, Ready and Partly shipped
+became In production; Closed became Completed. Their history still shows the old names.)
 
 **The order page** shows everything: the lines with pictures, cartons and split, **Shipped**
-and **Remaining** per line (shipped stays 0 until the Shipments tab exists), whether the
-deposit and balance are paid, the status history, notes and attachments.
+and **Remaining** per line, whether the deposit and balance are paid, the status history, its
+**shipments**, notes and attachments. **Create shipment** (orders In production or Shipped
+with units left) starts a shipment for this order.
 
-**How orders feed the Stock tab**: units on orders that are **Confirmed**, **In production** or
-**Ready**, minus anything shipped, appear in the **Production** box on the Stock card (tap it to
-see those orders) and count towards days left and the stock status. Drafts don't count yet;
-partly shipped and shipped orders will be counted by Shipments instead. Each SKU page also
-lists its **open orders**.
+**How orders feed the Stock tab**: units on **In production** orders that aren't on a shipment
+yet appear in the **Production** box on the Stock card (tap it to see those orders) and count
+towards days left and the stock status. Once units are on a shipment they count as
+**Transit** instead. Each SKU page also lists its **open orders**.
 
 ### Suppliers (account menu; admins and super admins only)
 
@@ -263,8 +279,44 @@ chosen for new ones. **Reactivate** brings them back.
 
 ### Shipments
 
-"Coming soon". Later it will track stock on its way from suppliers, feed the **Transit** box on
-the Stock tab, and fill in the shipped units on orders.
+Goods from one purchase order on their way to **Amazon UK**, **Amazon FR** or our storage unit
+(**Private UK**). Everyone can see them; only admins and super admins can create, change or
+receive them.
+
+**The list** shows shipments on the way first, soonest ETA first, then the rest. Each card shows
+the shipment number, status, destination, PO number, SKU pictures, units, cartons, courier and
+an ETA countdown ("arrives in 12 days"; overdue ones in red). Filter by destination or status;
+search by shipment number, PO number, SKU, tracking number or FBA shipment ID.
+
+**New shipment**: press **New shipment** and choose the order, or press **Create shipment** on
+an order page. Only orders **In production** (or Shipped) with units left can be shipped.
+- The **shipment number** is automatic: `SH-2026-001`, … in order, per year.
+- The **supplier** comes from the order. Choose the **freight forwarder** (add forwarders on the
+  Suppliers page, type Freight forwarder) and type their **reference** (e.g. J10080025).
+- **Destination**: Amazon UK, Amazon FR or Private UK.
+- **Contents**: each SKU of the order, filled in with what's left to ship. If the order line has
+  a planned split, it uses what's left of the plan for that destination. Change them as you
+  like, but a SKU can't ship more than is left on the order.
+- **Cartons**: how many, their size (cm) and the total weight (kg), filled in from the order's
+  packing details.
+- **Transport**: Sea, Air, Rail or Truck, the vessel and voyage, the dispatch date and the
+  **ETA** (dispatch + 60 days unless you change it; never before dispatch).
+- **Courier** for the last mile (DPD, UPS, DHL, FedEx, Royal Mail, Evri or Other) and the
+  **tracking numbers**: paste them, one per line or separated by spaces. Each one becomes a link
+  to the courier's tracking page (except Other).
+- **FBA shipment ID** (Amazon destinations only, e.g. FBA15K2X9QZ1, from Seller Central): with
+  it, the app asks Amazon about the shipment after every stock update, and once Amazon counts
+  the units as Inbound it stops counting them as Transit.
+- **Notes**.
+
+**Statuses**: Booked → In transit → Delivered → Received, or Cancelled (it asks you to confirm;
+the units go back to the order as not shipped). Every change is kept in the history.
+
+**Mark received** (on the shipment page): enter the units that actually arrived for each SKU
+(filled in with the units shipped); any shortfall is highlighted in red as you type and noted
+afterwards. For **Private UK** shipments the received units are added to the storage unit's
+stock (the **Storage** box). When all of an order's shipments are received and every unit has
+been shipped, the order becomes **Completed** by itself. A received shipment can't be changed.
 
 ### Settings (account menu; admins and super admins only)
 
@@ -342,8 +394,8 @@ shows **Medium** instead.
 **Status, days left and suggested order.** For each SKU:
 
 1. **Pipeline** = everything we have or have coming: Amazon available + reserved + inbound,
-   plus storage and transit (0 until those features exist) and **production** (units on
-   Confirmed, In production and Ready orders, minus anything shipped).
+   plus **storage** (the storage unit), **transit** (shipments not yet received, except ones
+   Amazon already counts as Inbound) and **production** (In production orders not yet shipped).
 2. **Days left** = pipeline ÷ the daily sales rate (the base rate, without the seasonal factor). For SKUs
    sharing a barcode, the sales of all of them are added together, because they sell from
    the same pile of stock.
@@ -370,7 +422,7 @@ The 60 and 90 can be changed with `LEAD_TIME_DAYS` and `TARGET_COVER_DAYS` in `.
 |---|---|
 | **Super admin** | Everything, including managing other super admins and approving password resets. |
 | **Admin** | Everything except creating, renaming, changing, disabling or deleting super admins (and they can't make anyone a super admin). |
-| **Inventory manager** | Look at the Overview, Stock, Products, Shipments, Orders (and order pages and files) and SKU pages. They can't tick "Show in Stock", archive or restore, create or change orders, see Suppliers, or open Settings. These controls are hidden from them, and refused by the server even if someone tries. |
+| **Inventory manager** | Look at the Overview, Stock, Products, Shipments, Orders (and order pages and files) and SKU pages. They can't tick "Show in Stock", archive or restore, create or change orders or shipments, mark shipments received, see Suppliers, or open Settings. These controls are hidden from them, and refused by the server even if someone tries. |
 
 Safety rules: nobody can change their own role, disable or delete themselves, and there is
 always at least one active super admin.
@@ -433,7 +485,7 @@ homiely-insights/
     models.py            the database tables
     auth.py              login, logout, forgot / set password, role checks
     routes/              one file per area: stock, products, skus, overview, orders,
-                         suppliers, coming_soon (Shipments), settings, users,
+                         shipments, suppliers, coming_soon (old /production link), settings, users,
                          notifications, logo
     services/            the "thinking" parts:
       amazon.py            talking to Amazon
@@ -441,6 +493,7 @@ homiely-insights/
       sales.py             sales totals read from the database
       forecast.py          forecast, seasonality, confidence and stock status maths
       orders.py            PO numbers, order checks, production units, attachments
+      shipments.py         shipment numbers, what's left to ship, receiving, Transit and Storage
       trends.py            top movers and best sellers (Overview)
       accounts.py          roles, invites, password links, reset requests
       email.py             sending email
@@ -544,7 +597,8 @@ your developer.
 | What | Command |
 |---|---|
 | Listings (incl. FBA / FBM tags), parents and images (a few minutes) | `docker compose exec worker python -m worker.jobs sync_listings` |
-| Stock | `docker compose exec worker python -m worker.jobs sync_inventory` |
+| Stock (then checks FBA shipments with Amazon) | `docker compose exec worker python -m worker.jobs sync_inventory` |
+| Just the FBA shipment check | `docker compose exec worker python -m worker.jobs sync_inbound` |
 | Last 3 days of sales | `docker compose exec worker python -m worker.jobs sync_sales` |
 
 Each one prints what it did, and the result also shows in Settings → Amazon sync.
@@ -663,6 +717,7 @@ since that backup is lost.
 | `invalid_grant`, `Unauthorized` or `Access to requested resource is denied` | The refresh token is no longer valid (the app was re-authorised or revoked), or the app lacks a permission | See "Renew the Amazon keys" below, and update `SP_REFRESH_TOKEN`. |
 | `Access ... denied` only for sales or listings | The app is missing a role in Amazon (for example "Inventory and Order Tracking" for sales, "Product Listing" for listings) | In the Amazon Developer Console, add the role to your app, then re-authorise it and update `SP_REFRESH_TOKEN`. |
 | Report `ended with status FATAL` | Amazon couldn't build the report | Run the sync again later. |
+| In the worker log: `Could not check FBA inbound shipments` (the stock sync itself still succeeds) | The app lacks the **Amazon Fulfillment** role, needed to read FBA shipment statuses | Add the role to your app in the Developer Console, re-authorise and update `SP_REFRESH_TOKEN`. Until then, Amazon-bound shipments stay in Transit until you mark them received. |
 
 **Renew the Amazon keys:**
 
