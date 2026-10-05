@@ -216,3 +216,20 @@ def test_catalog_refresh_stores_main_image(db, monkeypatch):
     jobs.refresh_catalog(only_unchecked=False)
     db.expire_all()
     assert _sku(db, "BPB-2P-O").image_url == "https://m.media-amazon.com/images/I/x._SL500_.jpg"
+
+
+def test_catalog_refresh_stores_barcode(db, monkeypatch):
+    db.add(Sku(seller_sku="BPB-2P-O", asin="B0CHILD001", listing_status="active"))
+    db.commit()
+    item = _item("B0CHILD001", "Grow Bags Orange")
+    item["identifiers"] = [{"marketplaceId": UK_ID, "identifiers": [
+        {"identifierType": "UPC", "identifier": "012345678905"},
+        {"identifierType": "GTIN", "identifier": "00012345678905"},
+    ]}]
+    calls = []
+    monkeypatch.setattr(amazon, "fetch_catalog_items", lambda asins, m: calls.append(asins) or [item])
+
+    jobs.refresh_catalog(only_unchecked=False)
+    db.expire_all()
+    sku = _sku(db, "BPB-2P-O")
+    assert (sku.gtin_type, sku.gtin) == ("GTIN", "00012345678905")

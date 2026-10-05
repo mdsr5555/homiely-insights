@@ -259,3 +259,28 @@ def test_parse_catalog_uk_main_image():
     }
     assert amazon.parse_catalog_item(item, "UK").image_url == "uk.jpg"
     assert amazon.parse_catalog_item({"asin": "B0X"}, "UK").image_url is None
+
+
+def test_pick_barcode_prefers_gtin_then_ean_then_upc():
+    gtin = {"identifierType": "GTIN", "identifier": "05012345678900"}
+    ean = {"identifierType": "EAN", "identifier": "5012345678900"}
+    upc = {"identifierType": "UPC", "identifier": "012345678905"}
+    isbn = {"identifierType": "ISBN", "identifier": "9780000000000"}
+    assert amazon.pick_barcode([upc, ean, gtin]) == ("GTIN", "05012345678900")
+    assert amazon.pick_barcode([upc, ean]) == ("EAN", "5012345678900")
+    assert amazon.pick_barcode([isbn, upc]) == ("UPC", "012345678905")
+    assert amazon.pick_barcode([isbn]) == (None, None)
+    assert amazon.pick_barcode([]) == (None, None)
+
+
+def test_parse_catalog_uk_barcode():
+    item = {
+        "asin": "B0CHILD001",
+        "identifiers": [
+            {"marketplaceId": "A13V1IB3VIYZZH", "identifiers": [{"identifierType": "EAN", "identifier": "3000000000001"}]},
+            {"marketplaceId": UK_ID, "identifiers": [{"identifierType": "EAN", "identifier": "5012345678900"}]},
+        ],
+    }
+    info = amazon.parse_catalog_item(item, "UK")
+    assert (info.gtin_type, info.gtin) == ("EAN", "5012345678900")
+    assert amazon.parse_catalog_item({"asin": "B0X"}, "UK").gtin is None

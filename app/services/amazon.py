@@ -294,9 +294,28 @@ class CatalogInfo:
     parent_asin: str | None  # set for a variation child
     is_parent: bool  # True for a variation parent (it has children)
     image_url: str | None = None  # MAIN image, around 200-500px wide
+    gtin: str | None = None  # product barcode: GTIN, else EAN, else UPC
+    gtin_type: str | None = None  # "GTIN", "EAN" or "UPC"
 
 
 IMAGE_MIN_WIDTH, IMAGE_MAX_WIDTH = 200, 500
+
+
+BARCODE_PREFERENCE = ("GTIN", "EAN", "UPC")
+
+
+def pick_barcode(identifiers: list[dict[str, Any]]) -> tuple[str | None, str | None]:
+    """(type, value): GTIN if present, otherwise EAN, otherwise UPC; (None, None) if none."""
+    found = {}
+    for entry in identifiers:
+        kind = (entry.get("identifierType") or "").upper()
+        value = (entry.get("identifier") or "").strip()
+        if kind in BARCODE_PREFERENCE and value and kind not in found:
+            found[kind] = value
+    for kind in BARCODE_PREFERENCE:
+        if kind in found:
+            return kind, found[kind]
+    return None, None
 
 
 def pick_main_image(images: list[dict[str, Any]]) -> str | None:
@@ -316,7 +335,7 @@ def pick_main_image(images: list[dict[str, Any]]) -> str | None:
 def fetch_catalog_items(
     asins: Sequence[str], marketplace: str, sleep: Callable[[float], None] = time.sleep
 ) -> list[dict[str, Any]]:
-    """Catalog items (relationships, summaries, images) for these ASINs, 20 per request."""
+    """Catalog items (relationships, summaries, images, identifiers) for these ASINs, 20 per request."""
     mp = MARKETPLACES[marketplace]
     api = CatalogItems(credentials=_credentials(), marketplace=mp, version=CATALOG_VERSION)
     items: list[dict[str, Any]] = []
@@ -326,7 +345,7 @@ def fetch_catalog_items(
             lambda: api.search_catalog_items(
                 identifiers=batch,
                 identifiersType="ASIN",
-                includedData="relationships,summaries,images",
+                includedData="relationships,summaries,images,identifiers",
                 marketplaceIds=mp.marketplace_id,
                 pageSize=CATALOG_BATCH,
             )
@@ -360,6 +379,13 @@ def parse_catalog_item(item: dict[str, Any], marketplace: str) -> CatalogInfo:
         if group.get("marketplaceId") == marketplace_id
         for image in group.get("images") or []
     ]
+    identifiers = [
+        identifier
+        for group in item.get("identifiers") or []
+        if group.get("marketplaceId") == marketplace_id
+        for identifier in group.get("identifiers") or []
+    ]
+    gtin_type, gtin = pick_barcode(identifiers)
 
     return CatalogInfo(
         asin=item["asin"],
@@ -367,4 +393,6 @@ def parse_catalog_item(item: dict[str, Any], marketplace: str) -> CatalogInfo:
         parent_asin=parents[0] if parents else None,
         is_parent=has_children,
         image_url=pick_main_image(images),
+        gtin=gtin,
+        gtin_type=gtin_type,
     )

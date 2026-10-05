@@ -74,6 +74,10 @@ class Sku(Base):
     catalog_checked_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     # MAIN product image (Catalog Items API), refreshed by the daily listings sync.
     image_url: Mapped[str | None] = mapped_column(String(500))
+    # Product barcode from the Catalog Items API (UK): GTIN if Amazon has one, else EAN,
+    # else UPC. gtin_type says which, for the label on the SKU page.
+    gtin: Mapped[str | None] = mapped_column(String(20))
+    gtin_type: Mapped[str | None] = mapped_column(String(10))
     # Ticked on the Products tab: the SKU appears on the Overview.
     show_in_overview: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="false"

@@ -122,6 +122,8 @@ def refresh_catalog(only_unchecked: bool) -> int:
                 sku.is_parent = bool(info and info.is_parent)
                 if info and info.image_url:
                     sku.image_url = info.image_url
+                if info and info.gtin:
+                    sku.gtin, sku.gtin_type = info.gtin, info.gtin_type
                 sku.catalog_checked_at = now
         # Any ASIN that is some SKU's parent is a parent, even if its own lookup failed.
         parents = {s.parent_asin for s in skus if s.parent_asin}
