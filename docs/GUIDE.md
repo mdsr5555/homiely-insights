@@ -24,7 +24,8 @@ on one screen that also works on a phone:
 - how much stock each product has at Amazon UK;
 - how many units each product sold in the last week, month, 3 months, 6 months and year;
 - how many units each product is likely to sell next, and whether the stock will last;
-- which SKUs need ordering (red / orange / green), by when, and roughly how many.
+- which SKUs need ordering (red / orange / green), by when, and roughly how many;
+- your purchase orders to suppliers, and the stock being made (Orders tab, Suppliers list).
 
 It replaces checking Amazon Seller Central by hand. It reads data from Amazon automatically;
 you never need to type stock or sales figures in.
@@ -87,9 +88,9 @@ units, number of orders and revenue per day.
 
 The top bar has:
 - your **logo** (click it for the Overview);
-- the tabs **Stock · Products · Shipments · Production**;
+- the tabs **Stock · Products · Shipments · Orders**;
 - a **bell** for notifications;
-- your **initials**: click for your name and role, **Settings** (admins only) and **Log out**.
+- your **initials**: click for your name and role, **Settings** and **Suppliers** (admins only) and **Log out**.
 
 On a narrow phone the tabs sit on their own row, or fold into a small menu.
 
@@ -135,16 +136,16 @@ The Action needed, Top movers and Best sellers lists show a small picture of eac
 ### Stock
 
 One card for each SKU that has been ticked **Show in Stock** on the Products tab (archived
-SKUs never appear here). At the top:
-- a **search box** (SKU or title);
-- a **sort**: **Low stock first** (fewest days left) or **Best selling first** (most units sold in the last 30 days).
+SKUs never appear here). At the top, one compact row:
+- a **search box** with a magnifier (SKU or title);
+- a **sort** pill: **Low stock first** (fewest days left) or **Best selling first** (most units sold in the last 30 days).
 
 Each card shows:
 
 - **Status**: a coloured dot next to the SKU (hover or press and hold for its label). Days
   left, dates and the suggested order are on the SKU page and in the Overview's Action needed list.
-- **Stock**: the latest figures from Amazon UK (updated every 2 hours), plus three boxes for
-  features still to come:
+- **Stock**: the latest figures from Amazon UK (updated every 2 hours), plus storage, transit
+  and production:
 
   | Label | Means |
   |---|---|
@@ -154,10 +155,10 @@ Each card shows:
   | **Unfulf.** | Unfulfillable: damaged or otherwise unsellable. Shown in red when above 0. |
   | **Storage** | Stock in the storage unit. Shows 0 until the storage feature exists. |
   | **Transit** | Stock shipped from suppliers. Will come from the Shipments tab; N/A for now. |
-  | **Production** | Stock being made. Will come from the Production tab; N/A for now. |
+  | **Production** | Units on Confirmed, In production and Ready orders, minus anything shipped (Orders tab). Tap it to see those orders. |
 
-- **Forecast (90 days)**: units expected to sell in the next 90 days, with a
-  **High / Medium / Low confidence** badge (explained below).
+- **Forecast (90 days)**: units expected to sell in the next 90 days, allowing for the season,
+  with a **High / Medium / Low confidence** badge (explained below).
 - **Units sold**: a small table with a row per sales channel (Amazon, eBay, TikTok Shop)
   and columns 7d · 30d · 3m · 6m · 1y (today included). eBay and TikTok Shop show 0 in grey
   until they're connected. All channels together drive the forecast and status.
@@ -170,7 +171,8 @@ English.
 ### Products
 
 Every SKU listed on Amazon UK, active or inactive (inactive ones are greyed out and marked).
-One row per SKU: picture, SKU, Amazon title, ASIN and UK available stock.
+One row per SKU: picture, SKU, Amazon title, an **FBA** (Amazon ships it) or **FBM** (you ship
+it) tag from the listings report, ASIN and UK available stock.
 
 - **Search** by SKU or title (the list updates as you type).
 - **Show only ticked**: just the SKUs on the Stock tab.
@@ -188,20 +190,81 @@ Click a SKU to open its **SKU page**. It shows:
 - the listing status;
 - a **Stock status** box: days left, runs out, order by and suggested order;
 - current stock and the Units sold table;
+- **Open orders**: purchase orders with this SKU that aren't finished (PO number, status, units,
+  expected ready date);
 - a **Forecast** section.
 
 In the Forecast section, pick 7 days, 30 days, 3 months, 6 months or 1 year and press
 **See forecast** to see:
 
 - the expected units;
-- the daily sales rate it's based on;
-- a one-line explanation;
+- the **base rate** (units a day lately), the **same period last year** (units) and **last
+  year's daily average**, the **seasonal factor**, and the final forecast;
+- a short explanation of the sum (base rate × factor × days);
 - whether the current Amazon stock will last, with an estimated run-out date if not.
 
-### Shipments and Production
+### Orders
 
-"Coming soon". Later they'll track stock on its way from suppliers, and stock being made, and
-feed the **Transit** and **Production** boxes on the Stock tab (and the stock status).
+Purchase orders to your goods suppliers. Everyone can see them; only admins and super admins
+can create or change them (inventory managers see the same pages without the buttons, and
+the server refuses them anyway).
+
+**The list** shows the newest orders first. Search by PO number or SKU, and filter by status
+or supplier. Each card shows the PO number, status, supplier, SKU pictures, total units, order
+value and the expected ready date. Tap a card to open the order.
+
+**New order** (button at the top):
+- The **PO number** is given automatically when you save: `PO-2026-001`, `PO-2026-002`, … in
+  order, starting again at 001 each year. It never changes afterwards.
+- Choose the **supplier** (only active goods suppliers are listed). Not there yet? Press
+  **Add** next to it: a small window adds them without leaving the order.
+- **Order date** starts as today. **Currency** comes from the supplier. **Expected ready
+  date** is filled in from the supplier's production days; change it if you know better.
+- **Lines**: pick a SKU (with pictures and a search box), units and unit price; the line total
+  and the order total update as you type. **Add line** adds another.
+- Optional, under "Cartons and planned split": units per carton, carton size (cm) and weight
+  (kg), and how you plan to split the units between **Amazon UK**, **Amazon FR** and
+  **Private UK**. The split can't add up to more than the line's units; what's left is shown
+  as "unallocated".
+- **Payments**: the deposit as a % or an amount, and the date you paid it; the balance (order
+  total minus deposit) is worked out for you, with the date you paid it.
+- **Notes**, **packaging / label notes** and **attachments** (PDF, JPG or PNG, up to 10 MB each:
+  proforma invoices, artwork, photos). Files are stored on the server, not in GitHub.
+- If something's wrong, the form says which line and what, keeps everything you typed, and
+  saves nothing (files need choosing again).
+
+**Statuses**: Draft → Confirmed → In production → Ready → Partly shipped → Shipped → Closed, or
+Cancelled (it asks you to confirm). Change it on the order page; every change is kept in the
+history with who and when. Only **drafts** can be deleted; cancel anything else.
+
+**The order page** shows everything: the lines with pictures, cartons and split, **Shipped**
+and **Remaining** per line (shipped stays 0 until the Shipments tab exists), whether the
+deposit and balance are paid, the status history, notes and attachments.
+
+**How orders feed the Stock tab**: units on orders that are **Confirmed**, **In production** or
+**Ready**, minus anything shipped, appear in the **Production** box on the Stock card (tap it to
+see those orders) and count towards days left and the stock status. Drafts don't count yet;
+partly shipped and shipped orders will be counted by Shipments instead. Each SKU page also
+lists its **open orders**.
+
+### Suppliers (account menu; admins and super admins only)
+
+Your initials (top right) → **Suppliers**. One list of **goods suppliers** (who make the
+products) and **freight forwarders** (who ship them). Filter by type, search by name,
+company, contact, city or country.
+
+**Add supplier** asks for the type and name (required) and, optionally, company, address, city,
+country, contact person, email, phone / WeChat, website / Alibaba link and notes. Goods
+suppliers also have a **default currency** (USD, CNY or GBP) and **production days**: new
+orders start with these.
+
+Suppliers are never deleted, only **deactivated**: they stay on their old orders but can't be
+chosen for new ones. **Reactivate** brings them back.
+
+### Shipments
+
+"Coming soon". Later it will track stock on its way from suppliers, feed the **Transit** box on
+the Stock tab, and fill in the shipped units on orders.
 
 ### Settings (account menu; admins and super admins only)
 
@@ -210,7 +273,8 @@ Open it from your initials in the top right → **Settings**.
 - **Logo**: upload a PNG, JPG or WebP (up to 2 MB). It replaces the word "Homiely" in the top
   bar and appears in emails. You can remove it again.
 - **Users**: invite people and manage them (see [section 4](#4-users-and-roles)).
-- **Amazon sync**: the last 10 sync runs, with any error messages.
+- **Amazon sync**: the date your sales history starts on, and the last 10 sync runs, with any
+  error messages.
 
 ### How the numbers are worked out
 
@@ -240,7 +304,22 @@ SKUs with different barcodes are separate stock.
 5. A new SKU's history starts at its first sale, so it isn't penalised for months before it
    existed.
 
-The **forecast for N days** = that daily rate × N, rounded to a whole number.
+That's the **base rate**. Then the app allows for the **season**:
+
+6. It looks at **last year**: how fast the SKU sold in the same upcoming days (52 weeks ago, so
+   weekdays line up), compared with the 180 days before them. Twice as fast gives a
+   **seasonal factor** of 2; half as fast, 0.5.
+7. It does the same for up to **5 past years** and averages them, with recent years counting
+   more (each older year half as much).
+8. The factor is kept between **0.5 and 2.5**, so one odd year can't swing the forecast wildly.
+9. With **less than a year of history**, or very few sales (under 20 units in last year's
+   180 days), the factor is **1**: no seasonal adjustment.
+
+The **forecast for N days** = base rate × seasonal factor × N, rounded to a whole number.
+For example, 4 a day × 1.5 × 30 days = 180 units.
+
+The more sales history the app has, the better it sees seasons: see
+[Load sales history (backfill)](#load-sales-history-backfill).
 
 **Does stock last?** (SKU page) The app takes the Amazon stock (available + being processed +
 inbound) and divides it by the daily rate. If that's at least the number of days you picked,
@@ -256,13 +335,16 @@ the stock covers it. If not, the run-out date is today plus that many days.
 | Share of days out of stock | 10% or less | 30% or less |
 
 7–8 points is **High**, 4–6 **Medium**, 0–3 **Low**. Less than 30 days of history is always
-**Low**.
+**Low**. **High** also needs a seasonal factor from enough data: with under a year of
+history (no seasons to compare yet), or when the factor had to be capped at 0.5 or 2.5, it
+shows **Medium** instead.
 
 **Status, days left and suggested order.** For each SKU:
 
 1. **Pipeline** = everything we have or have coming: Amazon available + reserved + inbound,
-   plus storage, transit and production (those three count as 0 until the features exist).
-2. **Days left** = pipeline ÷ the daily sales rate (the same rate as the forecast). For SKUs
+   plus storage and transit (0 until those features exist) and **production** (units on
+   Confirmed, In production and Ready orders, minus anything shipped).
+2. **Days left** = pipeline ÷ the daily sales rate (the base rate, without the seasonal factor). For SKUs
    sharing a barcode, the sales of all of them are added together, because they sell from
    the same pile of stock.
 3. **Colour**: red under **60 days** (the lead time from China), orange under **90 days**
@@ -288,7 +370,7 @@ The 60 and 90 can be changed with `LEAD_TIME_DAYS` and `TARGET_COVER_DAYS` in `.
 |---|---|
 | **Super admin** | Everything, including managing other super admins and approving password resets. |
 | **Admin** | Everything except creating, renaming, changing, disabling or deleting super admins (and they can't make anyone a super admin). |
-| **Inventory manager** | Look at the Overview, Stock, Products, Shipments, Production and SKU pages. They can't tick "Show in Stock", archive or restore, or open Settings. These controls are hidden from them, and refused by the server even if someone tries. |
+| **Inventory manager** | Look at the Overview, Stock, Products, Shipments, Orders (and order pages and files) and SKU pages. They can't tick "Show in Stock", archive or restore, create or change orders, see Suppliers, or open Settings. These controls are hidden from them, and refused by the server even if someone tries. |
 
 Safety rules: nobody can change their own role, disable or delete themselves, and there is
 always at least one active super admin.
@@ -350,21 +432,24 @@ homiely-insights/
     config.py            reads the settings from .env
     models.py            the database tables
     auth.py              login, logout, forgot / set password, role checks
-    routes/              one file per area: stock, products, skus, overview,
-                         coming_soon (Shipments, Production), settings, users,
+    routes/              one file per area: stock, products, skus, overview, orders,
+                         suppliers, coming_soon (Shipments), settings, users,
                          notifications, logo
     services/            the "thinking" parts:
       amazon.py            talking to Amazon
       stock.py             stock figures and the shared-barcode rule
       sales.py             sales totals read from the database
-      forecast.py          forecast, confidence and stock status maths
+      forecast.py          forecast, seasonality, confidence and stock status maths
+      orders.py            PO numbers, order checks, production units, attachments
       trends.py            top movers and best sellers (Overview)
       accounts.py          roles, invites, password links, reset requests
       email.py             sending email
       ratelimit.py         login / reset limits
       logo.py              the uploaded logo
       skus.py              which SKUs are shown
-    templates/           the page designs (HTML); templates/email/ = the emails
+    templates/           the page designs (HTML); templates/email/ = the emails;
+                         _icons.html = the icons (Lucide)
+    static/picker.js     the SKU picker with pictures and search
   worker/
     main.py              the timetable (which job runs when)
     jobs.py              the jobs: sync_listings, sync_inventory, sync_sales, backfill_sales
@@ -458,27 +543,31 @@ your developer.
 
 | What | Command |
 |---|---|
-| Listings, parents and images (a few minutes) | `docker compose exec worker python -m worker.jobs sync_listings` |
+| Listings (incl. FBA / FBM tags), parents and images (a few minutes) | `docker compose exec worker python -m worker.jobs sync_listings` |
 | Stock | `docker compose exec worker python -m worker.jobs sync_inventory` |
 | Last 3 days of sales | `docker compose exec worker python -m worker.jobs sync_sales` |
 
 Each one prints what it did, and the result also shows in Settings → Amazon sync.
 
-### Load a year of sales (backfill)
+### Load sales history (backfill)
 
-Normally done once, after first setup, or if sales history ever needs rebuilding. It takes
-**30–60 minutes** (Amazon only allows about one report a minute). Don't start it around
-06:00, when the daily sales sync runs.
+Loads past sales, going back **up to 5 years** (more history = better seasonal forecasts).
+Normally done once, after first setup, or if sales history ever needs rebuilding. It works
+backwards a month at a time, newest first, and stops by itself when Amazon won't give older
+data or after 6 months in a row with no orders. Amazon only allows about one report a minute,
+so 5 years takes **1–2 hours** (less if your history is shorter). Don't start it around 06:00,
+when the daily sales sync runs.
 
 ```
-nohup docker compose exec -T worker python -m worker.jobs backfill_sales > ~/backfill.log 2>&1 &
+nohup docker compose exec -T worker python -m worker.jobs backfill_sales 5 > ~/backfill.log 2>&1 &
 tail -f ~/backfill.log
 ```
 
-The first line starts it in the background, so it keeps going even if you close the window.
-The second shows its progress; press **Ctrl+C** to stop watching (the backfill carries on).
-It's finished when the last line says `backfill_sales finished: N rows`. It's safe to run
-again: it replaces the days it covers.
+The first line starts it in the background, so it keeps going even if you close the window
+(the `5` is the number of years; `1` loads just a year). The second shows its progress; press
+**Ctrl+C** to stop watching (the backfill carries on). Near the end it prints **"Sales history
+now starts on <date>"**: that's how far back Amazon's data actually reached. The same date is
+shown in Settings → Amazon sync. It's safe to run again: it replaces the days it covers.
 
 ### Check the logs
 

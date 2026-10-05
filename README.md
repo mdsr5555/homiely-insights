@@ -57,7 +57,7 @@ Then open https://inventory.homiely.com. The first time, Caddy needs up to a min
 | Run an inventory sync now | `docker compose exec worker python -m worker.jobs sync_inventory` |
 | Fetch all listings, parents and images now (takes a few minutes) | `docker compose exec worker python -m worker.jobs sync_listings` |
 | Fetch the last 3 days of sales now | `docker compose exec worker python -m worker.jobs sync_sales` |
-| **Once:** load the last year of sales (30-60 minutes; keeps going if you close the window) | `nohup docker compose exec -T worker python -m worker.jobs backfill_sales > ~/backfill.log 2>&1 &` then watch with `tail -f ~/backfill.log` (Ctrl+C stops watching, not the backfill) |
+| **Once:** load up to 5 years of sales (1-2 hours; keeps going if you close the window; the log ends with "Sales history now starts on …") | `nohup docker compose exec -T worker python -m worker.jobs backfill_sales 5 > ~/backfill.log 2>&1 &` then watch with `tail -f ~/backfill.log` (Ctrl+C stops watching, not the backfill) |
 | Watch the worker's log | `docker compose logs -f worker` |
 | Explain where a SKU's picture comes from (read-only) | `docker compose exec worker python -m scripts.check_sku_image SELLER-SKU` |
 | Watch Caddy's log (HTTPS problems) | `docker compose logs -f caddy` |

@@ -31,6 +31,35 @@
   an old picture is no longer kept when the catalog has none, and only the listings report
   can change a SKU's ASIN. New `scripts/check_sku_image.py` explains any SKU's picture.
 - Migrations `0007` (`skus.gtin`, `skus.gtin_type`) and `0008` (`daily_sales.channel`).
+- **Suppliers** (account menu, admins and super admins): one list of goods suppliers and freight
+  forwarders with type filter and search; add, edit, deactivate / reactivate (never deleted).
+  Goods suppliers have a default currency (USD / CNY / GBP) and production days.
+- **Orders tab** (replaces the Production placeholder; `/production` redirects): purchase orders
+  with automatic PO numbers (`PO-YYYY-NNN`, per year), supplier, dates, currency, lines (SKU
+  picker with pictures, units, unit price, optional cartons and planned UK / FR / Private split
+  with the unallocated remainder), deposit and balance with paid dates, notes, packaging notes
+  and attachments (PDF / JPG / PNG, 10 MB, stored in the uploads volume). Statuses Draft →
+  Confirmed → In production → Ready → Partly shipped → Shipped → Closed, or Cancelled, with a
+  history of who changed what and when; only drafts can be deleted. Inventory managers can
+  view orders only (enforced by the server).
+- **Production on the Stock tab**: units on Confirmed / In production / Ready orders minus
+  shipped units fill the Production box (linking to those orders) and count in the pipeline
+  for days left and status. SKU pages list their **open orders**.
+- **Seasonal forecast**: forecast = base rate × seasonal factor × days. The factor compares the
+  same upcoming window with the 180 days before it in up to 5 past years (recent years count
+  more), capped to 0.5–2.5; 1.0 with under a year of history or too few sales. Confidence High
+  drops to Medium without a usable season or when the factor is capped. The SKU page shows the
+  base rate, same period last year, last year's daily average and the factor.
+- **backfill_sales** goes back up to 5 years (`backfill_sales [years]`), newest month first,
+  stopping when Amazon refuses older dates or after 6 empty months, and reports where the
+  history now starts (also shown in Settings → Amazon sync).
+- **FBA / FBM tag** on Products rows, from the listings report's fulfillment channel
+  (`skus.fulfillment_channel`, refreshed daily).
+- **Icons**: one Lucide set (settings gear, factory for Suppliers, log-out, search, …). Stock tab
+  toolbar: compact search with a magnifier and a sort pill side by side.
+- The SKU picker is now shared (`app/static/picker.js`) by the Overview chart and order lines.
+- Migration `0009` (suppliers, purchase orders, lines, history, attachments,
+  `skus.fulfillment_channel`).
 
 ## v0.2.0 (2026-10-05)
 
