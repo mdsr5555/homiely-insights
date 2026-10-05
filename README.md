@@ -42,8 +42,9 @@ Run these on the VPS, in `/opt/homiely-insights`.
 cd /opt/homiely-insights
 git checkout main
 git pull
-docker compose up -d --build
-docker compose exec web alembic upgrade head
+docker compose build
+docker compose run --rm web alembic upgrade head
+docker compose up -d
 ```
 Then open https://inventory.homiely.com. The first time, Caddy needs up to a minute to get the certificate.
 

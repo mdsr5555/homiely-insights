@@ -90,6 +90,33 @@
 - Migration `0010` (order statuses, `shipments`, `shipment_lines`, `shipment_tracking`,
   `shipment_history`, `storage_movements.shipment_id`; the unused v0.1 shipment tables are
   replaced).
+- **Order stages** (replacing the automatic Shipped / Completed above): Finding supplier → In
+  production → Shipped → Completed, or Cancelled; Draft orders became Finding supplier. Statuses
+  change only through confirmed, logged actions; the status filter, badges and history use
+  exactly these five.
+  - **+ New order**: a short form (SKUs and units, who finds the supplier, optional target unit
+    price and date, notes). The PO number is given on saving.
+  - **Asana**: a "Source: PO-… – SKU × units" task for the assignee in the configured project,
+    with a link back and the target date as due date; **Open in Asana** on the order. If Asana
+    isn't set up or fails, the order is still saved, with a warning and **Retry Asana**.
+  - **Move to production**: the full form, pre-filled; **Submit order** needs a supplier, order
+    date, currency and every unit price, moves the order to In production and comments on and
+    completes the Asana task.
+  - **Mark as shipped** (then **Create shipment**), **Mark as completed** (suggested once all
+    shipments are received), **Cancel order** (finding supplier or in production).
+  - **Download agreement**: a purchase agreement PDF (WeasyPrint) from the editable
+    `app/templates/agreement.html`.
+  - **Stock**: Production = In production and Shipped orders minus units on shipments;
+    orders finding a supplier count nowhere and show on SKU pages as "Planned (finding
+    supplier)". Shipments are created from Shipped orders.
+  - **Permissions**: anyone can start an order; super admins and admins do everything;
+    inventory managers can fill in and submit the orders assigned to them, but can't cancel,
+    delete or change other orders (enforced on the server).
+- New settings `ASANA_PAT`, `ASANA_WORKSPACE_GID`, `ASANA_PROJECT_GID`. The Docker image now
+  includes the libraries WeasyPrint needs.
+- Deploying now applies database changes before restarting (`build`, `alembic upgrade`, `up -d`).
+- Migration `0011` (order statuses, assignee, targets, Asana task link; supplier, order date,
+  currency and unit prices may be empty until an order moves to production).
 
 ## v0.2.0 (2026-10-05)
 

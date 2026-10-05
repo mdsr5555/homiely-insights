@@ -151,7 +151,7 @@ Each card shows:
   | **Unfulf.** | Unfulfillable: damaged or otherwise unsellable. Shown in red when above 0. |
   | **Storage** | Stock in the storage unit: Private UK shipments add to it when you mark them received. |
   | **Transit** | Units on shipments not yet received (Shipments tab). Amazon-bound ones drop out as soon as Amazon counts them as Inbound, so nothing is counted twice. Tap it to see those shipments. |
-  | **Production** | Units on In production orders that aren't on a shipment yet (Orders tab). Tap it to see those orders. |
+  | **Production** | Units on In production and Shipped orders that aren't on a shipment yet (Orders tab). Orders still finding a supplier don't count. Tap it to see those orders. |
 
   If an Amazon-bound shipment has no **FBA shipment ID**, a small amber warning appears under
   the boxes: the app can't tell when Amazon starts counting it, so it stays in Transit (and may
@@ -208,60 +208,82 @@ In the Forecast section, pick 7 days, 30 days, 3 months, 6 months or 1 year and 
 
 ### Orders
 
-Purchase orders to your goods suppliers. Everyone can see them; only admins and super admins
-can create or change them (inventory managers see the same pages without the buttons, and
-the server refuses them anyway).
+Purchase orders to your goods suppliers, in four stages:
+
+**Finding supplier → In production → Shipped → Completed** (or **Cancelled**)
+
+A status only changes when someone presses one of the buttons below. Each asks you to confirm
+and is recorded in the order's history (who and when). Everyone can see every order.
 
 **The list** shows the newest orders first. Search by PO number or SKU, and filter by status
-or supplier. Each card shows the PO number, status, supplier, SKU pictures, total units, order
-value and the expected ready date. Tap a card to open the order.
+or supplier. Each card shows the PO number, status, supplier (or who's finding one), SKU
+pictures, units, the order value once it's priced, and the expected ready date. Tap a card to
+open the order.
 
-**New order** (button at the top):
-- The **PO number** is given automatically when you save: `PO-2026-001`, `PO-2026-002`, … in
-  order, starting again at 001 each year. It never changes afterwards.
-- Choose the **supplier** (only active goods suppliers are listed). Not there yet? Press
-  **Add** next to it: a small window adds them without leaving the order.
-- **Order date** starts as today. **Currency** comes from the supplier. **Expected ready
-  date** is filled in from the supplier's production days; change it if you know better.
-- **Lines**: pick a SKU (with pictures and a search box), units and unit price; the line total
-  and the order total update as you type. **Add line** adds another.
-- Optional, under "Cartons and planned split": units per carton, carton size (cm) and weight
-  (kg), and how you plan to split the units between **Amazon UK**, **Amazon FR** and
-  **Private UK**. The split can't add up to more than the line's units; what's left is shown
-  as "unallocated".
-- **Payments**: the deposit as a % or an amount, and the date you paid it; the balance (order
-  total minus deposit) is worked out for you, with the date you paid it. Payment dates can't be
-  before the order date, and the balance can't be paid before the deposit.
-- **Notes**, **packaging / label notes** and **attachments** (PDF, JPG or PNG, up to 10 MB each:
-  proforma invoices, artwork, photos). Files are stored on the server, not in GitHub.
-- If something's wrong, the form says which line and what, keeps everything you typed, and
-  saves nothing (files need choosing again).
+**1. New order** (anyone can start one): press **+ New order**.
+- Add the **lines**: pick a SKU (with pictures and a search box) and the units. **Add line**
+  adds another.
+- Choose **who finds the supplier** (required), and optionally a **target unit price**, a
+  **target date** and **notes**.
+- Save. The order gets its **PO number** straight away (`PO-2026-001`, `PO-2026-002`, … in
+  order, starting again at 001 each year; it never changes) and its status is **Finding
+  supplier**.
+- The app makes an **Asana task** for that person: "Source: PO-2026-004 – BPB-2P-R × 200"
+  (every SKU if there are several), with the SKUs, units, targets, notes and a link back to
+  the order, due on the target date. The order page shows **Open in Asana**. If Asana isn't
+  set up or doesn't answer, the order is still saved; a small warning appears with a **Retry
+  Asana** button. (Setting up Asana: [section 7](#7-configuration-env).)
+- Orders still finding a supplier are only plans: they don't count in any Stock box or the
+  stock status. SKU pages list them as "Planned (finding supplier)".
 
-**Statuses**: Draft → In production → Shipped → Completed, or Cancelled (it asks you to
-confirm). Every change is kept in the history with who and when.
-- **In production**: set it yourself when the supplier starts. Once some units are on
-  shipments, the order shows e.g. "120 / 300 shipped".
-- **Shipped** happens by itself when every unit is on a shipment (you can't pick it).
-- **Completed** happens by itself when all those shipments are received; you can also set it
-  yourself (for example to close an order with a few units never sent).
-- Changes the app makes itself show as "Automatic" in the history. If a shipment is
-  cancelled, a Shipped order goes back to In production.
-- Once an order has shipments it can't go back to Draft or be cancelled (cancel the shipments
-  first), and you can't lower a SKU's units below what's already shipped.
-- Only **drafts** without shipments can be deleted; cancel anything else.
+**2. Move to production** (admins, or the person the order is assigned to): press **Move to
+production** on the order. The full form opens with the lines already filled in:
+- the **supplier** (only active goods suppliers; admins can **Add** one without leaving the
+  form), **order date** (today), **currency** (from the supplier) and **expected ready date**
+  (from the supplier's production days);
+- the **lines**: SKU, units and **unit price** for each, plus optional carton details and the
+  **planned split** between Amazon UK, Amazon FR and Private UK (it can't add up to more than
+  the line's units; what's left shows as "unallocated"). You can add or remove SKUs;
+- **payments**: the deposit as a % or an amount, and the date you paid it; the balance (order
+  total minus deposit) and the date you paid it. Payment dates can't be before the order date,
+  and the balance can't be paid before the deposit;
+- **notes**, **packaging / label notes** and **attachments** (PDF, JPG or PNG, up to 10 MB each).
 
-(Orders from before this change were moved automatically: Confirmed, Ready and Partly shipped
-became In production; Closed became Completed. Their history still shows the old names.)
+Press **Submit order**. It needs a supplier, order date, currency and a unit price on every
+line; if anything is missing it says what and keeps everything you typed (files need choosing
+again). The order becomes **In production**, and the Asana task gets a comment and is ticked off.
 
-**The order page** shows everything: the lines with pictures, cartons and split, **Shipped**
-and **Remaining** per line, whether the deposit and balance are paid, the status history, its
-**shipments**, notes and attachments. **Create shipment** (orders In production or Shipped
-with units left) starts a shipment for this order.
+**3. Mark as shipped** (admins, on an In production order). After that, **Create shipment**
+appears on the order (see Shipments below).
 
-**How orders feed the Stock tab**: units on **In production** orders that aren't on a shipment
-yet appear in the **Production** box on the Stock card (tap it to see those orders) and count
-towards days left and the stock status. Once units are on a shipment they count as
-**Transit** instead. Each SKU page also lists its **open orders**.
+**4. Mark as completed** (admins, on a Shipped order). When every unit has been shipped and all
+its shipments are received, the order page suggests it.
+
+**Cancel order** (admins) works on orders finding a supplier or in production. Admins can also
+**Edit** an order: while it's finding a supplier, that's the short form (including who it's
+assigned to); in production or shipped, it's the full form. Orders still finding a supplier
+can be deleted.
+
+**The order page** shows everything: who it's assigned to and the targets (stage 1), the
+Asana link, the lines with pictures, cartons and split, **Shipped** and **Remaining** per line,
+whether the deposit and balance are paid, the history, its **shipments**, notes and
+attachments.
+
+**Download agreement** (In production or later): a PDF purchase agreement with your logo,
+Shopping Centre Limited (Homiely) as the buyer, the supplier's details, the PO number and
+date, the lines and totals, the deposit and balance, the expected ready date, the packaging
+notes, the terms and signature blocks for both sides.
+
+*To change the agreement's wording or layout*, edit `app/templates/agreement.html` in the
+repository (it's plain HTML; the comment at the top lists what you can use). Replace the
+placeholders in [square brackets], such as **[Company address]**, **[Company number]** and the
+**[terms]**, with your real details. Then deploy as usual; the next download uses the new
+version.
+
+**How orders feed the Stock tab**: units on **In production** and **Shipped** orders that
+aren't on a shipment yet appear in the **Production** box on the Stock card (tap it to see
+those orders) and count towards days left and the stock status. Once units are on a shipment
+they count as **Transit** instead.
 
 ### Suppliers (account menu; admins and super admins only)
 
@@ -289,7 +311,7 @@ an ETA countdown ("arrives in 12 days"; overdue ones in red). Filter by destinat
 search by shipment number, PO number, SKU, tracking number or FBA shipment ID.
 
 **New shipment**: press **New shipment** and choose the order, or press **Create shipment** on
-an order page. Only orders **In production** (or Shipped) with units left can be shipped.
+an order page. Only **Shipped** orders (press **Mark as shipped** on the order first) with units left can be shipped.
 - The **shipment number** is automatic: `SH-2026-001`, … in order, per year.
 - The **supplier** comes from the order. Choose the **freight forwarder** (add forwarders on the
   Suppliers page, type Freight forwarder) and type their **reference** (e.g. J10080025).
@@ -316,7 +338,7 @@ the units go back to the order as not shipped). Every change is kept in the hist
 (filled in with the units shipped); any shortfall is highlighted in red as you type and noted
 afterwards. For **Private UK** shipments the received units are added to the storage unit's
 stock (the **Storage** box). When all of an order's shipments are received and every unit has
-been shipped, the order becomes **Completed** by itself. A received shipment can't be changed.
+been shipped, the order page suggests **Mark as completed**. A received shipment can't be changed.
 
 ### Settings (account menu; admins and super admins only)
 
@@ -422,7 +444,7 @@ The 60 and 90 can be changed with `LEAD_TIME_DAYS` and `TARGET_COVER_DAYS` in `.
 |---|---|
 | **Super admin** | Everything, including managing other super admins and approving password resets. |
 | **Admin** | Everything except creating, renaming, changing, disabling or deleting super admins (and they can't make anyone a super admin). |
-| **Inventory manager** | Look at the Overview, Stock, Products, Shipments, Orders (and order pages and files) and SKU pages. They can't tick "Show in Stock", archive or restore, create or change orders or shipments, mark shipments received, see Suppliers, or open Settings. These controls are hidden from them, and refused by the server even if someone tries. |
+| **Inventory manager** | Look at the Overview, Stock, Products, Shipments, Orders (with their files and agreements) and SKU pages; start new orders; and fill in and submit (Move to production) the orders assigned to them. They can't tick "Show in Stock", archive or restore, change, cancel or delete other orders, mark orders shipped or completed, change shipments, see Suppliers, or open Settings. These controls are hidden from them, and refused by the server even if someone tries. |
 
 Safety rules: nobody can change their own role, disable or delete themselves, and there is
 always at least one active super admin.
@@ -494,6 +516,8 @@ homiely-insights/
       forecast.py          forecast, seasonality, confidence and stock status maths
       orders.py            PO numbers, order checks, production units, attachments
       shipments.py         shipment numbers, what's left to ship, receiving, Transit and Storage
+      asana.py             the Asana task for a new order
+      agreement.py         the purchase agreement PDF
       trends.py            top movers and best sellers (Overview)
       accounts.py          roles, invites, password links, reset requests
       email.py             sending email
@@ -501,7 +525,7 @@ homiely-insights/
       logo.py              the uploaded logo
       skus.py              which SKUs are shown
     templates/           the page designs (HTML); templates/email/ = the emails;
-                         _icons.html = the icons (Lucide)
+                         _icons.html = the icons (Lucide); agreement.html = the purchase agreement
     static/picker.js     the SKU picker with pictures and search
   worker/
     main.py              the timetable (which job runs when)
@@ -558,16 +582,20 @@ The server normally runs the `main` branch (the released version).
 ```
 git checkout main
 git pull
-docker compose up -d --build
-docker compose exec web alembic upgrade head
+docker compose build
+docker compose run --rm web alembic upgrade head
+docker compose up -d
 ```
 
 These commands:
 
 1. make sure you're on the released version;
 2. download the latest code;
-3. rebuild and restart whatever changed (about a minute; the site may blip briefly);
-4. apply any database changes.
+3. build the new version (a few minutes when the app's software changes, for example the
+   first time after PDF agreements were added);
+4. apply any database changes, **before** the new version starts (so the worker's first sync
+   never meets an old database);
+5. restart whatever changed (the site may blip briefly).
 
 Step 4 is always safe to run; if there's nothing to do, it does nothing.
 
@@ -807,10 +835,36 @@ every setting with no real values. After changing `.env`, run `docker compose up
 | `APP_BASE_URL` | The full address used in email links: `https://inventory.homiely.com`. |
 | `LEAD_TIME_DAYS` | Optional, default `60`. Days from ordering to stock arriving at Amazon: SKUs with fewer days of stock than this are red, and "order by" is this many days before the run-out date. |
 | `TARGET_COVER_DAYS` | Optional, default `90`. SKUs with fewer days of stock than this are orange; a suggested order covers this many days after it arrives. |
-| `UPLOAD_DIR` | Optional; where the logo is stored. Leave it out: the default (`/data/uploads`, the uploads volume) is right. |
+| `UPLOAD_DIR` | Optional; where the logo and order attachments are stored. Leave it out: the default (`/data/uploads`, the uploads volume) is right. |
+| `ASANA_PAT` | Optional. An Asana **personal access token**, used to make the "Source: …" task for each new order. Leave the three Asana settings blank to switch Asana off. |
+| `ASANA_WORKSPACE_GID` | The number of your Asana workspace (see "Set up Asana" below). |
+| `ASANA_PROJECT_GID` | The number of the Asana project the tasks go into. |
 
 Amazon settings that aren't in `.env` (they're fixed in the code): region Europe;
 marketplace IDs UK `A1F83G8C2ARO7P` and FR `A13V1IB3VIYZZH`.
+
+### Set up Asana
+
+1. **Token**: in Asana, click your photo → **Settings** → **Apps** → **Developer apps** (or
+   go to https://app.asana.com/0/my-apps) → **Create new token**. Name it "Homiely Insights"
+   and copy it. Treat it like a password: anyone with it can act as you in Asana.
+2. **Workspace number**: while logged in to Asana, open https://app.asana.com/api/1.0/workspaces
+   in the browser. Copy the `gid` of your workspace.
+3. **Project number**: open the project in Asana. Its address looks like
+   `https://app.asana.com/0/1209876543210123/list`; the long number is the project number.
+4. On the server, add the three lines to `.env` (`nano .env`, save with Ctrl+O, Enter, exit
+   with Ctrl+X):
+   ```
+   ASANA_PAT=paste-the-token-here
+   ASANA_WORKSPACE_GID=paste-the-workspace-number
+   ASANA_PROJECT_GID=paste-the-project-number
+   ```
+5. Apply it: `docker compose up -d`.
+6. Test it: create a new order. Its page should show **Open in Asana**. If it shows a warning
+   instead, the message says what Asana didn't like; fix it and press **Retry Asana**.
+
+Tasks are assigned to the Asana user with the same email as the person in the app. If there's
+no such user, the task is made without an assignee and the order page says so.
 
 ---
 
