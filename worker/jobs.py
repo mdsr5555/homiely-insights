@@ -147,6 +147,9 @@ def refresh_catalog(only_unchecked: bool) -> int:
                     sku.image_url = info.image_url
                 if info and info.gtin:
                     sku.gtin, sku.gtin_type = info.gtin, info.gtin_type
+                if info:
+                    # Colour and size for the purchase agreement (cleared if Amazon has none).
+                    sku.colour, sku.size = info.colour, info.size
                 sku.catalog_checked_at = now
         # Any ASIN that is some SKU's parent is a parent, even if its own lookup failed.
         parents = {s.parent_asin for s in skus if s.parent_asin}

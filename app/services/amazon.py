@@ -308,6 +308,8 @@ class CatalogInfo:
     image_url: str | None = None  # MAIN image, around 200-500px wide
     gtin: str | None = None  # product barcode: GTIN, else EAN, else UPC
     gtin_type: str | None = None  # "GTIN", "EAN" or "UPC"
+    colour: str | None = None  # from the catalog attributes (e.g. "Orange")
+    size: str | None = None  # e.g. "45 Litres"
 
 
 IMAGE_MIN_WIDTH, IMAGE_MAX_WIDTH = 200, 500
@@ -347,7 +349,7 @@ def pick_main_image(images: list[dict[str, Any]]) -> str | None:
 def fetch_catalog_items(
     asins: Sequence[str], marketplace: str, sleep: Callable[[float], None] = time.sleep
 ) -> list[dict[str, Any]]:
-    """Catalog items (relationships, summaries, images, identifiers) for these ASINs, 20 per request."""
+    """Catalog items (relationships, summaries, images, identifiers, attributes) for these ASINs, 20 per request."""
     mp = MARKETPLACES[marketplace]
     api = CatalogItems(credentials=_credentials(), marketplace=mp, version=CATALOG_VERSION)
     items: list[dict[str, Any]] = []
@@ -357,7 +359,7 @@ def fetch_catalog_items(
             lambda: api.search_catalog_items(
                 identifiers=batch,
                 identifiersType="ASIN",
-                includedData="relationships,summaries,images,identifiers",
+                includedData="relationships,summaries,images,identifiers,attributes",
                 marketplaceIds=mp.marketplace_id,
                 pageSize=CATALOG_BATCH,
             )
@@ -406,6 +408,20 @@ def fetch_inbound_statuses(
     return statuses
 
 
+def pick_attribute(attributes: dict[str, Any], names: Sequence[str], marketplace_id: str) -> str | None:
+    """The first value of the first attribute present (e.g. color), preferring this marketplace's.
+
+    Catalog attributes look like {"color": [{"value": "Orange", "marketplace_id": "A1F83G8C2ARO7P"}]}.
+    """
+    for name in names:
+        entries = [e for e in attributes.get(name) or [] if isinstance(e, dict) and e.get("value")]
+        if not entries:
+            continue
+        ours = [e for e in entries if e.get("marketplace_id") in (None, marketplace_id)]
+        return str((ours or entries)[0]["value"]).strip()[:100] or None
+    return None
+
+
 def parse_catalog_item(item: dict[str, Any], marketplace: str) -> CatalogInfo:
     marketplace_id = MARKETPLACES[marketplace].marketplace_id
 
@@ -437,6 +453,7 @@ def parse_catalog_item(item: dict[str, Any], marketplace: str) -> CatalogInfo:
         for identifier in group.get("identifiers") or []
     ]
     gtin_type, gtin = pick_barcode(identifiers)
+    attributes = item.get("attributes") or {}
 
     return CatalogInfo(
         asin=item["asin"],
@@ -446,4 +463,6 @@ def parse_catalog_item(item: dict[str, Any], marketplace: str) -> CatalogInfo:
         image_url=pick_main_image(images),
         gtin=gtin,
         gtin_type=gtin_type,
+        colour=pick_attribute(attributes, ("color", "colour", "color_name"), marketplace_id),
+        size=pick_attribute(attributes, ("size", "size_name"), marketplace_id),
     )

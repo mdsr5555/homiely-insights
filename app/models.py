@@ -79,6 +79,9 @@ class Sku(Base):
     # else UPC. gtin_type says which, for the label on the SKU page.
     gtin: Mapped[str | None] = mapped_column(String(20))
     gtin_type: Mapped[str | None] = mapped_column(String(10))
+    # Colour and size from the Catalog Items API attributes (for the purchase agreement).
+    colour: Mapped[str | None] = mapped_column(String(100))
+    size: Mapped[str | None] = mapped_column(String(100))
     # "FBA" (Amazon ships it) or "FBM" (we ship it), from the listings report.
     fulfillment_channel: Mapped[str | None] = mapped_column(String(3))
     # Ticked on the Products tab: the SKU appears on the Overview.
@@ -271,6 +274,8 @@ class StorageMovement(Base):
     note: Mapped[str | None] = mapped_column(Text)
     # For `received`: the shipment that delivered the units.
     shipment_id: Mapped[int | None] = mapped_column(ForeignKey("shipments.id", ondelete="SET NULL"))
+    # For DDP orders (no shipments): the order whose Private UK units were added on completion.
+    order_id: Mapped[int | None] = mapped_column(ForeignKey("purchase_orders.id", ondelete="SET NULL"))
 
 
 class SyncRun(Base):
@@ -313,6 +318,12 @@ LEGACY_ORDER_STATUSES = {
 PRODUCTION_STATUSES = ("in_production", "shipped")
 # Orders that can be cancelled (with confirmation).
 CANCELLABLE_ORDER_STATUSES = ("finding_supplier", "in_production")
+# Incoterms (Move to production): who arranges and pays for delivery.
+INCOTERMS = {
+    "EXW": "EXW: we collect from the supplier and arrange freight",
+    "FOB": "FOB: the supplier delivers to the China port and we arrange freight",
+    "DDP": "DDP: the supplier delivers to our destination with duties paid",
+}
 
 
 def order_status_label(status: str | None) -> str | None:
@@ -393,6 +404,7 @@ class PurchaseOrder(Base):
             "deposit_type IS NULL OR deposit_type IN ('percent', 'amount')", name="deposit_type_valid"
         ),
         UniqueConstraint("year", "seq", name="uq_purchase_orders_year_seq"),
+        CheckConstraint("incoterm IS NULL OR incoterm IN ('EXW', 'FOB', 'DDP')", name="incoterm_valid"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -414,6 +426,13 @@ class PurchaseOrder(Base):
     asana_task_gid: Mapped[str | None] = mapped_column(String(40))
     asana_task_url: Mapped[str | None] = mapped_column(String(500))
     asana_error: Mapped[str | None] = mapped_column(Text)
+    # Delivery terms (Move to production).
+    incoterm: Mapped[str | None] = mapped_column(String(3))  # EXW / FOB / DDP
+    free_delivery_to_forwarder: Mapped[bool | None] = mapped_column(Boolean)  # EXW only
+    customisation: Mapped[str | None] = mapped_column(Text)  # logo, inserts, custom packaging
+    # DDP orders have no shipments: the supplier delivers. Set when marked Shipped.
+    ddp_dispatch_date: Mapped[dt.date | None] = mapped_column(Date)
+    ddp_eta: Mapped[dt.date | None] = mapped_column(Date)
     deposit_type: Mapped[str | None] = mapped_column(String(10))  # percent / amount
     deposit_value: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     deposit_paid_date: Mapped[dt.date | None] = mapped_column(Date)
@@ -441,6 +460,11 @@ class PurchaseOrder(Base):
         cascade="all, delete-orphan", order_by="PurchaseOrderAttachment.id"
     )
     shipments: Mapped[list["Shipment"]] = relationship(back_populates="order", order_by="Shipment.id")
+
+    @property
+    def is_ddp(self) -> bool:
+        """DDP: the supplier delivers to us, so there are no shipments to create."""
+        return self.incoterm == "DDP"
 
     @property
     def status_label(self) -> str:
@@ -740,3 +764,44 @@ class ShipmentHistory(Base):
     @property
     def to_label(self) -> str:
         return SHIPMENT_STATUSES.get(self.to_status, self.to_status)
+
+
+# ---------------------------------------------------------------- company profile
+
+
+class CompanyProfile(Base):
+    """Our own company details (one row, id 1), used as the buyer on purchase agreements.
+
+    Settings -> Company profile, super admins only.
+    """
+
+    __tablename__ = "company_profile"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    legal_name: Mapped[str | None] = mapped_column(String(200))
+    trading_name: Mapped[str | None] = mapped_column(String(200))
+    company_number: Mapped[str | None] = mapped_column(String(50))
+    vat_number: Mapped[str | None] = mapped_column(String(50))
+    address: Mapped[str | None] = mapped_column(Text)
+    city: Mapped[str | None] = mapped_column(String(100))
+    postcode: Mapped[str | None] = mapped_column(String(20))
+    country: Mapped[str | None] = mapped_column(String(100))
+    email: Mapped[str | None] = mapped_column(String(320))
+    phone: Mapped[str | None] = mapped_column(String(100))
+    website: Mapped[str | None] = mapped_column(String(500))
+    signatory_name: Mapped[str | None] = mapped_column(String(200))
+    signatory_title: Mapped[str | None] = mapped_column(String(200))
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    # What an agreement needs; anything missing shows a warning on Download agreement.
+    REQUIRED = ("legal_name", "company_number", "address", "city", "postcode", "country", "signatory_name", "signatory_title")
+
+    @property
+    def missing(self) -> list[str]:
+        return [name for name in self.REQUIRED if not (getattr(self, name) or "").strip()]
+
+    @property
+    def complete(self) -> bool:
+        return not self.missing

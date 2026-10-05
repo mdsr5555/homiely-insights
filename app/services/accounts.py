@@ -27,9 +27,14 @@ PERMISSIONS = {
     "manage_users": {"super_admin", "admin"},  # invite, rename, change role, disable, delete
     "handle_resets": {"super_admin"},  # act on password reset requests
     "create_orders": {"super_admin", "admin", "inventory_manager"},  # start a new order (finding supplier)
-    "edit_orders": {"super_admin", "admin"},  # everything on orders (everyone can view; assignees submit theirs)
+    "edit_orders": {"super_admin", "admin"},  # the normal order actions (everyone can view; assignees submit theirs)
+    "force_order_status": {"super_admin"},  # move an order to any status, backwards too
+    "delete_orders": {"super_admin"},  # delete an order at any status (with its shipments)
     "edit_shipments": {"super_admin", "admin"},  # create / edit / receive shipments (everyone can view)
-    "suppliers": {"super_admin", "admin"},  # the Suppliers list: view, add, edit, deactivate
+    "suppliers": {"super_admin", "admin", "inventory_manager"},  # Suppliers: view, add, edit
+    "deactivate_suppliers": {"super_admin", "admin"},
+    "delete_suppliers": {"super_admin"},  # only if no order or shipment uses it
+    "company_profile": {"super_admin"},  # Settings -> Company profile (the buyer on agreements)
 }
 
 

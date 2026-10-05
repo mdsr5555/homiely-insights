@@ -139,3 +139,19 @@ def complete_task(order: PurchaseOrder, by: str) -> str | None:
         log.warning("Asana update for %s failed: %s", order.po_number, exc)
         return f"The order moved to production, but the Asana task wasn't updated: {exc}"
     return None
+
+
+def delete_task(order: PurchaseOrder) -> str | None:
+    """Delete the order's Asana task (when the order is deleted). Returns a warning, with
+    the task's link, if that didn't work; the order is deleted either way."""
+    if not order.asana_task_gid:
+        return None
+    link = order.asana_task_url or f"task {order.asana_task_gid}"
+    if not configured():
+        return f"Asana isn't set up, so its task wasn't deleted. Delete it yourself: {link}"
+    try:
+        _request("DELETE", f"/tasks/{order.asana_task_gid}")
+    except AsanaError as exc:
+        log.warning("Deleting the Asana task for %s failed: %s", order.po_number, exc)
+        return f"The Asana task wasn't deleted ({exc}). Delete it yourself: {link}"
+    return None

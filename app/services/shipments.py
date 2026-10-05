@@ -10,7 +10,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from urllib.parse import quote
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -19,6 +19,7 @@ from app.models import (
     SHIPMENT_STATUSES,
     TRANSIT_STATUSES,
     PurchaseOrder,
+    PurchaseOrderLine,
     Shipment,
     ShipmentHistory,
     ShipmentLine,
@@ -313,6 +314,18 @@ def transit_units(session: Session, sku_ids: Sequence[int]) -> dict[int, int]:
         if destination in AMAZON_DESTINATIONS and fba_id and amazon_status in AMAZON_INBOUND_STATUSES:
             continue
         totals[sku_id] += units
+    # DDP orders have no shipments: once marked Shipped, all their units are on the way
+    # (to the destinations in the planned split) until the order is completed.
+    for sku_id, units in session.execute(
+        select(PurchaseOrderLine.sku_id, PurchaseOrderLine.units)
+        .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderLine.order_id)
+        .where(
+            PurchaseOrderLine.sku_id.in_(sku_ids),
+            PurchaseOrder.status == "shipped",
+            PurchaseOrder.incoterm == "DDP",
+        )
+    ):
+        totals[sku_id] += units
     return totals
 
 
@@ -368,3 +381,79 @@ def shipments_for_sku(session: Session, sku_id: int, statuses: Sequence[str] = T
 def destination_marketplace(destination: str) -> str | None:
     """amazon_uk -> UK, amazon_fr -> FR, private_uk -> None."""
     return {"amazon_uk": "UK", "amazon_fr": "FR"}.get(destination)
+
+
+# ---------------------------------------------------------------- DDP orders, deleting orders
+
+
+def ddp_storage_in(session: Session, order: PurchaseOrder, user: User | None) -> int:
+    """A DDP order completed: its units planned for Private UK go into storage (Amazon-bound
+    units are left to Amazon's own inbound figures). Returns units added."""
+    added = 0
+    for line in order.lines:
+        units = line.split_private_uk or 0
+        if units > 0:
+            session.add(StorageMovement(
+                sku_id=line.sku_id, type="received", quantity=units, order_id=order.id,
+                created_by=user.id if user else None, note=f"DDP order {order.po_number} completed",
+            ))
+            added += units
+    return added
+
+
+def _net_storage(session: Session, *conditions) -> dict[int, int]:
+    """sku_id -> net units the matching storage movements added (adjust / received)."""
+    totals: dict[int, int] = defaultdict(int)
+    for sku_id, quantity in session.execute(
+        select(StorageMovement.sku_id, StorageMovement.quantity).where(
+            StorageMovement.type != "count", *conditions
+        )
+    ):
+        totals[sku_id] += quantity
+    return {sku_id: units for sku_id, units in totals.items() if units}
+
+
+def ddp_storage_out(session: Session, order: PurchaseOrder, user: User | None, note: str) -> int:
+    """Undo the storage a DDP order added (e.g. when a super admin moves it back from
+    Completed). Adds reversing ledger entries; returns units removed."""
+    session.flush()
+    removed = 0
+    for sku_id, units in _net_storage(session, StorageMovement.order_id == order.id).items():
+        session.add(StorageMovement(
+            sku_id=sku_id, type="adjust", quantity=-units, order_id=order.id,
+            created_by=user.id if user else None, note=note,
+        ))
+        removed += units
+    return removed
+
+
+def after_status_change(session: Session, order: PurchaseOrder, old: str | None, user: User | None) -> None:
+    """Keep storage right when a DDP order enters or leaves Completed."""
+    if not order.is_ddp or old == order.status:
+        return
+    if order.status == "completed":
+        ddp_storage_in(session, order, user)
+    elif old == "completed":
+        ddp_storage_out(session, order, user, f"Reversed: {order.po_number} moved back from Completed")
+
+
+def reverse_order_storage(session: Session, order: PurchaseOrder, user: User | None) -> dict[int, int]:
+    """Before deleting an order: reverse every unit its received Private UK shipments (and,
+    for DDP, its completion) added to storage, so stock stays correct. The reversing entries
+    stay in the ledger; links to the deleted order and shipments are cleared.
+    Returns sku_id -> units removed."""
+    session.flush()
+    shipment_ids = [s.id for s in order.shipments]
+    conditions = [StorageMovement.order_id == order.id]
+    if shipment_ids:
+        conditions.append(StorageMovement.shipment_id.in_(shipment_ids))
+    net = _net_storage(session, or_(*conditions))
+    for sku_id, units in net.items():
+        session.add(StorageMovement(
+            sku_id=sku_id, type="adjust", quantity=-units, created_by=user.id if user else None,
+            note=f"Reversed: order {order.po_number} deleted",
+        ))
+    session.execute(
+        update(StorageMovement).where(or_(*conditions)).values(order_id=None, shipment_id=None)
+    )
+    return net

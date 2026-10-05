@@ -12,7 +12,7 @@ from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -24,6 +24,7 @@ from app.models import (
     PurchaseOrderAttachment,
     PurchaseOrderHistory,
     PurchaseOrderLine,
+    Shipment,
     Supplier,
     User,
 )
@@ -286,18 +287,38 @@ def supplier_in_use(session: Session, supplier_id: int) -> bool:
     )))
 
 
+def supplier_used_anywhere(session: Session, supplier_id: int) -> bool:
+    """On any order (as its supplier) or shipment (as its forwarder): then it can't be deleted."""
+    used_by_shipment = session.scalar(
+        select(func.count()).select_from(Shipment).where(Shipment.forwarder_id == supplier_id)
+    )
+    return supplier_in_use(session, supplier_id) or bool(used_by_shipment)
+
+
 # ---------------------------------------------------------------- production (Stock tab)
 
 
 def production_units(session: Session, sku_ids: Sequence[int]) -> dict[int, int]:
-    """sku_id -> units on In production orders, minus units already on shipments."""
+    """sku_id -> units on In production and Shipped orders, minus units already on shipments.
+
+    A shipped DDP order has no shipments; its units count as Transit instead (see
+    shipments.transit_units), so it isn't counted here.
+    """
     totals: dict[int, int] = dict.fromkeys(sku_ids, 0)
     if not sku_ids:
         return totals
     rows = session.execute(
         select(PurchaseOrderLine.sku_id, PurchaseOrderLine.units, PurchaseOrderLine.shipped_units)
         .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderLine.order_id)
-        .where(PurchaseOrderLine.sku_id.in_(sku_ids), PurchaseOrder.status.in_(PRODUCTION_STATUSES))
+        .where(
+            PurchaseOrderLine.sku_id.in_(sku_ids),
+            PurchaseOrder.status.in_(PRODUCTION_STATUSES),
+            or_(
+                PurchaseOrder.status != "shipped",
+                PurchaseOrder.incoterm.is_(None),
+                PurchaseOrder.incoterm != "DDP",
+            ),
+        )
     )
     for sku_id, units, shipped in rows:
         totals[sku_id] += max(units - (shipped or 0), 0)
