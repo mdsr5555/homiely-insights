@@ -7,13 +7,14 @@ Roles:
 """
 import hashlib
 import secrets
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.models import ROLES, Notification, User, UserToken
+from app.models import ROLE_LABELS, ROLES, Notification, User, UserToken
 
 INVITE_HOURS = 72
 RESET_HOURS = 24
@@ -32,7 +33,33 @@ class AccountError(ValueError):
     """A rule was broken; the message is shown to the user."""
 
 
-def can(user: User | None, permission: str) -> bool:
+@dataclass(frozen=True)
+class Viewer:
+    """A plain copy of the logged-in user for page templates (top bar, permissions).
+
+    Not a database object, so error pages can still draw it after the request's
+    database session has been rolled back and closed.
+    """
+
+    id: int
+    name: str | None
+    email: str
+    role: str
+
+    @classmethod
+    def of(cls, user: User) -> "Viewer":
+        return cls(id=user.id, name=user.name, email=user.email, role=user.role)
+
+    @property
+    def display_name(self) -> str:
+        return self.name or self.email
+
+    @property
+    def role_label(self) -> str:
+        return ROLE_LABELS.get(self.role, self.role)
+
+
+def can(user: "User | Viewer | None", permission: str) -> bool:
     return user is not None and user.role in PERMISSIONS[permission]
 
 

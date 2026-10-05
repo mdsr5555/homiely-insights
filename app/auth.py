@@ -12,6 +12,7 @@ from app.models import User
 from app.services import ratelimit
 from app.services.accounts import (
     AccountError,
+    Viewer,
     can,
     check_password,
     find_user_by_email,
@@ -68,7 +69,7 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
             raise HTTPException(status_code=401, headers={"HX-Redirect": "/login"})
         raise HTTPException(status_code=303, headers={"Location": "/login"})
     # For the top bar: who is logged in, and the bell's unread count.
-    request.state.user = user
+    request.state.user = Viewer.of(user)
     request.state.unread = unread_count(db, user)
     return user
 
