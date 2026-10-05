@@ -8,7 +8,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from app import auth
 from app.config import get_settings
 from app.db import get_engine
-from app.routes import overview, products, settings, skus
+from app.routes import logo, overview, products, settings, skus, stock
 from app.templating import templates
 
 _session_secret = get_settings().session_secret.get_secret_value()
@@ -34,7 +34,9 @@ async def friendly_errors(request: Request, exc: StarletteHTTPException):
 
 
 app.include_router(auth.router)
+app.include_router(logo.router)
 app.include_router(overview.router)
+app.include_router(stock.router)
 app.include_router(products.router)
 app.include_router(skus.router)
 app.include_router(settings.router)

@@ -1,6 +1,7 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from app.models import ForecastSettings, InventorySnapshot, Sku
+from app.models import DailySales, InventorySnapshot, Sku
+from app.services.sales import local_today
 
 from .conftest import PASSWORD
 
@@ -94,15 +95,20 @@ def test_logout(logged_in):
 
 def test_nav_tabs_and_active_highlight(logged_in, db):
     html = logged_in.get("/").text
-    assert '<a href="/" class="font-semibold' in html  # "Homiely" goes to the overview
-    assert ">Overview</a>" not in html  # no Overview tab any more
-    assert 'href="/products" aria-current=page' not in html
+    assert '<a href="/" title="Overview" aria-current=page' in html  # name/logo -> Overview
+    assert 'src="/logo' not in html  # no logo uploaded: the name "Homiely" shows instead
+    assert ">Overview</a>" not in html  # no Overview tab
+    for tab in ["/stock", "/products", "/settings"]:
+        assert f'href="{tab}" aria-current=page' not in html
+        page = logged_in.get(tab).text
+        assert f'href="{tab}" aria-current=page' in page
+        assert page.count("aria-current=page") == 1
 
-    html = logged_in.get("/products").text
-    assert 'href="/products" aria-current=page' in html
-    assert 'href="/settings" aria-current=page' not in html
 
-    assert 'href="/settings" aria-current=page' in logged_in.get("/settings").text
+def test_overview_is_a_charts_placeholder(logged_in, db):
+    html = logged_in.get("/").text
+    assert "Charts coming soon" in html
+    assert 'href="/stock"' in html
 
 
 # ---------------------------------------------------------------- products tab
@@ -170,36 +176,54 @@ def test_checkbox_when_logged_out_tells_htmx_to_go_to_login(client, db):
     assert db.get(Sku, orange.id).show_in_overview is False
 
 
-# ---------------------------------------------------------------- overview
+# ---------------------------------------------------------------- stock tab
 
 
-def test_overview_with_nothing_ticked_is_friendly(logged_in, db):
+def add_sales(db, sku, per_day, days):
+    """`per_day` units on each of the last `days` days (not today)."""
+    today = local_today()
+    for n in range(1, days + 1):
+        db.add(DailySales(sku_id=sku.id, marketplace="UK", date=today - timedelta(days=n),
+                          units=per_day, orders=per_day, revenue=0, currency="GBP"))
+    db.commit()
+
+
+def test_stock_tab_with_nothing_ticked_is_friendly(logged_in, db):
     seed(db)
-    html = logged_in.get("/").text
-    assert "Nothing on your overview yet" in html
+    html = logged_in.get("/stock").text
+    assert "No SKUs on your Stock tab yet" in html
     assert 'href="/products"' in html
 
 
-def test_overview_shows_only_ticked_skus(logged_in, db):
+def test_stock_card_shows_stock_forecast_and_sales(logged_in, db):
     orange, orange_fr, red, *_ = seed(db)
-    tick(db, red)
-    html = logged_in.get("/").text
-    assert "BPB-2P-R" in html and "Grow Bags Red 2 Pack" in html
-    assert "BPB-2P-O" not in html
-    assert ">7<" in html
-    assert "Total for these" not in html  # one SKU: no total
+    add_sales(db, orange, per_day=3, days=100)
+    tick(db, orange)
 
-
-def test_overview_total_counts_shared_fnsku_once(logged_in, db):
-    orange, orange_fr, red, *_ = seed(db)
-    tick(db, orange, orange_fr, red)
-    html = logged_in.get("/").text
-    assert "Total for these 3 SKUs" in html
-    assert "1,241" in html  # 1,234 (shared pool, once) + 7
-    assert "2,475" not in html  # would mean double counting
-    assert html.count("1,234") == 2  # each SKU card shows its own pool
+    html = logged_in.get("/stock").text
+    assert f'href="/skus/{orange.id}"' in html and "Grow Bags Orange 2 Pack" in html
+    assert "BPB-2P-R" not in html  # not ticked
+    for label in ["Available", "Reserved", "Inbound", "Unfulfillable", "In transit", "In production"]:
+        assert label in html
+    assert ">1,234</div>" in html
+    assert html.count(">N/A</div>") == 2
+    # 3 a day for 100 days -> 180 in the next 60 days.
+    assert ">180</span>" in html and "next 60 days" in html
+    assert "low confidence" not in html
+    # Units sold in 7d, 30d, 3m, 6m and 1y (today has no sales yet): 18, 87, 267, 300, 300.
+    for value in [18, 87, 267]:
+        assert f">{value}</div>" in html
+    assert html.count(">300</div>") == 2
     assert "shares stock with BPB-2P-O - Fr" in html
+    assert "Total for" not in html  # no totals grid any more
     assert "9,999" not in html and "🇫🇷" not in html
+
+
+def test_stock_card_flags_low_confidence(logged_in, db):
+    orange, *_ = seed(db)
+    add_sales(db, orange, per_day=1, days=10)
+    tick(db, orange)
+    assert "low confidence" in logged_in.get("/stock").text
 
 
 # ---------------------------------------------------------------- sku page
@@ -223,46 +247,130 @@ def test_old_product_pages_are_gone(logged_in, db):
     assert logged_in.get("/settings/products/1").status_code == 404
 
 
-# ---------------------------------------------------------------- settings
+
+# ---------------------------------------------------------------- sku forecast
 
 
-def test_settings_shows_forecast_defaults_and_no_products_section(logged_in, db):
+def test_sku_forecast_via_htmx(logged_in, db):
+    orange, *_ = seed(db)
+    add_sales(db, orange, per_day=2, days=60)
+    html = logged_in.get(f"/skus/{orange.id}/forecast", params={"days": 30}).text
+    assert "<html" not in html  # just the result, for htmx to swap in
+    assert ">60</span>" in html and "next 30 days" in html
+    assert "2.0</strong> units a day" in html
+    assert "Based on 60 days of sales" in html
+    assert "covers the next 30 days" in html  # 1,234 units at 2 a day
+
+
+def test_sku_forecast_run_out_date(logged_in, db):
+    _, _, red, *_ = seed(db)  # 7 units in stock
+    add_sales(db, red, per_day=1, days=60)
+    html = logged_in.get(f"/skus/{red.id}/forecast", params={"days": 30}).text
+    run_out = local_today() + timedelta(days=7)
+    assert "won't cover the next 30 days" in html or "won&#39;t cover the next 30 days" in html
+    assert f"run out on <strong>{run_out.day} {run_out:%b %Y}</strong>" in html
+
+
+def test_sku_forecast_counts_shared_stock_once(logged_in, db):
+    orange, orange_fr, *_ = seed(db)
+    add_sales(db, orange, per_day=2, days=60)
+    add_sales(db, orange_fr, per_day=1, days=60)
+    html = logged_in.get(f"/skus/{orange.id}/forecast", params={"days": 365}).text
+    assert ">730</span>" in html  # this SKU's own sales: 2 a day
+    # One stock pool of 1,234 sold by both SKUs at 3 a day: lasts about 411 days.
+    assert "shared with BPB-2P-O - Fr" in html and "3.0 units a day together" in html
+    assert "covers the next 1 year" in html
+
+
+def test_sku_forecast_without_history(logged_in, db):
+    orange, *_ = seed(db)
+    html = logged_in.get(f"/skus/{orange.id}/forecast", params={"days": 7}).text
+    assert "no sales history" in html and "low confidence" in html
+
+
+def test_sku_forecast_rejects_unknown_periods(logged_in, db):
+    orange, *_ = seed(db)
+    assert logged_in.get(f"/skus/{orange.id}/forecast", params={"days": 45}).status_code == 400
+
+
+def test_sku_page_has_forecast_form_and_works_without_javascript(logged_in, db):
+    orange, *_ = seed(db)
+    html = logged_in.get(f"/skus/{orange.id}").text
+    assert f'hx-get="/skus/{orange.id}/forecast"' in html
+    for label in ["7 days", "30 days", "3 months", "6 months", "1 year"]:
+        assert f">{label}</option>" in html
+    assert "See forecast" in html
+    assert "units expected to sell" not in html  # nothing until asked
+    html = logged_in.get(f"/skus/{orange.id}", params={"days": 365}).text
+    assert "units expected to sell in the next 1 year" in html
+
+
+# ---------------------------------------------------------------- images
+
+
+def test_images_with_placeholder_fallback(logged_in, db):
+    orange, orange_fr, *_ = seed(db)
+    orange.image_url = "https://m.media-amazon.com/images/I/orange._SL500_.jpg"
+    tick(db, orange, orange_fr)
+    for path in ["/products", "/stock", f"/skus/{orange.id}"]:
+        html = logged_in.get(path).text
+        assert 'src="https://m.media-amazon.com/images/I/orange._SL500_.jpg"' in html, path
+    assert "<rect" in logged_in.get("/products").text  # placeholder for orange_fr
+
+
+# ---------------------------------------------------------------- settings and logo
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 200
+WEBP = b"RIFF\x00\x00\x00\x00WEBPVP8 " + b"\x00" * 200
+
+
+def test_settings_has_logo_users_and_sync_but_no_forecast_form(logged_in, db):
     html = logged_in.get("/settings").text
-    assert 'name="lead_time_days" value="60"' in html
-    assert 'name="safety_days" value="14"' in html
-    assert 'name="target_cover_days" value="90"' in html
-    assert 'name="history_value" value="6"' in html  # 180 days shown as 6 months
-    assert '<option value="months" selected' in html
-    assert "Products</h2>" not in html and "Merge" not in html
-    assert "Users" in html and "Amazon sync" in html
+    assert "Logo" in html and "Users" in html and "Amazon sync" in html
+    assert 'name="lead_time_days"' not in html and "Forecast settings" not in html
 
 
-def test_save_forecast_settings(logged_in, db):
-    logged_in.post(
-        "/settings/forecast",
-        data={"lead_time_days": 70, "safety_days": 10, "target_cover_days": 120,
-              "history_value": 9, "history_unit": "months"},
+def test_upload_show_and_remove_logo(logged_in, db):
+    html = logged_in.post("/settings/logo", files={"logo": ("brand.png", PNG, "image/png")}).text
+    assert "Logo updated." in html  # shown once, on the page the upload returns to
+    assert html.count('src="/logo?v=') == 2  # in the top bar and the preview
+    assert 'alt="Homiely"' in html
+
+    response = logged_in.get("/logo")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/png"
+    assert response.content == PNG
+
+    # Replacing with a WebP removes the old PNG.
+    logged_in.post("/settings/logo", files={"logo": ("brand.webp", WEBP, "image/webp")})
+    assert logged_in.get("/logo").headers["content-type"] == "image/webp"
+
+    logged_in.post("/settings/logo/remove")
+    assert logged_in.get("/logo").status_code == 404
+    assert 'src="/logo' not in logged_in.get("/").text
+
+
+def test_logo_must_be_png_jpg_or_webp_under_2mb(logged_in, db):
+    too_big = PNG + b"\x00" * (2 * 1024 * 1024)
+    for name, data, error in [
+        ("big.png", too_big, "2 MB or smaller"),
+        ("anim.gif", b"GIF89a" + b"\x00" * 50, "PNG, JPG or WebP"),
+        ("fake.png", b"<svg xmlns='http://www.w3.org/2000/svg'/>", "PNG, JPG or WebP"),
+        ("logo.txt", PNG, "PNG, JPG or WebP"),
+    ]:
+        html = logged_in.post("/settings/logo", files={"logo": (name, data, "image/png")}).text
+        assert error in html, name
+    assert logged_in.get("/logo").status_code == 404
+
+
+def test_jpeg_extension_is_accepted(logged_in, db):
+    jpg = b"\xff\xd8\xff\xe0" + b"\x00" * 100
+    logged_in.post("/settings/logo", files={"logo": ("brand.JPEG", jpg, "image/jpeg")})
+    assert logged_in.get("/logo").headers["content-type"] == "image/jpeg"
+
+
+def test_logo_settings_need_login(client, db):
+    response = client.post(
+        "/settings/logo", files={"logo": ("brand.png", PNG, "image/png")}, follow_redirects=False
     )
-    db.expire_all()
-    s = db.get(ForecastSettings, 1)
-    assert (s.lead_time_days, s.safety_days, s.target_cover_days, s.history_days) == (70, 10, 120, 270)
-
-    logged_in.post(
-        "/settings/forecast",
-        data={"lead_time_days": 70, "safety_days": 10, "target_cover_days": 120,
-              "history_value": 45, "history_unit": "days"},
-    )
-    db.expire_all()
-    assert db.get(ForecastSettings, 1).history_days == 45
-    assert 'name="history_value" value="45"' in logged_in.get("/settings").text
-
-
-def test_forecast_settings_are_validated(logged_in, db):
-    html = logged_in.post(
-        "/settings/forecast",
-        data={"lead_time_days": 60, "safety_days": 14, "target_cover_days": 90,
-              "history_value": 24, "history_unit": "months"},
-    ).text
-    assert "must be between" in html
-    db.expire_all()
-    assert db.get(ForecastSettings, 1).history_days == 180  # unchanged
+    assert response.status_code == 303 and response.headers["location"] == "/login"

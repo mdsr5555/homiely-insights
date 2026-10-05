@@ -1,42 +1,10 @@
 {% extends "base.html" %}
-{% from "_macros.html" import stock_table, sync_status, sku_heading %}
 {% block content %}
-<div class="flex flex-wrap items-baseline justify-between gap-2 mb-4">
-  <h1 class="text-2xl font-semibold">Overview</h1>
-  {{ sync_status(sync) }}
+<h1 class="text-2xl font-semibold mb-4">Overview</h1>
+<div class="rounded-xl bg-white border border-dashed border-slate-300 p-10 text-center">
+  <svg viewBox="0 0 24 24" class="w-10 h-10 mx-auto mb-3 text-slate-300" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+  <p class="text-lg font-medium mb-1">Charts coming soon</p>
+  <p class="text-slate-500 mb-5">This page will show sales and stock charts. For now, your stock and sales are on the Stock tab.</p>
+  <a href="/stock" class="inline-block rounded-lg bg-emerald-600 text-white px-5 py-3 font-medium hover:bg-emerald-700">Go to Stock</a>
 </div>
-
-{% if not skus %}
-<div class="rounded-xl bg-white border border-slate-200 p-8 text-center">
-  <p class="text-lg font-medium mb-1">Nothing on your overview yet</p>
-  <p class="text-slate-500 mb-5">Choose the SKUs you want to keep an eye on, and they'll appear here.</p>
-  <a href="/products" class="inline-block rounded-lg bg-emerald-600 text-white px-5 py-3 font-medium hover:bg-emerald-700">Choose SKUs on the Products tab</a>
-</div>
-{% else %}
-
-{% if skus|length > 1 and total %}
-<section class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
-  <h2 class="text-sm font-medium text-slate-500 mb-1">Total for these {{ skus|length }} SKUs</h2>
-  {{ stock_table(total) }}
-  {% if shared %}<p class="text-xs text-slate-500 mt-1">SKUs that share a barcode are counted once.</p>{% endif %}
-</section>
-{% endif %}
-
-<div class="grid gap-4 sm:grid-cols-2">
-  {% for sku in skus %}
-  <section class="rounded-xl bg-white border border-slate-200 p-4 {{ 'opacity-70' if sku.listing_status == 'inactive' }}">
-    <div class="flex mb-2">
-      {% call sku_heading(sku) %}
-        ASIN <span class="font-mono">{{ sku.asin or '–' }}</span>
-        {% if sku.fnsku in shared %}
-        · <span title="Same barcode, same stock: counted once in the total">shares stock with {{ shared[sku.fnsku]|reject('equalto', sku.seller_sku)|join(', ') }}</span>
-        {% endif %}
-      {% endcall %}
-    </div>
-    {{ stock_table(stock[sku.id]) }}
-  </section>
-  {% endfor %}
-</div>
-<p class="text-sm text-slate-500 mt-4"><a href="/products?ticked=true" class="text-emerald-700 underline">Change which SKUs are shown</a></p>
-{% endif %}
 {% endblock %}

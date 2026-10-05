@@ -1,0 +1,33 @@
+{# The forecast result for one SKU and period. Swapped in by htmx, or included by sku.html. #}
+<div id="forecast-result" class="mt-4">
+  <div class="flex flex-wrap items-baseline gap-x-2 mb-1">
+    <span class="text-2xl font-semibold tabular-nums">{{ f.units|num }}</span>
+    <span class="text-slate-600">units expected to sell in the next {{ f.label }}</span>
+    {% if f.rate.low_confidence %}<span class="rounded-full bg-amber-100 text-amber-800 text-xs px-2 py-0.5">low confidence</span>{% endif %}
+  </div>
+  <p class="text-sm text-slate-600">Daily sales rate: <strong class="tabular-nums">{{ '%.1f'|format(f.rate.per_day) }}</strong> units a day.</p>
+  <p class="text-sm text-slate-500 mt-1">
+    {% if f.rate.days_used == 0 %}
+    There's no sales history for this SKU yet, so the forecast is zero.
+    {% else %}
+    Based on {{ f.rate.days_used }} day{{ 's' if f.rate.days_used != 1 }} of sales in the last {{ f.history_days }} days (days it was out of stock are left out), with recent weeks counting more.
+    {% if f.rate.low_confidence %}That's under 30 days of history, so treat it as a rough guide.{% endif %}
+    {% endif %}
+  </p>
+
+  <div class="mt-3 rounded-lg px-4 py-3 text-sm {{ 'bg-emerald-50 text-emerald-900 border border-emerald-200' if f.coverage.covers else 'bg-red-50 text-red-900 border border-red-200' }}">
+    {% if not f.has_snapshot %}
+    No Amazon stock figures yet, so we can't tell whether stock will last.
+    {% elif f.coverage.covers %}
+    ✓ Current Amazon stock ({{ f.stock|num }} units) covers the next {{ f.label }}.
+    {% if f.coverage.days_of_stock %}At this rate it lasts about {{ f.coverage.days_of_stock|round|int|num }} days.{% endif %}
+    {% else %}
+    ✗ Current Amazon stock ({{ f.stock|num }} units) won't cover the next {{ f.label }}.
+    Estimated to run out on <strong>{{ f.coverage.run_out.day }} {{ f.coverage.run_out.strftime('%b %Y') }}</strong>.
+    {% endif %}
+    {% if f.shared_with and f.has_snapshot %}
+    <span class="block text-xs mt-1 opacity-80">This stock is shared with {{ f.shared_with|map(attribute='seller_sku')|join(', ') }} (same barcode), so their sales are included: {{ '%.1f'|format(f.pool_rate) }} units a day together.</span>
+    {% endif %}
+  </div>
+  <p class="text-xs text-slate-500 mt-2">Amazon stock = available + being processed + inbound to Amazon.</p>
+</div>

@@ -1,11 +1,16 @@
 {% extends "base.html" %}
-{% from "_macros.html" import stock_table, market %}
+{% from "_macros.html" import stock_table, market, sku_image %}
 {% block title %}{{ sku.seller_sku }} · Homiely Insights{% endblock %}
 {% block content %}
 <a href="/products" class="text-sm text-slate-500 hover:underline">← Products</a>
 
-<h1 class="text-2xl font-semibold font-mono mt-2">{{ sku.seller_sku }}</h1>
-{% if sku.title %}<p class="text-slate-600 mt-1">{{ sku.title }}</p>{% endif %}
+<div class="flex items-start gap-4 mt-2">
+  {{ sku_image(sku, "w-20 h-20 sm:w-28 sm:h-28") }}
+  <div class="min-w-0">
+    <h1 class="text-2xl font-semibold font-mono break-all">{{ sku.seller_sku }}</h1>
+    {% if sku.title %}<p class="text-slate-600 mt-1">{{ sku.title }}</p>{% endif %}
+  </div>
+</div>
 
 <dl class="grid grid-cols-2 sm:grid-cols-4 gap-3 my-4 text-sm">
   <div class="rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">ASIN</dt><dd class="font-mono">{{ sku.asin or '–' }}</dd></div>
@@ -61,6 +66,26 @@
   </div>
   {% else %}
   <p class="text-sm text-slate-500">No stock updates yet.</p>
+  {% endif %}
+</section>
+
+<section id="forecast" class="rounded-xl bg-white border border-slate-200 p-4 mt-4">
+  <h2 class="text-lg font-semibold mb-3">Forecast</h2>
+  {# Without JavaScript this reloads the page with ?days=...; with htmx only the result updates. #}
+  <form method="get" action="/skus/{{ sku.id }}#forecast" class="flex flex-wrap items-center gap-2"
+        hx-get="/skus/{{ sku.id }}/forecast" hx-target="#forecast-result" hx-swap="outerHTML">
+    <label for="forecast-days" class="text-sm text-slate-600">Next</label>
+    <select id="forecast-days" name="days" class="rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white">
+      {% for days, label in periods.items() %}
+      <option value="{{ days }}" {{ 'selected' if days == selected_days }}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2.5 hover:bg-emerald-700">See forecast</button>
+  </form>
+  {% if forecast %}
+  {% with f = forecast %}{% include "_forecast.html" %}{% endwith %}
+  {% else %}
+  <div id="forecast-result"></div>
   {% endif %}
 </section>
 {% endblock %}

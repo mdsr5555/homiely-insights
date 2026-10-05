@@ -32,13 +32,26 @@
 {% endif %}
 {% endmacro %}
 
-{# Square image placeholder, seller SKU (bold), Amazon title (grey, one line), then
+{# The SKU's Amazon image in a square, or a placeholder if there's none (or it fails). #}
+{% macro sku_image(sku, size) -%}
+<div class="{{ size }} shrink-0 rounded-lg bg-white border border-slate-200 flex items-center justify-center overflow-hidden text-slate-300">
+  {% if sku.image_url %}
+  <img src="{{ sku.image_url }}" alt="" loading="lazy" referrerpolicy="no-referrer" class="w-full h-full object-contain"
+       onerror="this.replaceWith(this.nextElementSibling.content.cloneNode(true))">
+  <template>{{ placeholder_icon() }}</template>
+  {% else %}{{ placeholder_icon() }}{% endif %}
+</div>
+{%- endmacro %}
+
+{% macro placeholder_icon() -%}
+<svg viewBox="0 0 24 24" class="w-1/2 h-1/2" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 17-5-5-9 8"/></svg>
+{%- endmacro %}
+
+{# Square image (or placeholder), seller SKU (bold), Amazon title (grey, one line), then
    whatever the caller adds (small details). Real images come later. #}
 {% macro sku_heading(sku) %}
 <div class="flex items-start gap-3 min-w-0 flex-1">
-  <div class="w-12 h-12 sm:w-14 sm:h-14 shrink-0 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-300" aria-hidden="true">
-    <svg viewBox="0 0 24 24" class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 17-5-5-9 8"/></svg>
-  </div>
+  {{ sku_image(sku, "w-12 h-12 sm:w-14 sm:h-14") }}
   <div class="min-w-0 flex-1">
     <a href="/skus/{{ sku.id }}" class="font-semibold font-mono break-all hover:underline">{{ sku.seller_sku }}</a>
     {% if sku.listing_status == 'inactive' %}<span class="ml-1 align-middle inline-block rounded-full bg-slate-200 text-slate-600 text-[11px] px-2 py-0.5">Inactive</span>{% endif %}

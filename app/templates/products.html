@@ -3,7 +3,7 @@
 {% block title %}Products · Homiely Insights{% endblock %}
 {% block content %}
 <h1 class="text-2xl font-semibold mb-1">Products</h1>
-<p class="text-sm text-slate-500 mb-4">Every SKU listed on Amazon. Tick <strong>Show in overview</strong> to put a SKU on the Overview page; it saves straight away.</p>
+<p class="text-sm text-slate-500 mb-4">Every SKU listed on Amazon. Tick <strong>Show in Stock</strong> to put a SKU on the Stock tab; it saves straight away.</p>
 
 {# Works without JavaScript (press Enter); with htmx the list updates as you type. #}
 <form method="get" action="/products" class="flex flex-col sm:flex-row gap-3 mb-4"
@@ -36,7 +36,7 @@
                {{ 'checked' if sku.show_in_overview }}
                hx-post="/skus/{{ sku.id }}/show-in-overview" hx-trigger="change" hx-swap="none"
                hx-on::after-request="if (!event.detail.successful) { this.checked = !this.checked; alert('Could not save. Please refresh the page and try again.'); }">
-        <span class="text-center leading-tight">Show in<br class="sm:hidden"> overview</span>
+        <span class="text-center leading-tight">Show in<br class="sm:hidden"> Stock</span>
       </label>
     </li>
     {% endfor %}

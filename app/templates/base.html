@@ -14,16 +14,23 @@
   {% macro tab(href, label, path, also=none) -%}
     {% set active = path == href or path.startswith(href ~ '/') or (also and path.startswith(also)) %}
     <a href="{{ href }}" {{ 'aria-current=page' if active }}
-       class="px-3 sm:px-4 h-14 inline-flex items-center border-b-[3px] font-medium
+       class="px-2 sm:px-4 h-14 inline-flex items-center border-b-[3px] font-medium
               {{ 'border-emerald-600 text-emerald-800 bg-emerald-50' if active else 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50' }}">{{ label }}</a>
   {%- endmacro %}
   <header class="bg-white border-b border-slate-200">
     <nav class="max-w-5xl mx-auto px-4 flex items-center h-14 text-sm">
-      <a href="/" class="font-semibold text-lg mr-2 sm:mr-4 {{ 'text-emerald-800' if path == '/' else 'text-emerald-700 hover:text-emerald-900' }}">Homiely</a>
+      <a href="/" title="Overview" {{ 'aria-current=page' if path == '/' }}
+         class="shrink-0 mr-1 sm:mr-4 inline-flex items-center h-14 font-semibold text-lg {{ 'text-emerald-800' if path == '/' else 'text-emerald-700 hover:text-emerald-900' }}">
+        {% if logo_url %}<img src="{{ logo_url }}" alt="Homiely" class="h-8 sm:h-10 w-auto max-w-[88px] sm:max-w-[180px] object-contain">{% else %}Homiely{% endif %}
+      </a>
+      {{ tab('/stock', 'Stock', path) }}
       {{ tab('/products', 'Products', path, also='/skus/') }}
       {{ tab('/settings', 'Settings', path) }}
       <form method="post" action="/logout" class="ml-auto">
-        <button class="px-2 sm:px-3 py-2 rounded-lg text-slate-500 hover:bg-slate-100">Log out</button>
+        <button class="p-2 sm:px-3 rounded-lg text-slate-500 hover:bg-slate-100" title="Log out" aria-label="Log out">
+          <svg viewBox="0 0 24 24" class="w-5 h-5 sm:hidden" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10"/></svg>
+          <span class="hidden sm:inline">Log out</span>
+        </button>
       </form>
     </nav>
   </header>

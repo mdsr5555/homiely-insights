@@ -8,6 +8,8 @@ _db_file.close()
 os.environ["DATABASE_URL"] = f"sqlite:///{_db_file.name}"
 os.environ["SESSION_SECRET"] = "test-secret-" + "x" * 40
 os.environ["ENABLED_MARKETPLACES"] = "UK"
+# Uploads (the logo) go to a throwaway folder too, never the real volume.
+os.environ["UPLOAD_DIR"] = tempfile.mkdtemp(prefix="homiely-test-uploads-")
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -17,6 +19,16 @@ from app.db import get_engine, session_scope  # noqa: E402
 from app.models import Base, User  # noqa: E402
 
 PASSWORD = "a-long-test-password"
+
+
+@pytest.fixture(autouse=True)
+def no_logo():
+    """Every test starts without an uploaded logo."""
+    from app.services.logo import remove_logo
+
+    remove_logo()
+    yield
+    remove_logo()
 
 
 @pytest.fixture
