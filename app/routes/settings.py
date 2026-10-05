@@ -8,6 +8,7 @@ from app.auth import require
 from app.db import get_db
 from app.models import ROLE_LABELS, ROLES, SyncRun, User
 from app.services.logo import MAX_LOGO_BYTES, LogoError, logo_url, remove_logo, save_logo
+from app.services.sales import sales_history_start
 from app.templating import flash, templates
 
 # Admins and super admins only; inventory managers get "not allowed".
@@ -16,7 +17,7 @@ router = APIRouter(prefix="/settings", dependencies=[Depends(require("settings")
 ROLE_HELP = {
     "super_admin": "Everything, including managing other super admins.",
     "admin": "Everything except managing super admins.",
-    "inventory_manager": "Can view Stock, Products and SKU pages only.",
+    "inventory_manager": "Can view Stock, Products, SKU pages and Orders only.",
 }
 
 
@@ -32,6 +33,7 @@ def settings_page(request: Request, db: Session = Depends(get_db)):
             "role_labels": ROLE_LABELS,
             "role_help": ROLE_HELP,
             "sync_runs": db.scalars(select(SyncRun).order_by(SyncRun.id.desc()).limit(10)).all(),
+            "sales_history_start": sales_history_start(db),
         },
     )
 

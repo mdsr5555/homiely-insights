@@ -16,12 +16,19 @@ from app.models import CHANNELS, DailySales, InventorySnapshot, Sku
 from app.services.forecast import (
     HISTORY_DAYS,
     PERIODS,
+    SEASONAL_BASE_DAYS,
+    SEASONAL_MAX_YEARS,
+    YEAR_DAYS,
+    Forecast,
     SalesRate,
     StockStatus,
+    make_forecast,
     pipeline_units,
     sales_rate,
+    seasonal_factor,
     stock_status,
 )
+from app.services.orders import production_units
 from app.services.stock import StockLevels, latest_stock, stock_by_sku
 
 
@@ -149,6 +156,33 @@ def sales_rates(session: Session, sku_ids: Sequence[int], today: date) -> dict[i
     return rates
 
 
+def sales_history_start(session: Session) -> date | None:
+    """The first day of sales data we hold (how far back the backfill reached)."""
+    return _sales_data_start(session)
+
+
+def forecasts(
+    session: Session, sku_ids: Sequence[int], today: date, days: int
+) -> dict[int, Forecast]:
+    """Each SKU's forecast for the next `days` days: base rate × seasonal factor × days.
+
+    The base rate is the recency-weighted 180-day rate (sales_rates); the seasonal factor
+    compares the same window in past years with their 180-day base periods (PLAN.md 8).
+    """
+    rates = sales_rates(session, sku_ids, today)
+    since = today - timedelta(days=YEAR_DAYS * SEASONAL_MAX_YEARS + SEASONAL_BASE_DAYS + 1)
+    history = _daily_units(session, sku_ids, since)
+    first_sales = _first_sales(session, sku_ids)
+    data_start = _sales_data_start(session)
+    result = {}
+    for sku_id in sku_ids:
+        first = first_sales.get(sku_id)
+        start = max(first, data_start) if first and data_start else None
+        season = seasonal_factor(history.get(sku_id, {}), today, days, start)
+        result[sku_id] = make_forecast(rates[sku_id], season, days)
+    return result
+
+
 def pool_skus(session: Session, sku: Sku) -> list[Sku]:
     """This SKU plus any SKUs sharing its FNSKU: they sell from the same stock."""
     if not sku.fnsku:
@@ -215,7 +249,8 @@ def sku_statuses(session: Session, skus: Sequence[Sku], today: date) -> dict[int
     """sku_id -> (stock status, the SKU's own sales rate) for each SKU (PLAN.md section 8).
 
     SKUs sharing an FNSKU share one pile of stock, so days left uses the combined sales rate
-    of every SKU on that FNSKU (the shared-barcode rule).
+    of every SKU on that FNSKU (the shared-barcode rule). The pipeline includes units on
+    open purchase orders (Confirmed / In production / Ready) for any SKU in that pool.
     """
     settings = get_settings()
     primary = primary_marketplace()
@@ -226,8 +261,9 @@ def sku_statuses(session: Session, skus: Sequence[Sku], today: date) -> dict[int
             select(Sku.id, Sku.fnsku).where(Sku.fnsku.in_(fnskus), Sku.is_parent.is_(False))
         ):
             pools[fnsku].append(sku_id)
-    all_ids = {s.id for s in skus} | {i for ids in pools.values() for i in ids}
-    rates = sales_rates(session, sorted(all_ids), today)
+    all_ids = sorted({s.id for s in skus} | {i for ids in pools.values() for i in ids})
+    rates = sales_rates(session, all_ids, today)
+    production = production_units(session, all_ids)
     stock = stock_by_sku(latest_stock(session, [s.id for s in skus]))
 
     result = {}
@@ -236,7 +272,12 @@ def sku_statuses(session: Session, skus: Sequence[Sku], today: date) -> dict[int
         members = pools.get(sku.fnsku, [sku.id]) if sku.fnsku else [sku.id]
         pool_rate = SalesRate(sum(rates[i].per_day for i in members), own.days_used, own.confidence)
         levels = stock.get(sku.id, {}).get(primary, StockLevels())
-        pipeline = pipeline_units(levels.available, levels.reserved, levels.inbound)
+        pipeline = pipeline_units(
+            levels.available,
+            levels.reserved,
+            levels.inbound,
+            production=sum(production[i] for i in members),
+        )
         status = stock_status(
             pipeline, pool_rate, today, settings.lead_time_days, settings.target_cover_days
         )

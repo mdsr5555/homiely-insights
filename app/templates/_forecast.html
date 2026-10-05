@@ -4,15 +4,35 @@
   <div class="flex flex-wrap items-center gap-x-2 gap-y-1 mb-1">
     <span class="text-2xl font-semibold tabular-nums">{{ f.units|num }}</span>
     <span class="text-slate-600">units expected to sell in the next {{ f.label }}</span>
-    {{ confidence_badge(f.rate.confidence) }}
+    {{ confidence_badge(f.forecast.confidence) }}
   </div>
-  <p class="text-sm text-slate-600">Daily sales rate: <strong class="tabular-nums">{{ '%.1f'|format(f.rate.per_day) }}</strong> units a day.</p>
-  <p class="text-sm text-slate-500 mt-1">
+  {% set s = f.season %}
+  <dl class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-sm mt-2">
+    <div class="min-w-0 rounded-lg bg-slate-50 px-2.5 py-2" title="Recency-weighted units a day over the last {{ f.history_days }} days, out-of-stock days left out">
+      <dt class="text-xs text-slate-500">Base rate</dt><dd class="font-semibold tabular-nums">{{ '%.1f'|format(f.rate.per_day) }}/day</dd></div>
+    <div class="min-w-0 rounded-lg bg-slate-50 px-2.5 py-2" title="Units sold in the same {{ f.label }} a year ago">
+      <dt class="text-xs text-slate-500">Same period last year</dt><dd class="font-semibold tabular-nums">{{ s.last_year_units|num if s.last_year_units is not none else '–' }}</dd></div>
+    <div class="min-w-0 rounded-lg bg-slate-50 px-2.5 py-2" title="Last year's units a day in that period">
+      <dt class="text-xs text-slate-500">Last year's daily average</dt><dd class="font-semibold tabular-nums">{{ '%.1f'|format(s.last_year_daily) ~ '/day' if s.last_year_daily is not none else '–' }}</dd></div>
+    <div class="min-w-0 rounded-lg bg-slate-50 px-2.5 py-2" title="How much busier (above 1) or quieter (below 1) these days usually are, kept between 0.5 and 2.5">
+      <dt class="text-xs text-slate-500">Seasonal factor</dt><dd class="font-semibold tabular-nums">× {{ '%.2f'|format(s.factor) }}</dd></div>
+    <div class="min-w-0 rounded-lg bg-emerald-50 px-2.5 py-2">
+      <dt class="text-xs text-emerald-800">Forecast</dt><dd class="font-semibold tabular-nums text-emerald-900">{{ f.units|num }} units</dd></div>
+  </dl>
+  <p class="text-sm text-slate-500 mt-2">
     {% if f.rate.days_used == 0 %}
     There's no sales history for this SKU yet, so the forecast is zero.
     {% else %}
-    Based on {{ f.rate.days_used }} day{{ 's' if f.rate.days_used != 1 }} of sales in the last {{ f.history_days }} days (days it was out of stock are left out), with recent weeks counting more.
-    {% if f.rate.low_confidence %}Treat it as a rough guide.{% endif %}
+    {{ '%.1f'|format(f.rate.per_day) }} a day × {{ '%.2f'|format(s.factor) }} × {{ f.days }} days = {{ f.units|num }} units.
+    The base rate uses {{ f.rate.days_used }} day{{ 's' if f.rate.days_used != 1 }} of sales in the last {{ f.history_days }} days (days it was out of stock are left out), with recent weeks counting more.
+    {% if s.applied %}
+    The seasonal factor compares {{ s.years_used }} past year{{ 's' if s.years_used != 1 }}{% if s.last_year_base_daily is not none %} (last year's base period sold {{ '%.1f'|format(s.last_year_base_daily) }} a day){% endif %}{% if s.capped %}, and was capped because the swing was unusually large{% endif %}.
+    {% elif s.history_days < 365 %}
+    There's less than a year of sales history, so there's no seasonal adjustment yet (factor 1).
+    {% else %}
+    Too few sales in past years to measure the season, so there's no seasonal adjustment (factor 1).
+    {% endif %}
+    {% if f.forecast.low_confidence %}Treat it as a rough guide.{% endif %}
     {% endif %}
   </p>
 

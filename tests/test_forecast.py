@@ -219,3 +219,84 @@ def test_thresholds_can_be_changed():
     assert st.suggested_order == 80  # 2 a day x (30 + 60) days = 180, minus 100 in stock
     # 50 days with a 45-day target is no longer short: green.
     assert stock_status(100, rate(2), TODAY, lead_time_days=30, target_cover_days=45).colour == "green"
+
+
+# ---------------------------------------------------------------- seasonality
+
+from app.services.forecast import (  # noqa: E402
+    NO_SEASONALITY,
+    adjust_confidence,
+    make_forecast,
+    seasonal_factor,
+)
+
+
+def history(per_day, first_day_ago, overrides=None):
+    """`per_day` units every day from `first_day_ago` days back to yesterday, with
+    {(start_day_ago, days): units_per_day} overrides."""
+    units = {days_ago(n): per_day for n in range(1, first_day_ago + 1)}
+    for (start, days), value in (overrides or {}).items():
+        for i in range(days):
+            units[days_ago(start) + timedelta(days=i)] = value
+    return units
+
+
+def test_flat_sales_give_factor_one():
+    s = seasonal_factor(history(2, 730), TODAY, 30, days_ago(730))
+    assert s.factor == pytest.approx(1.0) and s.years_used == 1 and s.applied and not s.capped
+
+
+def test_busier_window_last_year_raises_the_forecast():
+    # A year ago (52 weeks back) the next 30 days sold 4 a day against 2 a day before.
+    s = seasonal_factor(history(2, 730, {(364, 30): 4}), TODAY, 30, days_ago(730))
+    assert s.factor == pytest.approx(2.0)
+    assert s.last_year_units == 120 and s.last_year_daily == pytest.approx(4.0)
+    assert s.last_year_base_daily == pytest.approx(2.0)
+
+
+def test_recent_years_count_more():
+    # Last year the window was twice as busy; the year before it was flat.
+    # Weighted: (1 × 2.0 + 0.5 × 1.0) / 1.5 = 1.667.
+    s = seasonal_factor(history(2, 1000, {(364, 30): 4}), TODAY, 30, days_ago(1000))
+    assert s.years_used == 2
+    assert s.factor == pytest.approx(5 / 3)
+
+
+def test_factor_is_capped_between_half_and_two_and_a_half():
+    high = seasonal_factor(history(2, 730, {(364, 30): 10}), TODAY, 30, days_ago(730))
+    assert high.factor == 2.5 and high.capped
+    low = seasonal_factor(history(2, 730, {(364, 30): 0}), TODAY, 30, days_ago(730))
+    assert low.factor == 0.5 and low.capped
+
+
+def test_under_a_year_of_history_means_no_seasonal_adjustment():
+    s = seasonal_factor(history(2, 200), TODAY, 30, days_ago(200))
+    assert s.factor == 1.0 and not s.applied and s.last_year_units is None
+    assert seasonal_factor({}, TODAY, 30, None) == NO_SEASONALITY
+
+
+def test_too_few_units_last_year_means_factor_one():
+    # Only 10 units in last year's 180-day base period (under 20): too little to judge.
+    units = {days_ago(400 + n): 1 for n in range(10)}
+    units.update({days_ago(364 - n): 5 for n in range(30)})
+    s = seasonal_factor(units, TODAY, 30, days_ago(730))
+    assert s.factor == 1.0 and not s.applied
+    assert s.last_year_units == 150  # still shown on the SKU page
+
+
+def test_confidence_needs_seasons_and_an_uncapped_factor():
+    applied = seasonal_factor(history(2, 730), TODAY, 30, days_ago(730))
+    capped = seasonal_factor(history(2, 730, {(364, 30): 10}), TODAY, 30, days_ago(730))
+    assert adjust_confidence("High", applied) == "High"
+    assert adjust_confidence("High", NO_SEASONALITY) == "Medium"
+    assert adjust_confidence("High", capped) == "Medium"
+    assert adjust_confidence("Low", applied) == "Low"
+    assert adjust_confidence("Medium", NO_SEASONALITY) == "Medium"
+
+
+def test_forecast_is_base_rate_times_factor_times_days():
+    season = seasonal_factor(history(2, 730, {(364, 30): 3}), TODAY, 30, days_ago(730))
+    assert season.factor == pytest.approx(1.5)
+    f = make_forecast(SalesRate(2.0, 150, "High"), season, 30)
+    assert f.units == 90 and f.per_day == pytest.approx(3.0) and f.confidence == "High"
+    assert make_forecast(SalesRate(2.0, 150, "High"), NO_SEASONALITY, 30).units == 60

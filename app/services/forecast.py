@@ -128,6 +128,133 @@ def forecast_units(per_day: float, days: int) -> int:
     return math.floor(per_day * days + 0.5)
 
 
+# ---------------------------------------------------------------- seasonality
+
+YEAR_DAYS = 364  # "the same time last year": 52 weeks back, so weekdays line up
+SEASONAL_BASE_DAYS = HISTORY_DAYS  # last year's base period: the 180 days before the window
+SEASONAL_MAX_YEARS = 5
+SEASONAL_MIN_UNITS = 20  # last year's base period needs this many units to mean anything
+SEASONAL_MIN_FACTOR, SEASONAL_MAX_FACTOR = 0.5, 2.5
+
+
+@dataclass(frozen=True)
+class Seasonality:
+    factor: float  # applied to the base rate (1.0 = no seasonal adjustment)
+    years_used: int  # past years that gave a usable comparison
+    history_days: int  # days of sales history the SKU has
+    last_year_units: int | None  # units sold in the same upcoming window a year ago
+    last_year_daily: float | None  # ...as a daily average
+    last_year_base_daily: float | None  # last year's daily rate in the 180-day base period
+    capped: bool  # the raw factor was outside 0.5-2.5 and was limited
+
+    @property
+    def applied(self) -> bool:
+        return self.years_used > 0
+
+
+NO_SEASONALITY = Seasonality(1.0, 0, 0, None, None, None, False)
+
+
+def _units_in(daily_units: Mapping[date, int], first: date, days: int) -> int:
+    return sum(daily_units.get(first + timedelta(days=i), 0) for i in range(days))
+
+
+def seasonal_factor(
+    daily_units: Mapping[date, int],
+    today: date,
+    horizon_days: int,
+    history_start: date | None,
+    base_days: int = SEASONAL_BASE_DAYS,
+    max_years: int = SEASONAL_MAX_YEARS,
+) -> Seasonality:
+    """How much busier (or quieter) the next `horizon_days` usually are than the last 180.
+
+    For each past year k (up to 5): last year's daily rate in the same upcoming window ÷
+    last year's daily rate in the same 180-day base period. Years are averaged with recent
+    ones counting more (each older year half as much), then capped to 0.5-2.5. A year only
+    counts when its base period is covered by sales history and sold at least 20 units.
+    No usable year: factor 1.0.
+    """
+    if history_start is None:
+        return NO_SEASONALITY
+    history_days = max((today - history_start).days, 0)
+    weighted = total_weight = 0.0
+    years_used = 0
+    last_year: tuple[int, float, float] | None = None
+
+    for k in range(1, max_years + 1):
+        window_start = today - timedelta(days=YEAR_DAYS * k)
+        base_start = window_start - timedelta(days=base_days)
+        if base_start < history_start:
+            break  # no history that far back
+        window_units = _units_in(daily_units, window_start, horizon_days)
+        base_units = _units_in(daily_units, base_start, base_days)
+        if k == 1:
+            last_year = (window_units, window_units / horizon_days, base_units / base_days)
+        if base_units < SEASONAL_MIN_UNITS:
+            continue  # too few sales that year to say anything
+        factor = (window_units / horizon_days) / (base_units / base_days)
+        weight = 0.5 ** (k - 1)
+        weighted += weight * factor
+        total_weight += weight
+        years_used += 1
+
+    if not years_used:
+        raw, capped = 1.0, False
+    else:
+        raw = weighted / total_weight
+        capped = not SEASONAL_MIN_FACTOR <= raw <= SEASONAL_MAX_FACTOR
+    factor = min(max(raw, SEASONAL_MIN_FACTOR), SEASONAL_MAX_FACTOR)
+    return Seasonality(
+        factor=factor,
+        years_used=years_used,
+        history_days=history_days,
+        last_year_units=last_year[0] if last_year else None,
+        last_year_daily=last_year[1] if last_year else None,
+        last_year_base_daily=last_year[2] if last_year else None,
+        capped=capped,
+    )
+
+
+def adjust_confidence(confidence: str, seasonality: Seasonality) -> str:
+    """Confidence also needs a year-plus of history and a seasonal factor from enough data.
+
+    High drops to Medium when no past year could be compared (so seasonal swings can't be
+    allowed for), or when the factor had to be capped (an unusually extreme season).
+    """
+    if confidence == HIGH and (not seasonality.applied or seasonality.capped):
+        return MEDIUM
+    return confidence
+
+
+@dataclass(frozen=True)
+class Forecast:
+    days: int
+    base: SalesRate  # recency-weighted rate over the last 180 days
+    seasonality: Seasonality
+    units: int  # base rate × seasonal factor × days, rounded
+    confidence: str
+
+    @property
+    def per_day(self) -> float:
+        return self.base.per_day * self.seasonality.factor
+
+    @property
+    def low_confidence(self) -> bool:
+        return self.confidence == LOW
+
+
+def make_forecast(base: SalesRate, seasonality: Seasonality, days: int) -> Forecast:
+    """Forecast = base rate × seasonal factor × days, rounded (PLAN.md section 8)."""
+    return Forecast(
+        days=days,
+        base=base,
+        seasonality=seasonality,
+        units=forecast_units(base.per_day * seasonality.factor, days),
+        confidence=adjust_confidence(base.confidence, seasonality),
+    )
+
+
 def amazon_stock(snapshot: Any) -> int:
     """Stock at or heading to Amazon. Pending customer orders are already sold."""
     return (
