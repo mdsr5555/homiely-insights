@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% from "_macros.html" import stock_table, market, sku_image %}
+{% block title %}{{ sku.seller_sku }} · Homiely Insights{% endblock %}
+{% block content %}
+<a href="/products" class="text-sm text-slate-500 hover:underline">← Products</a>
+
+<div class="flex items-start gap-4 mt-2">
+  {{ sku_image(sku, "w-20 h-20 sm:w-28 sm:h-28") }}
+  <div class="min-w-0">
+    <h1 class="text-2xl font-semibold font-mono break-all">{{ sku.seller_sku }}</h1>
+    {% if sku.archived %}<span class="inline-block mt-1 rounded-full bg-slate-200 text-slate-700 text-xs px-2 py-0.5">Archived</span>{% endif %}
+    {% if sku.title %}<p class="text-slate-600 mt-1">{{ sku.title }}</p>{% endif %}
+  </div>
+</div>
+
+<dl class="grid grid-cols-2 sm:grid-cols-4 gap-3 my-4 text-sm">
+  <div class="rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">ASIN</dt><dd class="font-mono break-all">{{ sku.asin or '–' }}</dd></div>
+  <div class="rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">FNSKU (barcode)</dt><dd class="font-mono break-all">{{ sku.fnsku or '–' }}</dd></div>
+  <div class="rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Listing</dt>
+    <dd class="{{ 'text-emerald-700' if sku.listing_status == 'active' else 'text-slate-500' }}">{{ (sku.listing_status or 'not in listings report')|capitalize }}</dd></div>
+  <div class="rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Parent ASIN</dt><dd class="font-mono break-all">{{ sku.parent_asin or '–' }}</dd></div>
+</dl>
+
+<section class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
+  <h2 class="text-sm font-medium text-slate-500 mb-1">Current Amazon stock</h2>
+  {{ stock_table(stock) }}
+  {% if shares_stock %}
+  <p class="text-xs text-slate-500 mt-2">
+    This barcode is shared with
+    {% for s in shares_stock %}<a href="/skus/{{ s.id }}" class="font-mono underline">{{ s.seller_sku }}</a>{{ ', ' if not loop.last }}{% endfor %}:
+    it's the same stock, counted once in totals.
+  </p>
+  {% endif %}
+</section>
+
+{% if same_asin %}
+<p class="text-sm text-slate-600 mb-4">Same ASIN:
+  {% for s in same_asin %}<a href="/skus/{{ s.id }}" class="font-mono underline">{{ s.seller_sku }}</a>{{ ', ' if not loop.last }}{% endfor %}
+</p>
+{% endif %}
+
+<section class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
+  <h2 class="text-sm font-medium text-slate-500 mb-2">Units sold in last</h2>
+  <div class="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
+    {% for days, label in periods.items() %}
+    <div class="min-w-0 rounded-lg bg-slate-50 px-2 py-1.5" title="Units sold in the last {{ label }}">
+      <div class="truncate text-[11px] uppercase text-slate-500 leading-tight">{{ label }}</div>
+      <div class="truncate tabular-nums font-medium">{{ sales[days]|num }}</div>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="rounded-xl bg-white border border-slate-200 p-4">
+  <h2 class="text-sm font-medium text-slate-500 mb-2">Recent stock updates</h2>
+  {% if history %}
+  <div>
+    <table class="w-full table-fixed text-xs sm:text-sm tabular-nums">
+      <thead>
+        <tr class="text-xs text-slate-500">
+          <th class="text-left font-normal py-1 w-[34%]">When</th>{% if multi_market %}<th class="text-left font-normal py-1"></th>{% endif %}
+          <th class="text-right font-normal py-1">Avail.</th><th class="text-right font-normal py-1">Resv.</th>
+          <th class="text-right font-normal py-1">Inbound</th><th class="text-right font-normal py-1">Unfulf.</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for snap, s in history %}
+        <tr class="border-t border-slate-100">
+          <td class="py-1.5 pr-1">{{ snap.captured_at|shorttime }}</td>
+          {% if multi_market %}<td class="py-1.5">{{ market(snap.marketplace) }}</td>{% endif %}
+          <td class="py-1.5 text-right">{{ s.available|num }}</td>
+          <td class="py-1.5 text-right">{{ s.reserved|num }}</td>
+          <td class="py-1.5 text-right">{{ s.inbound|num }}</td>
+          <td class="py-1.5 text-right">{{ s.unfulfillable|num }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="text-sm text-slate-500">No stock updates yet.</p>
+  {% endif %}
+</section>
+
+<section id="forecast" class="rounded-xl bg-white border border-slate-200 p-4 mt-4">
+  <h2 class="text-lg font-semibold mb-3">Forecast</h2>
+  {# Without JavaScript this reloads the page with ?days=...; with htmx only the result updates. #}
+  <form method="get" action="/skus/{{ sku.id }}#forecast" class="flex flex-wrap items-center gap-2"
+        hx-get="/skus/{{ sku.id }}/forecast" hx-target="#forecast-result" hx-swap="outerHTML">
+    <label for="forecast-days" class="text-sm text-slate-600">Next</label>
+    <select id="forecast-days" name="days" class="rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white">
+      {% for days, label in periods.items() %}
+      <option value="{{ days }}" {{ 'selected' if days == selected_days }}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2.5 hover:bg-emerald-700">See forecast</button>
+  </form>
+  {% if forecast %}
+  {% with f = forecast %}{% include "_forecast.html" %}{% endwith %}
+  {% else %}
+  <div id="forecast-result"></div>
+  {% endif %}
+  <p class="text-xs text-slate-500 mt-4 pt-3 border-t border-slate-100 leading-relaxed">{% include "_forecast_note.html" %}</p>
+</section>
+{% endblock %}

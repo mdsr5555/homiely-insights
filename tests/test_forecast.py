@@ -1,0 +1,154 @@
+from datetime import date, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from app.services.forecast import (
+    NO_HISTORY,
+    amazon_stock,
+    forecast_confidence,
+    forecast_units,
+    sales_rate,
+    stock_coverage,
+)
+
+TODAY = date(2026, 10, 5)
+
+
+def days_ago(n):
+    return TODAY - timedelta(days=n)
+
+
+def steady(per_day, days):
+    """`per_day` units on each of the last `days` complete days."""
+    return {days_ago(n): per_day for n in range(1, days + 1)}
+
+
+def test_steady_sales_give_that_rate():
+    rate = sales_rate(steady(2, 400), TODAY, history_start=days_ago(400))
+    assert rate.per_day == pytest.approx(2.0)
+    assert rate.days_used == 180  # the default 180-day window
+    assert not rate.low_confidence
+
+
+def test_recent_weeks_count_more():
+    # Last week 4 a day, the week before 0 a day: a plain average would be 2.0.
+    units = {**steady(4, 7), **{days_ago(n): 0 for n in range(8, 15)}}
+    rate = sales_rate(units, TODAY, history_start=days_ago(14))
+    week_ago_weight = 0.5 ** (1 / 4)
+    assert rate.per_day == pytest.approx(4 / (1 + week_ago_weight))
+    assert rate.per_day > 2.0
+
+
+def test_a_week_four_weeks_back_counts_half():
+    # Only weeks 0 and 4 have in-stock days: 1 a day and 3 a day.
+    units = {**steady(1, 7), **{days_ago(n): 3 for n in range(29, 36)}}
+    out = {days_ago(n) for n in range(8, 29)}
+    rate = sales_rate(units, TODAY, history_start=days_ago(35), out_of_stock=out)
+    assert rate.per_day == pytest.approx((1 * 1 + 3 * 0.5) / 1.5)
+
+
+def test_out_of_stock_days_are_left_out():
+    units = steady(3, 60)
+    out = {days_ago(n) for n in range(10, 30)}  # 20 days out of stock, no sales
+    for day in out:
+        units[day] = 0
+
+    rate = sales_rate(units, TODAY, history_start=days_ago(60), out_of_stock=out)
+    assert rate.per_day == pytest.approx(3.0)
+    assert rate.days_used == 40
+
+    ignoring_stockouts = sales_rate(units, TODAY, history_start=days_ago(60))
+    assert ignoring_stockouts.per_day < 3.0
+
+
+def test_window_is_the_last_180_days():
+    units = {days_ago(200): 100}  # outside the window
+    rate = sales_rate(units, TODAY, history_start=days_ago(365))
+    assert rate.per_day == 0
+    assert rate.days_used == 180
+
+
+def test_today_is_not_counted():
+    rate = sales_rate({TODAY: 50, **steady(1, 60)}, TODAY, history_start=days_ago(60))
+    assert rate.per_day == pytest.approx(1.0)
+
+
+def test_no_history():
+    assert sales_rate({}, TODAY, history_start=None) == NO_HISTORY
+    assert sales_rate({}, TODAY, history_start=TODAY) == NO_HISTORY
+    assert NO_HISTORY.low_confidence and NO_HISTORY.per_day == 0
+
+
+def test_under_30_days_is_low_confidence():
+    assert sales_rate(steady(1, 29), TODAY, history_start=days_ago(29)).low_confidence
+    assert not sales_rate(steady(1, 30), TODAY, history_start=days_ago(30)).low_confidence
+    # Plenty of calendar days, but mostly out of stock: still low confidence.
+    out = {days_ago(n) for n in range(1, 160)}
+    assert sales_rate(steady(1, 180), TODAY, days_ago(180), out_of_stock=out).low_confidence
+
+
+def test_forecast_units_rounds_to_nearest():
+    assert forecast_units(2.0, 60) == 120
+    assert forecast_units(0.25, 7) == 2  # 1.75
+    assert forecast_units(0.07, 7) == 0  # 0.49
+    assert forecast_units(0.5, 1) == 1  # halves round up
+    assert forecast_units(0.0, 365) == 0
+
+
+def test_amazon_stock_excludes_pending_orders_and_unfulfillable():
+    snap = SimpleNamespace(
+        fulfillable=100, fc_processing=3, fc_transshipment=2, pending_customer_orders=9,
+        inbound_working=5, inbound_shipped=20, inbound_receiving=1, unfulfillable=7,
+    )
+    assert amazon_stock(snap) == 131
+
+
+def test_stock_covers_the_period():
+    cover = stock_coverage(100, 2.0, 30, TODAY)
+    assert cover.covers and cover.run_out is None
+    assert cover.days_of_stock == pytest.approx(50)
+
+
+def test_stock_runs_out_before_the_period_ends():
+    cover = stock_coverage(100, 4.0, 30, TODAY)  # lasts 25 days
+    assert not cover.covers
+    assert cover.run_out == TODAY + timedelta(days=25)
+
+    cover = stock_coverage(0, 1.0, 7, TODAY)
+    assert not cover.covers and cover.run_out == TODAY
+
+
+def test_nothing_selling_means_stock_always_covers():
+    cover = stock_coverage(0, 0.0, 365, TODAY)
+    assert cover.covers and cover.days_of_stock is None
+
+
+# ---------------------------------------------------------------- confidence
+
+
+def test_confidence_high_needs_history_volume_steadiness_and_stock():
+    assert forecast_confidence(120, 200, [2.0, 2.0, 2.0, 2.0], 0.0) == "High"
+
+
+def test_confidence_under_30_days_is_always_low():
+    assert forecast_confidence(29, 1000, [5.0, 5.0, 5.0, 5.0], 0.0) == "Low"
+
+
+def test_confidence_medium():
+    # history 1 + volume 1 + steady enough (variation 0.48) 2 + 20% out of stock 1 = 5
+    assert forecast_confidence(60, 50, [1.0, 0.5, 2.0, 1.0], 0.2) == "Medium"
+
+
+def test_confidence_low_for_erratic_patchy_sales():
+    # history 2 + volume 1 + very uneven 0 + half the time out of stock 0 = 3
+    assert forecast_confidence(180, 30, [5.0, 0.0, 0.0, 0.0, 5.0, 0.0], 0.5) == "Low"
+
+
+def test_confidence_from_sales_rate():
+    assert sales_rate(steady(2, 400), TODAY, days_ago(400)).confidence == "High"
+    assert sales_rate(steady(1, 30), TODAY, days_ago(30)).confidence == "Medium"
+    assert sales_rate(steady(1, 10), TODAY, days_ago(10)).confidence == "Low"
+    # Steady but out of stock 40% of the time: drops a level.
+    out = {days_ago(n) for n in range(100, 172)}
+    assert sales_rate(steady(2, 180), TODAY, days_ago(180), out_of_stock=out).confidence == "Medium"

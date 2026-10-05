@@ -1,5 +1,69 @@
 # Changelog
 
+## v0.2.0 (2026-10-05)
+
+Web app basics, plus sales and forecasting (brought forward from v0.4).
+
+- Login with email and password (session cookie, 30 days). Every page needs a login.
+- Top bar: your **logo** (or "Homiely") links to the Overview; tabs **Stock**, **Products**,
+  **Shipments** and **Production** ("Coming soon" pages for now), with the current tab
+  highlighted; on very narrow phones they fold into a compact menu.
+- **Overview**: a placeholder for future charts ("Charts coming soon").
+- **Stock** tab: one card per SKU ticked "Show in Stock". Each card shows Amazon stock
+  (available, reserved, inbound, unfulfillable; "Transit" and "In prod." are N/A for
+  now), the units expected to sell in the next 60 days, and "Units sold in last" 7 days,
+  30 days, 3 months, 6 months and 1 year. No totals across SKUs.
+- **Products** tab: every child SKU listed on Amazon UK (active and inactive, inactive
+  marked), one row each with image, SKU, title, ASIN and UK available stock. The
+  "Show in Stock" tick box saves straight away. Search by SKU or title, and a "Show only
+  ticked" filter.
+- **SKU page**: image, ASIN, FNSKU, listing status, parent ASIN, current stock, SKUs sharing
+  its barcode or ASIN, recent stock updates, and a **Forecast** section: pick a period
+  (7 days to 1 year) to see expected units, the daily sales rate, a plain-English
+  explanation, and whether current Amazon stock lasts (with a run-out date if not).
+- **Settings**: logo upload (PNG, JPG, WebP; max 2 MB; preview and remove), users, and recent
+  syncs. The logo is stored in a Docker volume, not in git.
+- **Sales**: `sync_sales` (daily at 06:00, last 3 days) and a one-off `backfill_sales`
+  (last 365 days in 30-day chunks). Units, orders and revenue per SKU per UK day; cancelled
+  orders left out; no buyer personal data stored.
+- **Forecast**: daily sales rate from the last 180 days, recent weeks weighted more,
+  out-of-stock days left out, "low confidence" under 30 days of history. Defaults (lead
+  time 60, safety 14, target 90, history 180 days) are in code.
+- **Images**: the MAIN product image from the Catalog Items API, refreshed daily.
+- `ENABLED_MARKETPLACES` setting (default `UK`): only these are synced and shown. FR is off
+  for now; its code is kept.
+- `sync_listings` job (daily at 05:00 and on worker start): the full listings report, so
+  every SKU exists with its title and listing status. Parent ASINs never appear anywhere.
+- SKUs that share a barcode (FNSKU) share one stock pool, counted once.
+- **Users and roles**: super admin (everything), admin (everything except managing super
+  admins), inventory manager (read-only Stock, Products and SKU pages). Controls are hidden
+  and the server refuses them too. Existing accounts became super admins.
+- **Invites** (Settings → Users: name, email, role): a single-use set-password link by
+  email, valid 72 hours. Each user row shows the name and role; a gear menu offers the
+  email, rename, change role (in a window), resend invite, disable/enable and delete
+  (with confirmation; you can't delete yourself or the last super admin).
+- **Forgot password**: always the same neutral message; super admins get a notification
+  (the bell) and an email, press Reset, and the user is emailed a single-use 24-hour link,
+  then a confirmation once the password is changed. Links are stored only as hashes.
+  Login and forgot-password are rate-limited.
+- **Top bar**: a notification bell with an unread count, a gear icon for Settings (admins
+  only), and an account menu with your name, role and Log out.
+- **Email** via SMTP (`SMTP_*` and `APP_BASE_URL` in `.env`), clean HTML with the logo. If
+  email isn't set up, links are shown on screen with a Copy button instead.
+- **Archive** SKUs on the Products tab with a small archive icon (asks to confirm first);
+  archived SKUs are hidden from Products and Stock, and "Show archived" lists them with a
+  restore icon.
+- **Forecast confidence**: High / Medium / Low from days of history, sales volume, how
+  steady sales are and days out of stock, with a plain-English footnote.
+- **Phones**: every page fits a 360px-wide screen with no sideways scrolling; Stock boxes
+  use short labels (Avail, Resv, Inbound, Unfulf., Transit, In prod.) with tooltips.
+- `scripts/set_role.py`; `scripts/create_user.py` takes `--name` and `--role`.
+- Migrations `0002`-`0006`. The `products` and `forecast_settings` tables are kept but unused.
+- Caddy serves the app over HTTPS at `APP_DOMAIN`, with security headers.
+- **Owner's guide** (`docs/GUIDE.md`): how the app works, every tab, users and roles, where
+  things live, configuration, a step-by-step runbook, and how to release.
+- `scripts/backup.sh`: nightly database backup, kept 14 days.
+
 ## v0.1.0 (2026-10-02)
 
 Foundation and inventory sync.

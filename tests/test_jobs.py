@@ -1,0 +1,218 @@
+from datetime import date, timedelta
+from decimal import Decimal
+
+from sqlalchemy import select
+
+from app.models import DailySales, InventorySnapshot, Product, Sku
+from app.services import amazon
+from app.services.skus import listed_skus
+from worker import jobs
+
+UK_ID = "A1F83G8C2ARO7P"
+
+LISTINGS = [
+    {"seller_sku": "BPB-2P-O", "asin": "B0CHILD001", "title": "Grow Bags Orange", "status": "active"},
+    {"seller_sku": "BPB-2P-R", "asin": "B0CHILD002", "title": "Grow Bags Red", "status": "inactive"},
+    {"seller_sku": "BPB-PARENT", "asin": "B0PARENT01", "title": "Grow Bags", "status": "inactive"},
+    {"seller_sku": "MAT-1", "asin": "B0LONE0001", "title": "Doormat", "status": "active"},
+]
+
+
+def _item(asin, title, parents=(), children=()):
+    return {
+        "asin": asin,
+        "summaries": [{"marketplaceId": UK_ID, "itemName": title}],
+        "relationships": [
+            {
+                "marketplaceId": UK_ID,
+                "relationships": [{"parentAsins": list(parents), "childAsins": list(children)}],
+            }
+        ],
+    }
+
+
+CATALOG = {
+    "B0CHILD001": _item("B0CHILD001", "Grow Bags Orange", parents=["B0PARENT01"]),
+    "B0CHILD002": _item("B0CHILD002", "Grow Bags Red", parents=["B0PARENT01"]),
+    "B0PARENT01": _item("B0PARENT01", "Homiely Grow Bags", children=["B0CHILD001", "B0CHILD002"]),
+    "B0LONE0001": _item("B0LONE0001", "Homiely Doormat"),
+}
+
+
+def _fake_amazon(monkeypatch, calls):
+    def fetch_listings_report(marketplace):
+        calls.append(("listings", marketplace))
+        return "report text"
+
+    def fetch_catalog_items(asins, marketplace):
+        calls.append(("catalog", marketplace, tuple(asins)))
+        return [CATALOG[a] for a in asins if a in CATALOG]
+
+    def iter_inventory_summaries(marketplace):
+        calls.append(("inventory", marketplace))
+        yield {
+            "sellerSku": "BPB-2P-O - Fr",
+            "asin": "B0CHILD001",
+            "fnSku": "X00SHARED",
+            "inventoryDetails": {"fulfillableQuantity": 12},
+        }
+
+    monkeypatch.setattr(amazon, "fetch_listings_report", fetch_listings_report)
+    monkeypatch.setattr(amazon, "parse_listings", lambda text: [dict(r) for r in LISTINGS])
+    monkeypatch.setattr(amazon, "fetch_catalog_items", fetch_catalog_items)
+    monkeypatch.setattr(amazon, "iter_inventory_summaries", iter_inventory_summaries)
+    # The real pruning SQL is Postgres-only; the tests run on SQLite.
+    monkeypatch.setattr(jobs, "prune_snapshots", lambda session, now: 0)
+
+
+def _sku(db, code):
+    return db.scalar(select(Sku).where(Sku.seller_sku == code))
+
+
+def test_sync_listings_creates_skus_parents_and_products(db, monkeypatch):
+    calls = []
+    _fake_amazon(monkeypatch, calls)
+
+    assert jobs._sync_listings() == 4
+    db.expire_all()
+
+    # Every listing exists as a SKU, with status and title, even with no FBA stock.
+    assert _sku(db, "BPB-2P-O").listing_status == "active"
+    assert _sku(db, "BPB-2P-R").listing_status == "inactive"
+    assert _sku(db, "MAT-1").title == "Doormat"
+
+    # The parent is flagged (so it never appears); children know their parent.
+    assert _sku(db, "BPB-PARENT").is_parent
+    assert not _sku(db, "BPB-2P-O").is_parent
+    assert _sku(db, "BPB-2P-O").parent_asin == "B0PARENT01"
+    assert _sku(db, "MAT-1").parent_asin is None
+
+    # No products are created any more.
+    assert db.scalars(select(Product)).all() == []
+    # Only the listed children appear in the app's SKU list.
+    assert [s.seller_sku for s in listed_skus(db)] == ["BPB-2P-O", "MAT-1", "BPB-2P-R"]
+
+    # Only the UK marketplace is used.
+    assert {c[1] for c in calls} == {"UK"}
+
+
+def test_sync_inventory_uk_only_and_new_skus_get_a_product(db, monkeypatch):
+    calls = []
+    _fake_amazon(monkeypatch, calls)
+    jobs._sync_listings()
+    calls.clear()
+
+    assert jobs._sync_inventory() == 1
+    db.expire_all()
+
+    assert [c for c in calls if c[0] == "inventory"] == [("inventory", "UK")]
+    snaps = db.scalars(select(InventorySnapshot)).all()
+    assert [(s.marketplace, s.fulfillable) for s in snaps] == [("UK", 12)]
+
+    # The "- Fr" SKU only came from FBA: it gets catalog details, but it isn't in the
+    # UK listings report, so it isn't in the app's SKU list.
+    fr = _sku(db, "BPB-2P-O - Fr")
+    assert fr.parent_asin == "B0PARENT01" and fr.listing_status is None
+    assert "BPB-2P-O - Fr" not in [s.seller_sku for s in listed_skus(db)]
+    # Only the new, unchecked ASIN was looked up.
+    assert ("catalog", "UK", ("B0CHILD001",)) in calls
+
+
+def test_merge_listings_active_in_any_marketplace():
+    uk = [{"seller_sku": "A", "asin": "B0A", "title": None, "status": "inactive"}]
+    fr = [{"seller_sku": "A", "asin": None, "title": "Titre", "status": "active"}]
+    assert jobs.merge_listings([uk, fr]) == [
+        {"seller_sku": "A", "asin": "B0A", "title": "Titre", "listing_status": "active"}
+    ]
+
+
+# ---------------------------------------------------------------- sales
+
+
+def test_sync_sales_replaces_the_last_three_days(db, monkeypatch):
+    today = date(2026, 10, 5)
+    monkeypatch.setattr(jobs, "_local_today", lambda: today)
+    calls = []
+
+    def fetch_report(marketplace, report_type, start=None, end=None, empty_if_cancelled=False):
+        calls.append((marketplace, report_type, start, empty_if_cancelled))
+        return "orders report text"
+
+    sales = [
+        amazon.DailySale("BPB-2P-O", "B0CHILD001", date(2026, 10, 3), units=2,
+                         order_ids={"a", "b"}, revenue=Decimal("19.98"), currency="GBP"),
+        amazon.DailySale("NEW-SKU", "B0NEW00001", date(2026, 10, 4), units=1, order_ids={"c"}),
+    ]
+    monkeypatch.setattr(amazon, "fetch_report", fetch_report)
+    monkeypatch.setattr(amazon, "parse_orders", lambda text, marketplace, tz: sales)
+
+    sku = Sku(seller_sku="BPB-2P-O")
+    db.add(sku)
+    db.flush()
+    db.add_all(
+        [
+            # Inside the 3 days: replaced (e.g. the order was cancelled since).
+            DailySales(sku_id=sku.id, marketplace="UK", date=date(2026, 10, 2), units=5,
+                       orders=5, revenue=0, currency="GBP"),
+            # Older: kept.
+            DailySales(sku_id=sku.id, marketplace="UK", date=date(2026, 10, 1), units=7,
+                       orders=7, revenue=0, currency="GBP"),
+        ]
+    )
+    db.commit()
+
+    assert jobs._sync_sales() == 2
+    db.expire_all()
+
+    (marketplace, report_type, start, empty_if_cancelled), = calls
+    assert (marketplace, report_type, empty_if_cancelled) == ("UK", amazon.ORDERS_REPORT, True)
+    assert start.date() == date(2026, 10, 2)
+
+    by_day = {(db.get(Sku, r.sku_id).seller_sku, r.date): r for r in db.scalars(select(DailySales))}
+    assert set(by_day) == {
+        ("BPB-2P-O", date(2026, 10, 1)),
+        ("BPB-2P-O", date(2026, 10, 3)),
+        ("NEW-SKU", date(2026, 10, 4)),
+    }
+    assert (by_day[("BPB-2P-O", date(2026, 10, 3))].units, by_day[("BPB-2P-O", date(2026, 10, 3))].orders) == (2, 2)
+    assert by_day[("NEW-SKU", date(2026, 10, 4))].currency == "GBP"  # filled in when blank
+
+
+def test_backfill_covers_a_year_in_30_day_chunks_with_pauses(monkeypatch):
+    today = date(2026, 10, 5)
+    monkeypatch.setattr(jobs, "_local_today", lambda: today)
+    ranges, sleeps = [], []
+    monkeypatch.setattr(jobs, "_sync_sales_range", lambda m, a, b: ranges.append((m, a, b)) or 1)
+
+    assert jobs._backfill_sales(sleep=sleeps.append) == len(ranges)
+    assert ranges[0][1] == today - timedelta(days=365)
+    assert ranges[-1][2] == today + timedelta(days=1)
+    assert all(b - a <= timedelta(days=30) for _, a, b in ranges)
+    assert all(ranges[i][2] == ranges[i + 1][1] for i in range(len(ranges) - 1))  # no gaps
+    assert {m for m, _, _ in ranges} == {"UK"}
+    assert len(ranges) == 13
+    assert sleeps == [60] * 12  # a pause between chunks, not before the first
+
+
+def test_day_chunks():
+    d = date(2026, 1, 1)
+    assert jobs.day_chunks(d, d + timedelta(days=65)) == [
+        (d, d + timedelta(days=30)),
+        (d + timedelta(days=30), d + timedelta(days=60)),
+        (d + timedelta(days=60), d + timedelta(days=65)),
+    ]
+    assert jobs.day_chunks(d, d) == []
+
+
+def test_catalog_refresh_stores_main_image(db, monkeypatch):
+    db.add(Sku(seller_sku="BPB-2P-O", asin="B0CHILD001", listing_status="active"))
+    db.commit()
+    item = _item("B0CHILD001", "Grow Bags Orange", parents=["B0PARENT01"])
+    item["images"] = [{"marketplaceId": UK_ID, "images": [
+        {"variant": "MAIN", "link": "https://m.media-amazon.com/images/I/x._SL500_.jpg", "width": 500}
+    ]}]
+    monkeypatch.setattr(amazon, "fetch_catalog_items", lambda asins, m: [item])
+
+    jobs.refresh_catalog(only_unchecked=False)
+    db.expire_all()
+    assert _sku(db, "BPB-2P-O").image_url == "https://m.media-amazon.com/images/I/x._SL500_.jpg"

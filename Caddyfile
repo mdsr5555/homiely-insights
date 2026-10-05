@@ -1,0 +1,16 @@
+# HTTPS for the app. Caddy gets and renews the Let's Encrypt certificate itself.
+# Locally, set APP_DOMAIN=localhost to get a self-signed https://localhost.
+{$APP_DOMAIN} {
+	encode gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "same-origin"
+		X-Robots-Tag "noindex, nofollow"
+		-Server
+	}
+
+	reverse_proxy web:8000
+}

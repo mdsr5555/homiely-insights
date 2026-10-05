@@ -38,14 +38,19 @@ class Product(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(200))
     slug: Mapped[str] = mapped_column(String(200), unique=True)
+    # The products table is unused since v0.2 (SKUs are shown one by one); kept for later.
     sku_prefix: Mapped[str | None] = mapped_column(String(50))
+    # The parent ASIN (or lone child ASIN) this product was created from.
+    source_asin: Mapped[str | None] = mapped_column(String(20), unique=True)
+    # Set when merged into another product; this one is then hidden.
+    merged_into_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"))
     lead_time_days: Mapped[int] = mapped_column(Integer, default=60, server_default="60")
     safety_days: Mapped[int] = mapped_column(Integer, default=14, server_default="14")
     target_cover_days: Mapped[int] = mapped_column(Integer, default=90, server_default="90")
     active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     notes: Mapped[str | None] = mapped_column(Text)
 
-    skus: Mapped[list["Sku"]] = relationship(back_populates="product")
+    skus: Mapped[list["Sku"]] = relationship(back_populates="product", foreign_keys="Sku.product_id")
 
 
 class Sku(Base):
@@ -61,8 +66,42 @@ class Sku(Base):
     ean: Mapped[str | None] = mapped_column(String(20))
     pack_qty: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    # From the listings report: "active" or "inactive" (None = not in the report).
+    listing_status: Mapped[str | None] = mapped_column(String(20))
+    # From the Catalog Items API. Parent ASINs are never shown or counted as SKUs.
+    parent_asin: Mapped[str | None] = mapped_column(String(20))
+    is_parent: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    catalog_checked_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    # MAIN product image (Catalog Items API), refreshed by the daily listings sync.
+    image_url: Mapped[str | None] = mapped_column(String(500))
+    # Ticked on the Products tab: the SKU appears on the Overview.
+    show_in_overview: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false"
+    )
+    # Archived on the Products tab: hidden from Products (unless asked) and from Stock.
+    archived: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
     product: Mapped[Product | None] = relationship(back_populates="skus")
+
+
+class ForecastSettings(Base):
+    """Unused since v0.2: forecast defaults now live in app/services/forecast.py.
+
+    The table is kept (not dropped) in case the settings become editable again.
+    """
+
+    __tablename__ = "forecast_settings"
+    __table_args__ = (CheckConstraint("id = 1", name="single_row"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True, default=1)
+    lead_time_days: Mapped[int] = mapped_column(Integer, default=60, server_default="60")
+    safety_days: Mapped[int] = mapped_column(Integer, default=14, server_default="14")
+    target_cover_days: Mapped[int] = mapped_column(Integer, default=90, server_default="90")
+    # How much sales history the forecast looks at.
+    history_days: Mapped[int] = mapped_column(Integer, default=180, server_default="180")
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
 
 
 class InventorySnapshot(Base):
@@ -103,16 +142,94 @@ class DailySales(Base):
     currency: Mapped[str] = mapped_column(String(3))
 
 
+ROLES = ("super_admin", "admin", "inventory_manager")
+ROLE_LABELS = {
+    "super_admin": "Super admin",
+    "admin": "Admin",
+    "inventory_manager": "Inventory manager",
+}
+
+
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (CheckConstraint(_in("role", ROLES), name="role_valid"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str | None] = mapped_column(String(200))
     email: Mapped[str] = mapped_column(String(320), unique=True)
-    password_hash: Mapped[str] = mapped_column(String(255))
+    # None until an invited user sets their password.
+    password_hash: Mapped[str | None] = mapped_column(String(255))
+    role: Mapped[str] = mapped_column(
+        String(20), default="inventory_manager", server_default="inventory_manager"
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    # Bumped on password change or disable: logs out every other session of this user.
+    session_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+    @property
+    def status(self) -> str:
+        if not self.is_active:
+            return "disabled"
+        return "invited" if self.password_hash is None else "active"
+
+    @property
+    def display_name(self) -> str:
+        return self.name or self.email
+
+    @property
+    def role_label(self) -> str:
+        return ROLE_LABELS.get(self.role, self.role)
+
+
+class UserToken(Base):
+    """Single-use links to set a password (invite) or reset it. Only a hash is stored."""
+
+    __tablename__ = "user_tokens"
+    __table_args__ = (
+        CheckConstraint("purpose IN ('invite', 'reset')", name="purpose_valid"),
+        Index("ix_user_tokens_user", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    purpose: Mapped[str] = mapped_column(String(10))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)  # SHA-256, hex
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    expires_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+
+    user: Mapped[User] = relationship()
+
+
+class Notification(Base):
+    """An in-app notification for one user (the bell). For now: password reset requests."""
+
+    __tablename__ = "notifications"
+    __table_args__ = (
+        CheckConstraint("kind IN ('password_reset_request')", name="kind_valid"),
+        Index("ix_notifications_recipient", "recipient_id", "read_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    recipient_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(40))
+    # The user the notification is about (who asked for a reset).
+    subject_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE")
+    )
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    read_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    # Set when a super admin acted on it (sent the reset link).
+    resolved_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+
+    subject_user: Mapped[User | None] = relationship(foreign_keys=[subject_user_id])
 
 
 class StorageMovement(Base):

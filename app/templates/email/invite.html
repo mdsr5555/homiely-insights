@@ -1,0 +1,10 @@
+{% extends "email/_layout.html" %}
+{% block title %}You're invited to Homiely Insights{% endblock %}
+{% block body %}
+<p style="margin:0 0 12px 0;">Hi {{ user.name or 'there' }},</p>
+<p style="margin:0 0 12px 0;">You've been invited to <strong>Homiely Insights</strong>, our stock and sales dashboard, as <strong>{{ user.role_label|lower }}</strong>.</p>
+<p style="margin:0;">Choose a password to get started:</p>
+{% with href = link, label = "Set your password" %}{% include "email/_button.html" %}{% endwith %}
+<p style="margin:0 0 12px 0;font-size:13px;color:#475569;">This link works once and expires in {{ hours }} hours. If the button doesn't work, copy this into your browser:<br><span style="word-break:break-all;">{{ link }}</span></p>
+<p style="margin:0;font-size:13px;color:#475569;">Your login email is {{ user.email }}.</p>
+{% endblock %}

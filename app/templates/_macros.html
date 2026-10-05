@@ -1,0 +1,79 @@
+{% macro market(code) -%}
+<span class="inline-flex items-center gap-1.5 font-medium">{{ '🇬🇧' if code == 'UK' else '🇫🇷' }} {{ code }}</span>
+{%- endmacro %}
+
+{# Stock per enabled marketplace, side by side. Empty marketplaces are already filtered out. #}
+{% macro stock_table(stock, empty_text="No Amazon stock.") %}
+{% if stock %}
+<table class="w-full text-sm">
+  <thead>
+    <tr class="text-xs text-slate-500">
+      <th class="text-left font-normal py-1"></th>
+      <th class="text-right font-normal py-1">Available</th>
+      <th class="text-right font-normal py-1">Reserved</th>
+      <th class="text-right font-normal py-1">Inbound</th>
+      <th class="text-right font-normal py-1"><span class="hidden sm:inline">Unfulfillable</span><span class="sm:hidden">Unfulf.</span></th>
+    </tr>
+  </thead>
+  <tbody class="tabular-nums">
+    {% for code, s in stock.items() %}
+    <tr class="border-t border-slate-100">
+      <td class="py-2">{{ market(code) }}</td>
+      <td class="py-2 text-right text-base font-semibold">{{ s.available|num }}</td>
+      <td class="py-2 text-right">{{ s.reserved|num }}</td>
+      <td class="py-2 text-right">{{ s.inbound|num }}</td>
+      <td class="py-2 text-right {{ 'text-red-600' if s.unfulfillable else '' }}">{{ s.unfulfillable|num }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="text-sm text-slate-500 py-2">{{ empty_text }}</p>
+{% endif %}
+{% endmacro %}
+
+{# The SKU's Amazon image in a square, or a placeholder if there's none (or it fails). #}
+{% macro sku_image(sku, size) -%}
+<div class="{{ size }} shrink-0 rounded-lg bg-white border border-slate-200 flex items-center justify-center overflow-hidden text-slate-300">
+  {% if sku.image_url %}
+  <img src="{{ sku.image_url }}" alt="" loading="lazy" referrerpolicy="no-referrer" class="w-full h-full object-contain"
+       onerror="this.replaceWith(this.nextElementSibling.content.cloneNode(true))">
+  <template>{{ placeholder_icon() }}</template>
+  {% else %}{{ placeholder_icon() }}{% endif %}
+</div>
+{%- endmacro %}
+
+{% macro placeholder_icon() -%}
+<svg viewBox="0 0 24 24" class="w-1/2 h-1/2" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 17-5-5-9 8"/></svg>
+{%- endmacro %}
+
+{# Square image (or placeholder), seller SKU (bold), Amazon title (grey, one line), then
+   whatever the caller adds (small details). Real images come later. #}
+{% macro sku_heading(sku) %}
+<div class="flex items-start gap-3 min-w-0 flex-1">
+  {{ sku_image(sku, "w-12 h-12 sm:w-14 sm:h-14") }}
+  <div class="min-w-0 flex-1">
+    <a href="/skus/{{ sku.id }}" class="font-semibold font-mono break-all hover:underline">{{ sku.seller_sku }}</a>
+    {% if sku.listing_status == 'inactive' %}<span class="ml-1 align-middle inline-block rounded-full bg-slate-200 text-slate-600 text-[11px] px-2 py-0.5">Inactive</span>{% endif %}
+    <p class="text-sm text-slate-500 truncate" title="{{ sku.title or '' }}">{{ sku.title or 'No title' }}</p>
+    <div class="text-xs text-slate-500 mt-0.5">{{ caller() }}</div>
+  </div>
+</div>
+{% endmacro %}
+
+{# Forecast confidence: High / Medium / Low (see _forecast_note.html). #}
+{% macro confidence_badge(level) -%}
+<span class="inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium
+             {{ {'High': 'bg-emerald-100 text-emerald-800', 'Medium': 'bg-amber-100 text-amber-800'}.get(level, 'bg-red-100 text-red-800') }}"
+      title="Forecast confidence">{{ level }} confidence</span>
+{%- endmacro %}
+
+{% macro sync_status(sync) %}
+{% if sync.newest and sync.newest.status == 'failed' %}
+<p class="text-sm text-red-700">⚠ The last stock update failed ({{ sync.newest.started_at|localtime }}). Last good update: {{ sync.success.finished_at|localtime if sync.success else 'never' }}.</p>
+{% elif sync.success %}
+<p class="text-sm text-slate-500">Stock updated {{ sync.success.finished_at|localtime }}</p>
+{% else %}
+<p class="text-sm text-slate-500">No stock update has run yet.</p>
+{% endif %}
+{% endmacro %}

@@ -23,15 +23,20 @@ services:
   web:
     build: .
     restart: unless-stopped
+    command:
+      ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000",
+       "--proxy-headers", "--forwarded-allow-ips", "*"]
     env_file: .env
     environment:
       TZ: ${TIMEZONE:-Europe/London}
     depends_on:
       db:
         condition: service_healthy
-    # Local access only. Caddy will sit in front of this from v0.2.
+    # Only reachable from this machine; the public goes through Caddy.
     ports:
       - "127.0.0.1:8000:8000"
+    volumes:
+      - uploads:/data/uploads  # the logo; survives rebuilds, never in git
 
   worker:
     build: .
@@ -44,5 +49,24 @@ services:
       db:
         condition: service_healthy
 
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?set APP_DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+
 volumes:
   pgdata:
+  uploads:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,8 @@
+Hi {{ admin.name or 'there' }},
+
+{{ user.display_name }}{% if user.name %} ({{ user.email }}){% endif %} asked to reset their Homiely Insights password.
+
+Review the request: {{ base_url }}/notifications
+Open the bell in the app and press Reset to email them a link. If you weren't expecting this, you can leave it.
+
+Homiely Insights · {{ base_url }}

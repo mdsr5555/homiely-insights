@@ -1,42 +1,71 @@
 # Homiely Insights
 
-Private stock and reorder dashboard for Homiely's Amazon UK and FR listings.
-See [PLAN.md](PLAN.md) for the full brief and [CHANGELOG.md](CHANGELOG.md) for progress.
+Private stock, sales and forecast dashboard for Homiely's Amazon listings (UK for now).
 
-Everything runs in Docker, so you only need **Docker Desktop** installed and running.
+**New here? Start with the [owner's guide](docs/GUIDE.md)**: what the app does, how it
+works, every tab, users and roles, where things live, and a step-by-step runbook.
+See [PLAN.md](PLAN.md) for the full technical plan and [CHANGELOG.md](CHANGELOG.md) for what
+changed in each version.
 
-## First-time setup (local)
+Everything runs in Docker: database, web app, background worker and Caddy (HTTPS).
 
-1. Copy the settings template and fill it in:
-   ```
-   copy .env.example .env
-   ```
-   Open `.env` and set at least `POSTGRES_PASSWORD` (any long random text) and the three
-   `SP_...` Amazon values. `.env` holds secrets and is never committed.
+## Settings (`.env`)
 
-2. Build and start everything (database, web app, worker):
-   ```
-   docker compose up -d --build
-   ```
+Copy `.env.example` to `.env` and fill it in. `.env` holds secrets and is never committed.
 
-3. Create the database tables:
-   ```
-   docker compose exec web alembic upgrade head
-   ```
+| Setting | What to put |
+|---|---|
+| `POSTGRES_PASSWORD` | Any long random text. On the server, keep the existing value. |
+| `SP_CLIENT_ID`, `SP_CLIENT_SECRET`, `SP_REFRESH_TOKEN` | Your Amazon SP-API keys. |
+| `SESSION_SECRET` | Long random text that protects login cookies. Make one with `openssl rand -hex 32`. If it changes, everyone has to log in again. |
+| `APP_DOMAIN` | `inventory.homiely.com` on the server; `localhost` on your own computer. |
+| `TIMEZONE` | `Europe/London` |
+| `ENABLED_MARKETPLACES` | `UK` for now. `UK,FR` switches France back on. Restart afterwards: `docker compose up -d`. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` | Your mail provider's SMTP details (Hostinger: `smtp.hostinger.com`, port `465`, your mailbox address and its password). Leave `SMTP_HOST` blank to skip email: links are then shown on screen. |
+| `SMTP_FROM` | The sender, e.g. `Homiely <no-reply@homiely.com>` (must be a mailbox your SMTP login may send from). |
+| `APP_BASE_URL` | `https://inventory.homiely.com` (used in email links). |
 
-4. Create your login (it asks for the password twice):
-   ```
-   docker compose exec web python -m scripts.create_user you@example.com
-   ```
+## Deploying or updating on the server
+
+Run these on the VPS, in `/opt/homiely-insights`.
+
+**One-off, before the first HTTPS deploy:**
+1. In Hostinger DNS, add an **A record**: name `inventory`, pointing to the VPS IP address.
+2. Open the web ports in the firewall:
+   `sudo ufw allow 80/tcp && sudo ufw allow 443/tcp && sudo ufw allow 443/udp`
+3. Add to `.env`: `SESSION_SECRET=` followed by the output of `openssl rand -hex 32`, and check `APP_DOMAIN=inventory.homiely.com`.
+4. Set up nightly backups (03:00, kept 14 days). Run `sudo crontab -e` and add:
+   `0 3 * * * /opt/homiely-insights/scripts/backup.sh >> /var/log/homiely-backup.log 2>&1`
+
+**Every update** (the server runs the released `main` branch):
+```
+cd /opt/homiely-insights
+git checkout main
+git pull
+docker compose up -d --build
+docker compose exec web alembic upgrade head
+```
+Then open https://inventory.homiely.com. The first time, Caddy needs up to a minute to get the certificate.
 
 ## Everyday commands
 
 | What | Command |
 |---|---|
-| Is the web app alive? | open http://localhost:8000/health |
-| Watch the worker's log | `docker compose logs -f worker` |
+| Add people (normal way) | In the app: Settings → Users → Invite |
+| Create a login or reset a password from the server (first account, or if nobody can log in) | `docker compose exec web python -m scripts.create_user you@example.com --name "Your Name"` (new accounts are super admins unless you add `--role admin` or `--role inventory_manager`) |
+| Change someone's role from the server | `docker compose exec web python -m scripts.set_role someone@example.com admin` (or `super_admin`, `inventory_manager`) |
 | Run an inventory sync now | `docker compose exec worker python -m worker.jobs sync_inventory` |
-| See recent syncs | `docker compose exec db psql -U homiely -d insights -c "select job, started_at, status, rows, error from sync_runs order by id desc limit 5"` |
-| Count SKUs and snapshots | `docker compose exec db psql -U homiely -d insights -c "select (select count(*) from skus) skus, (select count(*) from inventory_snapshots) snapshots"` |
-| Run the tests | `docker compose run --rm web pytest` |
+| Fetch all listings, parents and images now (takes a few minutes) | `docker compose exec worker python -m worker.jobs sync_listings` |
+| Fetch the last 3 days of sales now | `docker compose exec worker python -m worker.jobs sync_sales` |
+| **Once:** load the last year of sales (30-60 minutes; keeps going if you close the window) | `nohup docker compose exec -T worker python -m worker.jobs backfill_sales > ~/backfill.log 2>&1 &` then watch with `tail -f ~/backfill.log` (Ctrl+C stops watching, not the backfill) |
+| Watch the worker's log | `docker compose logs -f worker` |
+| Watch Caddy's log (HTTPS problems) | `docker compose logs -f caddy` |
+| Run the tests (they use a throwaway database, never the real one) | `docker compose run --rm web pytest` |
+| Back up the database now | `/opt/homiely-insights/scripts/backup.sh` |
 | Stop everything | `docker compose down` (your data is kept) |
+
+## On your own computer
+
+Set `APP_DOMAIN=localhost` in `.env`, then run the same `docker compose up -d --build` and
+`alembic upgrade head` commands. Open http://localhost:8000 in Chrome or Firefox.
+(https://localhost also works, but shows a certificate warning.)

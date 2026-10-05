@@ -1,0 +1,161 @@
+"""Forecast maths (PLAN.md section 8). Pure functions; database queries are in sales.py."""
+import math
+from collections import defaultdict
+from collections.abc import Mapping, Set
+from dataclasses import dataclass
+from datetime import date, timedelta
+from typing import Any
+
+# Defaults the forecast uses. Kept in code for now (no Settings section).
+LEAD_TIME_DAYS = 60
+SAFETY_DAYS = 14
+TARGET_COVER_DAYS = 90
+HISTORY_DAYS = 180
+
+HALF_LIFE_WEEKS = 4  # a week 4 weeks ago counts half as much as last week
+LOW_CONFIDENCE_DAYS = 30
+STOCK_TAB_FORECAST_DAYS = 60
+# Periods offered for sales totals and forecasts: days -> label.
+PERIODS = {7: "7 days", 30: "30 days", 90: "3 months", 180: "6 months", 365: "1 year"}
+
+
+HIGH, MEDIUM, LOW = "High", "Medium", "Low"
+
+
+@dataclass(frozen=True)
+class SalesRate:
+    per_day: float
+    days_used: int  # days in the window the rate is based on (out-of-stock days left out)
+    confidence: str = LOW  # High / Medium / Low, see forecast_confidence()
+
+    @property
+    def low_confidence(self) -> bool:
+        return self.confidence == LOW
+
+
+NO_HISTORY = SalesRate(per_day=0.0, days_used=0, confidence=LOW)
+
+# Confidence: four checks, 0-2 points each (8 at most).
+STEADY_WEEK_MIN_DAYS = 4  # weeks with fewer in-stock days are too short to judge steadiness
+
+
+def _points(value: float, good: float, ok: float, higher_is_better: bool = True) -> int:
+    if higher_is_better:
+        return 2 if value >= good else 1 if value >= ok else 0
+    return 2 if value <= good else 1 if value <= ok else 0
+
+
+def forecast_confidence(
+    days_used: int, units: int, weekly_rates: list[float], out_of_stock_share: float
+) -> str:
+    """How far to trust the forecast: High, Medium or Low.
+
+    - history: days of sales history used (90+ days: 2 points, 30+: 1)
+    - volume: units sold in those days (100+: 2, 20+: 1)
+    - steadiness: how much weekly sales vary; standard deviation / average
+      (up to 0.5: 2, up to 1.0: 1; needs at least 2 full-ish weeks)
+    - stockouts: share of the window out of stock (up to 10%: 2, up to 30%: 1)
+
+    Under 30 days of history is always Low. 7-8 points is High, 4-6 Medium, 0-3 Low.
+    """
+    if days_used < LOW_CONFIDENCE_DAYS:
+        return LOW
+    score = _points(days_used, 90, LOW_CONFIDENCE_DAYS) + _points(units, 100, 20)
+    mean = sum(weekly_rates) / len(weekly_rates) if weekly_rates else 0.0
+    if len(weekly_rates) >= 2 and mean > 0:
+        spread = (sum((r - mean) ** 2 for r in weekly_rates) / len(weekly_rates)) ** 0.5
+        score += _points(spread / mean, 0.5, 1.0, higher_is_better=False)
+    score += _points(out_of_stock_share, 0.10, 0.30, higher_is_better=False)
+    return HIGH if score >= 7 else MEDIUM if score >= 4 else LOW
+
+
+def sales_rate(
+    daily_units: Mapping[date, int],
+    today: date,
+    history_start: date | None,
+    out_of_stock: Set[date] = frozenset(),
+    history_days: int = HISTORY_DAYS,
+) -> SalesRate:
+    """Units per day over the last `history_days` complete days, recent weeks weighted more.
+
+    - `history_start`: the first day we have sales history for this SKU; earlier days
+      aren't counted as zero sales. None = no history.
+    - Days in `out_of_stock` are left out, so stockouts don't make demand look lower.
+    - The window is split into weeks (week 0 = the 7 days up to yesterday). Each week's
+      rate is weighted 0.5 ** (week / 4).
+    """
+    end = today - timedelta(days=1)  # today isn't over yet
+    if history_start is None:
+        return NO_HISTORY
+    first = max(today - timedelta(days=history_days), history_start)
+    if first > end:
+        return NO_HISTORY
+
+    weeks: dict[int, list[int]] = defaultdict(lambda: [0, 0])  # week -> [units, days]
+    window_days = stockout_days = 0
+    day = end
+    while day >= first:
+        window_days += 1
+        if day in out_of_stock:
+            stockout_days += 1
+        else:
+            week = weeks[(end - day).days // 7]
+            week[0] += daily_units.get(day, 0)
+            week[1] += 1
+        day -= timedelta(days=1)
+
+    weighted = total_weight = 0.0
+    days_used = units_used = 0
+    for week, (units, days) in weeks.items():
+        weight = 0.5 ** (week / HALF_LIFE_WEEKS)
+        weighted += weight * units / days
+        total_weight += weight
+        days_used += days
+        units_used += units
+    per_day = weighted / total_weight if total_weight else 0.0
+
+    confidence = forecast_confidence(
+        days_used,
+        units_used,
+        [u / d for u, d in weeks.values() if d >= STEADY_WEEK_MIN_DAYS],
+        stockout_days / window_days,
+    )
+    return SalesRate(per_day, days_used, confidence)
+
+
+def forecast_units(per_day: float, days: int) -> int:
+    """Units expected to sell in the next `days` days, rounded to a whole number."""
+    return math.floor(per_day * days + 0.5)
+
+
+def amazon_stock(snapshot: Any) -> int:
+    """Stock at or heading to Amazon. Pending customer orders are already sold."""
+    return (
+        snapshot.fulfillable
+        + snapshot.fc_processing
+        + snapshot.fc_transshipment
+        + snapshot.inbound_working
+        + snapshot.inbound_shipped
+        + snapshot.inbound_receiving
+    )
+
+
+@dataclass(frozen=True)
+class Coverage:
+    covers: bool
+    days_of_stock: float | None  # None when nothing is selling
+    run_out: date | None  # only when the stock won't last the period
+
+
+def stock_coverage(stock: int, per_day: float, days: int, today: date) -> Coverage:
+    """Does `stock` last `days` days at `per_day`? If not, when does it run out?"""
+    if per_day <= 0:
+        return Coverage(covers=True, days_of_stock=None, run_out=None)
+    days_of_stock = max(stock, 0) / per_day
+    if days_of_stock >= days:
+        return Coverage(covers=True, days_of_stock=days_of_stock, run_out=None)
+    return Coverage(
+        covers=False,
+        days_of_stock=days_of_stock,
+        run_out=today + timedelta(days=math.floor(days_of_stock)),
+    )

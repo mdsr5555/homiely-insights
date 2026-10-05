@@ -1,10 +1,18 @@
-"""Thin wrapper around python-amazon-sp-api (Europe region, UK + FR)."""
+"""Thin wrapper around python-amazon-sp-api (Europe region)."""
+import csv
+import gzip
+import io
 import logging
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+from decimal import Decimal, InvalidOperation
 from typing import Any, TypeVar
+from zoneinfo import ZoneInfo
 
-from sp_api.api import Inventories
+import requests
+from sp_api.api import CatalogItems, Inventories, Reports
 from sp_api.base import Marketplaces
 from sp_api.base.exceptions import SellingApiRequestThrottledException
 
@@ -13,9 +21,16 @@ from app.config import get_settings
 log = logging.getLogger(__name__)
 
 # Our marketplace code -> SP-API marketplace (UK A1F83G8C2ARO7P, FR A13V1IB3VIYZZH).
+# FR is kept here so it can be switched back on with ENABLED_MARKETPLACES.
 MARKETPLACES = {"UK": Marketplaces.UK, "FR": Marketplaces.FR}
 
 MAX_ATTEMPTS = 6
+LISTINGS_REPORT = "GET_MERCHANT_LISTINGS_ALL_DATA"
+ORDERS_REPORT = "GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL"
+REPORT_POLL_SECONDS = 15
+REPORT_TIMEOUT_SECONDS = 30 * 60
+CATALOG_VERSION = "2022-04-01"
+CATALOG_BATCH = 20  # the most ASINs searchCatalogItems accepts at once
 T = TypeVar("T")
 
 
@@ -49,6 +64,9 @@ def with_backoff(call: Callable[[], T], sleep: Callable[[float], None] = time.sl
             log.warning("Throttled by Amazon, retrying in %ss (attempt %s)", delay, attempt)
             sleep(delay)
     raise AssertionError("unreachable")
+
+
+# ---------------------------------------------------------------- FBA inventory
 
 
 def iter_inventory_summaries(marketplace: str) -> Iterator[dict[str, Any]]:
@@ -92,3 +110,261 @@ def parse_summary(summary: dict[str, Any]) -> dict[str, Any]:
             "unfulfillable": qty(unfulfillable, "totalUnfulfillableQuantity"),
         },
     }
+
+
+# ---------------------------------------------------------------- Listings report
+
+
+def decode_report(data: bytes) -> str:
+    """Amazon UK/EU flat files are usually Windows-1252, sometimes UTF-8."""
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", errors="replace")
+
+
+def fetch_report(
+    marketplace: str,
+    report_type: str,
+    start: datetime | None = None,
+    end: datetime | None = None,
+    empty_if_cancelled: bool = False,
+    sleep: Callable[[float], None] = time.sleep,
+) -> str:
+    """Request a report, wait for it, and return its text (kept in memory, never saved).
+
+    Amazon marks a report CANCELLED when there is no data for the period; with
+    `empty_if_cancelled` that returns "" instead of failing.
+    """
+    mp = MARKETPLACES[marketplace]
+    api = Reports(credentials=_credentials(), marketplace=mp)
+    params: dict[str, Any] = {"reportType": report_type, "marketplaceIds": [mp.marketplace_id]}
+    if start is not None:
+        params["dataStartTime"] = start.isoformat()
+    if end is not None:
+        params["dataEndTime"] = end.isoformat()
+    report_id = with_backoff(lambda: api.create_report(**params)).payload["reportId"]
+
+    waited = 0
+    while True:
+        report = with_backoff(lambda: api.get_report(report_id)).payload
+        status = report.get("processingStatus")
+        if status == "DONE":
+            break
+        if status == "CANCELLED" and empty_if_cancelled:
+            return ""
+        if status in ("CANCELLED", "FATAL"):
+            raise RuntimeError(f"Amazon report {report_type} ({report_id}) ended with status {status}")
+        if waited >= REPORT_TIMEOUT_SECONDS:
+            raise TimeoutError(f"Amazon report {report_type} ({report_id}) not ready after 30 minutes")
+        sleep(REPORT_POLL_SECONDS)
+        waited += REPORT_POLL_SECONDS
+
+    document = with_backoff(lambda: api.get_report_document(report["reportDocumentId"])).payload
+    response = requests.get(document["url"], timeout=120)
+    response.raise_for_status()
+    data = response.content
+    if document.get("compressionAlgorithm") == "GZIP":
+        data = gzip.decompress(data)
+    return decode_report(data)
+
+
+def fetch_listings_report(marketplace: str) -> str:
+    """GET_MERCHANT_LISTINGS_ALL_DATA: every listing, active or not."""
+    return fetch_report(marketplace, LISTINGS_REPORT)
+
+
+def _read_flat_file(text: str) -> csv.DictReader:
+    reader = csv.DictReader(io.StringIO(text.lstrip("﻿")), delimiter="\t")
+    if reader.fieldnames is not None:
+        reader.fieldnames = [f.strip().lower() for f in reader.fieldnames]
+    return reader
+
+
+def parse_listings(text: str) -> list[dict[str, Any]]:
+    """Rows of the listings report -> seller_sku, asin, title, status (active/inactive)."""
+    reader = _read_flat_file(text)
+    if reader.fieldnames is None:
+        return []
+    if "seller-sku" not in reader.fieldnames:
+        raise ValueError("Listings report has no 'seller-sku' column")
+
+    listings = []
+    for row in reader:
+        seller_sku = (row.get("seller-sku") or "").strip()
+        if not seller_sku:
+            continue
+        status = (row.get("status") or "").strip().lower()
+        listings.append(
+            {
+                "seller_sku": seller_sku,
+                "asin": (row.get("asin1") or "").strip() or None,
+                "title": (row.get("item-name") or "").strip() or None,
+                "status": "active" if status == "active" else "inactive",
+            }
+        )
+    return listings
+
+
+# ---------------------------------------------------------------- Orders report (sales)
+
+# The sales channel each marketplace's orders carry. Anything else (e.g. "Non-Amazon"
+# multi-channel orders) is not a sale on that marketplace.
+SALES_CHANNELS = {"UK": "amazon.co.uk", "FR": "amazon.fr"}
+CURRENCIES = {"UK": "GBP", "FR": "EUR"}
+
+
+@dataclass
+class DailySale:
+    seller_sku: str
+    asin: str | None
+    day: date
+    units: int = 0
+    order_ids: set[str] = field(default_factory=set)
+    revenue: Decimal = Decimal("0")
+    currency: str = ""
+
+    @property
+    def orders(self) -> int:
+        return len(self.order_ids)
+
+
+def _decimal(value: str | None) -> Decimal:
+    try:
+        return Decimal((value or "").strip() or "0")
+    except InvalidOperation:
+        return Decimal("0")
+
+
+def parse_orders(text: str, marketplace: str, tz: str) -> list[DailySale]:
+    """Orders report rows -> units, orders and revenue per SKU per local day.
+
+    Cancelled orders and cancelled lines are left out. Only SKU-level numbers are kept:
+    no buyer names, addresses or other personal details are read.
+    """
+    reader = _read_flat_file(text)
+    if reader.fieldnames is None:
+        return []
+    if "sku" not in reader.fieldnames or "purchase-date" not in reader.fieldnames:
+        raise ValueError("Orders report has no 'sku' or 'purchase-date' column")
+    zone = ZoneInfo(tz)
+    channel = SALES_CHANNELS[marketplace]
+
+    sales: dict[tuple[str, date], DailySale] = {}
+    for row in reader:
+        if (row.get("order-status") or "").strip().lower() == "cancelled":
+            continue
+        if (row.get("item-status") or "").strip().lower() == "cancelled":
+            continue
+        if "sales-channel" in reader.fieldnames and (
+            (row.get("sales-channel") or "").strip().lower() != channel
+        ):
+            continue
+        seller_sku = (row.get("sku") or "").strip()
+        quantity = int(_decimal(row.get("quantity")))
+        if not seller_sku or quantity <= 0:
+            continue
+        try:
+            purchased = datetime.fromisoformat((row.get("purchase-date") or "").strip())
+        except ValueError:
+            log.warning("Skipping an order line with an unreadable purchase date")
+            continue
+        if purchased.tzinfo is None:
+            purchased = purchased.replace(tzinfo=UTC)
+        day = purchased.astimezone(zone).date()
+
+        sale = sales.setdefault(
+            (seller_sku, day),
+            DailySale(seller_sku=seller_sku, asin=(row.get("asin") or "").strip() or None, day=day),
+        )
+        sale.units += quantity
+        sale.order_ids.add((row.get("amazon-order-id") or "").strip())
+        sale.revenue += _decimal(row.get("item-price"))
+        sale.currency = sale.currency or (row.get("currency") or "").strip()
+    return list(sales.values())
+
+
+# ---------------------------------------------------------------- Catalog (parents, images)
+
+
+@dataclass(frozen=True)
+class CatalogInfo:
+    asin: str
+    title: str | None
+    parent_asin: str | None  # set for a variation child
+    is_parent: bool  # True for a variation parent (it has children)
+    image_url: str | None = None  # MAIN image, around 200-500px wide
+
+
+IMAGE_MIN_WIDTH, IMAGE_MAX_WIDTH = 200, 500
+
+
+def pick_main_image(images: list[dict[str, Any]]) -> str | None:
+    """The MAIN image closest to the 200-500px range (smallest one that's big enough)."""
+    main = [i for i in images if i.get("variant") == "MAIN" and i.get("link")]
+    if not main:
+        return None
+    in_range = [i for i in main if IMAGE_MIN_WIDTH <= (i.get("width") or 0) <= IMAGE_MAX_WIDTH]
+    if in_range:
+        return max(in_range, key=lambda i: i.get("width") or 0)["link"]
+    bigger = [i for i in main if (i.get("width") or 0) > IMAGE_MAX_WIDTH]
+    if bigger:
+        return min(bigger, key=lambda i: i["width"])["link"]
+    return max(main, key=lambda i: i.get("width") or 0)["link"]
+
+
+def fetch_catalog_items(
+    asins: Sequence[str], marketplace: str, sleep: Callable[[float], None] = time.sleep
+) -> list[dict[str, Any]]:
+    """Catalog items (relationships, summaries, images) for these ASINs, 20 per request."""
+    mp = MARKETPLACES[marketplace]
+    api = CatalogItems(credentials=_credentials(), marketplace=mp, version=CATALOG_VERSION)
+    items: list[dict[str, Any]] = []
+    for start in range(0, len(asins), CATALOG_BATCH):
+        batch = ",".join(asins[start : start + CATALOG_BATCH])
+        response = with_backoff(
+            lambda: api.search_catalog_items(
+                identifiers=batch,
+                identifiersType="ASIN",
+                includedData="relationships,summaries,images",
+                marketplaceIds=mp.marketplace_id,
+                pageSize=CATALOG_BATCH,
+            )
+        )
+        items.extend((response.payload or {}).get("items", []))
+        sleep(0.5)  # the API allows about 2 requests a second
+    return items
+
+
+def parse_catalog_item(item: dict[str, Any], marketplace: str) -> CatalogInfo:
+    marketplace_id = MARKETPLACES[marketplace].marketplace_id
+
+    def ours(entry: dict[str, Any]) -> bool:
+        return entry.get("marketplaceId") in (None, marketplace_id)
+
+    summaries = [s for s in item.get("summaries") or [] if ours(s)]
+    title = next((s["itemName"] for s in summaries if s.get("itemName")), None)
+
+    parents: list[str] = []
+    has_children = False
+    for group in item.get("relationships") or []:
+        if not ours(group):
+            continue
+        for relationship in group.get("relationships") or []:
+            parents.extend(relationship.get("parentAsins") or [])
+            has_children = has_children or bool(relationship.get("childAsins"))
+
+    images = [
+        image
+        for group in item.get("images") or []
+        if group.get("marketplaceId") == marketplace_id
+        for image in group.get("images") or []
+    ]
+
+    return CatalogInfo(
+        asin=item["asin"],
+        title=title,
+        parent_asin=parents[0] if parents else None,
+        is_parent=has_children,
+        image_url=pick_main_image(images),
+    )

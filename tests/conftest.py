@@ -1,0 +1,110 @@
+import os
+import tempfile
+
+# Tests always use a throwaway SQLite file, never the real database, even inside
+# the Docker containers where DATABASE_URL points at Postgres.
+_db_file = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+_db_file.close()
+os.environ["DATABASE_URL"] = f"sqlite:///{_db_file.name}"
+os.environ["SESSION_SECRET"] = "test-secret-" + "x" * 40
+os.environ["ENABLED_MARKETPLACES"] = "UK"
+# Uploads (the logo) go to a throwaway folder too, never the real volume.
+os.environ["UPLOAD_DIR"] = tempfile.mkdtemp(prefix="homiely-test-uploads-")
+# Never send real email from tests, even on a server whose .env has SMTP set up.
+os.environ["SMTP_HOST"] = ""
+os.environ["SMTP_FROM"] = ""
+os.environ["APP_BASE_URL"] = "https://inventory.example.com"
+
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.auth import hash_password  # noqa: E402
+from app.db import get_engine, session_scope  # noqa: E402
+from app.models import Base, User  # noqa: E402
+
+PASSWORD = "a-long-test-password"
+
+
+@pytest.fixture(autouse=True)
+def no_logo():
+    """Every test starts without an uploaded logo."""
+    from app.services.logo import remove_logo
+
+    remove_logo()
+    yield
+    remove_logo()
+
+
+@pytest.fixture(autouse=True)
+def fresh_rate_limits():
+    from app.services import ratelimit
+
+    ratelimit.reset_all()
+    yield
+    ratelimit.reset_all()
+
+
+@pytest.fixture
+def db():
+    engine = get_engine()
+    Base.metadata.drop_all(engine)
+    Base.metadata.create_all(engine)
+    with session_scope() as session:
+        yield session
+
+
+def new_client():
+    from app.main import app
+
+    # https, because the session cookie is marked Secure.
+    return TestClient(app, base_url="https://testserver")
+
+
+@pytest.fixture
+def client(db):
+    return new_client()
+
+
+def make_user(db, email, role="inventory_manager", name=None, password=PASSWORD):
+    user = User(email=email, name=name, role=role, password_hash=hash_password(password) if password else None)
+    db.add(user)
+    db.commit()
+    return user
+
+
+def log_in(client, email, password=PASSWORD):
+    response = client.post("/login", data={"email": email, "password": password}, follow_redirects=False)
+    assert response.status_code == 303, response.text
+    return client
+
+
+@pytest.fixture
+def logged_in(client, db):
+    """Logged in as a super admin (can do everything)."""
+    make_user(db, "owner@example.com", role="super_admin", name="Olivia Owner")
+    return log_in(client, "owner@example.com")
+
+
+@pytest.fixture
+def as_admin(db):
+    make_user(db, "admin@example.com", role="admin", name="Adam Admin")
+    return log_in(new_client(), "admin@example.com")
+
+
+@pytest.fixture
+def as_manager(db):
+    make_user(db, "manager@example.com", role="inventory_manager", name="Mia Manager")
+    return log_in(new_client(), "manager@example.com")
+
+
+@pytest.fixture
+def mailbox(monkeypatch):
+    """Pretend SMTP is set up and collect the emails 'sent'."""
+    from app.config import get_settings
+    from app.services import email
+
+    sent = []
+    monkeypatch.setattr(get_settings(), "smtp_host", "smtp.example.com")
+    monkeypatch.setattr(get_settings(), "smtp_from", "Homiely <no-reply@example.com>")
+    monkeypatch.setattr(email, "send", sent.append)
+    return sent
