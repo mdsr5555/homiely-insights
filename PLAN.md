@@ -13,7 +13,7 @@ A private, internal web app for **Homiely** (Shopping Centre Limited, UK), an Am
 
 ## 2. Business rules to know
 
-- Stock comes from suppliers in China. **Average lead time is ~60 days** from shipping to arriving at Amazon. This must be editable per product.
+- Stock comes from suppliers in China. **Average lead time is ~60 days** from shipping to arriving at Amazon. This must be editable in Settings (one global value for all SKUs).
 - Stock lives in three places:
   1. **Amazon UK FBA**: read from the API
   2. **Amazon FR FBA**: read from the API
@@ -97,19 +97,24 @@ ENABLED_MARKETPLACES=UK
 
 ## 6. Data model
 
-**products**: id, name, slug, sku_prefix (unused since v0.2), source_asin (unique), merged_into_id, lead_time_days (default 60), safety_days (default 14), target_cover_days (default 90), active, notes
-- **Created automatically, never by hand.** Each parent ASIN becomes a product, named from the parent's catalog title. A child ASIN with no parent becomes its own product. `source_asin` is that parent (or lone child) ASIN.
-- The user can only rename a product, edit its lead time / safety / target days and notes, and **merge** it into another product. A merged product is kept but hidden (`merged_into_id` points to the product it was merged into), so later syncs keep sending its SKUs to the right place. Old links to it redirect.
-- Renames are kept: syncs never overwrite a product's name.
+**No product grouping.** The app works with **one SKU at a time**: no products, variants, renaming or merging.
 
-**skus**: id, product_id (set automatically), seller_sku (unique), asin, fnsku, title, variant_label (e.g. "10m Roll – Twin Pack"), ean, pack_qty (default 1), active, listing_status, parent_asin, is_parent, catalog_checked_at
+**products**: id, name, slug, sku_prefix, source_asin, merged_into_id, lead_time_days, safety_days, target_cover_days, active, notes
+- **Unused since v0.2.** The table and columns are kept in the database (not dropped) in case grouping comes back later. Nothing reads or writes them, and `skus.product_id` is no longer set.
+
+**skus**: id, product_id (unused), seller_sku (unique), asin, fnsku, title, variant_label (e.g. "10m Roll – Twin Pack"), ean, pack_qty (default 1), active, listing_status, parent_asin, is_parent, catalog_checked_at, show_in_overview
 - `listing_status`: `active` / `inactive` from the listings report (`NULL` = not in the report, e.g. a SKU only seen in FBA inventory).
 - `parent_asin`: the child's variation parent, from the Catalog Items API.
-- **Parent ASINs are never SKUs or variants.** Their rows (from the listings report) have `is_parent = true` and are excluded from every list, count and stock total. They never get a product.
+- **Parent ASINs never appear anywhere.** Their rows (from the listings report) have `is_parent = true` and are excluded from every list, count and stock total, and can't be ticked.
+- **Which SKUs the app shows:** child SKUs in the listings report of an enabled marketplace (`listing_status` not `NULL`, `is_parent` false), active and inactive.
+- `show_in_overview` (default false): ticked on the Products tab; only ticked SKUs appear on the Overview.
 
-**Shared barcodes and variants** (no extra tables; worked out from `skus`):
+**Shared barcodes** (worked out from `skus`):
 - **Stock pool** = (FNSKU, marketplace). Amazon holds stock against the FNSKU (barcode), and several seller SKUs can share one FNSKU (e.g. `BPB-2P-O` and `BPB-2P-O - Fr` both have FNSKU `B0FPGGGX47`). Amazon then reports the *same* stock under each of those SKUs. SKUs with different FNSKUs (e.g. `BPB-2P-R - Fr` with `X002OJ4FTP`) are separate stock. A SKU with no FNSKU is its own pool.
-- **Variant** = SKUs with the same ASIN (if the ASIN is missing: same seller SKU once a trailing ` - Fr` is removed). Seller SKUs ending in ` - Fr` are French listings of the same variant.
+
+**forecast_settings**: a single row (`id = 1`) of **global** forecast settings that apply to every SKU. Edited in Settings.
+- lead_time_days (default 60), safety_days (default 14), target_cover_days (default 90), history_days (default 180), updated_at
+- `history_days`: how much sales history the forecast uses. Entered in days or months (a month = 30 days) and always stored as days. Allowed range: 14 to 365 days.
 
 **inventory_snapshots**: id, sku_id, marketplace (UK/FR), captured_at, fulfillable, fc_processing, fc_transshipment, pending_customer_orders, inbound_working, inbound_shipped, inbound_receiving, unfulfillable
 - Keep every snapshot for 7 days. After that, keep one per SKU per marketplace per day (the last of the day).
@@ -122,7 +127,7 @@ ENABLED_MARKETPLACES=UK
 - types: `count` (sets the absolute quantity), `adjust` (+/-), `sent_to_amazon` (-, with destination UK/FR), `received` (+, from a China shipment)
 - Current storage quantity = latest `count` + sum of all other movements after it.
 
-**shipments**: id, reference, supplier, ship_date, eta (default ship_date + product lead time), status (`planned`, `in_transit`, `arrived`, `cancelled`), notes, created_at
+**shipments**: id, reference, supplier, ship_date, eta (default ship_date + lead time from forecast settings), status (`planned`, `in_transit`, `arrived`, `cancelled`), notes, created_at
 
 **shipment_lines**: id, shipment_id, sku_id, destination (`UK_FBA`, `FR_FBA`, `STORAGE`), units
 
@@ -146,8 +151,7 @@ All jobs work only on the marketplaces in `ENABLED_MARKETPLACES` (UK for now). T
 
 **Catalog refresh** (runs at the end of both jobs)
 - Catalog Items API **2022-04-01** `searchCatalogItems`, `includedData=relationships,summaries`, up to 20 ASINs per call, first enabled marketplace.
-- Record each child's `parent_asin`; flag parent ASINs (`is_parent`); look up parents too, for their titles.
-- Create any missing products and link every SKU to its product (section 6).
+- Record each child's `parent_asin` and flag parent ASINs (`is_parent`), so parents never appear. No products are created.
 
 **sync_sales**: daily at 06:00 UK time, covering the last 3 days (orders update after the fact)
 - Report `GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL` per marketplace.
@@ -162,23 +166,29 @@ Data handling rule: **store no buyer personal information** (names, addresses, e
 
 ## 8. Forecast and reorder logic (`services/forecast.py`)
 
-Pure, unit-tested functions. Default formulas below, all thresholds from product settings.
+Pure, unit-tested functions, worked out **per SKU** (no product-level figures). All thresholds (lead time, safety days, target cover, history window) come from the global **forecast settings** (section 6).
 
-**Daily sales rate (velocity)** per SKU:
+**Daily sales rate (velocity)** per SKU: a weighted average over the **configurable history window** (`history_days`, default 180), not fixed 7/30/90-day averages.
 ```
-velocity = 0.5 × avg_7d + 0.3 × avg_30d + 0.2 × avg_90d
+Split the last history_days into weeks, newest first (week 0 = the last 7 days).
+weekly_rate[w] = units sold in week w / in-stock days in week w
+weight[w]      = 0.5 ^ (w / 4)        (half-life of 4 weeks: a week 4 weeks ago
+                                        counts half as much as this week, 8 weeks ago a quarter)
+velocity       = Σ weight[w] × weekly_rate[w]  /  Σ weight[w]   (over weeks that count)
 ```
-- Once inventory history exists, exclude days the SKU was out of stock (fulfillable = 0) from the averages, so stockouts don't make demand look lower.
-- For SKUs with less than 30 days of history, use whatever is available and flag it as "new / low confidence".
+- **Recent weeks count more**, so a SKU that's speeding up or slowing down is picked up quickly, while the older history still steadies the number.
+- Days when the SKU was out of stock (fulfillable = 0) are left out, so stockouts don't make demand look lower. A week with no in-stock days doesn't count at all.
+- The window can't reach back further than the sales data that exists. For SKUs with less than 30 days of history, use whatever is available and flag it as "new / low confidence".
+- SKUs that share an FNSKU draw from the same stock, so their sales are added together for that pool's velocity.
+- The 4-week half-life is a constant in code. It can become a setting later if needed.
 
 **Counting Amazon stock: shared barcodes** (`services/stock.py`, unit-tested)
 - Use the latest snapshot of each SKU per **enabled** marketplace. Snapshots of disabled marketplaces and of parent ASINs are ignored everywhere.
 - **Count each (FNSKU, marketplace) pool once.** Never add up SKUs that share an FNSKU, because they report the same units. If they disagree, use the newest snapshot (ties: lowest SKU id).
 - Add up pools with different FNSKUs.
-- Variant stock = sum of the variant's distinct pools, shown per marketplace (UK and FR side by side), with the seller SKUs attached to it listed.
-- Product stock = sum of the distinct pools of all its SKUs (de-duplicated across the whole product, not by adding variant totals).
+- Each SKU shows its own pool's stock. Any **total across several SKUs** (e.g. the Overview total) is the sum of their *distinct* pools, so a shared FNSKU is counted once.
 - Display buckets: available = fulfillable; reserved = fc_processing + fc_transshipment + pending_customer_orders; inbound = inbound_working + inbound_shipped + inbound_receiving; unfulfillable.
-- **Hide a marketplace row** for a variant if it has no available, reserved, inbound or unfulfillable stock there.
+- **Hide a marketplace row** if it has no available, reserved, inbound or unfulfillable stock there.
 - All later SKU-level maths in this section (velocity, cover, reorder) must apply the same rule: work per stock pool, never double-count a shared FNSKU.
 
 **Amazon stock (per marketplace)**
@@ -207,19 +217,21 @@ pipeline = amazon_UK + amazon_FR + storage + in-transit shipment units (status p
   ```
   Round up to a whole number.
 
-Product-level figures are the sum of their SKUs' distinct stock pools (shared FNSKUs counted once). Product status = worst status among its SKUs.
+There are no product-level figures: status, cover and order quantities are per SKU. (SKUs sharing an FNSKU share their pool's stock and velocity.)
 
 ## 9. Screens
 
-Every page has a simple top nav: **Overview · Storage · Shipments · Settings**. Large touch targets, readable on a phone. Numbers right-aligned. Status shown as coloured badges.
+**Top bar:** the **Homiely** name links to the Overview (there is no Overview tab). Tabs: **Products · Settings** (Storage and Shipments are added in v0.3). The active tab is clearly highlighted on desktop and phone (coloured underline and background); SKU pages count as Products. Large touch targets, readable on a phone. Numbers right-aligned. Status shown as coloured badges.
+
+**SKU row layout** (used on Products and Overview): a square image on the left (a placeholder until real images are added), the **seller SKU in bold**, the Amazon title underneath in smaller grey text cut to one line, then small details (ASIN, stock). Inactive listings are marked "Inactive" and faded.
 
 1. **Login**
-2. **Overview**: one row per product: name, status badge, total stock (UK / FR / storage / on the way), units sold last 30 days, days of cover. Click → product page. SKUs not yet in a product (waiting for catalog data) shown in a banner.
-3. **Product page**: table of its SKUs with: variant, UK stock, FR stock, storage, on the way, sold 7d / 30d / 90d, daily rate, days left, run-out date, status, suggested order qty. Click → SKU page.
-4. **SKU detail**: key numbers at the top, a sales chart (daily units, last 90 days, UK and FR), a stock timeline (today → run-out, with incoming shipments marked), and recent storage movements.
-5. **Storage**: every SKU with its current storage quantity and "last counted" date. Inline edit to enter a new count. A **Send to Amazon** button per SKU (units + UK/FR) that records a `sent_to_amazon` movement.
-6. **Shipments**: list (in transit first) and a form: reference, supplier, ship date, ETA (pre-filled), and lines of SKU + units + destination. "Mark arrived" button. Arrival of STORAGE lines creates `received` movements automatically. FBA lines don't change storage; Amazon's own numbers take over once received.
-7. **Settings**: products (rename, lead time, safety and target days, notes, merge into another product; no manual create), SKUs not yet in a product (waiting for catalog data), users, last sync status.
+2. **Overview** (`/`): only SKUs ticked "Show in overview", one card per SKU in the SKU row layout, with its stock per enabled marketplace. With several SKUs, a total at the top (shared FNSKUs counted once). Later: status badge, storage, on the way, units sold, days of cover. If nothing is ticked: a friendly message linking to the Products tab.
+3. **Products** (`/products`): every child SKU listed on Amazon UK (active and inactive), one row per SKU, no grouping. Each row: SKU row layout with ASIN and current UK available stock, and on the right a **"Show in overview"** tick box that saves immediately (htmx, no save button; if saving fails, the box flips back and says so). At the top: a search box (SKU or title, filters as you type) and a **"Show only ticked"** filter. Click a SKU → SKU detail.
+4. **SKU detail**: key numbers at the top (ASIN, FNSKU, listing status, parent ASIN), current stock, SKUs sharing its barcode or ASIN, recent stock updates. Later: a sales chart (daily units, last 90 days), a stock timeline (today → run-out, with incoming shipments marked), and recent storage movements.
+5. **Storage**: every SKU with its current storage quantity and "last counted" date. Inline edit to enter a new count. A **Send to Amazon** button per SKU (units + marketplace) that records a `sent_to_amazon` movement.
+6. **Shipments**: list (in transit first) and a form: reference, supplier, ship date, ETA (pre-filled from the lead time in Settings), and lines of SKU + units + destination. "Mark arrived" button. Arrival of STORAGE lines creates `received` movements automatically. FBA lines don't change storage; Amazon's own numbers take over once received.
+7. **Settings**: **forecast settings** (global, for all SKUs): lead time (days, default 60), safety stock (days, default 14), target cover (days, default 90), sales history window (default 180 days; entered in days or months, stored as days). Then users and Amazon sync status. There is no products section.
 
 Wherever this section mentions FR, it only applies while FR is in `ENABLED_MARKETPLACES`.
 
@@ -264,12 +276,12 @@ The server uses a **read-only GitHub deploy key**.
 - Done when: running locally, the worker fills `skus` and `inventory_snapshots` with real data.
 
 **v0.2: Web app basics**
-- Login, Overview, Product, SKU pages showing current stock.
+- Login; Overview (ticked SKUs), Products tab (every listed SKU, search, "Show in overview" tick boxes) and SKU pages showing current stock.
 - `ENABLED_MARKETPLACES` (UK only for now).
-- `sync_listings` (every SKU, with listing status) and catalog parents; products created automatically from parent ASINs.
-- Settings: rename / edit / merge products.
+- `sync_listings` (every SKU, with listing status) and catalog parents (parents never shown). No product grouping.
+- Settings: global forecast settings, users, sync status.
 - Caddy + HTTPS deployment on the VPS.
-- Done when: the user logs in at `https://inventory.homiely.com` on phone and desktop and sees live stock per product and SKU.
+- Done when: the user logs in at `https://inventory.homiely.com` on phone and desktop, picks SKUs on the Products tab and sees their live stock on the Overview.
 
 **v0.3: Storage and shipments**
 - Storage page (counts, adjustments, send to Amazon).
@@ -278,11 +290,12 @@ The server uses a **read-only GitHub deploy key**.
 
 **v0.4: Sales and forecasting**
 - `sync_sales` + one-off `backfill_sales`.
-- 7/30/90-day sales, velocity, days of cover, run-out dates, statuses, top-up and reorder suggestions, SKU sales chart.
+- Sales over the history window, weighted velocity (section 8), days of cover, run-out dates, statuses, top-up and reorder suggestions, SKU sales chart.
 - Done when: every SKU shows a status and a suggested order quantity, and the forecast tests pass.
 
 **Later (not now):**
-- Revenue / growth comparisons (week, month, 3 months; per SKU, product, marketplace).
+- Revenue / growth comparisons (week, month, 3 months; per SKU and marketplace).
+- Product images (replacing the placeholders).
 - Landed costs read from the Google Drive "Live Products" sheets (Cost tab) and profit per SKU.
 - Weekly email report with recommendations generated by the Claude API.
 - Amazon Ads API data.
