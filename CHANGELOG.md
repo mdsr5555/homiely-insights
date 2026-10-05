@@ -5,12 +5,13 @@
 Web app basics, plus sales and forecasting (brought forward from v0.4).
 
 - Login with email and password (session cookie, 30 days). Every page needs a login.
-- Top bar: your **logo** (or "Homiely") links to the Overview; tabs **Stock**, **Products**
-  and **Settings**, with the current tab highlighted.
+- Top bar: your **logo** (or "Homiely") links to the Overview; tabs **Stock**, **Products**,
+  **Shipments** and **Production** ("Coming soon" pages for now), with the current tab
+  highlighted; on very narrow phones they fold into a compact menu.
 - **Overview**: a placeholder for future charts ("Charts coming soon").
 - **Stock** tab: one card per SKU ticked "Show in Stock". Each card shows Amazon stock
-  (available, reserved, inbound, unfulfillable; "In transit" and "In production" are N/A for
-  now), the units expected to sell in the next 60 days, and units sold in the last 7 days,
+  (available, reserved, inbound, unfulfillable; "Transit" and "In prod." are N/A for
+  now), the units expected to sell in the next 60 days, and "Units sold in last" 7 days,
   30 days, 3 months, 6 months and 1 year. No totals across SKUs.
 - **Products** tab: every child SKU listed on Amazon UK (active and inactive, inactive
   marked), one row each with image, SKU, title, ASIN and UK available stock. The
@@ -38,22 +39,24 @@ Web app basics, plus sales and forecasting (brought forward from v0.4).
   admins), inventory manager (read-only Stock, Products and SKU pages). Controls are hidden
   and the server refuses them too. Existing accounts became super admins.
 - **Invites** (Settings → Users: name, email, role): a single-use set-password link by
-  email, valid 72 hours. The users list shows name, email, role and status, with resend
-  invite, change role and disable/enable.
+  email, valid 72 hours. Each user row shows the name and role; a gear menu offers the
+  email, rename, change role (in a window), resend invite, disable/enable and delete
+  (with confirmation; you can't delete yourself or the last super admin).
 - **Forgot password**: always the same neutral message; super admins get a notification
   (the bell) and an email, press Reset, and the user is emailed a single-use 24-hour link,
   then a confirmation once the password is changed. Links are stored only as hashes.
   Login and forgot-password are rate-limited.
-- **Top bar**: the user's name and role, a notification bell with an unread count, and an
-  account menu with Log out.
+- **Top bar**: a notification bell with an unread count, a gear icon for Settings (admins
+  only), and an account menu with your name, role and Log out.
 - **Email** via SMTP (`SMTP_*` and `APP_BASE_URL` in `.env`), clean HTML with the logo. If
   email isn't set up, links are shown on screen with a Copy button instead.
-- **Archive** SKUs on the Products tab (one at a time or in bulk). Archived SKUs are hidden
-  from Products (unless "Show archived") and from the Stock tab.
+- **Archive** SKUs on the Products tab with a small archive icon (asks to confirm first);
+  archived SKUs are hidden from Products and Stock, and "Show archived" lists them with a
+  restore icon.
 - **Forecast confidence**: High / Medium / Low from days of history, sales volume, how
   steady sales are and days out of stock, with a plain-English footnote.
 - **Phones**: every page fits a 360px-wide screen with no sideways scrolling; Stock boxes
-  use short labels (Avail, Resv, Inbound, Unfulf., In transit, In prod.) with tooltips.
+  use short labels (Avail, Resv, Inbound, Unfulf., Transit, In prod.) with tooltips.
 - `scripts/set_role.py`; `scripts/create_user.py` takes `--name` and `--role`.
 - Migrations `0002`-`0006`. The `products` and `forecast_settings` tables are kept but unused.
 - Caddy serves the app over HTTPS at `APP_DOMAIN`, with security headers.

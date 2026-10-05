@@ -147,7 +147,8 @@ ENABLED_MARKETPLACES=UK
 **users**: id, name, email (unique, stored lower-case), password_hash (`NULL` until an invited user sets one), role, is_active, session_version, created_at
 - **Roles:** `super_admin` (everything), `admin` (everything except creating, changing or disabling super admins, or making anyone super admin), `inventory_manager` (read-only Stock, Products and SKU pages: can't tick "Show in Stock", archive/unarchive, or open Settings). Controls are hidden for roles that can't use them **and** refused by the server. Accounts that existed before roles became super admins.
 - **Status** (worked out): `invited` (no password yet), `active`, `disabled` (`is_active` false).
-- Safety rules: nobody can change their own role or disable themselves, and there is always at least one active super admin.
+- Safety rules: nobody can change their own role, disable or delete themselves, and there is always at least one active super admin (which also means the last super admin can't be deleted). Admins can't rename, change, disable or delete super admins.
+- **Delete** permanently removes the user, their set-password links and their notifications (after a confirmation: "Delete [name]? This can't be undone."). Use Disable to keep the account but block logins.
 - `session_version` goes up when a password is set or an account is disabled, which logs out every existing session of that user.
 - Command line: `scripts/create_user.py` (first account, or recovery; super admin by default) and `scripts/set_role.py` (change a role).
 
@@ -159,7 +160,7 @@ ENABLED_MARKETPLACES=UK
 
 **Password reset flow:** "Forgot password" on the login page → the user enters their email → **always the same neutral message**, whether or not the email exists (emails to super admins are sent after the reply, so the timing doesn't give it away either) → for a real, active account, every super admin gets a notification (the bell) and an email → a super admin presses **Reset** → the user is emailed a single-use set-password link (24 hours) → after setting the password they get a confirmation email.
 
-**Invite flow:** Settings → Users → name, email, role → **Invite** → the person is emailed a single-use set-password link (72 hours). The list offers resend invite (the old link stops working), change role, and disable/enable.
+**Invite flow:** Settings → Users → name, email, role → **Invite** → the person is emailed a single-use set-password link (72 hours). Each user's gear menu offers rename, change role, resend invite (the old link stops working), disable/enable and delete.
 
 **Rate limits** (in memory, per web process): failed logins, 10 per IP address and 5 per email per 15 minutes; forgot-password requests, 5 per IP address and 3 per email per hour (beyond the per-email limit the same neutral message is shown but nothing happens).
 
@@ -276,26 +277,26 @@ There are no product-level figures: status, cover and order quantities are per S
 
 **Top bar:**
 - Left: the **logo** (uploaded in Settings; the text "Homiely" if none), linking to the Overview. 32px tall on phones, 40px on desktop.
-- Tabs: **Stock · Products · Settings** (Settings only for admins and super admins). The active tab is clearly highlighted (coloured underline and background); SKU pages count as Products. On a phone the tabs sit on their own row underneath, sharing the full width.
-- Right: a **notification bell** with an unread count (password reset requests, for super admins), and an **account menu** showing the user's initials (plus name and role on wider screens). The menu shows name, role and email, and **Log out**. It works without JavaScript.
+- Tabs: **Stock · Products · Shipments · Production** (Shipments and Production are "Coming soon" placeholders for now). The active tab is clearly highlighted (coloured underline and background); SKU pages count as Products. On a phone the tabs sit on their own row underneath, sharing the full width; below 340px wide they fold into a compact menu, so the page never scrolls sideways.
+- Right: a **notification bell** with an unread count (password reset requests, for super admins), a **gear icon** for **Settings** (admins and super admins only), and an **account menu** showing the user's initials (plus name and role on wide screens). The menu shows name, role and email, and **Log out**. It works without JavaScript.
 
 **SKU row layout** (used on Products and Stock): the product's Amazon image in a square on the left (a placeholder if there's none or it fails to load), the **seller SKU in bold** (links to the SKU page), the Amazon title underneath in smaller grey text cut to one line, then small details. Inactive listings are marked "Inactive" and faded.
 
 1. **Login**, with a **Forgot your password?** link. **Forgot password** asks for an email and always shows the same neutral message. **Set password** (from an invite or reset link) asks for the new password twice (at least 10 characters).
 2. **Overview** (`/`): a placeholder for future charts ("Charts coming soon"), linking to the Stock tab.
 3. **Stock** (`/stock`): SKUs ticked "Show in Stock" on the Products tab, except archived ones, one card per SKU in the SKU row layout. **No totals** across SKUs. Each card shows:
-   - **Stock** in small boxes (3 per row on a phone, 6 on desktop) with short labels and the full name as a tooltip: **Avail** (Available), **Resv** (Reserved), **Inbound**, **Unfulf.** (Unfulfillable), **In transit** and **In prod.** (In production). The last two show "N/A" until the Shipments and Production tabs exist. Text always stays inside its box.
+   - **Stock** in small boxes (3 per row on a phone, 6 on desktop) with short labels and the full name as a tooltip: **Avail** (Available), **Resv** (Reserved), **Inbound**, **Unfulf.** (Unfulfillable), **Transit** (In transit) and **In prod.** (In production). The last two show "N/A" until the Shipments and Production tabs exist. Every label fits on one line, uncut, at 360px wide.
    - **Forecast**: units expected to sell in the next 60 days, with a **High / Medium / Low confidence** badge (section 8).
-   - **Sales**: units sold in the last 7 days, 30 days, 3 months, 6 months and 1 year (today included); 3 boxes per row on a phone.
+   - **Units sold in last**: 7 days · 30 days · 3 months · 6 months · 1 year (today included); 3 boxes per row on a phone. The SKU page shows the same boxes with the same wording.
    - A note when the SKU shares a barcode (and so its stock) with another SKU.
    - At the bottom of the page, a short grey footnote marked with an asterisk, explaining in plain English how the forecast and confidence are worked out.
    - If nothing is ticked: a friendly message (linking to the Products tab for admins).
 4. **Products** (`/products`): every child SKU listed on Amazon UK (active and inactive), one row per SKU, no grouping. Each row: SKU row layout with ASIN and current UK available stock. For admins and super admins, the right of each row has:
    - a **"Show in Stock"** tick box that saves immediately (htmx, no save button; if saving fails, the box flips back and says so);
-   - an **Archive** button (the row disappears straight away).
+   - a small **archive icon** (tooltip "Archive"). It opens a confirmation window: "Archive [SKU]? It will be hidden from Products and Stock. You can restore it from Show archived." Confirming removes the row straight away.
 
-   A tick box at the start of each row plus **Select all** allow bulk **Archive selected**. At the top: a search box (SKU or title, filters as you type), **"Show only ticked"**, and **"Show archived"**, which lists only archived SKUs, each with **Unarchive** (and **Unarchive selected**). Inventory managers see the same list without any of these controls. Click a SKU → SKU detail.
-5. **SKU detail**: image, key numbers (ASIN, FNSKU, listing status, parent ASIN), an "Archived" badge if archived, current stock, SKUs sharing its barcode or ASIN, and recent stock updates (a compact table that fits a phone). At the bottom, a **Forecast** section: a dropdown (7 days, 30 days, 3 months, 6 months, 1 year) and a **See forecast** button (htmx; without JavaScript the page reloads with the result). It shows:
+   At the top: a search box (SKU or title, filters as you type), **"Show only ticked"**, and **"Show archived"**, which lists only archived SKUs, each with a small **restore icon** (tooltip "Restore", no confirmation needed). There is no bulk selection. Inventory managers see the same list without any of these controls. Click a SKU → SKU detail.
+5. **SKU detail**: image, key numbers (ASIN, FNSKU, listing status, parent ASIN), an "Archived" badge if archived, current stock, SKUs sharing its barcode or ASIN, **Units sold in last** (same boxes as the Stock tab), and recent stock updates (a compact table that fits a phone). At the bottom, a **Forecast** section: a dropdown (7 days, 30 days, 3 months, 6 months, 1 year) and a **See forecast** button (htmx; without JavaScript the page reloads with the result). It shows:
    - the expected units for that period, with the confidence badge;
    - the daily sales rate behind it;
    - a one-line plain-English explanation;
@@ -304,15 +305,15 @@ There are no product-level figures: status, cover and order quantities are per S
    Below the result is the same forecast and confidence explanation as the Stock tab. Later: a sales chart, a stock timeline and storage movements.
 6. **Notifications** (the bell): the user's notifications, newest first; new ones are highlighted, and opening the page marks them read. A password reset request shows who asked, with a **Reset** button for super admins (emails the user a 24-hour single-use link).
 7. **Storage** (later): every SKU with its current storage quantity and "last counted" date. Inline edit to enter a new count. A **Send to Amazon** button per SKU (units + marketplace) that records a `sent_to_amazon` movement.
-8. **Shipments** (later): list (in transit first) and a form: reference, supplier, ship date, ETA (pre-filled from the 60-day lead time), and lines of SKU + units + destination. "Mark arrived" button. Arrival of STORAGE lines creates `received` movements automatically. FBA lines don't change storage; Amazon's own numbers take over once received. Feeds "In transit" on the Stock tab.
-9. **Production** (later): stock being made at the supplier. Feeds "In production" on the Stock tab.
-10. **Settings** (admins and super admins only):
+8. **Shipments** (`/shipments`, "Coming soon" for now): list (in transit first) and a form: reference, supplier, ship date, ETA (pre-filled from the 60-day lead time), and lines of SKU + units + destination. "Mark arrived" button. Arrival of STORAGE lines creates `received` movements automatically. FBA lines don't change storage; Amazon's own numbers take over once received. Feeds "Transit" on the Stock tab.
+9. **Production** (`/production`, "Coming soon" for now): stock being made at the supplier. Feeds "In production" on the Stock tab.
+10. **Settings** (the gear icon; admins and super admins only):
     - **Logo**: upload a PNG, JPG/JPEG or WebP (max 2 MB, checked by the file's real contents, not just its name), with a preview before uploading and a "Remove logo" option.
     - **Users**:
       - **Invite** (name, email, role).
-      - A list showing name, email, role and status (invited / active / disabled).
-      - Per user: change role, **Resend invite** (invited users) and **Disable** / **Enable**.
-      - Admins don't see the super admin role and can't change super admins.
+      - A list with one row per user: the **name** in black and the **role** in small grey text underneath (plus a small "Invited" / "Disabled" tag when relevant). No email on the row.
+      - A small **gear icon** on the right of each row opens a menu: the user's email at the top, then **Rename**, **Change role** (a window showing the current role, then the role options; saves on confirm), **Resend invite** (invited users), **Disable** / **Enable**, and **Delete** (asks "Delete [name]? This can't be undone."). On your own row only Rename is offered.
+      - Admins don't see the super admin role, and super admin rows have no gear for them.
       - If email isn't set up, the invite link is shown on screen with a **Copy** button.
     - **Amazon sync** status, as a list that fits a phone.
 
