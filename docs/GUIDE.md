@@ -116,7 +116,12 @@ Everyone can see it.
   - a **suggested order** quantity.
 
   Tap a row to open that SKU.
-- **Sales trend**: a chart of the total units sold per day over the last 90 days.
+- **Sales trend**: a chart with three controls above it (it updates straight away):
+  - **Show**: units sold, or sales in £ (order prices including VAT, as Amazon reports them);
+  - **Period**: 7 days, 30 days, 3 months, 6 months or 1 year (one point per day up to 3 months, then one per week);
+  - **Product**: all products, or one SKU.
+
+  It starts on units sold, 30 days, all products. The total for the period is shown next to the title.
 - **Top movers**: the SKUs whose sales rose or fell the most, comparing the last 30 days with
   the 30 days before ("new" means it sold nothing before). SKUs selling fewer than 5 units in
   both periods are left out, because small numbers swing wildly.
@@ -131,8 +136,8 @@ SKUs never appear here). At the top:
 
 Each card shows:
 
-- **Status**: the dot and label, days left and the run-out date. It says "no recent sales"
-  if nothing has sold, and "check manually" if the forecast is shaky (low confidence).
+- **Status**: a coloured dot next to the SKU (hover or press and hold for its label). Days
+  left, dates and the suggested order are on the SKU page and in the Overview's Action needed list.
 - **Stock**: the latest figures from Amazon UK (updated every 2 hours), plus three boxes for
   features still to come:
 
@@ -148,7 +153,9 @@ Each card shows:
 
 - **Forecast (90 days)**: units expected to sell in the next 90 days, with a
   **High / Medium / Low confidence** badge (explained below).
-- **Units sold in last**: 7 days · 30 days · 3 months · 6 months · 1 year (today included).
+- **Units sold**: a small table with a row per sales channel (Amazon, eBay, TikTok Shop)
+  and columns 7d · 30d · 3m · 6m · 1y (today included). eBay and TikTok Shop show 0 in grey
+  until they're connected. All channels together drive the forecast and status.
 
 There are deliberately no totals across SKUs, because adding up different products doesn't
 mean anything useful. Hover over (or press and hold) any small label to see its full name.
@@ -175,7 +182,7 @@ Click a SKU to open its **SKU page**. It shows:
 - its codes: ASIN, FNSKU, **GTIN** (or EAN / UPC, labelled with whichever Amazon has) and parent ASIN;
 - the listing status;
 - a **Stock status** box: days left, runs out, order by and suggested order;
-- current stock and units sold;
+- current stock and the Units sold table;
 - a **Forecast** section.
 
 In the Forecast section, pick 7 days, 30 days, 3 months, 6 months or 1 year and press
@@ -432,10 +439,13 @@ To see which version the database is at: `docker compose exec web alembic curren
 ### Run the tests
 
 ```
+docker compose build web
 docker compose run --rm web pytest -q 2>&1 | tail -30
 ```
 
-The tests use a throwaway database and never send email, so they're always safe. The last
+The first line rebuilds the app with the latest code; the tests run inside it, so after a
+`git pull` they'd otherwise test the old code. The tests use a throwaway database and
+never send email, so they're always safe. The last
 line should say `N passed`. If anything says `failed`, don't release; send the output to
 your developer.
 

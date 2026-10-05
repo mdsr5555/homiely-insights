@@ -10,14 +10,20 @@
   Low-confidence forecasts show "check manually". `LEAD_TIME_DAYS` / `TARGET_COVER_DAYS`
   settings (defaults 60 / 90).
 - **Overview** (every role): health counts, an "Action needed" list (most urgent first), a
-  90-day sales trend chart, top movers (30 days vs the previous 30) and the top 5 best sellers.
-- **Stock tab**: search box, sort (low stock first / best selling first), status dot on each
-  card, "Forecast (90 days)", and boxes Avail · Resv · Inbound · Unfulf. · Storage · Transit ·
-  Production.
+  sales trend chart, top movers (30 days vs the previous 30) and the top 5 best sellers.
+  The chart has controls that update it in place: Show (units sold / sales in £, including
+  VAT), Period (7 days to 1 year; weekly points beyond 3 months) and Product (all, or one SKU),
+  with the period total next to the title.
+- **Stock tab**: search box, sort (low stock first / best selling first), a status dot on each
+  card (the full status is on the SKU page and Overview), "Forecast (90 days)", boxes
+  Avail · Resv · Inbound · Unfulf. · Storage · Transit · Production, and a "Units sold" table
+  per channel (Amazon · eBay · TikTok Shop × 7d · 30d · 3m · 6m · 1y).
 - **SKU page**: GTIN (or EAN / UPC) from the Catalog Items API, refreshed daily; a Stock status
-  box; the "Recent stock updates" table is gone.
+  box; the same "Units sold" table; the "Recent stock updates" table is gone.
+- **Sales channels**: `daily_sales` has a `channel` (amazon / ebay / tiktok; existing rows are
+  Amazon). Totals, forecasts and status use all channels combined (Amazon only, so far).
 - **Settings** moved from the top bar into the account menu, above Log out (admins only).
-- Migration `0007` (`skus.gtin`, `skus.gtin_type`).
+- Migrations `0007` (`skus.gtin`, `skus.gtin_type`) and `0008` (`daily_sales.channel`).
 
 ## v0.2.0 (2026-10-05)
 

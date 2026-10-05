@@ -141,9 +141,10 @@ ENABLED_MARKETPLACES=UK
 - Keep every snapshot for 7 days. After that, keep one per SKU per marketplace per day (the last of the day).
 - The API returns every SKU for both UK and FR, so many snapshots are all zeros. They are stored as-is and hidden when displayed (see section 8).
 
-**daily_sales**: sku_id, marketplace, date, units, orders, revenue, currency. Unique on (sku_id, marketplace, date).
+**daily_sales**: sku_id, channel, marketplace, date, units, orders, revenue, currency. Unique on (sku_id, channel, marketplace, date).
+- `channel`: where the sale happened: `amazon`, `ebay` or `tiktok` (existing rows are `amazon`). Only Amazon is synced so far; eBay and TikTok Shop will add their own rows later. **Totals, the forecast and the stock status use all channels combined**; the "Units sold" table shows each channel separately.
 - `date` is the UK (Europe/London) day of the purchase. A day with no row means no sales.
-- `revenue` is the sum of `item-price` as Amazon reports it (pending orders may have no price yet). Not used on any page yet.
+- `revenue` is the sum of `item-price` as Amazon reports it: the **VAT-inclusive** order item price for UK orders, without shipping (pending orders may have no price yet, counted as 0). Used by the Overview's "Sales (£)" chart.
 
 **storage_movements**: a ledger for the storage unit, never edited, only appended.
 - id, sku_id, created_at, created_by, type, quantity, note
@@ -199,7 +200,7 @@ All jobs work only on the marketplaces in `ENABLED_MARKETPLACES` (UK for now). T
 **sync_sales**: daily at 06:00 UK time, covering the last 3 days (orders update after the fact)
 - Report `GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL` per enabled marketplace (UK), from midnight UK time 3 days ago until now.
 - Leave out cancelled orders, cancelled order lines, lines with zero quantity, and orders from other sales channels (e.g. "Non-Amazon" multi-channel orders). Total units, distinct orders and revenue per SKU per UK day.
-- **Replace** `daily_sales` for the days covered (delete, then insert), so a cancellation after the fact removes the sale. Unknown SKUs are added to `skus`.
+- **Replace** the **Amazon** rows of `daily_sales` for the days covered (other channels' rows are left alone) (delete, then insert), so a cancellation after the fact removes the sale. Unknown SKUs are added to `skus`.
 - If Amazon says there's no data for the period (report `CANCELLED`), that's treated as no sales, not an error.
 
 **backfill_sales**: manual command, run once (about 30–60 minutes)
@@ -214,7 +215,7 @@ Data handling rule: **store no buyer personal information** (names, addresses, e
 
 Pure, unit-tested functions, worked out **per SKU** (no product-level figures); the database reads are in `services/sales.py`. Defaults, the same for every SKU and kept in code (no Settings section): **lead time 60 days, safety stock 14, target cover 90, history window 180 days**. Sales and forecasts use the main marketplace (the first in `ENABLED_MARKETPLACES`: UK).
 
-**Daily sales rate (velocity)** per SKU: a weighted average over the **last 180 days** (the history window), not fixed 7/30/90-day averages.
+**Daily sales rate (velocity)** per SKU, **all sales channels combined**: a weighted average over the **last 180 days** (the history window), not fixed 7/30/90-day averages.
 ```
 Use complete days only: yesterday back to 180 days ago (today isn't over yet).
 Split them into weeks, newest first (week 0 = the 7 days up to yesterday).
@@ -275,7 +276,7 @@ suggested order = daily rate × (lead time + target cover) − pipeline, at leas
 - **No sales** in the history window (rate 0): green, shown as "no recent sales", no dates, suggested order 0.
 - **Low-confidence** forecasts keep their colour but show a small "check manually" note.
 - **Shared barcodes:** SKUs sharing an FNSKU share one pile of stock, so days left uses the **combined** sales rate of every SKU on that FNSKU against the SKU's (shared) pipeline.
-- Shown as a coloured dot (with the label Order now / Order soon / OK) on each Stock card, on the SKU page and in the Overview.
+- Shown as a coloured dot (with the label Order now / Order soon / OK) on each Stock card (just the dot), on the SKU page (with days left, run-out, order-by and suggested order) and in the Overview's Action needed list (with the same details).
 
 **Later (with Storage and Shipments):** fill storage and transit into the pipeline; "top up from storage" when Amazon cover in a marketplace is under 21 days and storage > 0.
 
@@ -296,15 +297,15 @@ There are no product-level figures: status, cover and order quantities are per S
 2. **Overview** (`/`, every role): based on the SKUs ticked "Show in Stock" and not archived.
    - **Health summary**: counts of red · orange · green.
    - **Action needed**: red then orange SKUs, most urgent (fewest days left) first. Each row: image, SKU, status dot, days left, run-out date, order-by date, suggested order; clicking opens the SKU page.
-   - **Sales trend**: a Chart.js line chart of total units sold per day, last 90 days.
+   - **Sales trend**: a Chart.js line chart with three controls above it that update the chart without reloading the page (htmx; without JavaScript the page reloads): **Show** (Units sold / Sales (£), the VAT-inclusive revenue, with a small grey note saying so), **Period** (7 days · 30 days · 3 months · 6 months · 1 year; one point per day up to 3 months, one per week for 6 months and 1 year, weeks counted back from today) and **Product** ("All products" or one SKU from the Stock tab, listed by SKU). Defaults: Units sold, 30 days, All products. The period total is shown next to the title (e.g. "412 units" or "£5,230").
    - **Top movers**: biggest rises and drops in units sold, last 30 days vs the previous 30 days, with % change ("new" when nothing sold before). SKUs with fewer than 5 units in both periods are ignored. Up to 5 each.
    - **Best sellers**: top 5 SKUs by units sold in the last 30 days.
    - If nothing is ticked: a friendly message (linking to Products for admins).
 3. **Stock** (`/stock`): SKUs ticked "Show in Stock" on the Products tab, except archived ones, one card per SKU in the SKU row layout. **No totals** across SKUs. At the top: a **search box** (SKU or title, filters as you type) and a **sort** dropdown: **Low stock first** (fewest days left; SKUs with no recent sales last) or **Best selling first** (most units sold in the last 30 days). Each card shows:
-   - **Status**: the coloured dot and label, days left and run-out date (or "no recent sales"), and "check manually" for low-confidence forecasts.
+   - **Status**: just the coloured **dot** next to the SKU (hover or long-press for the label). Days left, dates and the suggested order are on the SKU page and the Overview.
    - **Stock** in small boxes (3 per row on a phone, 4 on wider screens) with short labels and the full name as a tooltip, in this order: **Avail** (Available), **Resv** (Reserved), **Inbound**, **Unfulf.** (Unfulfillable), **Storage** (0 for now), **Transit** (In transit) and **Production** (In production). Transit and Production show "N/A" until the Shipments and Production tabs exist. Every label fits on one line, uncut, at 360px wide.
    - **Forecast (90 days)**: units expected to sell in the next 90 days, with a **High / Medium / Low confidence** badge (section 8).
-   - **Units sold in last**: 7 days · 30 days · 3 months · 6 months · 1 year (today included); 3 boxes per row on a phone. The SKU page shows the same boxes with the same wording.
+   - **Units sold**: a small table, rows **Amazon** · **eBay** · **TikTok Shop**, columns **7d · 30d · 3m · 6m · 1y** (today included). Amazon shows the real figures; channels with no sales yet (eBay, TikTok Shop) show 0 in grey. Fits 360px with no sideways scrolling. The SKU page shows the same table.
    - A note when the SKU shares a barcode (and so its stock) with another SKU.
    - At the bottom of the page, a short grey footnote marked with an asterisk, explaining in plain English how the forecast, confidence and status are worked out.
    - If nothing is ticked: a friendly message (linking to the Products tab for admins).
@@ -313,7 +314,7 @@ There are no product-level figures: status, cover and order quantities are per S
    - a small **archive icon** (tooltip "Archive"). It opens a confirmation window: "Archive [SKU]? It will be hidden from Products and Stock. You can restore it from Show archived." Confirming removes the row straight away.
 
    At the top: a search box (SKU or title, filters as you type), **"Show only ticked"**, and **"Show archived"**, which lists only archived SKUs, each with a small **restore icon** (tooltip "Restore", no confirmation needed). There is no bulk selection. Inventory managers see the same list without any of these controls. Click a SKU → SKU detail.
-5. **SKU detail**: image, key numbers (ASIN, FNSKU, **GTIN** / EAN / UPC (labelled by type), listing status, parent ASIN), an "Archived" badge if archived, a **Stock status** box (status dot and label, days left, runs out, order by, suggested order, the pipeline it's based on, and "check manually" when relevant), current stock, SKUs sharing its barcode or ASIN, and **Units sold in last** (same boxes as the Stock tab). There is no stock-history table. At the bottom, a **Forecast** section: a dropdown (7 days, 30 days, 3 months, 6 months, 1 year) and a **See forecast** button (htmx; without JavaScript the page reloads with the result). It shows:
+5. **SKU detail**: image, key numbers (ASIN, FNSKU, **GTIN** / EAN / UPC (labelled by type), listing status, parent ASIN), an "Archived" badge if archived, a **Stock status** box (status dot and label, days left, runs out, order by, suggested order, the pipeline it's based on, and "check manually" when relevant), current stock, SKUs sharing its barcode or ASIN, and the **Units sold** table (same as the Stock tab). There is no stock-history table. At the bottom, a **Forecast** section: a dropdown (7 days, 30 days, 3 months, 6 months, 1 year) and a **See forecast** button (htmx; without JavaScript the page reloads with the result). It shows:
    - the expected units for that period, with the confidence badge;
    - the daily sales rate behind it;
    - a one-line plain-English explanation;

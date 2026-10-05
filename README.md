@@ -60,7 +60,7 @@ Then open https://inventory.homiely.com. The first time, Caddy needs up to a min
 | **Once:** load the last year of sales (30-60 minutes; keeps going if you close the window) | `nohup docker compose exec -T worker python -m worker.jobs backfill_sales > ~/backfill.log 2>&1 &` then watch with `tail -f ~/backfill.log` (Ctrl+C stops watching, not the backfill) |
 | Watch the worker's log | `docker compose logs -f worker` |
 | Watch Caddy's log (HTTPS problems) | `docker compose logs -f caddy` |
-| Run the tests (they use a throwaway database, never the real one) | `docker compose run --rm web pytest` |
+| Run the tests (they use a throwaway database, never the real one) | `docker compose build web` then `docker compose run --rm web pytest -q` (the build makes sure the latest code is tested) |
 | Back up the database now | `/opt/homiely-insights/scripts/backup.sh` |
 | Stop everything | `docker compose down` (your data is kept) |
 
