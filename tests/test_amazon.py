@@ -93,25 +93,37 @@ LISTINGS_HEADER = (
 )
 
 
-def _listing(name, sku, asin, status):
-    return f"{name}\t\t123\t{sku}\t9.99\t\t2025-01-01\ty\t1\t\t11\t{asin}\t\t\t{asin}\tAMAZON_EU\t{status}"
+def _listing(name, sku, asin, status, channel="AMAZON_EU"):
+    return f"{name}\t\t123\t{sku}\t9.99\t\t2025-01-01\ty\t1\t\t11\t{asin}\t\t\t{asin}\t{channel}\t{status}"
 
 
 def test_parse_listings():
     text = "\n".join(
         [
-            "\ufeff" + LISTINGS_HEADER,
+            "﻿" + LISTINGS_HEADER,
             _listing("Grow Bags Orange", "BPB-2P-O", "B0CHILD001", "Active"),
-            _listing("Grow Bags Red", "BPB-2P-R", "B0CHILD002", "Inactive"),
-            _listing("Grow Bags", "BPB-PARENT", "B0PARENT01", "Incomplete"),
+            _listing("Grow Bags Red", "BPB-2P-R", "B0CHILD002", "Inactive", channel="DEFAULT"),
+            _listing("Grow Bags", "BPB-PARENT", "B0PARENT01", "Incomplete", channel=""),
             _listing("", "", "", "Active"),  # blank row is skipped
         ]
     )
     assert amazon.parse_listings(text) == [
-        {"seller_sku": "BPB-2P-O", "asin": "B0CHILD001", "title": "Grow Bags Orange", "status": "active"},
-        {"seller_sku": "BPB-2P-R", "asin": "B0CHILD002", "title": "Grow Bags Red", "status": "inactive"},
-        {"seller_sku": "BPB-PARENT", "asin": "B0PARENT01", "title": "Grow Bags", "status": "inactive"},
+        {"seller_sku": "BPB-2P-O", "asin": "B0CHILD001", "title": "Grow Bags Orange", "status": "active",
+         "fulfillment_channel": "FBA"},
+        {"seller_sku": "BPB-2P-R", "asin": "B0CHILD002", "title": "Grow Bags Red", "status": "inactive",
+         "fulfillment_channel": "FBM"},
+        {"seller_sku": "BPB-PARENT", "asin": "B0PARENT01", "title": "Grow Bags", "status": "inactive",
+         "fulfillment_channel": None},
     ]
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [("AMAZON_EU", "FBA"), ("AMAZON_NA", "FBA"), ("amazon_eu", "FBA"), ("DEFAULT", "FBM"),
+     (" default ", "FBM"), ("", None), (None, None), ("SOMETHING_ELSE", None)],
+)
+def test_fulfillment_from_channel(value, expected):
+    assert amazon.fulfillment_from_channel(value) == expected
 
 
 def test_parse_listings_rejects_unexpected_report():

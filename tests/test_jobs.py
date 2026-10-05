@@ -1,6 +1,7 @@
 from datetime import date, timedelta
 from decimal import Decimal
 
+import pytest
 from sqlalchemy import select
 
 from app.models import DailySales, InventorySnapshot, Product, Sku
@@ -122,8 +123,16 @@ def test_merge_listings_active_in_any_marketplace():
     uk = [{"seller_sku": "A", "asin": "B0A", "title": None, "status": "inactive"}]
     fr = [{"seller_sku": "A", "asin": None, "title": "Titre", "status": "active"}]
     assert jobs.merge_listings([uk, fr]) == [
-        {"seller_sku": "A", "asin": "B0A", "title": "Titre", "listing_status": "active"}
+        {"seller_sku": "A", "asin": "B0A", "title": "Titre", "listing_status": "active", "fulfillment_channel": None}
     ]
+
+
+def test_merge_listings_fba_wins():
+    uk = [{"seller_sku": "A", "asin": "B0A", "title": "T", "status": "active", "fulfillment_channel": "FBM"}]
+    fr = [{"seller_sku": "A", "asin": "B0A", "title": "T", "status": "active", "fulfillment_channel": "FBA"}]
+    assert jobs.merge_listings([uk, fr])[0]["fulfillment_channel"] == "FBA"
+    assert jobs.merge_listings([fr, uk])[0]["fulfillment_channel"] == "FBA"
+    assert jobs.merge_listings([uk])[0]["fulfillment_channel"] == "FBM"
 
 
 # ---------------------------------------------------------------- sales
@@ -178,20 +187,80 @@ def test_sync_sales_replaces_the_last_three_days(db, monkeypatch):
     assert by_day[("NEW-SKU", date(2026, 10, 4))].currency == "GBP"  # filled in when blank
 
 
-def test_backfill_covers_a_year_in_30_day_chunks_with_pauses(monkeypatch):
+def test_backfill_goes_back_newest_first_in_30_day_chunks_with_pauses(db, monkeypatch):
     today = date(2026, 10, 5)
     monkeypatch.setattr(jobs, "_local_today", lambda: today)
     ranges, sleeps = [], []
     monkeypatch.setattr(jobs, "_sync_sales_range", lambda m, a, b: ranges.append((m, a, b)) or 1)
 
-    assert jobs._backfill_sales(sleep=sleeps.append) == len(ranges)
-    assert ranges[0][1] == today - timedelta(days=365)
-    assert ranges[-1][2] == today + timedelta(days=1)
+    assert jobs._backfill_sales(1, sleep=sleeps.append) == len(ranges)
+    assert ranges[0][2] == today + timedelta(days=1)  # newest month first
+    assert ranges[-1][1] == today - timedelta(days=365)
     assert all(b - a <= timedelta(days=30) for _, a, b in ranges)
-    assert all(ranges[i][2] == ranges[i + 1][1] for i in range(len(ranges) - 1))  # no gaps
+    assert all(ranges[i][1] == ranges[i + 1][2] for i in range(len(ranges) - 1))  # no gaps
     assert {m for m, _, _ in ranges} == {"UK"}
     assert len(ranges) == 13
     assert sleeps == [60] * 12  # a pause between chunks, not before the first
+
+
+def test_backfill_defaults_to_five_years_at_most(db, monkeypatch):
+    today = date(2026, 10, 5)
+    monkeypatch.setattr(jobs, "_local_today", lambda: today)
+    ranges = []
+    monkeypatch.setattr(jobs, "_sync_sales_range", lambda m, a, b: ranges.append((a, b)) or 1)
+    jobs._backfill_sales(sleep=lambda s: None)
+    assert ranges[-1][0] == today - timedelta(days=365 * 5)
+    ranges.clear()
+    jobs._backfill_sales(9, sleep=lambda s: None)  # capped at 5
+    assert ranges[-1][0] == today - timedelta(days=365 * 5)
+
+
+def test_backfill_stops_when_amazon_refuses_older_dates(db, monkeypatch):
+    today = date(2026, 10, 5)
+    monkeypatch.setattr(jobs, "_local_today", lambda: today)
+    calls = []
+
+    def sync(m, a, b):
+        calls.append(a)
+        if len(calls) == 4:
+            raise RuntimeError("Report ended with status FATAL")
+        return 1
+
+    monkeypatch.setattr(jobs, "_sync_sales_range", sync)
+    assert jobs._backfill_sales(5, sleep=lambda s: None) == 3
+    assert len(calls) == 4  # stopped, didn't carry on into older months
+
+
+def test_backfill_still_raises_other_errors(db, monkeypatch):
+    monkeypatch.setattr(jobs, "_local_today", lambda: date(2026, 10, 5))
+
+    def sync(m, a, b):
+        raise ConnectionError("network down")
+
+    monkeypatch.setattr(jobs, "_sync_sales_range", sync)
+    with pytest.raises(ConnectionError):
+        jobs._backfill_sales(1, sleep=lambda s: None)
+
+
+def test_backfill_stops_after_six_empty_months(db, monkeypatch, capsys):
+    today = date(2026, 10, 5)
+    monkeypatch.setattr(jobs, "_local_today", lambda: today)
+    calls = []
+
+    def sync(m, a, b):
+        calls.append(a)
+        return 5 if len(calls) <= 3 else 0  # three months of orders, then nothing
+
+    monkeypatch.setattr(jobs, "_sync_sales_range", sync)
+    assert jobs._backfill_sales(5, sleep=lambda s: None) == 15
+    assert len(calls) == 3 + 6
+    assert "Sales history now starts on" in capsys.readouterr().out
+
+
+def test_amazon_refuses_dates():
+    assert jobs._amazon_refuses_dates(RuntimeError("Report ended with status FATAL"))
+    assert jobs._amazon_refuses_dates(ValueError("Invalid dataStartTime"))
+    assert not jobs._amazon_refuses_dates(ConnectionError("timeout"))
 
 
 def test_day_chunks():

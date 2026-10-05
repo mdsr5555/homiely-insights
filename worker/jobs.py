@@ -7,7 +7,8 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, select, text
+from sp_api.base.exceptions import SellingApiBadRequestException
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -187,7 +188,8 @@ def _sync_inventory() -> int:
 
 
 def merge_listings(per_marketplace: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
-    """One row per seller SKU: active if active in any enabled marketplace."""
+    """One row per seller SKU: active if active in any enabled marketplace; FBA if Amazon
+    fulfils it in any enabled marketplace."""
     merged: dict[str, dict[str, Any]] = {}
     for listings in per_marketplace:
         for row in listings:
@@ -196,6 +198,9 @@ def merge_listings(per_marketplace: list[list[dict[str, Any]]]) -> list[dict[str
                 current["status"] = "active"
             current["asin"] = current["asin"] or row["asin"]
             current["title"] = current["title"] or row["title"]
+            channel = row.get("fulfillment_channel")
+            if channel == "FBA" or not current.get("fulfillment_channel"):
+                current["fulfillment_channel"] = channel
     for row in merged.values():
         row["listing_status"] = row.pop("status")
     return list(merged.values())
@@ -209,13 +214,15 @@ def _sync_listings() -> int:
         per_marketplace.append(listings)
     rows = merge_listings(per_marketplace)
     with session_scope() as session:
-        _upsert_skus(session, rows, ("asin", "title", "listing_status"))
+        _upsert_skus(session, rows, ("asin", "title", "listing_status", "fulfillment_channel"))
     refresh_catalog(only_unchecked=False)
     return len(rows)
 
 
 SALES_SYNC_DAYS = 3  # orders change after the fact (cancellations), so re-read 3 days
-BACKFILL_DAYS = 365
+BACKFILL_YEARS = 5  # how far back backfill_sales tries by default
+BACKFILL_MAX_YEARS = 5
+EMPTY_CHUNKS_TO_STOP = 6  # six 30-day chunks in a row with no orders: history has run out
 BACKFILL_CHUNK_DAYS = 30  # the most the orders report allows at once
 BACKFILL_PAUSE_SECONDS = 60  # createReport allows about one request a minute
 
@@ -299,16 +306,59 @@ def _sync_sales() -> int:
     )
 
 
-def _backfill_sales(sleep: Callable[[float], None] = time.sleep) -> int:
+def _amazon_refuses_dates(exc: Exception) -> bool:
+    """Amazon's "that start date is too far back" answer: a 400 error, or a report that
+    ends FATAL. (Backfill can be run again, so stopping early is never harmful.)"""
+    text = str(exc).lower()
+    return (
+        isinstance(exc, SellingApiBadRequestException)
+        or "datastarttime" in text
+        or "status fatal" in text
+    )
+
+
+def sales_history_start() -> date | None:
+    with session_scope() as session:
+        return session.scalar(select(func.min(DailySales.date)))
+
+
+def _backfill_sales(
+    years: int = BACKFILL_YEARS, sleep: Callable[[float], None] = time.sleep
+) -> int:
+    """Load sales history going back up to `years` years, newest month first.
+
+    It stops early when Amazon refuses older dates, or after EMPTY_CHUNKS_TO_STOP months
+    in a row with no orders at all (the history has run out). Safe to run again: each
+    chunk replaces its days.
+    """
+    years = max(1, min(int(years), BACKFILL_MAX_YEARS))
     today = _local_today()
-    chunks = day_chunks(today - timedelta(days=BACKFILL_DAYS), today + timedelta(days=1))
+    chunks = day_chunks(today - timedelta(days=365 * years), today + timedelta(days=1))[::-1]
     rows = 0
     for marketplace in get_settings().marketplaces:
+        empty_run = 0
         for i, (first_day, end_day) in enumerate(chunks):
             if i:
                 sleep(BACKFILL_PAUSE_SECONDS)
-            log.info("backfill_sales %s: chunk %s of %s", marketplace, i + 1, len(chunks))
-            rows += _sync_sales_range(marketplace, first_day, end_day)
+            log.info(
+                "backfill_sales %s: chunk %s of %s (%s to %s)",
+                marketplace, i + 1, len(chunks), first_day, end_day - timedelta(days=1),
+            )
+            try:
+                written = _sync_sales_range(marketplace, first_day, end_day)
+            except Exception as exc:
+                if _amazon_refuses_dates(exc):
+                    log.info("Amazon has no order data before %s: stopping here", end_day)
+                    break
+                raise
+            rows += written
+            empty_run = 0 if written else empty_run + 1
+            if empty_run >= EMPTY_CHUNKS_TO_STOP:
+                log.info("No orders for %s months before %s: stopping here", EMPTY_CHUNKS_TO_STOP, end_day)
+                break
+    start = sales_history_start()
+    log.info("Sales history now starts on %s", start or "(no sales found)")
+    print(f"Sales history now starts on {start or '(no sales found)'}")
     return rows
 
 
@@ -324,20 +374,23 @@ def sync_sales() -> bool:
     return _run_job("sync_sales", _sync_sales)
 
 
-def backfill_sales() -> bool:
-    return _run_job("backfill_sales", _backfill_sales)
+def backfill_sales(years: int = BACKFILL_YEARS) -> bool:
+    return _run_job("backfill_sales", lambda: _backfill_sales(years))
 
 
 JOBS: dict[str, Callable[[], bool]] = {
     "sync_inventory": sync_inventory,
     "sync_listings": sync_listings,
     "sync_sales": sync_sales,
-    "backfill_sales": backfill_sales,  # run once by hand; takes about 30-60 minutes
+    "backfill_sales": backfill_sales,  # by hand: up to 5 years, about 1-2 hours
 }
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    if len(sys.argv) != 2 or sys.argv[1] not in JOBS:
-        sys.exit(f"Usage: python -m worker.jobs [{'|'.join(JOBS)}]")
-    sys.exit(0 if JOBS[sys.argv[1]]() else 1)
+    args = sys.argv[1:]
+    if not args or args[0] not in JOBS or (len(args) > 1 and args[0] != "backfill_sales") or len(args) > 2:
+        sys.exit(f"Usage: python -m worker.jobs [{'|'.join(JOBS)}]   (backfill_sales takes an optional number of years, 1-5)")
+    if args[0] == "backfill_sales" and len(args) == 2:
+        sys.exit(0 if backfill_sales(int(args[1])) else 1)
+    sys.exit(0 if JOBS[args[0]]() else 1)

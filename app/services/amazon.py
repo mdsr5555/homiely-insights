@@ -181,8 +181,19 @@ def _read_flat_file(text: str) -> csv.DictReader:
     return reader
 
 
+def fulfillment_from_channel(value: str | None) -> str | None:
+    """The listings report's fulfillment-channel: AMAZON_EU / AMAZON_NA ... = FBA, DEFAULT = FBM."""
+    value = (value or "").strip().upper()
+    if value.startswith("AMAZON"):
+        return "FBA"
+    if value == "DEFAULT":
+        return "FBM"
+    return None
+
+
 def parse_listings(text: str) -> list[dict[str, Any]]:
-    """Rows of the listings report -> seller_sku, asin, title, status (active/inactive)."""
+    """Rows of the listings report -> seller_sku, asin, title, status (active/inactive),
+    fulfillment_channel (FBA / FBM)."""
     reader = _read_flat_file(text)
     if reader.fieldnames is None:
         return []
@@ -201,6 +212,7 @@ def parse_listings(text: str) -> list[dict[str, Any]]:
                 "asin": (row.get("asin1") or "").strip() or None,
                 "title": (row.get("item-name") or "").strip() or None,
                 "status": "active" if status == "active" else "inactive",
+                "fulfillment_channel": fulfillment_from_channel(row.get("fulfillment-channel")),
             }
         )
     return listings

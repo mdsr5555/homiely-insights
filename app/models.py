@@ -81,6 +81,8 @@ class Sku(Base):
     # else UPC. gtin_type says which, for the label on the SKU page.
     gtin: Mapped[str | None] = mapped_column(String(20))
     gtin_type: Mapped[str | None] = mapped_column(String(10))
+    # "FBA" (Amazon ships it) or "FBM" (we ship it), from the listings report.
+    fulfillment_channel: Mapped[str | None] = mapped_column(String(3))
     # Ticked on the Products tab: the SKU appears on the Overview.
     show_in_overview: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="false"
@@ -317,3 +319,216 @@ class SyncRun(Base):
     status: Mapped[str] = mapped_column(String(20))  # running / success / failed
     rows: Mapped[int | None] = mapped_column(Integer)
     error: Mapped[str | None] = mapped_column(Text)
+
+
+# ---------------------------------------------------------------- suppliers and orders
+
+SUPPLIER_TYPES = {"goods": "Goods supplier", "forwarder": "Freight forwarder"}
+CURRENCIES = ("USD", "CNY", "GBP")
+CURRENCY_SYMBOLS = {"USD": "$", "CNY": "¥", "GBP": "£"}
+
+# Purchase order statuses, in the order an order normally moves through them.
+ORDER_STATUSES = {
+    "draft": "Draft",
+    "confirmed": "Confirmed",
+    "in_production": "In production",
+    "ready": "Ready",
+    "partly_shipped": "Partly shipped",
+    "shipped": "Shipped",
+    "closed": "Closed",
+    "cancelled": "Cancelled",
+}
+# Units on these orders are "in production" for the Stock tab.
+PRODUCTION_STATUSES = ("confirmed", "in_production", "ready")
+
+
+class Supplier(Base):
+    """One master list: goods suppliers (orders) and freight forwarders (shipments, later)."""
+
+    __tablename__ = "suppliers"
+    __table_args__ = (
+        CheckConstraint(_in("type", tuple(SUPPLIER_TYPES)), name="type_valid"),
+        CheckConstraint(
+            "default_currency IS NULL OR " + _in("default_currency", CURRENCIES), name="currency_valid"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    type: Mapped[str] = mapped_column(String(10))
+    name: Mapped[str] = mapped_column(String(200))
+    company: Mapped[str | None] = mapped_column(String(200))
+    address: Mapped[str | None] = mapped_column(Text)
+    city: Mapped[str | None] = mapped_column(String(100))
+    country: Mapped[str | None] = mapped_column(String(100))
+    contact_person: Mapped[str | None] = mapped_column(String(200))
+    email: Mapped[str | None] = mapped_column(String(320))
+    phone: Mapped[str | None] = mapped_column(String(100))  # phone or WeChat
+    website: Mapped[str | None] = mapped_column(String(500))  # website or Alibaba link
+    notes: Mapped[str | None] = mapped_column(Text)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    # Goods suppliers only.
+    default_currency: Mapped[str | None] = mapped_column(String(3))
+    default_production_days: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    @property
+    def type_label(self) -> str:
+        return SUPPLIER_TYPES.get(self.type, self.type)
+
+
+class PurchaseOrder(Base):
+    __tablename__ = "purchase_orders"
+    __table_args__ = (
+        CheckConstraint(_in("status", tuple(ORDER_STATUSES)), name="status_valid"),
+        CheckConstraint(_in("currency", CURRENCIES), name="currency_valid"),
+        CheckConstraint(
+            "deposit_type IS NULL OR deposit_type IN ('percent', 'amount')", name="deposit_type_valid"
+        ),
+        UniqueConstraint("year", "seq", name="uq_purchase_orders_year_seq"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    po_number: Mapped[str] = mapped_column(String(20), unique=True)  # PO-YYYY-NNN
+    year: Mapped[int] = mapped_column(Integer)
+    seq: Mapped[int] = mapped_column(Integer)
+    supplier_id: Mapped[int] = mapped_column(ForeignKey("suppliers.id"))
+    order_date: Mapped[dt.date] = mapped_column(Date)
+    currency: Mapped[str] = mapped_column(String(3))
+    status: Mapped[str] = mapped_column(String(20), default="draft", server_default="draft")
+    deposit_type: Mapped[str | None] = mapped_column(String(10))  # percent / amount
+    deposit_value: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    deposit_paid_date: Mapped[dt.date | None] = mapped_column(Date)
+    balance_paid_date: Mapped[dt.date | None] = mapped_column(Date)
+    expected_ready_date: Mapped[dt.date | None] = mapped_column(Date)
+    notes: Mapped[str | None] = mapped_column(Text)
+    packaging_notes: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    supplier: Mapped[Supplier] = relationship()
+    lines: Mapped[list["PurchaseOrderLine"]] = relationship(
+        back_populates="order", cascade="all, delete-orphan", order_by="PurchaseOrderLine.position"
+    )
+    history: Mapped[list["PurchaseOrderHistory"]] = relationship(
+        cascade="all, delete-orphan", order_by="PurchaseOrderHistory.id"
+    )
+    attachments: Mapped[list["PurchaseOrderAttachment"]] = relationship(
+        cascade="all, delete-orphan", order_by="PurchaseOrderAttachment.id"
+    )
+
+    @property
+    def status_label(self) -> str:
+        return ORDER_STATUSES.get(self.status, self.status)
+
+    @property
+    def total_units(self) -> int:
+        return sum(line.units for line in self.lines)
+
+    @property
+    def total_value(self) -> Decimal:
+        return sum((line.line_total for line in self.lines), Decimal("0"))
+
+    @property
+    def deposit_amount(self) -> Decimal:
+        if not self.deposit_value:
+            return Decimal("0")
+        if self.deposit_type == "percent":
+            return (self.total_value * self.deposit_value / 100).quantize(Decimal("0.01"))
+        return self.deposit_value
+
+    @property
+    def balance_amount(self) -> Decimal:
+        return self.total_value - self.deposit_amount
+
+
+class PurchaseOrderLine(Base):
+    __tablename__ = "purchase_order_lines"
+    __table_args__ = (
+        CheckConstraint("units > 0", name="units_positive"),
+        CheckConstraint("unit_price >= 0", name="price_not_negative"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("purchase_orders.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    sku_id: Mapped[int] = mapped_column(ForeignKey("skus.id"))
+    units: Mapped[int] = mapped_column(Integer)
+    unit_price: Mapped[Decimal] = mapped_column(Numeric(12, 4))
+    units_per_carton: Mapped[int | None] = mapped_column(Integer)
+    carton_length_cm: Mapped[Decimal | None] = mapped_column(Numeric(7, 1))
+    carton_width_cm: Mapped[Decimal | None] = mapped_column(Numeric(7, 1))
+    carton_height_cm: Mapped[Decimal | None] = mapped_column(Numeric(7, 1))
+    carton_weight_kg: Mapped[Decimal | None] = mapped_column(Numeric(7, 2))
+    # Planned split (optional): where the units are meant to go.
+    split_amazon_uk: Mapped[int | None] = mapped_column(Integer)
+    split_amazon_fr: Mapped[int | None] = mapped_column(Integer)
+    split_private_uk: Mapped[int | None] = mapped_column(Integer)
+    # Filled in by shipments later; 0 for now.
+    shipped_units: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+    order: Mapped[PurchaseOrder] = relationship(back_populates="lines")
+    sku: Mapped[Sku] = relationship()
+
+    @property
+    def line_total(self) -> Decimal:
+        return (Decimal(self.units) * (self.unit_price or Decimal("0"))).quantize(Decimal("0.01"))
+
+    @property
+    def remaining_units(self) -> int:
+        return max(self.units - (self.shipped_units or 0), 0)
+
+    @property
+    def allocated_units(self) -> int:
+        return sum(x or 0 for x in (self.split_amazon_uk, self.split_amazon_fr, self.split_private_uk))
+
+    @property
+    def unallocated_units(self) -> int:
+        return self.units - self.allocated_units
+
+
+class PurchaseOrderHistory(Base):
+    """Status changes on an order: who changed it, when, from what to what."""
+
+    __tablename__ = "purchase_order_history"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("purchase_orders.id", ondelete="CASCADE"))
+    from_status: Mapped[str | None] = mapped_column(String(20))
+    to_status: Mapped[str] = mapped_column(String(20))
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    user_name: Mapped[str | None] = mapped_column(String(200))  # kept if the user is deleted
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    @property
+    def from_label(self) -> str | None:
+        return ORDER_STATUSES.get(self.from_status, self.from_status) if self.from_status else None
+
+    @property
+    def to_label(self) -> str:
+        return ORDER_STATUSES.get(self.to_status, self.to_status)
+
+
+class PurchaseOrderAttachment(Base):
+    """A file on an order (PDF, JPG, PNG). The file lives in the uploads volume, not here."""
+
+    __tablename__ = "purchase_order_attachments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("purchase_orders.id", ondelete="CASCADE"))
+    filename: Mapped[str] = mapped_column(String(255))  # as uploaded, for display
+    stored_name: Mapped[str] = mapped_column(String(100))  # random name on disk
+    content_type: Mapped[str] = mapped_column(String(50))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    uploaded_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
