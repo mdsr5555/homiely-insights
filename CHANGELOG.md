@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.2.0 (unreleased)
+## v0.2.0 (2026-10-05)
 
 Web app basics, plus sales and forecasting (brought forward from v0.4).
 
@@ -60,6 +60,8 @@ Web app basics, plus sales and forecasting (brought forward from v0.4).
 - `scripts/set_role.py`; `scripts/create_user.py` takes `--name` and `--role`.
 - Migrations `0002`-`0006`. The `products` and `forecast_settings` tables are kept but unused.
 - Caddy serves the app over HTTPS at `APP_DOMAIN`, with security headers.
+- **Owner's guide** (`docs/GUIDE.md`): how the app works, every tab, users and roles, where
+  things live, configuration, a step-by-step runbook, and how to release.
 - `scripts/backup.sh`: nightly database backup, kept 14 days.
 
 ## v0.1.0 (2026-10-02)

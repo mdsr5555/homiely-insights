@@ -1,7 +1,11 @@
 # Homiely Insights
 
-Private stock and reorder dashboard for Homiely's Amazon UK and FR listings.
-See [PLAN.md](PLAN.md) for the full brief and [CHANGELOG.md](CHANGELOG.md) for progress.
+Private stock, sales and forecast dashboard for Homiely's Amazon listings (UK for now).
+
+**New here? Start with the [owner's guide](docs/GUIDE.md)**: what the app does, how it
+works, every tab, users and roles, where things live, and a step-by-step runbook.
+See [PLAN.md](PLAN.md) for the full technical plan and [CHANGELOG.md](CHANGELOG.md) for what
+changed in each version.
 
 Everything runs in Docker: database, web app, background worker and Caddy (HTTPS).
 
@@ -33,9 +37,10 @@ Run these on the VPS, in `/opt/homiely-insights`.
 4. Set up nightly backups (03:00, kept 14 days). Run `sudo crontab -e` and add:
    `0 3 * * * /opt/homiely-insights/scripts/backup.sh >> /var/log/homiely-backup.log 2>&1`
 
-**Every update:**
+**Every update** (the server runs the released `main` branch):
 ```
 cd /opt/homiely-insights
+git checkout main
 git pull
 docker compose up -d --build
 docker compose exec web alembic upgrade head

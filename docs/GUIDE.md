@@ -1,0 +1,611 @@
+# Homiely Insights: owner's guide
+
+This guide explains what the app does, how it works, and how to look after it. It's written
+for someone who isn't a developer. Every command is given in full, so you can copy and paste it.
+
+**Contents**
+
+1. [What the app does](#1-what-the-app-does)
+2. [How it works](#2-how-it-works)
+3. [The tabs, and how the numbers are worked out](#3-the-tabs-and-how-the-numbers-are-worked-out)
+4. [Users and roles](#4-users-and-roles)
+5. [Where things live](#5-where-things-live)
+6. [Runbook: how to do common jobs](#6-runbook-how-to-do-common-jobs)
+7. [Configuration (`.env`)](#7-configuration-env)
+8. [Development workflow and releases](#8-development-workflow-and-releases)
+
+---
+
+## 1. What the app does
+
+Homiely Insights is a private website for **Homiely** (Shopping Centre Limited). It shows,
+on one screen that also works on a phone:
+
+- how much stock each product has at Amazon UK;
+- how many units each product sold in the last week, month, 3 months, 6 months and year;
+- how many units each product is likely to sell next, and whether the stock will last.
+
+It replaces checking Amazon Seller Central by hand. It reads data from Amazon automatically;
+you never need to type stock or sales figures in.
+
+**Who it's for:** you (the owner) and a few staff. Each person has their own login and a
+**role** that controls what they can do (see [section 4](#4-users-and-roles)).
+
+**Address:** https://inventory.homiely.com
+
+**Marketplaces:** Amazon UK only for now. Amazon France is built in but switched off (see
+`ENABLED_MARKETPLACES` in [section 7](#7-configuration-env)).
+
+---
+
+## 2. How it works
+
+### The four parts (Docker services)
+
+The app runs on your Hostinger VPS as four small programs ("services"), started together by
+Docker. Think of them as four workers in one office:
+
+| Service | What it does | In plain English |
+|---|---|---|
+| **db** | PostgreSQL database | The filing cabinet. Holds every SKU, stock count, daily sale, user and setting. |
+| **web** | The website (FastAPI) | The front desk. Builds the pages you see and handles logins and buttons. |
+| **worker** | Background jobs (APScheduler) | The clerk who phones Amazon on a timetable and files what it hears. |
+| **caddy** | Web server with HTTPS | The doorman. Answers `https://inventory.homiely.com`, keeps the padlock certificate up to date, and passes visitors to **web**. |
+
+Only **caddy** can be reached from the internet (ports 80 and 443). The database and the
+website itself only accept connections from inside the server.
+
+### How data gets from Amazon to your screen
+
+```
+Amazon (SP-API)
+   │  the worker asks Amazon on a timetable
+   ▼
+worker  ──writes──►  db (database)  ◄──reads──  web  ──►  caddy  ──►  your browser
+```
+
+The worker runs these jobs by itself:
+
+| Job | When | What it fetches |
+|---|---|---|
+| **sync_listings** | Every day at 05:00, and when the worker starts | Your full list of Amazon listings (every SKU, active or not, with its title). Then it asks Amazon's catalogue which ASINs are "parents" (so they're hidden) and fetches each product's main image. |
+| **sync_inventory** | Every 2 hours, and when the worker starts | Current FBA stock for every SKU: available, reserved, inbound, unfulfillable. |
+| **sync_sales** | Every day at 06:00 | Orders from the last 3 days, totalled into units sold per SKU per day. It re-reads 3 days because orders change after the fact (for example, cancellations). |
+| **backfill_sales** | Only when you run it by hand, normally once | The last 365 days of orders, so the sales figures and forecasts have a full year of history. |
+
+Each run is recorded and shown in **Settings → Amazon sync** (success or failure, and how
+many rows).
+
+**Privacy:** the orders report from Amazon contains some buyer details (for example, the
+delivery town). The app never reads or stores those. It keeps only SKU-level numbers:
+units, number of orders and revenue per day.
+
+---
+
+## 3. The tabs, and how the numbers are worked out
+
+The top bar has your **logo** (click it for the Overview), the tabs **Stock · Products ·
+Shipments · Production**, a **bell** for notifications, a **gear** for Settings (admins
+only), and your **initials** (click for your name, role and **Log out**). On a narrow phone
+the tabs sit on their own row, or fold into a small menu.
+
+### Overview
+
+A placeholder for future charts ("Charts coming soon").
+
+### Stock
+
+One card for each SKU that has been ticked **Show in Stock** on the Products tab (archived
+SKUs never appear here). Each card shows:
+
+- **Stock**: the latest figures from Amazon UK, updated every 2 hours:
+
+  | Label | Means |
+  |---|---|
+  | **Avail** | Available: ready to sell at Amazon. |
+  | **Resv** | Reserved: being picked for orders, moved between warehouses, or being processed. |
+  | **Inbound** | On its way into Amazon (shipments you've created, in transit or being received). |
+  | **Unfulf.** | Unfulfillable: damaged or otherwise unsellable. Shown in red when above 0. |
+  | **Transit** | Will come from the Shipments tab. Shows N/A for now. |
+  | **In prod.** | Will come from the Production tab. Shows N/A for now. |
+
+- **Forecast**: units expected to sell in the next 60 days, with a **High / Medium / Low
+  confidence** badge (explained below).
+- **Units sold in last**: 7 days · 30 days · 3 months · 6 months · 1 year (today included).
+
+There are deliberately no totals across SKUs, because adding up different products doesn't
+mean anything useful. Hover over (or press and hold) any small label to see its full name.
+The asterisk footnote at the bottom explains the forecast in one paragraph.
+
+### Products
+
+Every SKU listed on Amazon UK, active or inactive (inactive ones are greyed out and marked).
+One row per SKU: picture, SKU, Amazon title, ASIN and UK available stock.
+
+- **Search** by SKU or title (the list updates as you type).
+- **Show only ticked**: just the SKUs on the Stock tab.
+- **Show archived**: just the archived SKUs.
+- **Show in Stock** tick box: puts the SKU on the Stock tab. It saves immediately.
+- **Archive icon** (box): asks "Archive [SKU]? It will be hidden from Products and Stock. You
+  can restore it from Show archived." Archiving is for SKUs you no longer care about.
+- **Restore icon** (circular arrow, in Show archived): brings it back straight away, with its
+  tick kept.
+
+Click a SKU to open its **SKU page**: picture, codes (ASIN, FNSKU, parent ASIN), listing
+status, current stock, units sold, recent stock updates, and a **Forecast** section. Pick
+7 days, 30 days, 3 months, 6 months or 1 year and press **See forecast** to see:
+
+- the expected units;
+- the daily sales rate it's based on;
+- a one-line explanation;
+- whether the current Amazon stock will last, with an estimated run-out date if not.
+
+### Shipments and Production
+
+"Coming soon". Later they'll track stock on its way from suppliers, and stock being made, and
+feed the **Transit** and **In prod.** boxes on the Stock tab.
+
+### Settings (gear icon; admins and super admins only)
+
+- **Logo**: upload a PNG, JPG or WebP (up to 2 MB). It replaces the word "Homiely" in the top
+  bar and appears in emails. You can remove it again.
+- **Users**: invite people and manage them (see [section 4](#4-users-and-roles)).
+- **Amazon sync**: the last 10 sync runs, with any error messages.
+
+### How the numbers are worked out
+
+**Stock** comes straight from Amazon's FBA inventory. The app keeps every reading for 7 days,
+then one reading per day after that.
+
+**Shared barcodes (FNSKU de-duplication).** Amazon stores stock against a barcode (the FNSKU).
+Sometimes two of your SKUs use the same barcode, for example `BPB-2P-O` and `BPB-2P-O - Fr`.
+Amazon then reports the *same* units under both SKUs. The app knows this, so:
+
+- each SKU card shows that shared stock, with a note "shares stock with …";
+- the stock is never added up twice anywhere;
+- when checking whether stock will last, it counts the sales of *all* SKUs sharing that
+  barcode against that one pile of stock.
+
+SKUs with different barcodes are separate stock.
+
+**Forecast.** The app works out an average number of units sold per day:
+
+1. It looks at the last **180 days** of sales (not counting today, which isn't over yet).
+2. It **leaves out days the SKU was out of stock**. A day counts as out of stock when the
+   last stock reading that day showed 0 available. Otherwise stockouts would make demand look
+   lower than it really is.
+3. It splits those days into weeks and works out each week's daily rate.
+4. It gives **recent weeks more weight**. Last week counts fully, a week from 4 weeks ago
+   counts half as much, 8 weeks ago a quarter, and so on.
+5. A new SKU's history starts at its first sale, so it isn't penalised for months before it
+   existed.
+
+The **forecast for N days** = that daily rate × N, rounded to a whole number.
+
+**Does stock last?** (SKU page) The app takes the Amazon stock (available + being processed +
+inbound) and divides it by the daily rate. If that's at least the number of days you picked,
+the stock covers it. If not, the run-out date is today plus that many days.
+
+**Confidence (High / Medium / Low).** Four checks, each worth 0, 1 or 2 points:
+
+| Check | 2 points | 1 point |
+|---|---|---|
+| Days of sales history used | 90 or more | 30 or more |
+| Units sold in those days | 100 or more | 20 or more |
+| How steady sales are from week to week | very steady | fairly steady |
+| Share of days out of stock | 10% or less | 30% or less |
+
+7–8 points is **High**, 4–6 **Medium**, 0–3 **Low**. Less than 30 days of history is always
+**Low**.
+
+The forecast uses fixed defaults for now: lead time 60 days, safety stock 14 days, target
+cover 90 days, and the 180-day history window.
+
+---
+
+## 4. Users and roles
+
+### The three roles
+
+| Role | Can do |
+|---|---|
+| **Super admin** | Everything, including managing other super admins and approving password resets. |
+| **Admin** | Everything except creating, renaming, changing, disabling or deleting super admins (and they can't make anyone a super admin). |
+| **Inventory manager** | Look at the Overview, Stock, Products, Shipments, Production and SKU pages. They can't tick "Show in Stock", archive or restore, or open Settings. These controls are hidden from them, and refused by the server even if someone tries. |
+
+Safety rules: nobody can change their own role, disable or delete themselves, and there is
+always at least one active super admin.
+
+### Inviting someone
+
+1. Click the **gear** (Settings) → **Users** → **+ Invite someone**.
+2. Enter their name, email and role, then **Invite**.
+3. They get an email with a link to choose a password. The link works **once** and expires
+   after **72 hours**.
+
+If email isn't set up (or the email fails), the link appears on your screen with a **Copy**
+button. Send it to them yourself, for example by WhatsApp.
+
+### Managing someone
+
+Each user row shows their name and role. Click the small **gear** at the end of the row to
+see their email and these options:
+
+- **Rename**: changes their display name.
+- **Change role**: shows their current role, then the options. Pick one and press **Save role**.
+- **Resend invite** (only for people who haven't set a password yet): sends a new link. The
+  old link stops working.
+- **Disable**: they're logged out straight away and can't log in. **Enable** undoes this.
+- **Delete**: asks "Delete [name]? This can't be undone." It permanently removes the account
+  and any open links. If you might want them back, use Disable instead.
+
+On your own row you can only **Rename** yourself.
+
+### Forgotten passwords
+
+1. On the login page, the person clicks **Forgot your password?** and enters their email.
+2. They always see the same message, whether or not the email has an account. This stops
+   strangers finding out who has accounts.
+3. If the account is real, every **super admin** gets a notification (the **bell** shows a
+   number) and an email.
+4. A super admin opens the bell and presses **Reset**. The person is emailed a link to choose
+   a new password. It works once and expires after **24 hours**. Without email set up, the
+   link is shown on screen to pass on.
+5. After they set the new password, they get a confirmation email, and any other logged-in
+   sessions of theirs are logged out.
+
+Too many failed logins (5 per email or 10 per connection in 15 minutes) or too many
+forgot-password requests block further tries for a while.
+
+If **you** (the only super admin) are locked out, use the command line instead (see
+"Create or fix a user" in the runbook).
+
+---
+
+## 5. Where things live
+
+### In the code (the GitHub repository `homiely-insights`)
+
+```
+homiely-insights/
+  app/                 the website
+    main.py              starts the website and lists all the pages
+    config.py            reads the settings from .env
+    models.py            the database tables
+    auth.py              login, logout, forgot / set password, role checks
+    routes/              one file per area: stock, products, skus, overview,
+                         coming_soon (Shipments, Production), settings, users,
+                         notifications, logo
+    services/            the "thinking" parts:
+      amazon.py            talking to Amazon
+      stock.py             stock figures and the shared-barcode rule
+      sales.py             sales totals read from the database
+      forecast.py          forecast and confidence maths
+      accounts.py          roles, invites, password links, reset requests
+      email.py             sending email
+      ratelimit.py         login / reset limits
+      logo.py              the uploaded logo
+      skus.py              which SKUs are shown
+    templates/           the page designs (HTML); templates/email/ = the emails
+  worker/
+    main.py              the timetable (which job runs when)
+    jobs.py              the jobs: sync_listings, sync_inventory, sync_sales, backfill_sales
+  migrations/          step-by-step database changes (Alembic), numbered 0001, 0002, …
+  scripts/
+    create_user.py       create a login or reset a password from the command line
+    set_role.py          change someone's role from the command line
+    backup.sh            the nightly database backup
+  tests/               automatic checks (run with pytest)
+  docs/GUIDE.md        this guide
+  docker-compose.yml   defines the four services
+  Dockerfile           how the web and worker programs are built
+  Caddyfile            HTTPS settings
+  .env.example         list of every setting, with no real values
+  PLAN.md              the full technical plan
+  CHANGELOG.md         what changed in each version
+  README.md            quick start and everyday commands
+```
+
+### On the server
+
+| What | Where |
+|---|---|
+| The app (a copy of the repository) | `/opt/homiely-insights` |
+| Secret settings (passwords, Amazon keys) | `/opt/homiely-insights/.env` (never in git) |
+| Database files | Docker volume `homiely-insights_pgdata` |
+| Uploaded logo | Docker volume `homiely-insights_uploads` (inside the web container at `/data/uploads`) |
+| HTTPS certificates | Docker volumes `homiely-insights_caddy_data` and `_caddy_config` |
+| Database backups | `/opt/backups/insights_YYYY-MM-DD_HHMM.sql.gz` (one a night at 03:00, kept 14 days) |
+| Backup log | `/var/log/homiely-backup.log` |
+
+Docker volumes survive restarts, rebuilds and updates. They're only removed if someone runs
+`docker compose down -v` (**never do that**: the `-v` deletes the database).
+
+---
+
+## 6. Runbook: how to do common jobs
+
+**Before any of these**, connect to the server and go to the app folder:
+
+```
+ssh root@inventory.homiely.com
+cd /opt/homiely-insights
+```
+
+(Use your usual login if it isn't `root`. The exact SSH command is also shown in Hostinger
+hPanel → VPS → your server → Overview.)
+
+### Deploy an update
+
+The server normally runs the `main` branch (the released version).
+
+```
+git checkout main
+git pull
+docker compose up -d --build
+docker compose exec web alembic upgrade head
+```
+
+These commands:
+
+1. make sure you're on the released version;
+2. download the latest code;
+3. rebuild and restart whatever changed (about a minute; the site may blip briefly);
+4. apply any database changes.
+
+Step 4 is always safe to run; if there's nothing to do, it does nothing.
+
+### Run database migrations on their own
+
+```
+docker compose exec web alembic upgrade head
+```
+
+To see which version the database is at: `docker compose exec web alembic current`.
+
+### Run the tests
+
+```
+docker compose run --rm web pytest -q 2>&1 | tail -30
+```
+
+The tests use a throwaway database and never send email, so they're always safe. The last
+line should say `N passed`. If anything says `failed`, don't release; send the output to
+your developer.
+
+### Run a sync now (instead of waiting)
+
+| What | Command |
+|---|---|
+| Listings, parents and images (a few minutes) | `docker compose exec worker python -m worker.jobs sync_listings` |
+| Stock | `docker compose exec worker python -m worker.jobs sync_inventory` |
+| Last 3 days of sales | `docker compose exec worker python -m worker.jobs sync_sales` |
+
+Each one prints what it did, and the result also shows in Settings → Amazon sync.
+
+### Load a year of sales (backfill)
+
+Normally done once, after first setup, or if sales history ever needs rebuilding. It takes
+**30–60 minutes** (Amazon only allows about one report a minute). Don't start it around
+06:00, when the daily sales sync runs.
+
+```
+nohup docker compose exec -T worker python -m worker.jobs backfill_sales > ~/backfill.log 2>&1 &
+tail -f ~/backfill.log
+```
+
+The first line starts it in the background, so it keeps going even if you close the window.
+The second shows its progress; press **Ctrl+C** to stop watching (the backfill carries on).
+It's finished when the last line says `backfill_sales finished: N rows`. It's safe to run
+again: it replaces the days it covers.
+
+### Check the logs
+
+```
+docker compose ps
+docker compose logs --tail=100 worker
+docker compose logs --tail=100 web
+docker compose logs --tail=100 caddy
+docker compose logs --tail=100 db
+```
+
+`docker compose ps` lists the four services; each should say `running` or `Up`. Then pick the
+log of the service you're interested in:
+- **worker**: Amazon syncs;
+- **web**: website errors, email problems;
+- **caddy**: HTTPS or certificate problems;
+- **db**: the database.
+
+Add `-f` (for example `docker compose logs -f worker`) to watch live; press Ctrl+C to stop
+watching.
+
+### Restart services
+
+| What | Command |
+|---|---|
+| Restart the website | `docker compose restart web` |
+| Restart the worker (it runs listings and stock syncs straight after starting) | `docker compose restart worker` |
+| Restart everything | `docker compose restart` |
+| After changing `.env` | `docker compose up -d` |
+
+`restart` doesn't re-read `.env`; `up -d` does.
+
+### Create or fix a user from the command line
+
+Use these if nobody can log in, or for the very first account.
+
+**Create a login, or reset a password:** it asks for the new password twice. A new account
+is a super admin unless you add `--role admin` or `--role inventory_manager`.
+
+```
+docker compose exec web python -m scripts.create_user someone@example.com --name "Their Name"
+```
+
+**Change someone's role:** the roles are `super_admin`, `admin` and `inventory_manager`.
+
+```
+docker compose exec web python -m scripts.set_role someone@example.com admin
+```
+
+### Take a backup now
+
+```
+/opt/homiely-insights/scripts/backup.sh
+ls -lh /opt/backups
+```
+
+### Restore a backup
+
+This **replaces everything in the database** with the backup's contents. Anything changed
+since that backup is lost.
+
+1. Take a fresh backup first, just in case: `/opt/homiely-insights/scripts/backup.sh`
+2. List the backups and pick one: `ls -lh /opt/backups`
+3. Stop the website and worker so nothing writes while you restore:
+   ```
+   docker compose stop web worker
+   ```
+4. Empty the database:
+   ```
+   docker compose exec -T db psql -U homiely -d postgres -c "DROP DATABASE insights;" -c "CREATE DATABASE insights OWNER homiely;"
+   ```
+5. Load the backup (put your chosen file name in):
+   ```
+   gunzip -c /opt/backups/insights_2026-10-05_0300.sql.gz | docker compose exec -T db psql -U homiely -d insights
+   ```
+6. Start everything again and bring the database up to the current version:
+   ```
+   docker compose start web worker
+   docker compose exec web alembic upgrade head
+   ```
+
+### When the Amazon sync fails
+
+1. Look at **Settings → Amazon sync**. The error message is shown under the failed run.
+2. For more detail: `docker compose logs --tail=200 worker`
+3. Common causes:
+
+| What you see | What it means | What to do |
+|---|---|---|
+| A one-off failure, then the next run succeeds | Amazon was briefly unavailable or busy | Nothing. The app retries automatically when Amazon says "slow down". |
+| `SP-API credentials missing` | `SP_CLIENT_ID`, `SP_CLIENT_SECRET` or `SP_REFRESH_TOKEN` is blank in `.env` | Fill them in, then `docker compose up -d`. |
+| `invalid_client` or "client secret" in the error | The app's client secret has expired. Amazon makes you rotate it regularly. | See "Renew the Amazon keys" below, and update `SP_CLIENT_SECRET`. |
+| `invalid_grant`, `Unauthorized` or `Access to requested resource is denied` | The refresh token is no longer valid (the app was re-authorised or revoked), or the app lacks a permission | See "Renew the Amazon keys" below, and update `SP_REFRESH_TOKEN`. |
+| `Access ... denied` only for sales or listings | The app is missing a role in Amazon (for example "Inventory and Order Tracking" for sales, "Product Listing" for listings) | In the Amazon Developer Console, add the role to your app, then re-authorise it and update `SP_REFRESH_TOKEN`. |
+| Report `ended with status FATAL` | Amazon couldn't build the report | Run the sync again later. |
+
+**Renew the Amazon keys:**
+
+1. Log in to **Seller Central** → **Apps and Services** → **Develop Apps**.
+2. Find your app:
+   - **View** (or **LWA credentials**) shows the **Client identifier** (`SP_CLIENT_ID`) and
+     **Client secret** (`SP_CLIENT_SECRET`). If the secret has expired, use **Rotate** /
+     generate a new one.
+   - **Authorize** (the arrow next to the app) gives a new **Refresh token**
+     (`SP_REFRESH_TOKEN`).
+3. On the server, put the new values in `.env`, then save with Ctrl+O, Enter, and exit
+   with Ctrl+X:
+   ```
+   nano .env
+   ```
+4. Apply them and test:
+   ```
+   docker compose up -d
+   docker compose exec worker python -m worker.jobs sync_inventory
+   ```
+5. Check Settings → Amazon sync shows **success**.
+
+### When email doesn't send
+
+The invite or reset link appears on screen instead, so nothing is stuck.
+
+1. Check the `SMTP_` settings in `.env` (see [section 7](#7-configuration-env)).
+2. Look for the reason with `docker compose logs --tail=100 web`.
+3. Common causes:
+   - a wrong mailbox password;
+   - `SMTP_FROM` not matching `SMTP_USER`;
+   - the wrong port: use 465 for Hostinger.
+
+After fixing `.env`, run `docker compose up -d`.
+
+---
+
+## 7. Configuration (`.env`)
+
+All settings live in `/opt/homiely-insights/.env` on the server. **It holds secrets: never
+put it in git, email it, or paste it into chats.** `.env.example` in the repository lists
+every setting with no real values. After changing `.env`, run `docker compose up -d`.
+
+| Setting | What it is |
+|---|---|
+| `POSTGRES_PASSWORD` | Password for the database. Set once; **don't change it** on the live server (the existing database uses it). |
+| `DATABASE_URL` | How the app finds the database. Leave as `postgresql+psycopg://homiely:${POSTGRES_PASSWORD}@db:5432/insights`. |
+| `SP_CLIENT_ID` | Amazon SP-API app "Client identifier" (from Seller Central → Develop Apps). |
+| `SP_CLIENT_SECRET` | Amazon SP-API app "Client secret". Expires periodically and must be rotated. |
+| `SP_REFRESH_TOKEN` | Amazon refresh token from authorising your app on your seller account. Covers UK and FR. |
+| `SESSION_SECRET` | Long random text that protects login cookies. Make one with `openssl rand -hex 32`. Changing it logs everyone out. |
+| `APP_DOMAIN` | The website's address without `https://`: `inventory.homiely.com`. Caddy gets the HTTPS certificate for it. |
+| `TIMEZONE` | `Europe/London`. Decides what counts as "a day" for sales and when the timetable runs. |
+| `ENABLED_MARKETPLACES` | Which Amazon marketplaces to sync and show: `UK` for now; `UK,FR` turns France on. |
+| `SMTP_HOST` | Your mail server, e.g. `smtp.hostinger.com`. Leave blank to switch email off (links are then shown on screen). |
+| `SMTP_PORT` | `465` for Hostinger (secure connection); `587` for most others. |
+| `SMTP_USER` | The full mailbox address the app logs in as, e.g. `contact@homiely.com`. |
+| `SMTP_PASSWORD` | That mailbox's password (not your Hostinger account password). |
+| `SMTP_FROM` | What people see in "From", e.g. `Homiely <contact@homiely.com>`. The address must match `SMTP_USER`. |
+| `APP_BASE_URL` | The full address used in email links: `https://inventory.homiely.com`. |
+| `UPLOAD_DIR` | Optional; where the logo is stored. Leave it out: the default (`/data/uploads`, the uploads volume) is right. |
+
+Amazon settings that aren't in `.env` (they're fixed in the code): region Europe;
+marketplace IDs UK `A1F83G8C2ARO7P` and FR `A13V1IB3VIYZZH`.
+
+---
+
+## 8. Development workflow and releases
+
+### Two branches
+
+- **`main`**: the released, stable version. The live server runs this.
+- **`dev`**: work in progress. New changes go here first.
+
+Changes are made on `dev`, tested (including on the server when needed), and only then
+merged into `main` as a **release**.
+
+### Versions and tags
+
+Each release gets a version number like **v0.2.0**, recorded as a git **tag** and described in
+**CHANGELOG.md**. While work is in progress, CHANGELOG.md has a section marked
+"(unreleased)"; at release time it gets the date.
+
+- The middle number goes up for a new milestone (v0.2.0 → v0.3.0).
+- The last number goes up for a small fix to a release (v0.2.0 → v0.2.1).
+
+### How to release
+
+On the developer's computer:
+
+1. Make sure all tests pass on `dev`.
+2. In CHANGELOG.md, change "(unreleased)" to the date, e.g. `## v0.3.0 (2026-11-01)`, and
+   commit it on `dev`.
+3. Merge and tag:
+   ```
+   git checkout main
+   git pull
+   git merge --no-ff dev -m "Release v0.3.0"
+   git tag -a v0.3.0 -m "v0.3.0: short description"
+   git push origin main v0.3.0
+   git checkout dev
+   git merge --ff-only main
+   git push
+   ```
+   These lines:
+   1. switch to `main`, update it and merge `dev` into it;
+   2. tag the release and push both to GitHub;
+   3. bring `dev` level with `main`, ready for the next changes.
+4. On the server, follow "Deploy an update" in the runbook.
+
+### Where things are written down
+
+- **PLAN.md**: the full technical plan (data model, sync rules, forecast maths, screens).
+- **CHANGELOG.md**: what changed in each version.
+- **README.md**: quick start and everyday commands.
+- **docs/GUIDE.md**: this guide.

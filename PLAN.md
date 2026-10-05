@@ -50,24 +50,32 @@ homiely-insights/
     config.py          # settings from environment variables (pydantic-settings)
     db.py              # engine, session
     models.py          # SQLAlchemy models
-    auth.py            # login, sessions, password hashing
-    routes/            # overview, stock, products, skus, settings, logo (later: storage, shipments)
+    auth.py            # login, sessions, roles check, forgot / set password
+    templating.py      # Jinja2 setup, flash messages, shared template helpers
+    routes/            # overview, stock, products, skus, coming_soon (shipments, production),
+                       # settings, users, notifications, logo
     services/
       forecast.py      # all forecasting / reorder maths (pure functions, unit-tested)
       sales.py         # sales totals and forecast inputs read from the database
       stock.py         # stock levels and the shared-barcode rule
       skus.py          # which SKUs are shown
+      accounts.py      # roles and permissions, invites, set-password links, reset requests
+      email.py         # sending email over SMTP
+      ratelimit.py     # login / forgot-password rate limits
       logo.py          # the uploaded logo
       amazon.py        # SP-API client wrapper
-    templates/         # Jinja2 templates
+    templates/         # Jinja2 templates (email/ holds the email templates)
     static/            # css, js
   worker/
     main.py            # APScheduler entry point
-    jobs.py            # sync_inventory, sync_sales, backfill_sales
+    jobs.py            # sync_listings, sync_inventory, sync_sales, backfill_sales
   migrations/          # Alembic
   scripts/
     create_user.py     # create/reset a login
+    set_role.py        # change a user's role
     backup.sh          # nightly pg_dump
+  docs/
+    GUIDE.md           # plain-English guide and runbook for the owner
   tests/
   Caddyfile
   docker-compose.yml
@@ -362,7 +370,7 @@ The server uses a **read-only GitHub deploy key**.
 - Done when: running locally, the worker fills `skus` and `inventory_snapshots` with real data.
 
 **v0.2: Web app basics**
-- Login; logo + tabs (Stock · Products · Settings); Overview placeholder; Stock tab (ticked SKUs: stock, 60-day forecast, sales); Products tab (every listed SKU, images, search, "Show in Stock" tick boxes); SKU pages with a forecast section.
+- Login; logo + tabs (Stock · Products · Shipments · Production) with Settings as a gear icon; Overview, Shipments and Production placeholders; Stock tab (ticked SKUs: stock, 60-day forecast, sales); Products tab (every listed SKU, images, search, "Show in Stock" tick boxes); SKU pages with a forecast section.
 - Users and roles (super admin, admin, inventory manager), invites and password resets by email (single-use links), notifications bell, rate-limited login; archiving SKUs; forecast confidence; every page fits a 360px phone.
 - `ENABLED_MARKETPLACES` (UK only for now).
 - `sync_listings` (every SKU, with listing status) and catalog parents and images (parents never shown). No product grouping.
