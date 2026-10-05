@@ -16,7 +16,7 @@ from app.services.forecast import (
     forecast_units,
     stock_coverage,
 )
-from app.services.sales import latest_snapshot, local_today, pool_skus, sales_rates
+from app.services.sales import latest_snapshot, local_today, pool_skus, sales_rates, sales_totals
 from app.services.stock import StockLevels, latest_stock, visible
 from app.templating import templates
 
@@ -91,6 +91,7 @@ def sku_page(
             "history": [(snap, StockLevels.from_snapshot(snap)) for snap in history],
             "multi_market": len({snap.marketplace for snap in history}) > 1,
             "periods": PERIODS,
+            "sales": sales_totals(db, [sku.id], local_today())[sku.id],
             "selected_days": days or DEFAULT_FORECAST_DAYS,
             # Without JavaScript the form reloads the page with ?days=...
             "forecast": forecast_context(db, sku, days, local_today()) if days else None,

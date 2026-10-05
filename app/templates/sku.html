@@ -39,6 +39,18 @@
 </p>
 {% endif %}
 
+<section class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
+  <h2 class="text-sm font-medium text-slate-500 mb-2">Units sold in last</h2>
+  <div class="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
+    {% for days, label in periods.items() %}
+    <div class="min-w-0 rounded-lg bg-slate-50 px-2 py-1.5" title="Units sold in the last {{ label }}">
+      <div class="truncate text-[11px] uppercase text-slate-500 leading-tight">{{ label }}</div>
+      <div class="truncate tabular-nums font-medium">{{ sales[days]|num }}</div>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+
 <section class="rounded-xl bg-white border border-slate-200 p-4">
   <h2 class="text-sm font-medium text-slate-500 mb-2">Recent stock updates</h2>
   {% if history %}

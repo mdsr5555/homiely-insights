@@ -5,7 +5,7 @@
 {# A stat box: short label (full name on hover / long-press), value. Never wider than its box. #}
 {% macro figure(label, full, value, strong=false, muted=false, warn=false) -%}
 <div class="min-w-0 rounded-lg bg-slate-50 px-2 py-1.5" title="{{ full }}">
-  <div class="truncate text-[11px] uppercase tracking-wide text-slate-500 leading-tight">{{ label }}</div>
+  <div class="truncate text-[11px] uppercase text-slate-500 leading-tight">{{ label }}</div>
   <div class="truncate tabular-nums {{ 'text-lg font-semibold' if strong else 'font-medium' }} {{ 'text-slate-400' if muted }} {{ 'text-red-600' if warn }}">{{ value }}</div>
 </div>
 {%- endmacro %}
@@ -47,8 +47,8 @@
       {{ figure("Resv", "Reserved", s.reserved|num) }}
       {{ figure("Inbound", "Inbound", s.inbound|num) }}
       {{ figure("Unfulf.", "Unfulfillable", s.unfulfillable|num, warn=s.unfulfillable > 0) }}
-      {{ figure("In transit", "In transit (from future Shipments tab)", "N/A", muted=true) }}
-      {{ figure("In prod.", "In production (from future Production tab)", "N/A", muted=true) }}
+      {{ figure("Transit", "In transit (from the future Shipments tab)", "N/A", muted=true) }}
+      {{ figure("In prod.", "In production (from the future Production tab)", "N/A", muted=true) }}
     </div>
     {% endfor %}
 
@@ -59,7 +59,7 @@
       {{ confidence_badge(card.rate.confidence) }}
     </div>
 
-    <h3 class="text-xs font-medium text-slate-500 mb-1.5">Sales (units sold)</h3>
+    <h3 class="text-xs font-medium text-slate-500 mb-1.5">Units sold in last</h3>
     <div class="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
       {% for days, label in periods.items() %}
       {{ figure(label, "Units sold in the last " ~ label, sales[sku.id][days]|num) }}
