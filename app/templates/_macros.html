@@ -74,11 +74,30 @@
       title="{{ status.label }}" role="img" aria-label="{{ status.label }}"></span>
 {%- endmacro %}
 
-{# "23 days left · runs out 28 Oct", or "no recent sales"; plus "check manually" when the forecast is shaky. #}
-{% macro status_text(status) -%}
-{% if status.no_recent_sales %}<span class="text-slate-500">no recent sales</span>
-{%- else %}<strong class="tabular-nums">{{ status.days_left|round|int|num }}</strong> days left · runs out {{ status.run_out|shortdate }}{% endif %}
-{%- if status.check_manually %} · <span class="text-amber-700">check manually</span>{% endif %}
+{# Units sold per channel and period: rows Amazon / eBay / TikTok Shop, columns 7d … 1y.
+   A channel with no sales at all (not connected yet) is shown in grey. Fits 360px. #}
+{% macro channel_sales_table(by_channel) -%}
+<table class="w-full table-fixed text-xs tabular-nums">
+  <caption class="sr-only">Units sold per sales channel</caption>
+  <thead>
+    <tr class="text-slate-500">
+      <th scope="col" class="w-[30%] text-left font-normal py-1"><span class="sr-only">Channel</span></th>
+      {% for days, short in PERIOD_SHORT.items() %}
+      <th scope="col" class="text-right font-normal py-1" title="Last {{ PERIOD_LABELS[days] }}">{{ short }}</th>
+      {% endfor %}
+    </tr>
+  </thead>
+  <tbody>
+    {% for channel, label in CHANNEL_LABELS.items() %}
+    {% set row = by_channel[channel] %}
+    {% set idle = row.values()|sum == 0 and channel != 'amazon' %}
+    <tr class="border-t border-slate-100 {{ 'text-slate-400' if idle }}">
+      <th scope="row" class="text-left py-1.5 truncate {{ 'font-normal' if idle else 'font-medium' }}">{{ label }}</th>
+      {% for days in PERIOD_SHORT %}<td class="text-right py-1.5 truncate">{{ row[days]|num }}</td>{% endfor %}
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
 {%- endmacro %}
 
 {% macro sync_status(sync) %}

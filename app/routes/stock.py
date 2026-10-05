@@ -5,8 +5,14 @@ from sqlalchemy.orm import Session
 from app.auth import current_user
 from app.db import get_db
 from app.routes.overview import last_sync
-from app.services.forecast import PERIODS, STOCK_TAB_FORECAST_DAYS, forecast_units
-from app.services.sales import local_today, primary_marketplace, sales_totals, sku_statuses
+from app.services.forecast import STOCK_TAB_FORECAST_DAYS, forecast_units
+from app.services.sales import (
+    local_today,
+    primary_marketplace,
+    sales_by_channel,
+    sales_totals,
+    sku_statuses,
+)
 from app.services.skus import listed_skus
 from app.services.stock import StockLevels, latest_stock, shared_fnskus, stock_by_sku
 from app.templating import templates
@@ -63,8 +69,7 @@ def stock_page(request: Request, q: str = "", sort: str = "low", db: Session = D
         "stock.html",
         {
             "cards": cards,
-            "sales": sales,
-            "periods": PERIODS,
+            "sales_by_channel": sales_by_channel(db, ids, today),
             "forecast_days": STOCK_TAB_FORECAST_DAYS,
             "shared": shared_fnskus(db),
             "sync": last_sync(db),

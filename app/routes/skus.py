@@ -20,7 +20,7 @@ from app.services.sales import (
     local_today,
     pool_skus,
     sales_rates,
-    sales_totals,
+    sales_by_channel,
     sku_statuses,
 )
 from app.services.stock import latest_stock, visible
@@ -86,7 +86,7 @@ def sku_page(
             "same_asin": same_asin,
             "shares_stock": shares_stock,
             "periods": PERIODS,
-            "sales": sales_totals(db, [sku.id], local_today())[sku.id],
+            "sales_by_channel": sales_by_channel(db, [sku.id], local_today())[sku.id],
             "selected_days": days or DEFAULT_FORECAST_DAYS,
             # Without JavaScript the form reloads the page with ?days=...
             "forecast": forecast_context(db, sku, days, local_today()) if days else None,

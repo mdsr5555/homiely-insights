@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import stock_table, sku_image, status_dot %}
+{% from "_macros.html" import stock_table, sku_image, status_dot, channel_sales_table %}
 {% block title %}{{ sku.seller_sku }} · Homiely Insights{% endblock %}
 {% block content %}
 <a href="/products" class="text-sm text-slate-500 hover:underline">← Products</a>
@@ -61,15 +61,8 @@
 {% endif %}
 
 <section class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
-  <h2 class="text-sm font-medium text-slate-500 mb-2">Units sold in last</h2>
-  <div class="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
-    {% for days, label in periods.items() %}
-    <div class="min-w-0 rounded-lg bg-slate-50 px-2 py-1.5" title="Units sold in the last {{ label }}">
-      <div class="truncate text-[11px] uppercase text-slate-500 leading-tight">{{ label }}</div>
-      <div class="truncate tabular-nums font-medium">{{ sales[days]|num }}</div>
-    </div>
-    {% endfor %}
-  </div>
+  <h2 class="text-sm font-medium text-slate-500 mb-1">Units sold</h2>
+  {{ channel_sales_table(sales_by_channel) }}
 </section>
 
 <section id="forecast" class="rounded-xl bg-white border border-slate-200 p-4 mt-4">

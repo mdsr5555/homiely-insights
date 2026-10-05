@@ -8,7 +8,9 @@ from fastapi import Request
 from fastapi.templating import Jinja2Templates
 
 from app.config import get_settings
+from app.models import CHANNEL_LABELS
 from app.services.accounts import can
+from app.services.forecast import PERIODS
 from app.services.logo import logo_url
 
 
@@ -76,3 +78,7 @@ templates.env.filters["num"] = _num
 templates.env.filters["localtime"] = _localtime
 templates.env.filters["shorttime"] = _shorttime
 templates.env.filters["shortdate"] = _shortdate
+# Available in every template and macro.
+templates.env.globals["CHANNEL_LABELS"] = CHANNEL_LABELS
+templates.env.globals["PERIOD_LABELS"] = PERIODS
+templates.env.globals["PERIOD_SHORT"] = {7: "7d", 30: "30d", 90: "3m", 180: "6m", 365: "1y"}
