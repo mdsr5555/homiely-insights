@@ -9,9 +9,19 @@ from sqlalchemy.orm import Session
 from app.models import Sku
 
 
-def listed_skus(session: Session, search: str = "", only_ticked: bool = False) -> list[Sku]:
-    """Listed child SKUs, active first, then by seller SKU. `search` matches SKU or title."""
-    stmt = select(Sku).where(Sku.is_parent.is_(False), Sku.listing_status.is_not(None))
+def listed_skus(
+    session: Session, search: str = "", only_ticked: bool = False, archived: bool = False
+) -> list[Sku]:
+    """Listed child SKUs, active first, then by seller SKU. `search` matches SKU or title.
+
+    `archived=False` (the default, and always on the Stock tab) leaves archived SKUs out;
+    `archived=True` lists only the archived ones.
+    """
+    stmt = select(Sku).where(
+        Sku.is_parent.is_(False),
+        Sku.listing_status.is_not(None),
+        Sku.archived.is_(archived),
+    )
     search = search.strip()
     if search:
         stmt = stmt.where(
