@@ -2,28 +2,39 @@
 
 ## v0.2.0 (unreleased)
 
-Web app basics.
+Web app basics, plus sales and forecasting (brought forward from v0.4).
 
 - Login with email and password (session cookie, 30 days). Every page needs a login.
-- Top bar: "Homiely" goes to the Overview; tabs **Products** and **Settings**, with the
-  current tab highlighted.
+- Top bar: your **logo** (or "Homiely") links to the Overview; tabs **Stock**, **Products**
+  and **Settings**, with the current tab highlighted.
+- **Overview**: a placeholder for future charts ("Charts coming soon").
+- **Stock** tab: one card per SKU ticked "Show in Stock". Each card shows Amazon stock
+  (available, reserved, inbound, unfulfillable; "In transit" and "In production" are N/A for
+  now), the units expected to sell in the next 60 days, and units sold in the last 7 days,
+  30 days, 3 months, 6 months and 1 year. No totals across SKUs.
 - **Products** tab: every child SKU listed on Amazon UK (active and inactive, inactive
-  marked), one row each: image placeholder, SKU, Amazon title, ASIN and UK available stock.
-  A "Show in overview" tick box saves straight away. Search by SKU or title, and a
-  "Show only ticked" filter.
-- **Overview**: one card per ticked SKU with its stock, plus a total in which SKUs that share
-  a barcode (FNSKU) are counted once. A friendly message when nothing is ticked.
-- **SKU page**: ASIN, FNSKU, listing status, parent ASIN, current stock, SKUs sharing its
-  barcode or ASIN, and recent stock updates.
-- **Settings**: global forecast settings (lead time, safety stock, target cover, sales
-  history window in days or months), users, and recent syncs.
+  marked), one row each with image, SKU, title, ASIN and UK available stock. The
+  "Show in Stock" tick box saves straight away. Search by SKU or title, and a "Show only
+  ticked" filter.
+- **SKU page**: image, ASIN, FNSKU, listing status, parent ASIN, current stock, SKUs sharing
+  its barcode or ASIN, recent stock updates, and a **Forecast** section: pick a period
+  (7 days to 1 year) to see expected units, the daily sales rate, a plain-English
+  explanation, and whether current Amazon stock lasts (with a run-out date if not).
+- **Settings**: logo upload (PNG, JPG, WebP; max 2 MB; preview and remove), users, and recent
+  syncs. The logo is stored in a Docker volume, not in git.
+- **Sales**: `sync_sales` (daily at 06:00, last 3 days) and a one-off `backfill_sales`
+  (last 365 days in 30-day chunks). Units, orders and revenue per SKU per UK day; cancelled
+  orders left out; no buyer personal data stored.
+- **Forecast**: daily sales rate from the last 180 days, recent weeks weighted more,
+  out-of-stock days left out, "low confidence" under 30 days of history. Defaults (lead
+  time 60, safety 14, target 90, history 180 days) are in code.
+- **Images**: the MAIN product image from the Catalog Items API, refreshed daily.
 - `ENABLED_MARKETPLACES` setting (default `UK`): only these are synced and shown. FR is off
   for now; its code is kept.
-- New `sync_listings` job (daily at 05:00 and on worker start): the full listings report,
-  so every SKU exists with its title and listing status (active/inactive).
-- Catalog Items API (2022-04-01) finds parent ASINs. Parents never appear anywhere.
-- Migrations `0002` (listing status, parent ASIN) and `0003` (`skus.show_in_overview`,
-  `forecast_settings` table). The `products` table is kept but unused for now.
+- `sync_listings` job (daily at 05:00 and on worker start): the full listings report, so
+  every SKU exists with its title and listing status. Parent ASINs never appear anywhere.
+- SKUs that share a barcode (FNSKU) share one stock pool, counted once.
+- Migrations `0002`-`0004`. The `products` and `forecast_settings` tables are kept but unused.
 - Caddy serves the app over HTTPS at `APP_DOMAIN`, with security headers.
 - `scripts/backup.sh`: nightly database backup, kept 14 days.
 
