@@ -17,6 +17,9 @@ Copy `.env.example` to `.env` and fill it in. `.env` holds secrets and is never 
 | `APP_DOMAIN` | `inventory.homiely.com` on the server; `localhost` on your own computer. |
 | `TIMEZONE` | `Europe/London` |
 | `ENABLED_MARKETPLACES` | `UK` for now. `UK,FR` switches France back on. Restart afterwards: `docker compose up -d`. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` | Your mail provider's SMTP details (Hostinger: `smtp.hostinger.com`, port `465`, your mailbox address and its password). Leave `SMTP_HOST` blank to skip email: links are then shown on screen. |
+| `SMTP_FROM` | The sender, e.g. `Homiely <no-reply@homiely.com>` (must be a mailbox your SMTP login may send from). |
+| `APP_BASE_URL` | `https://inventory.homiely.com` (used in email links). |
 
 ## Deploying or updating on the server
 
@@ -43,7 +46,9 @@ Then open https://inventory.homiely.com. The first time, Caddy needs up to a min
 
 | What | Command |
 |---|---|
-| Create a login or reset a password | `docker compose exec web python -m scripts.create_user you@example.com` |
+| Add people (normal way) | In the app: Settings → Users → Invite |
+| Create a login or reset a password from the server (first account, or if nobody can log in) | `docker compose exec web python -m scripts.create_user you@example.com --name "Your Name"` (new accounts are super admins unless you add `--role admin` or `--role inventory_manager`) |
+| Change someone's role from the server | `docker compose exec web python -m scripts.set_role someone@example.com admin` (or `super_admin`, `inventory_manager`) |
 | Run an inventory sync now | `docker compose exec worker python -m worker.jobs sync_inventory` |
 | Fetch all listings, parents and images now (takes a few minutes) | `docker compose exec worker python -m worker.jobs sync_listings` |
 | Fetch the last 3 days of sales now | `docker compose exec worker python -m worker.jobs sync_sales` |

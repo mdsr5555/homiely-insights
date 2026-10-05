@@ -34,7 +34,28 @@ Web app basics, plus sales and forecasting (brought forward from v0.4).
 - `sync_listings` job (daily at 05:00 and on worker start): the full listings report, so
   every SKU exists with its title and listing status. Parent ASINs never appear anywhere.
 - SKUs that share a barcode (FNSKU) share one stock pool, counted once.
-- Migrations `0002`-`0004`. The `products` and `forecast_settings` tables are kept but unused.
+- **Users and roles**: super admin (everything), admin (everything except managing super
+  admins), inventory manager (read-only Stock, Products and SKU pages). Controls are hidden
+  and the server refuses them too. Existing accounts became super admins.
+- **Invites** (Settings → Users: name, email, role): a single-use set-password link by
+  email, valid 72 hours. The users list shows name, email, role and status, with resend
+  invite, change role and disable/enable.
+- **Forgot password**: always the same neutral message; super admins get a notification
+  (the bell) and an email, press Reset, and the user is emailed a single-use 24-hour link,
+  then a confirmation once the password is changed. Links are stored only as hashes.
+  Login and forgot-password are rate-limited.
+- **Top bar**: the user's name and role, a notification bell with an unread count, and an
+  account menu with Log out.
+- **Email** via SMTP (`SMTP_*` and `APP_BASE_URL` in `.env`), clean HTML with the logo. If
+  email isn't set up, links are shown on screen with a Copy button instead.
+- **Archive** SKUs on the Products tab (one at a time or in bulk). Archived SKUs are hidden
+  from Products (unless "Show archived") and from the Stock tab.
+- **Forecast confidence**: High / Medium / Low from days of history, sales volume, how
+  steady sales are and days out of stock, with a plain-English footnote.
+- **Phones**: every page fits a 360px-wide screen with no sideways scrolling; Stock boxes
+  use short labels (Avail, Resv, Inbound, Unfulf., In transit, In prod.) with tooltips.
+- `scripts/set_role.py`; `scripts/create_user.py` takes `--name` and `--role`.
+- Migrations `0002`-`0006`. The `products` and `forecast_settings` tables are kept but unused.
 - Caddy serves the app over HTTPS at `APP_DOMAIN`, with security headers.
 - `scripts/backup.sh`: nightly database backup, kept 14 days.
 

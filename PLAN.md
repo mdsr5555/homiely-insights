@@ -35,7 +35,8 @@ A private, internal web app for **Homiely** (Shopping Centre Limited, UK), an Am
 | ORM / migrations | SQLAlchemy 2.x + Alembic |
 | Amazon API | `python-amazon-sp-api` |
 | Scheduler | APScheduler, in a separate worker container |
-| Auth | Session cookie login, passwords hashed with argon2 |
+| Auth | Session cookie login, passwords hashed with argon2, three roles (section 6) |
+| Email | SMTP with Python's built-in `smtplib` (settings in `.env`) |
 | Reverse proxy / HTTPS | Caddy (automatic Let's Encrypt certificates) |
 | Packaging | Docker + Docker Compose |
 | Tests | pytest |
@@ -95,6 +96,7 @@ ENABLED_MARKETPLACES=UK
 ```
 
 - **`ENABLED_MARKETPLACES`** (comma-separated, default `UK`): the only marketplaces that are synced, shown and used in calculations. **FR is switched off for now.** All FR code stays in place, so setting `UK,FR` turns it back on with no code changes.
+- **Email:** `SMTP_HOST`, `SMTP_PORT` (587 = STARTTLS, 465 = SSL), `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` (e.g. `Homiely <no-reply@homiely.com>`), and `APP_BASE_URL` (e.g. `https://inventory.homiely.com`, used to build links in emails). If `SMTP_HOST` or `SMTP_FROM` is blank, nothing is emailed: invite and reset links are shown on screen to the person who created them, so nothing is blocked.
 - `UPLOAD_DIR` (optional, default `/data/uploads`): where uploaded files (the logo) are stored. In Docker this is the `uploads` volume, so they survive rebuilds and are **never in git**.
 - SP-API region: **Europe** (`https://sellingpartnerapi-eu.amazon.com`). One refresh token covers UK and FR.
 - Marketplace IDs: **UK `A1F83G8C2ARO7P`** (GBP), **FR `A13V1IB3VIYZZH`** (EUR).
@@ -121,6 +123,8 @@ ENABLED_MARKETPLACES=UK
 **forecast_settings**: lead_time_days, safety_days, target_cover_days, history_days, updated_at (single row, `id = 1`)
 - **Unused since v0.2**, like `products`: kept in the database, not dropped. The forecast defaults now live in code (`services/forecast.py`): **lead time 60, safety stock 14, target cover 90, history window 180 days**, the same for every SKU. There is no Settings section for them.
 
+**skus.archived** (default false): archived on the Products tab. Archived SKUs are hidden from Products (unless "Show archived" is on) and never appear on the Stock tab, even if ticked; unarchiving brings them back with their tick intact.
+
 **Logo**: not in the database. The uploaded file is stored in the `uploads` Docker volume (`UPLOAD_DIR`), as `logo.png`, `logo.jpg` or `logo.webp`.
 
 **inventory_snapshots**: id, sku_id, marketplace (UK/FR), captured_at, fulfillable, fc_processing, fc_transshipment, pending_customer_orders, inbound_working, inbound_shipped, inbound_receiving, unfulfillable
@@ -140,7 +144,24 @@ ENABLED_MARKETPLACES=UK
 
 **shipment_lines**: id, shipment_id, sku_id, destination (`UK_FBA`, `FR_FBA`, `STORAGE`), units
 
-**users**: id, email, password_hash, is_active, created_at
+**users**: id, name, email (unique, stored lower-case), password_hash (`NULL` until an invited user sets one), role, is_active, session_version, created_at
+- **Roles:** `super_admin` (everything), `admin` (everything except creating, changing or disabling super admins, or making anyone super admin), `inventory_manager` (read-only Stock, Products and SKU pages: can't tick "Show in Stock", archive/unarchive, or open Settings). Controls are hidden for roles that can't use them **and** refused by the server. Accounts that existed before roles became super admins.
+- **Status** (worked out): `invited` (no password yet), `active`, `disabled` (`is_active` false).
+- Safety rules: nobody can change their own role or disable themselves, and there is always at least one active super admin.
+- `session_version` goes up when a password is set or an account is disabled, which logs out every existing session of that user.
+- Command line: `scripts/create_user.py` (first account, or recovery; super admin by default) and `scripts/set_role.py` (change a role).
+
+**user_tokens**: id, user_id, purpose (`invite` / `reset`), token_hash, created_at, expires_at, used_at
+- Single-use set-password links. Only a SHA-256 **hash** of the token is stored; the token itself only appears in the link. Invites expire after **72 hours**, resets after **24 hours**. Issuing a new link, using one, or disabling the account ends any other open link of that user.
+
+**notifications**: id, recipient_id, kind (`password_reset_request`), subject_user_id, created_at, read_at, resolved_at
+- One row per recipient (each super admin), for the bell's unread count. Opening the notifications page marks them read; approving the reset marks the request resolved for everyone.
+
+**Password reset flow:** "Forgot password" on the login page → the user enters their email → **always the same neutral message**, whether or not the email exists (emails to super admins are sent after the reply, so the timing doesn't give it away either) → for a real, active account, every super admin gets a notification (the bell) and an email → a super admin presses **Reset** → the user is emailed a single-use set-password link (24 hours) → after setting the password they get a confirmation email.
+
+**Invite flow:** Settings → Users → name, email, role → **Invite** → the person is emailed a single-use set-password link (72 hours). The list offers resend invite (the old link stops working), change role, and disable/enable.
+
+**Rate limits** (in memory, per web process): failed logins, 10 per IP address and 5 per email per 15 minutes; forgot-password requests, 5 per IP address and 3 per email per hour (beyond the per-email limit the same neutral message is shown but nothing happens).
 
 **sync_runs**: id, job, started_at, finished_at, status, rows, error. Shown on the settings page so the user can see the last successful sync.
 
@@ -193,7 +214,16 @@ velocity       = Σ weight[w] × weekly_rate[w]  /  Σ weight[w]   (over weeks t
 - **Recent weeks count more**, so a SKU that's speeding up or slowing down is picked up quickly, while the older history still steadies the number.
 - **Out-of-stock days are left out** once inventory history exists: a day counts as out of stock when the SKU's last snapshot of that UK day had fulfillable = 0. Days before inventory history began are never excluded. A week with no in-stock days doesn't count at all.
 - **History starts** at the later of: the first day of sales data we hold (about a year ago after `backfill_sales`) and the SKU's first sale. Days before that aren't counted as zero sales, so a new SKU isn't penalised for the months before it launched. A SKU that has never sold has a rate of 0.
-- **Low confidence**: fewer than 30 days counted (new SKUs, or mostly out of stock). Shown as a "low confidence" badge.
+- **Confidence (High / Medium / Low)**, shown as a badge next to every forecast. Four checks, 0–2 points each:
+  | Check | 2 points | 1 point |
+  |---|---|---|
+  | Days of sales history counted | 90+ | 30+ |
+  | Units sold in those days | 100+ | 20+ |
+  | Steadiness: standard deviation ÷ average of weekly rates (weeks with 4+ in-stock days; needs 2+ weeks) | ≤ 0.5 | ≤ 1.0 |
+  | Share of the window out of stock | ≤ 10% | ≤ 30% |
+
+  Fewer than 30 days counted is always **Low**. Otherwise 7–8 points is **High**, 4–6 **Medium**, 0–3 **Low**.
+- The same plain-English explanation of the forecast and confidence appears as an asterisk footnote on the Stock tab and in the SKU page's Forecast section.
 - The 4-week half-life is a constant in code. It can become a setting later if needed.
 
 **Forecast for N days** (per SKU) = velocity × N, rounded to the nearest whole unit (halves round up). The Stock tab shows N = 60; the SKU page offers 7 days, 30 days, 3 months (90), 6 months (180) and 1 year (365).
@@ -242,35 +272,51 @@ There are no product-level figures: status, cover and order quantities are per S
 
 ## 9. Screens
 
-**Top bar:** the **logo** (uploaded in Settings; the text "Homiely" if none) on the left links to the Overview. Tabs: **Stock · Products · Settings** (Storage, Shipments and Production come later). The active tab is clearly highlighted on desktop and phone (coloured underline and background); SKU pages count as Products. On a phone, "Log out" is an icon so everything fits. The logo is 32px tall on phones and 40px on desktop, and never wider than 88px / 180px. Large touch targets, readable on a phone. Numbers right-aligned. Status shown as coloured badges.
+**Phones first.** Every page must fit a 360px-wide phone screen with **no horizontal scrolling**, only vertical. Cards and stat boxes wrap onto new rows; long titles and names are cut short (truncated) or wrap; tables are avoided where they'd be too wide (lists are used instead). As a last safety net the page never scrolls sideways.
+
+**Top bar:**
+- Left: the **logo** (uploaded in Settings; the text "Homiely" if none), linking to the Overview. 32px tall on phones, 40px on desktop.
+- Tabs: **Stock · Products · Settings** (Settings only for admins and super admins). The active tab is clearly highlighted (coloured underline and background); SKU pages count as Products. On a phone the tabs sit on their own row underneath, sharing the full width.
+- Right: a **notification bell** with an unread count (password reset requests, for super admins), and an **account menu** showing the user's initials (plus name and role on wider screens). The menu shows name, role and email, and **Log out**. It works without JavaScript.
 
 **SKU row layout** (used on Products and Stock): the product's Amazon image in a square on the left (a placeholder if there's none or it fails to load), the **seller SKU in bold** (links to the SKU page), the Amazon title underneath in smaller grey text cut to one line, then small details. Inactive listings are marked "Inactive" and faded.
 
-1. **Login**
+1. **Login**, with a **Forgot your password?** link. **Forgot password** asks for an email and always shows the same neutral message. **Set password** (from an invite or reset link) asks for the new password twice (at least 10 characters).
 2. **Overview** (`/`): a placeholder for future charts ("Charts coming soon"), linking to the Stock tab.
-3. **Stock** (`/stock`): only SKUs ticked "Show in Stock" on the Products tab, one card per SKU in the SKU row layout. **No totals** across SKUs. Each card shows:
-   - **Stock**: Available, Reserved, Inbound, Unfulfillable (from Amazon), plus **In transit** and **In production**, which show "N/A" until the Shipments and Production tabs exist.
-   - **Forecast (60 days)**: units expected to sell in the next 60 days, with a "low confidence" badge when there's under 30 days of history.
-   - **Sales**: units sold in the last 7 days, 30 days, 3 months, 6 months and 1 year (today included).
+3. **Stock** (`/stock`): SKUs ticked "Show in Stock" on the Products tab, except archived ones, one card per SKU in the SKU row layout. **No totals** across SKUs. Each card shows:
+   - **Stock** in small boxes (3 per row on a phone, 6 on desktop) with short labels and the full name as a tooltip: **Avail** (Available), **Resv** (Reserved), **Inbound**, **Unfulf.** (Unfulfillable), **In transit** and **In prod.** (In production). The last two show "N/A" until the Shipments and Production tabs exist. Text always stays inside its box.
+   - **Forecast**: units expected to sell in the next 60 days, with a **High / Medium / Low confidence** badge (section 8).
+   - **Sales**: units sold in the last 7 days, 30 days, 3 months, 6 months and 1 year (today included); 3 boxes per row on a phone.
    - A note when the SKU shares a barcode (and so its stock) with another SKU.
-   - If nothing is ticked: a friendly message linking to the Products tab.
-4. **Products** (`/products`): every child SKU listed on Amazon UK (active and inactive), one row per SKU, no grouping. Each row: SKU row layout with ASIN and current UK available stock, and on the right a **"Show in Stock"** tick box that saves immediately (htmx, no save button; if saving fails, the box flips back and says so). At the top: a search box (SKU or title, filters as you type) and a **"Show only ticked"** filter. Click a SKU → SKU detail.
-5. **SKU detail**: image, key numbers (ASIN, FNSKU, listing status, parent ASIN), current stock, SKUs sharing its barcode or ASIN, recent stock updates. At the bottom, a **Forecast** section: a dropdown (7 days, 30 days, 3 months, 6 months, 1 year) and a **See forecast** button (htmx; without JavaScript the page reloads with the result). It shows:
-   - the expected units for that period;
+   - At the bottom of the page, a short grey footnote marked with an asterisk, explaining in plain English how the forecast and confidence are worked out.
+   - If nothing is ticked: a friendly message (linking to the Products tab for admins).
+4. **Products** (`/products`): every child SKU listed on Amazon UK (active and inactive), one row per SKU, no grouping. Each row: SKU row layout with ASIN and current UK available stock. For admins and super admins, the right of each row has:
+   - a **"Show in Stock"** tick box that saves immediately (htmx, no save button; if saving fails, the box flips back and says so);
+   - an **Archive** button (the row disappears straight away).
+
+   A tick box at the start of each row plus **Select all** allow bulk **Archive selected**. At the top: a search box (SKU or title, filters as you type), **"Show only ticked"**, and **"Show archived"**, which lists only archived SKUs, each with **Unarchive** (and **Unarchive selected**). Inventory managers see the same list without any of these controls. Click a SKU → SKU detail.
+5. **SKU detail**: image, key numbers (ASIN, FNSKU, listing status, parent ASIN), an "Archived" badge if archived, current stock, SKUs sharing its barcode or ASIN, and recent stock updates (a compact table that fits a phone). At the bottom, a **Forecast** section: a dropdown (7 days, 30 days, 3 months, 6 months, 1 year) and a **See forecast** button (htmx; without JavaScript the page reloads with the result). It shows:
+   - the expected units for that period, with the confidence badge;
    - the daily sales rate behind it;
    - a one-line plain-English explanation;
    - whether current Amazon stock covers the period, with an estimated run-out date if not (section 8).
 
-   Later: a sales chart, a stock timeline and storage movements.
-6. **Storage** (later): every SKU with its current storage quantity and "last counted" date. Inline edit to enter a new count. A **Send to Amazon** button per SKU (units + marketplace) that records a `sent_to_amazon` movement.
-7. **Shipments** (later): list (in transit first) and a form: reference, supplier, ship date, ETA (pre-filled from the 60-day lead time), and lines of SKU + units + destination. "Mark arrived" button. Arrival of STORAGE lines creates `received` movements automatically. FBA lines don't change storage; Amazon's own numbers take over once received. Feeds "In transit" on the Stock tab.
-8. **Production** (later): stock being made at the supplier. Feeds "In production" on the Stock tab.
-9. **Settings**:
-   - **Logo**: upload a PNG, JPG/JPEG or WebP (max 2 MB, checked by the file's real contents, not just its name), with a preview before uploading and a "Remove logo" option.
-   - **Users**.
-   - **Amazon sync** status.
+   Below the result is the same forecast and confidence explanation as the Stock tab. Later: a sales chart, a stock timeline and storage movements.
+6. **Notifications** (the bell): the user's notifications, newest first; new ones are highlighted, and opening the page marks them read. A password reset request shows who asked, with a **Reset** button for super admins (emails the user a 24-hour single-use link).
+7. **Storage** (later): every SKU with its current storage quantity and "last counted" date. Inline edit to enter a new count. A **Send to Amazon** button per SKU (units + marketplace) that records a `sent_to_amazon` movement.
+8. **Shipments** (later): list (in transit first) and a form: reference, supplier, ship date, ETA (pre-filled from the 60-day lead time), and lines of SKU + units + destination. "Mark arrived" button. Arrival of STORAGE lines creates `received` movements automatically. FBA lines don't change storage; Amazon's own numbers take over once received. Feeds "In transit" on the Stock tab.
+9. **Production** (later): stock being made at the supplier. Feeds "In production" on the Stock tab.
+10. **Settings** (admins and super admins only):
+    - **Logo**: upload a PNG, JPG/JPEG or WebP (max 2 MB, checked by the file's real contents, not just its name), with a preview before uploading and a "Remove logo" option.
+    - **Users**:
+      - **Invite** (name, email, role).
+      - A list showing name, email, role and status (invited / active / disabled).
+      - Per user: change role, **Resend invite** (invited users) and **Disable** / **Enable**.
+      - Admins don't see the super admin role and can't change super admins.
+      - If email isn't set up, the invite link is shown on screen with a **Copy** button.
+    - **Amazon sync** status, as a list that fits a phone.
 
-   There is no forecast or products section: forecast defaults are in code (section 8).
+    There is no forecast or products section: forecast defaults are in code (section 8).
 
 Wherever this section mentions FR, it only applies while FR is in `ENABLED_MARKETPLACES`.
 
@@ -316,6 +362,7 @@ The server uses a **read-only GitHub deploy key**.
 
 **v0.2: Web app basics**
 - Login; logo + tabs (Stock · Products · Settings); Overview placeholder; Stock tab (ticked SKUs: stock, 60-day forecast, sales); Products tab (every listed SKU, images, search, "Show in Stock" tick boxes); SKU pages with a forecast section.
+- Users and roles (super admin, admin, inventory manager), invites and password resets by email (single-use links), notifications bell, rate-limited login; archiving SKUs; forecast confidence; every page fits a 360px phone.
 - `ENABLED_MARKETPLACES` (UK only for now).
 - `sync_listings` (every SKU, with listing status) and catalog parents and images (parents never shown). No product grouping.
 - Brought forward from v0.4: `sync_sales`, `backfill_sales`, the weighted sales rate, N-day forecasts, stock cover and run-out dates.
@@ -346,5 +393,6 @@ The server uses a **read-only GitHub deploy key**.
 - Work on the `dev` branch. Build one milestone at a time and stop for review at the end of each.
 - Keep it simple: no extra frameworks or services beyond section 3 without asking.
 - Explain any command the user needs to run in plain English. The user is not a developer.
+- Every page must fit a 360px-wide phone with no horizontal scrolling (section 9).
 - Write tests for `services/forecast.py` and the storage ledger maths.
 - Ask before deleting files, changing the database schema of a released version, or doing anything on the server.
