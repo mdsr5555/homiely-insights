@@ -89,6 +89,7 @@ def sku_page(
             "same_asin": same_asin,
             "shares_stock": shares_stock,
             "history": [(snap, StockLevels.from_snapshot(snap)) for snap in history],
+            "multi_market": len({snap.marketplace for snap in history}) > 1,
             "periods": PERIODS,
             "selected_days": days or DEFAULT_FORECAST_DAYS,
             # Without JavaScript the form reloads the page with ?days=...
