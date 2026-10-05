@@ -5,11 +5,14 @@ import pytest
 
 from app.services.forecast import (
     NO_HISTORY,
+    SalesRate,
     amazon_stock,
     forecast_confidence,
     forecast_units,
+    pipeline_units,
     sales_rate,
     stock_coverage,
+    stock_status,
 )
 
 TODAY = date(2026, 10, 5)
@@ -152,3 +155,65 @@ def test_confidence_from_sales_rate():
     # Steady but out of stock 40% of the time: drops a level.
     out = {days_ago(n) for n in range(100, 172)}
     assert sales_rate(steady(2, 180), TODAY, days_ago(180), out_of_stock=out).confidence == "Medium"
+
+
+# ---------------------------------------------------------------- stock status
+
+
+def rate(per_day, confidence="High"):
+    return SalesRate(per_day=per_day, days_used=180, confidence=confidence)
+
+
+def test_pipeline_adds_everything_we_have_or_have_coming():
+    assert pipeline_units(100, 5, 20) == 125
+    assert pipeline_units(100, 5, 20, storage=10, transit=30, production=40) == 205
+
+
+def test_status_colours_and_boundaries():
+    # 2 a day: red under 60 days (120 units), orange under 90 days (180 units).
+    assert stock_status(100, rate(2), TODAY).colour == "red"  # 50 days
+    assert stock_status(119, rate(2), TODAY).colour == "red"  # 59.5 days
+    assert stock_status(120, rate(2), TODAY).colour == "orange"  # exactly 60
+    assert stock_status(179, rate(2), TODAY).colour == "orange"
+    assert stock_status(180, rate(2), TODAY).colour == "green"  # exactly 90
+    assert stock_status(1000, rate(2), TODAY).colour == "green"
+
+
+def test_status_dates_and_suggested_order():
+    st = stock_status(100, rate(2), TODAY)
+    assert st.days_left == pytest.approx(50)
+    assert st.run_out == TODAY + timedelta(days=50)
+    assert st.order_by == TODAY + timedelta(days=50 - 60)  # already 10 days late
+    assert st.suggested_order == 2 * (60 + 90) - 100  # 200
+    assert (st.label, st.dot) == ("Order now", "🔴")
+
+
+def test_suggested_order_rounds_up_and_never_goes_negative():
+    assert stock_status(0, rate(0.33), TODAY).suggested_order == 50  # 49.5 -> 50
+    assert stock_status(10, rate(0.5), TODAY).suggested_order == 65  # exactly 65
+    assert stock_status(1000, rate(2), TODAY).suggested_order == 0  # 300 - 1000 -> 0
+
+
+def test_run_out_uses_whole_days():
+    st = stock_status(10, rate(3), TODAY)  # 3.33 days
+    assert st.run_out == TODAY + timedelta(days=3)
+
+
+def test_no_recent_sales_is_green():
+    st = stock_status(50, SalesRate(0.0, 180, "Medium"), TODAY)
+    assert (st.colour, st.no_recent_sales, st.days_left, st.suggested_order) == ("green", True, None, 0)
+    assert st.run_out is None and st.order_by is None and not st.check_manually
+    assert stock_status(0, NO_HISTORY, TODAY).no_recent_sales
+
+
+def test_low_confidence_keeps_colour_but_says_check_manually():
+    st = stock_status(100, rate(2, "Low"), TODAY)
+    assert st.colour == "red" and st.check_manually
+    assert not stock_status(100, rate(2, "Medium"), TODAY).check_manually
+
+
+def test_thresholds_can_be_changed():
+    st = stock_status(100, rate(2), TODAY, lead_time_days=30, target_cover_days=45)
+    assert st.colour == "orange"  # 50 days: not under 30, but under 45
+    assert st.order_by == TODAY + timedelta(days=50 - 30)
+    assert st.suggested_order == 50  # 2 a day x (30 + 45) days = 150, minus 100 in stock

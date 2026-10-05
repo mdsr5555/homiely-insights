@@ -12,8 +12,16 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.models import DailySales, InventorySnapshot, Sku
-from app.services.forecast import HISTORY_DAYS, PERIODS, SalesRate, sales_rate
-
+from app.services.forecast import (
+    HISTORY_DAYS,
+    PERIODS,
+    SalesRate,
+    StockStatus,
+    pipeline_units,
+    sales_rate,
+    stock_status,
+)
+from app.services.stock import StockLevels, latest_stock, stock_by_sku
 
 
 def primary_marketplace() -> str:
@@ -143,3 +151,71 @@ def latest_snapshot(session: Session, sku_id: int) -> InventorySnapshot | None:
         )
         .order_by(InventorySnapshot.captured_at.desc(), InventorySnapshot.id.desc())
     )
+
+
+def units_between(session: Session, sku_ids: Sequence[int], first: date, last: date) -> dict[int, int]:
+    """sku_id -> units sold from `first` to `last` (both included)."""
+    totals: dict[int, int] = dict.fromkeys(sku_ids, 0)
+    for sku_id, units in session.execute(
+        select(DailySales.sku_id, func.sum(DailySales.units))
+        .where(
+            DailySales.sku_id.in_(sku_ids),
+            DailySales.marketplace == primary_marketplace(),
+            DailySales.date >= first,
+            DailySales.date <= last,
+        )
+        .group_by(DailySales.sku_id)
+    ):
+        totals[sku_id] = int(units or 0)
+    return totals
+
+
+def daily_totals(session: Session, sku_ids: Sequence[int], first: date, last: date) -> list[tuple[date, int]]:
+    """Total units sold per day across these SKUs, every day from `first` to `last` (zeros included)."""
+    by_day = dict(
+        session.execute(
+            select(DailySales.date, func.sum(DailySales.units))
+            .where(
+                DailySales.sku_id.in_(sku_ids),
+                DailySales.marketplace == primary_marketplace(),
+                DailySales.date >= first,
+                DailySales.date <= last,
+            )
+            .group_by(DailySales.date)
+        ).all()
+    )
+    days = (last - first).days + 1
+    return [(d, int(by_day.get(d) or 0)) for d in (first + timedelta(days=i) for i in range(days))]
+
+
+def sku_statuses(session: Session, skus: Sequence[Sku], today: date) -> dict[int, tuple[StockStatus, SalesRate]]:
+    """sku_id -> (stock status, the SKU's own sales rate) for each SKU (PLAN.md section 8).
+
+    SKUs sharing an FNSKU share one pile of stock, so days left uses the combined sales rate
+    of every SKU on that FNSKU (the shared-barcode rule).
+    """
+    settings = get_settings()
+    primary = primary_marketplace()
+    fnskus = {s.fnsku for s in skus if s.fnsku}
+    pools: dict[str, list[int]] = defaultdict(list)
+    if fnskus:
+        for sku_id, fnsku in session.execute(
+            select(Sku.id, Sku.fnsku).where(Sku.fnsku.in_(fnskus), Sku.is_parent.is_(False))
+        ):
+            pools[fnsku].append(sku_id)
+    all_ids = {s.id for s in skus} | {i for ids in pools.values() for i in ids}
+    rates = sales_rates(session, sorted(all_ids), today)
+    stock = stock_by_sku(latest_stock(session, [s.id for s in skus]))
+
+    result = {}
+    for sku in skus:
+        own = rates[sku.id]
+        members = pools.get(sku.fnsku, [sku.id]) if sku.fnsku else [sku.id]
+        pool_rate = SalesRate(sum(rates[i].per_day for i in members), own.days_used, own.confidence)
+        levels = stock.get(sku.id, {}).get(primary, StockLevels())
+        pipeline = pipeline_units(levels.available, levels.reserved, levels.inbound)
+        status = stock_status(
+            pipeline, pool_rate, today, settings.lead_time_days, settings.target_cover_days
+        )
+        result[sku.id] = (status, own)
+    return result

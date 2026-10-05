@@ -30,6 +30,12 @@ class Settings(BaseSettings):
     timezone: str = "Europe/London"
     # Comma-separated, e.g. "UK" or "UK,FR". Only these are synced and shown.
     enabled_marketplaces: str = "UK"
+    # Stock status (PLAN.md section 8). Lead time: red below this many days of stock, and
+    # the gap between "order by" and "run out". Target cover: orange below this many days,
+    # and how many days a suggested order should last after it arrives.
+    lead_time_days: int = 60
+    target_cover_days: int = 90
+
     # Where uploaded files (the logo) are kept: a Docker volume, never git.
     upload_dir: str = "/data/uploads"
 
