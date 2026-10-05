@@ -115,10 +115,12 @@ def test_supplier_permissions(logged_in, as_admin, as_manager, db):
     # Super admins delete, unless an order or shipment uses it.
     used = add_supplier(db)
     make_order(db, used, orange, 5)
-    logged_in.post(f"/suppliers/{used.id}/delete")
-    logged_in.post(f"/suppliers/{forwarder.id}/delete")
+    used_id, forwarder_id = used.id, forwarder.id  # keep the ids: deleted objects can't be read again
+    logged_in.post(f"/suppliers/{used_id}/delete")
+    logged_in.post(f"/suppliers/{forwarder_id}/delete")
     db.expire_all()
-    assert db.get(Supplier, used.id) is not None and db.get(Supplier, forwarder.id) is None
+    assert db.scalar(select(Supplier).where(Supplier.id == used_id)) is not None
+    assert db.scalar(select(Supplier).where(Supplier.id == forwarder_id)) is None
 
 
 def test_forwarders_on_shipments_cant_be_deleted(logged_in, db):
