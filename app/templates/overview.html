@@ -40,7 +40,7 @@
     {% set st = statuses[sku.id][0] %}
     <li>
       <a href="/skus/{{ sku.id }}" class="flex items-start gap-3 px-3 sm:px-4 py-3 hover:bg-slate-50">
-        {{ sku_image(sku, "w-12 h-12") }}
+        {{ sku_image(sku, "w-8 h-8") }}
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2 min-w-0">
             {{ status_dot(st) }}
@@ -83,6 +83,7 @@
         {% set sku = by_id[m.sku_id] %}
         <li>
           <a href="/skus/{{ sku.id }}" class="flex items-center gap-2 py-2 hover:bg-slate-50 rounded">
+            {{ sku_image(sku, "w-8 h-8") }}
             <span class="font-mono text-sm truncate min-w-0 flex-1">{{ sku.seller_sku }}</span>
             <span class="text-xs text-slate-500 tabular-nums whitespace-nowrap">{{ m.previous|num }} → {{ m.current|num }}</span>
             <span class="text-sm font-semibold tabular-nums whitespace-nowrap {{ 'text-emerald-700' if m.change > 0 else 'text-red-700' }}">
@@ -108,7 +109,7 @@
         <li>
           <a href="/skus/{{ sku.id }}" class="flex items-center gap-3 py-2 hover:bg-slate-50 rounded">
             <span class="w-5 text-right text-sm text-slate-400 tabular-nums">{{ loop.index }}</span>
-            {{ sku_image(sku, "w-9 h-9") }}
+            {{ sku_image(sku, "w-8 h-8") }}
             <span class="font-mono text-sm truncate min-w-0 flex-1">{{ sku.seller_sku }}</span>
             <span class="text-sm font-semibold tabular-nums whitespace-nowrap">{{ units|num }}</span>
           </a>

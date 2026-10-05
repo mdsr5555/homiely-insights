@@ -11,6 +11,12 @@
   <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js"></script>
   <style>
     summary::-webkit-details-marker { display: none; }
+    /* The hidden attribute always wins, even on elements with a display class like "flex". */
+    [hidden] { display: none !important; }
+    /* Chart box: plain CSS (not Tailwind classes, which the Tailwind script generates a
+       moment after load) so Chart.js always measures the real height. */
+    .chart-box { position: relative; width: 100%; height: 240px; overflow: visible; }
+    @media (min-width: 640px) { .chart-box { height: 300px; } }
   </style>
 </head>
 {# overflow-x-clip: a last safety net so a phone never scrolls sideways. #}

@@ -61,6 +61,7 @@ def trend_context(
         "period": period,
         "periods": TREND_PERIODS,
         "product": str(chosen.id) if chosen else "all",
+        "chosen": chosen,
         "weekly": period > DAILY_POINTS_UP_TO,
         "labels": [f"{d.day} {d:%b}" for d, _ in points],
         # Not "values": in a template, t.values would find the dict's .values() method instead.

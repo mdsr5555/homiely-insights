@@ -575,3 +575,42 @@ def test_units_sold_table_shows_other_channels_in_grey(logged_in, db):
     tiktok = table.split(">TikTok Shop</th>")[1].split("</tr>")[0]
     assert tiktok.count(">5</td>") == 5  # sold today, so in every period
     assert "text-slate-400" not in table.split("TikTok Shop")[0].split("eBay")[1]  # TikTok has sales: not grey
+
+
+def test_trend_bar_for_daily_line_for_weekly(logged_in, db):
+    _overview_seed(db)
+    html, _ = _trend(logged_in, period=90)
+    assert "const weekly = false;" in html and 'weekly ? "line" : "bar"' in html
+    html, _ = _trend(logged_in, period=180)
+    assert "const weekly = true;" in html and "tension: 0," in html
+    # Fixed-height box (plain CSS) and the old chart destroyed before drawing a new one.
+    assert 'class="chart-box"' in html and "homielyTrendChart.destroy()" in html
+    assert "beginAtZero: true, min: 0" in html and "autoSkip: true" in html
+
+
+def test_trend_product_picker_has_pictures_titles_and_search(logged_in, db):
+    orange, red = _overview_seed(db)
+    orange.image_url = "https://m.media-amazon.com/images/I/orange._SL500_.jpg"
+    db.commit()
+    html, _ = _trend(logged_in, product=orange.id)
+    picker = html.split("data-picker>")[1].split("<noscript>")[0]
+    assert 'role="listbox"' in picker and "data-picker-search" in picker and 'aria-haspopup="listbox"' in picker
+    opts = re.findall(r'<li id="product-opt-(\w+)" role="option"', picker)
+    assert opts == ["all", str(orange.id), str(red.id)]  # All products first, then by SKU
+    assert "Grow Bags Red 2 Pack" in picker  # the title as a sub-line
+    assert 'src="https://m.media-amazon.com/images/I/orange._SL500_.jpg"' in picker
+    assert f'id="product-opt-{orange.id}" role="option" data-value="{orange.id}"' in picker
+    assert 'aria-selected="true"' in picker.split(f'id="product-opt-{orange.id}"')[1].split("</li>")[0]
+    # The chosen SKU shows on the closed picker button.
+    assert '<span id="product-current" class="min-w-0 flex-1 truncate font-mono">BPB-2P-O</span>' in picker
+
+
+def test_overview_lists_have_thumbnails(logged_in, db):
+    orange, red = _overview_seed(db)
+    red.image_url = "https://m.media-amazon.com/images/I/red.jpg"
+    db.commit()
+    html = logged_in.get("/").text
+    for section, end in [("Action needed", "Sales trend"), ("Top movers", "Best sellers"), ("Best sellers", "</main>")]:
+        part = html.split(section)[1].split(end)[0]
+        assert 'w-8 h-8' in part, section
+    assert 'src="https://m.media-amazon.com/images/I/red.jpg"' in html.split("Action needed")[1].split("Sales trend")[0]
