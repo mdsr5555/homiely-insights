@@ -13,6 +13,12 @@ from app.templating import flash, templates
 # Admins and super admins only; inventory managers get "not allowed".
 router = APIRouter(prefix="/settings", dependencies=[Depends(require("settings"))])
 
+ROLE_HELP = {
+    "super_admin": "Everything, including managing other super admins.",
+    "admin": "Everything except managing super admins.",
+    "inventory_manager": "Can view Stock, Products and SKU pages only.",
+}
+
 
 @router.get("")
 def settings_page(request: Request, db: Session = Depends(get_db)):
@@ -24,6 +30,7 @@ def settings_page(request: Request, db: Session = Depends(get_db)):
             "users": db.scalars(select(User).order_by(User.is_active.desc(), User.name, User.email)).all(),
             "roles": ROLES,
             "role_labels": ROLE_LABELS,
+            "role_help": ROLE_HELP,
             "sync_runs": db.scalars(select(SyncRun).order_by(SyncRun.id.desc()).limit(10)).all(),
         },
     )

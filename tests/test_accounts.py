@@ -212,12 +212,92 @@ def test_disable_logs_the_user_out_and_blocks_login(logged_in, db):
     log_in(new_client(), "worker@example.com")
 
 
-def test_users_list_shows_name_email_role_status(logged_in, db):
-    make_user(db, "worker@example.com", name="Wendy Worker")
+def test_users_list_rows_and_gear_menu(logged_in, db):
+    wendy = make_user(db, "worker@example.com", name="Wendy Worker")
     make_user(db, "invited@example.com", name="Ian Invited", password=None)
+    html = unescape(logged_in.get("/settings").text)
+
+    # Row: name, then the role in small grey text; the email only inside the gear menu.
+    row = html.split("Wendy Worker", 1)[1].split("<details", 1)[0]
+    assert "Inventory manager" in row
+    assert "worker@example.com" not in row and "–" not in row
+    assert ">Invited<" in html
+    menu = html.split(f'aria-label="Options for Wendy Worker"')[1].split("</details>")[0]
+    assert "worker@example.com" in menu
+    for item in ["Rename", "Change role", "Disable", "Delete"]:
+        assert item in menu, item
+    assert "Resend invite" in html.split('aria-label="Options for Ian Invited"')[1].split("</details>")[0]
+
+    # Change role and delete open small windows.
+    assert f'<dialog id="role-{wendy.id}"' in html and "Wendy Worker is currently <strong>inventory manager</strong>" in html
+    assert f'<dialog id="delete-{wendy.id}"' in html and "Delete Wendy Worker? This can't be undone." in html
+    # No visible buttons on the row itself any more.
+    assert "Change role" not in row and "Disable" not in row
+
+
+def test_own_row_only_offers_rename(logged_in, db):
+    me = _user(db, "owner@example.com")
     html = logged_in.get("/settings").text
-    for text in ["Wendy Worker", "worker@example.com", "Ian Invited", ">Invited<", ">Active<", "Resend invite", "Change role", "Disable"]:
-        assert text in html, text
+    menu = html.split('aria-label="Options for Olivia Owner"')[1].split("</details>")[0]
+    assert "Rename" in menu and "Delete" not in menu and "Change role" not in menu
+    assert f'<dialog id="delete-{me.id}"' not in html
+
+
+def test_admin_sees_no_gear_on_super_admin_rows(as_admin, db):
+    make_user(db, "boss@example.com", role="super_admin", name="Bea Boss")
+    assert 'aria-label="Options for Bea Boss"' not in as_admin.get("/settings").text
+
+
+def test_rename(logged_in, db):
+    wendy = make_user(db, "worker@example.com", name="Wendy")
+    html = logged_in.post(f"/settings/users/{wendy.id}/rename", data={"name": "  Wendy Worker "}).text
+    assert "Renamed to Wendy Worker." in html
+    assert _user(db, "worker@example.com").name == "Wendy Worker"
+    assert "Please enter a name." in logged_in.post(f"/settings/users/{wendy.id}/rename", data={"name": " "}).text
+
+
+def test_admin_cannot_rename_or_delete_super_admins(as_admin, db):
+    boss = make_user(db, "boss@example.com", role="super_admin", name="Bea")
+    assert "Only a super admin can change a super admin." in as_admin.post(
+        f"/settings/users/{boss.id}/rename", data={"name": "X"}
+    ).text
+    assert "Only a super admin can change a super admin." in as_admin.post(f"/settings/users/{boss.id}/delete").text
+    assert _user(db, "boss@example.com").name == "Bea"
+
+
+def test_delete_user_removes_them_and_their_links(logged_in, db):
+    link = _link(logged_in.post(
+        "/settings/users/invite", data={"name": "Ivy", "email": "ivy@example.com", "role": "admin"}
+    ).text)
+    ivy = _user(db, "ivy@example.com")
+    _forgot("ivy@example.com")  # leaves a notification about Ivy
+
+    html = logged_in.post(f"/settings/users/{ivy.id}/delete").text
+    assert "Deleted Ivy." in html
+    assert _user(db, "ivy@example.com") is None
+    assert db.scalars(select(UserToken)).all() == []
+    assert db.scalars(select(Notification)).all() == []
+    assert _set_password(link).status_code == 400
+
+
+def test_cannot_delete_yourself(logged_in, db):
+    me = _user(db, "owner@example.com")
+    assert "can't delete your own account" in unescape(logged_in.post(f"/settings/users/{me.id}/delete").text)
+    assert _user(db, "owner@example.com") is not None
+
+
+def test_last_active_super_admin_cannot_be_deleted(db):
+    """A safety net: through the app the person deleting is always an active super admin."""
+    from app.services.accounts import AccountError, delete_user
+
+    actor = make_user(db, "a@example.com", role="super_admin")
+    target = make_user(db, "b@example.com", role="super_admin")
+    actor.is_active = False
+    db.commit()
+    with pytest.raises(AccountError, match="last super admin"):
+        delete_user(db, actor, target)
+
+
 
 
 # ---------------------------------------------------------------- forgot password

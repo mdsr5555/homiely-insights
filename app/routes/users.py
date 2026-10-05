@@ -1,4 +1,4 @@
-"""Settings → Users: invite, resend invite, change role, disable/enable.
+"""Settings → Users: invite, resend invite, rename, change role, disable/enable, delete.
 
 Super admins can do everything; admins can't create, change or disable super admins.
 """
@@ -14,7 +14,9 @@ from app.services.accounts import (
     RESET_HOURS,
     AccountError,
     change_role,
+    delete_user,
     invite_user,
+    rename_user,
     resend_invite,
     send_reset,
     set_active,
@@ -150,6 +152,42 @@ def enable(
         flash(request, str(exc), "error")
     else:
         flash(request, f"Enabled {target.display_name}.")
+    return RedirectResponse(BACK, status_code=303)
+
+
+@router.post("/{user_id}/rename")
+def rename(
+    user_id: int,
+    request: Request,
+    name: str = Form(""),
+    db: Session = Depends(get_db),
+    me: User = Depends(require("manage_users")),
+):
+    target = _target(db, user_id)
+    try:
+        rename_user(db, me, target, name)
+    except AccountError as exc:
+        flash(request, str(exc), "error")
+    else:
+        flash(request, f"Renamed to {target.name}.")
+    return RedirectResponse(BACK, status_code=303)
+
+
+@router.post("/{user_id}/delete")
+def delete(
+    user_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    me: User = Depends(require("manage_users")),
+):
+    target = _target(db, user_id)
+    name = target.display_name
+    try:
+        delete_user(db, me, target)
+    except AccountError as exc:
+        flash(request, str(exc), "error")
+    else:
+        flash(request, f"Deleted {name}.")
     return RedirectResponse(BACK, status_code=303)
 
 

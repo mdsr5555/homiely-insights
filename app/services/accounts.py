@@ -10,11 +10,11 @@ import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.models import ROLE_LABELS, ROLES, Notification, User, UserToken
+from app.models import ROLE_LABELS, ROLES, Notification, StorageMovement, User, UserToken
 
 INVITE_HOURS = 72
 RESET_HOURS = 24
@@ -24,7 +24,7 @@ MIN_PASSWORD_LENGTH = 10
 PERMISSIONS = {
     "edit_skus": {"super_admin", "admin"},  # tick "Show in Stock", archive/unarchive
     "settings": {"super_admin", "admin"},  # open Settings (logo, users, sync)
-    "manage_users": {"super_admin", "admin"},  # invite, resend, change role, disable
+    "manage_users": {"super_admin", "admin"},  # invite, rename, change role, disable, delete
     "handle_resets": {"super_admin"},  # act on password reset requests
 }
 
@@ -124,6 +124,36 @@ def set_active(session: Session, actor: User, target: User, active: bool) -> Non
     if not active:
         target.session_version += 1  # log them out everywhere
         _expire_tokens(session, target)
+
+
+def rename_user(session: Session, actor: User, target: User, name: str) -> None:
+    check_can_manage(actor, target)
+    name = name.strip()
+    if not name:
+        raise AccountError("Please enter a name.")
+    target.name = name[:200]
+
+
+def delete_user(session: Session, actor: User, target: User) -> None:
+    """Permanently remove a user, their set-password links and their notifications."""
+    check_can_manage(actor, target)
+    if target.id == actor.id:
+        raise AccountError("You can't delete your own account.")
+    if target.role == "super_admin" and not _other_active_super_admins(session, target):
+        raise AccountError("You can't delete the last super admin.")
+    # Done by hand as well as by the database's ON DELETE CASCADE (SQLite in tests
+    # doesn't enforce foreign keys).
+    session.execute(delete(UserToken).where(UserToken.user_id == target.id))
+    session.execute(
+        delete(Notification).where(
+            (Notification.recipient_id == target.id) | (Notification.subject_user_id == target.id)
+        )
+    )
+    session.execute(
+        update(StorageMovement).where(StorageMovement.created_by == target.id).values(created_by=None)
+    )
+    session.delete(target)
+    session.flush()
 
 
 # ---------------------------------------------------------------- set-password links
