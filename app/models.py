@@ -78,6 +78,8 @@ class Sku(Base):
     show_in_overview: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="false"
     )
+    # Archived on the Products tab: hidden from Products (unless asked) and from Stock.
+    archived: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
     product: Mapped[Product | None] = relationship(back_populates="skus")
 
@@ -140,16 +142,94 @@ class DailySales(Base):
     currency: Mapped[str] = mapped_column(String(3))
 
 
+ROLES = ("super_admin", "admin", "inventory_manager")
+ROLE_LABELS = {
+    "super_admin": "Super admin",
+    "admin": "Admin",
+    "inventory_manager": "Inventory manager",
+}
+
+
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (CheckConstraint(_in("role", ROLES), name="role_valid"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str | None] = mapped_column(String(200))
     email: Mapped[str] = mapped_column(String(320), unique=True)
-    password_hash: Mapped[str] = mapped_column(String(255))
+    # None until an invited user sets their password.
+    password_hash: Mapped[str | None] = mapped_column(String(255))
+    role: Mapped[str] = mapped_column(
+        String(20), default="inventory_manager", server_default="inventory_manager"
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    # Bumped on password change or disable: logs out every other session of this user.
+    session_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+    @property
+    def status(self) -> str:
+        if not self.is_active:
+            return "disabled"
+        return "invited" if self.password_hash is None else "active"
+
+    @property
+    def display_name(self) -> str:
+        return self.name or self.email
+
+    @property
+    def role_label(self) -> str:
+        return ROLE_LABELS.get(self.role, self.role)
+
+
+class UserToken(Base):
+    """Single-use links to set a password (invite) or reset it. Only a hash is stored."""
+
+    __tablename__ = "user_tokens"
+    __table_args__ = (
+        CheckConstraint("purpose IN ('invite', 'reset')", name="purpose_valid"),
+        Index("ix_user_tokens_user", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    purpose: Mapped[str] = mapped_column(String(10))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)  # SHA-256, hex
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    expires_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+
+    user: Mapped[User] = relationship()
+
+
+class Notification(Base):
+    """An in-app notification for one user (the bell). For now: password reset requests."""
+
+    __tablename__ = "notifications"
+    __table_args__ = (
+        CheckConstraint("kind IN ('password_reset_request')", name="kind_valid"),
+        Index("ix_notifications_recipient", "recipient_id", "read_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    recipient_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(40))
+    # The user the notification is about (who asked for a reset).
+    subject_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE")
+    )
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    read_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    # Set when a super admin acted on it (sent the reset link).
+    resolved_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+
+    subject_user: Mapped[User | None] = relationship(foreign_keys=[subject_user_id])
 
 
 class StorageMovement(Base):

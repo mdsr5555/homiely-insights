@@ -33,6 +33,29 @@ class Settings(BaseSettings):
     # Where uploaded files (the logo) are kept: a Docker volume, never git.
     upload_dir: str = "/data/uploads"
 
+    # Email (invites, password resets). If SMTP_HOST or SMTP_FROM is blank, nothing is
+    # emailed: links are shown on screen to the person who created them instead.
+    smtp_host: str = ""
+    smtp_port: int = 587  # 465 = SSL; anything else uses STARTTLS when offered
+    smtp_user: str = ""
+    smtp_password: SecretStr = SecretStr("")
+    smtp_from: str = ""
+    # Used to build links in emails, e.g. https://inventory.homiely.com
+    app_base_url: str = ""
+
+    @field_validator("smtp_port", mode="before")
+    @classmethod
+    def _blank_port_is_default(cls, value: object) -> object:
+        return 587 if value in ("", None) else value
+
+    @property
+    def smtp_configured(self) -> bool:
+        return bool(self.smtp_host.strip() and self.smtp_from.strip())
+
+    @property
+    def base_url(self) -> str:
+        return (self.app_base_url or f"https://{self.app_domain}").rstrip("/")
+
     @field_validator("enabled_marketplaces")
     @classmethod
     def _check_marketplaces(cls, value: str) -> str:
