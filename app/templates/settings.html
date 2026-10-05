@@ -23,7 +23,7 @@
     <form method="post" action="/settings/logo" enctype="multipart/form-data" class="flex flex-col sm:flex-row sm:items-center gap-3">
       <input type="file" name="logo" required accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
              onchange="const f = this.files[0], p = document.getElementById('logo-preview'); if (f) { if (f.size > 2097152) { alert('That file is over 2 MB. Please choose a smaller image.'); this.value = ''; p.hidden = true; return; } p.src = URL.createObjectURL(f); p.hidden = false; }"
-             class="text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-4 file:py-2.5 file:text-sm hover:file:bg-slate-200">
+             class="w-full sm:w-auto min-w-0 max-w-full text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-4 file:py-2.5 file:text-sm hover:file:bg-slate-200">
       <img id="logo-preview" hidden alt="Preview of the new logo" class="h-10 w-auto max-w-[220px] object-contain border border-dashed border-slate-300 rounded-lg p-1">
       <button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2.5 hover:bg-emerald-700 sm:ml-auto">{{ 'Replace logo' if logo else 'Upload logo' }}</button>
     </form>
@@ -31,41 +31,92 @@
 </section>
 
 {# ---------------- Users ---------------- #}
+{% set assignable = roles if me.role == 'super_admin' else roles|reject('equalto', 'super_admin')|list %}
 <section id="users" class="mb-10">
-  <h2 class="text-lg font-semibold mb-3">Users</h2>
-  <div class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100 text-sm">
+  <h2 class="text-lg font-semibold mb-1">Users</h2>
+  <p class="text-sm text-slate-500 mb-3">
+    <strong>Super admin</strong>: everything. <strong>Admin</strong>: everything except managing super admins.
+    <strong>Inventory manager</strong>: can view Stock, Products and SKU pages only.
+  </p>
+
+  <details class="rounded-xl bg-white border border-slate-200 p-4 mb-3">
+    <summary class="cursor-pointer font-medium text-emerald-700">+ Invite someone</summary>
+    <form method="post" action="/settings/users/invite" class="mt-4 grid gap-3 sm:grid-cols-3">
+      <label class="block min-w-0"><span class="text-sm text-slate-600">Name</span>
+        <input name="name" required maxlength="200" autocomplete="off" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base"></label>
+      <label class="block min-w-0"><span class="text-sm text-slate-600">Email</span>
+        <input type="email" name="email" required autocomplete="off" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base"></label>
+      <label class="block min-w-0"><span class="text-sm text-slate-600">Role</span>
+        <select name="role" required class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white">
+          {% for r in assignable %}<option value="{{ r }}" {{ 'selected' if r == 'inventory_manager' }}>{{ role_labels[r] }}</option>{% endfor %}
+        </select></label>
+      <div class="sm:col-span-3 flex flex-wrap items-center gap-3">
+        <button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2.5 hover:bg-emerald-700">Invite</button>
+        <span class="text-xs text-slate-500">They get an email with a link to set their password (valid 72 hours, works once).</span>
+      </div>
+    </form>
+  </details>
+
+  <ul class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100 text-sm">
     {% for u in users %}
-    <div class="px-4 py-3 flex justify-between gap-2">
-      <span>{{ u.email }}</span>
-      <span class="text-slate-500">{{ 'active' if u.is_active else 'disabled' }}</span>
-    </div>
+    {% set locked = u.id == me.id or (u.role == 'super_admin' and me.role != 'super_admin') %}
+    <li class="px-4 py-3 flex flex-col gap-2 {{ 'opacity-60' if u.status == 'disabled' }}">
+      <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1 min-w-0">
+        <span class="font-medium break-words">{{ u.name or '–' }}</span>
+        <span class="text-slate-500 break-all">{{ u.email }}</span>
+        {% if u.id == me.id %}<span class="text-xs text-slate-400">(you)</span>{% endif %}
+        <span class="ml-auto inline-block rounded-full px-2 py-0.5 text-xs
+                     {{ {'active': 'bg-emerald-100 text-emerald-800', 'invited': 'bg-amber-100 text-amber-800'}.get(u.status, 'bg-slate-200 text-slate-700') }}">{{ u.status|capitalize }}</span>
+      </div>
+      {% if locked %}
+      <div class="text-xs text-slate-500">{{ u.role_label }}</div>
+      {% else %}
+      <div class="flex flex-wrap items-center gap-2">
+        <form method="post" action="/settings/users/{{ u.id }}/role" class="flex items-center gap-2 min-w-0">
+          <select name="role" aria-label="Role for {{ u.display_name }}" class="min-w-0 rounded-lg border border-slate-300 px-2 py-2 text-sm bg-white">
+            {% for r in assignable %}<option value="{{ r }}" {{ 'selected' if r == u.role }}>{{ role_labels[r] }}</option>{% endfor %}
+          </select>
+          <button class="rounded-lg border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50">Change role</button>
+        </form>
+        {% if u.status == 'invited' %}
+        <form method="post" action="/settings/users/{{ u.id }}/resend">
+          <button class="rounded-lg border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50">Resend invite</button>
+        </form>
+        {% endif %}
+        {% if u.is_active %}
+        <form method="post" action="/settings/users/{{ u.id }}/disable"
+              onsubmit='return confirm({{ ("Disable " ~ u.display_name ~ "? They will be logged out and can't log in.")|tojson }})'>
+          <button class="rounded-lg border border-red-300 text-red-700 px-3 py-2 text-sm hover:bg-red-50">Disable</button>
+        </form>
+        {% else %}
+        <form method="post" action="/settings/users/{{ u.id }}/enable">
+          <button class="rounded-lg border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50">Enable</button>
+        </form>
+        {% endif %}
+      </div>
+      {% endif %}
+    </li>
     {% endfor %}
-  </div>
-  <p class="text-xs text-slate-500 mt-2">To add a login or reset a password, run <code class="bg-slate-100 px-1 rounded">docker compose exec web python -m scripts.create_user email@example.com</code> on the server.</p>
+  </ul>
 </section>
 
 {# ---------------- Sync status ---------------- #}
 <section id="sync">
   <h2 class="text-lg font-semibold mb-3">Amazon sync</h2>
   {% if sync_runs %}
-  <div class="rounded-xl bg-white border border-slate-200 overflow-x-auto">
-    <table class="w-full text-sm">
-      <thead><tr class="text-xs text-slate-500"><th class="text-left font-normal px-4 py-2">Started</th><th class="text-left font-normal py-2">Job</th><th class="text-left font-normal py-2">Result</th><th class="text-right font-normal px-4 py-2">Rows</th></tr></thead>
-      <tbody>
-        {% for r in sync_runs %}
-        <tr class="border-t border-slate-100 align-top">
-          <td class="px-4 py-2 whitespace-nowrap">{{ r.started_at|localtime }}</td>
-          <td class="py-2">{{ r.job }}</td>
-          <td class="py-2">
-            <span class="inline-block rounded-full px-2 py-0.5 text-xs {{ {'success': 'bg-emerald-100 text-emerald-800', 'failed': 'bg-red-100 text-red-800'}.get(r.status, 'bg-slate-100 text-slate-700') }}">{{ r.status }}</span>
-            {% if r.error %}<div class="text-xs text-red-700 mt-1 break-words">{{ r.error }}</div>{% endif %}
-          </td>
-          <td class="px-4 py-2 text-right tabular-nums">{{ r.rows|num }}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
+  <ul class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100 text-sm">
+    {% for r in sync_runs %}
+    <li class="px-4 py-2.5">
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span class="font-medium">{{ r.job }}</span>
+        <span class="inline-block rounded-full px-2 py-0.5 text-xs {{ {'success': 'bg-emerald-100 text-emerald-800', 'failed': 'bg-red-100 text-red-800'}.get(r.status, 'bg-slate-100 text-slate-700') }}">{{ r.status }}</span>
+        <span class="text-xs text-slate-500">{{ r.started_at|localtime }}</span>
+        {% if r.rows is not none %}<span class="ml-auto text-xs text-slate-500 tabular-nums">{{ r.rows|num }} rows</span>{% endif %}
+      </div>
+      {% if r.error %}<div class="text-xs text-red-700 mt-1 break-words">{{ r.error }}</div>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
   {% else %}
   <p class="text-sm text-slate-500">No syncs have run yet.</p>
   {% endif %}

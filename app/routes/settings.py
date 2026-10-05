@@ -4,13 +4,14 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth import current_user
+from app.auth import require
 from app.db import get_db
-from app.models import SyncRun, User
+from app.models import ROLE_LABELS, ROLES, SyncRun, User
 from app.services.logo import MAX_LOGO_BYTES, LogoError, logo_url, remove_logo, save_logo
 from app.templating import flash, templates
 
-router = APIRouter(prefix="/settings", dependencies=[Depends(current_user)])
+# Admins and super admins only; inventory managers get "not allowed".
+router = APIRouter(prefix="/settings", dependencies=[Depends(require("settings"))])
 
 
 @router.get("")
@@ -20,7 +21,9 @@ def settings_page(request: Request, db: Session = Depends(get_db)):
         "settings.html",
         {
             "logo": logo_url(),
-            "users": db.scalars(select(User).order_by(User.email)).all(),
+            "users": db.scalars(select(User).order_by(User.is_active.desc(), User.name, User.email)).all(),
+            "roles": ROLES,
+            "role_labels": ROLE_LABELS,
             "sync_runs": db.scalars(select(SyncRun).order_by(SyncRun.id.desc()).limit(10)).all(),
         },
     )

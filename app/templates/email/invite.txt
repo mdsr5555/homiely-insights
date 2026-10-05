@@ -1,0 +1,11 @@
+Hi {{ user.name or 'there' }},
+
+You've been invited to Homiely Insights, our stock and sales dashboard, as {{ user.role_label|lower }}.
+
+Choose a password to get started:
+{{ link }}
+
+This link works once and expires in {{ hours }} hours.
+Your login email is {{ user.email }}.
+
+Homiely Insights · {{ base_url }}

@@ -1,0 +1,9 @@
+Hi {{ user.name or 'there' }},
+
+You asked to reset your Homiely Insights password, and an administrator has approved it. Choose a new password here:
+{{ link }}
+
+This link works once and expires in {{ hours }} hours.
+If you didn't ask for this, you can ignore this email: your password won't change.
+
+Homiely Insights · {{ base_url }}

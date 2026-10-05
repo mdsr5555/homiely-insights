@@ -4,42 +4,85 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
+  {# Never send page addresses (which can hold set-password links) to other sites. #}
+  <meta name="referrer" content="same-origin">
   <title>{% block title %}Homiely Insights{% endblock %}</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js"></script>
+  <style>
+    summary::-webkit-details-marker { display: none; }
+  </style>
 </head>
-<body class="bg-slate-50 text-slate-900 min-h-screen">
-  {% if not hide_nav %}
+{# overflow-x-clip: a last safety net so a phone never scrolls sideways. #}
+<body class="bg-slate-50 text-slate-900 min-h-screen overflow-x-clip">
+  {% if not hide_nav and me %}
   {% set path = request.url.path %}
   {% macro tab(href, label, path, also=none) -%}
     {% set active = path == href or path.startswith(href ~ '/') or (also and path.startswith(also)) %}
     <a href="{{ href }}" {{ 'aria-current=page' if active }}
-       class="px-2 sm:px-4 h-14 inline-flex items-center border-b-[3px] font-medium
+       class="flex-1 sm:flex-none justify-center px-2 sm:px-4 h-11 sm:h-14 inline-flex items-center border-b-[3px] font-medium
               {{ 'border-emerald-600 text-emerald-800 bg-emerald-50' if active else 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50' }}">{{ label }}</a>
   {%- endmacro %}
   <header class="bg-white border-b border-slate-200">
-    <nav class="max-w-5xl mx-auto px-4 flex items-center h-14 text-sm">
+    {# Phone: logo, bell and menu on top; the tabs share the full width underneath.
+       Wider screens: one row. #}
+    <div class="max-w-5xl mx-auto px-4 flex flex-wrap items-center text-sm">
       <a href="/" title="Overview" {{ 'aria-current=page' if path == '/' }}
-         class="shrink-0 mr-1 sm:mr-4 inline-flex items-center h-14 font-semibold text-lg {{ 'text-emerald-800' if path == '/' else 'text-emerald-700 hover:text-emerald-900' }}">
-        {% if logo_url %}<img src="{{ logo_url }}" alt="Homiely" class="h-8 sm:h-10 w-auto max-w-[88px] sm:max-w-[180px] object-contain">{% else %}Homiely{% endif %}
+         class="order-1 shrink-0 mr-2 sm:mr-4 inline-flex items-center h-14 font-semibold text-lg {{ 'text-emerald-800' if path == '/' else 'text-emerald-700 hover:text-emerald-900' }}">
+        {% if logo_url %}<img src="{{ logo_url }}" alt="Homiely" class="h-8 sm:h-10 w-auto max-w-[140px] sm:max-w-[180px] object-contain">{% else %}Homiely{% endif %}
       </a>
-      {{ tab('/stock', 'Stock', path) }}
-      {{ tab('/products', 'Products', path, also='/skus/') }}
-      {{ tab('/settings', 'Settings', path) }}
-      <form method="post" action="/logout" class="ml-auto">
-        <button class="p-2 sm:px-3 rounded-lg text-slate-500 hover:bg-slate-100" title="Log out" aria-label="Log out">
-          <svg viewBox="0 0 24 24" class="w-5 h-5 sm:hidden" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10"/></svg>
-          <span class="hidden sm:inline">Log out</span>
-        </button>
-      </form>
-    </nav>
+
+      <nav aria-label="Main" class="order-3 sm:order-2 w-full sm:w-auto flex border-t border-slate-100 sm:border-t-0">
+        {{ tab('/stock', 'Stock', path) }}
+        {{ tab('/products', 'Products', path, also='/skus/') }}
+        {% if can(me, 'settings') %}{{ tab('/settings', 'Settings', path) }}{% endif %}
+      </nav>
+
+      <div class="order-2 sm:order-3 ml-auto flex items-center gap-1 h-14">
+        <a href="/notifications" class="relative p-2 rounded-lg text-slate-600 hover:bg-slate-100 {{ 'bg-emerald-50 text-emerald-800' if path == '/notifications' }}"
+           title="Notifications" aria-label="Notifications{{ ' (' ~ unread ~ ' unread)' if unread }}">
+          <svg viewBox="0 0 24 24" class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+          {% if unread %}<span class="absolute top-0.5 right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-semibold leading-[18px] text-center">{{ unread if unread < 100 else '99+' }}</span>{% endif %}
+        </a>
+
+        {% set initials = (me.display_name.split()|map('first')|join)[:2]|upper %}
+        <details class="relative">
+          <summary class="list-none flex items-center gap-2 p-1 sm:pr-2 rounded-lg hover:bg-slate-100 cursor-pointer" aria-label="Account menu">
+            <span class="w-8 h-8 shrink-0 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center font-semibold text-xs">{{ initials }}</span>
+            <span class="hidden sm:flex flex-col leading-tight text-left max-w-[160px]">
+              <span class="font-medium truncate">{{ me.display_name }}</span>
+              <span class="text-xs text-slate-500 truncate">{{ me.role_label }}</span>
+            </span>
+            <svg viewBox="0 0 20 20" class="hidden sm:block w-4 h-4 text-slate-400" fill="currentColor" aria-hidden="true"><path d="M5.5 7.5 10 12l4.5-4.5"/></svg>
+          </summary>
+          <div class="absolute right-0 mt-1 w-60 max-w-[calc(100vw-2rem)] rounded-xl bg-white border border-slate-200 shadow-lg p-2 z-30">
+            <div class="px-2 py-1.5 border-b border-slate-100 mb-1">
+              <div class="font-medium truncate">{{ me.display_name }}</div>
+              <div class="text-xs text-slate-500">{{ me.role_label }}</div>
+              <div class="text-xs text-slate-500 truncate">{{ me.email }}</div>
+            </div>
+            <form method="post" action="/logout">
+              <button class="w-full text-left px-2 py-2.5 rounded-lg hover:bg-slate-100">Log out</button>
+            </form>
+          </div>
+        </details>
+      </div>
+    </div>
   </header>
   {% endif %}
 
   <main class="max-w-5xl mx-auto px-4 py-6">
     {% if flash %}
-    <div class="mb-4 rounded-lg px-4 py-3 text-sm {{ 'bg-red-50 text-red-800 border border-red-200' if flash.kind == 'error' else 'bg-emerald-50 text-emerald-800 border border-emerald-200' }}">
+    <div class="mb-4 rounded-lg px-4 py-3 text-sm break-words {{ 'bg-red-50 text-red-800 border border-red-200' if flash.kind == 'error' else 'bg-emerald-50 text-emerald-800 border border-emerald-200' }}">
       {{ flash.message }}
+      {% if flash.link %}
+      <div class="mt-2 flex gap-2">
+        <input type="text" readonly value="{{ flash.link }}" aria-label="Link" onclick="this.select()"
+               class="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2 py-2 font-mono text-xs text-slate-800">
+        <button type="button" class="shrink-0 rounded-lg bg-white border border-slate-300 px-3 py-2 text-slate-700 hover:bg-slate-50"
+                onclick="const i = this.previousElementSibling; navigator.clipboard ? navigator.clipboard.writeText(i.value).then(() => this.textContent = 'Copied') : (i.select(), document.execCommand('copy'), this.textContent = 'Copied');">Copy</button>
+      </div>
+      {% endif %}
     </div>
     {% endif %}
     {% block content %}{% endblock %}

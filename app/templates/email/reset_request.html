@@ -1,0 +1,8 @@
+{% extends "email/_layout.html" %}
+{% block title %}Password reset requested{% endblock %}
+{% block body %}
+<p style="margin:0 0 12px 0;">Hi {{ admin.name or 'there' }},</p>
+<p style="margin:0;"><strong>{{ user.display_name }}</strong>{% if user.name %} ({{ user.email }}){% endif %} asked to reset their Homiely Insights password.</p>
+{% with href = base_url ~ "/notifications", label = "Review the request" %}{% include "email/_button.html" %}{% endwith %}
+<p style="margin:0;font-size:13px;color:#475569;">Open the bell in the app and press Reset to email them a link. If you weren't expecting this, you can leave it.</p>
+{% endblock %}

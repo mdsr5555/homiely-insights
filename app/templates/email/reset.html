@@ -1,0 +1,9 @@
+{% extends "email/_layout.html" %}
+{% block title %}Reset your password{% endblock %}
+{% block body %}
+<p style="margin:0 0 12px 0;">Hi {{ user.name or 'there' }},</p>
+<p style="margin:0;">You asked to reset your Homiely Insights password, and an administrator has approved it. Choose a new password here:</p>
+{% with href = link, label = "Choose a new password" %}{% include "email/_button.html" %}{% endwith %}
+<p style="margin:0 0 12px 0;font-size:13px;color:#475569;">This link works once and expires in {{ hours }} hours. If the button doesn't work, copy this into your browser:<br><span style="word-break:break-all;">{{ link }}</span></p>
+<p style="margin:0;font-size:13px;color:#475569;">If you didn't ask for this, you can ignore this email: your password won't change.</p>
+{% endblock %}

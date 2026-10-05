@@ -8,7 +8,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from app import auth
 from app.config import get_settings
 from app.db import get_engine
-from app.routes import logo, overview, products, settings, skus, stock
+from app.routes import logo, notifications, overview, products, settings, skus, stock, users
 from app.templating import templates
 
 _session_secret = get_settings().session_secret.get_secret_value()
@@ -30,6 +30,8 @@ app.add_middleware(
 async def friendly_errors(request: Request, exc: StarletteHTTPException):
     if exc.status_code == 404:
         return templates.TemplateResponse(request, "not_found.html", {}, status_code=404)
+    if exc.status_code == 403:
+        return templates.TemplateResponse(request, "forbidden.html", {}, status_code=403)
     return await http_exception_handler(request, exc)
 
 
@@ -40,6 +42,8 @@ app.include_router(stock.router)
 app.include_router(products.router)
 app.include_router(skus.router)
 app.include_router(settings.router)
+app.include_router(users.router)
+app.include_router(notifications.router)
 
 
 @app.get("/health")
