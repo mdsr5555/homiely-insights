@@ -219,9 +219,10 @@ def day_chunks(start: date, end: date, size: int = BACKFILL_CHUNK_DAYS) -> list[
 def _store_sales(
     marketplace: str, first_day: date, end_day: date, sales: list[amazon.DailySale]
 ) -> int:
-    """Replace daily_sales for [first_day, end_day) with these totals. Returns rows written.
+    """Replace Amazon's daily_sales for [first_day, end_day) with these totals.
 
-    Replacing (not adding) means a cancelled order disappears on the next sync.
+    Replacing (not adding) means a cancelled order disappears on the next sync. Only the
+    Amazon channel is touched; other channels' rows are left alone. Returns rows written.
     """
     with session_scope() as session:
         skus = _upsert_skus(
@@ -229,6 +230,7 @@ def _store_sales(
         )
         session.execute(
             delete(DailySales).where(
+                DailySales.channel == "amazon",
                 DailySales.marketplace == marketplace,
                 DailySales.date >= first_day,
                 DailySales.date < end_day,
@@ -240,6 +242,7 @@ def _store_sales(
                 session.add(
                     DailySales(
                         sku_id=skus[s.seller_sku].id,
+                        channel="amazon",
                         marketplace=marketplace,
                         date=s.day,
                         units=s.units,

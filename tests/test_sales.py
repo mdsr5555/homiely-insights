@@ -99,3 +99,31 @@ def test_pool_is_skus_sharing_the_fnsku(db):
     assert [s.seller_sku for s in pool_skus(db, a)] == ["BPB-2P-O", "BPB-2P-O - Fr"]
     assert pool_skus(db, c) == [c]
     assert pool_skus(db, lone) == [lone]
+
+
+def test_sales_by_channel_and_combined(db):
+    from app.services.sales import sales_by_channel
+
+    sku = Sku(seller_sku="A")
+    db.add(sku)
+    db.flush()
+    add_sales(db, sku, {1: 3})  # Amazon (the default channel)
+    db.add(DailySales(sku_id=sku.id, channel="ebay", marketplace="UK", date=TODAY - timedelta(days=1),
+                      units=2, orders=2, revenue=0, currency="GBP"))
+    db.commit()
+
+    by_channel = sales_by_channel(db, [sku.id], TODAY)[sku.id]
+    assert by_channel["amazon"][7] == 3 and by_channel["ebay"][7] == 2 and by_channel["tiktok"][7] == 0
+    assert sales_totals(db, [sku.id], TODAY)[sku.id][7] == 5  # all channels together
+
+
+def test_forecast_uses_all_channels(db):
+    sku = Sku(seller_sku="A")
+    db.add(sku)
+    db.flush()
+    add_sales(db, sku, {n: 1 for n in range(1, 101)})  # Amazon: 1 a day
+    for n in range(1, 101):
+        db.add(DailySales(sku_id=sku.id, channel="tiktok", marketplace="UK", date=TODAY - timedelta(days=n),
+                          units=1, orders=1, revenue=0, currency="GBP"))
+    db.commit()
+    assert sales_rates(db, [sku.id], TODAY)[sku.id].per_day == pytest.approx(2.0)

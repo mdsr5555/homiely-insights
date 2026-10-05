@@ -233,3 +233,23 @@ def test_catalog_refresh_stores_barcode(db, monkeypatch):
     db.expire_all()
     sku = _sku(db, "BPB-2P-O")
     assert (sku.gtin_type, sku.gtin) == ("GTIN", "00012345678905")
+
+
+def test_sales_sync_only_replaces_amazon_rows(db, monkeypatch):
+    today = date(2026, 10, 5)
+    monkeypatch.setattr(jobs, "_local_today", lambda: today)
+    monkeypatch.setattr(amazon, "fetch_report", lambda *a, **k: "orders report text")
+    monkeypatch.setattr(amazon, "parse_orders", lambda text, marketplace, tz: [])
+
+    sku = Sku(seller_sku="BPB-2P-O")
+    db.add(sku)
+    db.flush()
+    for channel in ("amazon", "ebay"):
+        db.add(DailySales(sku_id=sku.id, channel=channel, marketplace="UK", date=date(2026, 10, 3),
+                          units=4, orders=4, revenue=0, currency="GBP"))
+    db.commit()
+
+    jobs._sync_sales()  # Amazon now reports no sales for those days
+    db.expire_all()
+    left = [(r.channel, r.units) for r in db.scalars(select(DailySales))]
+    assert left == [("ebay", 4)]

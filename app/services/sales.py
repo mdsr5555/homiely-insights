@@ -1,6 +1,7 @@
 """Sales figures and forecast inputs read from the database (PLAN.md section 8).
 
-Sales and forecasts use the first enabled marketplace (UK for now).
+Sales and forecasts use the first enabled marketplace (UK for now) and every sales channel
+combined (only Amazon is synced so far).
 """
 from collections import defaultdict
 from collections.abc import Sequence
@@ -11,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.models import DailySales, InventorySnapshot, Sku
+from app.models import CHANNELS, DailySales, InventorySnapshot, Sku
 from app.services.forecast import (
     HISTORY_DAYS,
     PERIODS,
@@ -32,34 +33,51 @@ def local_today() -> date:
     return datetime.now(ZoneInfo(get_settings().timezone)).date()
 
 
-def sales_totals(session: Session, sku_ids: Sequence[int], today: date) -> dict[int, dict[int, int]]:
-    """sku_id -> {7: units, 30: units, ...}: units sold in the last N days, today included."""
-    totals = {sku_id: dict.fromkeys(PERIODS, 0) for sku_id in sku_ids}
+def sales_by_channel(
+    session: Session, sku_ids: Sequence[int], today: date
+) -> dict[int, dict[str, dict[int, int]]]:
+    """sku_id -> channel -> {7: units, 30: units, ...}: units sold in the last N days, today
+    included, for every channel (zeros for channels with no sales)."""
+    totals = {
+        sku_id: {channel: dict.fromkeys(PERIODS, 0) for channel in CHANNELS} for sku_id in sku_ids
+    }
     since = today - timedelta(days=max(PERIODS) - 1)
     rows = session.execute(
-        select(DailySales.sku_id, DailySales.date, DailySales.units).where(
+        select(DailySales.sku_id, DailySales.channel, DailySales.date, DailySales.units).where(
             DailySales.sku_id.in_(sku_ids),
             DailySales.marketplace == primary_marketplace(),
             DailySales.date >= since,
         )
     )
-    for sku_id, day, units in rows:
+    for sku_id, channel, day, units in rows:
         for period in PERIODS:
             if day > today - timedelta(days=period):
-                totals[sku_id][period] += units
+                totals[sku_id][channel][period] += units
     return totals
 
 
+def sales_totals(session: Session, sku_ids: Sequence[int], today: date) -> dict[int, dict[int, int]]:
+    """sku_id -> {7: units, 30: units, ...}: all channels combined, today included."""
+    by_channel = sales_by_channel(session, sku_ids, today)
+    return {
+        sku_id: {p: sum(channels[c][p] for c in CHANNELS) for p in PERIODS}
+        for sku_id, channels in by_channel.items()
+    }
+
+
 def _daily_units(session: Session, sku_ids: Sequence[int], since: date) -> dict[int, dict[date, int]]:
+    """sku_id -> day -> units, all channels combined (the forecast uses every channel)."""
     result: dict[int, dict[date, int]] = defaultdict(dict)
     for sku_id, day, units in session.execute(
-        select(DailySales.sku_id, DailySales.date, DailySales.units).where(
+        select(DailySales.sku_id, DailySales.date, func.sum(DailySales.units))
+        .where(
             DailySales.sku_id.in_(sku_ids),
             DailySales.marketplace == primary_marketplace(),
             DailySales.date >= since,
         )
+        .group_by(DailySales.sku_id, DailySales.date)
     ):
-        result[sku_id][day] = units
+        result[sku_id][day] = int(units or 0)
     return result
 
 
@@ -170,11 +188,15 @@ def units_between(session: Session, sku_ids: Sequence[int], first: date, last: d
     return totals
 
 
-def daily_totals(session: Session, sku_ids: Sequence[int], first: date, last: date) -> list[tuple[date, int]]:
-    """Total units sold per day across these SKUs, every day from `first` to `last` (zeros included)."""
+def daily_series(
+    session: Session, sku_ids: Sequence[int], first: date, last: date, metric: str = "units"
+) -> list[tuple[date, float]]:
+    """Units (or sales revenue) per day across these SKUs and all channels, every day from
+    `first` to `last` (zeros included). metric: "units" or "sales"."""
+    column = DailySales.units if metric == "units" else DailySales.revenue
     by_day = dict(
         session.execute(
-            select(DailySales.date, func.sum(DailySales.units))
+            select(DailySales.date, func.sum(column))
             .where(
                 DailySales.sku_id.in_(sku_ids),
                 DailySales.marketplace == primary_marketplace(),
@@ -185,7 +207,8 @@ def daily_totals(session: Session, sku_ids: Sequence[int], first: date, last: da
         ).all()
     )
     days = (last - first).days + 1
-    return [(d, int(by_day.get(d) or 0)) for d in (first + timedelta(days=i) for i in range(days))]
+    cast = int if metric == "units" else float
+    return [(d, cast(by_day.get(d) or 0)) for d in (first + timedelta(days=i) for i in range(days))]
 
 
 def sku_statuses(session: Session, skus: Sequence[Sku], today: date) -> dict[int, tuple[StockStatus, SalesRate]]:

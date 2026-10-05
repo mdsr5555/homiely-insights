@@ -19,6 +19,9 @@ from sqlalchemy import (
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 MARKETPLACES = ("UK", "FR")
+# Sales channels, in display order. Only Amazon is synced so far.
+CHANNELS = ("amazon", "ebay", "tiktok")
+CHANNEL_LABELS = {"amazon": "Amazon", "ebay": "eBay", "tiktok": "TikTok Shop"}
 MOVEMENT_TYPES = ("count", "adjust", "sent_to_amazon", "received")
 SHIPMENT_STATUSES = ("planned", "in_transit", "arrived", "cancelled")
 SHIPMENT_DESTINATIONS = ("UK_FBA", "FR_FBA", "STORAGE")
@@ -132,12 +135,17 @@ class InventorySnapshot(Base):
 class DailySales(Base):
     __tablename__ = "daily_sales"
     __table_args__ = (
-        UniqueConstraint("sku_id", "marketplace", "date", name="uq_daily_sales_sku_mkt_date"),
+        UniqueConstraint(
+            "sku_id", "channel", "marketplace", "date", name="uq_daily_sales_sku_channel_mkt_date"
+        ),
         CheckConstraint(_in("marketplace", MARKETPLACES), name="marketplace_valid"),
+        CheckConstraint(_in("channel", CHANNELS), name="channel_valid"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     sku_id: Mapped[int] = mapped_column(ForeignKey("skus.id"))
+    # Where the sale happened. Only Amazon is synced so far; eBay and TikTok Shop come later.
+    channel: Mapped[str] = mapped_column(String(10), default="amazon", server_default="amazon")
     marketplace: Mapped[str] = mapped_column(String(2))
     date: Mapped[dt.date] = mapped_column(Date)
     units: Mapped[int] = mapped_column(Integer, default=0)
