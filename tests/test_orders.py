@@ -304,7 +304,8 @@ def test_status_changes_are_logged_and_only_drafts_can_be_deleted(logged_in, db)
     draft = make_order(db, supplier, orange, 5, status="draft")
     logged_in.post(f"/orders/{draft.id}/delete")
     db.expire_all()
-    assert db.get(PurchaseOrder, draft.id) is None
+    # (a fresh query: db.get() on an object deleted elsewhere raises instead of returning None)
+    assert db.scalar(select(PurchaseOrder).where(PurchaseOrder.id == draft.id)) is None
 
 
 def test_attachments_upload_download_and_remove(logged_in, as_manager, db):
@@ -323,7 +324,8 @@ def test_attachments_upload_download_and_remove(logged_in, as_manager, db):
     assert logged_in.get(f"/orders/{order.id + 1}/attachments/{attachment.id}").status_code == 404
 
     response = logged_in.post(f"/orders/{order.id}/attachments", files=[("attachments", ("x.exe", b"MZ", "application/octet-stream"))])
-    assert "x.exe isn't a PDF, JPG or PNG." in unescape(logged_in.get(f"/orders/{order.id}").text)
+    # The message shows on the page the upload redirects to (once: it's a one-off flash).
+    assert "x.exe isn't a PDF, JPG or PNG." in unescape(response.text)
 
     assert as_manager.post(f"/orders/{order.id}/attachments/{attachment.id}/delete").status_code == 403
     logged_in.post(f"/orders/{order.id}/attachments/{attachment.id}/delete")
