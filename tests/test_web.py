@@ -1,6 +1,9 @@
 import json
 import re
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+
+from sqlalchemy import select
 
 from app.models import DailySales, InventorySnapshot, Sku
 from app.services.sales import local_today
@@ -169,7 +172,7 @@ def test_overview_sales_trend_movers_and_best_sellers(logged_in, db):
     html = logged_in.get("/").text
     assert 'id="sales-trend"' in html and "Chart.js" in html
     values = json.loads(re.search(r"data: (\[[\d, ]*\])", html).group(1))
-    assert len(values) == 90
+    assert len(values) == 30  # default: 30 days, one point a day
     assert values[-1] == 0 and values[-2] == 4  # today none yet; yesterday 3 + 1
 
     best = html.split("Best sellers")[1]
@@ -275,18 +278,18 @@ def test_stock_card_shows_stock_forecast_and_sales(logged_in, db):
     assert "BPB-2P-R" not in html  # not ticked
     labels = re.findall(r'uppercase text-slate-500 leading-tight">([^<]+)<', html)
     assert labels[:7] == ["Avail", "Resv", "Inbound", "Unfulf.", "Storage", "Transit", "Production"]
-    assert "Units sold in last" in html and "In prod." not in html
+    assert "In prod." not in html and "Units sold in last" not in html
     assert ">1,234</div>" in html
     assert html.count(">N/A</div>") == 2  # Transit and Production; Storage shows 0
     # 3 a day for 100 days -> 270 in the next 90 days.
     assert "Forecast (90 days)" in html and ">270</span>" in html
     # Status: 1,234 in stock at 3 a day (BPB-2P-O - Fr shares the stock but has no sales).
-    assert 'aria-label="OK"' in html and ">411</strong> days left" in html
+    assert 'aria-label="OK"' in html and ">411</strong> days left" not in html  # just the dot on cards
     assert "High confidence" in html  # 100 steady days, no stockouts
     # Units sold in 7d, 30d, 3m, 6m and 1y (today has no sales yet): 18, 87, 267, 300, 300.
     for value in [18, 87, 267]:
-        assert f">{value}</div>" in html
-    assert html.count(">300</div>") == 2
+        assert f">{value}</td>" in html
+    assert html.count(">300</td>") == 2
     assert "shares stock with BPB-2P-O - Fr" in html
     assert "Total for" not in html  # no totals grid any more
     assert "9,999" not in html and "🇫🇷" not in html
@@ -346,11 +349,11 @@ def test_sku_page_units_sold_in_last(logged_in, db):
     orange, *_ = seed(db)
     add_sales(db, orange, per_day=2, days=40)
     html = logged_in.get(f"/skus/{orange.id}").text
-    assert "Units sold in last" in html and "Sales (units sold)" not in html
+    assert ">Amazon</th>" in html and ">eBay</th>" in html and ">TikTok Shop</th>" in html
     # 7 days: 6 full days (today has none yet) = 12; 30 days = 58; 3 months and more = 80.
     for value in [12, 58]:
-        assert f">{value}</div>" in html
-    assert html.count(">80</div>") == 3
+        assert f">{value}</td>" in html
+    assert html.count(">80</td>") == 3
 
 
 def test_parent_sku_page_is_not_found(logged_in, db):
@@ -490,3 +493,85 @@ def test_logo_settings_need_login(client, db):
         "/settings/logo", files={"logo": ("brand.png", PNG, "image/png")}, follow_redirects=False
     )
     assert response.status_code == 303 and response.headers["location"] == "/login"
+
+
+# ---------------------------------------------------------------- sales trend controls
+
+
+def _trend(client, **params):
+    html = client.get("/overview/trend", params=params).text
+    values = json.loads(re.search(r"data: (\[[\d., ]*\])", html).group(1))
+    return html, values
+
+
+def test_trend_defaults_and_controls(logged_in, db):
+    orange, red = _overview_seed(db)
+    html = logged_in.get("/").text
+    trend = html.split('<section id="trend"')[1].split("</section>")[0]
+    for control in ['name="metric"', 'name="period"', 'name="product"', 'hx-get="/overview/trend"']:
+        assert control in trend
+    assert '<option value="units" selected>' in trend
+    assert '<option value="30" selected>' in trend
+    assert '<option value="all" selected>All products</option>' in trend
+    # Products: every SKU on the Stock tab, by SKU.
+    assert trend.index(f'<option value="{orange.id}"') < trend.index(f'<option value="{red.id}"')
+    # Total next to the title: 30 days = 29 full days of 3 + 1 (today has none yet).
+    assert ">116 units</span>" in trend
+
+
+def test_trend_partial_period_product_and_weekly_points(logged_in, db):
+    orange, red = _overview_seed(db)
+    html, values = _trend(logged_in, period=7)
+    assert "<html" not in html and len(values) == 7 and ">24 units<" in html  # 6 days x 4
+
+    html, values = _trend(logged_in, period=90, product=red.id)
+    assert len(values) == 90 and sum(values) == 60 and ">60 units<" in html  # red only
+    assert "one SKU" in html
+
+    html, values = _trend(logged_in, period=365)
+    assert len(values) == 53  # weekly points: 52 full weeks + 1 short one
+    assert sum(values) == 300 + 60 and "per week" in html
+
+    html, values = _trend(logged_in, period=180)
+    assert len(values) == 26 and "per week" in html  # 25 full weeks + 1 short one
+
+
+def test_trend_sales_in_pounds_with_vat_note(logged_in, db):
+    orange, red = _overview_seed(db)
+    today = local_today()
+    for n, revenue in [(1, "19.99"), (2, "1000.01")]:
+        row = db.scalar(select(DailySales).where(DailySales.sku_id == orange.id, DailySales.date == today - timedelta(days=n)))
+        row.revenue = Decimal(revenue)
+    db.commit()
+    html, values = _trend(logged_in, metric="sales", period=7)
+    assert ">£1,020</span>" in html  # £1,020.00, shown without pence
+    assert "including VAT" in html
+    assert values[-2] == 19.99 and values[-3] == 1000.01
+
+
+def test_trend_ignores_unknown_choices(logged_in, db):
+    _overview_seed(db)
+    html, values = _trend(logged_in, metric="profit", period=45, product="999999")
+    assert len(values) == 30 and '<option value="all" selected>' in html
+    assert '<option value="units" selected>' in html
+
+
+def test_trend_without_javascript(logged_in, db):
+    orange, _ = _overview_seed(db)
+    html = logged_in.get("/", params={"period": 7, "product": orange.id}).text
+    assert '<option value="7" selected>' in html and f'<option value="{orange.id}" selected>' in html
+
+
+def test_units_sold_table_shows_other_channels_in_grey(logged_in, db):
+    orange, *_ = seed(db)
+    tick(db, orange)
+    add_sales(db, orange, per_day=2, days=10)
+    db.add(DailySales(sku_id=orange.id, channel="tiktok", marketplace="UK", date=local_today(),
+                      units=5, orders=5, revenue=0, currency="GBP"))
+    db.commit()
+    html = logged_in.get("/stock").text
+    table = html.split("Units sold per sales channel")[1].split("</table>")[0]
+    assert re.search(r'text-slate-400">\s*<th scope="row" class="[^"]*font-normal">eBay', table)
+    tiktok = table.split(">TikTok Shop</th>")[1].split("</tr>")[0]
+    assert tiktok.count(">5</td>") == 5  # sold today, so in every period
+    assert "text-slate-400" not in table.split("TikTok Shop")[0].split("eBay")[1]  # TikTok has sales: not grey

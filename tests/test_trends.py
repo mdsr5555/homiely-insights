@@ -1,6 +1,8 @@
+from datetime import date, timedelta
+
 import pytest
 
-from app.services.trends import Mover, best_sellers, top_movers
+from app.services.trends import Mover, best_sellers, chart_points, top_movers
 
 
 def test_rises_and_drops_by_percentage():
@@ -40,3 +42,19 @@ def test_best_sellers_top_five_most_first():
     units = {1: 10, 2: 50, 3: 0, 4: 30, 5: 30, 6: 1, 7: 2}
     assert best_sellers(units) == [(2, 50), (4, 30), (5, 30), (1, 10), (7, 2)]
     assert best_sellers({1: 0}) == []
+
+
+def test_chart_points_daily_up_to_three_months():
+    start = date(2026, 1, 1)
+    daily = [(start + timedelta(days=i), 1) for i in range(90)]
+    assert chart_points(daily, 90) == daily
+
+
+def test_chart_points_weekly_for_longer_periods():
+    start = date(2026, 1, 1)
+    daily = [(start + timedelta(days=i), i) for i in range(16)]  # 16 days, values 0..15
+    weeks = chart_points(daily, 180)
+    # Weeks are counted back from the last day: days 9-15, then 2-8, then a short 0-1.
+    # Each point is dated by its first day.
+    assert [d for d, _ in weeks] == [start, start + timedelta(days=2), start + timedelta(days=9)]
+    assert [v for _, v in weeks] == [0 + 1, sum(range(2, 9)), sum(range(9, 16))]

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import sync_status, sku_image, status_dot, status_text %}
+{% from "_macros.html" import sync_status, sku_image, status_dot %}
 {% block content %}
 <div class="flex flex-wrap items-baseline justify-between gap-2 mb-4">
   <h1 class="text-2xl font-semibold">Overview</h1>
@@ -63,14 +63,9 @@
   {% endif %}
 </section>
 
-{# ---------------- Sales trend ---------------- #}
-<section class="mb-6">
-  <h2 class="text-lg font-semibold mb-2">Sales trend</h2>
-  <div class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4">
-    <p class="text-xs text-slate-500 mb-2">Total units sold per day, last {{ trend_days }} days</p>
-    <div class="relative h-56 sm:h-64 w-full"><canvas id="sales-trend" aria-label="Units sold per day, last {{ trend_days }} days" role="img"></canvas></div>
-  </div>
-</section>
+{# ---------------- Sales trend (controls update it without reloading the page) ---------------- #}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+{% include "_trend.html" %}
 
 <div class="grid gap-6 md:grid-cols-2 mb-2">
   {# ---------------- Top movers ---------------- #}
@@ -127,38 +122,5 @@
   </section>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
-<script>
-  (function () {
-    const el = document.getElementById("sales-trend");
-    if (!el || !window.Chart) return;
-    new Chart(el, {
-      type: "line",
-      data: {
-        labels: {{ trend_labels|tojson }},
-        datasets: [{
-          label: "Units sold",
-          data: {{ trend_values|tojson }},
-          borderColor: "#059669",
-          backgroundColor: "rgba(5, 150, 105, 0.12)",
-          fill: true,
-          tension: 0.3,
-          pointRadius: 0,
-          borderWidth: 2,
-        }],
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        interaction: { mode: "index", intersect: false },
-        plugins: { legend: { display: false } },
-        scales: {
-          x: { ticks: { maxTicksLimit: 6, maxRotation: 0 }, grid: { display: false } },
-          y: { beginAtZero: true, ticks: { precision: 0 } },
-        },
-      },
-    });
-  })();
-</script>
 {% endif %}
 {% endblock %}

@@ -1,0 +1,87 @@
+{# Sales trend: controls + chart. Rendered inside overview.html, and on its own by
+   /overview/trend when a control changes (htmx swaps this whole section). #}
+{% set t = trend %}
+<section id="trend" class="mb-6">
+  <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 mb-2">
+    <h2 class="text-lg font-semibold">Sales trend</h2>
+    <span class="text-lg font-semibold tabular-nums text-emerald-800">{{ t.total }}</span>
+  </div>
+  <div class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4">
+    {# Without JavaScript the form reloads the Overview; with htmx only this section updates. #}
+    <form method="get" action="/" class="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-3"
+          hx-get="/overview/trend" hx-trigger="change" hx-target="#trend" hx-swap="outerHTML">
+      <label class="block min-w-0">
+        <span class="text-xs text-slate-500">Show</span>
+        <select name="metric" class="mt-0.5 w-full min-w-0 rounded-lg border border-slate-300 px-2 py-2 text-sm bg-white">
+          {% for value, label in t.metrics.items() %}<option value="{{ value }}" {{ 'selected' if value == t.metric }}>{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+      <label class="block min-w-0">
+        <span class="text-xs text-slate-500">Period</span>
+        <select name="period" class="mt-0.5 w-full min-w-0 rounded-lg border border-slate-300 px-2 py-2 text-sm bg-white">
+          {% for days, label in t.periods.items() %}<option value="{{ days }}" {{ 'selected' if days == t.period }}>{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+      <label class="block min-w-0 col-span-2 sm:col-span-1">
+        <span class="text-xs text-slate-500">Product</span>
+        <select name="product" class="mt-0.5 w-full min-w-0 rounded-lg border border-slate-300 px-2 py-2 text-sm bg-white">
+          <option value="all" {{ 'selected' if t.product == 'all' }}>All products</option>
+          {% for sku in t.skus|sort(attribute='seller_sku') %}<option value="{{ sku.id }}" {{ 'selected' if t.product == sku.id|string }}>{{ sku.seller_sku }}</option>{% endfor %}
+        </select>
+      </label>
+      <noscript><button class="col-span-2 sm:col-span-3 rounded-lg border border-slate-300 px-4 py-2 text-sm">Update chart</button></noscript>
+    </form>
+
+    <p class="text-xs text-slate-500 mb-2">
+      {{ 'Sales (£)' if t.metric == 'sales' else 'Units sold' }} per {{ 'week' if t.weekly else 'day' }}, last {{ t.periods[t.period] }}{% if t.product != 'all' %}, one SKU{% else %}, all SKUs on the Stock tab{% endif %}.
+      {% if t.metric == 'sales' %}Order prices as Amazon reports them, <strong class="font-medium">including VAT</strong> (shipping not included; orders without a price yet count as £0).{% endif %}
+    </p>
+    <div class="relative h-56 sm:h-64 w-full">
+      <canvas id="sales-trend" role="img" aria-label="{{ 'Sales' if t.metric == 'sales' else 'Units sold' }} per {{ 'week' if t.weekly else 'day' }}, last {{ t.periods[t.period] }}: {{ t.total }} in total"></canvas>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const el = document.getElementById("sales-trend");
+      if (!el || !window.Chart) return;
+      const old = Chart.getChart(el);
+      if (old) old.destroy();
+      const money = {{ (t.metric == 'sales')|tojson }};
+      const fmt = (v) => money
+        ? "£" + Number(v).toLocaleString("en-GB", { minimumFractionDigits: 0, maximumFractionDigits: 2 })
+        : Number(v).toLocaleString("en-GB");
+      new Chart(el, {
+        type: "line",
+        data: {
+          labels: {{ t.labels|tojson }},
+          datasets: [{
+            label: {{ ('Sales' if t.metric == 'sales' else 'Units sold')|tojson }},
+            data: {{ t.values|tojson }},
+            borderColor: "#059669",
+            backgroundColor: "rgba(5, 150, 105, 0.12)",
+            fill: true,
+            tension: 0.3,
+            pointRadius: {{ 2 if t.labels|length <= 31 else 0 }},
+            borderWidth: 2,
+          }],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: "index", intersect: false },
+          plugins: {
+            legend: { display: false },
+            tooltip: { callbacks: {
+              title: (items) => ({{ t.weekly|tojson }} ? "Week from " : "") + items[0].label,
+              label: (item) => fmt(item.parsed.y),
+            } },
+          },
+          scales: {
+            x: { ticks: { maxTicksLimit: 6, maxRotation: 0 }, grid: { display: false } },
+            y: { beginAtZero: true, ticks: { precision: 0, callback: (v) => fmt(v) } },
+          },
+        },
+      });
+    })();
+  </script>
+</section>

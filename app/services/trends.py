@@ -1,6 +1,27 @@
 """Sales trends for the Overview (pure functions; PLAN.md section 9)."""
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
+
+# Sales trend chart: periods offered (days -> label). Up to 3 months the chart plots one
+# point per day; for longer periods, one point per week.
+TREND_PERIODS = {7: "7 days", 30: "30 days", 90: "3 months", 180: "6 months", 365: "1 year"}
+DAILY_POINTS_UP_TO = 90
+
+
+def chart_points(daily: Sequence[tuple[date, float]], period_days: int) -> list[tuple[date, float]]:
+    """Daily points as they are, or weekly totals for periods over 3 months.
+
+    Weeks are counted back from the last day, so the newest point is always a full week
+    ending today; the oldest point may cover fewer days. Each point is dated by its first day.
+    """
+    if period_days <= DAILY_POINTS_UP_TO:
+        return list(daily)
+    weeks = []
+    for end in range(len(daily), 0, -7):
+        chunk = daily[max(0, end - 7) : end]
+        weeks.append((chunk[0][0], sum(value for _, value in chunk)))
+    return weeks[::-1]
 
 MOVERS_MIN_UNITS = 5  # ignore SKUs selling fewer than this in both periods
 TOP_N = 5

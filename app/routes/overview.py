@@ -2,7 +2,7 @@
 
 Based on SKUs ticked "Show in Stock" and not archived. Visible to every role.
 """
-from datetime import timedelta
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import select
@@ -10,17 +10,24 @@ from sqlalchemy.orm import Session
 
 from app.auth import current_user
 from app.db import get_db
-from app.models import SyncRun
+from app.models import Sku, SyncRun
 from app.services.forecast import GREEN, ORANGE, RED
-from app.services.sales import daily_totals, local_today, sku_statuses, units_between
+from app.services.sales import daily_series, local_today, sku_statuses, units_between
 from app.services.skus import listed_skus
-from app.services.trends import best_sellers, top_movers
+from app.services.trends import (
+    DAILY_POINTS_UP_TO,
+    TREND_PERIODS,
+    best_sellers,
+    chart_points,
+    top_movers,
+)
 from app.templating import templates
 
 router = APIRouter(dependencies=[Depends(current_user)])
 
-TREND_DAYS = 90
 MOVERS_DAYS = 30
+METRICS = {"units": "Units sold", "sales": "Sales (£)"}
+DEFAULT_METRIC, DEFAULT_PERIOD = "units", 30
 
 
 def last_sync(db: Session, job: str = "sync_inventory") -> dict[str, SyncRun | None]:
@@ -33,8 +40,42 @@ def last_sync(db: Session, job: str = "sync_inventory") -> dict[str, SyncRun | N
     return {"newest": newest, "success": success}
 
 
+def trend_context(
+    db: Session, skus: list[Sku], today: date, metric: str, period: int, product: str
+) -> dict:
+    """Everything the sales trend chart needs. Unknown choices fall back to the defaults."""
+    if metric not in METRICS:
+        metric = DEFAULT_METRIC
+    if period not in TREND_PERIODS:
+        period = DEFAULT_PERIOD
+    chosen = next((s for s in skus if str(s.id) == product), None)
+    ids = [chosen.id] if chosen else [s.id for s in skus]
+
+    daily = daily_series(db, ids, today - timedelta(days=period - 1), today, metric)
+    points = chart_points(daily, period)
+    total = sum(value for _, value in daily)
+    return {
+        "skus": skus,
+        "metric": metric,
+        "metrics": METRICS,
+        "period": period,
+        "periods": TREND_PERIODS,
+        "product": str(chosen.id) if chosen else "all",
+        "weekly": period > DAILY_POINTS_UP_TO,
+        "labels": [f"{d.day} {d:%b}" for d, _ in points],
+        "values": [round(v, 2) for _, v in points],
+        "total": f"£{total:,.0f}" if metric == "sales" else f"{int(total):,} unit{'s' if total != 1 else ''}",
+    }
+
+
 @router.get("/")
-def overview(request: Request, db: Session = Depends(get_db)):
+def overview(
+    request: Request,
+    metric: str = DEFAULT_METRIC,
+    period: int = DEFAULT_PERIOD,
+    product: str = "all",
+    db: Session = Depends(get_db),
+):
     skus = listed_skus(db, only_ticked=True)
     if not skus:
         return templates.TemplateResponse(request, "overview.html", {"skus": []})
@@ -53,7 +94,6 @@ def overview(request: Request, db: Session = Depends(get_db)):
         key=lambda s: (statuses[s.id][0].colour != RED, statuses[s.id][0].days_left, s.seller_sku),
     )
 
-    trend = daily_totals(db, ids, today - timedelta(days=TREND_DAYS - 1), today)
     current = units_between(db, ids, today - timedelta(days=MOVERS_DAYS - 1), today)
     previous = units_between(
         db, ids, today - timedelta(days=2 * MOVERS_DAYS - 1), today - timedelta(days=MOVERS_DAYS)
@@ -69,13 +109,28 @@ def overview(request: Request, db: Session = Depends(get_db)):
             "statuses": statuses,
             "counts": counts,
             "action": action,
-            "trend_labels": [f"{d.day} {d:%b}" for d, _ in trend],
-            "trend_values": [units for _, units in trend],
-            "trend_days": TREND_DAYS,
+            "trend": trend_context(db, skus, today, metric, period, product),
             "rises": rises,
             "drops": drops,
             "best": best_sellers(current),
             "movers_days": MOVERS_DAYS,
             "sync": last_sync(db),
         },
+    )
+
+
+@router.get("/overview/trend")
+def trend(
+    request: Request,
+    metric: str = DEFAULT_METRIC,
+    period: int = DEFAULT_PERIOD,
+    product: str = "all",
+    db: Session = Depends(get_db),
+):
+    """Just the sales trend section, swapped in by htmx when a control changes."""
+    skus = listed_skus(db, only_ticked=True)
+    return templates.TemplateResponse(
+        request,
+        "_trend.html",
+        {"trend": trend_context(db, skus, local_today(), metric, period, product)},
     )
