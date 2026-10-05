@@ -238,46 +238,72 @@ open the order.
 
 **2. Move to production** (admins, or the person the order is assigned to): press **Move to
 production** on the order. The full form opens with the lines already filled in:
-- the **supplier** (only active goods suppliers; admins can **Add** one without leaving the
-  form), **order date** (today), **currency** (from the supplier) and **expected ready date**
-  (from the supplier's production days);
+- the **supplier** (only active goods suppliers; **Add** makes a new one without leaving the
+  form), **order date** (today), **currency** (USD; picking a supplier with another default
+  currency switches it, and you can change it) and **expected ready date** (from the
+  supplier's production days). Every price shows its currency symbol inside the box;
 - the **lines**: SKU, units and **unit price** for each, plus optional carton details and the
   **planned split** between Amazon UK, Amazon FR and Private UK (it can't add up to more than
   the line's units; what's left shows as "unallocated"). You can add or remove SKUs;
 - **payments**: the deposit as a % or an amount, and the date you paid it; the balance (order
   total minus deposit) and the date you paid it. Payment dates can't be before the order date,
   and the balance can't be paid before the deposit;
+- **delivery terms**: the **incoterm** (required):
+  - **EXW**: we collect from the supplier and arrange freight. Also asks whether the supplier
+    delivers free to our freight forwarder in China;
+  - **FOB**: the supplier delivers to the China port and we arrange freight;
+  - **DDP**: the supplier delivers to our destination with duties paid (see below);
+- **customisation**: logo, flyer or insert, custom packaging and so on;
 - **notes**, **packaging / label notes** and **attachments** (PDF, JPG or PNG, up to 10 MB each).
 
-Press **Submit order**. It needs a supplier, order date, currency and a unit price on every
-line; if anything is missing it says what and keeps everything you typed (files need choosing
+Press **Submit order**. It needs a supplier, order date, currency, incoterm and a unit price on
+every line; if anything is missing it says what and keeps everything you typed (files need choosing
 again). The order becomes **In production**, and the Asana task gets a comment and is ticked off.
 
 **3. Mark as shipped** (admins, on an In production order). After that, **Create shipment**
 appears on the order (see Shipments below).
+
+**DDP orders** work differently, because the supplier delivers: there's no Create shipment.
+**Mark as shipped** asks for the dispatch date and the ETA; from then on the order's units
+count as **Transit** on the Stock tab (to the destinations in the planned split) and the order
+page counts down to the ETA. When you **Mark as completed**, the units planned for **Private
+UK** are added to the Storage box; the Amazon ones are left to Amazon's own Inbound figures.
 
 **4. Mark as completed** (admins, on a Shipped order). When every unit has been shipped and all
 its shipments are received, the order page suggests it.
 
 **Cancel order** (admins) works on orders finding a supplier or in production. Admins can also
 **Edit** an order: while it's finding a supplier, that's the short form (including who it's
-assigned to); in production or shipped, it's the full form. Orders still finding a supplier
-can be deleted.
+assigned to); in production or shipped, it's the full form.
+
+**Super admins** have two more buttons:
+- **Change status**: move the order to any status, backwards too (for example Completed →
+  Shipped → In production → Finding supplier). A window shows the current and new status;
+  the change is logged and nothing on the order is lost. (Moving a completed DDP order back
+  takes its Private UK units back out of storage.)
+- **Delete** (the bin): a window lists everything that goes (the order, its shipments, its
+  attachments and its Asana task) and you type the PO number to confirm. The Asana task is
+  deleted too; if Asana can't do that, the order is still deleted and the message gives you
+  the task's link to delete it yourself. Any units its received Private UK shipments added to
+  storage are taken back out, so the Storage figures stay right.
 
 **The order page** shows everything: who it's assigned to and the targets (stage 1), the
 Asana link, the lines with pictures, cartons and split, **Shipped** and **Remaining** per line,
 whether the deposit and balance are paid, the history, its **shipments**, notes and
 attachments.
 
-**Download agreement** (In production or later): a PDF purchase agreement with your logo,
-Shopping Centre Limited (Homiely) as the buyer, the supplier's details, the PO number and
-date, the lines and totals, the deposit and balance, the expected ready date, the packaging
-notes, the terms and signature blocks for both sides.
+**Download agreement** (In production or later): a PDF purchase agreement with your logo, your
+company as the buyer (from **Settings → Company profile**), the supplier's details, the PO
+number and date, the lines (with each SKU's colour and size from Amazon) and totals, the
+deposit and balance, the incoterm, the expected ready date, the customisation and packaging
+notes, the terms and signature blocks for both sides (yours with the authorised signatory).
+If the company profile is missing something, the button shows a small warning; hover over it
+to see what.
 
 *To change the agreement's wording or layout*, edit `app/templates/agreement.html` in the
-repository (it's plain HTML; the comment at the top lists what you can use). Replace the
-placeholders in [square brackets], such as **[Company address]**, **[Company number]** and the
-**[terms]**, with your real details. Then deploy as usual; the next download uses the new
+repository (it's plain HTML; the comment at the top lists what you can use). Your company's
+details come from the company profile; replace the **[terms]** placeholders with your real
+terms. Then deploy as usual; the next download uses the new
 version.
 
 **How orders feed the Stock tab**: units on **In production** and **Shipped** orders that
@@ -285,7 +311,7 @@ aren't on a shipment yet appear in the **Production** box on the Stock card (tap
 those orders) and count towards days left and the stock status. Once units are on a shipment
 they count as **Transit** instead.
 
-### Suppliers (account menu; admins and super admins only)
+### Suppliers (account menu; everyone)
 
 Your initials (top right) → **Suppliers**. One list of **goods suppliers** (who make the
 products) and **freight forwarders** (who ship them). Filter by type, search by name,
@@ -296,8 +322,10 @@ country, contact person, email, phone / WeChat, website / Alibaba link and notes
 suppliers also have a **default currency** (USD, CNY or GBP) and **production days**: new
 orders start with these.
 
-Suppliers are never deleted, only **deactivated**: they stay on their old orders but can't be
-chosen for new ones. **Reactivate** brings them back.
+Everyone can view, add and edit suppliers. Admins and super admins can **deactivate** one: it
+stays on its old orders but can't be chosen for new ones (**Reactivate** brings it back).
+Only super admins can **delete** a supplier, and only one that no order or shipment uses;
+otherwise the app says to deactivate it instead.
 
 ### Shipments
 
@@ -344,6 +372,9 @@ been shipped, the order page suggests **Mark as completed**. A received shipment
 
 Open it from your initials in the top right → **Settings**.
 
+- **Company profile** (super admins only): your legal company name, trading name, company and
+  VAT numbers, registered address, contact details, and who signs agreements (name and job
+  title). Used as the buyer on purchase agreements.
 - **Logo**: upload a PNG, JPG or WebP (up to 2 MB). It replaces the word "Homiely" in the top
   bar and appears in emails. You can remove it again.
 - **Users**: invite people and manage them (see [section 4](#4-users-and-roles)).
@@ -442,9 +473,9 @@ The 60 and 90 can be changed with `LEAD_TIME_DAYS` and `TARGET_COVER_DAYS` in `.
 
 | Role | Can do |
 |---|---|
-| **Super admin** | Everything, including managing other super admins and approving password resets. |
-| **Admin** | Everything except creating, renaming, changing, disabling or deleting super admins (and they can't make anyone a super admin). |
-| **Inventory manager** | Look at the Overview, Stock, Products, Shipments, Orders (with their files and agreements) and SKU pages; start new orders; and fill in and submit (Move to production) the orders assigned to them. They can't tick "Show in Stock", archive or restore, change, cancel or delete other orders, mark orders shipped or completed, change shipments, see Suppliers, or open Settings. These controls are hidden from them, and refused by the server even if someone tries. |
+| **Super admin** | Everything, including managing other super admins, approving password resets, changing an order's status freely, deleting orders and suppliers, and the company profile. |
+| **Admin** | Everything except: creating, renaming, changing, disabling or deleting super admins (or making anyone a super admin); changing an order's status backwards or deleting orders; deleting suppliers; the company profile. |
+| **Inventory manager** | Look at the Overview, Stock, Products, Shipments, Orders (with their files and agreements) and SKU pages; start new orders; and fill in and submit (Move to production) the orders assigned to them. They can't tick "Show in Stock", archive or restore, change, cancel or delete other orders, mark orders shipped or completed, change shipments, deactivate or delete suppliers, or open Settings. They can add and edit suppliers. These controls are hidden from them, and refused by the server even if someone tries. |
 
 Safety rules: nobody can change their own role, disable or delete themselves, and there is
 always at least one active super admin.

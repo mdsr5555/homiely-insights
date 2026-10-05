@@ -117,6 +117,29 @@
 - Deploying now applies database changes before restarting (`build`, `alembic upgrade`, `up -d`).
 - Migration `0011` (order statuses, assignee, targets, Asana task link; supplier, order date,
   currency and unit prices may be empty until an order moves to production).
+- **Super admins on orders**: **Change status** to any status, backwards too (confirmed in a
+  window showing current and new status, logged, nothing lost). **Delete order** at any status
+  (super admins only; a window lists what goes and needs the PO number typed): deletes the
+  Asana task (warning with its link if that fails), the order's shipments and attachments, and
+  reverses in the storage ledger any units its received shipments added to storage.
+- **Suppliers** in the menu for everyone: all roles view, add and edit; admins deactivate; only
+  super admins delete, and only suppliers no order or shipment uses.
+- **Company profile** (Settings, super admins): legal and trading name, company and VAT
+  numbers, address, contacts and the authorised signatory; used as the buyer on agreements,
+  with a warning on Download agreement while it's incomplete.
+- **Move to production**: required **incoterm** (EXW / FOB / DDP, with hints), free delivery to
+  our forwarder (EXW), and **customisation**; shown on the order page and in the agreement.
+- **DDP orders**: no shipments; Mark as shipped asks for dispatch date and ETA; units count as
+  Transit until completed; on completion Private UK units go into storage (reversed if a super
+  admin moves it back).
+- **Currency**: USD by default on the production form (still editable); every price field
+  shows its symbol ($ ¥ £) inside the box, the deposit % or symbol; target price in USD.
+- **Form controls**: inputs, selects, the SKU picker and buttons share one 40px height, set once
+  in `base.html`; the closed SKU picker shows a smaller picture and just the SKU.
+- **Colour and size** for each SKU from the Catalog Items API attributes (refreshed daily),
+  shown in the agreement's lines.
+- Migration `0012` (`company_profile`; incoterm, free delivery, customisation and DDP dates on
+  orders; `storage_movements.order_id`; `skus.colour` and `size`).
 
 ## v0.2.0 (2026-10-05)
 
