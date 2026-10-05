@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     timezone: str = "Europe/London"
     # Comma-separated, e.g. "UK" or "UK,FR". Only these are synced and shown.
     enabled_marketplaces: str = "UK"
+    # Where uploaded files (the logo) are kept: a Docker volume, never git.
+    upload_dir: str = "/data/uploads"
 
     @field_validator("enabled_marketplaces")
     @classmethod

@@ -35,6 +35,8 @@ services:
     # Only reachable from this machine; the public goes through Caddy.
     ports:
       - "127.0.0.1:8000:8000"
+    volumes:
+      - uploads:/data/uploads  # the logo; survives rebuilds, never in git
 
   worker:
     build: .
@@ -65,5 +67,6 @@ services:
 
 volumes:
   pgdata:
+  uploads:
   caddy_data:
   caddy_config:

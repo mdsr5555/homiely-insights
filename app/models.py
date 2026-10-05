@@ -72,6 +72,8 @@ class Sku(Base):
     parent_asin: Mapped[str | None] = mapped_column(String(20))
     is_parent: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     catalog_checked_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    # MAIN product image (Catalog Items API), refreshed by the daily listings sync.
+    image_url: Mapped[str | None] = mapped_column(String(500))
     # Ticked on the Products tab: the SKU appears on the Overview.
     show_in_overview: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="false"
@@ -81,7 +83,10 @@ class Sku(Base):
 
 
 class ForecastSettings(Base):
-    """Global forecast settings: a single row (id = 1) that applies to every SKU."""
+    """Unused since v0.2: forecast defaults now live in app/services/forecast.py.
+
+    The table is kept (not dropped) in case the settings become editable again.
+    """
 
     __tablename__ = "forecast_settings"
     __table_args__ = (CheckConstraint("id = 1", name="single_row"),)
