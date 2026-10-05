@@ -1,5 +1,5 @@
 """Jinja2 setup shared by all routes."""
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -29,6 +29,9 @@ def _context(request: Request) -> dict[str, Any]:
         "me": getattr(request.state, "user", None),
         "unread": getattr(request.state, "unread", 0),
         "can": can,
+        # Stock status thresholds, for the explanations on Stock / SKU pages.
+        "lead_time_days": get_settings().lead_time_days,
+        "target_cover_days": get_settings().target_cover_days,
     }
 
 
@@ -58,9 +61,18 @@ def _shorttime(value: datetime | None) -> str:
     return f"{local.day} {local:%b %H:%M}"
 
 
+def _shortdate(value: date | None) -> str:
+    """28 Oct (or 28 Oct 2027 when it isn't this year)."""
+    if value is None:
+        return "–"
+    this_year = datetime.now(ZoneInfo(get_settings().timezone)).year
+    return f"{value.day} {value:%b}" + (f" {value.year}" if value.year != this_year else "")
+
+
 templates = Jinja2Templates(
     directory=Path(__file__).parent / "templates", context_processors=[_context]
 )
 templates.env.filters["num"] = _num
 templates.env.filters["localtime"] = _localtime
 templates.env.filters["shorttime"] = _shorttime
+templates.env.filters["shortdate"] = _shortdate

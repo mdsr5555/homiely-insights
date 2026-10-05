@@ -68,6 +68,19 @@
       title="Forecast confidence">{{ level }} confidence</span>
 {%- endmacro %}
 
+{# Stock status (PLAN.md section 8): a coloured dot, with the meaning for screen readers and on hover. #}
+{% macro status_dot(status, size="w-3 h-3") -%}
+<span class="inline-block {{ size }} shrink-0 rounded-full align-middle {{ {'red': 'bg-red-500', 'orange': 'bg-orange-400'}.get(status.colour, 'bg-emerald-500') }}"
+      title="{{ status.label }}" role="img" aria-label="{{ status.label }}"></span>
+{%- endmacro %}
+
+{# "23 days left · runs out 28 Oct", or "no recent sales"; plus "check manually" when the forecast is shaky. #}
+{% macro status_text(status) -%}
+{% if status.no_recent_sales %}<span class="text-slate-500">no recent sales</span>
+{%- else %}<strong class="tabular-nums">{{ status.days_left|round|int|num }}</strong> days left · runs out {{ status.run_out|shortdate }}{% endif %}
+{%- if status.check_manually %} · <span class="text-amber-700">check manually</span>{% endif %}
+{%- endmacro %}
+
 {% macro sync_status(sync) %}
 {% if sync.newest and sync.newest.status == 'failed' %}
 <p class="text-sm text-red-700">⚠ The last stock update failed ({{ sync.newest.started_at|localtime }}). Last good update: {{ sync.success.finished_at|localtime if sync.success else 'never' }}.</p>
