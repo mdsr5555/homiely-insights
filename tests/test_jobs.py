@@ -253,3 +253,27 @@ def test_sales_sync_only_replaces_amazon_rows(db, monkeypatch):
     db.expire_all()
     left = [(r.channel, r.units) for r in db.scalars(select(DailySales))]
     assert left == [("ebay", 4)]
+
+
+def test_catalog_refresh_clears_a_stale_picture(db, monkeypatch):
+    db.add(Sku(seller_sku="BPB-4P-OO", asin="B0CHILD001", listing_status="active",
+               image_url="https://m.media-amazon.com/images/I/some-other-product.jpg"))
+    db.commit()
+    monkeypatch.setattr(amazon, "fetch_catalog_items", lambda asins, m: [_item("B0CHILD001", "No images")])
+    jobs.refresh_catalog(only_unchecked=False)
+    db.expire_all()
+    assert _sku(db, "BPB-4P-OO").image_url is None  # placeholder, not someone else's picture
+
+
+def test_only_the_listings_report_can_change_an_asin(db, monkeypatch):
+    calls = []
+    _fake_amazon(monkeypatch, calls)
+    jobs._sync_listings()  # BPB-2P-O is listed on B0CHILD001
+    monkeypatch.setattr(amazon, "iter_inventory_summaries", lambda m: iter([
+        {"sellerSku": "BPB-2P-O", "asin": "B0SOMEOTHER", "fnSku": "X00X", "inventoryDetails": {}},
+        {"sellerSku": "NEW-SKU", "asin": "B0NEW00001", "fnSku": "X00Y", "inventoryDetails": {}},
+    ]))
+    jobs._sync_inventory()
+    db.expire_all()
+    assert _sku(db, "BPB-2P-O").asin == "B0CHILD001"  # inventory can't move it to another ASIN
+    assert _sku(db, "NEW-SKU").asin == "B0NEW00001"  # but fills it in when missing

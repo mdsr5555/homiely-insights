@@ -52,9 +52,17 @@ def _run_job(name: str, work: Callable[[], int]) -> bool:
 
 
 def _upsert_skus(
-    session: Session, rows: list[dict[str, Any]], fields: tuple[str, ...]
+    session: Session,
+    rows: list[dict[str, Any]],
+    fields: tuple[str, ...],
+    fill_only: tuple[str, ...] = (),
 ) -> dict[str, Sku]:
-    """Make sure every seller SKU exists, updating `fields` from Amazon when present."""
+    """Make sure every seller SKU exists, updating `fields` from Amazon when present.
+
+    `fill_only` fields are only set when the SKU doesn't have a value yet. The listings
+    report is the one source allowed to change a SKU's ASIN; inventory and orders only
+    fill it in, so they can never swap a SKU onto another product's ASIN (and image).
+    """
     codes = {r["seller_sku"] for r in rows}
     existing = {
         s.seller_sku: s for s in session.scalars(select(Sku).where(Sku.seller_sku.in_(codes)))
@@ -67,6 +75,9 @@ def _upsert_skus(
             existing[sku.seller_sku] = sku
         for field in fields:
             if r.get(field):
+                setattr(sku, field, r[field])
+        for field in fill_only:
+            if r.get(field) and not getattr(sku, field):
                 setattr(sku, field, r[field])
     session.flush()
     return existing
@@ -120,7 +131,9 @@ def refresh_catalog(only_unchecked: bool) -> int:
                 info = infos.get(sku.asin)
                 sku.parent_asin = info.parent_asin if info else None
                 sku.is_parent = bool(info and info.is_parent)
-                if info and info.image_url:
+                if info:
+                    # Always this ASIN's own UK MAIN image, or none: never keep an old
+                    # picture (e.g. from a previous ASIN) when the catalog has no image.
                     sku.image_url = info.image_url
                 if info and info.gtin:
                     sku.gtin, sku.gtin_type = info.gtin, info.gtin_type
@@ -142,7 +155,7 @@ def _sync_inventory() -> int:
             captured_at = datetime.now(UTC)
             parsed = [amazon.parse_summary(s) for s in amazon.iter_inventory_summaries(marketplace)]
             with session_scope() as session:
-                skus = _upsert_skus(session, parsed, ("asin", "fnsku", "title"))
+                skus = _upsert_skus(session, parsed, ("fnsku", "title"), fill_only=("asin",))
                 for p in parsed:
                     session.add(
                         InventorySnapshot(
@@ -226,7 +239,7 @@ def _store_sales(
     """
     with session_scope() as session:
         skus = _upsert_skus(
-            session, [{"seller_sku": s.seller_sku, "asin": s.asin} for s in sales], ("asin",)
+            session, [{"seller_sku": s.seller_sku, "asin": s.asin} for s in sales], (), fill_only=("asin",)
         )
         session.execute(
             delete(DailySales).where(
