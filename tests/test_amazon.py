@@ -1,3 +1,6 @@
+from datetime import date
+from decimal import Decimal
+
 import pytest
 from sp_api.base.exceptions import SellingApiRequestThrottledException
 
@@ -172,3 +175,87 @@ def test_parse_catalog_standalone_and_other_marketplace_ignored():
     }
     info = amazon.parse_catalog_item(item, "UK")
     assert (info.parent_asin, info.is_parent) == (None, False)
+
+
+ORDERS_HEADER = (
+    "amazon-order-id\tmerchant-order-id\tpurchase-date\tlast-updated-date\torder-status\t"
+    "fulfillment-channel\tsales-channel\tproduct-name\tsku\tasin\titem-status\tquantity\t"
+    "currency\titem-price\tship-city\tship-postal-code\tship-country"
+)
+
+
+def _order(order_id, when, sku, qty, price, status="Shipped", item_status="Shipped",
+           channel="Amazon.co.uk"):
+    return (
+        f"{order_id}\t\t{when}\t{when}\t{status}\tAmazon\t{channel}\tGrow Bags\t{sku}\t"
+        f"B0CHILD001\t{item_status}\t{qty}\tGBP\t{price}\tCoventry\tCV1 1AA\tGB"
+    )
+
+
+def test_parse_orders_totals_per_sku_per_uk_day():
+    text = "\n".join(
+        [
+            ORDERS_HEADER,
+            _order("202-1", "2026-07-01T10:00:00+00:00", "BPB-2P-O", 2, "19.98"),
+            _order("202-2", "2026-07-01T12:00:00+00:00", "BPB-2P-O", 1, "9.99"),
+            # 23:30 UTC on 1 July is 00:30 on 2 July in London (summer time).
+            _order("202-3", "2026-07-01T23:30:00+00:00", "BPB-2P-O", 1, "9.99"),
+            # Pending orders often have no price yet: still a sale.
+            _order("202-4", "2026-07-02T09:00:00+00:00", "BPB-2P-R", 3, "", status="Pending"),
+            # Left out: cancelled order, cancelled line, non-Amazon channel, zero quantity.
+            _order("202-5", "2026-07-01T11:00:00+00:00", "BPB-2P-O", 5, "49.95", status="Cancelled"),
+            _order("202-6", "2026-07-01T11:00:00+00:00", "BPB-2P-O", 4, "39.96", item_status="Cancelled"),
+            _order("S01-7", "2026-07-01T11:00:00+00:00", "BPB-2P-O", 6, "0", channel="Non-Amazon"),
+            _order("202-8", "2026-07-01T11:00:00+00:00", "BPB-2P-O", 0, "0"),
+        ]
+    )
+    sales = {(s.seller_sku, s.day): s for s in amazon.parse_orders(text, "UK", "Europe/London")}
+    assert set(sales) == {
+        ("BPB-2P-O", date(2026, 7, 1)),
+        ("BPB-2P-O", date(2026, 7, 2)),
+        ("BPB-2P-R", date(2026, 7, 2)),
+    }
+    first = sales[("BPB-2P-O", date(2026, 7, 1))]
+    assert (first.units, first.orders, first.revenue, first.currency) == (3, 2, Decimal("29.97"), "GBP")
+    assert sales[("BPB-2P-O", date(2026, 7, 2))].units == 1
+    pending = sales[("BPB-2P-R", date(2026, 7, 2))]
+    assert (pending.units, pending.revenue) == (3, Decimal("0"))
+
+
+def test_parse_orders_keeps_no_buyer_details():
+    text = ORDERS_HEADER + "\n" + _order("202-1", "2026-07-01T10:00:00+00:00", "A", 1, "5")
+    sale = amazon.parse_orders(text, "UK", "Europe/London")[0]
+    kept = " ".join(str(v) for v in vars(sale).values())
+    assert "Coventry" not in kept and "CV1" not in kept
+
+
+def test_parse_orders_empty_report():
+    assert amazon.parse_orders("", "UK", "Europe/London") == []
+    with pytest.raises(ValueError):
+        amazon.parse_orders("something\telse\n1\t2", "UK", "Europe/London")
+
+
+def test_pick_main_image_prefers_200_to_500_wide():
+    images = [
+        {"variant": "MAIN", "link": "https://m.media-amazon.com/big.jpg", "width": 2000},
+        {"variant": "MAIN", "link": "https://m.media-amazon.com/small.jpg", "width": 75},
+        {"variant": "MAIN", "link": "https://m.media-amazon.com/mid.jpg", "width": 500},
+        {"variant": "PT01", "link": "https://m.media-amazon.com/other.jpg", "width": 300},
+    ]
+    assert amazon.pick_main_image(images) == "https://m.media-amazon.com/mid.jpg"
+    # Nothing in range: the smallest one that's bigger, else the biggest.
+    assert amazon.pick_main_image(images[:2]) == "https://m.media-amazon.com/big.jpg"
+    assert amazon.pick_main_image(images[1:2]) == "https://m.media-amazon.com/small.jpg"
+    assert amazon.pick_main_image(images[3:]) is None
+
+
+def test_parse_catalog_uk_main_image():
+    item = {
+        "asin": "B0CHILD001",
+        "images": [
+            {"marketplaceId": "A13V1IB3VIYZZH", "images": [{"variant": "MAIN", "link": "fr.jpg", "width": 300}]},
+            {"marketplaceId": UK_ID, "images": [{"variant": "MAIN", "link": "uk.jpg", "width": 300}]},
+        ],
+    }
+    assert amazon.parse_catalog_item(item, "UK").image_url == "uk.jpg"
+    assert amazon.parse_catalog_item({"asin": "B0X"}, "UK").image_url is None
