@@ -301,11 +301,11 @@ def test_status_changes_are_logged_and_only_drafts_can_be_deleted(logged_in, db)
     db.expire_all()
     assert db.get(PurchaseOrder, order.id) is not None  # not a draft: kept
 
-    draft = make_order(db, supplier, orange, 5, status="draft")
-    logged_in.post(f"/orders/{draft.id}/delete")
+    draft_id = make_order(db, supplier, orange, 5, status="draft").id
+    logged_in.post(f"/orders/{draft_id}/delete")
     db.expire_all()
-    # (a fresh query: db.get() on an object deleted elsewhere raises instead of returning None)
-    assert db.scalar(select(PurchaseOrder).where(PurchaseOrder.id == draft.id)) is None
+    # Keep the id: touching the deleted (expired) object afterwards would raise.
+    assert db.scalar(select(PurchaseOrder).where(PurchaseOrder.id == draft_id)) is None
 
 
 def test_attachments_upload_download_and_remove(logged_in, as_manager, db):
