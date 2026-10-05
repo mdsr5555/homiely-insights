@@ -1,46 +1,41 @@
 {% extends "base.html" %}
 {% block title %}Settings · Homiely Insights{% endblock %}
 {% block content %}
+{% set input = "mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base" %}
 <h1 class="text-2xl font-semibold mb-6">Settings</h1>
 
-{# ---------------- Products ---------------- #}
-<section id="products" class="mb-10">
-  <h2 class="text-lg font-semibold mb-1">Products</h2>
-  <p class="text-sm text-slate-500 mb-3">Created automatically: one per parent product on Amazon. Tap one to rename it, change its lead time, or merge it into another.</p>
-  {% if products %}
-  <div class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100">
-    {% for p in products %}
-    <a href="/settings/products/{{ p.id }}" class="block px-4 py-3 hover:bg-slate-50">
-      <div class="flex flex-wrap items-baseline justify-between gap-x-3">
-        <span class="font-medium">{{ p.name }}</span>
-        <span class="text-xs text-slate-500">{{ sku_counts.get(p.id, 0) }} SKU{{ 's' if sku_counts.get(p.id, 0) != 1 }} · lead {{ p.lead_time_days }}d · safety {{ p.safety_days }}d · target {{ p.target_cover_days }}d · Edit →</span>
+{# ---------------- Forecast ---------------- #}
+<section id="forecast" class="mb-10">
+  <h2 class="text-lg font-semibold mb-1">Forecast settings</h2>
+  <p class="text-sm text-slate-500 mb-3">These apply to every SKU and will drive the reorder forecast.</p>
+  <form method="post" action="/settings/forecast" class="rounded-xl bg-white border border-slate-200 p-4 grid gap-4 sm:grid-cols-2 max-w-2xl">
+    <label class="block"><span class="text-sm text-slate-600">Lead time (days)</span>
+      <input type="number" name="lead_time_days" value="{{ forecast.lead_time_days }}" min="0" max="{{ max_days }}" required class="{{ input }}">
+      <span class="text-xs text-slate-500">From shipping in China to arriving at Amazon.</span></label>
+    <label class="block"><span class="text-sm text-slate-600">Safety stock (days)</span>
+      <input type="number" name="safety_days" value="{{ forecast.safety_days }}" min="0" max="{{ max_days }}" required class="{{ input }}">
+      <span class="text-xs text-slate-500">Extra days of stock kept as a buffer.</span></label>
+    <label class="block"><span class="text-sm text-slate-600">Target cover (days)</span>
+      <input type="number" name="target_cover_days" value="{{ forecast.target_cover_days }}" min="0" max="{{ max_days }}" required class="{{ input }}">
+      <span class="text-xs text-slate-500">How many days of sales each order should cover.</span></label>
+    <div>
+      <span class="text-sm text-slate-600">Sales history to use</span>
+      <div class="flex gap-2">
+        <input type="number" name="history_value" value="{{ history_value }}" min="1" max="{{ history_max }}" required aria-label="History length"
+               class="{{ input }} flex-1 min-w-0">
+        <select name="history_unit" aria-label="Unit" class="mt-1 rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white">
+          <option value="days" {{ 'selected' if history_unit == 'days' }}>days</option>
+          <option value="months" {{ 'selected' if history_unit == 'months' }}>months</option>
+        </select>
       </div>
-      {% if merged_away.get(p.id) %}
-      <div class="text-xs text-slate-500 mt-0.5">Includes: {% for m in merged_away[p.id] %}{{ m.name }}{{ ', ' if not loop.last }}{% endfor %}</div>
-      {% endif %}
-    </a>
-    {% endfor %}
-  </div>
-  {% else %}
-  <p class="text-sm text-slate-500">No products yet. They appear after the first sync from Amazon.</p>
-  {% endif %}
+      <span class="text-xs text-slate-500">Between {{ history_min }} days and 12 months. Recent weeks count more. A month is 30 days.</span>
+    </div>
+    <div class="sm:col-span-2">
+      <button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-3 hover:bg-emerald-700">Save forecast settings</button>
+      <span class="text-xs text-slate-500 ml-2">Last changed {{ forecast.updated_at|localtime }}</span>
+    </div>
+  </form>
 </section>
-
-{# ---------------- SKUs without a product ---------------- #}
-{% if unlinked %}
-<section id="unlinked" class="mb-10">
-  <h2 class="text-lg font-semibold mb-1">SKUs not in a product yet</h2>
-  <p class="text-sm text-slate-500 mb-3">These are waiting for Amazon's catalog details (or have no ASIN). They're placed automatically after the next sync.</p>
-  <div class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100 text-sm">
-    {% for s in unlinked %}
-    <a href="/skus/{{ s.id }}" class="flex flex-wrap justify-between gap-x-3 px-4 py-2.5 hover:bg-slate-50">
-      <span class="font-mono">{{ s.seller_sku }}</span>
-      <span class="text-xs text-slate-500">{{ ('ASIN ' ~ s.asin) if s.asin else 'no ASIN' }}</span>
-    </a>
-    {% endfor %}
-  </div>
-</section>
-{% endif %}
 
 {# ---------------- Users ---------------- #}
 <section id="users" class="mb-10">

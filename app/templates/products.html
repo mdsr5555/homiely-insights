@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% from "_macros.html" import sku_heading %}
+{% block title %}Products · Homiely Insights{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold mb-1">Products</h1>
+<p class="text-sm text-slate-500 mb-4">Every SKU listed on Amazon. Tick <strong>Show in overview</strong> to put a SKU on the Overview page; it saves straight away.</p>
+
+{# Works without JavaScript (press Enter); with htmx the list updates as you type. #}
+<form method="get" action="/products" class="flex flex-col sm:flex-row gap-3 mb-4"
+      hx-get="/products" hx-trigger="input changed delay:300ms from:#q, change from:#ticked, submit"
+      hx-target="#sku-list" hx-select="#sku-list" hx-swap="outerHTML" hx-push-url="true">
+  <input id="q" type="search" name="q" value="{{ q }}" placeholder="Search SKU or title…" autocomplete="off"
+         class="flex-1 rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white">
+  <label class="inline-flex items-center gap-2 text-sm px-1 cursor-pointer select-none">
+    <input id="ticked" type="checkbox" name="ticked" value="true" {{ 'checked' if ticked }} class="h-5 w-5 accent-emerald-600">
+    Show only ticked
+  </label>
+</form>
+
+<div id="sku-list">
+  <p class="text-xs text-slate-500 mb-2">{{ skus|length }} SKU{{ 's' if skus|length != 1 }}{% if q or ticked %} matching{% endif %}</p>
+  {% if skus %}
+  <ul class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100">
+    {% for sku in skus %}
+    <li class="flex items-center gap-3 px-3 sm:px-4 py-3 {{ 'opacity-60' if sku.listing_status == 'inactive' }}">
+      {% call sku_heading(sku) %}
+        ASIN <span class="font-mono">{{ sku.asin or '–' }}</span>
+        {% for code, levels in stock.get(sku.id, {}).items() %}
+        · {{ code }} available <strong class="text-slate-700 tabular-nums">{{ levels.available|num }}</strong>
+        {% else %}
+        · no FBA stock
+        {% endfor %}
+      {% endcall %}
+      <label class="shrink-0 flex flex-col sm:flex-row items-center gap-1 sm:gap-2 text-xs text-slate-600 cursor-pointer select-none px-1">
+        <input type="checkbox" name="show" value="true" class="h-6 w-6 accent-emerald-600"
+               {{ 'checked' if sku.show_in_overview }}
+               hx-post="/skus/{{ sku.id }}/show-in-overview" hx-trigger="change" hx-swap="none"
+               hx-on::after-request="if (!event.detail.successful) { this.checked = !this.checked; alert('Could not save. Please refresh the page and try again.'); }">
+        <span class="text-center leading-tight">Show in<br class="sm:hidden"> overview</span>
+      </label>
+    </li>
+    {% endfor %}
+  </ul>
+  {% elif q or ticked %}
+  <p class="rounded-xl bg-white border border-slate-200 p-6 text-center text-slate-500">No SKUs match. <a href="/products" class="text-emerald-700 underline">Clear the filters</a></p>
+  {% else %}
+  <p class="rounded-xl bg-white border border-slate-200 p-6 text-center text-slate-500">No SKUs yet. They appear after the first listings sync from Amazon.</p>
+  {% endif %}
+</div>
+{% endblock %}

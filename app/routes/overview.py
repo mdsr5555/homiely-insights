@@ -1,12 +1,19 @@
-"""Overview: one card per product with its stock in each enabled marketplace."""
+"""Overview: the SKUs ticked "Show in overview" on the Products tab, one card each."""
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import current_user
 from app.db import get_db
-from app.models import Product, Sku, SyncRun
-from app.services.stock import build_variants, latest_stock, total_by_marketplace, visible
+from app.models import SyncRun
+from app.services.skus import listed_skus
+from app.services.stock import (
+    latest_stock,
+    shared_fnskus,
+    stock_by_sku,
+    total_by_marketplace,
+    visible,
+)
 from app.templating import templates
 
 router = APIRouter(dependencies=[Depends(current_user)])
@@ -22,48 +29,20 @@ def last_sync(db: Session, job: str = "sync_inventory") -> dict[str, SyncRun | N
     return {"newest": newest, "success": success}
 
 
-def shown_products(db: Session) -> list[Product]:
-    """Products that haven't been merged away, by name."""
-    return list(
-        db.scalars(select(Product).where(Product.merged_into_id.is_(None)).order_by(Product.name))
-    )
-
-
-def child_skus(db: Session) -> list[Sku]:
-    """Every SKU except parent ASINs, which are never shown or counted."""
-    return list(db.scalars(select(Sku).where(Sku.is_parent.is_(False))))
-
-
 @router.get("/")
 def overview(request: Request, db: Session = Depends(get_db)):
-    skus = child_skus(db)
-    rows = latest_stock(db)
-
-    skus_by_product: dict[int | None, list[Sku]] = {}
-    for sku in skus:
-        skus_by_product.setdefault(sku.product_id, []).append(sku)
-
-    cards = []
-    for product in shown_products(db):
-        product_skus = skus_by_product.get(product.id, [])
-        if not product_skus:
-            continue
-        ids = {s.id for s in product_skus}
-        cards.append(
-            {
-                "product": product,
-                "variant_count": len(build_variants(product_skus, [])),
-                "stock": visible(total_by_marketplace(r for r in rows if r.sku_id in ids)),
-            }
-        )
-
+    skus = listed_skus(db, only_ticked=True)
+    rows = latest_stock(db, [s.id for s in skus])
+    per_sku = stock_by_sku(rows)
     return templates.TemplateResponse(
         request,
         "overview.html",
         {
-            "cards": cards,
-            "unlinked": len(skus_by_product.get(None, [])),
+            "skus": skus,
+            "stock": {s.id: visible(per_sku.get(s.id, {})) for s in skus},
+            # Shared barcodes are counted once in the total.
+            "total": visible(total_by_marketplace(rows)),
+            "shared": shared_fnskus(db),
             "sync": last_sync(db),
-            "sku_count": len(skus),
         },
     )

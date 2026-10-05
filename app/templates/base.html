@@ -6,16 +6,24 @@
   <meta name="robots" content="noindex, nofollow">
   <title>{% block title %}Homiely Insights{% endblock %}</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js"></script>
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen">
   {% if not hide_nav %}
+  {% set path = request.url.path %}
+  {% macro tab(href, label, path, also=none) -%}
+    {% set active = path == href or path.startswith(href ~ '/') or (also and path.startswith(also)) %}
+    <a href="{{ href }}" {{ 'aria-current=page' if active }}
+       class="px-3 sm:px-4 h-14 inline-flex items-center border-b-[3px] font-medium
+              {{ 'border-emerald-600 text-emerald-800 bg-emerald-50' if active else 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50' }}">{{ label }}</a>
+  {%- endmacro %}
   <header class="bg-white border-b border-slate-200">
-    <nav class="max-w-5xl mx-auto px-4 flex items-center gap-1 h-14 text-sm">
-      <a href="/" class="font-semibold text-emerald-700 mr-3">Homiely</a>
-      <a href="/" class="px-3 py-2 rounded-lg hover:bg-slate-100">Overview</a>
-      <a href="/settings" class="px-3 py-2 rounded-lg hover:bg-slate-100">Settings</a>
+    <nav class="max-w-5xl mx-auto px-4 flex items-center h-14 text-sm">
+      <a href="/" class="font-semibold text-lg mr-2 sm:mr-4 {{ 'text-emerald-800' if path == '/' else 'text-emerald-700 hover:text-emerald-900' }}">Homiely</a>
+      {{ tab('/products', 'Products', path, also='/skus/') }}
+      {{ tab('/settings', 'Settings', path) }}
       <form method="post" action="/logout" class="ml-auto">
-        <button class="px-3 py-2 rounded-lg text-slate-500 hover:bg-slate-100">Log out</button>
+        <button class="px-2 sm:px-3 py-2 rounded-lg text-slate-500 hover:bg-slate-100">Log out</button>
       </form>
     </nav>
   </header>

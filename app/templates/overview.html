@@ -1,36 +1,42 @@
 {% extends "base.html" %}
-{% from "_macros.html" import stock_table, sync_status %}
+{% from "_macros.html" import stock_table, sync_status, sku_heading %}
 {% block content %}
 <div class="flex flex-wrap items-baseline justify-between gap-2 mb-4">
   <h1 class="text-2xl font-semibold">Overview</h1>
   {{ sync_status(sync) }}
 </div>
 
-{% if unlinked %}
-<a href="/settings#unlinked" class="block mb-4 rounded-lg px-4 py-3 bg-amber-50 border border-amber-200 text-amber-900 text-sm hover:bg-amber-100">
-  <strong>{{ unlinked }}</strong> SKU{{ 's' if unlinked != 1 }} not in a product yet (waiting for Amazon catalog details). Tap to see →
-</a>
-{% endif %}
-
-{% if not cards %}
-<div class="rounded-xl bg-white border border-slate-200 p-6 text-center text-slate-600">
-  {% if sku_count %}
-  Products are being set up from Amazon's catalog. Check back after the next sync.
-  {% else %}
-  No products yet. They're created automatically after the first sync from Amazon.
-  {% endif %}
+{% if not skus %}
+<div class="rounded-xl bg-white border border-slate-200 p-8 text-center">
+  <p class="text-lg font-medium mb-1">Nothing on your overview yet</p>
+  <p class="text-slate-500 mb-5">Choose the SKUs you want to keep an eye on, and they'll appear here.</p>
+  <a href="/products" class="inline-block rounded-lg bg-emerald-600 text-white px-5 py-3 font-medium hover:bg-emerald-700">Choose SKUs on the Products tab</a>
 </div>
+{% else %}
+
+{% if skus|length > 1 and total %}
+<section class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
+  <h2 class="text-sm font-medium text-slate-500 mb-1">Total for these {{ skus|length }} SKUs</h2>
+  {{ stock_table(total) }}
+  {% if shared %}<p class="text-xs text-slate-500 mt-1">SKUs that share a barcode are counted once.</p>{% endif %}
+</section>
 {% endif %}
 
 <div class="grid gap-4 sm:grid-cols-2">
-  {% for card in cards %}
-  <a href="/products/{{ card.product.slug }}" class="block rounded-xl bg-white border border-slate-200 p-4 hover:border-emerald-400">
-    <div class="flex items-baseline justify-between gap-3 mb-2">
-      <h2 class="font-semibold text-lg leading-snug">{{ card.product.name }}</h2>
-      <span class="text-xs text-slate-500 whitespace-nowrap">{{ card.variant_count }} variant{{ 's' if card.variant_count != 1 }}</span>
+  {% for sku in skus %}
+  <section class="rounded-xl bg-white border border-slate-200 p-4 {{ 'opacity-70' if sku.listing_status == 'inactive' }}">
+    <div class="flex mb-2">
+      {% call sku_heading(sku) %}
+        ASIN <span class="font-mono">{{ sku.asin or '–' }}</span>
+        {% if sku.fnsku in shared %}
+        · <span title="Same barcode, same stock: counted once in the total">shares stock with {{ shared[sku.fnsku]|reject('equalto', sku.seller_sku)|join(', ') }}</span>
+        {% endif %}
+      {% endcall %}
     </div>
-    {{ stock_table(card.stock) }}
-  </a>
+    {{ stock_table(stock[sku.id]) }}
+  </section>
   {% endfor %}
 </div>
+<p class="text-sm text-slate-500 mt-4"><a href="/products?ticked=true" class="text-emerald-700 underline">Change which SKUs are shown</a></p>
+{% endif %}
 {% endblock %}

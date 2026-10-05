@@ -7,7 +7,7 @@ from app.auth import current_user
 from app.config import get_settings
 from app.db import get_db
 from app.models import InventorySnapshot, Sku
-from app.services.stock import StockLevels, latest_stock, variant_key, visible
+from app.services.stock import StockLevels, latest_stock, visible
 from app.templating import templates
 
 router = APIRouter(dependencies=[Depends(current_user)])
@@ -21,10 +21,9 @@ def sku_page(sku_id: int, request: Request, db: Session = Depends(get_db)):
     if sku is None or sku.is_parent:
         raise HTTPException(status_code=404, detail="SKU not found")
 
-    # Other SKUs on the same ASIN (same variant), and those sharing this barcode.
+    # Other SKUs on the same ASIN, and those sharing this barcode.
     others = db.scalars(select(Sku).where(Sku.id != sku.id, Sku.is_parent.is_(False))).all()
-    key = variant_key(sku.asin, sku.seller_sku)
-    variant_skus = [s for s in others if variant_key(s.asin, s.seller_sku) == key]
+    same_asin = [s for s in others if sku.asin and s.asin == sku.asin]
     shares_stock = [s for s in others if sku.fnsku and s.fnsku == sku.fnsku]
 
     history = db.scalars(
@@ -43,7 +42,7 @@ def sku_page(sku_id: int, request: Request, db: Session = Depends(get_db)):
         {
             "sku": sku,
             "stock": visible({r.marketplace: r.levels for r in latest_stock(db, [sku.id])}),
-            "variant_skus": variant_skus,
+            "same_asin": same_asin,
             "shares_stock": shares_stock,
             "history": [(snap, StockLevels.from_snapshot(snap)) for snap in history],
         },

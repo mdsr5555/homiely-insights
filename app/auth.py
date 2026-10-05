@@ -32,6 +32,9 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
     user = db.get(User, user_id) if user_id else None
     if user is None or not user.is_active:
         request.session.pop("user_id", None)
+        if request.headers.get("HX-Request"):
+            # Background (htmx) request: fail it, and tell htmx to open the login page.
+            raise HTTPException(status_code=401, headers={"HX-Redirect": "/login"})
         raise HTTPException(status_code=303, headers={"Location": "/login"})
     return user
 
