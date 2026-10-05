@@ -12,7 +12,6 @@ from app.config import get_settings
 from app.db import session_scope
 from app.models import InventorySnapshot, Sku, SyncRun
 from app.services import amazon
-from app.services.products import assign_products
 
 log = logging.getLogger(__name__)
 
@@ -94,7 +93,7 @@ def prune_snapshots(session: Session, now: datetime) -> int:
 
 
 def refresh_catalog(only_unchecked: bool) -> int:
-    """Look up parent ASINs in the catalog, flag parents, and link SKUs to products.
+    """Look up parent ASINs in the catalog and flag parents, so they never appear.
 
     Returns the number of ASINs looked up.
     """
@@ -108,11 +107,6 @@ def refresh_catalog(only_unchecked: bool) -> int:
     infos: dict[str, amazon.CatalogInfo] = {}
     if targets:
         for item in amazon.fetch_catalog_items(targets, marketplace):
-            info = amazon.parse_catalog_item(item, marketplace)
-            infos[info.asin] = info
-        # Parents we haven't seen yet: fetch them too, for their titles.
-        missing = sorted({i.parent_asin for i in infos.values() if i.parent_asin} - infos.keys())
-        for item in amazon.fetch_catalog_items(missing, marketplace):
             info = amazon.parse_catalog_item(item, marketplace)
             infos[info.asin] = info
 
@@ -130,9 +124,6 @@ def refresh_catalog(only_unchecked: bool) -> int:
         for sku in skus:
             if sku.asin in parents:
                 sku.is_parent = True
-        created = assign_products(session, {a: i.title for a, i in infos.items()})
-    if created:
-        log.info("Created %s new products", created)
     return len(targets)
 
 
@@ -168,7 +159,7 @@ def _sync_inventory() -> int:
     if pruned:
         log.info("Pruned %s old snapshots", pruned)
 
-    # New SKUs may have appeared: find their parents and products.
+    # New SKUs may have appeared: check whether any are parents.
     refresh_catalog(only_unchecked=True)
 
     if failures:

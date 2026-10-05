@@ -2,6 +2,7 @@ from sqlalchemy import select
 
 from app.models import InventorySnapshot, Product, Sku
 from app.services import amazon
+from app.services.skus import listed_skus
 from worker import jobs
 
 UK_ID = "A1F83G8C2ARO7P"
@@ -77,17 +78,16 @@ def test_sync_listings_creates_skus_parents_and_products(db, monkeypatch):
     assert _sku(db, "BPB-2P-R").listing_status == "inactive"
     assert _sku(db, "MAT-1").title == "Doormat"
 
-    # The parent is flagged and never placed in a product.
-    parent = _sku(db, "BPB-PARENT")
-    assert parent.is_parent and parent.product_id is None
+    # The parent is flagged (so it never appears); children know their parent.
+    assert _sku(db, "BPB-PARENT").is_parent
+    assert not _sku(db, "BPB-2P-O").is_parent
     assert _sku(db, "BPB-2P-O").parent_asin == "B0PARENT01"
+    assert _sku(db, "MAT-1").parent_asin is None
 
-    products = {p.source_asin: p for p in db.scalars(select(Product))}
-    assert products["B0PARENT01"].name == "Homiely Grow Bags"
-    assert products["B0LONE0001"].name == "Homiely Doormat"
-    assert _sku(db, "BPB-2P-O").product_id == products["B0PARENT01"].id
-    assert _sku(db, "BPB-2P-R").product_id == products["B0PARENT01"].id
-    assert _sku(db, "MAT-1").product_id == products["B0LONE0001"].id
+    # No products are created any more.
+    assert db.scalars(select(Product)).all() == []
+    # Only the listed children appear in the app's SKU list.
+    assert [s.seller_sku for s in listed_skus(db)] == ["BPB-2P-O", "MAT-1", "BPB-2P-R"]
 
     # Only the UK marketplace is used.
     assert {c[1] for c in calls} == {"UK"}
@@ -106,10 +106,11 @@ def test_sync_inventory_uk_only_and_new_skus_get_a_product(db, monkeypatch):
     snaps = db.scalars(select(InventorySnapshot)).all()
     assert [(s.marketplace, s.fulfillable) for s in snaps] == [("UK", 12)]
 
-    # The "- Fr" SKU only came from FBA; its catalog lookup put it with its parent.
+    # The "- Fr" SKU only came from FBA: it gets catalog details, but it isn't in the
+    # UK listings report, so it isn't in the app's SKU list.
     fr = _sku(db, "BPB-2P-O - Fr")
-    assert fr.parent_asin == "B0PARENT01"
-    assert fr.product_id == _sku(db, "BPB-2P-O").product_id
+    assert fr.parent_asin == "B0PARENT01" and fr.listing_status is None
+    assert "BPB-2P-O - Fr" not in [s.seller_sku for s in listed_skus(db)]
     # Only the new, unchecked ASIN was looked up.
     assert ("catalog", "UK", ("B0CHILD001",)) in calls
 
