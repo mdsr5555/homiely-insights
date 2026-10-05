@@ -26,6 +26,8 @@ def main() -> None:
     # Both also run once at startup: listings first, so every SKU exists.
     scheduler.add_job(jobs.sync_listings, "cron", hour=5, minute=0, id="sync_listings", next_run_time=now)
     scheduler.add_job(jobs.sync_inventory, "interval", hours=2, id="sync_inventory", next_run_time=now)
+    # Sales for the last 3 days, every morning. (The one-year backfill is run by hand.)
+    scheduler.add_job(jobs.sync_sales, "cron", hour=6, minute=0, id="sync_sales")
     log.info("Worker started (marketplaces: %s)", ", ".join(settings.marketplaces))
     scheduler.start()
 

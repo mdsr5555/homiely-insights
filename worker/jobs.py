@@ -1,16 +1,18 @@
 """Background jobs. Run one by hand with: python -m worker.jobs sync_inventory"""
 import logging
 import sys
+import time
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import session_scope
-from app.models import InventorySnapshot, Sku, SyncRun
+from app.models import DailySales, InventorySnapshot, Sku, SyncRun
 from app.services import amazon
 
 log = logging.getLogger(__name__)
@@ -93,7 +95,7 @@ def prune_snapshots(session: Session, now: datetime) -> int:
 
 
 def refresh_catalog(only_unchecked: bool) -> int:
-    """Look up parent ASINs in the catalog and flag parents, so they never appear.
+    """Look up ASINs in the catalog: flag parents (so they never appear) and store images.
 
     Returns the number of ASINs looked up.
     """
@@ -118,6 +120,8 @@ def refresh_catalog(only_unchecked: bool) -> int:
                 info = infos.get(sku.asin)
                 sku.parent_asin = info.parent_asin if info else None
                 sku.is_parent = bool(info and info.is_parent)
+                if info and info.image_url:
+                    sku.image_url = info.image_url
                 sku.catalog_checked_at = now
         # Any ASIN that is some SKU's parent is a parent, even if its own lookup failed.
         parents = {s.parent_asin for s in skus if s.parent_asin}
@@ -195,6 +199,101 @@ def _sync_listings() -> int:
     return len(rows)
 
 
+SALES_SYNC_DAYS = 3  # orders change after the fact (cancellations), so re-read 3 days
+BACKFILL_DAYS = 365
+BACKFILL_CHUNK_DAYS = 30  # the most the orders report allows at once
+BACKFILL_PAUSE_SECONDS = 60  # createReport allows about one request a minute
+
+
+def day_chunks(start: date, end: date, size: int = BACKFILL_CHUNK_DAYS) -> list[tuple[date, date]]:
+    """[start, end) split into [from, to) ranges of at most `size` days."""
+    chunks = []
+    while start < end:
+        chunks.append((start, min(start + timedelta(days=size), end)))
+        start += timedelta(days=size)
+    return chunks
+
+
+def _store_sales(
+    marketplace: str, first_day: date, end_day: date, sales: list[amazon.DailySale]
+) -> int:
+    """Replace daily_sales for [first_day, end_day) with these totals. Returns rows written.
+
+    Replacing (not adding) means a cancelled order disappears on the next sync.
+    """
+    with session_scope() as session:
+        skus = _upsert_skus(
+            session, [{"seller_sku": s.seller_sku, "asin": s.asin} for s in sales], ("asin",)
+        )
+        session.execute(
+            delete(DailySales).where(
+                DailySales.marketplace == marketplace,
+                DailySales.date >= first_day,
+                DailySales.date < end_day,
+            )
+        )
+        rows = 0
+        for s in sales:
+            if first_day <= s.day < end_day:
+                session.add(
+                    DailySales(
+                        sku_id=skus[s.seller_sku].id,
+                        marketplace=marketplace,
+                        date=s.day,
+                        units=s.units,
+                        orders=s.orders,
+                        revenue=s.revenue,
+                        currency=s.currency or amazon.CURRENCIES[marketplace],
+                    )
+                )
+                rows += 1
+    return rows
+
+
+def _sync_sales_range(marketplace: str, first_day: date, end_day: date) -> int:
+    """Fetch the orders report for local days [first_day, end_day) and store it."""
+    zone = ZoneInfo(get_settings().timezone)
+    start = datetime.combine(first_day, datetime.min.time(), tzinfo=zone)
+    # Amazon rejects an end time in the future.
+    end = min(
+        datetime.combine(end_day, datetime.min.time(), tzinfo=zone),
+        datetime.now(UTC) - timedelta(minutes=5),
+    )
+    text_ = amazon.fetch_report(
+        marketplace, amazon.ORDERS_REPORT, start=start, end=end, empty_if_cancelled=True
+    )
+    sales = amazon.parse_orders(text_, marketplace, get_settings().timezone)
+    rows = _store_sales(marketplace, first_day, end_day, sales)
+    log.info("Sales %s %s to %s: %s rows", marketplace, first_day, end_day - timedelta(days=1), rows)
+    return rows
+
+
+def _local_today() -> date:
+    return datetime.now(ZoneInfo(get_settings().timezone)).date()
+
+
+def _sync_sales() -> int:
+    today = _local_today()
+    first_day = today - timedelta(days=SALES_SYNC_DAYS)
+    return sum(
+        _sync_sales_range(m, first_day, today + timedelta(days=1))
+        for m in get_settings().marketplaces
+    )
+
+
+def _backfill_sales(sleep: Callable[[float], None] = time.sleep) -> int:
+    today = _local_today()
+    chunks = day_chunks(today - timedelta(days=BACKFILL_DAYS), today + timedelta(days=1))
+    rows = 0
+    for marketplace in get_settings().marketplaces:
+        for i, (first_day, end_day) in enumerate(chunks):
+            if i:
+                sleep(BACKFILL_PAUSE_SECONDS)
+            log.info("backfill_sales %s: chunk %s of %s", marketplace, i + 1, len(chunks))
+            rows += _sync_sales_range(marketplace, first_day, end_day)
+    return rows
+
+
 def sync_inventory() -> bool:
     return _run_job("sync_inventory", _sync_inventory)
 
@@ -203,9 +302,19 @@ def sync_listings() -> bool:
     return _run_job("sync_listings", _sync_listings)
 
 
+def sync_sales() -> bool:
+    return _run_job("sync_sales", _sync_sales)
+
+
+def backfill_sales() -> bool:
+    return _run_job("backfill_sales", _backfill_sales)
+
+
 JOBS: dict[str, Callable[[], bool]] = {
     "sync_inventory": sync_inventory,
     "sync_listings": sync_listings,
+    "sync_sales": sync_sales,
+    "backfill_sales": backfill_sales,  # run once by hand; takes about 30-60 minutes
 }
 
 

@@ -1,6 +1,9 @@
+from datetime import date, timedelta
+from decimal import Decimal
+
 from sqlalchemy import select
 
-from app.models import InventorySnapshot, Product, Sku
+from app.models import DailySales, InventorySnapshot, Product, Sku
 from app.services import amazon
 from app.services.skus import listed_skus
 from worker import jobs
@@ -121,3 +124,95 @@ def test_merge_listings_active_in_any_marketplace():
     assert jobs.merge_listings([uk, fr]) == [
         {"seller_sku": "A", "asin": "B0A", "title": "Titre", "listing_status": "active"}
     ]
+
+
+# ---------------------------------------------------------------- sales
+
+
+def test_sync_sales_replaces_the_last_three_days(db, monkeypatch):
+    today = date(2026, 10, 5)
+    monkeypatch.setattr(jobs, "_local_today", lambda: today)
+    calls = []
+
+    def fetch_report(marketplace, report_type, start=None, end=None, empty_if_cancelled=False):
+        calls.append((marketplace, report_type, start, empty_if_cancelled))
+        return "orders report text"
+
+    sales = [
+        amazon.DailySale("BPB-2P-O", "B0CHILD001", date(2026, 10, 3), units=2,
+                         order_ids={"a", "b"}, revenue=Decimal("19.98"), currency="GBP"),
+        amazon.DailySale("NEW-SKU", "B0NEW00001", date(2026, 10, 4), units=1, order_ids={"c"}),
+    ]
+    monkeypatch.setattr(amazon, "fetch_report", fetch_report)
+    monkeypatch.setattr(amazon, "parse_orders", lambda text, marketplace, tz: sales)
+
+    sku = Sku(seller_sku="BPB-2P-O")
+    db.add(sku)
+    db.flush()
+    db.add_all(
+        [
+            # Inside the 3 days: replaced (e.g. the order was cancelled since).
+            DailySales(sku_id=sku.id, marketplace="UK", date=date(2026, 10, 2), units=5,
+                       orders=5, revenue=0, currency="GBP"),
+            # Older: kept.
+            DailySales(sku_id=sku.id, marketplace="UK", date=date(2026, 10, 1), units=7,
+                       orders=7, revenue=0, currency="GBP"),
+        ]
+    )
+    db.commit()
+
+    assert jobs._sync_sales() == 2
+    db.expire_all()
+
+    (marketplace, report_type, start, empty_if_cancelled), = calls
+    assert (marketplace, report_type, empty_if_cancelled) == ("UK", amazon.ORDERS_REPORT, True)
+    assert start.date() == date(2026, 10, 2)
+
+    by_day = {(db.get(Sku, r.sku_id).seller_sku, r.date): r for r in db.scalars(select(DailySales))}
+    assert set(by_day) == {
+        ("BPB-2P-O", date(2026, 10, 1)),
+        ("BPB-2P-O", date(2026, 10, 3)),
+        ("NEW-SKU", date(2026, 10, 4)),
+    }
+    assert (by_day[("BPB-2P-O", date(2026, 10, 3))].units, by_day[("BPB-2P-O", date(2026, 10, 3))].orders) == (2, 2)
+    assert by_day[("NEW-SKU", date(2026, 10, 4))].currency == "GBP"  # filled in when blank
+
+
+def test_backfill_covers_a_year_in_30_day_chunks_with_pauses(monkeypatch):
+    today = date(2026, 10, 5)
+    monkeypatch.setattr(jobs, "_local_today", lambda: today)
+    ranges, sleeps = [], []
+    monkeypatch.setattr(jobs, "_sync_sales_range", lambda m, a, b: ranges.append((m, a, b)) or 1)
+
+    assert jobs._backfill_sales(sleep=sleeps.append) == len(ranges)
+    assert ranges[0][1] == today - timedelta(days=365)
+    assert ranges[-1][2] == today + timedelta(days=1)
+    assert all(b - a <= timedelta(days=30) for _, a, b in ranges)
+    assert all(ranges[i][2] == ranges[i + 1][1] for i in range(len(ranges) - 1))  # no gaps
+    assert {m for m, _, _ in ranges} == {"UK"}
+    assert len(ranges) == 13
+    assert sleeps == [60] * 12  # a pause between chunks, not before the first
+
+
+def test_day_chunks():
+    d = date(2026, 1, 1)
+    assert jobs.day_chunks(d, d + timedelta(days=65)) == [
+        (d, d + timedelta(days=30)),
+        (d + timedelta(days=30), d + timedelta(days=60)),
+        (d + timedelta(days=60), d + timedelta(days=65)),
+    ]
+    assert jobs.day_chunks(d, d) == []
+
+
+def test_catalog_refresh_stores_main_image(db, monkeypatch):
+    db.add(Sku(seller_sku="BPB-2P-O", asin="B0CHILD001", listing_status="active"))
+    db.commit()
+    item = _item("B0CHILD001", "Grow Bags Orange", parents=["B0PARENT01"])
+    item["images"] = [{"marketplaceId": UK_ID, "images": [
+        {"variant": "MAIN", "link": "https://m.media-amazon.com/images/I/x._SL500_.jpg", "width": 500}
+    ]}]
+    monkeypatch.setattr(amazon, "fetch_catalog_items", lambda asins, m: [item])
+
+    jobs.refresh_catalog(only_unchecked=False)
+    db.expire_all()
+    assert _sku(db, "BPB-2P-O").image_url == "https://m.media-amazon.com/images/I/x._SL500_.jpg"
