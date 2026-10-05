@@ -10,12 +10,18 @@ from app.models import Sku
 
 
 def listed_skus(
-    session: Session, search: str = "", only_ticked: bool = False, archived: bool = False
+    session: Session,
+    search: str = "",
+    only_ticked: bool = False,
+    archived: bool = False,
+    include_fbm: bool = True,
 ) -> list[Sku]:
     """Listed child SKUs, active first, then by seller SKU. `search` matches SKU or title.
 
     `archived=False` (the default, and always on the Stock tab) leaves archived SKUs out;
     `archived=True` lists only the archived ones.
+    `include_fbm=False` leaves out FBM (merchant-fulfilled) SKUs; SKUs whose channel isn't
+    known yet count as FBA.
     """
     stmt = select(Sku).where(
         Sku.is_parent.is_(False),
@@ -32,5 +38,7 @@ def listed_skus(
         )
     if only_ticked:
         stmt = stmt.where(Sku.show_in_overview.is_(True))
+    if not include_fbm:
+        stmt = stmt.where(or_(Sku.fulfillment_channel.is_(None), Sku.fulfillment_channel != "FBM"))
     inactive_last = case((Sku.listing_status == "active", 0), else_=1)
     return list(session.scalars(stmt.order_by(inactive_last, Sku.seller_sku)))

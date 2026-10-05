@@ -12,7 +12,7 @@ from typing import Any, TypeVar
 from zoneinfo import ZoneInfo
 
 import requests
-from sp_api.api import CatalogItems, Inventories, Reports
+from sp_api.api import CatalogItems, FulfillmentInbound, Inventories, Reports
 from sp_api.base import Marketplaces
 from sp_api.base.exceptions import SellingApiRequestThrottledException
 
@@ -365,6 +365,45 @@ def fetch_catalog_items(
         items.extend((response.payload or {}).get("items", []))
         sleep(0.5)  # the API allows about 2 requests a second
     return items
+
+
+# ---------------------------------------------------------------- FBA inbound shipments
+
+INBOUND_BATCH = 50  # shipment IDs per getShipments request
+
+
+def parse_inbound_shipments(payload: dict[str, Any] | None) -> dict[str, str]:
+    """getShipments payload -> {FBA shipment ID: Amazon's status, e.g. SHIPPED / RECEIVING}."""
+    statuses = {}
+    for item in (payload or {}).get("ShipmentData") or []:
+        shipment_id = (item.get("ShipmentId") or "").strip().upper()
+        status = (item.get("ShipmentStatus") or "").strip().upper()
+        if shipment_id and status:
+            statuses[shipment_id] = status
+    return statuses
+
+
+def fetch_inbound_statuses(
+    shipment_ids: Sequence[str], marketplace: str, sleep: Callable[[float], None] = time.sleep
+) -> dict[str, str]:
+    """Amazon's status for each FBA shipment ID (Fulfillment Inbound API v0, getShipments).
+
+    Needs the "Amazon Fulfillment" role on the SP-API app. IDs Amazon doesn't know are left out.
+    """
+    mp = MARKETPLACES[marketplace]
+    api = FulfillmentInbound(credentials=_credentials(), marketplace=mp)
+    ids = sorted({i.strip().upper() for i in shipment_ids if i and i.strip()})
+    statuses: dict[str, str] = {}
+    for start in range(0, len(ids), INBOUND_BATCH):
+        batch = ids[start : start + INBOUND_BATCH]
+        response = with_backoff(
+            lambda batch=batch: api.get_shipments(
+                QueryType="SHIPMENT", ShipmentIdList=batch, MarketplaceId=mp.marketplace_id
+            )
+        )
+        statuses.update(parse_inbound_shipments(response.payload))
+        sleep(0.5)
+    return statuses
 
 
 def parse_catalog_item(item: dict[str, Any], marketplace: str) -> CatalogInfo:

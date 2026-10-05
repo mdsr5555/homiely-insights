@@ -29,6 +29,7 @@ from app.services.forecast import (
     stock_status,
 )
 from app.services.orders import production_units
+from app.services.shipments import storage_units, transit_units
 from app.services.stock import StockLevels, latest_stock, stock_by_sku
 
 
@@ -250,7 +251,7 @@ def sku_statuses(session: Session, skus: Sequence[Sku], today: date) -> dict[int
 
     SKUs sharing an FNSKU share one pile of stock, so days left uses the combined sales rate
     of every SKU on that FNSKU (the shared-barcode rule). The pipeline includes units on
-    open purchase orders (Confirmed / In production / Ready) for any SKU in that pool.
+    storage, shipments on the way and In production orders for any SKU in that pool.
     """
     settings = get_settings()
     primary = primary_marketplace()
@@ -264,6 +265,8 @@ def sku_statuses(session: Session, skus: Sequence[Sku], today: date) -> dict[int
     all_ids = sorted({s.id for s in skus} | {i for ids in pools.values() for i in ids})
     rates = sales_rates(session, all_ids, today)
     production = production_units(session, all_ids)
+    storage = storage_units(session, all_ids)
+    transit = transit_units(session, all_ids)
     stock = stock_by_sku(latest_stock(session, [s.id for s in skus]))
 
     result = {}
@@ -276,6 +279,8 @@ def sku_statuses(session: Session, skus: Sequence[Sku], today: date) -> dict[int
             levels.available,
             levels.reserved,
             levels.inbound,
+            storage=sum(storage[i] for i in members),
+            transit=sum(transit[i] for i in members),
             production=sum(production[i] for i in members),
         )
         status = stock_status(

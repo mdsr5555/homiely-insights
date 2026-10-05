@@ -318,8 +318,8 @@ class StockStatus:
 def pipeline_units(
     available: int, reserved: int, inbound: int, storage: int = 0, transit: int = 0, production: int = 0
 ) -> int:
-    """Everything we have or have coming. Storage, transit and production are 0 until
-    those features exist."""
+    """Everything we have or have coming: Amazon stock, the storage unit, shipments on the
+    way (not yet received) and units still to be made on In production orders."""
     return available + reserved + inbound + storage + transit + production
 
 

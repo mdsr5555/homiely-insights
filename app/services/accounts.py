@@ -27,6 +27,7 @@ PERMISSIONS = {
     "manage_users": {"super_admin", "admin"},  # invite, rename, change role, disable, delete
     "handle_resets": {"super_admin"},  # act on password reset requests
     "edit_orders": {"super_admin", "admin"},  # create / edit purchase orders (everyone can view)
+    "edit_shipments": {"super_admin", "admin"},  # create / edit / receive shipments (everyone can view)
     "suppliers": {"super_admin", "admin"},  # the Suppliers list: view, add, edit, deactivate
 }
 

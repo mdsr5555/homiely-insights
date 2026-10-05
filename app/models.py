@@ -23,8 +23,6 @@ MARKETPLACES = ("UK", "FR")
 CHANNELS = ("amazon", "ebay", "tiktok")
 CHANNEL_LABELS = {"amazon": "Amazon", "ebay": "eBay", "tiktok": "TikTok Shop"}
 MOVEMENT_TYPES = ("count", "adjust", "sent_to_amazon", "received")
-SHIPMENT_STATUSES = ("planned", "in_transit", "arrived", "cancelled")
-SHIPMENT_DESTINATIONS = ("UK_FBA", "FR_FBA", "STORAGE")
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -271,41 +269,8 @@ class StorageMovement(Base):
     # Only for `sent_to_amazon`: UK or FR.
     destination: Mapped[str | None] = mapped_column(String(2))
     note: Mapped[str | None] = mapped_column(Text)
-
-
-class Shipment(Base):
-    __tablename__ = "shipments"
-    __table_args__ = (CheckConstraint(_in("status", SHIPMENT_STATUSES), name="status_valid"),)
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    reference: Mapped[str] = mapped_column(String(100))
-    supplier: Mapped[str | None] = mapped_column(String(200))
-    ship_date: Mapped[dt.date | None] = mapped_column(Date)
-    eta: Mapped[dt.date | None] = mapped_column(Date)
-    status: Mapped[str] = mapped_column(String(20), default="planned", server_default="planned")
-    notes: Mapped[str | None] = mapped_column(Text)
-    created_at: Mapped[dt.datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
-    )
-
-    lines: Mapped[list["ShipmentLine"]] = relationship(
-        back_populates="shipment", cascade="all, delete-orphan"
-    )
-
-
-class ShipmentLine(Base):
-    __tablename__ = "shipment_lines"
-    __table_args__ = (
-        CheckConstraint(_in("destination", SHIPMENT_DESTINATIONS), name="destination_valid"),
-    )
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    shipment_id: Mapped[int] = mapped_column(ForeignKey("shipments.id", ondelete="CASCADE"))
-    sku_id: Mapped[int] = mapped_column(ForeignKey("skus.id"))
-    destination: Mapped[str] = mapped_column(String(10))
-    units: Mapped[int] = mapped_column(Integer)
-
-    shipment: Mapped[Shipment] = relationship(back_populates="lines")
+    # For `received`: the shipment that delivered the units.
+    shipment_id: Mapped[int | None] = mapped_column(ForeignKey("shipments.id", ondelete="SET NULL"))
 
 
 class SyncRun(Base):
@@ -330,16 +295,55 @@ CURRENCY_SYMBOLS = {"USD": "$", "CNY": "¥", "GBP": "£"}
 # Purchase order statuses, in the order an order normally moves through them.
 ORDER_STATUSES = {
     "draft": "Draft",
-    "confirmed": "Confirmed",
     "in_production": "In production",
-    "ready": "Ready",
-    "partly_shipped": "Partly shipped",
     "shipped": "Shipped",
-    "closed": "Closed",
+    "completed": "Completed",
     "cancelled": "Cancelled",
 }
-# Units on these orders are "in production" for the Stock tab.
-PRODUCTION_STATUSES = ("confirmed", "in_production", "ready")
+# Statuses used before migration 0010; old history entries still show them.
+LEGACY_ORDER_STATUSES = {
+    "confirmed": "Confirmed",
+    "ready": "Ready",
+    "partly_shipped": "Partly shipped",
+    "closed": "Closed",
+}
+# Statuses an admin can pick. Shipped is set automatically (all units on shipments).
+MANUAL_ORDER_STATUSES = ("draft", "in_production", "completed", "cancelled")
+# Units on these orders, minus units already on shipments, are "in production".
+PRODUCTION_STATUSES = ("in_production",)
+
+
+def order_status_label(status: str | None) -> str | None:
+    if status is None:
+        return None
+    return ORDER_STATUSES.get(status) or LEGACY_ORDER_STATUSES.get(status, status)
+
+
+# Shipments.
+SHIPMENT_STATUSES = {
+    "booked": "Booked",
+    "in_transit": "In transit",
+    "delivered": "Delivered",
+    "received": "Received",
+    "cancelled": "Cancelled",
+}
+# Units on these shipments are "in transit" (not yet received).
+TRANSIT_STATUSES = ("booked", "in_transit", "delivered")
+SHIPMENT_DESTINATIONS = {"amazon_uk": "Amazon UK", "amazon_fr": "Amazon FR", "private_uk": "Private UK"}
+AMAZON_DESTINATIONS = ("amazon_uk", "amazon_fr")
+TRANSPORT_MODES = {"sea": "Sea", "air": "Air", "rail": "Rail", "truck": "Truck"}
+COURIERS = {
+    "dpd": "DPD",
+    "ups": "UPS",
+    "dhl": "DHL",
+    "fedex": "FedEx",
+    "royal_mail": "Royal Mail",
+    "evri": "Evri",
+    "other": "Other",
+}
+# Amazon's FBA inbound shipment statuses that mean Amazon already counts the units as
+# inbound (or received), so the Stock tab's Inbound includes them.
+AMAZON_INBOUND_STATUSES = ("SHIPPED", "IN_TRANSIT", "DELIVERED", "CHECKED_IN", "RECEIVING", "CLOSED")
 
 
 class Supplier(Base):
@@ -422,14 +426,23 @@ class PurchaseOrder(Base):
     attachments: Mapped[list["PurchaseOrderAttachment"]] = relationship(
         cascade="all, delete-orphan", order_by="PurchaseOrderAttachment.id"
     )
+    shipments: Mapped[list["Shipment"]] = relationship(back_populates="order", order_by="Shipment.id")
 
     @property
     def status_label(self) -> str:
-        return ORDER_STATUSES.get(self.status, self.status)
+        return order_status_label(self.status)
 
     @property
     def total_units(self) -> int:
         return sum(line.units for line in self.lines)
+
+    @property
+    def shipped_units(self) -> int:
+        return sum(line.shipped_units or 0 for line in self.lines)
+
+    @property
+    def remaining_units(self) -> int:
+        return sum(line.remaining_units for line in self.lines)
 
     @property
     def total_value(self) -> Decimal:
@@ -492,6 +505,14 @@ class PurchaseOrderLine(Base):
     def unallocated_units(self) -> int:
         return self.units - self.allocated_units
 
+    def planned_for(self, destination: str) -> int | None:
+        """The planned split for a shipment destination (None if not planned)."""
+        return {
+            "amazon_uk": self.split_amazon_uk,
+            "amazon_fr": self.split_amazon_fr,
+            "private_uk": self.split_private_uk,
+        }.get(destination)
+
 
 class PurchaseOrderHistory(Base):
     """Status changes on an order: who changed it, when, from what to what."""
@@ -510,11 +531,11 @@ class PurchaseOrderHistory(Base):
 
     @property
     def from_label(self) -> str | None:
-        return ORDER_STATUSES.get(self.from_status, self.from_status) if self.from_status else None
+        return order_status_label(self.from_status)
 
     @property
     def to_label(self) -> str:
-        return ORDER_STATUSES.get(self.to_status, self.to_status)
+        return order_status_label(self.to_status)
 
 
 class PurchaseOrderAttachment(Base):
@@ -532,3 +553,176 @@ class PurchaseOrderAttachment(Base):
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+# ---------------------------------------------------------------- shipments
+
+
+class Shipment(Base):
+    """Goods from one purchase order on their way to Amazon UK / FR or our storage unit."""
+
+    __tablename__ = "shipments"
+    __table_args__ = (
+        CheckConstraint(_in("status", tuple(SHIPMENT_STATUSES)), name="status_valid"),
+        CheckConstraint(_in("destination", tuple(SHIPMENT_DESTINATIONS)), name="destination_valid"),
+        CheckConstraint(
+            f"transport_mode IS NULL OR {_in('transport_mode', tuple(TRANSPORT_MODES))}", name="mode_valid"
+        ),
+        CheckConstraint(f"courier IS NULL OR {_in('courier', tuple(COURIERS))}", name="courier_valid"),
+        CheckConstraint(
+            "eta IS NULL OR dispatch_date IS NULL OR eta >= dispatch_date", name="eta_after_dispatch"
+        ),
+        UniqueConstraint("year", "seq", name="uq_shipments_year_seq"),
+        Index("ix_shipments_order", "order_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shipment_number: Mapped[str] = mapped_column(String(20), unique=True)  # SH-YYYY-NNN
+    year: Mapped[int] = mapped_column(Integer)
+    seq: Mapped[int] = mapped_column(Integer)
+    order_id: Mapped[int] = mapped_column(ForeignKey("purchase_orders.id"))
+    forwarder_id: Mapped[int | None] = mapped_column(ForeignKey("suppliers.id"))
+    forwarder_ref: Mapped[str | None] = mapped_column(String(100))
+    destination: Mapped[str] = mapped_column(String(12))
+    cartons: Mapped[int | None] = mapped_column(Integer)
+    carton_length_cm: Mapped[Decimal | None] = mapped_column(Numeric(7, 1))
+    carton_width_cm: Mapped[Decimal | None] = mapped_column(Numeric(7, 1))
+    carton_height_cm: Mapped[Decimal | None] = mapped_column(Numeric(7, 1))
+    weight_kg: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))  # total
+    transport_mode: Mapped[str | None] = mapped_column(String(10))
+    vessel: Mapped[str | None] = mapped_column(String(200))
+    voyage: Mapped[str | None] = mapped_column(String(100))
+    dispatch_date: Mapped[dt.date | None] = mapped_column(Date)
+    eta: Mapped[dt.date | None] = mapped_column(Date)
+    courier: Mapped[str | None] = mapped_column(String(20))
+    fba_shipment_id: Mapped[str | None] = mapped_column(String(20))
+    notes: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), default="booked", server_default="booked")
+    # Amazon's own status for the FBA shipment (Fulfillment Inbound API), checked each sync.
+    amazon_status: Mapped[str | None] = mapped_column(String(30))
+    amazon_checked_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    received_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    order: Mapped[PurchaseOrder] = relationship(back_populates="shipments")
+    forwarder: Mapped[Supplier | None] = relationship()
+    lines: Mapped[list["ShipmentLine"]] = relationship(
+        back_populates="shipment", cascade="all, delete-orphan", order_by="ShipmentLine.position"
+    )
+    tracking: Mapped[list["ShipmentTracking"]] = relationship(
+        cascade="all, delete-orphan", order_by="ShipmentTracking.position"
+    )
+    history: Mapped[list["ShipmentHistory"]] = relationship(
+        cascade="all, delete-orphan", order_by="ShipmentHistory.id"
+    )
+
+    @property
+    def status_label(self) -> str:
+        return SHIPMENT_STATUSES.get(self.status, self.status)
+
+    @property
+    def destination_label(self) -> str:
+        return SHIPMENT_DESTINATIONS.get(self.destination, self.destination)
+
+    @property
+    def transport_label(self) -> str | None:
+        return TRANSPORT_MODES.get(self.transport_mode) if self.transport_mode else None
+
+    @property
+    def courier_label(self) -> str | None:
+        return COURIERS.get(self.courier) if self.courier else None
+
+    @property
+    def is_amazon(self) -> bool:
+        return self.destination in AMAZON_DESTINATIONS
+
+    @property
+    def in_transit(self) -> bool:
+        return self.status in TRANSIT_STATUSES
+
+    @property
+    def amazon_counts_it(self) -> bool:
+        """Amazon already shows these units as Inbound, so they aren't counted as Transit too."""
+        return self.is_amazon and bool(self.fba_shipment_id) and self.amazon_status in AMAZON_INBOUND_STATUSES
+
+    @property
+    def needs_fba_id(self) -> bool:
+        return self.is_amazon and self.in_transit and not self.fba_shipment_id
+
+    @property
+    def total_units(self) -> int:
+        return sum(line.units for line in self.lines)
+
+    @property
+    def total_received(self) -> int | None:
+        if self.status != "received":
+            return None
+        return sum(line.received_units or 0 for line in self.lines)
+
+
+class ShipmentLine(Base):
+    __tablename__ = "shipment_lines"
+    __table_args__ = (
+        CheckConstraint("units > 0", name="units_positive"),
+        CheckConstraint("received_units IS NULL OR received_units >= 0", name="received_not_negative"),
+        Index("ix_shipment_lines_sku", "sku_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shipment_id: Mapped[int] = mapped_column(ForeignKey("shipments.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    sku_id: Mapped[int] = mapped_column(ForeignKey("skus.id"))
+    units: Mapped[int] = mapped_column(Integer)
+    received_units: Mapped[int | None] = mapped_column(Integer)  # set when received
+
+    shipment: Mapped[Shipment] = relationship(back_populates="lines")
+    sku: Mapped[Sku] = relationship()
+
+    @property
+    def shortfall(self) -> int:
+        """Units shipped but not received (0 until received)."""
+        if self.received_units is None:
+            return 0
+        return max(self.units - self.received_units, 0)
+
+
+class ShipmentTracking(Base):
+    """One courier tracking number (a shipment can have many)."""
+
+    __tablename__ = "shipment_tracking"
+    __table_args__ = (Index("ix_shipment_tracking_number", "number"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shipment_id: Mapped[int] = mapped_column(ForeignKey("shipments.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    number: Mapped[str] = mapped_column(String(60))
+
+
+class ShipmentHistory(Base):
+    """Status changes on a shipment: who changed it, when, from what to what."""
+
+    __tablename__ = "shipment_history"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shipment_id: Mapped[int] = mapped_column(ForeignKey("shipments.id", ondelete="CASCADE"))
+    from_status: Mapped[str | None] = mapped_column(String(20))
+    to_status: Mapped[str] = mapped_column(String(20))
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    user_name: Mapped[str | None] = mapped_column(String(200))
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    @property
+    def from_label(self) -> str | None:
+        return SHIPMENT_STATUSES.get(self.from_status, self.from_status) if self.from_status else None
+
+    @property
+    def to_label(self) -> str:
+        return SHIPMENT_STATUSES.get(self.to_status, self.to_status)

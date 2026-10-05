@@ -13,8 +13,17 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import session_scope
-from app.models import DailySales, InventorySnapshot, Sku, SyncRun
+from app.models import (
+    AMAZON_DESTINATIONS,
+    TRANSIT_STATUSES,
+    DailySales,
+    InventorySnapshot,
+    Shipment,
+    Sku,
+    SyncRun,
+)
 from app.services import amazon
+from app.services.shipments import destination_marketplace
 
 log = logging.getLogger(__name__)
 
@@ -181,10 +190,54 @@ def _sync_inventory() -> int:
 
     # New SKUs may have appeared: check whether any are parents.
     refresh_catalog(only_unchecked=True)
+    # Our FBA shipments: does Amazon count them as inbound yet? (Never fails the sync.)
+    try:
+        refresh_amazon_inbound()
+    except Exception:
+        log.exception("FBA inbound check failed")
 
     if failures:
         raise RuntimeError(f"{total} rows saved, but: " + " | ".join(failures))
     return total
+
+
+def refresh_amazon_inbound() -> int:
+    """Ask Amazon (Fulfillment Inbound API) about our FBA shipments still on the way.
+
+    Once Amazon counts a shipment as inbound (shipped or later), its units are in Amazon's
+    Inbound figure, so the Stock tab's Transit leaves them out. Errors are logged, never
+    raised: Transit then simply keeps counting the units. Returns shipments updated.
+    """
+    updated = 0
+    with session_scope() as session:
+        shipments = session.scalars(
+            select(Shipment).where(
+                Shipment.status.in_(TRANSIT_STATUSES),
+                Shipment.destination.in_(AMAZON_DESTINATIONS),
+                Shipment.fba_shipment_id.is_not(None),
+            )
+        ).all()
+        by_marketplace: dict[str, list[Shipment]] = {}
+        for shipment in shipments:
+            by_marketplace.setdefault(destination_marketplace(shipment.destination), []).append(shipment)
+        for marketplace, items in by_marketplace.items():
+            try:
+                statuses = amazon.fetch_inbound_statuses([s.fba_shipment_id for s in items], marketplace)
+            except Exception:
+                log.exception(
+                    "Could not check FBA inbound shipments for %s (does the SP-API app have the "
+                    "Amazon Fulfillment role?)", marketplace,
+                )
+                continue
+            checked_at = datetime.now(UTC)
+            for shipment in items:
+                status = statuses.get(shipment.fba_shipment_id)
+                if status:
+                    shipment.amazon_status = status
+                    updated += 1
+                shipment.amazon_checked_at = checked_at
+    log.info("FBA inbound check: %s shipments updated", updated)
+    return updated
 
 
 def merge_listings(per_marketplace: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
@@ -374,6 +427,10 @@ def sync_sales() -> bool:
     return _run_job("sync_sales", _sync_sales)
 
 
+def sync_inbound() -> bool:
+    return _run_job("sync_inbound", refresh_amazon_inbound)
+
+
 def backfill_sales(years: int = BACKFILL_YEARS) -> bool:
     return _run_job("backfill_sales", lambda: _backfill_sales(years))
 
@@ -383,6 +440,7 @@ JOBS: dict[str, Callable[[], bool]] = {
     "sync_listings": sync_listings,
     "sync_sales": sync_sales,
     "backfill_sales": backfill_sales,  # by hand: up to 5 years, about 1-2 hours
+    "sync_inbound": sync_inbound,  # also runs after every sync_inventory
 }
 
 

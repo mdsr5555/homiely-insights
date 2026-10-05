@@ -29,7 +29,7 @@ from app.models import (
 
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 ATTACHMENT_TYPES = {"pdf": "application/pdf", "jpg": "image/jpeg", "png": "image/png"}
-OPEN_STATUSES = ("draft", "confirmed", "in_production", "ready", "partly_shipped")
+OPEN_STATUSES = ("draft", "in_production", "shipped")  # not completed or cancelled
 
 
 class OrderError(ValueError):
@@ -183,6 +183,16 @@ def check_deposit(deposit_type: str, value: Decimal | None, total: Decimal) -> N
         raise OrderError("The deposit can't be more than the order total.")
 
 
+def check_payment_dates(order_date: date, deposit_paid: date | None, balance_paid: date | None) -> None:
+    """Payments can't be dated before the order, and the balance not before the deposit."""
+    if deposit_paid and deposit_paid < order_date:
+        raise OrderError("The deposit paid date can't be before the order date.")
+    if balance_paid and balance_paid < order_date:
+        raise OrderError("The balance paid date can't be before the order date.")
+    if balance_paid and deposit_paid and balance_paid < deposit_paid:
+        raise OrderError("The balance paid date can't be before the deposit paid date.")
+
+
 def default_ready_date(order_date: date, supplier: Supplier | None) -> date | None:
     """Order date + the supplier's usual production days (if known)."""
     if supplier is None or not supplier.default_production_days:
@@ -237,7 +247,7 @@ def supplier_in_use(session: Session, supplier_id: int) -> bool:
 
 
 def production_units(session: Session, sku_ids: Sequence[int]) -> dict[int, int]:
-    """sku_id -> units on Confirmed / In production / Ready orders, minus units shipped."""
+    """sku_id -> units on In production orders, minus units already on shipments."""
     totals: dict[int, int] = dict.fromkeys(sku_ids, 0)
     if not sku_ids:
         return totals
