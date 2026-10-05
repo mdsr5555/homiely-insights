@@ -17,6 +17,10 @@ os.environ["UPLOAD_DIR"] = tempfile.mkdtemp(prefix="homiely-test-uploads-")
 os.environ["SMTP_HOST"] = ""
 os.environ["SMTP_FROM"] = ""
 os.environ["APP_BASE_URL"] = "https://inventory.example.com"
+# Never call the real Asana from tests (tests that need it mock the API).
+os.environ["ASANA_PAT"] = ""
+os.environ["ASANA_WORKSPACE_GID"] = ""
+os.environ["ASANA_PROJECT_GID"] = ""
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

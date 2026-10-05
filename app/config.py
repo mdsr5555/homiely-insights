@@ -49,6 +49,12 @@ class Settings(BaseSettings):
     # Used to build links in emails, e.g. https://inventory.homiely.com
     app_base_url: str = ""
 
+    # Asana (PLAN.md section 9): a task for whoever finds the supplier for a new order.
+    # Leave blank to switch it off; orders are always saved either way.
+    asana_pat: SecretStr = SecretStr("")  # a personal access token
+    asana_workspace_gid: str = ""
+    asana_project_gid: str = ""
+
     @field_validator("smtp_port", mode="before")
     @classmethod
     def _blank_port_is_default(cls, value: object) -> object:
@@ -57,6 +63,14 @@ class Settings(BaseSettings):
     @property
     def smtp_configured(self) -> bool:
         return bool(self.smtp_host.strip() and self.smtp_from.strip())
+
+    @property
+    def asana_configured(self) -> bool:
+        return bool(
+            self.asana_pat.get_secret_value().strip()
+            and self.asana_workspace_gid.strip()
+            and self.asana_project_gid.strip()
+        )
 
     @property
     def base_url(self) -> str:

@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.models import (
+    CANCELLABLE_ORDER_STATUSES,
     ORDER_STATUSES,
     PRODUCTION_STATUSES,
     PurchaseOrder,
@@ -26,10 +27,11 @@ from app.models import (
     Supplier,
     User,
 )
+from app.services.accounts import can
 
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 ATTACHMENT_TYPES = {"pdf": "application/pdf", "jpg": "image/jpeg", "png": "image/png"}
-OPEN_STATUSES = ("draft", "in_production", "shipped")  # not completed or cancelled
+OPEN_STATUSES = ("finding_supplier", "in_production", "shipped")  # not completed or cancelled
 
 
 class OrderError(ValueError):
@@ -98,7 +100,7 @@ def split_problem(units: int, uk: int | None, fr: int | None, private: int | Non
 class LineInput:
     sku_id: int
     units: int
-    unit_price: Decimal
+    unit_price: Decimal | None  # None while still finding a supplier
     units_per_carton: int | None = None
     carton_length_cm: Decimal | None = None
     carton_width_cm: Decimal | None = None
@@ -126,8 +128,10 @@ class LineForm:
     private: list[str] = field(default_factory=list)
 
 
-def parse_lines(form: LineForm, allowed_sku_ids: set[int]) -> list[LineInput]:
+def parse_lines(form: LineForm, allowed_sku_ids: set[int], require_price: bool = True) -> list[LineInput]:
     """Turn the posted lines into checked LineInputs. Empty lines are skipped.
+
+    A new order (finding a supplier) has no prices yet: `require_price=False`.
 
     Raises OrderError (naming the line) on the first problem.
     """
@@ -150,7 +154,7 @@ def parse_lines(form: LineForm, allowed_sku_ids: set[int]) -> list[LineInput]:
         if units is None:
             raise OrderError(f"Line {n}: enter the number of units.")
         price = _decimal(price_text, f"Line {n}: unit price")
-        if price is None:
+        if price is None and require_price:
             raise OrderError(f"Line {n}: enter the unit price.")
         line = LineInput(
             sku_id=sku_id,
@@ -235,6 +239,45 @@ def set_status(session: Session, order: PurchaseOrder, status: str, user: User |
     )
     order.status = status
     return True
+
+
+# ---------------------------------------------------------------- stages and who may do what
+
+# Each action moves an order from certain statuses to one status (PLAN.md section 9).
+ACTIONS = {
+    "submit": (("finding_supplier",), "in_production"),  # Move to production -> Submit order
+    "ship": (("in_production",), "shipped"),
+    "complete": (("shipped",), "completed"),
+    "cancel": (CANCELLABLE_ORDER_STATUSES, "cancelled"),
+}
+
+
+def move(order: PurchaseOrder, action: str, user: User | None) -> None:
+    """Do one stage action (logged in the history). Raises OrderError if it doesn't apply."""
+    sources, target = ACTIONS[action]
+    if order.status not in sources:
+        raise OrderError(f"{order.po_number} is {order.status_label.lower()}, so that can't be done now.")
+    if action == "cancel" and any(s.status != "cancelled" for s in order.shipments):
+        raise OrderError("This order has shipments. Cancel them first.")
+    set_status(None, order, target, user)
+
+
+def is_order_admin(user) -> bool:
+    """Super admins and admins can do everything on orders."""
+    return can(user, "edit_orders")
+
+
+def can_submit(user, order: PurchaseOrder) -> bool:
+    """The Stage 2 form (Move to production): admins, or the person the order is assigned to."""
+    if user is None or order.status != "finding_supplier":
+        return False
+    return is_order_admin(user) or order.assignee_id == user.id
+
+
+def can_retry_asana(user, order: PurchaseOrder) -> bool:
+    return user is not None and (
+        is_order_admin(user) or user.id in (order.assignee_id, order.created_by)
+    )
 
 
 def supplier_in_use(session: Session, supplier_id: int) -> bool:

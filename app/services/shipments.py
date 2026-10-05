@@ -19,7 +19,6 @@ from app.models import (
     SHIPMENT_STATUSES,
     TRANSIT_STATUSES,
     PurchaseOrder,
-    PurchaseOrderHistory,
     Shipment,
     ShipmentHistory,
     ShipmentLine,
@@ -29,7 +28,7 @@ from app.models import (
 
 DEFAULT_TRANSIT_DAYS = 60  # ETA = dispatch date + this, unless changed
 # Orders you can ship from (as long as they still have unshipped units).
-SHIPPABLE_ORDER_STATUSES = ("in_production", "shipped")
+SHIPPABLE_ORDER_STATUSES = ("shipped",)
 # Statuses an admin can pick by hand. Received only comes from "Mark received".
 MANUAL_SHIPMENT_STATUSES = ("booked", "in_transit", "delivered", "cancelled")
 FBA_SHIPMENT_ID = re.compile(r"^FBA[0-9A-Z]{5,17}$")
@@ -253,25 +252,12 @@ def sync_order_shipped(order: PurchaseOrder) -> None:
             left -= take
 
 
-def update_order_status(order: PurchaseOrder, user: User | None = None) -> bool:
-    """Shipped once every unit is on a shipment; Completed once all those shipments are
-    received; back to In production if a shipment is cancelled. Returns True if it changed."""
-    sync_order_shipped(order)
-    if order.status not in ("in_production", "shipped"):
-        return False  # drafts, completed and cancelled orders are left alone
+def all_received(order: PurchaseOrder) -> bool:
+    """Every unit is on a shipment and every (non-cancelled) shipment is received: the
+    order page then suggests marking the order completed. Statuses never change by
+    themselves (PLAN.md section 9)."""
     active = _active_shipments(order)
-    all_shipped = order.total_units > 0 and order.remaining_units == 0
-    if all_shipped and active and all(s.status == "received" for s in active):
-        new = "completed"
-    elif all_shipped:
-        new = "shipped"
-    else:
-        new = "in_production"
-    if new == order.status:
-        return False
-    order.history.append(PurchaseOrderHistory(from_status=order.status, to_status=new, **_user_fields(None)))
-    order.status = new
-    return True
+    return bool(active) and order.remaining_units == 0 and all(s.status == "received" for s in active)
 
 
 def receive(session: Session, shipment: Shipment, received: Mapping[int, int], user: User | None) -> list[str]:
@@ -302,7 +288,7 @@ def receive(session: Session, shipment: Shipment, received: Mapping[int, int], u
             )
     set_shipment_status(shipment, "received", user)
     shipment.received_at = datetime.now(UTC)
-    update_order_status(shipment.order)
+    sync_order_shipped(shipment.order)
     return shortfalls
 
 

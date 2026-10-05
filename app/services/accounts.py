@@ -26,7 +26,8 @@ PERMISSIONS = {
     "settings": {"super_admin", "admin"},  # open Settings (logo, users, sync)
     "manage_users": {"super_admin", "admin"},  # invite, rename, change role, disable, delete
     "handle_resets": {"super_admin"},  # act on password reset requests
-    "edit_orders": {"super_admin", "admin"},  # create / edit purchase orders (everyone can view)
+    "create_orders": {"super_admin", "admin", "inventory_manager"},  # start a new order (finding supplier)
+    "edit_orders": {"super_admin", "admin"},  # everything on orders (everyone can view; assignees submit theirs)
     "edit_shipments": {"super_admin", "admin"},  # create / edit / receive shipments (everyone can view)
     "suppliers": {"super_admin", "admin"},  # the Suppliers list: view, add, edit, deactivate
 }

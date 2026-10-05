@@ -294,23 +294,25 @@ CURRENCY_SYMBOLS = {"USD": "$", "CNY": "¥", "GBP": "£"}
 
 # Purchase order statuses, in the order an order normally moves through them.
 ORDER_STATUSES = {
-    "draft": "Draft",
+    "finding_supplier": "Finding supplier",
     "in_production": "In production",
     "shipped": "Shipped",
     "completed": "Completed",
     "cancelled": "Cancelled",
 }
-# Statuses used before migration 0010; old history entries still show them.
+# Statuses used before migrations 0010 and 0011; old history entries still show them.
 LEGACY_ORDER_STATUSES = {
+    "draft": "Draft",
     "confirmed": "Confirmed",
     "ready": "Ready",
     "partly_shipped": "Partly shipped",
     "closed": "Closed",
 }
-# Statuses an admin can pick. Shipped is set automatically (all units on shipments).
-MANUAL_ORDER_STATUSES = ("draft", "in_production", "completed", "cancelled")
-# Units on these orders, minus units already on shipments, are "in production".
-PRODUCTION_STATUSES = ("in_production",)
+# Units on these orders, minus units already on shipments, are "in production" (Stock tab).
+# Finding supplier orders are only planned, so they don't count anywhere in stock.
+PRODUCTION_STATUSES = ("in_production", "shipped")
+# Orders that can be cancelled (with confirmation).
+CANCELLABLE_ORDER_STATUSES = ("finding_supplier", "in_production")
 
 
 def order_status_label(status: str | None) -> str | None:
@@ -397,10 +399,21 @@ class PurchaseOrder(Base):
     po_number: Mapped[str] = mapped_column(String(20), unique=True)  # PO-YYYY-NNN
     year: Mapped[int] = mapped_column(Integer)
     seq: Mapped[int] = mapped_column(Integer)
-    supplier_id: Mapped[int] = mapped_column(ForeignKey("suppliers.id"))
-    order_date: Mapped[dt.date] = mapped_column(Date)
-    currency: Mapped[str] = mapped_column(String(3))
-    status: Mapped[str] = mapped_column(String(20), default="draft", server_default="draft")
+    # Supplier, order date and currency are filled in when the order moves to production.
+    supplier_id: Mapped[int | None] = mapped_column(ForeignKey("suppliers.id"))
+    order_date: Mapped[dt.date | None] = mapped_column(Date)
+    currency: Mapped[str | None] = mapped_column(String(3))
+    status: Mapped[str] = mapped_column(
+        String(20), default="finding_supplier", server_default="finding_supplier"
+    )
+    # Stage 1 (finding a supplier): who's on it, and the targets they're working to.
+    assignee_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    target_unit_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
+    target_date: Mapped[dt.date | None] = mapped_column(Date)
+    # The Asana task for the assignee (or why it couldn't be made).
+    asana_task_gid: Mapped[str | None] = mapped_column(String(40))
+    asana_task_url: Mapped[str | None] = mapped_column(String(500))
+    asana_error: Mapped[str | None] = mapped_column(Text)
     deposit_type: Mapped[str | None] = mapped_column(String(10))  # percent / amount
     deposit_value: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     deposit_paid_date: Mapped[dt.date | None] = mapped_column(Date)
@@ -416,7 +429,8 @@ class PurchaseOrder(Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
-    supplier: Mapped[Supplier] = relationship()
+    supplier: Mapped[Supplier | None] = relationship()
+    assignee: Mapped["User | None"] = relationship(foreign_keys=[assignee_id])
     lines: Mapped[list["PurchaseOrderLine"]] = relationship(
         back_populates="order", cascade="all, delete-orphan", order_by="PurchaseOrderLine.position"
     )
@@ -473,7 +487,7 @@ class PurchaseOrderLine(Base):
     position: Mapped[int] = mapped_column(Integer, default=0)
     sku_id: Mapped[int] = mapped_column(ForeignKey("skus.id"))
     units: Mapped[int] = mapped_column(Integer)
-    unit_price: Mapped[Decimal] = mapped_column(Numeric(12, 4))
+    unit_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))  # set when moving to production
     units_per_carton: Mapped[int | None] = mapped_column(Integer)
     carton_length_cm: Mapped[Decimal | None] = mapped_column(Numeric(7, 1))
     carton_width_cm: Mapped[Decimal | None] = mapped_column(Numeric(7, 1))
