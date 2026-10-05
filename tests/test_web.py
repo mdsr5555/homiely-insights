@@ -98,11 +98,28 @@ def test_nav_tabs_and_active_highlight(logged_in, db):
     assert '<a href="/" title="Overview" aria-current=page' in html  # name/logo -> Overview
     assert 'src="/logo' not in html  # no logo uploaded: the name "Homiely" shows instead
     assert ">Overview</a>" not in html  # no Overview tab
-    for tab in ["/stock", "/products", "/settings"]:
+    for tab in ["/stock", "/products", "/shipments", "/production", "/settings"]:
         assert f'href="{tab}" aria-current=page' not in html
         page = logged_in.get(tab).text
         assert f'href="{tab}" aria-current=page' in page
         assert page.count("aria-current=page") == 1
+
+
+def test_tabs_and_settings_gear(logged_in, db):
+    html = logged_in.get("/stock").text
+    nav = html.split('aria-label="Main"')[1].split("</nav>")[0]
+    assert [t for t in ["Stock", "Products", "Shipments", "Production", "Settings"] if f">{t}</a>" in nav] == [
+        "Stock", "Products", "Shipments", "Production"
+    ]
+    assert 'title="Settings" aria-label="Settings"' in html  # the gear, next to the bell
+    assert 'aria-label="Sections"' in html  # compact menu for very narrow phones
+
+
+def test_shipments_and_production_are_coming_soon(logged_in, as_manager, db):
+    for path in ["/shipments", "/production"]:
+        for client in (logged_in, as_manager):
+            response = client.get(path)
+            assert response.status_code == 200 and "Coming soon" in response.text
 
 
 def test_overview_is_a_charts_placeholder(logged_in, db):
@@ -203,7 +220,7 @@ def test_stock_card_shows_stock_forecast_and_sales(logged_in, db):
     html = logged_in.get("/stock").text
     assert f'href="/skus/{orange.id}"' in html and "Grow Bags Orange 2 Pack" in html
     assert "BPB-2P-R" not in html  # not ticked
-    for label in ["Available", "Reserved", "Inbound", "Unfulfillable", "In transit", "In production"]:
+    for label in [">Avail<", ">Resv<", ">Inbound<", ">Unfulf.<", ">Transit<", ">In prod.<", "Units sold in last"]:
         assert label in html
     assert ">1,234</div>" in html
     assert html.count(">N/A</div>") == 2
@@ -235,6 +252,17 @@ def test_sku_page(logged_in, db):
     assert "1,234" in html
     assert "This barcode is shared with" in html
     assert "🇫🇷" not in html
+
+
+def test_sku_page_units_sold_in_last(logged_in, db):
+    orange, *_ = seed(db)
+    add_sales(db, orange, per_day=2, days=40)
+    html = logged_in.get(f"/skus/{orange.id}").text
+    assert "Units sold in last" in html and "Sales (units sold)" not in html
+    # 7 days: 6 full days (today has none yet) = 12; 30 days = 58; 3 months and more = 80.
+    for value in [12, 58]:
+        assert f">{value}</div>" in html
+    assert html.count(">80</div>") == 3
 
 
 def test_parent_sku_page_is_not_found(logged_in, db):

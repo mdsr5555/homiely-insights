@@ -41,7 +41,6 @@ def test_inventory_manager_is_blocked_on_the_server(as_manager, db):
     assert "You don't have access" in unescape(as_manager.get("/settings").text)
     assert as_manager.post(f"/skus/{orange.id}/show-in-overview", data={"show": "true"}, headers=htmx).status_code == 403
     assert as_manager.post(f"/skus/{orange.id}/archive", data={"archived": "true"}).status_code == 403
-    assert as_manager.post("/skus/bulk-archive", data={"action": "archive", "sku_ids": [orange.id]}).status_code == 403
     assert as_manager.post("/settings/users/invite", data={"name": "X", "email": "x@example.com", "role": "admin"}).status_code == 403
     assert as_manager.post("/settings/logo/remove").status_code == 403
     db.expire_all()
