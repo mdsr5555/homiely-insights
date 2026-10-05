@@ -64,9 +64,9 @@
     {% for order, units in open_orders %}
     <li class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
       <a href="/orders/{{ order.id }}" class="font-mono font-medium text-emerald-800 underline">{{ order.po_number }}</a>
-      {{ order_status_badge(order) }}
+      {% if order.status == 'finding_supplier' %}<span class="inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium bg-sky-100 text-sky-800">Planned (finding supplier)</span>{% else %}{{ order_status_badge(order) }}{% endif %}
       <span class="tabular-nums">{{ units|num }} unit{{ 's' if units != 1 }}</span>
-      <span class="text-slate-500 ml-auto">Ready {{ order.expected_ready_date|shortdate if order.expected_ready_date else 'date not set' }}</span>
+      <span class="text-slate-500 ml-auto">{% if order.status == 'finding_supplier' %}{{ ('Target ' ~ (order.target_date|shortdate)) if order.target_date else 'not counted in stock yet' }}{% else %}Ready {{ order.expected_ready_date|shortdate if order.expected_ready_date else 'date not set' }}{% endif %}</span>
     </li>
     {% endfor %}
   </ul>

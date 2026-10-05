@@ -17,7 +17,7 @@
       <option value="">Choose an order…</option>
       {% for o in orders %}<option value="{{ o.id }}">{{ o.po_number }} · {{ o.supplier.name }} · {{ o.remaining_units|num }} units left</option>{% endfor %}
     </select></label>
-  {% if not orders %}<p class="text-sm text-slate-500">No orders are in production with units left to ship. Set an order to <strong class="font-medium">In production</strong> first.</p>{% endif %}
+  {% if not orders %}<p class="text-sm text-slate-500">No shipped orders have units left to put on a shipment. Use <strong class="font-medium">Mark as shipped</strong> on an order first.</p>{% endif %}
   <div><button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2.5 hover:bg-emerald-700" {{ 'disabled' if not orders }}>Continue</button></div>
 </form>
 {% else %}

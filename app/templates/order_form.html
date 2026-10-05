@@ -1,25 +1,30 @@
 {% extends "base.html" %}
 {% from "_order_line.html" import order_line %}
 {% from "_icons.html" import icon %}
-{% block title %}{{ order.po_number if order else 'New order' }} · Homiely Insights{% endblock %}
+{% block title %}{{ ('Move to production: ' if mode == 'submit' else 'Edit ') ~ order.po_number }} · Homiely Insights{% endblock %}
 {% block content %}
 {% set input = "mt-1 w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white" %}
 {% set small = "mt-0.5 w-full min-w-0 rounded-lg border border-slate-300 px-2 py-1.5 text-base sm:text-sm bg-white tabular-nums" %}
 
-<a href="{{ '/orders/' ~ order.id if order else '/orders' }}" class="text-sm text-slate-500 hover:underline">← {{ order.po_number if order else 'Orders' }}</a>
-<h1 class="text-2xl font-semibold mt-2 mb-4">{{ 'Edit ' ~ order.po_number if order else 'New order' }}</h1>
+<a href="/orders/{{ order.id }}" class="text-sm text-slate-500 hover:underline">← {{ order.po_number }}</a>
+<h1 class="text-2xl font-semibold mt-2 mb-1">{{ ('Move to production: ' if mode == 'submit' else 'Edit ') ~ order.po_number }}</h1>
+<p class="text-sm text-slate-500 mb-4">
+  {% if mode == 'submit' %}Fill in the supplier, prices, payments and packing details, then <strong class="font-medium">Submit order</strong> to move it to In production.{% if order.target_unit_price is not none or order.target_date %} Targets: {% if order.target_unit_price is not none %}unit price {{ order.target_unit_price|plain }}{% endif %}{% if order.target_unit_price is not none and order.target_date %}, {% endif %}{% if order.target_date %}by {{ order.target_date|shortdate }}{% endif %}.{% endif %}
+  {% else %}Change the order's details. Its status only changes with the buttons on the order page.{% endif %}
+</p>
 
 {% if error %}<div class="mb-4 rounded-lg px-4 py-3 text-sm bg-red-50 text-red-800 border border-red-200" role="alert">{{ error }} Nothing was saved{% if request.method == 'POST' %}; if you chose files, please choose them again{% endif %}.</div>{% endif %}
 
 <form id="order-form" method="post" enctype="multipart/form-data"
-      action="{{ '/orders/' ~ order.id ~ '/edit' if order else '/orders/new' }}" class="grid gap-4">
+      action="/orders/{{ order.id }}/{{ 'submit' if mode == 'submit' else 'edit' }}" class="grid gap-4"
+      {% if mode == 'submit' %}onsubmit="return confirm('Submit {{ order.po_number }}? It moves to In production.')"{% endif %}>
 
   {# ---------------- Header ---------------- #}
   <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
     <div class="min-w-0">
       <span class="text-sm text-slate-600">PO number</span>
       <div class="mt-1 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2 font-mono text-sm text-slate-700" title="Given automatically, in order, per year">
-        {{ order.po_number if order else 'PO-' ~ (h.order_date[:4] or 'YYYY') ~ '-… (given when saved)' }}
+        {{ order.po_number }}
       </div>
     </div>
     <div class="min-w-0">
@@ -42,12 +47,9 @@
     <label class="block min-w-0"><span class="text-sm text-slate-600">Order date</span>
       <input id="order_date" type="date" name="order_date" value="{{ h.order_date }}" required class="{{ input }}"></label>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Currency</span>
-      <select id="currency" name="currency" class="{{ input }}">
-        {% for c in currencies %}<option value="{{ c }}" {{ 'selected' if c == (h.currency or 'USD') }}>{{ c }} ({{ symbols[c] }})</option>{% endfor %}
-      </select></label>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Status</span>
-      <select name="status" class="{{ input }}">
-        {% for value, label in statuses.items() %}<option value="{{ value }}" {{ 'selected' if value == h.status }}>{{ label }}</option>{% endfor %}
+      <select id="currency" name="currency" required class="{{ input }}">
+        <option value="">Choose…</option>
+        {% for c in currencies %}<option value="{{ c }}" {{ 'selected' if c == h.currency }}>{{ c }} ({{ symbols[c] }})</option>{% endfor %}
       </select></label>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Expected ready date</span>
       <input id="expected_ready_date" type="date" name="expected_ready_date" value="{{ h.expected_ready_date }}" class="{{ input }}">
@@ -111,7 +113,7 @@
   </section>
 
   <div class="flex flex-wrap items-center gap-3">
-    <button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2.5 hover:bg-emerald-700">{{ 'Save order' if order else 'Create order' }}</button>
+    <button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2.5 hover:bg-emerald-700">{{ 'Submit order' if mode == 'submit' else 'Save order' }}</button>
     <a href="{{ '/orders/' ~ order.id if order else '/orders' }}" class="rounded-lg border border-slate-300 px-4 py-2.5 text-slate-700 hover:bg-slate-50">Cancel</a>
   </div>
 </form>
@@ -150,9 +152,8 @@
   const supplier = document.getElementById("supplier_id");
   const orderDate = document.getElementById("order_date");
   const ready = document.getElementById("expected_ready_date");
-  const isNew = {{ (order is none)|tojson }};
-  let readyTouched = !isNew && ready.value !== "";
-  let currencyTouched = !isNew;
+  let readyTouched = ready.value !== "";
+  let currencyTouched = currency.value !== "";
 
   const num = (el) => { const v = parseFloat(el && el.value); return isNaN(v) ? 0 : v; };
   const money = (v) => (symbols[currency.value] || "") + v.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });

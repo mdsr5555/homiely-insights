@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% from "_order_new_line.html" import new_line %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ 'Edit ' ~ order.po_number if order else 'New order' }} · Homiely Insights{% endblock %}
+{% block content %}
+{% set input = "mt-1 w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white" %}
+<a href="{{ '/orders/' ~ order.id if order else '/orders' }}" class="text-sm text-slate-500 hover:underline">← {{ order.po_number if order else 'Orders' }}</a>
+<h1 class="text-2xl font-semibold mt-2 mb-1">{{ 'Edit ' ~ order.po_number if order else 'New order' }}</h1>
+<p class="text-sm text-slate-500 mb-4">
+  {% if order %}Still finding a supplier. Change the SKUs, units, who's on it or the targets.
+  {% else %}What you need and who will find the supplier. The order gets its PO number when you save it, and starts as <strong class="font-medium">Finding supplier</strong>. Prices, supplier and payments come later, with <strong class="font-medium">Move to production</strong>.{% endif %}
+</p>
+
+{% if error %}<div class="mb-4 rounded-lg px-4 py-3 text-sm bg-red-50 text-red-800 border border-red-200" role="alert">{{ error }} Nothing was saved.</div>{% endif %}
+
+<form id="new-order-form" method="post" action="{{ '/orders/' ~ order.id ~ '/edit-new' if order else '/orders/new' }}" class="grid gap-4 max-w-3xl">
+  <section class="rounded-xl bg-white border border-slate-200 p-4">
+    <h2 class="text-lg font-semibold mb-3">What's needed</h2>
+    <div id="lines" class="grid gap-3">
+      {% for l in lines %}{{ new_line(l, skus) }}{% endfor %}
+    </div>
+    <template id="line-template">{{ new_line({}, skus) }}</template>
+    <div class="mt-3 flex flex-wrap items-center gap-3">
+      <button type="button" id="add-line" class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm text-emerald-700 hover:bg-emerald-50">{{ icon('plus', 'w-4 h-4') }} Add line</button>
+      <p class="ml-auto text-sm"><span id="total-units" class="font-semibold tabular-nums">0</span> units</p>
+    </div>
+  </section>
+
+  <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 sm:grid-cols-3">
+    <label class="block min-w-0 sm:col-span-3"><span class="text-sm text-slate-600">Who finds the supplier <span class="text-red-600" aria-hidden="true">*</span></span>
+      <select name="assignee_id" required class="{{ input }}">
+        <option value="">Choose a person…</option>
+        {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if u.id|string == v.assignee_id }}>{{ u.name or u.email }}{{ ' (you)' if u.id == me.id }}</option>{% endfor %}
+      </select>
+      <span class="block text-xs text-slate-500 mt-0.5">They get an Asana task, and can fill in and submit the order themselves.</span></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Target unit price</span>
+      <input name="target_unit_price" value="{{ v.target_unit_price }}" type="number" min="0" step="0.0001" inputmode="decimal" class="{{ input }}"></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Target date</span>
+      <input name="target_date" value="{{ v.target_date }}" type="date" class="{{ input }}"></label>
+    <div class="hidden sm:block"></div>
+    <label class="block min-w-0 sm:col-span-3"><span class="text-sm text-slate-600">Notes</span>
+      <textarea name="notes" rows="3" maxlength="5000" class="{{ input }}" placeholder="Anything the person finding the supplier should know">{{ v.notes }}</textarea></label>
+  </section>
+
+  <div class="flex flex-wrap items-center gap-3">
+    <button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2.5 hover:bg-emerald-700">{{ 'Save' if order else 'Create order' }}</button>
+    <a href="{{ '/orders/' ~ order.id if order else '/orders' }}" class="rounded-lg border border-slate-300 px-4 py-2.5 text-slate-700 hover:bg-slate-50">Cancel</a>
+  </div>
+</form>
+
+<script>
+(function () {
+  const lines = document.getElementById("lines");
+  function total() {
+    let sum = 0;
+    lines.querySelectorAll("[data-units]").forEach((i) => { sum += parseInt(i.value, 10) || 0; });
+    document.getElementById("total-units").textContent = sum.toLocaleString("en-GB");
+  }
+  function blank() {
+    return document.getElementById("line-template").content.firstElementChild.cloneNode(true);
+  }
+  document.getElementById("add-line").addEventListener("click", () => {
+    const node = blank();
+    lines.appendChild(node);
+    window.homielyPicker && window.homielyPicker.init(node.querySelector("[data-picker]"));
+  });
+  lines.addEventListener("click", (e) => {
+    const remove = e.target.closest("[data-remove-line]");
+    if (!remove) return;
+    const line = remove.closest("[data-line]");
+    if (lines.querySelectorAll("[data-line]").length === 1) {
+      const node = blank();
+      line.replaceWith(node);
+      window.homielyPicker && window.homielyPicker.init(node.querySelector("[data-picker]"));
+    } else {
+      line.remove();
+    }
+    total();
+  });
+  lines.addEventListener("input", total);
+  window.homielyPicker && window.homielyPicker.initAll(lines);
+  total();
+})();
+</script>
+{% endblock %}

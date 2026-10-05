@@ -3,7 +3,7 @@
 {% from "_icons.html" import icon %}
 {% block title %}Orders · Homiely Insights{% endblock %}
 {% block content %}
-{% set editor = can(me, 'edit_orders') %}
+{% set editor = can(me, 'create_orders') %}
 <div class="flex flex-wrap items-center justify-between gap-3 mb-1">
   <h1 class="text-2xl font-semibold">Orders</h1>
   {% if editor %}
@@ -12,7 +12,7 @@
   </a>
   {% endif %}
 </div>
-<p class="text-sm text-slate-500 mb-4">Purchase orders to our goods suppliers, newest first. Units on in-production orders that aren't on a shipment yet count as <strong class="font-medium">Production</strong> on the Stock tab.</p>
+<p class="text-sm text-slate-500 mb-4">Purchase orders to our goods suppliers, newest first: Finding supplier → In production → Shipped → Completed. Units on in-production and shipped orders that aren't on a shipment yet count as <strong class="font-medium">Production</strong> on the Stock tab.</p>
 
 {# Works without JavaScript (press Enter); with htmx the list updates as you type. #}
 <form method="get" action="/orders" role="search" class="flex flex-wrap items-center gap-2 mb-3"
@@ -46,7 +46,7 @@
     {{ sku_image(sku, "w-6 h-6") }} <span>SKU <span class="font-mono">{{ sku.seller_sku }}</span></span>
   </span>
   {% endif %}
-  {% if open %}<span class="rounded-full bg-emerald-50 border border-emerald-200 px-3 py-0.5">In production</span>{% endif %}
+  {% if open %}<span class="rounded-full bg-emerald-50 border border-emerald-200 px-3 py-0.5">In production or shipped</span>{% endif %}
   <a href="/orders" class="text-emerald-700 underline">Show all orders</a>
 </div>
 {% endif %}
@@ -61,9 +61,9 @@
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span class="font-mono font-semibold">{{ order.po_number }}</span>
           {{ order_status_badge(order) }}
-          {% if order.status == 'in_production' and order.shipped_units %}<span class="text-xs text-slate-600 tabular-nums">{{ order.shipped_units|num }} / {{ order.total_units|num }} shipped</span>{% endif %}
-          <span class="text-sm text-slate-600 truncate min-w-0">{{ order.supplier.name }}</span>
-          <span class="ml-auto text-xs text-slate-500">Ordered {{ order.order_date|shortdate }}</span>
+          {% if order.status in ('in_production', 'shipped') and order.shipped_units %}<span class="text-xs text-slate-600 tabular-nums">{{ order.shipped_units|num }} / {{ order.total_units|num }} on shipments</span>{% endif %}
+          <span class="text-sm text-slate-600 truncate min-w-0">{{ order.supplier.name if order.supplier else ("Finding supplier" ~ ((" · " ~ (order.assignee.name or order.assignee.email)) if order.assignee else "")) }}</span>
+          <span class="ml-auto text-xs text-slate-500">{{ ("Ordered " ~ (order.order_date|shortdate)) if order.order_date else ("Target " ~ (order.target_date|shortdate) if order.target_date else "") }}</span>
         </div>
         <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
           <div class="flex items-center -space-x-1.5" aria-label="SKUs on this order: {{ line_skus|map(attribute='seller_sku')|join(', ') }}">
@@ -72,8 +72,8 @@
           </div>
           <dl class="flex flex-wrap gap-x-4 gap-y-1 text-sm">
             <div><dt class="sr-only">Units</dt><dd><strong class="tabular-nums">{{ order.total_units|num }}</strong> units</dd></div>
-            <div><dt class="sr-only">Value</dt><dd class="tabular-nums">{{ money(order.total_value, order.currency) }}</dd></div>
-            <div><dt class="sr-only">Expected ready</dt><dd class="text-slate-600">Ready {{ order.expected_ready_date|shortdate if order.expected_ready_date else 'date not set' }}</dd></div>
+            {% if order.currency %}<div><dt class="sr-only">Value</dt><dd class="tabular-nums">{{ money(order.total_value, order.currency) }}</dd></div>{% endif %}
+            {% if order.status != 'finding_supplier' %}<div><dt class="sr-only">Expected ready</dt><dd class="text-slate-600">Ready {{ order.expected_ready_date|shortdate if order.expected_ready_date else 'date not set' }}</dd></div>{% endif %}
           </dl>
         </div>
       </a>

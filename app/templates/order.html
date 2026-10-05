@@ -3,37 +3,91 @@
 {% from "_icons.html" import icon %}
 {% block title %}{{ order.po_number }} · Homiely Insights{% endblock %}
 {% block content %}
-{% set editor = can(me, 'edit_orders') %}
 {% set c = order.currency %}
+{% set finding = order.status == 'finding_supplier' %}
+{% set button = "inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm" %}
 <a href="/orders" class="text-sm text-slate-500 hover:underline">← Orders</a>
 
 <div class="flex flex-wrap items-center gap-x-3 gap-y-2 mt-2 mb-1">
   <h1 class="text-2xl font-semibold font-mono">{{ order.po_number }}</h1>
   {{ order_status_badge(order) }}
-  {% if order.status == 'in_production' and order.shipped_units %}<span class="text-sm text-slate-600 tabular-nums">{{ order.shipped_units|num }} / {{ order.total_units|num }} shipped</span>{% endif %}
-  {% if editor %}
+  {% if order.status in ('in_production', 'shipped') and order.shipped_units %}<span class="text-sm text-slate-600 tabular-nums">{{ order.shipped_units|num }} / {{ order.total_units|num }} on shipments</span>{% endif %}
+  {# Stage actions: each asks for confirmation and is logged in the history. #}
   <div class="ml-auto flex flex-wrap gap-2">
-    {% if can_ship %}
-    <a href="/shipments/new?order_id={{ order.id }}" class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 text-white px-3 py-2 text-sm font-medium hover:bg-emerald-700">{{ icon('truck', 'w-4 h-4') }} Create shipment</a>
+    {% if can_submit %}
+    <a href="/orders/{{ order.id }}/submit" class="{{ button }} bg-emerald-600 text-white font-medium hover:bg-emerald-700">Move to production</a>
     {% endif %}
-    <a href="/orders/{{ order.id }}/edit" class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50">{{ icon('pencil', 'w-4 h-4') }} Edit</a>
-    {% if order.status == 'draft' %}
-    <form method="post" action="/orders/{{ order.id }}/delete" onsubmit="return confirm('Delete this draft order? This can\'t be undone.')">
-      <button class="inline-flex items-center gap-1.5 rounded-lg border border-red-300 text-red-700 px-3 py-2 text-sm hover:bg-red-50">{{ icon('trash', 'w-4 h-4') }} Delete draft</button>
+    {% if admin and order.status == 'in_production' %}
+    <form method="post" action="/orders/{{ order.id }}/ship" onsubmit="return confirm('Mark {{ order.po_number }} as shipped? You can then create its shipments.')">
+      <button class="{{ button }} bg-emerald-600 text-white font-medium hover:bg-emerald-700">{{ icon('truck', 'w-4 h-4') }} Mark as shipped</button>
+    </form>
+    {% endif %}
+    {% if admin and can_ship %}
+    <a href="/shipments/new?order_id={{ order.id }}" class="{{ button }} bg-emerald-600 text-white font-medium hover:bg-emerald-700">{{ icon('truck', 'w-4 h-4') }} Create shipment</a>
+    {% endif %}
+    {% if admin and order.status == 'shipped' %}
+    <form method="post" action="/orders/{{ order.id }}/complete" onsubmit="return confirm('Mark {{ order.po_number }} as completed?')">
+      <button class="{{ button }} border border-emerald-300 text-emerald-800 hover:bg-emerald-50">Mark as completed</button>
+    </form>
+    {% endif %}
+    {% if has_agreement %}
+    <a href="/orders/{{ order.id }}/agreement" class="{{ button }} border border-slate-300 hover:bg-slate-50">{{ icon('file', 'w-4 h-4') }} Download agreement</a>
+    {% endif %}
+    {% if admin and order.status in ('finding_supplier', 'in_production', 'shipped') %}
+    <a href="/orders/{{ order.id }}/edit" class="{{ button }} border border-slate-300 hover:bg-slate-50">{{ icon('pencil', 'w-4 h-4') }} Edit</a>
+    {% endif %}
+    {% if admin and order.status in ('finding_supplier', 'in_production') %}
+    <form method="post" action="/orders/{{ order.id }}/cancel" onsubmit="return confirm('Cancel {{ order.po_number }}? This can\'t be undone.')">
+      <button class="{{ button }} border border-red-300 text-red-700 hover:bg-red-50">Cancel order</button>
+    </form>
+    {% endif %}
+    {% if admin and finding and not order.shipments %}
+    <form method="post" action="/orders/{{ order.id }}/delete" onsubmit="return confirm('Delete {{ order.po_number }}? This can\'t be undone.')">
+      <button class="{{ button }} border border-red-300 text-red-700 hover:bg-red-50" title="Delete">{{ icon('trash', 'w-4 h-4') }}<span class="sr-only">Delete</span></button>
     </form>
     {% endif %}
   </div>
+</div>
+<p class="text-slate-600 mb-4">
+  {% if order.supplier %}{{ order.supplier.name }}{% if order.supplier.company %} · {{ order.supplier.company }}{% endif %}
+  {% else %}Finding a supplier{% endif %}
+  {% if order.assignee %} · assigned to <strong class="font-medium">{{ order.assignee.name or order.assignee.email }}</strong>{% endif %}
+</p>
+
+{# ---------------- Asana ---------------- #}
+{% if order.asana_task_url %}
+<p class="mb-4 text-sm"><a href="{{ order.asana_task_url }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-emerald-800 underline">Open in Asana {{ icon('external', 'w-3.5 h-3.5') }}</a>
+  {% if order.asana_error %}<span class="block text-xs text-amber-800 mt-0.5">{{ order.asana_error }}</span>{% endif %}</p>
+{% elif finding or order.asana_error %}
+<div class="mb-4 flex flex-wrap items-center gap-3 rounded-lg px-4 py-2.5 text-sm bg-amber-50 text-amber-900 border border-amber-200">
+  {{ icon('alert', 'w-4 h-4') }}
+  <span class="min-w-0 flex-1">No Asana task{% if order.asana_error %}: {{ order.asana_error }}{% else %}.{% endif %}</span>
+  {% if can_retry_asana %}
+  <form method="post" action="/orders/{{ order.id }}/asana/retry"><button class="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-sm hover:bg-amber-100">Retry Asana</button></form>
   {% endif %}
 </div>
-<p class="text-slate-600 mb-4">{{ order.supplier.name }}{% if order.supplier.company %} · {{ order.supplier.company }}{% endif %}</p>
+{% endif %}
+
+{% if all_received %}
+<div class="mb-4 rounded-lg px-4 py-3 text-sm bg-emerald-50 text-emerald-900 border border-emerald-200">
+  ✓ Every unit has been shipped and all its shipments are received.{% if admin %} Time to <strong class="font-medium">Mark as completed</strong>.{% endif %}
+</div>
+{% endif %}
 
 <dl class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-4 text-sm">
+  {% if finding %}
+  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Units</dt><dd class="font-semibold tabular-nums">{{ order.total_units|num }}</dd></div>
+  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Target unit price</dt><dd class="font-medium tabular-nums">{{ order.target_unit_price|plain if order.target_unit_price is not none else '–' }}</dd></div>
+  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Target date</dt><dd class="font-medium">{{ order.target_date|shortdate if order.target_date else '–' }}</dd></div>
+  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Assigned to</dt><dd class="font-medium truncate">{{ (order.assignee.name or order.assignee.email) if order.assignee else '–' }}</dd></div>
+  {% else %}
   <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Order date</dt><dd class="font-medium">{{ order.order_date|shortdate }}</dd></div>
   <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Expected ready</dt><dd class="font-medium">{{ order.expected_ready_date|shortdate if order.expected_ready_date else '–' }}</dd></div>
   <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Units</dt><dd class="font-semibold tabular-nums">{{ order.total_units|num }}</dd></div>
   <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Order total</dt><dd class="font-semibold tabular-nums">{{ money(order.total_value, c) }}</dd></div>
-  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Currency</dt><dd class="font-medium">{{ c }}</dd></div>
-  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Supplier contact</dt><dd class="font-medium truncate" title="{{ order.supplier.contact_person or '' }}">{{ order.supplier.contact_person or '–' }}</dd></div>
+  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Currency</dt><dd class="font-medium">{{ c or '–' }}</dd></div>
+  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Supplier contact</dt><dd class="font-medium truncate">{{ (order.supplier.contact_person if order.supplier else None) or '–' }}</dd></div>
+  {% endif %}
 </dl>
 
 {# ---------------- Lines ---------------- #}
@@ -49,7 +103,7 @@
           <p class="text-sm text-slate-500 truncate">{{ line.sku.title or '' }}</p>
           <dl class="mt-1 grid grid-cols-2 sm:grid-cols-5 gap-x-4 gap-y-1 text-sm tabular-nums">
             <div><dt class="text-xs text-slate-500">Units</dt><dd class="font-medium">{{ line.units|num }}</dd></div>
-            <div><dt class="text-xs text-slate-500">Unit price</dt><dd>{{ money(line.unit_price, c) if (line.unit_price * 100) % 1 == 0 else CURRENCY_SYMBOLS.get(c, '') ~ (line.unit_price|plain) }}</dd></div>
+            <div><dt class="text-xs text-slate-500">Unit price</dt><dd>{% if line.unit_price is none %}–{% elif (line.unit_price * 100) % 1 == 0 %}{{ money(line.unit_price, c) }}{% else %}{{ CURRENCY_SYMBOLS.get(c, '') }}{{ line.unit_price|plain }}{% endif %}</dd></div>
             <div><dt class="text-xs text-slate-500">Line total</dt><dd class="font-medium">{{ money(line.line_total, c) }}</dd></div>
             <div><dt class="text-xs text-slate-500">Shipped</dt><dd>{{ line.shipped_units|num }}</dd></div>
             <div><dt class="text-xs text-slate-500">Remaining</dt><dd class="font-medium">{{ line.remaining_units|num }}</dd></div>
@@ -76,6 +130,7 @@
   <p class="text-xs text-slate-500 mt-3">Shipped = units on this order's shipments (cancelled ones don't count).</p>
 </section>
 
+{% if order.shipments or order.status in ('shipped', 'completed') %}
 {# ---------------- Shipments ---------------- #}
 <section id="shipments" class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
   <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2">
@@ -96,11 +151,13 @@
     {% endfor %}
   </ul>
   {% else %}
-  <p class="text-sm text-slate-500">No shipments yet.{% if can_ship and editor %} <a href="/shipments/new?order_id={{ order.id }}" class="text-emerald-700 underline">Create the first one</a>{% endif %}</p>
+  <p class="text-sm text-slate-500">No shipments yet.{% if can_ship and admin %} <a href="/shipments/new?order_id={{ order.id }}" class="text-emerald-700 underline">Create the first one</a>{% endif %}</p>
   {% endif %}
 </section>
+{% endif %}
 
 <div class="grid gap-4 lg:grid-cols-2 mb-4">
+  {% if not finding %}
   {# ---------------- Payments ---------------- #}
   <section class="rounded-xl bg-white border border-slate-200 p-4">
     <h2 class="text-lg font-semibold mb-3">Payments</h2>
@@ -126,20 +183,10 @@
     </dl>
   </section>
 
+  {% endif %}
   {# ---------------- Status ---------------- #}
   <section class="rounded-xl bg-white border border-slate-200 p-4">
-    <h2 class="text-lg font-semibold mb-3">Status</h2>
-    {% if editor %}
-    <form method="post" action="/orders/{{ order.id }}/status" class="flex flex-wrap items-center gap-2 mb-3"
-          onsubmit="return this.status.value !== 'cancelled' || confirm('Cancel this order? Its units stop counting as production on the Stock tab.')">
-      <label class="sr-only" for="status">New status</label>
-      <select id="status" name="status" class="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white">
-        {% for value, label in statuses.items() %}<option value="{{ value }}" {{ 'selected' if value == order.status }}>{{ label }}</option>{% endfor %}
-      </select>
-      <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 py-2 text-sm hover:bg-emerald-700">Change status</button>
-    </form>
-    {% endif %}
-    <h3 class="text-xs font-medium text-slate-500 mb-1">History</h3>
+    <h2 class="text-lg font-semibold mb-3">Status history</h2>
     <ol class="text-sm divide-y divide-slate-100">
       {% for h in order.history|sort(attribute='id', reverse=true) %}
       <li class="py-1.5 flex flex-wrap gap-x-2">
@@ -175,7 +222,7 @@
       <span class="text-slate-400">{{ icon('file', 'w-5 h-5') }}</span>
       <a href="/orders/{{ order.id }}/attachments/{{ a.id }}" target="_blank" rel="noopener" class="min-w-0 flex-1 truncate text-emerald-800 underline">{{ a.filename }}</a>
       <span class="text-xs text-slate-500 whitespace-nowrap">{{ (a.size_bytes / 1024)|round(0, 'ceil')|int|num }} KB</span>
-      {% if editor %}
+      {% if admin %}
       <form method="post" action="/orders/{{ order.id }}/attachments/{{ a.id }}/delete" onsubmit='return confirm({{ ("Remove " ~ a.filename ~ "?")|tojson }})'>
         <button class="p-1.5 rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700" title="Remove {{ a.filename }}" aria-label="Remove {{ a.filename }}">{{ icon('trash', 'w-4 h-4') }}</button>
       </form>
@@ -186,7 +233,7 @@
   {% else %}
   <p class="text-sm text-slate-500 mb-3">No files attached.</p>
   {% endif %}
-  {% if editor %}
+  {% if admin %}
   <form method="post" action="/orders/{{ order.id }}/attachments" enctype="multipart/form-data" class="flex flex-col sm:flex-row sm:items-center gap-2">
     <input type="file" name="attachments" multiple required accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
            class="w-full sm:w-auto min-w-0 max-w-full text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-4 file:py-2 file:text-sm hover:file:bg-slate-200">

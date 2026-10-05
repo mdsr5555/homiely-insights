@@ -1,0 +1,133 @@
+{#
+  Purchase agreement PDF (Download agreement on an order page). Edit freely: it's plain
+  HTML and CSS, made into an A4 PDF by WeasyPrint. Text in [square brackets] is a
+  placeholder to replace with your real details. Available values:
+    order     the purchase order (po_number, order_date, currency, lines, total_units,
+              total_value, deposit_type, deposit_value, deposit_amount, balance_amount,
+              expected_ready_date, packaging_notes, notes)
+    supplier  the supplier (name, company, address, city, country, contact_person, email, phone)
+    logo      the uploaded logo as an embedded image, or nothing
+    today     the date the PDF was made
+  Each line has sku (seller_sku, title), units, unit_price and line_total.
+#}
+{% set c = CURRENCY_SYMBOLS.get(order.currency, '') %}
+{% macro money(value) %}{{ CURRENCY_SYMBOLS.get(order.currency, '') }}{{ '{:,.2f}'.format(value or 0) }}{% endmacro %}
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<title>Purchase agreement {{ order.po_number }}</title>
+<style>
+  @page { size: A4; margin: 18mm 16mm 20mm; @bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 8pt; color: #64748b; } }
+  body { font-family: "DejaVu Sans", Arial, sans-serif; font-size: 9.5pt; color: #0f172a; line-height: 1.45; }
+  h1 { font-size: 17pt; margin: 0 0 2mm; }
+  h2 { font-size: 11pt; margin: 7mm 0 2mm; border-bottom: 1px solid #cbd5e1; padding-bottom: 1mm; }
+  .top { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 6mm; }
+  .logo { max-height: 16mm; max-width: 60mm; }
+  .muted { color: #64748b; }
+  .parties { display: flex; gap: 8mm; }
+  .parties > div { flex: 1; border: 1px solid #e2e8f0; border-radius: 2mm; padding: 3mm 4mm; }
+  .label { font-size: 8pt; text-transform: uppercase; letter-spacing: .04em; color: #64748b; margin-bottom: 1mm; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 1.6mm 2mm; border-bottom: 1px solid #e2e8f0; text-align: left; vertical-align: top; }
+  th { font-size: 8pt; text-transform: uppercase; color: #64748b; font-weight: normal; }
+  .num { text-align: right; white-space: nowrap; }
+  tfoot td { font-weight: bold; border-bottom: none; }
+  .terms li { margin-bottom: 1.5mm; }
+  .signatures { display: flex; gap: 10mm; margin-top: 12mm; page-break-inside: avoid; }
+  .signatures > div { flex: 1; }
+  .line { border-bottom: 1px solid #0f172a; height: 12mm; margin-bottom: 1mm; }
+</style>
+</head>
+<body>
+  <div class="top">
+    <div>
+      <h1>Purchase agreement</h1>
+      <div><strong>{{ order.po_number }}</strong> · Order date {{ order.order_date.strftime('%d %B %Y') if order.order_date else '–' }}</div>
+    </div>
+    {% if logo %}<img class="logo" src="{{ logo }}" alt="Homiely">{% endif %}
+  </div>
+
+  <div class="parties">
+    <div>
+      <div class="label">Buyer</div>
+      <strong>Shopping Centre Limited (Homiely)</strong><br>
+      [Company address]<br>
+      Company number: [Company number]<br>
+      [Contact name, email]
+    </div>
+    <div>
+      <div class="label">Supplier</div>
+      <strong>{{ supplier.company or supplier.name }}</strong><br>
+      {% if supplier.company and supplier.company != supplier.name %}{{ supplier.name }}<br>{% endif %}
+      {% if supplier.address %}{{ supplier.address|replace('\n', ', ') }}<br>{% endif %}
+      {{ [supplier.city, supplier.country]|select|join(', ') }}
+      {% if supplier.contact_person or supplier.email %}<br>{{ [supplier.contact_person, supplier.email]|select|join(', ') }}{% endif %}
+    </div>
+  </div>
+
+  <h2>Goods</h2>
+  <table>
+    <thead>
+      <tr><th>SKU</th><th>Description</th><th class="num">Units</th><th class="num">Unit price</th><th class="num">Total</th></tr>
+    </thead>
+    <tbody>
+      {% for line in order.lines %}
+      <tr>
+        <td>{{ line.sku.seller_sku }}</td>
+        <td>{{ line.sku.title or '' }}</td>
+        <td class="num">{{ line.units|num }}</td>
+        <td class="num">{{ c }}{{ line.unit_price|plain }}</td>
+        <td class="num">{{ money(line.line_total) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr><td colspan="2">Order total ({{ order.currency }})</td><td class="num">{{ order.total_units|num }}</td><td></td><td class="num">{{ money(order.total_value) }}</td></tr>
+    </tfoot>
+  </table>
+
+  <h2>Payment</h2>
+  <p>
+    {% if order.deposit_value %}
+    Deposit: <strong>{{ money(order.deposit_amount) }}</strong>{% if order.deposit_type == 'percent' %} ({{ order.deposit_value|plain }}% of the order total){% endif %}, payable on confirmation of this order.<br>
+    Balance: <strong>{{ money(order.balance_amount) }}</strong>, payable before the goods are shipped.
+    {% else %}
+    The order total of <strong>{{ money(order.total_value) }}</strong> is payable before the goods are shipped.
+    {% endif %}
+    All amounts in {{ order.currency }}.
+  </p>
+
+  <h2>Delivery</h2>
+  <p>Expected ready date: <strong>{{ order.expected_ready_date.strftime('%d %B %Y') if order.expected_ready_date else 'to be confirmed' }}</strong>.</p>
+
+  {% if order.packaging_notes %}
+  <h2>Packaging and labelling</h2>
+  <p style="white-space: pre-line">{{ order.packaging_notes }}</p>
+  {% endif %}
+
+  <h2>Terms</h2>
+  <ol class="terms">
+    <li>[Quality: the goods match the approved sample and specification.]</li>
+    <li>[Inspection: the buyer may inspect the goods before the balance is paid.]</li>
+    <li>[Delays: the supplier tells the buyer at once of any delay to the expected ready date.]</li>
+    <li>[Defects: defective or short-shipped goods are replaced or refunded.]</li>
+    <li>[Governing law: England and Wales.]</li>
+  </ol>
+
+  <div class="signatures">
+    <div>
+      <div class="label">For the buyer: Shopping Centre Limited (Homiely)</div>
+      <div class="line"></div>
+      Name, signature and date
+    </div>
+    <div>
+      <div class="label">For the supplier: {{ supplier.company or supplier.name }}</div>
+      <div class="line"></div>
+      Name, signature and date
+    </div>
+  </div>
+
+  <p class="muted" style="margin-top: 8mm; font-size: 8pt;">Generated {{ today.strftime('%d %B %Y') }} from Homiely Insights.</p>
+</body>
+</html>

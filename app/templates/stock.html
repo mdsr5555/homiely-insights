@@ -85,7 +85,7 @@
         {{ figure("Unfulf.", "Unfulfillable", s.unfulfillable|num, warn=s.unfulfillable > 0) }}
         {{ figure("Storage", "In our storage unit (received shipments to Private UK)", card.storage|num, muted=not card.storage) }}
         {{ figure("Transit", "On shipments not yet received (Amazon-bound ones leave this once Amazon counts them as Inbound). Click to see the shipments.", card.transit|num, href="/shipments?sku_id=" ~ sku.id ~ "&open=1") }}
-        {{ figure("Production", "On in-production purchase orders, not yet on a shipment. Click to see the orders.", card.production|num, href="/orders?sku_id=" ~ sku.id ~ "&open=1") }}
+        {{ figure("Production", "On in-production and shipped purchase orders, not yet on a shipment (orders still finding a supplier don't count). Click to see the orders.", card.production|num, href="/orders?sku_id=" ~ sku.id ~ "&open=1") }}
       </div>
       {% endfor %}
       {% if card.no_fba_id %}

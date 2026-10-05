@@ -46,8 +46,8 @@ from app.services.shipments import (
     receive,
     remaining_by_sku,
     set_shipment_status,
+    sync_order_shipped,
     tracking_url,
-    update_order_status,
 )
 from app.templating import flash, templates
 
@@ -112,7 +112,7 @@ def _order_query():
 
 
 def _shippable_orders(db: Session, include_id: int | None = None) -> list[PurchaseOrder]:
-    """Orders In production or Shipped that still have units to ship (plus `include_id`)."""
+    """Shipped orders that still have units to put on shipments (plus `include_id`)."""
     orders = db.scalars(
         _order_query()
         .where(or_(PurchaseOrder.status.in_(SHIPPABLE_ORDER_STATUSES), PurchaseOrder.id == (include_id or -1)))
@@ -244,7 +244,7 @@ def _apply(db: Session, shipment: Shipment, form: ShipmentForm, user: User, is_n
         order_id = int(v["order_id"]) if v["order_id"].isdigit() else None
         order = db.scalar(_order_query().where(PurchaseOrder.id == order_id)) if order_id else None
         if order is None or order.status not in SHIPPABLE_ORDER_STATUSES:
-            raise ShipmentError("Choose an order that's in production (or shipped) with units left to ship.")
+            raise ShipmentError("Choose a shipped order (Mark as shipped on the order first) with units left to ship.")
     else:
         order = shipment.order
     destination = v["destination"]
@@ -431,7 +431,7 @@ def create_shipment(
         return _form_page(request, db, None, form.values, form.units, str(exc))
     db.add(shipment)
     db.flush()
-    update_order_status(order)
+    sync_order_shipped(order)
     flash(request, f"Created {shipment.shipment_number} for {order.po_number}.")
     return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
 
@@ -462,7 +462,7 @@ def edit_shipment(
         db.rollback()
         return _form_page(request, db, _get_shipment(db, shipment_id), form.values, form.units, str(exc))
     db.flush()
-    update_order_status(order)
+    sync_order_shipped(order)
     flash(request, f"Saved {shipment.shipment_number}.")
     return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
 
@@ -500,7 +500,7 @@ def change_shipment_status(
         flash(request, "Choose a status. To finish a shipment, use Mark received.", "error")
     elif set_shipment_status(shipment, status, user):
         db.flush()
-        update_order_status(shipment.order)
+        sync_order_shipped(shipment.order)
         flash(request, f"{shipment.shipment_number} is now {shipment.status_label.lower()}.")
     return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
 

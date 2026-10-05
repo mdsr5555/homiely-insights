@@ -1,12 +1,17 @@
 """Orders tab: purchase orders to goods suppliers (PLAN.md sections 6 and 9).
 
-Everyone can view orders. Super admins and admins create, edit, change status, delete
-drafts and manage attachments; the server refuses everyone else.
+An order moves through stages, each by an action that is confirmed and logged:
+Finding supplier (New order) -> In production (Move to production, then Submit order)
+-> Shipped (Mark as shipped) -> Completed (Mark as completed); Cancel from the first two.
+
+Everyone can view orders and start a new one. Super admins and admins can do everything;
+an inventory manager can fill in and submit the orders assigned to them. The server
+refuses everything else.
 """
 from datetime import date
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, RedirectResponse, Response
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 
@@ -15,7 +20,6 @@ from app.db import get_db
 from app.models import (
     CURRENCIES,
     CURRENCY_SYMBOLS,
-    MANUAL_ORDER_STATUSES,
     ORDER_STATUSES,
     PRODUCTION_STATUSES,
     PurchaseOrder,
@@ -25,17 +29,22 @@ from app.models import (
     Supplier,
     User,
 )
+from app.services import agreement, asana
 from app.services.orders import (
     LineForm,
     OrderError,
     _decimal,
     apply_lines,
     attachment_path,
+    can_retry_asana,
+    can_submit,
     check_attachment,
     check_deposit,
     check_payment_dates,
     default_ready_date,
     delete_attachment_file,
+    is_order_admin,
+    move,
     next_po_number,
     parse_lines,
     plain_number,
@@ -43,33 +52,31 @@ from app.services.orders import (
     set_status,
 )
 from app.services.sales import local_today
-from app.services.shipments import (
-    SHIPPABLE_ORDER_STATUSES,
-    arrival_note,
-    shipped_by_sku,
-    update_order_status,
-)
+from app.services.shipments import SHIPPABLE_ORDER_STATUSES, all_received, arrival_note, shipped_by_sku
 from app.services.skus import listed_skus
 from app.templating import flash, templates
 
 router = APIRouter(prefix="/orders", dependencies=[Depends(current_user)])
 
 HEADER_FIELDS = (
-    "supplier_id", "order_date", "currency", "status", "deposit_type", "deposit_value",
+    "supplier_id", "order_date", "currency", "deposit_type", "deposit_value",
     "deposit_paid_date", "balance_paid_date", "expected_ready_date", "notes", "packaging_notes",
 )
 LINE_FIELDS = ("sku", "units", "price", "per_carton", "length", "width", "height", "weight", "uk", "fr", "private")
+NEW_FIELDS = ("assignee_id", "target_unit_price", "target_date", "notes")
+AGREEMENT_STATUSES = ("in_production", "shipped", "completed")
+EDITABLE_DETAIL_STATUSES = ("in_production", "shipped")
 
 
 class OrderForm:
-    """Everything the order form posts. Lines come as one list per field."""
+    """The full order form (Stage 2: Move to production, and admins' Edit). Lines come as
+    one list per field."""
 
     def __init__(
         self,
         supplier_id: str = Form(""),
         order_date: str = Form(""),
         currency: str = Form(""),
-        status: str = Form("draft"),
         deposit_type: str = Form("percent"),
         deposit_value: str = Form(""),
         deposit_paid_date: str = Form(""),
@@ -91,7 +98,7 @@ class OrderForm:
         attachments: list[UploadFile] = File([]),
     ):
         self.header = {
-            "supplier_id": supplier_id, "order_date": order_date, "currency": currency, "status": status,
+            "supplier_id": supplier_id, "order_date": order_date, "currency": currency,
             "deposit_type": deposit_type, "deposit_value": deposit_value,
             "deposit_paid_date": deposit_paid_date, "balance_paid_date": balance_paid_date,
             "expected_ready_date": expected_ready_date, "notes": notes, "packaging_notes": packaging_notes,
@@ -110,6 +117,35 @@ class OrderForm:
         count = max((len(values) for values in lists), default=0)
         return [
             {name: (values[i] if i < len(values) else "") for name, values in zip(LINE_FIELDS, lists)}
+            for i in range(count)
+        ]
+
+
+class NewOrderForm:
+    """The short form (Stage 1: New order): SKUs and units, who finds the supplier, targets."""
+
+    def __init__(
+        self,
+        assignee_id: str = Form(""),
+        target_unit_price: str = Form(""),
+        target_date: str = Form(""),
+        notes: str = Form(""),
+        line_sku: list[str] = Form([]),
+        line_units: list[str] = Form([]),
+    ):
+        self.values = {
+            "assignee_id": assignee_id, "target_unit_price": target_unit_price,
+            "target_date": target_date, "notes": notes,
+        }
+        self.lines = LineForm(sku=line_sku, units=line_units)
+
+    def line_rows(self) -> list[dict[str, str]]:
+        count = max(len(self.lines.sku), len(self.lines.units))
+        return [
+            {
+                "sku": self.lines.sku[i] if i < len(self.lines.sku) else "",
+                "units": self.lines.units[i] if i < len(self.lines.units) else "",
+            }
             for i in range(count)
         ]
 
@@ -133,6 +169,14 @@ def _goods_suppliers(db: Session, include_id: int | None = None) -> list[Supplie
     return list(db.scalars(stmt.order_by(Supplier.name)))
 
 
+def _assignable_users(db: Session, include_id: int | None = None) -> list[User]:
+    """Active users who can log in (plus the current assignee, so editing still works)."""
+    stmt = select(User).where(
+        or_(User.is_active.is_(True) & User.password_hash.is_not(None), User.id == (include_id or -1))
+    )
+    return sorted(db.scalars(stmt), key=lambda u: (u.name or u.email).lower())
+
+
 def _get_order(db: Session, order_id: int) -> PurchaseOrder:
     order = db.scalar(
         select(PurchaseOrder)
@@ -142,6 +186,10 @@ def _get_order(db: Session, order_id: int) -> PurchaseOrder:
     if order is None:
         raise HTTPException(status_code=404, detail="Order not found")
     return order
+
+
+def _forbidden() -> HTTPException:
+    return HTTPException(status_code=403, detail="Not allowed")
 
 
 def _date(value: str, label: str, required: bool = False) -> date | None:
@@ -162,9 +210,9 @@ def _header_values(order: PurchaseOrder) -> dict[str, str]:
 
     return {
         "supplier_id": text(order.supplier_id),
-        "order_date": text(order.order_date),
-        "currency": order.currency,
-        "status": order.status,
+        # A new order has no order date or currency yet: today, and the supplier's currency.
+        "order_date": text(order.order_date or local_today()),
+        "currency": order.currency or (order.supplier.default_currency if order.supplier else "") or "",
         "deposit_type": order.deposit_type or "percent",
         "deposit_value": plain_number(order.deposit_value),
         "deposit_paid_date": text(order.deposit_paid_date),
@@ -176,35 +224,16 @@ def _header_values(order: PurchaseOrder) -> dict[str, str]:
 
 
 def _line_values(order: PurchaseOrder) -> list[dict[str, str]]:
-    def text(value) -> str:
-        return plain_number(value)
-
     return [
         {
-            "sku": str(line.sku_id), "units": str(line.units), "price": text(line.unit_price),
-            "per_carton": text(line.units_per_carton), "length": text(line.carton_length_cm),
-            "width": text(line.carton_width_cm), "height": text(line.carton_height_cm),
-            "weight": text(line.carton_weight_kg), "uk": text(line.split_amazon_uk),
-            "fr": text(line.split_amazon_fr), "private": text(line.split_private_uk),
+            "sku": str(line.sku_id), "units": str(line.units), "price": plain_number(line.unit_price),
+            "per_carton": plain_number(line.units_per_carton), "length": plain_number(line.carton_length_cm),
+            "width": plain_number(line.carton_width_cm), "height": plain_number(line.carton_height_cm),
+            "weight": plain_number(line.carton_weight_kg), "uk": plain_number(line.split_amazon_uk),
+            "fr": plain_number(line.split_amazon_fr), "private": plain_number(line.split_private_uk),
         }
         for line in order.lines
     ]
-
-
-def status_choices(order: PurchaseOrder | None) -> dict[str, str]:
-    """Statuses an admin can pick (Shipped is automatic, so only shown when it's current)."""
-    current = order.status if order else None
-    return {k: v for k, v in ORDER_STATUSES.items() if k in MANUAL_ORDER_STATUSES or k == current}
-
-
-def check_status_choice(order: PurchaseOrder | None, status: str) -> None:
-    if status == "shipped" and (order is None or order.status != "shipped"):
-        raise OrderError("Shipped is set automatically once every unit is on a shipment.")
-    if status not in status_choices(order):
-        raise OrderError("Choose a status.")
-    has_shipments = order is not None and any(s.status != "cancelled" for s in order.shipments)
-    if status in ("draft", "cancelled") and has_shipments:
-        raise OrderError(f"This order has shipments, so it can't go back to {ORDER_STATUSES[status].lower()}. Cancel its shipments first.")
 
 
 def check_shipped_units(order: PurchaseOrder, lines) -> None:
@@ -223,14 +252,16 @@ def check_shipped_units(order: PurchaseOrder, lines) -> None:
             )
 
 
-def _form_page(
+def _details_page(
     request: Request,
     db: Session,
-    order: PurchaseOrder | None,
+    order: PurchaseOrder,
+    mode: str,
     header: dict[str, str],
     lines: list[dict[str, str]],
     error: str | None = None,
 ):
+    """The full form. mode: "submit" (Move to production) or "edit" (admins, later stages)."""
     sku_ids = {int(line["sku"]) for line in lines if line.get("sku", "").isdigit()}
     supplier_id = int(header["supplier_id"]) if header.get("supplier_id", "").isdigit() else None
     return templates.TemplateResponse(
@@ -238,11 +269,11 @@ def _form_page(
         "order_form.html",
         {
             "order": order,
+            "mode": mode,
             "h": header,
             "lines": lines or [dict.fromkeys(LINE_FIELDS, "")],
             "skus": _orderable_skus(db, sku_ids),
             "suppliers": _goods_suppliers(db, supplier_id),
-            "statuses": status_choices(order),
             "currencies": CURRENCIES,
             "symbols": CURRENCY_SYMBOLS,
             "error": error,
@@ -251,10 +282,68 @@ def _form_page(
     )
 
 
-def _save(db: Session, order: PurchaseOrder, form: OrderForm, user: User, is_new: bool) -> list[tuple[str, bytes]]:
-    """Check everything first, then write it onto `order`. Raises OrderError on a mistake.
+def _new_page(
+    request: Request,
+    db: Session,
+    order: PurchaseOrder | None,
+    values: dict[str, str],
+    lines: list[dict[str, str]],
+    error: str | None = None,
+):
+    """The short form: a new order, or (admins) changing one that's still finding a supplier."""
+    sku_ids = {int(line["sku"]) for line in lines if line.get("sku", "").isdigit()}
+    assignee_id = int(values["assignee_id"]) if values.get("assignee_id", "").isdigit() else None
+    return templates.TemplateResponse(
+        request,
+        "order_new.html",
+        {
+            "order": order,
+            "v": values,
+            "lines": lines or [{"sku": "", "units": ""}],
+            "skus": _orderable_skus(db, sku_ids),
+            "users": _assignable_users(db, assignee_id),
+            "error": error,
+        },
+        status_code=400 if error else 200,
+    )
 
-    Returns the checked attachment files, saved once the order has an id.
+
+def _save_new(db: Session, order: PurchaseOrder, form: NewOrderForm, user: User) -> None:
+    """Check and write the short form onto `order`. Raises OrderError on a mistake."""
+    v = form.values
+    assignee = db.get(User, int(v["assignee_id"])) if v["assignee_id"].isdigit() else None
+    if assignee is None:
+        raise OrderError("Choose who will find the supplier.")
+    if assignee.id != order.assignee_id and not (assignee.is_active and assignee.password_hash):
+        raise OrderError(f"{assignee.name or assignee.email} can't log in, so can't be assigned.")
+    allowed = {s.id for s in _orderable_skus(db, {line.sku_id for line in order.lines})}
+    lines = parse_lines(form.lines, allowed, require_price=False)
+    check_shipped_units(order, lines)
+    target_price = _decimal(v["target_unit_price"], "Target unit price")
+    target_date = _date(v["target_date"], "target date")
+    if len(v["notes"]) > 5000:
+        raise OrderError("The notes are too long.")
+
+    # Keep what's already known about a SKU (price, packing, split) when only units change.
+    known = {line.sku_id: line for line in order.lines}
+    for line in lines:
+        old = known.get(line.sku_id)
+        if old is not None:
+            for name in vars(line):
+                if name not in ("sku_id", "units") and getattr(line, name) is None:
+                    setattr(line, name, getattr(old, name))
+    order.assignee_id = assignee.id
+    order.assignee = assignee
+    order.target_unit_price = target_price
+    order.target_date = target_date
+    order.notes = v["notes"].strip() or None
+    apply_lines(order, lines)
+
+
+def _save_details(db: Session, order: PurchaseOrder, form: OrderForm, user: User) -> list[tuple[str, bytes]]:
+    """Check and write the full form onto `order` (status untouched). Raises OrderError.
+
+    Returns the checked attachment files, saved afterwards.
     """
     h = form.header
     supplier = db.get(Supplier, int(h["supplier_id"])) if h["supplier_id"].isdigit() else None
@@ -263,12 +352,11 @@ def _save(db: Session, order: PurchaseOrder, form: OrderForm, user: User, is_new
     if not supplier.active and supplier.id != order.supplier_id:
         raise OrderError(f"{supplier.name} is deactivated; choose an active supplier.")
     order_date = _date(h["order_date"], "order date", required=True)
-    currency = h["currency"] or supplier.default_currency or "USD"
+    currency = h["currency"]
     if currency not in CURRENCIES:
         raise OrderError("Choose a currency.")
-    check_status_choice(order, h["status"])
     allowed = {s.id for s in _orderable_skus(db, {line.sku_id for line in order.lines})}
-    lines = parse_lines(form.lines, allowed)
+    lines = parse_lines(form.lines, allowed)  # every line needs a unit price here
     check_shipped_units(order, lines)
     deposit_type = h["deposit_type"] if h["deposit_type"] in ("percent", "amount") else "percent"
     deposit_value = _decimal(h["deposit_value"], "Deposit")
@@ -285,11 +373,8 @@ def _save(db: Session, order: PurchaseOrder, form: OrderForm, user: User, is_new
         files.append((upload.filename or "file", data))
 
     # All good: write it.
-    if is_new:
-        order.year = order_date.year
-        order.seq, order.po_number = next_po_number(db, order.year)
-        order.created_by = user.id
     order.supplier_id = supplier.id
+    order.supplier = supplier
     order.order_date = order_date
     order.currency = currency
     order.deposit_type = deposit_type if deposit_value is not None else None
@@ -300,8 +385,6 @@ def _save(db: Session, order: PurchaseOrder, form: OrderForm, user: User, is_new
     order.notes = h["notes"].strip() or None
     order.packaging_notes = h["packaging_notes"].strip() or None
     apply_lines(order, lines)
-    set_status(db, order, h["status"], user)
-    update_order_status(order)  # e.g. Shipped if every unit is already on shipments
     return files
 
 
@@ -323,8 +406,9 @@ def orders_page(
         .options(
             selectinload(PurchaseOrder.lines).selectinload(PurchaseOrderLine.sku),
             selectinload(PurchaseOrder.supplier),
+            selectinload(PurchaseOrder.assignee),
         )
-        .order_by(PurchaseOrder.order_date.desc(), PurchaseOrder.id.desc())
+        .order_by(PurchaseOrder.id.desc())  # newest first
     )
     if q.strip():
         like = q.strip()
@@ -360,34 +444,77 @@ def orders_page(
     )
 
 
-# ---------------------------------------------------------------- create / edit
+# ---------------------------------------------------------------- Stage 1: new order
 
 
 @router.get("/new")
-def new_order_page(request: Request, db: Session = Depends(get_db), user: User = Depends(require("edit_orders"))):
-    header = dict.fromkeys(HEADER_FIELDS, "")
-    header.update(order_date=local_today().isoformat(), status="draft", deposit_type="percent")
-    return _form_page(request, db, None, header, [])
+def new_order_page(request: Request, db: Session = Depends(get_db), user: User = Depends(require("create_orders"))):
+    return _new_page(request, db, None, dict.fromkeys(NEW_FIELDS, ""), [])
 
 
 @router.post("/new")
 def create_order(
     request: Request,
-    form: OrderForm = Depends(),
+    form: NewOrderForm = Depends(),
     db: Session = Depends(get_db),
-    user: User = Depends(require("edit_orders")),
+    user: User = Depends(require("create_orders")),
 ):
     order = PurchaseOrder()
     try:
-        files = _save(db, order, form, user, is_new=True)
+        _save_new(db, order, form, user)
     except OrderError as exc:
-        return _form_page(request, db, None, form.header, form.line_rows(), str(exc))
+        return _new_page(request, db, None, form.values, form.line_rows(), str(exc))
+    order.year = local_today().year
+    order.seq, order.po_number = next_po_number(db, order.year)
+    order.created_by = user.id
+    set_status(db, order, "finding_supplier", user)
     db.add(order)
+    db.flush()
+    problem = asana.create_task(order)
+    if problem and not order.asana_task_url:
+        flash(request, f"Created {order.po_number}, but no Asana task was made: {problem}", "error")
+    else:
+        flash(request, f"Created {order.po_number}." + (f" {problem}" if problem else ""))
+    return RedirectResponse(f"/orders/{order.id}", status_code=303)
+
+
+# ---------------------------------------------------------------- Stage 2: move to production
+
+
+@router.get("/{order_id}/submit")
+def submit_order_page(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    order = _get_order(db, order_id)
+    if not can_submit(user, order):
+        raise _forbidden()
+    return _details_page(request, db, order, "submit", _header_values(order), _line_values(order))
+
+
+@router.post("/{order_id}/submit")
+def submit_order(
+    order_id: int,
+    request: Request,
+    form: OrderForm = Depends(),
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    order = _get_order(db, order_id)
+    if not can_submit(user, order):
+        raise _forbidden()
+    try:
+        files = _save_details(db, order, form, user)
+        move(order, "submit", user)
+    except OrderError as exc:
+        db.rollback()
+        return _details_page(request, db, _get_order(db, order_id), "submit", form.header, form.line_rows(), str(exc))
     db.flush()
     for filename, data in files:
         save_attachment(order, filename, data, user)
-    flash(request, f"Created {order.po_number}.")
+    warning = asana.complete_task(order, user.name or user.email)
+    flash(request, warning or f"{order.po_number} is now in production.", "error" if warning else "ok")
     return RedirectResponse(f"/orders/{order.id}", status_code=303)
+
+
+# ---------------------------------------------------------------- admins: edit
 
 
 @router.get("/{order_id}/edit")
@@ -395,7 +522,18 @@ def edit_order_page(
     order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("edit_orders"))
 ):
     order = _get_order(db, order_id)
-    return _form_page(request, db, order, _header_values(order), _line_values(order))
+    if order.status == "finding_supplier":
+        values = {
+            "assignee_id": str(order.assignee_id or ""),
+            "target_unit_price": plain_number(order.target_unit_price),
+            "target_date": str(order.target_date or ""),
+            "notes": order.notes or "",
+        }
+        return _new_page(request, db, order, values, [{"sku": str(x.sku_id), "units": str(x.units)} for x in order.lines])
+    if order.status not in EDITABLE_DETAIL_STATUSES:
+        flash(request, f"{order.status_label} orders can't be edited.", "error")
+        return RedirectResponse(f"/orders/{order.id}", status_code=303)
+    return _details_page(request, db, order, "edit", _header_values(order), _line_values(order))
 
 
 @router.post("/{order_id}/edit")
@@ -406,23 +544,48 @@ def edit_order(
     db: Session = Depends(get_db),
     user: User = Depends(require("edit_orders")),
 ):
+    """Admins changing an order's details once it's in production or shipped."""
     order = _get_order(db, order_id)
+    if order.status not in EDITABLE_DETAIL_STATUSES:
+        flash(request, f"{order.status_label} orders can't be edited here.", "error")
+        return RedirectResponse(f"/orders/{order.id}", status_code=303)
     try:
-        files = _save(db, order, form, user, is_new=False)
+        files = _save_details(db, order, form, user)
     except OrderError as exc:
         db.rollback()
-        return _form_page(request, db, _get_order(db, order_id), form.header, form.line_rows(), str(exc))
+        return _details_page(request, db, _get_order(db, order_id), "edit", form.header, form.line_rows(), str(exc))
     for filename, data in files:
         save_attachment(order, filename, data, user)
     flash(request, f"Saved {order.po_number}.")
     return RedirectResponse(f"/orders/{order.id}", status_code=303)
 
 
-# ---------------------------------------------------------------- order page and actions
+@router.post("/{order_id}/edit-new")
+def edit_new_order(
+    order_id: int,
+    request: Request,
+    form: NewOrderForm = Depends(),
+    db: Session = Depends(get_db),
+    user: User = Depends(require("edit_orders")),
+):
+    order = _get_order(db, order_id)
+    if order.status != "finding_supplier":
+        flash(request, "This order has moved on; use Edit again.", "error")
+        return RedirectResponse(f"/orders/{order.id}", status_code=303)
+    try:
+        _save_new(db, order, form, user)
+    except OrderError as exc:
+        db.rollback()
+        return _new_page(request, db, _get_order(db, order_id), form.values, form.line_rows(), str(exc))
+    flash(request, f"Saved {order.po_number}.")
+    return RedirectResponse(f"/orders/{order.id}", status_code=303)
+
+
+# ---------------------------------------------------------------- order page and stage actions
 
 
 @router.get("/{order_id}")
-def order_page(order_id: int, request: Request, db: Session = Depends(get_db)):
+def order_page(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)):
     order = _get_order(db, order_id)
     today = local_today()
     return templates.TemplateResponse(
@@ -430,34 +593,76 @@ def order_page(order_id: int, request: Request, db: Session = Depends(get_db)):
         "order.html",
         {
             "order": order,
-            "statuses": status_choices(order),
             "symbols": CURRENCY_SYMBOLS,
             "today": today,
+            "admin": is_order_admin(user),
+            "can_submit": can_submit(user, order),
+            "can_retry_asana": can_retry_asana(user, order) and not order.asana_task_url,
             "can_ship": order.status in SHIPPABLE_ORDER_STATUSES and order.remaining_units > 0,
+            "all_received": order.status == "shipped" and all_received(order),
+            "has_agreement": order.status in AGREEMENT_STATUSES,
             "arrivals": {s.id: arrival_note(s.eta, today) for s in order.shipments},
         },
     )
 
 
-@router.post("/{order_id}/status")
-def change_status(
-    order_id: int,
-    request: Request,
-    status: str = Form(""),
-    db: Session = Depends(get_db),
-    user: User = Depends(require("edit_orders")),
-):
+def _action(request: Request, db: Session, order_id: int, action: str, user: User, done: str):
+    """Mark as shipped, Mark as completed and Cancel (each confirmed in the browser first)."""
     order = _get_order(db, order_id)
     try:
-        check_status_choice(order, status)
-        changed = set_status(db, order, status, user)
-        update_order_status(order)
+        move(order, action, user)
     except OrderError as exc:
         flash(request, str(exc), "error")
     else:
-        if changed:
-            flash(request, f"{order.po_number} is now {order.status_label.lower()}.")
+        flash(request, done.format(po=order.po_number))
     return RedirectResponse(f"/orders/{order.id}", status_code=303)
+
+
+@router.post("/{order_id}/ship")
+def mark_shipped(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("edit_orders"))):
+    return _action(request, db, order_id, "ship", user, "{po} is now shipped. You can create its shipments.")
+
+
+@router.post("/{order_id}/complete")
+def mark_completed(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("edit_orders"))):
+    return _action(request, db, order_id, "complete", user, "{po} is completed.")
+
+
+@router.post("/{order_id}/cancel")
+def cancel_order(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("edit_orders"))):
+    return _action(request, db, order_id, "cancel", user, "{po} is cancelled.")
+
+
+@router.post("/{order_id}/asana/retry")
+def retry_asana(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    order = _get_order(db, order_id)
+    if not can_retry_asana(user, order):
+        raise _forbidden()
+    if order.asana_task_url:
+        flash(request, "This order already has an Asana task.")
+    else:
+        problem = asana.create_task(order)
+        if order.asana_task_url:
+            flash(request, "Asana task created." + (f" {problem}" if problem else ""))
+        else:
+            flash(request, f"Still no Asana task: {problem}", "error")
+    return RedirectResponse(f"/orders/{order.id}", status_code=303)
+
+
+@router.get("/{order_id}/agreement")
+def download_agreement(order_id: int, db: Session = Depends(get_db)):
+    """The purchase agreement as a PDF (orders in production or later)."""
+    order = _get_order(db, order_id)
+    if order.status not in AGREEMENT_STATUSES:
+        raise HTTPException(status_code=404, detail="No agreement until the order is in production")
+    return Response(
+        agreement.agreement_pdf(order),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="Agreement {order.po_number}.pdf"',
+            "Cache-Control": "private, no-store",
+        },
+    )
 
 
 @router.post("/{order_id}/delete")
@@ -465,17 +670,17 @@ def delete_order(
     order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("edit_orders"))
 ):
     order = _get_order(db, order_id)
-    if order.status != "draft":
-        flash(request, "Only draft orders can be deleted. Cancel it instead.", "error")
-        return RedirectResponse(f"/orders/{order.id}", status_code=303)
-    if order.shipments:
-        flash(request, "This order has shipments (even if cancelled), so it's kept. Cancel it instead.", "error")
+    if order.status != "finding_supplier" or order.shipments:
+        flash(request, "Only orders still finding a supplier can be deleted. Cancel it instead.", "error")
         return RedirectResponse(f"/orders/{order.id}", status_code=303)
     for attachment in order.attachments:
         delete_attachment_file(attachment)
     db.delete(order)
-    flash(request, f"Deleted draft {order.po_number}.")
+    flash(request, f"Deleted {order.po_number}.")
     return RedirectResponse("/orders", status_code=303)
+
+
+# ---------------------------------------------------------------- attachments
 
 
 @router.post("/{order_id}/attachments")

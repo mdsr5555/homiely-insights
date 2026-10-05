@@ -6,7 +6,7 @@ from html import unescape
 import pytest
 from sqlalchemy import select
 
-from app.models import PurchaseOrder, PurchaseOrderAttachment, PurchaseOrderLine, Supplier
+from app.models import PurchaseOrder, PurchaseOrderAttachment, PurchaseOrderLine, Supplier, User
 from app.services.orders import (
     LineForm,
     OrderError,
@@ -116,9 +116,9 @@ def add_supplier(db, name="Ningbo Bags", **fields):
 
 
 def order_form(supplier, sku_lines, **header):
-    """Form data for the order form. sku_lines: [(sku, units, price), ...]."""
+    """Form data for the full order form (Move to production, Edit). sku_lines: [(sku, units, price), ...]."""
     data = {
-        "supplier_id": str(supplier.id), "order_date": "2026-10-05", "currency": "USD", "status": "draft",
+        "supplier_id": str(supplier.id), "order_date": "2026-10-05", "currency": "USD",
         "deposit_type": "percent", "deposit_value": "30",
         "line_sku": [str(s.id) for s, _, _ in sku_lines],
         "line_units": [str(u) for _, u, _ in sku_lines],
@@ -212,100 +212,205 @@ def test_quick_add_supplier_from_the_order_form(logged_in, db):
 # ---------------------------------------------------------------- orders
 
 
-def test_create_an_order(logged_in, db):
+def owner(db):
+    return db.scalar(select(User).where(User.email == "owner@example.com"))
+
+
+def new_order_form(assignee, sku_lines, **fields):
+    """Form data for the short New order form. sku_lines: [(sku, units), ...]."""
+    data = {
+        "assignee_id": str(assignee.id) if assignee else "",
+        "line_sku": [str(s.id) for s, _ in sku_lines],
+        "line_units": [str(u) for _, u in sku_lines],
+    }
+    data.update(fields)
+    return data
+
+
+def start_order(client, db, sku_lines, assignee=None, **fields):
+    """Create an order through the New order form; returns it (Finding supplier)."""
+    response = client.post("/orders/new", data=new_order_form(assignee or owner(db), sku_lines, **fields),
+                           follow_redirects=False)
+    assert response.status_code == 303, unescape(response.text)
+    return db.get(PurchaseOrder, int(response.headers["location"].rsplit("/", 1)[1]))
+
+
+def po(n):
+    return format_po_number(local_today().year, n)
+
+
+# ---------------------------------------------------------------- Stage 1: new order
+
+
+def test_new_order_starts_finding_a_supplier(logged_in, db):
     orange, orange_fr, red, *_ = seed(db)
-    supplier = add_supplier(db)
-    inactive = add_supplier(db, name="Old Supplier", active=False)
-    add_supplier(db, name="Some Forwarder").type = "forwarder"
-    db.commit()
-
     html = logged_in.get("/orders/new").text
-    assert "Ningbo Bags" in html and "Old Supplier" not in html and "Some Forwarder" not in html
-    assert "(given when saved)" in html
     assert 'data-value="%d"' % orange.id in html and 'data-value="%d"' % red.id not in html  # active SKUs only
-    assert "Add a goods supplier" in html  # the quick "Add supplier" window
+    assert "Olivia Owner (you)" in html and 'name="target_unit_price"' in html
+    assert 'name="line_price"' not in html and 'name="supplier_id"' not in html  # prices come later
 
-    data = order_form(supplier, [(orange, 100, "2.50"), (orange_fr, 40, "3")],
-                      line_uk=["60", ""], line_fr=["40", ""], line_private=["", ""],
-                      notes="Rush please", packaging_notes="FNSKU labels on every bag")
-    response = logged_in.post("/orders/new", data=data, files=[("attachments", ("proforma.pdf", PDF, "application/pdf"))],
-                              follow_redirects=False)
-    assert response.status_code == 303, response.text
-    order = db.scalar(select(PurchaseOrder))
-    assert response.headers["location"] == f"/orders/{order.id}"
-    assert order.po_number == "PO-2026-001" and order.status == "draft" and order.currency == "USD"
-    assert order.total_units == 140 and order.total_value == Decimal("370")
-    assert order.deposit_amount == Decimal("111") and order.balance_amount == Decimal("259")
-    assert order.expected_ready_date == date(2026, 11, 4)  # order date + the supplier's 30 days
-    assert [h.to_status for h in order.history] == ["draft"] and order.history[0].user_name == "Olivia Owner"
-    assert [a.filename for a in order.attachments] == ["proforma.pdf"]
+    order = start_order(logged_in, db, [(orange, 100), (orange_fr, 40)], target_unit_price="2.5",
+                        target_date="2026-11-30", notes="Thicker fabric")
+    assert order.po_number == po(1) and order.status == "finding_supplier"
+    assert order.supplier_id is None and order.currency is None and order.order_date is None
+    assert [(line.sku_id, line.units, line.unit_price) for line in order.lines] == [(orange.id, 100, None), (orange_fr.id, 40, None)]
+    assert order.assignee.email == "owner@example.com" and order.target_unit_price == Decimal("2.5")
+    assert order.target_date == date(2026, 11, 30) and order.notes == "Thicker fabric"
+    assert [(h.from_status, h.to_status, h.user_name) for h in order.history] == [(None, "finding_supplier", "Olivia Owner")]
+    assert "isn't set up" in order.asana_error  # Asana not configured: still saved
 
-    page = logged_in.get(f"/orders/{order.id}").text
-    for text in ["PO-2026-001", "Ningbo Bags", "BPB-2P-O", "$370.00", "$111.00", "Not paid", "Rush please",
-                 "FNSKU labels on every bag", "proforma.pdf", "Created as", "Shipped", "Remaining",
-                 "Amazon UK 60 · Amazon FR 40 · Private UK 0", "Delete draft"]:
-        assert text in unescape(page), text
+    page = unescape(logged_in.get(f"/orders/{order.id}").text)
+    for text in [po(1), "Finding supplier", "Move to production", "assigned to", "Olivia Owner", "Retry Asana",
+                 "No Asana task", "Target unit price", "Cancel order"]:
+        assert text in page, text
+    assert "Download agreement" not in page and "Mark as shipped" not in page and "Payments" not in page
 
-    # The second order that year gets the next number; deactivated suppliers can't be chosen.
-    logged_in.post("/orders/new", data=order_form(supplier, [(orange, 10, "1")]))
-    assert db.scalar(select(PurchaseOrder).order_by(PurchaseOrder.id.desc())).po_number == "PO-2026-002"
-    response = logged_in.post("/orders/new", data=order_form(inactive, [(orange, 10, "1")]))
-    assert response.status_code == 400 and "deactivated" in unescape(response.text)
+    assert start_order(logged_in, db, [(orange, 5)]).po_number == po(2)
 
 
-def test_order_form_errors_keep_what_was_typed_and_save_nothing(logged_in, db):
+def test_new_order_form_checks(logged_in, db):
     orange, *_ = seed(db)
-    supplier = add_supplier(db)
-    response = logged_in.post("/orders/new", data=order_form(supplier, [(orange, 10, "1")], line_uk=["11"]))
-    assert response.status_code == 400
-    html = unescape(response.text)
-    assert "Line 1: The planned split (11) is more than the line's 10 units." in html
-    assert 'name="line_uk" value="11"' in html  # nothing lost
-    response = logged_in.post("/orders/new", data=order_form(supplier, [(orange, 10, "1")]),
-                              files=[("attachments", ("evil.pdf", b"<script>", "application/pdf"))])
-    assert response.status_code == 400 and "evil.pdf isn't a PDF, JPG or PNG." in unescape(response.text)
+    for data, message in [
+        (new_order_form(None, [(orange, 10)]), "Choose who will find the supplier."),
+        (new_order_form(owner(db), []), "Add at least one line"),
+        (new_order_form(owner(db), [(orange, 0)]), "Line 1: units can't be less than 1."),
+        (new_order_form(owner(db), [(orange, 10)], target_date="soon"), "The target date isn't a valid date."),
+    ]:
+        response = logged_in.post("/orders/new", data=data)
+        assert response.status_code == 400 and message in unescape(response.text), message
     assert db.scalar(select(PurchaseOrder)) is None
 
 
-def test_edit_an_order_keeps_its_number(logged_in, db):
+def test_admins_can_change_the_assignee_and_lines(logged_in, as_manager, db):
+    orange, orange_fr, *_ = seed(db)
+    order = start_order(logged_in, db, [(orange, 100)])
+    manager = db.scalar(select(User).where(User.email == "manager@example.com"))
+    html = logged_in.get(f"/orders/{order.id}/edit").text
+    assert 'action="/orders/%d/edit-new"' % order.id in html and "Mia Manager" in html
+    response = logged_in.post(f"/orders/{order.id}/edit-new", data=new_order_form(manager, [(orange, 120), (orange_fr, 10)]),
+                              follow_redirects=False)
+    assert response.status_code == 303
+    order = fresh(db, order)
+    assert order.assignee_id == manager.id and [(x.sku_id, x.units) for x in order.lines] == [(orange.id, 120), (orange_fr.id, 10)]
+    assert order.status == "finding_supplier" and len(order.history) == 1  # editing doesn't change the stage
+    # Inventory managers can't change orders this way, even their own.
+    assert as_manager.post(f"/orders/{order.id}/edit-new", data=new_order_form(manager, [(orange, 1)])).status_code == 403
+    assert as_manager.get(f"/orders/{order.id}/edit").status_code == 403
+
+
+# ---------------------------------------------------------------- Stage 2: move to production
+
+
+def fresh(db, order):
+    db.expire_all()
+    return db.get(PurchaseOrder, order.id)
+
+
+def test_move_to_production(logged_in, db):
     orange, orange_fr, *_ = seed(db)
     supplier = add_supplier(db)
-    order = make_order(db, supplier, orange, 100, status="draft")
-    html = logged_in.get(f"/orders/{order.id}/edit").text
-    assert "PO-2026-001" in html and 'name="line_units" value="100"' in html
+    order = start_order(logged_in, db, [(orange, 100), (orange_fr, 40)])
+    html = logged_in.get(f"/orders/{order.id}/submit").text
+    assert "Move to production: " + po(1) in html and "Submit order" in html and 'name="status"' not in html
+    assert 'name="line_units" value="100"' in html and 'name="line_units" value="40"' in html  # pre-filled
+    assert f'name="order_date" value="{local_today().isoformat()}"' in html
 
-    data = order_form(supplier, [(orange_fr, 25, "4")], order_date="2027-01-10", status="in_production")
-    assert logged_in.post(f"/orders/{order.id}/edit", data=data, follow_redirects=False).status_code == 303
-    db.expire_all()
-    order = db.get(PurchaseOrder, order.id)
-    assert order.po_number == "PO-2026-001"  # the number never changes
-    assert [(line.sku_id, line.units) for line in order.lines] == [(orange_fr.id, 25)]
-    assert order.status == "in_production" and [h.to_status for h in order.history][-1] == "in_production"
+    data = order_form(supplier, [(orange, 100, "2.50"), (orange_fr, 40, "3")],
+                      line_uk=["60", ""], line_fr=["40", ""], line_private=["", ""],
+                      packaging_notes="FNSKU labels on every bag")
+    response = logged_in.post(f"/orders/{order.id}/submit", data=data,
+                              files=[("attachments", ("proforma.pdf", PDF, "application/pdf"))], follow_redirects=False)
+    assert response.status_code == 303, unescape(response.text)
+    order = fresh(db, order)
+    assert order.status == "in_production" and order.supplier_id == supplier.id and order.currency == "USD"
+    assert order.total_units == 140 and order.total_value == Decimal("370")
+    assert order.deposit_amount == Decimal("111") and order.balance_amount == Decimal("259")
+    assert order.expected_ready_date == date(2026, 11, 4)  # order date + the supplier's 30 days
+    assert [h.to_status for h in order.history] == ["finding_supplier", "in_production"]
+    assert [a.filename for a in order.attachments] == ["proforma.pdf"]
+
+    page = unescape(logged_in.get(f"/orders/{order.id}").text)
+    for text in ["In production", "Ningbo Bags", "$370.00", "$111.00", "Not paid", "FNSKU labels on every bag",
+                 "proforma.pdf", "Finding supplier → ", "Shipped", "Remaining",
+                 "Amazon UK 60 · Amazon FR 40 · Private UK 0", "Mark as shipped", "Download agreement", "Cancel order"]:
+        assert text in page, text
+    assert "Move to production" not in page
+    # It can't be submitted twice.
+    assert logged_in.get(f"/orders/{order.id}/submit").status_code == 403
 
 
-def test_status_changes_are_logged_and_only_drafts_can_be_deleted(logged_in, db):
+def test_submit_needs_supplier_currency_and_prices(logged_in, db):
     orange, *_ = seed(db)
     supplier = add_supplier(db)
-    order = make_order(db, supplier, orange, 100, status="draft")
-    logged_in.post(f"/orders/{order.id}/status", data={"status": "in_production"})
-    logged_in.post(f"/orders/{order.id}/status", data={"status": "cancelled"})
-    db.expire_all()
-    order = db.get(PurchaseOrder, order.id)
-    assert order.status == "cancelled"
-    assert [(h.from_status, h.to_status) for h in order.history] == [("draft", "in_production"), ("in_production", "cancelled")]
-    assert all(h.user_name == "Olivia Owner" for h in order.history)
+    inactive = add_supplier(db, name="Old Supplier", active=False)
+    order = start_order(logged_in, db, [(orange, 10)])
+    for data, message in [
+        (order_form(supplier, [(orange, 10, "")]), "Line 1: enter the unit price."),
+        (order_form(supplier, [(orange, 10, "1")], currency=""), "Choose a currency."),
+        (order_form(supplier, [(orange, 10, "1")], order_date=""), "Please enter the order date."),
+        (order_form(supplier, [(orange, 10, "1")], supplier_id=""), "Choose a supplier."),
+        (order_form(inactive, [(orange, 10, "1")]), "deactivated"),
+        (order_form(supplier, [(orange, 10, "1")], line_uk=["11"]), "Line 1: The planned split (11) is more than the line's 10 units."),
+    ]:
+        response = logged_in.post(f"/orders/{order.id}/submit", data=data)
+        assert response.status_code == 400 and message in unescape(response.text), message
+    assert 'name="line_uk" value="11"' in unescape(response.text)  # what was typed is kept
+    order = fresh(db, order)
+    assert order.status == "finding_supplier" and order.supplier_id is None
 
+
+def test_edit_an_order_in_production_keeps_its_number_and_status(logged_in, db):
+    orange, orange_fr, *_ = seed(db)
+    supplier = add_supplier(db)
+    order = make_order(db, supplier, orange, 100)
+    html = logged_in.get(f"/orders/{order.id}/edit").text
+    assert "Edit PO-2026-001" in html and 'name="line_units" value="100"' in html and "Save order" in html
+    data = order_form(supplier, [(orange_fr, 25, "4")], order_date="2027-01-10")
+    assert logged_in.post(f"/orders/{order.id}/edit", data=data, follow_redirects=False).status_code == 303
+    order = fresh(db, order)
+    assert order.po_number == "PO-2026-001" and order.status == "in_production"
+    assert [(line.sku_id, line.units) for line in order.lines] == [(orange_fr.id, 25)]
+
+
+# ---------------------------------------------------------------- Stages 3 and 4, cancel, delete
+
+
+def test_ship_complete_and_cancel_are_logged(logged_in, db):
+    orange, *_ = seed(db)
+    supplier = add_supplier(db)
+    order = make_order(db, supplier, orange, 100)
     page = logged_in.get(f"/orders/{order.id}").text
-    assert "Delete draft" not in page and "confirm('Cancel this order?" in page
-    logged_in.post(f"/orders/{order.id}/delete")
-    db.expire_all()
-    assert db.get(PurchaseOrder, order.id) is not None  # not a draft: kept
+    assert "confirm('Mark PO-2026-001 as shipped?" in page and "confirm('Cancel PO-2026-001?" in page
 
-    draft_id = make_order(db, supplier, orange, 5, status="draft").id
-    logged_in.post(f"/orders/{draft_id}/delete")
+    logged_in.post(f"/orders/{order.id}/complete")  # not yet: it isn't shipped
+    assert fresh(db, order).status == "in_production"
+    logged_in.post(f"/orders/{order.id}/ship")
+    assert fresh(db, order).status == "shipped"
+    page = logged_in.get(f"/orders/{order.id}").text
+    assert "Create shipment" in page and "Mark as completed" in page and "Cancel order" not in page
+    logged_in.post(f"/orders/{order.id}/cancel")  # too late to cancel
+    assert fresh(db, order).status == "shipped"
+    logged_in.post(f"/orders/{order.id}/complete")
+    order = fresh(db, order)
+    assert order.status == "completed"
+    assert [(h.from_status, h.to_status, h.user_name) for h in order.history] == [
+        ("in_production", "shipped", "Olivia Owner"), ("shipped", "completed", "Olivia Owner")]
+
+    finding = start_order(logged_in, db, [(orange, 5)])
+    logged_in.post(f"/orders/{finding.id}/cancel")
+    assert fresh(db, finding).status == "cancelled"
+
+
+def test_only_orders_finding_a_supplier_can_be_deleted(logged_in, db):
+    orange, *_ = seed(db)
+    supplier = add_supplier(db)
+    order = make_order(db, supplier, orange, 100)
+    logged_in.post(f"/orders/{order.id}/delete")
+    assert fresh(db, order) is not None
+    finding_id = start_order(logged_in, db, [(orange, 5)]).id
+    logged_in.post(f"/orders/{finding_id}/delete")
     db.expire_all()
-    # Keep the id: touching the deleted (expired) object afterwards would raise.
-    assert db.scalar(select(PurchaseOrder).where(PurchaseOrder.id == draft_id)) is None
+    assert db.scalar(select(PurchaseOrder).where(PurchaseOrder.id == finding_id)) is None
 
 
 def test_attachments_upload_download_and_remove(logged_in, as_manager, db):
@@ -324,7 +429,6 @@ def test_attachments_upload_download_and_remove(logged_in, as_manager, db):
     assert logged_in.get(f"/orders/{order.id + 1}/attachments/{attachment.id}").status_code == 404
 
     response = logged_in.post(f"/orders/{order.id}/attachments", files=[("attachments", ("x.exe", b"MZ", "application/octet-stream"))])
-    # The message shows on the page the upload redirects to (once: it's a one-off flash).
     assert "x.exe isn't a PDF, JPG or PNG." in unescape(response.text)
 
     assert as_manager.post(f"/orders/{order.id}/attachments/{attachment.id}/delete").status_code == 403
@@ -337,18 +441,19 @@ def test_orders_list_search_and_filters(logged_in, db):
     orange, orange_fr, *_ = seed(db)
     ningbo = add_supplier(db)
     other = add_supplier(db, name="Shenzhen Pots")
-    first = make_order(db, ningbo, orange, 100, status="in_production")
-    second = make_order(db, other, orange_fr, 40, status="draft")
-    second.order_date = date(2026, 10, 3)
-    db.commit()
+    make_order(db, ningbo, orange, 100, status="in_production")
+    make_order(db, other, orange_fr, 40, status="shipped")
 
     html = logged_in.get("/orders").text
     assert html.index("PO-2026-002") < html.index("PO-2026-001")  # newest first
     assert "$200.00" in html and "Ready 15 Nov" in html and "In production" in html
+    options = html.split('name="status"')[1].split("</select>")[0]
+    assert [label for label in ["Finding supplier", "In production", "Shipped", "Completed", "Cancelled", "Draft"]
+            if f">{label}</option>" in options] == ["Finding supplier", "In production", "Shipped", "Completed", "Cancelled"]
 
     def found(**params):
         html = logged_in.get("/orders", params=params).text
-        return [po for po in ("PO-2026-001", "PO-2026-002") if po in html]
+        return [n for n in ("PO-2026-001", "PO-2026-002") if n in html]
 
     assert found(q="002") == ["PO-2026-002"]
     assert found(q="BPB-2P-O - Fr") == ["PO-2026-002"]
@@ -356,18 +461,17 @@ def test_orders_list_search_and_filters(logged_in, db):
     assert found(status="in_production") == ["PO-2026-001"]
     assert found(supplier=str(other.id)) == ["PO-2026-002"]
     assert found(sku_id=orange.id, open="true") == ["PO-2026-001"]
-    assert first.id != second.id
 
 
 # ---------------------------------------------------------------- stock integration
 
 
-def test_production_units_count_in_production_orders_minus_shipped(db):
+def test_production_counts_in_production_and_shipped_orders_minus_shipments(db):
     orange, orange_fr, red, *_ = seed(db)
     supplier = add_supplier(db)
     make_order(db, supplier, orange, 100, status="in_production")
-    make_order(db, supplier, orange, 50, status="in_production", shipped=20)
-    for status in ("draft", "shipped", "completed", "cancelled"):
+    make_order(db, supplier, orange, 50, status="shipped", shipped=20)
+    for status in ("finding_supplier", "completed", "cancelled"):
         make_order(db, supplier, orange, 1000, status=status)
     make_order(db, supplier, red, 7, status="in_production")
     assert production_units(db, [orange.id, orange_fr.id, red.id]) == {orange.id: 130, orange_fr.id: 0, red.id: 7}
@@ -379,73 +483,77 @@ def test_production_shows_on_stock_cards_and_counts_in_the_pipeline(logged_in, d
     tick(db, orange)
     supplier = add_supplier(db)
     order = make_order(db, supplier, orange, 100, status="in_production")
+    planned = start_order(logged_in, db, [(orange, 500)])  # finding a supplier: not counted
 
     html = logged_in.get("/stock").text
     box = html.split(f'href="/orders?sku_id={orange.id}&amp;open=1"')[1].split("</a>")[0]
     assert ">100</div>" in box
 
     page = logged_in.get(f"/skus/{orange.id}").text
-    assert "Based on 1,334 units" in page  # 1,234 at Amazon + 100 in production
+    assert "Based on 1,334 units" in page  # 1,234 at Amazon + 100 in production (not the 500 planned)
     open_orders = page.split('id="open-orders"')[1].split("</section>")[0]
     assert f'href="/orders/{order.id}"' in open_orders and "100 units" in open_orders
     assert "In production" in open_orders and "Ready 15 Nov" in open_orders
+    assert f'href="/orders/{planned.id}"' in open_orders and "Planned (finding supplier)" in open_orders
 
     linked = logged_in.get("/orders", params={"sku_id": orange.id, "open": "true"}).text
-    assert "PO-2026-001" in linked and "In production</span>" in linked
+    assert "PO-2026-001" in linked and "In production or shipped</span>" in linked
 
 
 # ---------------------------------------------------------------- permissions
 
 
-def test_inventory_managers_can_view_orders_but_not_change_them(as_manager, db):
+def test_inventory_managers_view_orders_start_new_ones_and_submit_their_own(as_manager, logged_in, db):
     orange, *_ = seed(db)
     supplier = add_supplier(db)
-    order = make_order(db, supplier, orange, 100, status="draft")
+    in_production = make_order(db, supplier, orange, 100)
+    manager = db.scalar(select(User).where(User.email == "manager@example.com"))
+    theirs = start_order(as_manager, db, [(orange, 10)], assignee=manager)
+    others = start_order(as_manager, db, [(orange, 20)])  # assigned to Olivia
 
     html = as_manager.get("/orders").text
-    assert "PO-2026-001" in html and "New order" not in html and 'href="/orders/new"' not in html
-    page = as_manager.get(f"/orders/{order.id}").text
-    assert as_manager.get(f"/orders/{order.id}").status_code == 200
-    assert "Edit" not in page.split("<main")[1].split("Lines")[0]
-    assert "Change status" not in page and "Delete draft" not in page and "Attach</button>" not in page
+    assert "PO-2026-001" in html and 'href="/orders/new"' in html  # anyone can start an order
+    page = as_manager.get(f"/orders/{in_production.id}").text
+    assert "Mark as shipped" not in page and "Cancel order" not in page and "/edit" not in page
+    assert "Attach</button>" not in page and "Download agreement" in page
+    assert "Move to production" in as_manager.get(f"/orders/{theirs.id}").text
+    assert "Move to production" not in as_manager.get(f"/orders/{others.id}").text
 
     for method, path, data in [
-        ("get", "/orders/new", None),
-        ("post", "/orders/new", order_form(supplier, [(orange, 1, "1")])),
-        ("get", f"/orders/{order.id}/edit", None),
-        ("post", f"/orders/{order.id}/edit", order_form(supplier, [(orange, 1, "1")])),
-        ("post", f"/orders/{order.id}/status", {"status": "in_production"}),
-        ("post", f"/orders/{order.id}/delete", None),
-        ("post", f"/orders/{order.id}/attachments", None),
+        ("get", f"/orders/{others.id}/submit", None),
+        ("post", f"/orders/{others.id}/submit", order_form(supplier, [(orange, 20, "1")])),
+        ("get", f"/orders/{in_production.id}/edit", None),
+        ("post", f"/orders/{in_production.id}/edit", order_form(supplier, [(orange, 1, "1")])),
+        ("post", f"/orders/{in_production.id}/ship", None),
+        ("post", f"/orders/{theirs.id}/cancel", None),
+        ("post", f"/orders/{theirs.id}/delete", None),
+        ("post", f"/orders/{in_production.id}/attachments", None),
         ("get", "/suppliers", None),
-        ("get", "/suppliers/new", None),
-        ("post", "/suppliers/new", {"type": "goods", "name": "Sneaky"}),
         ("post", "/suppliers/quick", {"name": "Sneaky"}),
-        ("post", f"/suppliers/{supplier.id}/active", {"active": "false"}),
     ]:
         response = getattr(as_manager, method)(path, data=data) if data else getattr(as_manager, method)(path)
         assert response.status_code == 403, (method, path)
 
-    db.expire_all()
-    order = db.get(PurchaseOrder, order.id)
-    assert order.status == "draft" and order.total_units == 100
+    # Their own order: they can fill it in and submit it.
+    response = as_manager.post(f"/orders/{theirs.id}/submit", data=order_form(supplier, [(orange, 10, "1.5")]),
+                               follow_redirects=False)
+    assert response.status_code == 303
+    assert fresh(db, theirs).status == "in_production"
+    assert fresh(db, theirs).history[-1].user_name == "Mia Manager"
+    assert fresh(db, others).status == "finding_supplier" and fresh(db, in_production).status == "in_production"
     assert db.scalar(select(Supplier).where(Supplier.name == "Sneaky")) is None
-    assert db.get(Supplier, supplier.id).active
 
 
-def test_admins_can_create_orders_and_suppliers(as_admin, db):
+def test_admins_can_do_everything_on_orders(as_admin, db):
     orange, *_ = seed(db)
     supplier = add_supplier(db)
+    admin = db.scalar(select(User).where(User.email == "admin@example.com"))
+    order = start_order(as_admin, db, [(orange, 5)], assignee=admin)
     assert as_admin.get("/suppliers").status_code == 200
-    assert as_admin.get("/orders/new").status_code == 200
-    response = as_admin.post("/orders/new", data=order_form(supplier, [(orange, 5, "1")]), follow_redirects=False)
-    assert response.status_code == 303
-    assert 'href="/orders/new"' in as_admin.get("/orders").text
-
-
-def test_dates_default_to_today(logged_in, db):
-    html = logged_in.get("/orders/new").text
-    assert f'name="order_date" value="{local_today().isoformat()}"' in html
+    as_admin.post(f"/orders/{order.id}/submit", data=order_form(supplier, [(orange, 5, "1")]))
+    as_admin.post(f"/orders/{order.id}/ship")
+    as_admin.post(f"/orders/{order.id}/complete")
+    assert fresh(db, order).status == "completed"
 
 
 def test_plain_number():

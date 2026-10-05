@@ -33,7 +33,7 @@ from app.services.shipments import (
 )
 from worker import jobs
 
-from .test_orders import add_supplier, make_order, order_form
+from .test_orders import add_supplier, make_order, order_form, start_order
 from .test_web import seed, tick
 
 FBA_ID = "FBA15K2X9QZ1"
@@ -50,10 +50,10 @@ def add_forwarder(db, name="Fast Freight"):
 
 
 def big_order(db):
-    """In production: 100 × BPB-2P-O (planned 60 Amazon UK, 40 Private UK) and 40 × BPB-2P-O - Fr."""
+    """Shipped: 100 × BPB-2P-O (planned 60 Amazon UK, 40 Private UK) and 40 × BPB-2P-O - Fr."""
     orange, orange_fr, *_ = seed(db)
     supplier = add_supplier(db)
-    order = make_order(db, supplier, orange, 100)
+    order = make_order(db, supplier, orange, 100, status="shipped")
     line = order.lines[0]
     line.split_amazon_uk, line.split_private_uk = 60, 40
     line.units_per_carton, line.carton_weight_kg = 20, 12
@@ -104,7 +104,7 @@ def test_status_migration_maps_old_statuses():
         new = [row[0] for row in conn.exec_driver_sql("SELECT status FROM purchase_orders ORDER BY id")]
     assert new == ["draft", "in_production", "in_production", "in_production", "in_production",
                    "shipped", "completed", "cancelled"]
-    assert set(new) <= set(ORDER_STATUSES)
+    assert set(new) <= set(ORDER_STATUSES) | {"draft"}  # migration 0011 then turns Draft into Finding supplier
 
 
 def test_payment_dates_cannot_be_before_the_order():
@@ -123,28 +123,17 @@ def test_payment_dates_cannot_be_before_the_order():
 def test_order_form_refuses_early_payment_dates(logged_in, db):
     orange, *_ = seed(db)
     supplier = add_supplier(db)
-    response = logged_in.post("/orders/new", data=order_form(supplier, [(orange, 10, "1")], deposit_paid_date="2026-10-04"))
+    order = start_order(logged_in, db, [(orange, 10)])
+    submit = f"/orders/{order.id}/submit"
+    response = logged_in.post(submit, data=order_form(supplier, [(orange, 10, "1")], deposit_paid_date="2026-10-04"))
     assert response.status_code == 400
     assert "The deposit paid date can't be before the order date." in unescape(response.text)
-    response = logged_in.post("/orders/new", data=order_form(
+    response = logged_in.post(submit, data=order_form(
         supplier, [(orange, 10, "1")], deposit_paid_date="2026-10-10", balance_paid_date="2026-10-09"))
     assert "The balance paid date can't be before the deposit paid date." in unescape(response.text)
-    assert db.scalar(select(PurchaseOrder)) is None
-    html = logged_in.get("/orders/new").text
+    assert fresh(db, PurchaseOrder, order.id).status == "finding_supplier"
+    html = logged_in.get(submit).text
     assert 'id="deposit_paid_date"' in html and "setPaymentMins" in html  # also checked in the browser
-
-
-def test_order_status_choices(logged_in, db):
-    order, orange, _ = big_order(db)
-    html = logged_in.get(f"/orders/{order.id}").text
-    options = html.split('name="status"')[1].split("</select>")[0]
-    assert ">Draft<" in options and ">In production<" in options and ">Completed<" in options
-    assert ">Shipped<" not in options  # automatic only
-    logged_in.post(f"/orders/{order.id}/status", data={"status": "shipped"})
-    assert fresh(db, PurchaseOrder, order.id).status == "in_production"
-    # Admins can complete an order by hand.
-    logged_in.post(f"/orders/{order.id}/status", data={"status": "completed"})
-    assert fresh(db, PurchaseOrder, order.id).status == "completed"
 
 
 # ---------------------------------------------------------------- creating shipments
@@ -183,7 +172,7 @@ def test_create_a_shipment(logged_in, db):
     assert [h.to_status for h in shipment.history] == ["booked"]
 
     order = fresh(db, PurchaseOrder, order.id)
-    assert order.shipped_units == 100 and order.status == "in_production"
+    assert order.shipped_units == 100 and order.status == "shipped"  # statuses only change by hand
     assert [line.shipped_units for line in order.lines] == [60, 40]
 
     page = unescape(logged_in.get(f"/shipments/{shipment_id}").text)
@@ -193,7 +182,7 @@ def test_create_a_shipment(logged_in, db):
     assert 'href="https://www.ups.com/track?loc=en_GB&amp;tracknum=1Z999AA1"' in logged_in.get(f"/shipments/{shipment_id}").text
 
     order_page = logged_in.get(f"/orders/{order.id}").text
-    assert "100 / 140 shipped" in order_page and "SH-2026-001" in order_page and "Create shipment" in order_page
+    assert "100 / 140 on shipments" in order_page and "SH-2026-001" in order_page and "Create shipment" in order_page
 
 
 def test_shipments_cannot_exceed_remaining_units(logged_in, db):
@@ -206,11 +195,11 @@ def test_shipments_cannot_exceed_remaining_units(logged_in, db):
     assert "Add at least one unit" in unescape(response.text)
     assert db.scalar(select(Shipment).where(Shipment.seq == 2)) is None
 
-    # The rest goes; the order becomes Shipped by itself.
+    # The rest goes; the order's status doesn't change by itself.
     create(logged_in, order, {orange: 40}, destination="private_uk", fba_shipment_id=FBA_ID)
     order = fresh(db, PurchaseOrder, order.id)
     assert order.status == "shipped" and order.remaining_units == 0
-    assert order.history[-1].to_status == "shipped" and order.history[-1].user_name == "Automatic"
+    assert order.history == []
     assert fresh(db, Shipment, 2).fba_shipment_id is None  # FBA IDs only for Amazon destinations
     assert "Create shipment" not in logged_in.get(f"/orders/{order.id}").text
 
@@ -226,20 +215,20 @@ def test_shipment_form_checks(logged_in, db):
     ]:
         response = logged_in.post("/shipments/new", data=shipment_form(order, {orange: 10}, **fields))
         assert response.status_code == 400 and message in unescape(response.text), message
-    draft = make_order(db, order.supplier, orange, 10, status="draft")
-    response = logged_in.post("/shipments/new", data=shipment_form(draft, {orange: 5}))
-    assert "Choose an order that's in production" in unescape(response.text)
+    not_shipped = make_order(db, order.supplier, orange, 10, status="in_production")
+    response = logged_in.post("/shipments/new", data=shipment_form(not_shipped, {orange: 5}))
+    assert "Choose a shipped order" in unescape(response.text)
     assert db.scalar(select(Shipment)) is None
 
 
 def test_order_rules_once_it_has_shipments(logged_in, db):
     order, orange, orange_fr = big_order(db)
     shipment_id = create(logged_in, order, {orange: 60})
-    # Can't cancel (or go back to draft) while it has shipments.
-    logged_in.post(f"/orders/{order.id}/status", data={"status": "cancelled"})
-    assert fresh(db, PurchaseOrder, order.id).status == "in_production"
+    # A shipped order can't be cancelled.
+    logged_in.post(f"/orders/{order.id}/cancel")
+    assert fresh(db, PurchaseOrder, order.id).status == "shipped"
     # Can't order fewer units than are already on shipments.
-    data = order_form(order.supplier, [(orange, 50, "2"), (orange_fr, 40, "2")], status="in_production", order_date="2026-10-01")
+    data = order_form(order.supplier, [(orange, 50, "2"), (orange_fr, 40, "2")], order_date="2026-10-01")
     response = logged_in.post(f"/orders/{order.id}/edit", data=data)
     assert response.status_code == 400
     assert "BPB-2P-O: 60 units are already on shipments, so the order can't have fewer." in unescape(response.text)
@@ -338,7 +327,7 @@ def test_inventory_sync_checks_fba_shipments_with_amazon(logged_in, db, monkeypa
     ) == {"FBA1ABCDE": "CLOSED"}
 
 
-def test_receiving_adds_private_uk_units_to_storage_and_completes_the_order(logged_in, db):
+def test_receiving_adds_private_uk_units_to_storage_and_suggests_completing(logged_in, db):
     order, orange, orange_fr = big_order(db)
     tick(db, orange)
     uk = create(logged_in, order, {orange: 60, orange_fr: 40}, fba_shipment_id=FBA_ID)
@@ -367,7 +356,9 @@ def test_receiving_adds_private_uk_units_to_storage_and_completes_the_order(logg
     lines = db.scalars(select(ShipmentLine).where(ShipmentLine.shipment_id == uk)).all()
     logged_in.post(f"/shipments/{uk}/receive", data={"line_id": [str(x.id) for x in lines], "received": ["60", "40"]})
     order = fresh(db, PurchaseOrder, order.id)
-    assert order.status == "completed" and order.history[-1].user_name == "Automatic"
+    assert order.status == "shipped" and order.history == []  # completed only by hand
+    page = logged_in.get(f"/orders/{order.id}").text
+    assert "all its shipments are received" in page and "Mark as completed" in page
     assert len(db.scalars(select(StorageMovement)).all()) == 1  # Amazon units don't go to storage
 
 

@@ -17,7 +17,7 @@ router = APIRouter(prefix="/settings", dependencies=[Depends(require("settings")
 ROLE_HELP = {
     "super_admin": "Everything, including managing other super admins.",
     "admin": "Everything except managing super admins.",
-    "inventory_manager": "Can view Stock, Products, SKU pages and Orders only.",
+    "inventory_manager": "Can view everything except Settings and Suppliers, start new orders, and fill in and submit orders assigned to them.",
 }
 
 

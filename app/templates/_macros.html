@@ -179,7 +179,7 @@
 {# Order status badge (PLAN.md section 9). #}
 {% macro order_status_badge(order) -%}
 <span class="inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium
-             {{ {'draft': 'bg-slate-100 text-slate-700', 'in_production': 'bg-amber-100 text-amber-800',
+             {{ {'finding_supplier': 'bg-sky-100 text-sky-800', 'in_production': 'bg-amber-100 text-amber-800',
                  'shipped': 'bg-indigo-100 text-indigo-800', 'completed': 'bg-emerald-100 text-emerald-800',
                  'cancelled': 'bg-red-100 text-red-700'}.get(order.status, 'bg-slate-100 text-slate-700') }}">{{ order.status_label }}</span>
 {%- endmacro %}
