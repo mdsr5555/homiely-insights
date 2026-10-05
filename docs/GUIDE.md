@@ -23,7 +23,8 @@ on one screen that also works on a phone:
 
 - how much stock each product has at Amazon UK;
 - how many units each product sold in the last week, month, 3 months, 6 months and year;
-- how many units each product is likely to sell next, and whether the stock will last.
+- how many units each product is likely to sell next, and whether the stock will last;
+- which SKUs need ordering (red / orange / green), by when, and roughly how many.
 
 It replaces checking Amazon Seller Central by hand. It reads data from Amazon automatically;
 you never need to type stock or sales figures in.
@@ -68,7 +69,7 @@ The worker runs these jobs by itself:
 
 | Job | When | What it fetches |
 |---|---|---|
-| **sync_listings** | Every day at 05:00, and when the worker starts | Your full list of Amazon listings (every SKU, active or not, with its title). Then it asks Amazon's catalogue which ASINs are "parents" (so they're hidden) and fetches each product's main image. |
+| **sync_listings** | Every day at 05:00, and when the worker starts | Your full list of Amazon listings (every SKU, active or not, with its title). Then it asks Amazon's catalogue which ASINs are "parents" (so they're hidden) and fetches each product's main image and barcode (GTIN / EAN / UPC). |
 | **sync_inventory** | Every 2 hours, and when the worker starts | Current FBA stock for every SKU: available, reserved, inbound, unfulfillable. |
 | **sync_sales** | Every day at 06:00 | Orders from the last 3 days, totalled into units sold per SKU per day. It re-reads 3 days because orders change after the fact (for example, cancellations). |
 | **backfill_sales** | Only when you run it by hand, normally once | The last 365 days of orders, so the sales figures and forecasts have a full year of history. |
@@ -84,21 +85,56 @@ units, number of orders and revenue per day.
 
 ## 3. The tabs, and how the numbers are worked out
 
-The top bar has your **logo** (click it for the Overview), the tabs **Stock · Products ·
-Shipments · Production**, a **bell** for notifications, a **gear** for Settings (admins
-only), and your **initials** (click for your name, role and **Log out**). On a narrow phone
-the tabs sit on their own row, or fold into a small menu.
+The top bar has:
+- your **logo** (click it for the Overview);
+- the tabs **Stock · Products · Shipments · Production**;
+- a **bell** for notifications;
+- your **initials**: click for your name and role, **Settings** (admins only) and **Log out**.
+
+On a narrow phone the tabs sit on their own row, or fold into a small menu.
+
+Everything that needs action is colour-coded with a **status dot**:
+
+| Dot | Label | Means |
+|---|---|---|
+| 🔴 | **Order now** | Less than 60 days of stock left: an order placed today would arrive just as stock runs out, or after. |
+| 🟠 | **Order soon** | Less than 90 days of stock left. |
+| 🟢 | **OK** | 90 days or more, or nothing has sold recently ("no recent sales"). |
+
+How these are worked out is explained at the end of this section.
 
 ### Overview
 
-A placeholder for future charts ("Charts coming soon").
+A summary of the SKUs on your Stock tab (those ticked **Show in Stock** and not archived).
+Everyone can see it.
+
+- **Health**: how many SKUs are red, orange and green.
+- **Action needed**: the red SKUs, then the orange ones, the most urgent first. Each row shows:
+  - days of stock left;
+  - the date it runs out;
+  - the date to **order by** (60 days before it runs out);
+  - a **suggested order** quantity.
+
+  Tap a row to open that SKU.
+- **Sales trend**: a chart of the total units sold per day over the last 90 days.
+- **Top movers**: the SKUs whose sales rose or fell the most, comparing the last 30 days with
+  the 30 days before ("new" means it sold nothing before). SKUs selling fewer than 5 units in
+  both periods are left out, because small numbers swing wildly.
+- **Best sellers**: the top 5 SKUs by units sold in the last 30 days.
 
 ### Stock
 
 One card for each SKU that has been ticked **Show in Stock** on the Products tab (archived
-SKUs never appear here). Each card shows:
+SKUs never appear here). At the top:
+- a **search box** (SKU or title);
+- a **sort**: **Low stock first** (fewest days left) or **Best selling first** (most units sold in the last 30 days).
 
-- **Stock**: the latest figures from Amazon UK, updated every 2 hours:
+Each card shows:
+
+- **Status**: the dot and label, days left and the run-out date. It says "no recent sales"
+  if nothing has sold, and "check manually" if the forecast is shaky (low confidence).
+- **Stock**: the latest figures from Amazon UK (updated every 2 hours), plus three boxes for
+  features still to come:
 
   | Label | Means |
   |---|---|
@@ -106,16 +142,18 @@ SKUs never appear here). Each card shows:
   | **Resv** | Reserved: being picked for orders, moved between warehouses, or being processed. |
   | **Inbound** | On its way into Amazon (shipments you've created, in transit or being received). |
   | **Unfulf.** | Unfulfillable: damaged or otherwise unsellable. Shown in red when above 0. |
-  | **Transit** | Will come from the Shipments tab. Shows N/A for now. |
-  | **In prod.** | Will come from the Production tab. Shows N/A for now. |
+  | **Storage** | Stock in the storage unit. Shows 0 until the storage feature exists. |
+  | **Transit** | Stock shipped from suppliers. Will come from the Shipments tab; N/A for now. |
+  | **Production** | Stock being made. Will come from the Production tab; N/A for now. |
 
-- **Forecast**: units expected to sell in the next 60 days, with a **High / Medium / Low
-  confidence** badge (explained below).
+- **Forecast (90 days)**: units expected to sell in the next 90 days, with a
+  **High / Medium / Low confidence** badge (explained below).
 - **Units sold in last**: 7 days · 30 days · 3 months · 6 months · 1 year (today included).
 
 There are deliberately no totals across SKUs, because adding up different products doesn't
 mean anything useful. Hover over (or press and hold) any small label to see its full name.
-The asterisk footnote at the bottom explains the forecast in one paragraph.
+The asterisk footnote at the bottom explains the forecast, confidence and status in plain
+English.
 
 ### Products
 
@@ -125,15 +163,23 @@ One row per SKU: picture, SKU, Amazon title, ASIN and UK available stock.
 - **Search** by SKU or title (the list updates as you type).
 - **Show only ticked**: just the SKUs on the Stock tab.
 - **Show archived**: just the archived SKUs.
-- **Show in Stock** tick box: puts the SKU on the Stock tab. It saves immediately.
+- **Show in Stock** tick box: puts the SKU on the Stock tab (and the Overview). It saves
+  immediately.
 - **Archive icon** (box): asks "Archive [SKU]? It will be hidden from Products and Stock. You
   can restore it from Show archived." Archiving is for SKUs you no longer care about.
 - **Restore icon** (circular arrow, in Show archived): brings it back straight away, with its
   tick kept.
 
-Click a SKU to open its **SKU page**: picture, codes (ASIN, FNSKU, parent ASIN), listing
-status, current stock, units sold, recent stock updates, and a **Forecast** section. Pick
-7 days, 30 days, 3 months, 6 months or 1 year and press **See forecast** to see:
+Click a SKU to open its **SKU page**. It shows:
+- the picture;
+- its codes: ASIN, FNSKU, **GTIN** (or EAN / UPC, labelled with whichever Amazon has) and parent ASIN;
+- the listing status;
+- a **Stock status** box: days left, runs out, order by and suggested order;
+- current stock and units sold;
+- a **Forecast** section.
+
+In the Forecast section, pick 7 days, 30 days, 3 months, 6 months or 1 year and press
+**See forecast** to see:
 
 - the expected units;
 - the daily sales rate it's based on;
@@ -143,9 +189,11 @@ status, current stock, units sold, recent stock updates, and a **Forecast** sect
 ### Shipments and Production
 
 "Coming soon". Later they'll track stock on its way from suppliers, and stock being made, and
-feed the **Transit** and **In prod.** boxes on the Stock tab.
+feed the **Transit** and **Production** boxes on the Stock tab (and the stock status).
 
-### Settings (gear icon; admins and super admins only)
+### Settings (account menu; admins and super admins only)
+
+Open it from your initials in the top right → **Settings**.
 
 - **Logo**: upload a PNG, JPG or WebP (up to 2 MB). It replaces the word "Homiely" in the top
   bar and appears in emails. You can remove it again.
@@ -198,8 +246,25 @@ the stock covers it. If not, the run-out date is today plus that many days.
 7–8 points is **High**, 4–6 **Medium**, 0–3 **Low**. Less than 30 days of history is always
 **Low**.
 
-The forecast uses fixed defaults for now: lead time 60 days, safety stock 14 days, target
-cover 90 days, and the 180-day history window.
+**Status, days left and suggested order.** For each SKU:
+
+1. **Pipeline** = everything we have or have coming: Amazon available + reserved + inbound,
+   plus storage, transit and production (those three count as 0 until the features exist).
+2. **Days left** = pipeline ÷ the daily sales rate (the same rate as the forecast). For SKUs
+   sharing a barcode, the sales of all of them are added together, because they sell from
+   the same pile of stock.
+3. **Colour**: red under **60 days** (the lead time from China), orange under **90 days**
+   (the target cover), green otherwise.
+4. **Runs out** = today + days left. **Order by** = 60 days before that, so a new shipment
+   arrives in time. A date in the past means you're already late.
+5. **Suggested order** = enough for 60 + 90 = 150 days of sales, minus the pipeline, rounded
+   up (never below 0). That covers the wait for the shipment plus 90 days after it lands.
+
+SKUs that sold nothing in the last 180 days are green with "no recent sales". Shaky
+forecasts (Low confidence) keep their colour but say "check manually".
+
+The 60 and 90 can be changed with `LEAD_TIME_DAYS` and `TARGET_COVER_DAYS` in `.env` (see
+[section 7](#7-configuration-env)). The 180-day history window is fixed.
 
 ---
 
@@ -218,7 +283,7 @@ always at least one active super admin.
 
 ### Inviting someone
 
-1. Click the **gear** (Settings) → **Users** → **+ Invite someone**.
+1. Click your **initials** (top right) → **Settings** → **Users** → **+ Invite someone**.
 2. Enter their name, email and role, then **Invite**.
 3. They get an email with a link to choose a password. The link works **once** and expires
    after **72 hours**.
@@ -280,7 +345,8 @@ homiely-insights/
       amazon.py            talking to Amazon
       stock.py             stock figures and the shared-barcode rule
       sales.py             sales totals read from the database
-      forecast.py          forecast and confidence maths
+      forecast.py          forecast, confidence and stock status maths
+      trends.py            top movers and best sellers (Overview)
       accounts.py          roles, invites, password links, reset requests
       email.py             sending email
       ratelimit.py         login / reset limits
@@ -553,6 +619,8 @@ every setting with no real values. After changing `.env`, run `docker compose up
 | `SMTP_PASSWORD` | That mailbox's password (not your Hostinger account password). |
 | `SMTP_FROM` | What people see in "From", e.g. `Homiely <contact@homiely.com>`. The address must match `SMTP_USER`. |
 | `APP_BASE_URL` | The full address used in email links: `https://inventory.homiely.com`. |
+| `LEAD_TIME_DAYS` | Optional, default `60`. Days from ordering to stock arriving at Amazon: SKUs with fewer days of stock than this are red, and "order by" is this many days before the run-out date. |
+| `TARGET_COVER_DAYS` | Optional, default `90`. SKUs with fewer days of stock than this are orange; a suggested order covers this many days after it arrives. |
 | `UPLOAD_DIR` | Optional; where the logo is stored. Leave it out: the default (`/data/uploads`, the uploads volume) is right. |
 
 Amazon settings that aren't in `.env` (they're fixed in the code): region Europe;

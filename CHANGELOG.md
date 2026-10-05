@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+- **Stock status** (days of cover): every SKU gets a red / orange / green status from its
+  pipeline (Amazon available + reserved + inbound, plus storage, transit and production,
+  0 for now) divided by its daily sales rate: red under 60 days, orange under 90. Also its
+  run-out date, order-by date (run-out − 60 days) and suggested order (enough for 150 days
+  of sales, minus the pipeline, rounded up). No recent sales: green, "no recent sales".
+  Low-confidence forecasts show "check manually". `LEAD_TIME_DAYS` / `TARGET_COVER_DAYS`
+  settings (defaults 60 / 90).
+- **Overview** (every role): health counts, an "Action needed" list (most urgent first), a
+  90-day sales trend chart, top movers (30 days vs the previous 30) and the top 5 best sellers.
+- **Stock tab**: search box, sort (low stock first / best selling first), status dot on each
+  card, "Forecast (90 days)", and boxes Avail · Resv · Inbound · Unfulf. · Storage · Transit ·
+  Production.
+- **SKU page**: GTIN (or EAN / UPC) from the Catalog Items API, refreshed daily; a Stock status
+  box; the "Recent stock updates" table is gone.
+- **Settings** moved from the top bar into the account menu, above Log out (admins only).
+- Migration `0007` (`skus.gtin`, `skus.gtin_type`).
+
 ## v0.2.0 (2026-10-05)
 
 Web app basics, plus sales and forecasting (brought forward from v0.4).

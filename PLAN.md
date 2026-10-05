@@ -104,6 +104,7 @@ ENABLED_MARKETPLACES=UK
 ```
 
 - **`ENABLED_MARKETPLACES`** (comma-separated, default `UK`): the only marketplaces that are synced, shown and used in calculations. **FR is switched off for now.** All FR code stays in place, so setting `UK,FR` turns it back on with no code changes.
+- **Stock status:** `LEAD_TIME_DAYS` (default 60) and `TARGET_COVER_DAYS` (default 90), see section 8. Optional: the defaults are right unless the supply chain changes.
 - **Email:** `SMTP_HOST`, `SMTP_PORT` (587 = STARTTLS, 465 = SSL), `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` (e.g. `Homiely <no-reply@homiely.com>`), and `APP_BASE_URL` (e.g. `https://inventory.homiely.com`, used to build links in emails). If `SMTP_HOST` or `SMTP_FROM` is blank, nothing is emailed: invite and reset links are shown on screen to the person who created them, so nothing is blocked.
 - `UPLOAD_DIR` (optional, default `/data/uploads`): where uploaded files (the logo) are stored. In Docker this is the `uploads` volume, so they survive rebuilds and are **never in git**.
 - SP-API region: **Europe** (`https://sellingpartnerapi-eu.amazon.com`). One refresh token covers UK and FR.
@@ -117,12 +118,13 @@ ENABLED_MARKETPLACES=UK
 **products**: id, name, slug, sku_prefix, source_asin, merged_into_id, lead_time_days, safety_days, target_cover_days, active, notes
 - **Unused since v0.2.** The table and columns are kept in the database (not dropped) in case grouping comes back later. Nothing reads or writes them, and `skus.product_id` is no longer set.
 
-**skus**: id, product_id (unused), seller_sku (unique), asin, fnsku, title, variant_label (e.g. "10m Roll – Twin Pack"), ean, pack_qty (default 1), active, listing_status, parent_asin, is_parent, catalog_checked_at, show_in_overview, image_url
+**skus**: id, product_id (unused), seller_sku (unique), asin, fnsku, title, variant_label (e.g. "10m Roll – Twin Pack"), ean, pack_qty (default 1), active, listing_status, parent_asin, is_parent, catalog_checked_at, show_in_overview, image_url, gtin, gtin_type, archived
 - `listing_status`: `active` / `inactive` from the listings report (`NULL` = not in the report, e.g. a SKU only seen in FBA inventory).
 - `parent_asin`: the child's variation parent, from the Catalog Items API.
 - **Parent ASINs never appear anywhere.** Their rows (from the listings report) have `is_parent = true` and are excluded from every list, count and stock total, and can't be ticked.
 - **Which SKUs the app shows:** child SKUs in the listings report of an enabled marketplace (`listing_status` not `NULL`, `is_parent` false), active and inactive.
 - `show_in_overview` (default false): ticked on the Products tab ("Show in Stock"); only ticked SKUs appear on the **Stock** tab. (The column keeps its original name.)
+- `gtin` / `gtin_type`: the product barcode from the Catalog Items API (UK identifiers): the GTIN if Amazon has one, otherwise the EAN, otherwise the UPC; `gtin_type` says which (shown as the label on the SKU page). Refreshed by the daily listings sync.
 - `image_url`: the MAIN product image for the main marketplace (UK), about 200–500px wide, from the Catalog Items API. Refreshed by the daily listings sync. Pages fall back to a placeholder when it's missing or fails to load.
 
 **Shared barcodes** (worked out from `skus`):
@@ -189,8 +191,9 @@ All jobs work only on the marketplaces in `ENABLED_MARKETPLACES` (UK for now). T
 - Then refresh the catalog for ASINs not yet checked.
 
 **Catalog refresh** (runs at the end of both jobs)
-- Catalog Items API **2022-04-01** `searchCatalogItems`, `includedData=relationships,summaries,images`, up to 20 ASINs per call, first enabled marketplace.
+- Catalog Items API **2022-04-01** `searchCatalogItems`, `includedData=relationships,summaries,images,identifiers`, up to 20 ASINs per call, first enabled marketplace.
 - Record each child's `parent_asin` and flag parent ASINs (`is_parent`), so parents never appear. No products are created.
+- Store the GTIN (else EAN, else UPC) in `skus.gtin` / `gtin_type`.
 - Store the MAIN image for that marketplace in `skus.image_url`: the largest one 200–500px wide; if none, the smallest wider one; otherwise the largest available.
 
 **sync_sales**: daily at 06:00 UK time, covering the last 3 days (orders update after the fact)
@@ -235,7 +238,7 @@ velocity       = Σ weight[w] × weekly_rate[w]  /  Σ weight[w]   (over weeks t
 - The same plain-English explanation of the forecast and confidence appears as an asterisk footnote on the Stock tab and in the SKU page's Forecast section.
 - The 4-week half-life is a constant in code. It can become a setting later if needed.
 
-**Forecast for N days** (per SKU) = velocity × N, rounded to the nearest whole unit (halves round up). The Stock tab shows N = 60; the SKU page offers 7 days, 30 days, 3 months (90), 6 months (180) and 1 year (365).
+**Forecast for N days** (per SKU) = velocity × N, rounded to the nearest whole unit (halves round up). The Stock tab shows N = 90 ("Forecast (90 days)"); the SKU page offers 7 days, 30 days, 3 months (90), 6 months (180) and 1 year (365).
 
 **Does stock cover the period?** (SKU page)
 - Uses the SKU's current `amazon_stock` (below) and the **pool velocity**: the sum of the velocities of every SKU sharing its FNSKU, because they all sell from the same stock. That keeps the shared-barcode rule: the stock is counted once, against everything that sells from it.
@@ -257,25 +260,24 @@ amazon_stock = fulfillable + fc_processing + fc_transshipment + inbound_working 
 ```
 (Pending customer orders are already sold, so they are excluded.)
 
-**Pipeline (per SKU, all locations)**
+**Stock status: Option A, days of cover** (`stock_status()` in `services/forecast.py`, unit-tested). Two settings, with defaults in `app/config.py` (overridable in `.env`): **lead time `LEAD_TIME_DAYS` = 60** and **target cover `TARGET_COVER_DAYS` = 90**.
 ```
-pipeline = amazon_UK + amazon_FR + storage + in-transit shipment units (status planned/in_transit)
+pipeline        = Amazon available + reserved + inbound + storage + transit + production
+                  (storage, transit and production are 0 until those features exist)
+days left       = pipeline ÷ daily sales rate (the forecast's velocity above)
+status          = 🔴 red     if days left < lead time (60)
+                  🟠 orange  if days left < target cover (90)
+                  🟢 green   otherwise
+run-out date    = today + days left (whole days)
+order-by date   = run-out date − lead time (60)
+suggested order = daily rate × (lead time + target cover) − pipeline, at least 0, rounded up
 ```
+- **No sales** in the history window (rate 0): green, shown as "no recent sales", no dates, suggested order 0.
+- **Low-confidence** forecasts keep their colour but show a small "check manually" note.
+- **Shared barcodes:** SKUs sharing an FNSKU share one pile of stock, so days left uses the **combined** sales rate of every SKU on that FNSKU against the SKU's (shared) pipeline.
+- Shown as a coloured dot (with the label Order now / Order soon / OK) on each Stock card, on the SKU page and in the Overview.
 
-**Outputs per SKU**
-- days of cover (Amazon only, per marketplace) = amazon_stock / velocity_for_that_marketplace
-- days of cover (total) = pipeline / total_velocity
-- predicted run-out date
-- **Status**
-  - 🔴 **Order now**: total cover < lead_time + safety_days
-  - 🟠 **Order soon**: total cover < lead_time + safety_days + 14
-  - 🟢 **Healthy**: otherwise
-- **Top up from storage**: Amazon cover in a marketplace < 21 days AND storage > 0. Suggest how many units to send.
-- **Suggested China order quantity**
-  ```
-  max(0, total_velocity × (lead_time + safety_days + target_cover_days) − pipeline)
-  ```
-  Round up to a whole number.
+**Later (with Storage and Shipments):** fill storage and transit into the pipeline; "top up from storage" when Amazon cover in a marketplace is under 21 days and storage > 0.
 
 There are no product-level figures: status, cover and order quantities are per SKU. (SKUs sharing an FNSKU share their pool's stock and velocity.)
 
@@ -286,25 +288,32 @@ There are no product-level figures: status, cover and order quantities are per S
 **Top bar:**
 - Left: the **logo** (uploaded in Settings; the text "Homiely" if none), linking to the Overview. 32px tall on phones, 40px on desktop.
 - Tabs: **Stock · Products · Shipments · Production** (Shipments and Production are "Coming soon" placeholders for now). The active tab is clearly highlighted (coloured underline and background); SKU pages count as Products. On a phone the tabs sit on their own row underneath, sharing the full width; below 340px wide they fold into a compact menu, so the page never scrolls sideways.
-- Right: a **notification bell** with an unread count (password reset requests, for super admins), a **gear icon** for **Settings** (admins and super admins only), and an **account menu** showing the user's initials (plus name and role on wide screens). The menu shows name, role and email, and **Log out**. It works without JavaScript.
+- Right: a **notification bell** with an unread count (password reset requests, for super admins), and an **account menu** showing the user's initials (plus name and role on wide screens). The menu shows name, role and email, then **Settings** (admins and super admins only), then **Log out**. It works without JavaScript.
 
 **SKU row layout** (used on Products and Stock): the product's Amazon image in a square on the left (a placeholder if there's none or it fails to load), the **seller SKU in bold** (links to the SKU page), the Amazon title underneath in smaller grey text cut to one line, then small details. Inactive listings are marked "Inactive" and faded.
 
 1. **Login**, with a **Forgot your password?** link. **Forgot password** asks for an email and always shows the same neutral message. **Set password** (from an invite or reset link) asks for the new password twice (at least 10 characters).
-2. **Overview** (`/`): a placeholder for future charts ("Charts coming soon"), linking to the Stock tab.
-3. **Stock** (`/stock`): SKUs ticked "Show in Stock" on the Products tab, except archived ones, one card per SKU in the SKU row layout. **No totals** across SKUs. Each card shows:
-   - **Stock** in small boxes (3 per row on a phone, 6 on desktop) with short labels and the full name as a tooltip: **Avail** (Available), **Resv** (Reserved), **Inbound**, **Unfulf.** (Unfulfillable), **Transit** (In transit) and **In prod.** (In production). The last two show "N/A" until the Shipments and Production tabs exist. Every label fits on one line, uncut, at 360px wide.
-   - **Forecast**: units expected to sell in the next 60 days, with a **High / Medium / Low confidence** badge (section 8).
+2. **Overview** (`/`, every role): based on the SKUs ticked "Show in Stock" and not archived.
+   - **Health summary**: counts of red · orange · green.
+   - **Action needed**: red then orange SKUs, most urgent (fewest days left) first. Each row: image, SKU, status dot, days left, run-out date, order-by date, suggested order; clicking opens the SKU page.
+   - **Sales trend**: a Chart.js line chart of total units sold per day, last 90 days.
+   - **Top movers**: biggest rises and drops in units sold, last 30 days vs the previous 30 days, with % change ("new" when nothing sold before). SKUs with fewer than 5 units in both periods are ignored. Up to 5 each.
+   - **Best sellers**: top 5 SKUs by units sold in the last 30 days.
+   - If nothing is ticked: a friendly message (linking to Products for admins).
+3. **Stock** (`/stock`): SKUs ticked "Show in Stock" on the Products tab, except archived ones, one card per SKU in the SKU row layout. **No totals** across SKUs. At the top: a **search box** (SKU or title, filters as you type) and a **sort** dropdown: **Low stock first** (fewest days left; SKUs with no recent sales last) or **Best selling first** (most units sold in the last 30 days). Each card shows:
+   - **Status**: the coloured dot and label, days left and run-out date (or "no recent sales"), and "check manually" for low-confidence forecasts.
+   - **Stock** in small boxes (3 per row on a phone, 4 on wider screens) with short labels and the full name as a tooltip, in this order: **Avail** (Available), **Resv** (Reserved), **Inbound**, **Unfulf.** (Unfulfillable), **Storage** (0 for now), **Transit** (In transit) and **Production** (In production). Transit and Production show "N/A" until the Shipments and Production tabs exist. Every label fits on one line, uncut, at 360px wide.
+   - **Forecast (90 days)**: units expected to sell in the next 90 days, with a **High / Medium / Low confidence** badge (section 8).
    - **Units sold in last**: 7 days · 30 days · 3 months · 6 months · 1 year (today included); 3 boxes per row on a phone. The SKU page shows the same boxes with the same wording.
    - A note when the SKU shares a barcode (and so its stock) with another SKU.
-   - At the bottom of the page, a short grey footnote marked with an asterisk, explaining in plain English how the forecast and confidence are worked out.
+   - At the bottom of the page, a short grey footnote marked with an asterisk, explaining in plain English how the forecast, confidence and status are worked out.
    - If nothing is ticked: a friendly message (linking to the Products tab for admins).
 4. **Products** (`/products`): every child SKU listed on Amazon UK (active and inactive), one row per SKU, no grouping. Each row: SKU row layout with ASIN and current UK available stock. For admins and super admins, the right of each row has:
    - a **"Show in Stock"** tick box that saves immediately (htmx, no save button; if saving fails, the box flips back and says so);
    - a small **archive icon** (tooltip "Archive"). It opens a confirmation window: "Archive [SKU]? It will be hidden from Products and Stock. You can restore it from Show archived." Confirming removes the row straight away.
 
    At the top: a search box (SKU or title, filters as you type), **"Show only ticked"**, and **"Show archived"**, which lists only archived SKUs, each with a small **restore icon** (tooltip "Restore", no confirmation needed). There is no bulk selection. Inventory managers see the same list without any of these controls. Click a SKU → SKU detail.
-5. **SKU detail**: image, key numbers (ASIN, FNSKU, listing status, parent ASIN), an "Archived" badge if archived, current stock, SKUs sharing its barcode or ASIN, **Units sold in last** (same boxes as the Stock tab), and recent stock updates (a compact table that fits a phone). At the bottom, a **Forecast** section: a dropdown (7 days, 30 days, 3 months, 6 months, 1 year) and a **See forecast** button (htmx; without JavaScript the page reloads with the result). It shows:
+5. **SKU detail**: image, key numbers (ASIN, FNSKU, **GTIN** / EAN / UPC (labelled by type), listing status, parent ASIN), an "Archived" badge if archived, a **Stock status** box (status dot and label, days left, runs out, order by, suggested order, the pipeline it's based on, and "check manually" when relevant), current stock, SKUs sharing its barcode or ASIN, and **Units sold in last** (same boxes as the Stock tab). There is no stock-history table. At the bottom, a **Forecast** section: a dropdown (7 days, 30 days, 3 months, 6 months, 1 year) and a **See forecast** button (htmx; without JavaScript the page reloads with the result). It shows:
    - the expected units for that period, with the confidence badge;
    - the daily sales rate behind it;
    - a one-line plain-English explanation;
@@ -315,7 +324,7 @@ There are no product-level figures: status, cover and order quantities are per S
 7. **Storage** (later): every SKU with its current storage quantity and "last counted" date. Inline edit to enter a new count. A **Send to Amazon** button per SKU (units + marketplace) that records a `sent_to_amazon` movement.
 8. **Shipments** (`/shipments`, "Coming soon" for now): list (in transit first) and a form: reference, supplier, ship date, ETA (pre-filled from the 60-day lead time), and lines of SKU + units + destination. "Mark arrived" button. Arrival of STORAGE lines creates `received` movements automatically. FBA lines don't change storage; Amazon's own numbers take over once received. Feeds "Transit" on the Stock tab.
 9. **Production** (`/production`, "Coming soon" for now): stock being made at the supplier. Feeds "In production" on the Stock tab.
-10. **Settings** (the gear icon; admins and super admins only):
+10. **Settings** (in the account menu; admins and super admins only):
     - **Logo**: upload a PNG, JPG/JPEG or WebP (max 2 MB, checked by the file's real contents, not just its name), with a preview before uploading and a "Remove logo" option.
     - **Users**:
       - **Invite** (name, email, role).
@@ -385,8 +394,8 @@ The server uses a **read-only GitHub deploy key**.
 - Done when: stock totals include storage and on-the-way units.
 
 **v0.4: Reorder logic**
-- (Sales sync, the weighted sales rate, forecasts, cover and run-out dates were done in v0.2.)
-- Total cover including storage and shipments, statuses, top-up and reorder suggestions, SKU sales chart, Overview charts.
+- (Done early: sales sync, the weighted sales rate, forecasts, cover and run-out dates in v0.2; stock status (red / orange / green), order-by dates, suggested order quantities and the Overview health, action list, sales trend chart, top movers and best sellers after v0.2.0.)
+- Still to do: storage and shipments counted in the pipeline, top-up-from-storage suggestions, a per-SKU sales chart.
 - Done when: every SKU shows a status and a suggested order quantity, and the forecast tests pass.
 
 **Later (not now):**
