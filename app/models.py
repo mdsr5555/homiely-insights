@@ -433,8 +433,7 @@ class PurchaseOrder(Base):
     )
     # Stage 1 (finding a supplier): who's on it, and the targets they're working to.
     assignee_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
-    target_unit_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
-    target_date: Mapped[dt.date | None] = mapped_column(Date)
+    target_date: Mapped[dt.date | None] = mapped_column(Date)  # target unit prices are per line
     # The Asana task for the assignee (or why it couldn't be made).
     asana_task_gid: Mapped[str | None] = mapped_column(String(40))
     asana_task_url: Mapped[str | None] = mapped_column(String(500))
@@ -456,7 +455,15 @@ class PurchaseOrder(Base):
     # Extra charges on top of the goods, in the order currency (rarely used). The order
     # total, and so the deposit and balance, include them.
     labelling_fee: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), server_default="0")
+    # The platform fee is a fixed amount or a % of the goods total (platform_fee_type).
     platform_fee: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), server_default="0")
+    platform_fee_type: Mapped[str] = mapped_column(String(10), default="amount", server_default="amount")
+    # When the order was marked Ready for shipment (shipments can't be dispatched before it).
+    ready_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    # A super admin moved it on with "Override for testing": shown with a TEST badge and left
+    # out of Stock, Production, Transit, forecasts and the Overview.
+    is_test: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    test_reason: Mapped[str | None] = mapped_column(Text)
     expected_ready_date: Mapped[dt.date | None] = mapped_column(Date)
     notes: Mapped[str | None] = mapped_column(Text)
     packaging_notes: Mapped[str | None] = mapped_column(Text)
@@ -521,8 +528,16 @@ class PurchaseOrder(Base):
         return sum((line.line_total for line in self.lines), Decimal("0"))
 
     @property
+    def platform_fee_amount(self) -> Decimal:
+        """The platform fee in money: the amount, or its % of the goods total."""
+        value = self.platform_fee or Decimal("0")
+        if self.platform_fee_type == "percent":
+            return (self.goods_total * value / 100).quantize(Decimal("0.01"))
+        return value
+
+    @property
     def fees_total(self) -> Decimal:
-        return (self.labelling_fee or Decimal("0")) + (self.platform_fee or Decimal("0"))
+        return (self.labelling_fee or Decimal("0")) + self.platform_fee_amount
 
     @property
     def total_value(self) -> Decimal:
@@ -573,6 +588,8 @@ class PurchaseOrderLine(Base):
     split_amazon_uk: Mapped[int | None] = mapped_column(Integer)
     split_amazon_fr: Mapped[int | None] = mapped_column(Integer)
     split_private_uk: Mapped[int | None] = mapped_column(Integer)
+    # What we hoped to pay (USD), set on the New order form; compared with the agreed price.
+    target_unit_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
     # Units on this order's shipments (not cancelled), kept in step by the app.
     shipped_units: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
@@ -677,6 +694,19 @@ class DdpDestinationLine(Base):
     sku: Mapped[Sku] = relationship()
 
 
+class FormSubmission(Base):
+    """A one-time form token that has been used: a repeated submission (a double click, a
+    resent request) gets the first one's result instead of making another record."""
+
+    __tablename__ = "form_submissions"
+
+    token: Mapped[str] = mapped_column(String(64), primary_key=True)
+    purpose: Mapped[str] = mapped_column(String(40))
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    result: Mapped[str | None] = mapped_column(Text)  # where the first submission went (or its JSON)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class Activity(Base):
     """One entry in an order's (or shipment's) activity log: what happened, who, when.
 
@@ -772,7 +802,7 @@ class Shipment(Base):
     vessel: Mapped[str | None] = mapped_column(String(200))
     voyage: Mapped[str | None] = mapped_column(String(100))
     dispatch_date: Mapped[dt.date | None] = mapped_column(Date)
-    eta: Mapped[dt.date | None] = mapped_column(Date)  # the default for each leg
+    eta: Mapped[dt.date | None] = mapped_column(Date)  # the earliest leg ETA (kept in step; for sorting)
     notes: Mapped[str | None] = mapped_column(Text)
     # Kept in step with the legs (the earliest leg status), or Cancelled for the whole shipment.
     status: Mapped[str] = mapped_column(String(20), default="booked", server_default="booked")
@@ -819,6 +849,13 @@ class Shipment(Base):
     @property
     def received_legs(self) -> int:
         return sum(1 for leg in self.legs if leg.status == "received")
+
+    @property
+    def eta_range(self) -> tuple[dt.date | None, dt.date | None]:
+        """Earliest and latest ETA of the destinations still on the way (all of them if none is)."""
+        legs = [leg for leg in self.legs if leg.status != "received"] or list(self.legs)
+        etas = sorted(leg.eta for leg in legs if leg.eta)
+        return (etas[0], etas[-1]) if etas else (None, None)
 
     @property
     def progress_label(self) -> str:
