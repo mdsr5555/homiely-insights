@@ -255,6 +255,23 @@ class LegInput:
     leg_id: int | None = None  # an existing leg being edited
 
 
+def check_cartons(cartons: Sequence[CartonInput], label: str) -> None:
+    """A destination's cartons: at least one size, each with a number of cartons (1 or more),
+    all three dimensions and the weight per carton, above 0."""
+    if not cartons:
+        raise ShipmentError(
+            f"{label}: add its cartons (how many, L × W × H in cm and kg per carton). "
+            "Every destination with units needs at least one carton size."
+        )
+    for k, group in enumerate(cartons, 1):
+        values = (group.cartons, group.length, group.width, group.height, group.weight_kg)
+        if any(v is None or v <= 0 for v in values):
+            raise ShipmentError(
+                f"{label}, carton size {k}: enter the number of cartons, all three dimensions and the "
+                "weight per carton (each above 0)."
+            )
+
+
 def check_legs(order: PurchaseOrder, legs: Sequence[LegInput], exclude_id: int | None = None, locked: Mapping[int, int] | None = None) -> None:
     """At least one leg, each with units; across all legs a SKU can't ship more than is
     left on the order. `locked`: units already on received legs (they can't change)."""
@@ -269,7 +286,9 @@ def check_legs(order: PurchaseOrder, legs: Sequence[LegInput], exclude_id: int |
         if leg.destination not in SHIPMENT_DESTINATIONS:
             raise ShipmentError(f"Destination {n}: choose Amazon UK, Amazon FR or Private UK.")
         if not any(units > 0 for units in leg.contents.values()):
-            raise ShipmentError(f"Destination {n} ({SHIPMENT_DESTINATIONS[leg.destination]}): add at least one unit.")
+            raise ShipmentError(
+                f"Destination {n} ({SHIPMENT_DESTINATIONS[leg.destination]}): add at least one unit, or remove this destination."
+            )
         for sku_id, units in leg.contents.items():
             if units < 0:
                 raise ShipmentError("Units can't be negative.")
@@ -278,6 +297,7 @@ def check_legs(order: PurchaseOrder, legs: Sequence[LegInput], exclude_id: int |
             totals[sku_id] += units
         if len(leg.cartons) > MAX_CARTON_GROUPS:
             raise ShipmentError(f"Destination {n}: up to {MAX_CARTON_GROUPS} carton sizes.")
+        check_cartons(leg.cartons, f"Destination {n} ({SHIPMENT_DESTINATIONS[leg.destination]})")
     for sku_id, units in totals.items():
         if units > remaining.get(sku_id, 0):
             raise ShipmentError(
@@ -462,6 +482,12 @@ def receive_leg(session: Session, leg: ShipmentLeg, received: Mapping[int, int],
 # ---------------------------------------------------------------- Stock tab figures
 
 
+def _test_order_ids():
+    """Orders a super admin moved on with "Override for testing": left out of every figure."""
+    return select(PurchaseOrder.id).where(PurchaseOrder.is_test.is_(True))
+
+
+
 def transit_units(session: Session, sku_ids: Sequence[int]) -> dict[int, int]:
     """sku_id -> units on legs not yet received (of shipments not cancelled), except Amazon
     legs that Amazon already counts as inbound (they're in the Inbound figure instead)."""
@@ -479,6 +505,7 @@ def transit_units(session: Session, sku_ids: Sequence[int]) -> dict[int, int]:
             ShipmentLine.sku_id.in_(sku_ids),
             ShipmentLeg.status.in_(TRANSIT_STATUSES),
             Shipment.status != "cancelled",
+            Shipment.order_id.not_in(_test_order_ids()),
         )
     )
     for sku_id, units, destination, fba_id, amazon_status in rows:
@@ -490,7 +517,9 @@ def transit_units(session: Session, sku_ids: Sequence[int]) -> dict[int, int]:
     # inbound (the same as shipment legs). Units on no destination still count, so nothing
     # drops out of the pipeline.
     ddp_left: dict[tuple[int, int], int] = defaultdict(int)  # (order id, sku id) -> units
-    ready_ddp = (PurchaseOrder.status == "ready_for_shipment", PurchaseOrder.incoterm == "DDP")
+    ready_ddp = (
+        PurchaseOrder.status == "ready_for_shipment", PurchaseOrder.incoterm == "DDP", PurchaseOrder.is_test.is_(False)
+    )
     for order_id, sku_id, units in session.execute(
         select(PurchaseOrderLine.order_id, PurchaseOrderLine.sku_id, PurchaseOrderLine.units)
         .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderLine.order_id)
@@ -527,6 +556,7 @@ def missing_fba_ids(session: Session, sku_ids: Sequence[int]) -> dict[int, list[
             ShipmentLine.sku_id.in_(sku_ids),
             ShipmentLeg.status.in_(TRANSIT_STATUSES),
             Shipment.status != "cancelled",
+            Shipment.order_id.not_in(_test_order_ids()),
             ShipmentLeg.destination.in_(AMAZON_DESTINATIONS),
             ShipmentLeg.fba_shipment_id.is_(None),
         )
@@ -543,6 +573,7 @@ def missing_fba_ids(session: Session, sku_ids: Sequence[int]) -> dict[int, list[
         .where(
             DdpDestinationLine.sku_id.in_(sku_ids),
             PurchaseOrder.status.in_(("in_production", "ready_for_shipment")),
+            PurchaseOrder.is_test.is_(False),
             DdpDestination.destination.in_(AMAZON_DESTINATIONS),
             DdpDestination.fba_shipment_id.is_(None),
             DdpDestination.received_at.is_(None),
@@ -559,9 +590,18 @@ def storage_units(session: Session, sku_ids: Sequence[int]) -> dict[int, int]:
     totals: dict[int, int] = dict.fromkeys(sku_ids, 0)
     if not sku_ids:
         return totals
+    test_orders = _test_order_ids()
     rows = session.execute(
         select(StorageMovement.sku_id, StorageMovement.type, StorageMovement.quantity)
-        .where(StorageMovement.sku_id.in_(sku_ids))
+        .where(
+            StorageMovement.sku_id.in_(sku_ids),
+            # Units received on test orders (or their shipments) don't count.
+            or_(StorageMovement.order_id.is_(None), StorageMovement.order_id.not_in(test_orders)),
+            or_(
+                StorageMovement.shipment_id.is_(None),
+                StorageMovement.shipment_id.not_in(select(Shipment.id).where(Shipment.order_id.in_(test_orders))),
+            ),
+        )
         .order_by(StorageMovement.created_at, StorageMovement.id)
     )
     for sku_id, kind, quantity in rows:
@@ -575,7 +615,10 @@ def shipments_for_sku(session: Session, sku_id: int) -> list[tuple[Shipment, int
         select(Shipment, func.sum(ShipmentLine.units))
         .join(ShipmentLeg, ShipmentLeg.shipment_id == Shipment.id)
         .join(ShipmentLine, ShipmentLine.leg_id == ShipmentLeg.id)
-        .where(ShipmentLine.sku_id == sku_id, ShipmentLeg.status.in_(TRANSIT_STATUSES), Shipment.status != "cancelled")
+        .where(
+            ShipmentLine.sku_id == sku_id, ShipmentLeg.status.in_(TRANSIT_STATUSES), Shipment.status != "cancelled",
+            Shipment.order_id.not_in(_test_order_ids()),
+        )
         .group_by(Shipment.id)
         .order_by(Shipment.eta.is_(None), Shipment.eta, Shipment.id)
     ).all()

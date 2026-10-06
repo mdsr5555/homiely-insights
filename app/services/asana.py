@@ -84,7 +84,7 @@ def _price(order: PurchaseOrder, value: Decimal | None) -> str:
 
 
 def _date(value) -> str:
-    return f"{value:%d %b %Y}" if value else "–"
+    return f"{value:%d/%m/%Y}" if value else "–"
 
 
 def _sku_list(order: PurchaseOrder) -> str:
@@ -98,13 +98,14 @@ def task_name(order: PurchaseOrder) -> str:
 
 def task_notes(order: PurchaseOrder, link: str) -> str:
     lines = [f"Find a supplier for {order.po_number}.", "", "SKUs:"]
-    lines += [f"- {line.sku.seller_sku} × {line.units:,}" + (f" ({line.sku.title})" if line.sku.title else "")
-              for line in order.lines]
+    for line in order.lines:
+        text = f"- {line.sku.seller_sku} × {line.units:,}" + (f" ({line.sku.title})" if line.sku.title else "")
+        if line.target_unit_price is not None:
+            text += f", target unit price ${line.target_unit_price.normalize():f}"
+        lines.append(text)
     targets = []
-    if order.target_unit_price is not None:
-        targets.append(f"Target unit price: {order.target_unit_price.normalize():f}")
     if order.target_date:
-        targets.append(f"Target date: {order.target_date:%d %b %Y}")
+        targets.append(f"Target date: {order.target_date:%d/%m/%Y}")
     if targets:
         lines += ["", *targets]
     if order.notes:
@@ -130,9 +131,9 @@ def shipments_section(order: PurchaseOrder) -> str:
         return "\n".join(rows)
     rows = ["Shipments:"]
     for shipment in order.shipments:
-        legs = "; ".join(f"{leg.destination_label} {leg.total_units:,} units ({leg.status_label.lower()})"
+        legs = "; ".join(f"{leg.destination_label} {leg.total_units:,} units ({leg.status_label.lower()}, ETA {_date(leg.eta)})"
                          for leg in shipment.legs)
-        rows.append(f"- {shipment.shipment_number} ({shipment.status_label}, ETA {_date(shipment.eta)}): {legs}")
+        rows.append(f"- {shipment.shipment_number} ({shipment.status_label}): {legs}")
     if len(rows) == 1:
         rows.append("- none yet")
     return "\n".join(rows)
@@ -147,12 +148,16 @@ def submitted_comment(order: PurchaseOrder, by: str) -> str:
     rows.append(f"Supplier: {order.supplier.name if order.supplier else '–'}")
     rows.append(f"Incoterm: {order.incoterm or '–'}")
     rows.append("Lines:")
-    rows += [f"- {line.sku.seller_sku} × {line.units:,} at {_price(order, line.unit_price)} = {_money(order, line.line_total)}"
-             for line in order.lines]
+    for line in order.lines:
+        text = f"- {line.sku.seller_sku} × {line.units:,} at {_price(order, line.unit_price)} = {_money(order, line.line_total)}"
+        if line.target_unit_price is not None:
+            text += f" (target ${line.target_unit_price.normalize():f})"
+        rows.append(text)
     if order.labelling_fee:
         rows.append(f"Labelling fee: {_money(order, order.labelling_fee)}")
-    if order.platform_fee:
-        rows.append(f"Platform fee: {_money(order, order.platform_fee)}")
+    if order.platform_fee_amount:
+        percent = f" ({order.platform_fee.normalize():f}% of the goods)" if order.platform_fee_type == "percent" else ""
+        rows.append(f"Platform fee: {_money(order, order.platform_fee_amount)}{percent}")
     rows.append(f"Total: {_money(order, order.total_value)} ({order.currency})")
     rows.append(f"Expected ready: {_date(order.expected_ready_date)}")
     rows.append(f"Order: {_link(order)}")

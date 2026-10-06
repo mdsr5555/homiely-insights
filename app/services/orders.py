@@ -8,7 +8,7 @@ import secrets
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.models import (
     CANCELLABLE_ORDER_STATUSES,
+    ORDER_STATUS_FLOW,
     ORDER_STATUSES,
     PRODUCTION_STATUSES,
     PurchaseOrder,
@@ -111,6 +112,7 @@ class LineInput:
     split_amazon_uk: int | None = None
     split_amazon_fr: int | None = None
     split_private_uk: int | None = None
+    target_unit_price: Decimal | None = None  # USD, set on the New order form
 
 
 @dataclass
@@ -128,6 +130,7 @@ class LineForm:
     uk: list[str] = field(default_factory=list)
     fr: list[str] = field(default_factory=list)
     private: list[str] = field(default_factory=list)
+    target: list[str] = field(default_factory=list)  # target unit price (USD)
 
 
 def parse_lines(form: LineForm, allowed_sku_ids: set[int], require_price: bool = True) -> list[LineInput]:
@@ -170,6 +173,7 @@ def parse_lines(form: LineForm, allowed_sku_ids: set[int], require_price: bool =
             split_amazon_uk=_int(cell(form.uk, i), f"Line {n}: Amazon UK units"),
             split_amazon_fr=_int(cell(form.fr, i), f"Line {n}: Amazon FR units"),
             split_private_uk=_int(cell(form.private, i), f"Line {n}: Private UK units"),
+            target_unit_price=_decimal(cell(form.target, i), f"Line {n}: target unit price"),
         )
         problem = split_problem(line.units, line.split_amazon_uk, line.split_amazon_fr, line.split_private_uk)
         if problem:
@@ -231,6 +235,8 @@ def set_status(session: Session | None, order: PurchaseOrder, status: str, user:
         message = f"Status: {order_status_label(old)} → {ORDER_STATUSES[status]}"
     log(order, "status", message, user, from_status=old, to_status=status)
     order.status = status
+    if status == "ready_for_shipment":
+        order.ready_at = datetime.now(UTC)  # shipments can't be dispatched before this day
     return True
 
 
@@ -262,6 +268,45 @@ def check_status_change(user, order: PurchaseOrder, status: str) -> None:
         raise OrderError("Choose a status.")
     if is_backwards(order.status, status) and not can(user, "move_order_backwards"):
         raise OrderError("Only super admins can move an order back to an earlier status.")
+
+
+def production_problems(order: PurchaseOrder) -> list[str]:
+    """What the order still lacks to be In production (what the Move to production form
+    checks). Empty when it has everything."""
+    missing = []
+    if order.supplier_id is None:
+        missing.append("a supplier")
+    if order.order_date is None:
+        missing.append("an order date")
+    if not order.currency:
+        missing.append("a currency")
+    if not order.incoterm:
+        missing.append("an incoterm")
+    if not order.lines or any(line.unit_price is None for line in order.lines):
+        missing.append("a unit price on every line")
+    if order.incoterm == "DDP":
+        if not order.ddp_destinations:
+            missing.append("its DDP delivery destinations")
+        elif any(d.needs_fba_id for d in order.ddp_destinations):
+            missing.append("an FBA shipment ID for each Amazon delivery destination")
+    return missing
+
+
+def ready_problems(order: PurchaseOrder) -> list[str]:
+    """What the order still lacks to be Ready for shipment (Mark ready for shipment's checks)."""
+    missing = production_problems(order)
+    if order.incoterm == "DDP" and not (order.ddp_dispatch_date and order.ddp_eta):
+        missing.append("the DDP dispatch date and ETA")
+    return missing
+
+
+def forward_path(old: str, new: str) -> list[str]:
+    """The statuses an order passes through moving forwards from `old` to `new` (not
+    including `old`); empty if it isn't a forward move along the normal flow."""
+    if old not in ORDER_STATUS_FLOW or new not in ORDER_STATUS_FLOW:
+        return []
+    start, end = ORDER_STATUS_FLOW.index(old), ORDER_STATUS_FLOW.index(new)
+    return list(ORDER_STATUS_FLOW[start + 1:end + 1]) if end > start else []
 
 
 def can_submit(user, order: PurchaseOrder) -> bool:
@@ -307,6 +352,7 @@ def production_units(session: Session, sku_ids: Sequence[int]) -> dict[int, int]
         .where(
             PurchaseOrderLine.sku_id.in_(sku_ids),
             PurchaseOrder.status.in_(PRODUCTION_STATUSES),
+            PurchaseOrder.is_test.is_(False),  # test orders never count in stock figures
             or_(
                 PurchaseOrder.status != "ready_for_shipment",
                 PurchaseOrder.incoterm.is_(None),
@@ -324,7 +370,7 @@ def orders_for_sku(session: Session, sku_id: int, statuses: Sequence[str] = OPEN
     rows = session.execute(
         select(PurchaseOrder, func.sum(PurchaseOrderLine.units))
         .join(PurchaseOrderLine, PurchaseOrderLine.order_id == PurchaseOrder.id)
-        .where(PurchaseOrderLine.sku_id == sku_id, PurchaseOrder.status.in_(statuses))
+        .where(PurchaseOrderLine.sku_id == sku_id, PurchaseOrder.status.in_(statuses), PurchaseOrder.is_test.is_(False))
         .group_by(PurchaseOrder.id)
         .order_by(PurchaseOrder.expected_ready_date.is_(None), PurchaseOrder.expected_ready_date, PurchaseOrder.id)
     ).all()

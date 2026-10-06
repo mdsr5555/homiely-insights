@@ -38,6 +38,7 @@ PERMISSIONS = {
     "remove_attachments": {"super_admin", "admin"},
     "change_order_status": {"super_admin", "admin"},  # Change status (admins: forwards only)
     "move_order_backwards": {"super_admin"},  # ...backwards too, or reopen a cancelled order
+    "override_status": {"super_admin"},  # Change status with "Override for testing" (makes a TEST order)
     "delete_orders": {"super_admin"},  # delete an order at any status (with its shipments)
     # Shipments: everyone creates, edits and receives them.
     "edit_shipments": {"super_admin", "admin", "inventory_manager"},

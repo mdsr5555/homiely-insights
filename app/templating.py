@@ -1,4 +1,5 @@
 """Jinja2 setup shared by all routes."""
+import secrets
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -48,28 +49,34 @@ def _local(value: datetime) -> datetime:
     return value.astimezone(ZoneInfo(get_settings().timezone))
 
 
+# Dates are UK style everywhere: DD/MM/YYYY (services/dates.py).
+
+
 def _localtime(value: datetime | None) -> str:
-    """2 Oct 2026, 14:05"""
+    """02/10/2026 14:05"""
     if value is None:
         return "never"
-    local = _local(value)
-    return f"{local.day} {local:%b %Y, %H:%M}"
+    return f"{_local(value):%d/%m/%Y %H:%M}"
 
 
 def _shorttime(value: datetime | None) -> str:
-    """2 Oct 14:05 (fits narrow phone tables)."""
-    if value is None:
-        return "never"
-    local = _local(value)
-    return f"{local.day} {local:%b %H:%M}"
+    """02/10/2026 14:05 (the same as localtime; kept for the narrow tables that use it)."""
+    return _localtime(value)
 
 
-def _shortdate(value: date | None) -> str:
-    """28 Oct (or 28 Oct 2027 when it isn't this year)."""
+def _shortdate(value: date | datetime | None) -> str:
+    """28/10/2026"""
     if value is None:
         return "–"
-    this_year = datetime.now(ZoneInfo(get_settings().timezone)).year
-    return f"{value.day} {value:%b}" + (f" {value.year}" if value.year != this_year else "")
+    if isinstance(value, datetime):
+        value = _local(value).date()
+    return f"{value:%d/%m/%Y}"
+
+
+def _form_token() -> str:
+    """A one-time token for a form (hidden input "form_token"): a second submission with the
+    same token is recognised as a repeat (services/idempotency.py)."""
+    return secrets.token_urlsafe(18)
 
 
 templates = Jinja2Templates(
@@ -79,6 +86,9 @@ templates.env.filters["num"] = _num
 templates.env.filters["localtime"] = _localtime
 templates.env.filters["shorttime"] = _shorttime
 templates.env.filters["shortdate"] = _shortdate
+templates.env.filters["ukdate"] = _shortdate
+templates.env.globals["form_token"] = _form_token
+templates.env.globals["DATE_HINT"] = "DD/MM/YYYY"
 # Available in every template and macro.
 templates.env.globals["CHANNEL_LABELS"] = CHANNEL_LABELS
 templates.env.globals["PERIOD_LABELS"] = PERIODS

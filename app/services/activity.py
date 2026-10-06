@@ -51,7 +51,7 @@ def show(value) -> str:
     if isinstance(value, bool):
         return "Yes" if value else "No"
     if isinstance(value, date):
-        return f"{value.day} {value:%b %Y}"
+        return f"{value:%d/%m/%Y}"
     if isinstance(value, Decimal):
         text = format(value, "f")
         return text.rstrip("0").rstrip(".") if "." in text else text
@@ -87,7 +87,6 @@ def order_snapshot(order: PurchaseOrder) -> dict[str, object]:
         "Incoterm": order.incoterm,
         "Free delivery to forwarder": order.free_delivery_to_forwarder,
         "Expected ready date": order.expected_ready_date,
-        "Target unit price": order.target_unit_price,
         "Target date": order.target_date,
         "Deposit": (
             f"{show(order.deposit_value)}%" if order.deposit_type == "percent" and order.deposit_value is not None
@@ -101,7 +100,9 @@ def order_snapshot(order: PurchaseOrder) -> dict[str, object]:
         "Customisation": order.customisation,
     }
     snap["Labelling fee"] = order.labelling_fee
-    snap["Platform fee"] = order.platform_fee
+    snap["Platform fee"] = (
+        f"{show(order.platform_fee)}%" if order.platform_fee_type == "percent" else order.platform_fee
+    )
     for n, d in enumerate(order.ddp_destinations, 1):
         name = f"DDP destination {n} ({d.destination_label})"
         snap[name] = f"{d.total_units:,} units"
@@ -118,7 +119,9 @@ def order_snapshot(order: PurchaseOrder) -> dict[str, object]:
 
 def _line_keys(sku: str) -> list[str]:
     """The keys one order line adds to a snapshot (besides "Line <SKU>")."""
-    return [f"{sku} units", f"{sku} unit price"] + [f"{sku} planned for {label}" for label in SHIPMENT_DESTINATIONS.values()]
+    return [f"{sku} units", f"{sku} unit price", f"{sku} target unit price"] + [
+        f"{sku} planned for {label}" for label in SHIPMENT_DESTINATIONS.values()
+    ]
 
 
 def _line_snapshot(order: PurchaseOrder) -> dict[str, object]:
@@ -128,9 +131,10 @@ def _line_snapshot(order: PurchaseOrder) -> dict[str, object]:
     for line in order.lines:
         sku = line.sku.seller_sku if line.sku else f"SKU {line.sku_id}"
         snap[f"Line {sku}"] = f"{line.units:,} units"
-        units_key, price_key, *planned_keys = _line_keys(sku)
+        units_key, price_key, target_key, *planned_keys = _line_keys(sku)
         snap[units_key] = line.units
         snap[price_key] = line.unit_price
+        snap[target_key] = line.target_unit_price
         for key, destination in zip(planned_keys, SHIPMENT_DESTINATIONS):
             snap[key] = line.planned_for(destination)
     return snap
