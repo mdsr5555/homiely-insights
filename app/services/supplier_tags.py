@@ -63,11 +63,13 @@ def find_or_create(db: Session, names: Iterable[str]) -> list[SupplierTag]:
 
 def set_tags(db: Session, supplier: Supplier, names: Sequence[str], user: User | None) -> None:
     """Give a goods supplier exactly these tags (forwarders never have any), logging the change."""
+    # Checked first: looking up the tags can save a new supplier, giving it an id (new ones aren't logged).
+    existing = supplier.id is not None
     before = [t.name for t in supplier.tags]
     tags = find_or_create(db, names) if supplier.type == "goods" else []
     after = sorted((t.name for t in tags), key=str.casefold)
     supplier.tags = tags
-    if sorted(before, key=str.casefold) != after and supplier.id is not None:
+    if sorted(before, key=str.casefold) != after and existing:
         log_supplier(supplier, f"Tags: {', '.join(sorted(before, key=str.casefold)) or '–'} → {', '.join(after) or '–'}", user)
 
 
