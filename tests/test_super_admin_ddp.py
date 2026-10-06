@@ -111,7 +111,6 @@ def test_supplier_permissions(logged_in, as_admin, as_manager, db):
     assert "Deactivate" not in html and f"/suppliers/{forwarder.id}/delete" not in html
     assert as_manager.post(f"/suppliers/{forwarder.id}/active", data={"active": "false"}).status_code == 403
     assert as_manager.post(f"/suppliers/{forwarder.id}/delete").status_code == 403
-    assert as_manager.post("/suppliers/quick", data={"name": "Quick Co"}).status_code == 200
 
     # Admins: also deactivate, but not delete.
     assert as_admin.post(f"/suppliers/{forwarder.id}/delete").status_code == 403

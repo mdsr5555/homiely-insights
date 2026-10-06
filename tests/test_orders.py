@@ -203,13 +203,12 @@ def test_suppliers_used_on_orders_are_never_deleted(logged_in, db):
     assert db.get(Supplier, supplier.id) is not None
 
 
-def test_quick_add_supplier_from_the_order_form(logged_in, db):
-    response = logged_in.post("/suppliers/quick", data={"name": "Quick Co"})
-    assert response.status_code == 200
-    body = response.json()
-    assert body == {"id": body["id"], "name": "Quick Co"}
-    assert db.get(Supplier, body["id"]).type == "goods"
-    assert logged_in.post("/suppliers/quick", data={"name": ""}).json() == {"error": "Please enter a name."}
+def test_suppliers_are_only_added_from_the_suppliers_menu(logged_in, db):
+    orange, *_ = seed(db)
+    order = start_order(logged_in, db, [(orange, 10)])
+    html = logged_in.get(f"/orders/{order.id}/submit").text
+    assert 'id="add-supplier"' not in html and "Add a goods supplier" not in html
+    assert logged_in.post("/suppliers/quick", data={"name": "Quick Co"}).status_code in (404, 405)
 
 
 # ---------------------------------------------------------------- orders
@@ -550,7 +549,7 @@ def test_inventory_managers_run_any_order_but_not_its_money_or_deletes(as_manage
 
     # Once submitted, the agreed money is read-only: posted prices and payments are ignored.
     html = as_manager.get(f"/orders/{in_production.id}/edit").text
-    assert re.search(r'<select[^>]*name="supplier_id"[^>]*disabled', html)
+    assert re.search(r'<input type="hidden" name="supplier_id"[^>]*disabled', html) and 'id="supplier-button"' in html
     data = order_form(supplier, [(orange, 120, "9")], currency="EUR", deposit_paid_date="2026-10-06")
     assert as_manager.post(f"/orders/{in_production.id}/edit", data=data, follow_redirects=False).status_code == 303
     order = fresh(db, in_production)

@@ -331,8 +331,6 @@ def test_double_submits_of_shipments_suppliers_invites_and_receiving(logged_in, 
     for _ in range(2):
         logged_in.post("/suppliers/new", data={"type": "goods", "name": "Twice Co", "form_token": "tok-supp"})
     assert db.scalar(select(func.count()).select_from(Supplier).where(Supplier.name == "Twice Co")) == 1
-    quick = [logged_in.post("/suppliers/quick", data={"name": "Quick Co", "form_token": "tok-quick"}).json() for _ in range(2)]
-    assert quick[0] == quick[1] and db.scalar(select(func.count()).select_from(Supplier).where(Supplier.name == "Quick Co")) == 1
 
     invite = {"name": "Nia New", "email": "nia@example.com", "role": "inventory_manager", "form_token": "tok-invite"}
     logged_in.post("/settings/users/invite", data=invite)

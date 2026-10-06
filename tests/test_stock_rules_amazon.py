@@ -169,7 +169,7 @@ def test_shipment_issue_rules():
     assert issues(ship("RECEIVING", units_shipped=100, units_received=40), eta=TODAY - timedelta(days=5)) == []
     assert issues(ship("RECEIVING", units_shipped=10, units_received=12)) == ["Received 12 units, more than the 10 shipped."]
     both = shipment_issues(ship("WORKING"), TODAY - timedelta(days=2), TODAY)
-    assert [i.severity for i in both] == [1, 3]  # overdue first
+    assert [(i.severity, i.label) for i in both] == [(1, "Not shipped"), (2, "Overdue")]  # red first
 
 
 # ---------------------------------------------------------------- Amazon shipments: the panel
@@ -189,19 +189,23 @@ def test_needing_attention_links_our_shipments_and_sorts_by_severity(logged_in, 
     db.commit()
     assert db.scalar(select(func.count()).select_from(AmazonInboundShipment)) == 4
     rows = needing_attention(db, TODAY, ["UK"])
-    assert [r.shipment.fba_id for r in rows] == [FBA_ID, "FBA00000002", "FBA00000001"]
-    first = rows[0]
+    assert [r.shipment.fba_id for r in rows] == ["FBA00000001", "FBA00000002", FBA_ID]  # red, then orange
+    first = rows[2]
     assert first.linked_number == "SH-2026-001" and first.linked_url.startswith(f"/shipments/{uk}#leg-")
     assert first.eta == date(2026, 10, 1) and first.seller_central_url == "https://sellercentral.amazon.co.uk/fba/sendtoamazon?wf=wf1"
-    assert rows[2].seller_central_url.endswith("/fba/inbound-queue/index.html")
+    assert rows[0].seller_central_url.endswith("/fba/inbound-queue/index.html")
 
     tick(db, orange)
     html = logged_in.get("/").text
-    panel = html.split('id="action-amazon"')[1]
+    panel = html.split('id="action-amazon"')[1].split("</section>")[0]
     for text in [FBA_ID, "Bags 1", "→ BHX4", "Overdue: the ETA was 01/10/2026", "SH-2026-001", "Units shipped 60 · received 0",
                  "Missing tracking", "Not marked as shipped", 'href="https://sellercentral.amazon.co.uk/fba/sendtoamazon?wf=wf1"']:
         assert text in panel, text
-    assert panel.index(FBA_ID) < panel.index("FBA00000002") < panel.index("FBA00000001")
+    assert panel.index("FBA00000001") < panel.index("FBA00000002") < panel.index(FBA_ID)
+    # Pills: red for missing tracking / not shipped, orange for overdue; the full text on tap.
+    assert ">Missing tracking IDs</summary>" in panel and ">Not shipped</summary>" in panel and ">Overdue</summary>" in panel
+    assert panel.count("bg-red-100") == 2 and panel.count("bg-amber-100") == 1
+    assert html.count('class="action-panel min-w-0"') == 2 and "thin-scroll" in html
     assert 'id="action-stock"' in html and "lg:grid-cols-2" in html  # two panels, stacked on phones
 
 
