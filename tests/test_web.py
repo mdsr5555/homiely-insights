@@ -170,10 +170,10 @@ def test_overview_health_and_action_needed(logged_in, as_manager, db):
 
 def test_overview_sales_trend_movers_and_best_sellers(logged_in, db):
     orange, red = _overview_seed(db)
-    html = logged_in.get("/").text
+    html = logged_in.get("/", params={"metric": "units"}).text  # the chart opens on £; units here
     assert 'id="sales-trend"' in html and "Chart.js" in html
     values = json.loads(re.search(r"data: (\[[\d, ]*\])", html).group(1))
-    assert len(values) == 30  # default: 30 days, one point a day
+    assert len(values) == 30  # 30 days by default, one point a day
     assert values[-1] == 0 and values[-2] == 4  # today none yet; yesterday 3 + 1
 
     best = html.split("Best sellers")[1]
