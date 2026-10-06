@@ -439,21 +439,24 @@ class PurchaseOrder(Base):
     asana_task_gid: Mapped[str | None] = mapped_column(String(40))
     asana_task_url: Mapped[str | None] = mapped_column(String(500))
     asana_error: Mapped[str | None] = mapped_column(Text)
+    # Comments that couldn't be posted to the Asana task yet (a JSON list); Retry Asana sends them.
+    asana_pending: Mapped[str | None] = mapped_column(Text)
     # Delivery terms (Move to production).
     incoterm: Mapped[str | None] = mapped_column(String(3))  # EXW / FOB / DDP
     free_delivery_to_forwarder: Mapped[bool | None] = mapped_column(Boolean)  # EXW only
     customisation: Mapped[str | None] = mapped_column(Text)  # logo, inserts, custom packaging
-    # DDP orders have no shipments: the supplier delivers to these addresses (one per
-    # destination in the planned split). Dates are set when marked Ready for shipment.
-    ddp_address_amazon_uk: Mapped[str | None] = mapped_column(Text)
-    ddp_address_amazon_fr: Mapped[str | None] = mapped_column(Text)
-    ddp_address_private_uk: Mapped[str | None] = mapped_column(Text)
+    # DDP orders have no shipments: the supplier delivers to the order's delivery
+    # destinations (ddp_destinations). Dates are set when marked Ready for shipment.
     ddp_dispatch_date: Mapped[dt.date | None] = mapped_column(Date)
     ddp_eta: Mapped[dt.date | None] = mapped_column(Date)
     deposit_type: Mapped[str | None] = mapped_column(String(10))  # percent / amount
     deposit_value: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     deposit_paid_date: Mapped[dt.date | None] = mapped_column(Date)
     balance_paid_date: Mapped[dt.date | None] = mapped_column(Date)
+    # Extra charges on top of the goods, in the order currency (rarely used). The order
+    # total, and so the deposit and balance, include them.
+    labelling_fee: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), server_default="0")
+    platform_fee: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), server_default="0")
     expected_ready_date: Mapped[dt.date | None] = mapped_column(Date)
     notes: Mapped[str | None] = mapped_column(Text)
     packaging_notes: Mapped[str | None] = mapped_column(Text)
@@ -478,6 +481,9 @@ class PurchaseOrder(Base):
         cascade="all, delete-orphan", order_by="PurchaseOrderAttachment.id"
     )
     shipments: Mapped[list["Shipment"]] = relationship(back_populates="order", order_by="Shipment.id")
+    ddp_destinations: Mapped[list["DdpDestination"]] = relationship(
+        back_populates="order", cascade="all, delete-orphan", order_by="DdpDestination.position"
+    )
 
     @property
     def history(self) -> list["Activity"]:
@@ -511,8 +517,17 @@ class PurchaseOrder(Base):
         return sum(line.remaining_units for line in self.lines)
 
     @property
-    def total_value(self) -> Decimal:
+    def goods_total(self) -> Decimal:
         return sum((line.line_total for line in self.lines), Decimal("0"))
+
+    @property
+    def fees_total(self) -> Decimal:
+        return (self.labelling_fee or Decimal("0")) + (self.platform_fee or Decimal("0"))
+
+    @property
+    def total_value(self) -> Decimal:
+        """The order total: goods plus the labelling and platform fees."""
+        return self.goods_total + self.fees_total
 
     @property
     def deposit_amount(self) -> Decimal:
@@ -530,8 +545,10 @@ class PurchaseOrder(Base):
         """Destinations with units in the planned split (amazon_uk, amazon_fr, private_uk)."""
         return [d for d in SHIPMENT_DESTINATIONS if any((line.planned_for(d) or 0) > 0 for line in self.lines)]
 
-    def ddp_address(self, destination: str) -> str | None:
-        return getattr(self, f"ddp_address_{destination}", None)
+    @property
+    def ddp_all_received(self) -> bool:
+        """A DDP order whose every delivery destination has been received."""
+        return bool(self.ddp_destinations) and all(d.received for d in self.ddp_destinations)
 
 
 class PurchaseOrderLine(Base):
@@ -585,6 +602,79 @@ class PurchaseOrderLine(Base):
             "amazon_fr": self.split_amazon_fr,
             "private_uk": self.split_private_uk,
         }.get(destination)
+
+
+class DdpDestination(Base):
+    """Where the supplier delivers a DDP order (one row per destination): the address, for
+    Amazon the FBA shipment ID, and the units per SKU. Counted as Transit until received."""
+
+    __tablename__ = "ddp_destinations"
+    __table_args__ = (
+        CheckConstraint(_in("destination", tuple(SHIPMENT_DESTINATIONS)), name="ddp_destination_valid"),
+        Index("ix_ddp_destinations_order", "order_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("purchase_orders.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    destination: Mapped[str] = mapped_column(String(12))
+    address: Mapped[str | None] = mapped_column(Text)
+    fc_code: Mapped[str | None] = mapped_column(String(10))
+    fba_shipment_id: Mapped[str | None] = mapped_column(String(20))
+    amazon_status: Mapped[str | None] = mapped_column(String(30))
+    amazon_checked_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    received_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+
+    order: Mapped[PurchaseOrder] = relationship(back_populates="ddp_destinations")
+    lines: Mapped[list["DdpDestinationLine"]] = relationship(
+        back_populates="destination_row", cascade="all, delete-orphan", order_by="DdpDestinationLine.position"
+    )
+
+    @property
+    def destination_label(self) -> str:
+        return SHIPMENT_DESTINATIONS.get(self.destination, self.destination)
+
+    @property
+    def is_amazon(self) -> bool:
+        return self.destination in AMAZON_DESTINATIONS
+
+    @property
+    def received(self) -> bool:
+        return self.received_at is not None
+
+    @property
+    def amazon_counts_it(self) -> bool:
+        """Amazon already shows these units as Inbound, so they aren't counted as Transit too."""
+        return self.is_amazon and bool(self.fba_shipment_id) and self.amazon_status in AMAZON_INBOUND_STATUSES
+
+    @property
+    def needs_fba_id(self) -> bool:
+        return self.is_amazon and not self.received and not self.fba_shipment_id
+
+    @property
+    def total_units(self) -> int:
+        return sum(line.units for line in self.lines)
+
+    @property
+    def total_received(self) -> int:
+        return sum(line.received_units or 0 for line in self.lines)
+
+
+class DdpDestinationLine(Base):
+    """Units of one SKU for a DDP delivery destination (and, once received, what arrived)."""
+
+    __tablename__ = "ddp_destination_lines"
+    __table_args__ = (CheckConstraint("units > 0", name="ddp_line_units_positive"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    destination_id: Mapped[int] = mapped_column(ForeignKey("ddp_destinations.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    sku_id: Mapped[int] = mapped_column(ForeignKey("skus.id"))
+    units: Mapped[int] = mapped_column(Integer)
+    received_units: Mapped[int | None] = mapped_column(Integer)
+
+    destination_row: Mapped[DdpDestination] = relationship(back_populates="lines")
+    sku: Mapped[Sku] = relationship()
 
 
 class Activity(Base):
