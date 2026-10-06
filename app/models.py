@@ -1101,3 +1101,27 @@ class CompanyProfile(Base):
     @property
     def complete(self) -> bool:
         return not self.missing
+
+
+class AmazonInboundShipment(Base):
+    """Amazon's FBA inbound shipments for the enabled marketplaces, as last fetched from the
+    Fulfillment Inbound API (with each inventory sync). The Overview's "Amazon shipments"
+    panel reads this, so pages never call Amazon themselves."""
+
+    __tablename__ = "amazon_inbound_shipments"
+
+    fba_id: Mapped[str] = mapped_column(String(20), primary_key=True)  # e.g. FBA15K2X9QZ1
+    marketplace: Mapped[str] = mapped_column(String(2))
+    name: Mapped[str | None] = mapped_column(String(300))
+    fc_code: Mapped[str | None] = mapped_column(String(10))
+    status: Mapped[str | None] = mapped_column(String(30))  # WORKING, SHIPPED, RECEIVING, CLOSED…
+    # Tracking: "spd" (small parcel: carrier tracking numbers) or "ltl" (freight: PRO / BOL);
+    # has_tracking None = unknown (the older API doesn't say).
+    tracking_kind: Mapped[str | None] = mapped_column(String(10))
+    has_tracking: Mapped[bool | None] = mapped_column(Boolean)
+    units_shipped: Mapped[int | None] = mapped_column(Integer)
+    units_received: Mapped[int | None] = mapped_column(Integer)
+    plan_id: Mapped[str | None] = mapped_column(String(80))  # 2024-03-20 inbound plan
+    source: Mapped[str] = mapped_column(String(12))  # "2024-03-20" or "v0"
+    updated_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))  # Amazon's last change
+    checked_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))

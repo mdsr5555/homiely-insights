@@ -25,7 +25,7 @@ from app.models import (
     Sku,
     SyncRun,
 )
-from app.services import amazon
+from app.services import amazon, amazon_inbound
 from app.services.shipments import destination_marketplace
 
 log = logging.getLogger(__name__)
@@ -201,6 +201,11 @@ def _sync_inventory() -> int:
         refresh_amazon_inbound()
     except Exception:
         log.exception("FBA inbound check failed")
+    # Amazon's inbound shipments, for the Overview's "Amazon shipments" panel.
+    try:
+        refresh_amazon_shipments()
+    except Exception:
+        log.exception("Amazon shipments check failed")
 
     if failures:
         raise RuntimeError(f"{total} rows saved, but: " + " | ".join(failures))
@@ -452,6 +457,28 @@ def sync_sales() -> bool:
     return _run_job("sync_sales", _sync_sales)
 
 
+def refresh_amazon_shipments() -> int:
+    """Fetch Amazon's open FBA inbound shipments for each enabled marketplace and cache them
+    (services/amazon_inbound.py). A marketplace that fails keeps its last cached list.
+    Returns shipments cached."""
+    total = 0
+    for marketplace in get_settings().marketplaces:
+        try:
+            shipments = amazon_inbound.fetch_shipments(marketplace)
+        except Exception:
+            log.exception("Could not fetch Amazon inbound shipments for %s (does the SP-API app have the "
+                          "Amazon Fulfillment role?)", marketplace)
+            continue
+        with session_scope() as session:
+            total += amazon_inbound.store(session, marketplace, shipments)
+    log.info("Amazon shipments: %s cached", total)
+    return total
+
+
+def sync_fba_shipments() -> bool:
+    return _run_job("sync_fba_shipments", refresh_amazon_shipments)
+
+
 def sync_inbound() -> bool:
     return _run_job("sync_inbound", refresh_amazon_inbound)
 
@@ -466,6 +493,7 @@ JOBS: dict[str, Callable[[], bool]] = {
     "sync_sales": sync_sales,
     "backfill_sales": backfill_sales,  # by hand: up to 5 years, about 1-2 hours
     "sync_inbound": sync_inbound,  # also runs after every sync_inventory
+    "sync_fba_shipments": sync_fba_shipments,  # also runs after every sync_inventory
 }
 
 

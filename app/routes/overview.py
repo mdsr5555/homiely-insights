@@ -9,8 +9,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import current_user
+from app.config import get_settings
 from app.db import get_db
 from app.models import Sku, SyncRun
+from app.services.amazon_inbound import last_checked, needing_attention
 from app.services.forecast import GREEN, ORANGE, RED
 from app.services.sales import daily_series, local_today, sku_statuses, units_between
 from app.services.skus import listed_skus
@@ -27,7 +29,7 @@ router = APIRouter(dependencies=[Depends(current_user)])
 
 MOVERS_DAYS = 30
 METRICS = {"units": "Units sold", "sales": "Sales (£)"}
-DEFAULT_METRIC, DEFAULT_PERIOD = "units", 30
+DEFAULT_METRIC, DEFAULT_PERIOD = "sales", 30  # Sales (£), last 30 days, all products
 
 
 def last_sync(db: Session, job: str = "sync_inventory") -> dict[str, SyncRun | None]:
@@ -117,6 +119,9 @@ def overview(
             "best": best_sellers(current),
             "movers_days": MOVERS_DAYS,
             "sync": last_sync(db),
+            # Action needed, right: Amazon's inbound shipments with a problem (cached by the sync).
+            "amazon_rows": needing_attention(db, today, get_settings().marketplaces),
+            "amazon_checked": last_checked(db),
         },
     )
 

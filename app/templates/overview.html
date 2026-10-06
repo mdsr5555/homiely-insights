@@ -34,6 +34,10 @@
 {# ---------------- Action needed ---------------- #}
 <section class="mb-6">
   <h2 class="text-lg font-semibold mb-2">Action needed</h2>
+  {# Two panels side by side (stacked on phones): stock to order, and Amazon shipments. #}
+  <div class="grid gap-4 lg:grid-cols-2 items-start">
+  <div class="min-w-0" id="action-stock">
+  <h3 class="text-sm font-medium text-slate-600 mb-1.5">Stock</h3>
   {% if action %}
   <ul class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100">
     {% for sku in action %}
@@ -59,6 +63,36 @@
   {% else %}
   <p class="rounded-xl bg-white border border-slate-200 p-4 text-sm text-slate-600">Nothing needs ordering right now: every SKU has at least {{ target_cover_days }} days of stock.</p>
   {% endif %}
+  </div>
+
+  <div class="min-w-0" id="action-amazon">
+  <h3 class="text-sm font-medium text-slate-600 mb-1.5 flex flex-wrap items-baseline gap-x-2">Amazon shipments
+    <span class="text-xs font-normal text-slate-500">{% if amazon_checked %}checked {{ amazon_checked|localtime }}{% else %}not checked yet (with the next stock update){% endif %}</span></h3>
+  {% if amazon_rows %}
+  <ul class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100">
+    {% for r in amazon_rows %}
+    {% set s = r.shipment %}
+    <li class="px-3 sm:px-4 py-3 text-sm">
+      <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+        <span class="w-2.5 h-2.5 rounded-full {{ 'bg-red-500' if r.severity == 1 else ('bg-amber-500' if r.severity == 2 else 'bg-slate-400') }}" aria-hidden="true"></span>
+        <a href="{{ r.seller_central_url }}" target="_blank" rel="noopener noreferrer" class="font-mono font-semibold text-emerald-800 underline">{{ s.fba_id }}</a>
+        <span class="rounded-full bg-slate-100 px-2 py-0.5 text-[11px]">{{ (s.status or '–')|replace('_', ' ')|lower|capitalize }}</span>
+        {% if s.fc_code %}<span class="text-xs text-slate-600">→ {{ s.fc_code }}</span>{% endif %}
+        {% if r.linked_number %}<a href="{{ r.linked_url }}" class="ml-auto text-xs font-mono text-emerald-800 underline">{{ r.linked_number }}</a>{% endif %}
+      </div>
+      {% if s.name %}<p class="text-xs text-slate-500 truncate mt-0.5">{{ s.name }}</p>{% endif %}
+      <ul class="mt-1 grid gap-0.5">
+        {% for issue in r.issues %}<li class="{{ 'text-red-700' if issue.severity == 1 else ('text-amber-800' if issue.severity == 2 else 'text-slate-700') }}">{{ issue.text }}</li>{% endfor %}
+      </ul>
+      <p class="text-xs text-slate-500 mt-0.5 tabular-nums">Units shipped {{ s.units_shipped|num }} · received {{ s.units_received|num }}{% if r.eta %} · our ETA {{ r.eta|shortdate }}{% endif %}</p>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="rounded-xl bg-white border border-slate-200 p-4 text-sm text-slate-600">All Amazon shipments look good ✓</p>
+  {% endif %}
+  </div>
+  </div>
 </section>
 
 {# ---------------- Sales trend (controls update it without reloading the page) ---------------- #}
