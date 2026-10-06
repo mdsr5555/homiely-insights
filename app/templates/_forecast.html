@@ -44,7 +44,7 @@
     {% if f.coverage.days_of_stock %}At this rate it lasts about {{ f.coverage.days_of_stock|round|int|num }} days.{% endif %}
     {% else %}
     ✗ Current Amazon stock ({{ f.stock|num }} units) won't cover the next {{ f.label }}.
-    Estimated to run out on <strong>{{ f.coverage.run_out.day }} {{ f.coverage.run_out.strftime('%b %Y') }}</strong>.
+    Estimated to run out on <strong>{{ f.coverage.run_out|ukdate }}</strong>.
     {% endif %}
     {% if f.shared_with and f.has_snapshot %}
     <span class="block text-xs mt-1 opacity-80">This stock is shared with {{ f.shared_with|map(attribute='seller_sku')|join(', ') }} (same barcode), so their sales are included: {{ '%.1f'|format(f.pool_rate) }} units a day together.</span>

@@ -2,19 +2,20 @@
    <template> that "+ Add destination" copies). `leg` is a dict of posted / saved values. #}
 {% from "_macros.html" import sku_image %}
 {% from "_icons.html" import icon %}
+{% from "_dates.html" import date_input %}
 
 {% macro carton_row(i, row) %}
 <div class="grid grid-cols-[1fr_1fr_1fr_1fr_1fr_auto] gap-1.5 items-end" data-carton-row>
   <label class="block min-w-0"><span class="text-[11px] text-slate-500">Cartons</span>
-    <input name="leg-{{ i }}-carton-count" value="{{ row.count }}" type="number" min="1" step="1" inputmode="numeric" data-carton="count" class="mt-0.5 w-full rounded-lg border border-slate-300 px-2 text-base sm:text-sm tabular-nums"></label>
+    <input name="leg-{{ i }}-carton-count" value="{{ row.count }}" type="number" min="1" step="1" inputmode="numeric" required data-carton="count" class="mt-0.5 w-full rounded-lg border border-slate-300 px-2 text-base sm:text-sm tabular-nums"></label>
   <label class="block min-w-0"><span class="text-[11px] text-slate-500">L (cm)</span>
-    <input name="leg-{{ i }}-carton-length" value="{{ row.length }}" type="number" min="0" step="0.1" inputmode="decimal" data-carton="length" class="mt-0.5 w-full rounded-lg border border-slate-300 px-2 text-base sm:text-sm tabular-nums"></label>
+    <input name="leg-{{ i }}-carton-length" value="{{ row.length }}" type="number" min="0.1" step="0.1" inputmode="decimal" required data-carton="length" class="mt-0.5 w-full rounded-lg border border-slate-300 px-2 text-base sm:text-sm tabular-nums"></label>
   <label class="block min-w-0"><span class="text-[11px] text-slate-500">W (cm)</span>
-    <input name="leg-{{ i }}-carton-width" value="{{ row.width }}" type="number" min="0" step="0.1" inputmode="decimal" data-carton="width" class="mt-0.5 w-full rounded-lg border border-slate-300 px-2 text-base sm:text-sm tabular-nums"></label>
+    <input name="leg-{{ i }}-carton-width" value="{{ row.width }}" type="number" min="0.1" step="0.1" inputmode="decimal" required data-carton="width" class="mt-0.5 w-full rounded-lg border border-slate-300 px-2 text-base sm:text-sm tabular-nums"></label>
   <label class="block min-w-0"><span class="text-[11px] text-slate-500">H (cm)</span>
-    <input name="leg-{{ i }}-carton-height" value="{{ row.height }}" type="number" min="0" step="0.1" inputmode="decimal" data-carton="height" class="mt-0.5 w-full rounded-lg border border-slate-300 px-2 text-base sm:text-sm tabular-nums"></label>
+    <input name="leg-{{ i }}-carton-height" value="{{ row.height }}" type="number" min="0.1" step="0.1" inputmode="decimal" required data-carton="height" class="mt-0.5 w-full rounded-lg border border-slate-300 px-2 text-base sm:text-sm tabular-nums"></label>
   <label class="block min-w-0"><span class="text-[11px] text-slate-500">kg / carton</span>
-    <input name="leg-{{ i }}-carton-weight" value="{{ row.weight }}" type="number" min="0" step="0.01" inputmode="decimal" data-carton="weight" class="mt-0.5 w-full rounded-lg border border-slate-300 px-2 text-base sm:text-sm tabular-nums"></label>
+    <input name="leg-{{ i }}-carton-weight" value="{{ row.weight }}" type="number" min="0.01" step="0.01" inputmode="decimal" required data-carton="weight" class="mt-0.5 w-full rounded-lg border border-slate-300 px-2 text-base sm:text-sm tabular-nums"></label>
   <button type="button" data-remove-carton class="p-2 rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700" title="Remove this carton size" aria-label="Remove this carton size">{{ icon('x', 'w-4 h-4') }}</button>
 </div>
 {% endmacro %}
@@ -55,9 +56,9 @@
         <option value="">–</option>
         {% for value, label in couriers.items() %}<option value="{{ value }}" {{ 'selected' if value == leg.courier }}>{{ label }}</option>{% endfor %}
       </select></label>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">ETA</span>
-      <input type="date" name="leg-{{ i }}-eta" value="{{ leg.eta }}" class="{{ input }}">
-      <span class="block text-xs text-slate-500 mt-0.5">Blank: the shipment's ETA.</span></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">ETA <span class="text-red-600" aria-hidden="true">*</span></span>
+      {{ date_input("leg-" ~ i ~ "-eta", leg.eta, input, required=true, attrs="data-leg-eta") }}
+      <span class="block text-xs text-slate-500">This destination's arrival; not before dispatch.</span></label>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Tracking numbers</span>
       <textarea name="leg-{{ i }}-tracking" rows="2" class="{{ input }} font-mono" placeholder="One per line, or separated by spaces">{{ leg.tracking }}</textarea></label>
   </div>
@@ -80,7 +81,7 @@
   </div>
 
   <div>
-    <h4 class="text-sm font-medium text-slate-600 mb-1">Cartons</h4>
+    <h4 class="text-sm font-medium text-slate-600 mb-1">Cartons <span class="text-red-600" aria-hidden="true">*</span> <span class="font-normal text-xs text-slate-500">at least one size: how many, L × W × H and kg per carton, all above 0</span></h4>
     <div class="grid gap-2" data-cartons>
       {% for row in leg.cartons %}{{ carton_row(i, row) }}{% endfor %}
     </div>

@@ -138,5 +138,34 @@
     {% endif %}
     {% block content %}{% endblock %}
   </main>
+<script>
+/* Forms are sent once: after the first click (and any "Are you sure?" answered yes), the
+   form's buttons are disabled and show a spinner, so a double click can't send it twice.
+   The server also refuses a repeat of the same form (its one-time form_token). */
+(function () {
+  const spinner = '<svg data-spinner class="inline-block w-4 h-4 mr-1.5 -ml-0.5 animate-spin align-[-2px]" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity=".25"/><path d="M22 12a10 10 0 0 0-10-10" stroke="currentColor" stroke-width="3"/></svg>';
+  document.addEventListener("submit", (e) => {
+    const form = e.target;
+    if (e.defaultPrevented || (form.method || "").toLowerCase() !== "post") return;
+    if (form.dataset.sending) { e.preventDefault(); return; }
+    form.dataset.sending = "1";
+    // After this event, so the clicked button's own name/value is still sent.
+    setTimeout(() => {
+      form.querySelectorAll('button:not([type="button"]), input[type="submit"]').forEach((b) => {
+        b.disabled = true;
+        if (b === e.submitter && b.tagName === "BUTTON" && !b.querySelector("[data-spinner]")) b.insertAdjacentHTML("afterbegin", spinner);
+      });
+    });
+  });
+  // Back to a page from the browser history: its forms can be used again.
+  window.addEventListener("pageshow", () => {
+    document.querySelectorAll("form[data-sending]").forEach((form) => {
+      delete form.dataset.sending;
+      form.querySelectorAll("[data-spinner]").forEach((s) => s.remove());
+      form.querySelectorAll("button:disabled, input[type=submit]:disabled").forEach((b) => { if (!b.hasAttribute("data-keep-disabled")) b.disabled = false; });
+    });
+  });
+})();
+</script>
 </body>
 </html>

@@ -67,6 +67,7 @@
   <details class="rounded-xl bg-white border border-slate-200 p-4 mb-3">
     <summary class="cursor-pointer font-medium text-emerald-700">+ Invite someone</summary>
     <form method="post" action="/settings/users/invite" class="mt-4 grid gap-3 sm:grid-cols-3">
+      <input type="hidden" name="form_token" value="{{ form_token() }}">
       <label class="block min-w-0"><span class="text-sm text-slate-600">Name</span>
         <input name="name" required maxlength="200" autocomplete="off" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base"></label>
       <label class="block min-w-0"><span class="text-sm text-slate-600">Email</span>

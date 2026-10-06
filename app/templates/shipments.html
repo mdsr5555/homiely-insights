@@ -77,13 +77,14 @@
           <dl class="flex flex-wrap gap-x-4 gap-y-1 text-sm">
             <div><dt class="sr-only">Units</dt><dd><strong class="tabular-nums">{{ s.total_units|num }}</strong> units</dd></div>
             {% if s.total_cartons %}<div><dt class="sr-only">Cartons</dt><dd class="tabular-nums">{{ s.total_cartons|num }} carton{{ 's' if s.total_cartons != 1 }}</dd></div>{% endif %}
-            <div><dt class="sr-only">ETA</dt><dd class="text-slate-600">ETA {{ s.eta|shortdate if s.eta else 'not set' }}</dd></div>
+            {% set first, last = s.eta_range %}
+            <div><dt class="sr-only">ETA</dt><dd class="text-slate-600 tabular-nums">ETA {% if not first %}not set{% elif first == last %}{{ first|shortdate }}{% else %}{{ first|shortdate }} – {{ last|shortdate }}{% endif %}</dd></div>
           </dl>
         </div>
-        {% if s.legs|length > 1 or s.legs[0].tracking or s.legs[0].courier %}
+        {% if s.legs %}
         <ul class="mt-2 grid gap-1 text-xs text-slate-600">
           {% for leg in s.legs %}
-          <li class="flex flex-wrap gap-x-3"><span class="font-medium text-slate-700">{{ leg.destination_label }}</span><span>{{ leg.status_label }}</span><span class="tabular-nums">{{ leg.total_units|num }} units · {{ leg.total_cartons|num }} cartons</span>{% if leg.courier_label %}<span>{{ leg.courier_label }}{% if leg.tracking %}: {{ leg.tracking|length }} tracking number{{ 's' if leg.tracking|length != 1 }}{% endif %}</span>{% endif %}</li>
+          <li class="flex flex-wrap gap-x-3"><span class="font-medium text-slate-700">{{ leg.destination_label }}</span><span>{{ leg.status_label }}</span><span class="tabular-nums">{{ leg.total_units|num }} units · {{ leg.total_cartons|num }} cartons · ETA {{ leg.eta|shortdate }}</span>{% if leg.courier_label %}<span>{{ leg.courier_label }}{% if leg.tracking %}: {{ leg.tracking|length }} tracking number{{ 's' if leg.tracking|length != 1 }}{% endif %}</span>{% endif %}</li>
           {% endfor %}
         </ul>
         {% endif %}

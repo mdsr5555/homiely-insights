@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_shipment_leg.html" import leg_card, received_leg, carton_row %}
 {% from "_icons.html" import icon %}
+{% from "_dates.html" import date_input %}
 {% block title %}{{ shipment.shipment_number if shipment else 'New shipment' }} · Homiely Insights{% endblock %}
 {% block content %}
 {% set input = "mt-1 w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white" %}
@@ -23,6 +24,7 @@
 {% else %}
 
 <form id="shipment-form" method="post" action="{{ '/shipments/' ~ shipment.id ~ '/edit' if shipment else '/shipments/new' }}" class="grid gap-4">
+  <input type="hidden" name="form_token" value="{{ form_token() }}">
   <input type="hidden" name="order_id" value="{{ order.id }}">
 
   {# ---------------- Shared details ---------------- #}
@@ -58,10 +60,8 @@
         <input name="voyage" value="{{ v.voyage }}" maxlength="100" autocomplete="off" class="{{ input }}"></label>
     </div>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Dispatch date</span>
-      <input id="dispatch_date" type="date" name="dispatch_date" value="{{ v.dispatch_date }}" class="{{ input }}"></label>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">ETA</span>
-      <input id="eta" type="date" name="eta" value="{{ v.eta }}" min="{{ v.dispatch_date }}" class="{{ input }}">
-      <span class="block text-xs text-slate-500 mt-0.5">Dispatch + 60 days unless you change it; each destination can have its own.</span></label>
+      {{ date_input("dispatch_date", v.dispatch_date, input, id="dispatch_date") }}
+      <span class="block text-xs text-slate-500">Not before the order was marked ready for shipment{% if order and order.ready_at %} ({{ order.ready_at|ukdate }}){% endif %}. Each destination has its own ETA, below.</span></label>
     <label class="block min-w-0 sm:col-span-2 lg:col-span-1"><span class="text-sm text-slate-600">Notes</span>
       <textarea name="notes" rows="2" maxlength="5000" class="{{ input }}">{{ v.notes }}</textarea></label>
   </section>
@@ -72,7 +72,7 @@
     {% if leg.get('received') %}{{ received_leg(leg) }}{% else %}{{ leg_card(leg, sku_rows, destinations, amazon_destinations, couriers, input) }}{% endif %}
     {% endfor %}
   </div>
-  <template id="leg-template">{{ leg_card({'index': '__i__', 'id': '', 'destination': 'amazon_uk', 'address': '', 'fc_code': '', 'fba': '', 'courier': '', 'eta': '', 'tracking': '', 'units': {}, 'cartons': []}, sku_rows, destinations, amazon_destinations, couriers, input) }}</template>
+  <template id="leg-template">{{ leg_card({'index': '__i__', 'id': '', 'destination': 'amazon_uk', 'address': '', 'fc_code': '', 'fba': '', 'courier': '', 'eta': default_leg_eta, 'tracking': '', 'units': {}, 'cartons': [{'count': '', 'length': '', 'width': '', 'height': '', 'weight': ''}]}, sku_rows, destinations, amazon_destinations, couriers, input) }}</template>
   <template id="carton-template">{{ carton_row('__i__', {'count': '', 'length': '', 'width': '', 'height': '', 'weight': ''}) }}</template>
 
   <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-2">
@@ -104,8 +104,6 @@
   const companyAddress = {{ company_address|tojson }};
   const isNew = {{ (shipment is none)|tojson }};
   const dispatch = document.getElementById("dispatch_date");
-  const eta = document.getElementById("eta");
-  let etaTouched = !isNew;
   let next = 0;
   legsBox.querySelectorAll("[data-leg]").forEach((leg) => { next = Math.max(next, parseInt(leg.dataset.index, 10) + 1); });
   legsBox.querySelectorAll("[data-received-leg]").forEach(() => { next += 1; });
@@ -124,11 +122,23 @@
     return { cartons, kg, cbm };
   }
 
+  // What's left to ship per SKU (before this shipment's destinations).
+  const remaining = {};
+  document.querySelectorAll("[data-allocation]").forEach((item) => { remaining[item.dataset.allocation] = parseInt(item.dataset.remaining, 10) || 0; });
+
   function refresh() {
     let all = { cartons: 0, kg: 0, cbm: 0 };
     const allocated = {};
     legsBox.querySelectorAll("[data-leg]").forEach((leg, n) => {
       leg.querySelector("[data-leg-number]").textContent = n + 1;
+      // A destination added here starts with what the destinations above it haven't taken,
+      // and follows them as they change, until you type its units yourself.
+      if (leg.dataset.auto) {
+        leg.querySelectorAll("[data-content-row]").forEach((row) => {
+          const input = row.querySelector("[data-leg-units]");
+          if (!input.dataset.touched) input.value = Math.max((remaining[row.dataset.sku] || 0) - (allocated[row.dataset.sku] || 0), 0);
+        });
+      }
       const t = cartonTotals(leg);
       all.cartons += t.cartons; all.kg += t.kg; all.cbm += t.cbm;
       let units = 0;
@@ -157,10 +167,12 @@
   // A destination's suggested units (its planned split), unless typed by hand.
   function fillDefaults(leg) {
     const dest = leg.querySelector("[data-leg-destination]").value;
-    leg.querySelectorAll("[data-content-row]").forEach((row) => {
-      const input = row.querySelector("[data-leg-units]");
-      if (!input.dataset.touched) input.value = row.getAttribute("data-default-" + dest) || 0;
-    });
+    if (!leg.dataset.auto) {  // destinations from the plan follow their destination's plan
+      leg.querySelectorAll("[data-content-row]").forEach((row) => {
+        const input = row.querySelector("[data-leg-units]");
+        if (!input.dataset.touched) input.value = row.getAttribute("data-default-" + dest) || 0;
+      });
+    }
     const address = leg.querySelector("[data-leg-address]");
     if (dest === "private_uk" && !address.value.trim()) address.value = companyAddress;
   }
@@ -212,22 +224,41 @@
     const select = leg.querySelector("[data-leg-destination]");
     const free = Array.from(select.options).find((o) => !used.has(o.value));
     if (free) select.value = free.value;
+    leg.dataset.auto = "1";
+    const legEta = leg.querySelector("[data-leg-eta]");
+    if (isoOf(dispatch.value)) legEta.value = plusDays(dispatch.value, 60);
     wire(leg);
     fillDefaults(leg);
     refresh();
   });
   form.addEventListener("input", refresh);
 
-  // ETA: dispatch + 60 days until you set it yourself; never before dispatch.
-  eta.addEventListener("input", () => { etaTouched = eta.value !== ""; });
-  dispatch.addEventListener("change", () => {
-    eta.min = dispatch.value || "";
-    if (!etaTouched && dispatch.value) {
-      const d = new Date(dispatch.value + "T00:00:00Z");
-      d.setUTCDate(d.getUTCDate() + 60);
-      eta.value = d.toISOString().slice(0, 10);
+  // Dates are DD/MM/YYYY. Each destination's ETA: dispatch + 60 days until you change it,
+  // and never before dispatch (checked here and on the server).
+  function isoOf(text) {
+    const m = /^\s*(\d{1,2})\/(\d{1,2})\/(\d{4})\s*$/.exec(text || "");
+    return m ? m[3] + "-" + m[2].padStart(2, "0") + "-" + m[1].padStart(2, "0") : "";
+  }
+  function plusDays(text, days) {
+    const d = new Date(isoOf(text) + "T00:00:00Z");
+    d.setUTCDate(d.getUTCDate() + days);
+    return String(d.getUTCDate()).padStart(2, "0") + "/" + String(d.getUTCMonth() + 1).padStart(2, "0") + "/" + d.getUTCFullYear();
+  }
+  function checkEtas() {
+    const start = isoOf(dispatch.value);
+    legsBox.querySelectorAll("[data-leg-eta]").forEach((input) => {
+      const value = isoOf(input.value);
+      input.setCustomValidity(start && value && value < start ? "The ETA can't be before the dispatch date." : "");
+    });
+  }
+  legsBox.addEventListener("input", (e) => { if (e.target.matches("[data-leg-eta]")) e.target.dataset.touched = "1"; checkEtas(); });
+  dispatch.addEventListener("input", () => {
+    if (isNew && isoOf(dispatch.value)) {
+      legsBox.querySelectorAll("[data-leg-eta]").forEach((input) => { if (!input.dataset.touched) input.value = plusDays(dispatch.value, 60); });
     }
+    checkEtas();
   });
+  checkEtas();
   refresh();
 })();
 </script>

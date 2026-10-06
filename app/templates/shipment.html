@@ -33,7 +33,7 @@
 
 <dl class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-4 text-sm">
   <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Dispatched</dt><dd class="font-medium">{{ s.dispatch_date|shortdate if s.dispatch_date else '–' }}</dd></div>
-  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">ETA</dt><dd class="font-medium {{ 'text-red-700' if s.in_transit and overdue }}">{{ s.eta|shortdate if s.eta else '–' }}</dd></div>
+  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3">{% set first, last = s.eta_range %}<dt class="text-xs text-slate-500">ETA (per destination below)</dt><dd class="font-medium tabular-nums {{ 'text-red-700' if s.in_transit and overdue }}">{% if not first %}–{% elif first == last %}{{ first|shortdate }}{% else %}{{ first|shortdate }} – {{ last|shortdate }}{% endif %}</dd></div>
   <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Units</dt><dd class="font-semibold tabular-nums">{{ s.total_units|num }}</dd></div>
   <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Cartons</dt><dd class="font-medium tabular-nums">{{ s.total_cartons|num }}</dd></div>
   <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Total weight</dt><dd class="font-medium tabular-nums">{{ s.total_weight|plain or '0' }} kg</dd></div>
@@ -127,6 +127,7 @@
   <h3 class="text-sm font-medium text-slate-600 mt-3 mb-1">Contents</h3>
   {% if receiving %}<form method="post" action="/shipments/{{ s.id }}/legs/{{ leg.id }}/receive" data-receive-form
         onsubmit="return confirm('Mark {{ leg.destination_label }} received with these units?{{ ' They will be added to storage.' if leg.destination == 'private_uk' }}')">{% endif %}
+  {% if receiving %}<input type="hidden" name="form_token" value="{{ form_token() }}">{% endif %}
   <ul class="divide-y divide-slate-100">
     {% for line in leg.lines %}
     <li class="flex items-center gap-3 py-2">

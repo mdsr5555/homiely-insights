@@ -34,7 +34,7 @@ from app.models import (
     Supplier,
     User,
 )
-from app.services import amazon, asana
+from app.services import amazon, asana, dates, idempotency
 from app.services.accounts import can
 from app.services.activity import changes, log, shipment_snapshot
 from app.services.addresses import address_problem, company_address
@@ -73,7 +73,8 @@ from app.templating import flash, templates
 
 router = APIRouter(prefix="/shipments", dependencies=[Depends(current_user)])
 
-HEADER_FIELDS = ("order_id", "forwarder_id", "forwarder_ref", "transport_mode", "vessel", "voyage", "dispatch_date", "eta", "notes")
+# No shipment-level ETA: each destination (leg) has its own, required.
+HEADER_FIELDS = ("order_id", "forwarder_id", "forwarder_ref", "transport_mode", "vessel", "voyage", "dispatch_date", "notes")
 MAX_LENGTHS = {"forwarder_ref": 100, "vessel": 200, "voyage": 100, "notes": 5000}
 LEG_KEY = re.compile(r"^leg-(\d+)-destination$")
 CARTON_FIELDS = ("count", "length", "width", "height", "weight")
@@ -177,14 +178,12 @@ def _get_leg(shipment: Shipment, leg_id: int) -> ShipmentLeg:
     raise HTTPException(status_code=404, detail="Destination not found")
 
 
-def _date(value: str, label: str) -> date | None:
-    value = (value or "").strip()
-    if not value:
-        return None
+def _date(value: str, label: str, required: bool = False) -> date | None:
+    """A DD/MM/YYYY date from the form (services/dates.py)."""
     try:
-        return date.fromisoformat(value)
-    except ValueError as exc:
-        raise ShipmentError(f"The {label} isn't a valid date.") from exc
+        return dates.parse(value, label, required=required)
+    except dates.DateError as exc:
+        raise ShipmentError(str(exc)) from exc
 
 
 def _carton_rows(groups) -> list[dict[str, str]]:
@@ -201,7 +200,10 @@ def _carton_rows(groups) -> list[dict[str, str]]:
 
 def default_legs(order: PurchaseOrder, db: Session) -> list[dict]:
     """A new shipment: one leg per destination in the planned split (or one Amazon UK leg),
-    pre-filled with what's left of the plan; Private UK gets our address."""
+    pre-filled with what's left to ship: each leg only what the legs above it haven't taken
+    (and no more than the plan for its destination); Private UK gets our address. Each leg's
+    ETA starts at today + the usual transit days."""
+    eta = dates.fmt(default_eta(local_today()))
     planned = [d for d in SHIPMENT_DESTINATIONS if any((line.planned_for(d) or 0) > 0 for line in order.lines)]
     remaining = remaining_by_sku(order)
     taken: dict[int, int] = {}
@@ -217,7 +219,7 @@ def default_legs(order: PurchaseOrder, db: Session) -> list[dict]:
         legs.append({
             "index": i, "id": "", "destination": destination,
             "address": company_address(get_profile(db)) if destination == "private_uk" else "",
-            "fc_code": "", "fba": "", "courier": "", "eta": "", "tracking": "",
+            "fc_code": "", "fba": "", "courier": "", "eta": eta, "tracking": "",
             "units": {str(k): str(v) for k, v in contents.items()},
             "cartons": _carton_rows(default_cartons(order, contents)),
         })
@@ -229,7 +231,7 @@ def _legs_for(shipment: Shipment) -> list[dict]:
         {
             "index": i, "id": str(leg.id), "destination": leg.destination, "address": leg.address or "",
             "fc_code": leg.fc_code or "", "fba": leg.fba_shipment_id or "", "courier": leg.courier or "",
-            "eta": str(leg.eta or ""), "tracking": "\n".join(t.number for t in leg.tracking),
+            "eta": dates.fmt(leg.eta), "tracking": "\n".join(t.number for t in leg.tracking),
             "units": {str(line.sku_id): str(line.units) for line in leg.lines},
             "cartons": _carton_rows(leg.cartons),
             "received": leg.status == "received", "leg": leg,
@@ -246,7 +248,7 @@ def _values_for(shipment: Shipment) -> dict[str, str]:
         "order_id": str(shipment.order_id), "forwarder_id": text(shipment.forwarder_id),
         "forwarder_ref": shipment.forwarder_ref or "", "transport_mode": shipment.transport_mode or "",
         "vessel": shipment.vessel or "", "voyage": shipment.voyage or "",
-        "dispatch_date": text(shipment.dispatch_date), "eta": text(shipment.eta), "notes": shipment.notes or "",
+        "dispatch_date": dates.fmt(shipment.dispatch_date), "notes": shipment.notes or "",
     }
 
 
@@ -299,6 +301,7 @@ def _form_page(
             "forwarders": _forwarders(db, forwarder_id),
             "legs": legs,
             "sku_rows": _sku_rows(order, shipment),
+            "default_leg_eta": dates.fmt(default_eta(local_today())),
             "company_address": company_address(get_profile(db)),
             "destinations": SHIPMENT_DESTINATIONS,
             "amazon_destinations": AMAZON_DESTINATIONS,
@@ -310,7 +313,7 @@ def _form_page(
     )
 
 
-def _parse_leg(raw: dict, n: int, dispatch: date | None, shipment_eta: date | None, sku_ids: set[int]) -> LegInput:
+def _parse_leg(raw: dict, n: int, dispatch: date | None, sku_ids: set[int]) -> LegInput:
     destination = raw["destination"]
     if destination not in SHIPMENT_DESTINATIONS:
         raise ShipmentError(f"Destination {n}: choose Amazon UK, Amazon FR or Private UK.")
@@ -324,7 +327,9 @@ def _parse_leg(raw: dict, n: int, dispatch: date | None, shipment_eta: date | No
     courier = raw["courier"] or None
     if courier and courier not in COURIERS:
         raise ShipmentError(f"{label}: choose a courier.")
-    eta = _date(raw["eta"], f"{label} ETA") or shipment_eta
+    if not (raw["eta"] or "").strip():
+        raise ShipmentError(f"{label}: enter its ETA ({dates.HINT}).")
+    eta = _date(raw["eta"], f"{label} ETA")
     check_dates(dispatch, eta, f"{label}: the ETA")
     contents: dict[int, int] = {}
     for sku, text in raw["units"].items():
@@ -383,13 +388,17 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
     if mode and mode not in TRANSPORT_MODES:
         raise ShipmentError("Choose a transport mode.")
     dispatch = _date(header["dispatch_date"], "dispatch date")
-    eta = _date(header["eta"], "ETA") or default_eta(dispatch)
-    check_dates(dispatch, eta)
+    # Not dispatched before the order was ready for shipment.
+    if dispatch and order.ready_at and dispatch < dates.local_date(order.ready_at):
+        raise ShipmentError(
+            f"The dispatch date can't be before {dates.fmt(order.ready_at)}, when {order.po_number} "
+            "was marked ready for shipment."
+        )
 
     received = {leg.id: leg for leg in shipment.legs if leg.status == "received"}
     sku_ids = {line.sku_id for line in order.lines}
     legs = [
-        _parse_leg(raw, n, dispatch, eta, sku_ids)
+        _parse_leg(raw, n, dispatch, sku_ids)
         for n, raw in enumerate(raw_legs, 1)
         if not (raw["id"].isdigit() and int(raw["id"]) in received)
     ]
@@ -413,9 +422,10 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
     shipment.vessel = header["vessel"].strip() or None
     shipment.voyage = header["voyage"].strip() or None
     shipment.dispatch_date = dispatch
-    shipment.eta = eta
     shipment.notes = header["notes"].strip() or None
     apply_legs(shipment, order, legs)
+    # The shipment's own ETA is its earliest destination's (used for sorting and the lists).
+    shipment.eta = min((leg.eta for leg in shipment.legs if leg.eta), default=None)
     return order
 
 
@@ -508,7 +518,7 @@ def new_shipment_page(
 ):
     values = dict.fromkeys(HEADER_FIELDS, "")
     today = local_today()
-    values.update(order_id=order_id, dispatch_date=today.isoformat(), eta=default_eta(today).isoformat())
+    values.update(order_id=order_id, dispatch_date=dates.fmt(today))
     order = db.scalar(_order_query().where(PurchaseOrder.id == int(order_id))) if order_id.isdigit() else None
     return _form_page(request, db, None, values, default_legs(order, db) if order else [])
 
@@ -521,10 +531,15 @@ def create_shipment(
     user: User = Depends(require("edit_shipments")),
 ):
     header, raw_legs = read_post(form)
+    token = _one(form, "form_token")
+    if (again := idempotency.claim(db, token, user, "shipment:new")) is not None:
+        flash(request, idempotency.REPEAT_MESSAGE)
+        return RedirectResponse(again, status_code=303)
     shipment = Shipment()
     try:
         order = _apply(db, shipment, header, raw_legs, user, is_new=True)
     except (ShipmentError, OrderError) as exc:
+        db.rollback()
         return _form_page(request, db, None, header, raw_legs, str(exc))
     db.add(shipment)
     db.flush()
@@ -533,6 +548,7 @@ def create_shipment(
     log(order, "shipment", f"Shipment {shipment.shipment_number} created: {legs}", user, shipment=shipment)
     warning = _asana(order, asana.shipment_comment(shipment, user.name or user.email, created=True), user)
     _done(request, f"Created {shipment.shipment_number} for {order.po_number}.", warning)
+    idempotency.done(db, token, f"/shipments/{shipment.id}")
     return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
 
 
@@ -581,6 +597,10 @@ def edit_shipment(
         flash(request, "Cancelled shipments can't be edited.", "error")
         return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
     header, raw_legs = read_post(form)
+    token = _one(form, "form_token")
+    if (again := idempotency.claim(db, token, user, "shipment:edit")) is not None:
+        flash(request, idempotency.REPEAT_MESSAGE)
+        return RedirectResponse(again, status_code=303)
     before = shipment_snapshot(shipment)
     try:
         order = _apply(db, shipment, header, raw_legs, user, is_new=False)
@@ -597,6 +617,7 @@ def edit_shipment(
     if changed:
         warning = _asana(order, asana.shipment_comment(shipment, user.name or user.email, created=False), user)
     _done(request, f"Saved {shipment.shipment_number}.", warning)
+    idempotency.done(db, token, f"/shipments/{shipment.id}")
     return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
 
 
@@ -657,12 +678,16 @@ def receive_leg_route(
     request: Request,
     line_id: list[str] = Form([]),
     received: list[str] = Form([]),
+    form_token: str = Form(""),
     db: Session = Depends(get_db),
     user: User = Depends(require("edit_shipments")),
 ):
     """Mark received: the units that actually arrived, per line. Private UK goes into storage."""
     shipment = _get_shipment(db, shipment_id)
     leg = _get_leg(shipment, leg_id)
+    if (again := idempotency.claim(db, form_token, user, "shipment:receive")) is not None:
+        flash(request, idempotency.REPEAT_MESSAGE)
+        return RedirectResponse(again, status_code=303)
     try:
         units: dict[int, int] = {}
         for raw_id, raw_units in zip(line_id, received):
@@ -690,6 +715,7 @@ def receive_leg_route(
     if warning:
         message += " " + warning
     flash(request, message, "error" if shortfalls or warning else "ok")
+    idempotency.done(db, form_token, f"/shipments/{shipment.id}")
     return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
 
 

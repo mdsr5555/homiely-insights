@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_order_line.html" import order_line %}
 {% from "_ddp_destination.html" import ddp_row, received_row %}
+{% from "_dates.html" import date_input %}
 {% from "_icons.html" import icon %}
 {% block title %}{{ ('Move to production: ' if mode == 'submit' else 'Edit ') ~ order.po_number }} · Homiely Insights{% endblock %}
 {% block content %}
@@ -11,7 +12,7 @@
 <h1 class="text-2xl font-semibold mt-2 mb-1">{{ ('Move to production: ' if mode == 'submit' else 'Edit ') ~ order.po_number }}</h1>
 {% if locked %}<div class="mb-4 rounded-lg px-4 py-3 text-sm bg-slate-50 text-slate-700 border border-slate-200">This order has been submitted, so its supplier, currency, incoterm, unit prices, fees, deposit and payment dates are read-only for you (admins can change them). You can still change units, packing, the split, delivery destinations, dates, notes and files.</div>{% endif %}
 <p class="text-sm text-slate-500 mb-4">
-  {% if mode == 'submit' %}Fill in the supplier, prices, payments and packing details, then <strong class="font-medium">Submit order</strong> to move it to In production.{% if order.target_unit_price is not none or order.target_date %} Targets: {% if order.target_unit_price is not none %}unit price {{ order.target_unit_price|plain }}{% endif %}{% if order.target_unit_price is not none and order.target_date %}, {% endif %}{% if order.target_date %}by {{ order.target_date|shortdate }}{% endif %}.{% endif %}
+  {% if mode == 'submit' %}Fill in the supplier, prices, payments and packing details, then <strong class="font-medium">Submit order</strong> to move it to In production.{% if order.target_date %} Target date: {{ order.target_date|shortdate }}.{% endif %} Each line shows its target unit price (USD) under the price, for comparison.
   {% else %}Change the order's details. Its status only changes with the buttons on the order page.{% endif %}
 </p>
 
@@ -20,6 +21,7 @@
 <form id="order-form" method="post" enctype="multipart/form-data"
       action="/orders/{{ order.id }}/{{ 'submit' if mode == 'submit' else 'edit' }}" class="grid gap-4"
       {% if mode == 'submit' %}onsubmit="return confirm('Submit {{ order.po_number }}? It moves to In production.')"{% endif %}>
+  <input type="hidden" name="form_token" value="{{ form_token() }}">
 
   {# ---------------- Header ---------------- #}
   <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
@@ -46,15 +48,15 @@
       </div>
     </div>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Order date</span>
-      <input id="order_date" type="date" name="order_date" value="{{ h.order_date }}" required class="{{ input }}"></label>
+      {{ date_input("order_date", h.order_date, input, required=true, id="order_date") }}</label>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Currency</span>
       <select id="currency" name="currency" required class="{{ input }} disabled:bg-slate-50" {{ 'disabled' if locked }}>
         <option value="">Choose…</option>
         {% for c in currencies %}<option value="{{ c }}" {{ 'selected' if c == h.currency }}>{{ c }} ({{ symbols[c] }})</option>{% endfor %}
       </select></label>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Expected ready date</span>
-      <input id="expected_ready_date" type="date" name="expected_ready_date" value="{{ h.expected_ready_date }}" class="{{ input }}">
-      <span class="block text-xs text-slate-500 mt-0.5">When the supplier says the goods will be ready.</span></label>
+      {{ date_input("expected_ready_date", h.expected_ready_date, input, id="expected_ready_date") }}
+      <span class="block text-xs text-slate-500">When the supplier says the goods will be ready: not before the order date.</span></label>
   </section>
 
   {# ---------------- Lines ---------------- #}
@@ -76,12 +78,24 @@
   {# ---------------- Payments ---------------- #}
   <fieldset {{ 'disabled' if locked }} class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 sm:grid-cols-2 min-w-0">
     <h2 class="sm:col-span-2 text-lg font-semibold">Payments</h2>
-    {% for name, label in (('labelling_fee', 'Labelling fee'), ('platform_fee', 'Platform fee (e.g. Alibaba)')) %}
-    <label class="block min-w-0"><span class="text-sm text-slate-600">{{ label }}</span>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Labelling fee</span>
       <span class="relative mt-1 block"><span data-currency-symbol class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-sm text-slate-500">$</span>
-        <input id="{{ name }}" name="{{ name }}" value="{{ h[name] or '0' }}" type="number" min="0" step="0.01" inputmode="decimal" data-fee
+        <input id="labelling_fee" name="labelling_fee" value="{{ h.labelling_fee or '0' }}" type="number" min="0" step="0.01" inputmode="decimal" data-fee
                class="{{ input }} !mt-0 pl-7"></span></label>
-    {% endfor %}
+    <div class="min-w-0">
+      <span class="text-sm text-slate-600">Platform fee (e.g. Alibaba)</span>
+      <div class="mt-1 flex gap-2">
+        <span class="relative flex-1 min-w-0">
+          <span data-platform-unit class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-sm text-slate-500">{{ '%' if h.platform_fee_type == 'percent' else symbols.get(h.currency, '$') }}</span>
+          <input id="platform_fee" name="platform_fee" value="{{ h.platform_fee or '0' }}" type="number" min="0" step="0.01" inputmode="decimal" data-fee
+                 class="{{ input }} !mt-0 pl-7" aria-label="Platform fee"></span>
+        <select id="platform_fee_type" name="platform_fee_type" class="{{ input }} !mt-0 !w-auto" aria-label="Platform fee as">
+          <option value="amount" {{ 'selected' if h.platform_fee_type != 'percent' }}>{{ symbols.get(h.currency, '$') }}</option>
+          <option value="percent" {{ 'selected' if h.platform_fee_type == 'percent' }}>%</option>
+        </select>
+      </div>
+      <span class="block text-xs text-slate-500 mt-0.5">% of the goods total, or a fixed amount: <strong id="platform-amount" class="tabular-nums">–</strong></span>
+    </div>
     <p class="sm:col-span-2 -mt-1 text-xs text-slate-500">Rarely used: leave at 0 unless the supplier charges for labelling or the platform adds a fee. In the order currency; added to the order total.</p>
     <div class="sm:col-span-2 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm tabular-nums grid gap-0.5">
       <div class="flex justify-between gap-2"><span>Goods</span><span id="breakdown-goods">–</span></div>
@@ -105,16 +119,16 @@
       <span class="block text-xs text-slate-500 mt-0.5">Deposit: <strong id="deposit-amount" class="tabular-nums">–</strong></span>
     </div>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Deposit paid on</span>
-      <input id="deposit_paid_date" type="date" name="deposit_paid_date" value="{{ h.deposit_paid_date }}" min="{{ h.order_date }}" class="{{ input }}">
-      <span class="block text-xs text-slate-500 mt-0.5">Not before the order date.</span></label>
+      {{ date_input("deposit_paid_date", h.deposit_paid_date, input, id="deposit_paid_date") }}
+      <span class="block text-xs text-slate-500">Not before the order date.</span></label>
     <div class="min-w-0">
       <span class="text-sm text-slate-600">Balance</span>
       <div class="mt-1 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 font-semibold tabular-nums" id="balance-amount">–</div>
       <span class="block text-xs text-slate-500 mt-0.5">Order total (goods and fees) minus the deposit.</span>
     </div>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Balance paid on</span>
-      <input id="balance_paid_date" type="date" name="balance_paid_date" value="{{ h.balance_paid_date }}" min="{{ h.deposit_paid_date or h.order_date }}" class="{{ input }}">
-      <span class="block text-xs text-slate-500 mt-0.5">Not before the order date or the deposit date.</span></label>
+      {{ date_input("balance_paid_date", h.balance_paid_date, input, id="balance_paid_date") }}
+      <span class="block text-xs text-slate-500">Not before the order date or the deposit date.</span></label>
   </fieldset>
 
   {# ---------------- Delivery terms ---------------- #}
@@ -151,7 +165,8 @@
       </div>
       <template id="ddp-template">{{ ddp_row({'index': '__i__', 'id': '', 'destination': 'amazon_uk', 'address': '', 'fba': '', 'fc_code': '', 'units': {}}, ddp_skus, destinations, amazon_destinations, input) }}</template>
       <div><button type="button" id="add-ddp" class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm text-emerald-700 hover:bg-emerald-50">{{ icon('plus', 'w-4 h-4') }} Add destination</button></div>
-      <p class="text-xs text-slate-500">SKUs added to the lines just now appear here once the order is saved.</p>
+      <p id="ddp-limit" class="text-xs text-red-700 font-medium" aria-live="polite"></p>
+      <p class="text-xs text-slate-500">SKUs added to the lines just now appear here once the order is saved. A new destination starts with the units not yet on the rows above it.</p>
     </fieldset>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Customisation</span>
       <textarea name="customisation" rows="3" maxlength="5000" class="{{ input }}" placeholder="Logo, flyer or insert, custom packaging…">{{ h.customisation }}</textarea></label>
@@ -182,6 +197,7 @@
 {# Quick "Add supplier": a goods supplier, saved straight away and chosen on this order. #}
 <dialog id="supplier-dialog" class="rounded-xl p-0 w-[min(32rem,calc(100vw-2rem))] backdrop:bg-slate-900/40">
   <form id="supplier-quick" class="p-4 grid gap-3 sm:grid-cols-2">
+    <input type="hidden" name="form_token" value="{{ form_token() }}">
     <h2 class="sm:col-span-2 text-lg font-semibold">Add a goods supplier</h2>
     <p id="supplier-error" hidden role="alert" class="sm:col-span-2 rounded-lg px-3 py-2 text-sm bg-red-50 text-red-800 border border-red-200"></p>
     <label class="block min-w-0 sm:col-span-2"><span class="text-sm text-slate-600">Name <span class="text-red-600" aria-hidden="true">*</span></span>
@@ -238,7 +254,11 @@
     document.getElementById("total-units").textContent = units.toLocaleString("en-GB");
     // The order total (and so the deposit and balance) includes the fees.
     const labelling = num(document.getElementById("labelling_fee"));
-    const platform = num(document.getElementById("platform_fee"));
+    // The platform fee: a fixed amount, or a % of the goods total.
+    const platformValue = num(document.getElementById("platform_fee"));
+    const platformPercent = document.getElementById("platform_fee_type").value === "percent";
+    const platform = platformPercent ? Math.round(total * Math.min(platformValue, 100)) / 100 : platformValue;
+    document.getElementById("platform-amount").textContent = money(platform);
     document.getElementById("goods-value").textContent = money(total);
     document.getElementById("breakdown-goods").textContent = money(total);
     document.getElementById("breakdown-labelling").textContent = money(labelling);
@@ -254,19 +274,27 @@
   }
 
 
-  // Payment dates: not before the order date; the balance not before the deposit either.
+  // Dates are DD/MM/YYYY. Checked here as you type and again on the server: payments and the
+  // expected ready date not before the order date; the balance not before the deposit.
   const depositPaid = document.getElementById("deposit_paid_date");
   const balancePaid = document.getElementById("balance_paid_date");
-  function setPaymentMins() {
-    depositPaid.min = orderDate.value || "";
-    balancePaid.min = [orderDate.value, depositPaid.value].filter(Boolean).sort().pop() || "";
-    depositPaid.setCustomValidity(depositPaid.value && orderDate.value && depositPaid.value < orderDate.value
-      ? "The deposit paid date can't be before the order date." : "");
-    balancePaid.setCustomValidity(balancePaid.value && balancePaid.min && balancePaid.value < balancePaid.min
-      ? "The balance paid date can't be before the order date or the deposit paid date." : "");
+  const readyDate = document.getElementById("expected_ready_date");
+  const createdOn = {{ (order.created_at|ukdate if order.created_at else '')|tojson }};
+  function isoOf(text) {  // "25/12/2026" -> "2026-12-25" (sortable), or "" if it isn't a date
+    const m = /^\s*(\d{1,2})\/(\d{1,2})\/(\d{4})\s*$/.exec(text || "");
+    return m ? m[3] + "-" + m[2].padStart(2, "0") + "-" + m[1].padStart(2, "0") : "";
   }
-  [orderDate, depositPaid, balancePaid].forEach((el) => el.addEventListener("change", setPaymentMins));
-  setPaymentMins();
+  function checkDates() {
+    const order = isoOf(orderDate.value), deposit = isoOf(depositPaid.value), balance = isoOf(balancePaid.value);
+    const ready = isoOf(readyDate.value), created = isoOf(createdOn);
+    depositPaid.setCustomValidity(deposit && order && deposit < order ? "The deposit paid date can't be before the order date." : "");
+    balancePaid.setCustomValidity(balance && ((order && balance < order) || (deposit && balance < deposit))
+      ? "The balance paid date can't be before the order date or the deposit paid date." : "");
+    readyDate.setCustomValidity(ready && ((order && ready < order) || (created && ready < created))
+      ? "The expected ready date can't be before the order date (or the day the order was created)." : "");
+  }
+  [orderDate, depositPaid, balancePaid, readyDate].forEach((el) => el.addEventListener("input", checkDates));
+  checkDates();
   currency.addEventListener("change", recalc);
 
   // Currency symbols inside the price fields; % or the symbol for the deposit.
@@ -275,6 +303,9 @@
     form.querySelectorAll("[data-currency-symbol]").forEach((s) => { s.textContent = symbol; });
     const unit = form.querySelector("[data-deposit-unit]");
     if (unit) unit.textContent = document.getElementById("deposit_type").value === "percent" ? "%" : symbol;
+    const feeType = document.getElementById("platform_fee_type");
+    feeType.options[0].textContent = symbol || "$";
+    form.querySelector("[data-platform-unit]").textContent = feeType.value === "percent" ? "%" : symbol;
   }
   form.addEventListener("change", symbolsUpdate);
   document.getElementById("add-line").addEventListener("click", () => setTimeout(symbolsUpdate));
@@ -305,12 +336,51 @@
       row.querySelector("[data-ddp-fba]").required = isAmazon;
       row.querySelector("[data-ddp-address-label]").textContent = isAmazon ? "Fulfilment centre address" : "Delivery address";
     });
+    // Units per SKU across all destinations can't be more than the order has (checked again
+    // on the server).
+    const ordered = orderedBySku(), used = ddpUsed();
+    const over = Object.keys(used).filter((sku) => used[sku] > (ordered[sku] || 0));
+    ddpRows.querySelectorAll("[data-ddp-units]").forEach((u) => {
+      u.setCustomValidity(over.includes(u.dataset.sku) ? "More units across the destinations than the order has." : "");
+    });
+    const names = {};
+    lines.querySelectorAll("[data-line]").forEach((line) => {
+      const select = line.querySelector('[name="line_sku"]');
+      const label = line.querySelector("[data-picker-button]");
+      if (select && select.value) names[select.value] = (label && label.textContent.trim()) || "A SKU";
+    });
+    document.getElementById("ddp-limit").textContent = over.map((sku) =>
+      (names[sku] || "A SKU") + ": " + used[sku].toLocaleString("en-GB") + " units across the destinations, but the order has "
+      + (ordered[sku] || 0).toLocaleString("en-GB") + ".").join(" ");
+  }
+  function orderedBySku() {  // sku id -> units on the order's lines (as typed)
+    const totals = {};
+    lines.querySelectorAll("[data-line]").forEach((line) => {
+      const sku = (line.querySelector('[name="line_sku"]') || {}).value;
+      if (sku) totals[sku] = (totals[sku] || 0) + num(line.querySelector("[data-units]"));
+    });
+    return totals;
+  }
+  function ddpUsed(stopAt) {  // sku id -> units on the destination rows (above `stopAt`, if given)
+    const totals = {};
+    for (const row of ddpRows.querySelectorAll("[data-ddp-row]")) {
+      if (row === stopAt) break;
+      row.querySelectorAll("[data-ddp-units]").forEach((u) => { totals[u.dataset.sku] = (totals[u.dataset.sku] || 0) + num(u); });
+    }
+    return totals;
   }
   document.getElementById("add-ddp").addEventListener("click", () => {
     const html = document.getElementById("ddp-template").innerHTML.replaceAll("__i__", String(ddpNext++));
     ddpRows.insertAdjacentHTML("beforeend", html);
+    // A new destination starts with what's left: the order's units less the rows above it.
+    const row = ddpRows.lastElementChild, ordered = orderedBySku(), used = ddpUsed(row);
+    row.querySelectorAll("[data-ddp-units]").forEach((u) => {
+      u.value = Math.max((ordered[u.dataset.sku] || 0) - (used[u.dataset.sku] || 0), 0);
+    });
     ddpRefresh();
   });
+  ddpRows.addEventListener("input", ddpRefresh);
+  lines.addEventListener("input", ddpRefresh);
   ddpRows.addEventListener("click", async (e) => {
     const remove = e.target.closest("[data-remove-ddp]");
     if (remove) { remove.closest("[data-ddp-row]").remove(); ddpRefresh(); return; }
@@ -337,8 +407,10 @@
   ddpRows.addEventListener("change", (e) => {
     const select = e.target.closest("[data-ddp-destination]");
     if (!select) return;
+    // Amazon: the box is cleared, ready for the fulfilment centre's address (Look up fills it
+    // from the FBA shipment ID). Private UK: our address from the company profile again.
     const address = select.closest("[data-ddp-row]").querySelector("[data-ddp-address]");
-    if (select.value === "private_uk" && !address.value.trim()) address.value = ourAddress;
+    address.value = select.value === "private_uk" ? ourAddress : "";
     ddpRefresh();
   });
 
@@ -448,6 +520,10 @@
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Couldn't add the supplier.");
         supplier.add(new Option(data.name, data.id, true, true));
+        // A new token for the next supplier (set as the default too, as the dialog resets the form).
+        const next = (self.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + Math.random();
+        quick.elements.form_token.setAttribute("value", next);
+        quick.elements.form_token.value = next;
         supplier.dispatchEvent(new Event("change", { bubbles: true }));
         dialog.close();
       } catch (err) {

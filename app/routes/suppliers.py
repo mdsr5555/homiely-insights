@@ -4,14 +4,17 @@ Every role can view, add and edit suppliers. Super admins and admins can deactiv
 only super admins can delete one, and only if no order or shipment uses it (deactivate it
 otherwise, so old orders keep pointing at it). The server enforces all of this.
 """
+import json
+
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.auth import require
+from app.auth import current_user, require
 from app.db import get_db
 from app.models import SUPPLIER_TYPES, Supplier, User
+from app.services import idempotency
 from app.services.orders import supplier_in_use, supplier_used_anywhere
 from app.templating import flash, templates
 
@@ -100,41 +103,59 @@ class SupplierForm:
         phone: str = Form(""),
         website: str = Form(""),
         notes: str = Form(""),
+        form_token: str = Form(""),
     ):
         self.values = {
             "type": type, "name": name, "company": company, "address": address, "city": city,
             "country": country, "contact_person": contact_person, "email": email, "phone": phone,
             "website": website, "notes": notes,
         }
+        self.token = form_token
 
 
 @router.post("/new")
-def create_supplier(request: Request, f: SupplierForm = Depends(), db: Session = Depends(get_db)):
+def create_supplier(
+    request: Request, f: SupplierForm = Depends(), db: Session = Depends(get_db), user: User = Depends(current_user)
+):
+    if (again := idempotency.claim(db, f.token, user, "supplier:new")) is not None:
+        flash(request, idempotency.REPEAT_MESSAGE)
+        return RedirectResponse(again, status_code=303)
     form = dict(f.values)
     supplier = Supplier(active=True)
     try:
         _apply(supplier, form)
     except ValueError as exc:
+        db.rollback()
         return _form_page(request, None, str(exc), form)
     db.add(supplier)
     db.flush()
     flash(request, f"Added {supplier.name}.")
+    idempotency.done(db, f.token, "/suppliers")
     return RedirectResponse("/suppliers", status_code=303)
 
 
 @router.post("/quick")
-def quick_add_supplier(f: SupplierForm = Depends(), db: Session = Depends(get_db)):
-    """From the order form's "Add supplier" window: a goods supplier, returned as JSON."""
+def quick_add_supplier(f: SupplierForm = Depends(), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """From the order form's "Add supplier" window: a goods supplier, returned as JSON. A
+    repeated click gets the same supplier back."""
+    if (again := idempotency.claim(db, f.token, user, "supplier:quick")) is not None:
+        try:
+            return json.loads(again)
+        except ValueError:
+            return JSONResponse({"error": "That was sent twice; reload the page."}, status_code=409)
     form = dict(f.values)
     form["type"] = "goods"
     supplier = Supplier(active=True)
     try:
         _apply(supplier, form)
     except ValueError as exc:
+        db.rollback()
         return JSONResponse({"error": str(exc)}, status_code=400)
     db.add(supplier)
     db.flush()
-    return {"id": supplier.id, "name": supplier.name}
+    result = {"id": supplier.id, "name": supplier.name}
+    idempotency.done(db, f.token, json.dumps(result))
+    return result
 
 
 def _get(db: Session, supplier_id: int) -> Supplier:

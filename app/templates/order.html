@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import sku_image, order_status_badge, shipment_status_badge, money, activity_timeline %}
 {% from "_icons.html" import icon %}
+{% from "_dates.html" import date_input %}
 {% block title %}{{ order.po_number }} · Homiely Insights{% endblock %}
 {% block content %}
 {% set c = order.currency %}
@@ -11,6 +12,7 @@
 <div class="flex flex-wrap items-center gap-x-3 gap-y-2 mt-2 mb-1">
   <h1 class="text-2xl font-semibold font-mono">{{ order.po_number }}</h1>
   {{ order_status_badge(order) }}
+  {% if order.is_test %}<span class="rounded-full bg-fuchsia-100 text-fuchsia-800 border border-fuchsia-300 px-2 py-0.5 text-xs font-bold tracking-wide" title="Moved on with Override for testing: left out of Stock, Production, Transit, forecasts and the Overview">TEST</span>{% endif %}
   {% if order.status in ('in_production', 'ready_for_shipment') and order.shipped_units %}<span class="text-sm text-slate-600 tabular-nums">{{ order.shipped_units|num }} / {{ order.total_units|num }} on shipments</span>{% endif %}
   {# Stage actions: each asks for confirmation and is logged in the activity log. #}
   <div class="ml-auto flex flex-wrap gap-2">
@@ -63,6 +65,13 @@
   {% if order.assignee %} · assigned to <strong class="font-medium">{{ order.assignee.name or order.assignee.email }}</strong>{% endif %}
 </p>
 
+{% if order.is_test %}
+<div class="mb-4 rounded-lg px-4 py-3 text-sm bg-fuchsia-50 text-fuchsia-900 border border-fuchsia-200">
+  <strong class="font-semibold">Test order.</strong> A super admin moved it on with <em>Override for testing</em>, so it may lack details. It's left out of Stock, Production, Transit, forecasts and the Overview.
+  {% if order.test_reason %}<span class="block mt-1 whitespace-pre-line">Why: {{ order.test_reason }}</span>{% endif %}
+</div>
+{% endif %}
+
 {# ---------------- Asana ---------------- #}
 {% if order.asana_task_url %}
 <p class="mb-4 text-sm"><a href="{{ order.asana_task_url }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-emerald-800 underline">Open in Asana {{ icon('external', 'w-3.5 h-3.5') }}</a></p>
@@ -90,7 +99,6 @@
 <dl class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-4 text-sm">
   {% if finding %}
   <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Units</dt><dd class="font-semibold tabular-nums">{{ order.total_units|num }}</dd></div>
-  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Target unit price</dt><dd class="font-medium tabular-nums">{{ ('$' ~ (order.target_unit_price|plain)) if order.target_unit_price is not none else '–' }}</dd></div>
   <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Target date</dt><dd class="font-medium">{{ order.target_date|shortdate if order.target_date else '–' }}</dd></div>
   <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Assigned to</dt><dd class="font-medium truncate">{{ (order.assignee.name or order.assignee.email) if order.assignee else '–' }}</dd></div>
   {% else %}
@@ -130,6 +138,7 @@
             <div><dt class="text-xs text-slate-500">Units</dt><dd class="font-medium">{{ line.units|num }}</dd></div>
             <div><dt class="text-xs text-slate-500">Unit price</dt><dd>{% if line.unit_price is none %}–{% elif (line.unit_price * 100) % 1 == 0 %}{{ money(line.unit_price, c) }}{% else %}{{ CURRENCY_SYMBOLS.get(c, '') }}{{ line.unit_price|plain }}{% endif %}</dd></div>
             <div><dt class="text-xs text-slate-500">Line total</dt><dd class="font-medium">{{ money(line.line_total, c) }}</dd></div>
+            {% if line.target_unit_price is not none %}<div><dt class="text-xs text-slate-500">Target unit price</dt><dd>${{ line.target_unit_price|plain }}</dd></div>{% endif %}
             <div><dt class="text-xs text-slate-500">Shipped</dt><dd>{{ line.shipped_units|num }}</dd></div>
             <div><dt class="text-xs text-slate-500">Remaining</dt><dd class="font-medium">{{ line.remaining_units|num }}</dd></div>
           </dl>
@@ -180,6 +189,7 @@
       {% if can_receive_ddp and not d.received and d.lines %}
       <form method="post" action="/orders/{{ order.id }}/deliveries/{{ d.id }}/receive" class="mt-1 grid gap-2 rounded-lg bg-slate-50 p-2"
             onsubmit="return confirm('Mark {{ d.destination_label }} received?{{ ' The units go into storage.' if d.destination == 'private_uk' }}')">
+        <input type="hidden" name="form_token" value="{{ form_token() }}">
         <span class="text-xs text-slate-600">Units that arrived</span>
         {% for line in d.lines %}
         <label class="flex items-center gap-2"><span class="font-mono text-xs flex-1 truncate">{{ line.sku.seller_sku }}</span>
@@ -228,11 +238,11 @@
 {# ---------------- Payments ---------------- #}
 <section class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
   <h2 class="text-lg font-semibold mb-3">Payments</h2>
-  {% if order.labelling_fee or order.platform_fee %}
+  {% if order.labelling_fee or order.platform_fee_amount %}
   <dl class="mb-3 rounded-lg bg-slate-50 px-3 py-2 text-sm tabular-nums grid gap-0.5">
     <div class="flex justify-between gap-2"><dt>Goods</dt><dd>{{ money(order.goods_total, c) }}</dd></div>
     {% if order.labelling_fee %}<div class="flex justify-between gap-2"><dt>Labelling fee</dt><dd>{{ money(order.labelling_fee, c) }}</dd></div>{% endif %}
-    {% if order.platform_fee %}<div class="flex justify-between gap-2"><dt>Platform fee</dt><dd>{{ money(order.platform_fee, c) }}</dd></div>{% endif %}
+    {% if order.platform_fee_amount %}<div class="flex justify-between gap-2"><dt>Platform fee{% if order.platform_fee_type == 'percent' %} ({{ order.platform_fee|plain }}% of the goods){% endif %}</dt><dd>{{ money(order.platform_fee_amount, c) }}</dd></div>{% endif %}
     <div class="flex justify-between gap-2 font-semibold border-t border-slate-200 pt-0.5"><dt>Order total</dt><dd>{{ money(order.total_value, c) }}</dd></div>
   </dl>
   {% endif %}
@@ -294,6 +304,7 @@
   {% endif %}
   {% if can_work %}
   <form method="post" action="/orders/{{ order.id }}/attachments" enctype="multipart/form-data" class="flex flex-col sm:flex-row sm:items-center gap-2">
+    <input type="hidden" name="form_token" value="{{ form_token() }}">
     <input type="file" name="attachments" multiple required accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
            class="w-full sm:w-auto min-w-0 max-w-full text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-4 file:py-2 file:text-sm hover:file:bg-slate-200">
     <button class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50 sm:ml-auto">{{ icon('paperclip', 'w-4 h-4') }} Attach</button>
@@ -312,10 +323,11 @@
   <form method="post" action="/orders/{{ order.id }}/ready" class="p-4 grid gap-3 sm:grid-cols-2">
     <h2 class="sm:col-span-2 text-lg font-semibold">Mark {{ order.po_number }} ready for shipment</h2>
     <p class="sm:col-span-2 text-sm text-slate-600">DDP: the supplier delivers. Its delivery destinations then count as Transit until each is received.</p>
+    {% set field = "mt-1 w-full rounded-lg border border-slate-300 px-3 text-base sm:text-sm bg-white" %}
     <label class="block min-w-0"><span class="text-sm text-slate-600">Dispatch date</span>
-      <input type="date" name="ddp_dispatch_date" value="{{ today.isoformat() }}" required class="mt-1 w-full rounded-lg border border-slate-300 px-3 text-base sm:text-sm bg-white"></label>
+      {{ date_input("ddp_dispatch_date", today|ukdate, field, required=true) }}</label>
     <label class="block min-w-0"><span class="text-sm text-slate-600">ETA</span>
-      <input type="date" name="ddp_eta" value="{{ default_eta.isoformat() }}" required class="mt-1 w-full rounded-lg border border-slate-300 px-3 text-base sm:text-sm bg-white"></label>
+      {{ date_input("ddp_eta", default_eta|ukdate, field, required=true) }}</label>
     <div class="sm:col-span-2 flex justify-end gap-2">
       <button type="button" data-close class="rounded-lg border border-slate-300 px-4 text-slate-700 hover:bg-slate-50">Cancel</button>
       <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 hover:bg-emerald-700">Mark ready for shipment</button>
@@ -333,6 +345,15 @@
         {% for value, label in status_choices.items() %}<option value="{{ value }}" {{ 'selected' if value == order.status }}>{{ label }}</option>{% endfor %}
       </select></label>
     <p class="text-sm rounded-lg bg-slate-50 px-3 py-2">From <strong class="font-medium">{{ order.status_label }}</strong> to <strong class="font-medium" id="status-to">{{ order.status_label }}</strong></p>
+    <p class="text-xs text-slate-500">Moving forwards goes through the same checks as the normal buttons: if the order lacks what the next stage needs, you're taken to that stage's form instead (e.g. Finding supplier → In production opens the production form).</p>
+    {% if can_override %}
+    <label class="flex items-start gap-2 text-sm rounded-lg border border-fuchsia-200 bg-fuchsia-50 px-3 py-2">
+      <input type="checkbox" name="override" value="1" id="override" class="mt-1 accent-fuchsia-600">
+      <span><strong class="font-medium">Override for testing</strong>: skip the checks. The order gets a <strong>TEST</strong> badge and is left out of Stock, Production, Transit, forecasts and the Overview.</span>
+    </label>
+    <label class="block" id="justification-box" hidden><span class="text-sm text-slate-600">Why (required, at least {{ min_justification }} characters)</span>
+      <textarea name="justification" id="justification" rows="2" maxlength="1000" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white"></textarea></label>
+    {% endif %}
     <div class="flex justify-end gap-2">
       <button type="button" data-close class="rounded-lg border border-slate-300 px-4 text-slate-700 hover:bg-slate-50">Cancel</button>
       <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 hover:bg-emerald-700">Change status</button>
@@ -365,6 +386,16 @@
 (function () {
   document.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => document.getElementById(b.dataset.open).showModal()));
   document.querySelectorAll("dialog [data-close]").forEach((b) => b.addEventListener("click", () => b.closest("dialog").close()));
+  // Override for testing needs a written reason.
+  const override = document.getElementById("override");
+  if (override) override.addEventListener("change", () => {
+    const box = document.getElementById("justification-box"), reason = document.getElementById("justification");
+    box.hidden = !override.checked;
+    reason.required = override.checked;
+    reason.minLength = override.checked ? {{ min_justification }} : 0;
+  });
+  // Change status sends you here to fill in a stage's details, e.g. the DDP ready dialog.
+  {% if open_dialog %}const toOpen = document.getElementById({{ open_dialog|tojson }}); if (toOpen) toOpen.showModal();{% endif %}
   const select = document.getElementById("new-status");
   if (select) select.addEventListener("change", () => { document.getElementById("status-to").textContent = select.selectedOptions[0].textContent; });
   const confirmInput = document.getElementById("delete-confirm");

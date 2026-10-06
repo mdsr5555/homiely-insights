@@ -61,6 +61,7 @@
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span class="font-mono font-semibold">{{ order.po_number }}</span>
           {{ order_status_badge(order) }}
+          {% if order.is_test %}<span class="rounded-full bg-fuchsia-100 text-fuchsia-800 border border-fuchsia-300 px-1.5 text-[11px] font-bold" title="Test order: left out of stock figures">TEST</span>{% endif %}
           {% if order.status in ('in_production', 'ready_for_shipment') and order.shipped_units %}<span class="text-xs text-slate-600 tabular-nums">{{ order.shipped_units|num }} / {{ order.total_units|num }} on shipments</span>{% endif %}
           <span class="text-sm text-slate-600 truncate min-w-0">{{ order.supplier.name if order.supplier else ("Finding supplier" ~ ((" · " ~ (order.assignee.name or order.assignee.email)) if order.assignee else "")) }}</span>
           <span class="ml-auto text-xs text-slate-500">{{ ("Ordered " ~ (order.order_date|shortdate)) if order.order_date else ("Target " ~ (order.target_date|shortdate) if order.target_date else "") }}</span>

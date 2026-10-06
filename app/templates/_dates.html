@@ -1,0 +1,8 @@
+{# A date field in the UK format: typed as DD/MM/YYYY, with the hint underneath. The server
+   checks it again (services/dates.py). `attrs`: extra attributes, e.g. 'data-leg-eta'. #}
+{% macro date_input(name, value, class, required=false, id=none, attrs="") -%}
+<input name="{{ name }}"{% if id %} id="{{ id }}"{% endif %} value="{{ value or '' }}" type="text" inputmode="numeric"
+       placeholder="DD/MM/YYYY" maxlength="10" autocomplete="off" pattern="\d{1,2}/\d{1,2}/\d{4}"
+       title="A date like 25/12/2026 (DD/MM/YYYY)" {{ 'required' if required }} {{ attrs|safe }} data-date class="{{ class }} tabular-nums">
+<span class="block text-xs text-slate-500 mt-0.5">DD/MM/YYYY</span>
+{%- endmacro %}
