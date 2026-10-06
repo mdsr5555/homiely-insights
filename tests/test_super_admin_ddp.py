@@ -5,7 +5,7 @@ from html import unescape
 
 from sqlalchemy import select
 
-from app.models import CompanyProfile, PurchaseOrder, Shipment, ShipmentLine, StorageMovement, Supplier, User
+from app.models import CompanyProfile, PurchaseOrder, Shipment, StorageMovement, Supplier, User
 from app.services import agreement, amazon
 from app.services.sales import local_today
 from app.services.shipments import storage_units, transit_units
@@ -13,7 +13,7 @@ from app.services.orders import production_units
 
 from .test_order_stages import asana_on  # noqa: F401  (fixture)
 from .test_orders import add_supplier, make_order, order_form, start_order
-from .test_shipments import FBA_ID, big_order, create
+from .test_shipments import FBA_ID, big_order, create, receive
 from .test_web import seed
 
 
@@ -31,21 +31,27 @@ def test_super_admin_can_move_an_order_to_any_status(logged_in, as_admin, db):
     order = make_order(db, supplier, orange, 100, status="completed")
     page = logged_in.get(f"/orders/{order.id}").text
     assert "status-dialog" in page and "Change status" in page
-    for status in ("shipped", "in_production", "finding_supplier"):
+    for status in ("ready_for_shipment", "in_production", "finding_supplier"):
         logged_in.post(f"/orders/{order.id}/status", data={"status": status})
     order = fresh(db, order.id)
     assert order.status == "finding_supplier"
     assert [(h.from_status, h.to_status, h.user_name) for h in order.history] == [
-        ("completed", "shipped", "Olivia Owner"),
-        ("shipped", "in_production", "Olivia Owner"),
+        ("completed", "ready_for_shipment", "Olivia Owner"),
+        ("ready_for_shipment", "in_production", "Olivia Owner"),
         ("in_production", "finding_supplier", "Olivia Owner"),
     ]
     # Nothing on the order is lost when it goes backwards.
     assert order.supplier_id == supplier.id and order.currency == "USD" and order.lines[0].unit_price == 2
-    # Only super admins.
-    assert "status-dialog" not in as_admin.get(f"/orders/{order.id}").text
-    assert as_admin.post(f"/orders/{order.id}/status", data={"status": "completed"}).status_code == 403
-    assert fresh(db, order.id).status == "finding_supplier"
+    # Admins can change it too, but only forwards (or to Cancelled).
+    page = as_admin.get(f"/orders/{order.id}").text
+    options = page.split('id="status-dialog"')[1].split("</select>")[0]
+    assert 'value="in_production"' in options and 'value="cancelled"' in options
+    as_admin.post(f"/orders/{order.id}/status", data={"status": "in_production"})
+    assert fresh(db, order.id).status == "in_production"
+    options = as_admin.get(f"/orders/{order.id}").text.split('id="status-dialog"')[1].split("</select>")[0]
+    assert 'value="finding_supplier"' not in options and 'value="completed"' in options
+    assert as_admin.post(f"/orders/{order.id}/status", data={"status": "finding_supplier"}).status_code == 403
+    assert fresh(db, order.id).status == "in_production"
 
 
 # ---------------------------------------------------------------- delete with everything
@@ -57,8 +63,7 @@ def test_deleting_an_order_removes_shipments_and_asana_task_and_reverses_storage
     db.commit()
     create(logged_in, order, {orange: 60, orange_fr: 40}, fba_shipment_id=FBA_ID)
     private = create(logged_in, order, {orange: 40}, destination="private_uk")
-    line = db.scalar(select(ShipmentLine).where(ShipmentLine.shipment_id == private))
-    logged_in.post(f"/shipments/{private}/receive", data={"line_id": [str(line.id)], "received": ["38"]})
+    receive(logged_in, db, private, [38])
     assert storage_units(db, [orange.id]) == {orange.id: 38}
     page = logged_in.get(f"/orders/{order.id}").text
     assert "SH-2026-001, SH-2026-002" in page and "Asana task" in page  # listed in the dialog
@@ -138,31 +143,36 @@ def test_forwarders_on_shipments_cant_be_deleted(logged_in, db):
 # ---------------------------------------------------------------- DDP
 
 
+AMAZON_ADDRESS = "Amazon BHX4\nPlot 1 Hams Hall\nColeshill B46 1DL"
+STORE_ADDRESS = "Homiely storage\n1 High Street\nCoventry CV1 1AA"
+
+
 def ddp_order(client, db):
     orange, orange_fr, *_ = seed(db)
     supplier = add_supplier(db)
     order = start_order(client, db, [(orange, 100), (orange_fr, 40)])
     data = order_form(supplier, [(orange, 100, "2"), (orange_fr, 40, "2")], incoterm="DDP",
-                      line_uk=["60", ""], line_private=["40", "10"])
+                      line_uk=["60", ""], line_private=["40", "10"],
+                      ddp_address_amazon_uk=AMAZON_ADDRESS, ddp_address_private_uk=STORE_ADDRESS)
     response = client.post(f"/orders/{order.id}/submit", data=data, follow_redirects=False)
     assert response.status_code == 303, unescape(response.text)
     return fresh(db, order.id), orange, orange_fr
 
 
-def test_ddp_orders_count_as_transit_once_shipped_and_go_to_storage_when_completed(logged_in, db):
+def test_ddp_orders_count_as_transit_once_ready_and_go_to_storage_when_completed(logged_in, db):
     order, orange, orange_fr = ddp_order(logged_in, db)
     assert order.incoterm == "DDP" and order.status == "in_production"
     assert production_units(db, [orange.id]) == {orange.id: 100}
 
     page = logged_in.get(f"/orders/{order.id}").text
-    assert 'data-open="ship-dialog"' in page and 'name="ddp_eta"' in page
-    logged_in.post(f"/orders/{order.id}/ship")  # dates missing
+    assert 'data-open="ready-dialog"' in page and 'name="ddp_eta"' in page
+    logged_in.post(f"/orders/{order.id}/ready")  # dates missing
     assert fresh(db, order.id).status == "in_production"
     today = local_today()
-    logged_in.post(f"/orders/{order.id}/ship", data={"ddp_dispatch_date": today.isoformat(),
+    logged_in.post(f"/orders/{order.id}/ready", data={"ddp_dispatch_date": today.isoformat(),
                                                      "ddp_eta": (today + timedelta(days=45)).isoformat()})
     order = fresh(db, order.id)
-    assert order.status == "shipped" and order.ddp_eta == today + timedelta(days=45)
+    assert order.status == "ready_for_shipment" and order.ddp_eta == today + timedelta(days=45)
     # The supplier delivers: no shipments to create; the units are on the way.
     page = logged_in.get(f"/orders/{order.id}").text
     assert "Create shipment" not in page and "arrives in 45 days" in page
@@ -176,7 +186,7 @@ def test_ddp_orders_count_as_transit_once_shipped_and_go_to_storage_when_complet
     assert storage_units(db, [orange.id, orange_fr.id]) == {orange.id: 40, orange_fr.id: 10}
 
     # A super admin moving it back from Completed takes them back out.
-    logged_in.post(f"/orders/{order.id}/status", data={"status": "shipped"})
+    logged_in.post(f"/orders/{order.id}/status", data={"status": "ready_for_shipment"})
     assert storage_units(db, [orange.id, orange_fr.id]) == {orange.id: 0, orange_fr.id: 0}
     assert transit_units(db, [orange.id])[orange.id] == 100
     logged_in.post(f"/orders/{order.id}/complete")
@@ -186,7 +196,7 @@ def test_ddp_orders_count_as_transit_once_shipped_and_go_to_storage_when_complet
 def test_ddp_ship_dates_must_make_sense(logged_in, db):
     order, *_ = ddp_order(logged_in, db)
     today = local_today()
-    page = unescape(logged_in.post(f"/orders/{order.id}/ship", data={
+    page = unescape(logged_in.post(f"/orders/{order.id}/ready", data={
         "ddp_dispatch_date": today.isoformat(), "ddp_eta": (today - timedelta(days=1)).isoformat()}).text)
     assert "The ETA can't be before the dispatch date." in page
     assert fresh(db, order.id).status == "in_production"

@@ -1,8 +1,9 @@
-"""Shipments, the simpler order statuses, and Storage / Transit on the Stock tab
-(PLAN.md sections 6, 8 and 9)."""
+"""Shipments (one destination leg each here; several in test_legs_activity.py), order
+payment dates, and Storage / Transit on the Stock tab (PLAN.md sections 6, 8 and 9)."""
 import importlib.util
 import re
 from datetime import date, timedelta
+from decimal import Decimal
 from html import unescape
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from app.models import (
     PurchaseOrder,
     PurchaseOrderLine,
     Shipment,
-    ShipmentLine,
+    ShipmentLeg,
     StorageMovement,
     Supplier,
 )
@@ -37,6 +38,8 @@ from .test_orders import add_supplier, make_order, order_form, start_order
 from .test_web import seed, tick
 
 FBA_ID = "FBA15K2X9QZ1"
+STORE_ADDRESS = "Homiely storage\n1 High Street\nCoventry CV1 1AA\nUnited Kingdom"
+LEG_FIELDS = {"fba_shipment_id": "fba", "courier": "courier", "tracking": "tracking", "fc_code": "fc_code", "leg_eta": "eta"}
 
 
 # ---------------------------------------------------------------- helpers
@@ -50,10 +53,10 @@ def add_forwarder(db, name="Fast Freight"):
 
 
 def big_order(db):
-    """Shipped: 100 × BPB-2P-O (planned 60 Amazon UK, 40 Private UK) and 40 × BPB-2P-O - Fr."""
+    """Ready for shipment: 100 × BPB-2P-O (planned 60 Amazon UK, 40 Private UK) and 40 × BPB-2P-O - Fr."""
     orange, orange_fr, *_ = seed(db)
     supplier = add_supplier(db)
-    order = make_order(db, supplier, orange, 100, status="shipped")
+    order = make_order(db, supplier, orange, 100, status="ready_for_shipment")
     line = order.lines[0]
     line.split_amazon_uk, line.split_private_uk = 60, 40
     line.units_per_carton, line.carton_weight_kg = 20, 12
@@ -63,20 +66,59 @@ def big_order(db):
     return order, orange, orange_fr
 
 
-def shipment_form(order, units, **fields):
-    """Form data for the shipment form. units: {sku: units}."""
-    data = {
-        "order_id": str(order.id), "destination": "amazon_uk", "dispatch_date": "2026-10-05",
-        "line_sku": [str(sku.id) for sku in units], "line_units": [str(n) for n in units.values()],
-    }
+def leg_fields(i: int, leg: dict) -> dict:
+    """Form fields for one leg: {"destination", "units": {sku: n}, "cartons": [(n, l, w, h, kg)], ...}."""
+    prefix = f"leg-{i}-"
+    data = {prefix + "destination": leg["destination"], prefix + "id": str(leg.get("id", ""))}
+    data[prefix + "address"] = leg.get("address", STORE_ADDRESS if leg["destination"] == "private_uk" else "")
+    for key, name in LEG_FIELDS.items():
+        if key in leg:
+            data[prefix + name] = leg[key]
+    for sku, units in leg["units"].items():
+        data[f"{prefix}units-{sku.id}"] = str(units)
+    cartons = leg.get("cartons") or []
+    for n, name in enumerate(("count", "length", "width", "height", "weight")):
+        if cartons:
+            data[f"{prefix}carton-{name}"] = [str(c[n]) for c in cartons]
+    return data
+
+
+def shipment_form(order, units=None, destination="amazon_uk", legs=None, **fields):
+    """Form data for the shipment form: one leg (units / destination / leg fields), or `legs`."""
+    leg_keys = {k: fields.pop(k) for k in list(fields) if k in LEG_FIELDS or k in ("address", "cartons")}
+    if legs is None:
+        legs = [{"destination": destination, "units": units, **leg_keys}]
+    data = {"order_id": str(order.id), "dispatch_date": "2026-10-05"}
+    for i, leg in enumerate(legs):
+        data.update(leg_fields(i, leg))
     data.update(fields)
     return data
 
 
-def create(client, order, units, **fields):
+def create(client, order, units=None, **fields):
     response = client.post("/shipments/new", data=shipment_form(order, units, **fields), follow_redirects=False)
     assert response.status_code == 303, unescape(response.text)
     return int(response.headers["location"].rsplit("/", 1)[1])
+
+
+def legs_of(db, shipment_id):
+    db.expire_all()
+    return db.scalars(select(ShipmentLeg).where(ShipmentLeg.shipment_id == shipment_id).order_by(ShipmentLeg.position)).all()
+
+
+def receive(client, db, shipment_id, received, leg=0):
+    """Mark one leg received with these units (one per line, in order)."""
+    the_leg = legs_of(db, shipment_id)[leg]
+    lines = sorted(the_leg.lines, key=lambda line: line.position)
+    return client.post(
+        f"/shipments/{shipment_id}/legs/{the_leg.id}/receive",
+        data={"line_id": [str(line.id) for line in lines], "received": [str(n) for n in received]},
+    )
+
+
+def set_leg(client, db, shipment_id, status, leg=0):
+    the_leg = legs_of(db, shipment_id)[leg]
+    return client.post(f"/shipments/{shipment_id}/legs/{the_leg.id}/status", data={"status": status})
 
 
 def fresh(db, model, id_):
@@ -84,7 +126,7 @@ def fresh(db, model, id_):
     return db.get(model, id_)
 
 
-# ---------------------------------------------------------------- order statuses
+# ---------------------------------------------------------------- order statuses and payments
 
 
 def test_status_migration_maps_old_statuses():
@@ -104,7 +146,8 @@ def test_status_migration_maps_old_statuses():
         new = [row[0] for row in conn.exec_driver_sql("SELECT status FROM purchase_orders ORDER BY id")]
     assert new == ["draft", "in_production", "in_production", "in_production", "in_production",
                    "shipped", "completed", "cancelled"]
-    assert set(new) <= set(ORDER_STATUSES) | {"draft"}  # migration 0011 then turns Draft into Finding supplier
+    # Migrations 0011 and 0013 then turn Draft and Shipped into today's statuses.
+    assert set(new) <= set(ORDER_STATUSES) | {"draft", "shipped"}
 
 
 def test_payment_dates_cannot_be_before_the_order():
@@ -147,12 +190,14 @@ def test_new_shipment_is_prefilled_from_the_order(logged_in, db):
 
     html = logged_in.get("/shipments/new", params={"order_id": order.id}).text
     assert "Ningbo Bags" in html and "Fast Freight" in html
-    rows = html.split("data-content-row")[1:]
-    # Amazon UK: the planned 60 of BPB-2P-O; BPB-2P-O - Fr has no plan, so all 40.
-    assert 'name="line_units" value="60"' in rows[0] and 'data-default-private_uk="40"' in rows[0]
-    assert 'name="line_units" value="40"' in rows[1]
-    assert 'name="cartons" value="3"' in html  # 60 units at 20 a carton
-    assert 'name="carton_length" value="60"' in html and 'name="weight_kg" value="36"' in html
+    # One leg per destination in the planned split: Amazon UK gets the planned 60 (and all 40
+    # of BPB-2P-O - Fr, which has no plan); Private UK the planned 40.
+    assert f'name="leg-0-units-{orange.id}" value="60"' in html and f'name="leg-0-units-{orange_fr.id}" value="40"' in html
+    assert f'name="leg-1-units-{orange.id}" value="40"' in html and f'name="leg-1-units-{orange_fr.id}" value="0"' in html
+    assert re.search(r'name="leg-1-destination"[^>]*>.*?<option value="private_uk" selected', html, re.S)
+    assert 'name="leg-0-carton-count" value="3"' in html and 'name="leg-1-carton-count" value="2"' in html
+    assert 'name="leg-0-carton-length" value="60"' in html and 'name="leg-0-carton-weight" value="12"' in html
+    assert 'id="leg-template"' in html and 'id="carton-template"' in html  # + Add destination / carton size
 
 
 def test_create_a_shipment(logged_in, db):
@@ -161,23 +206,24 @@ def test_create_a_shipment(logged_in, db):
     shipment_id = create(
         logged_in, order, {orange: 60, orange_fr: 40}, forwarder_id=str(forwarder.id), forwarder_ref="J10080025",
         fba_shipment_id="fba15k2x9qz1", courier="ups", tracking="1Z999AA1 1Z999AA2\n1Z999AA1",
-        transport_mode="sea", vessel="Ever Given", voyage="025W", cartons="5", notes="Fragile",
+        transport_mode="sea", vessel="Ever Given", voyage="025W", cartons=[(5, 60, 40, 40, 12)], notes="Fragile",
     )
     shipment = fresh(db, Shipment, shipment_id)
+    leg = shipment.legs[0]
     assert shipment.shipment_number == "SH-2026-001" and shipment.status == "booked"
-    assert shipment.eta == date(2026, 12, 4)  # dispatch + 60 days
-    assert shipment.fba_shipment_id == FBA_ID  # tidied to upper case
-    assert [t.number for t in shipment.tracking] == ["1Z999AA1", "1Z999AA2"]
-    assert [(line.sku_id, line.units) for line in shipment.lines] == [(orange.id, 60), (orange_fr.id, 40)]
-    assert [h.to_status for h in shipment.history] == ["booked"]
+    assert shipment.eta == date(2026, 12, 4) and leg.eta == date(2026, 12, 4)  # dispatch + 60 days
+    assert leg.fba_shipment_id == FBA_ID  # tidied to upper case
+    assert [t.number for t in leg.tracking] == ["1Z999AA1", "1Z999AA2"]
+    assert [(line.sku_id, line.units) for line in leg.lines] == [(orange.id, 60), (orange_fr.id, 40)]
+    assert (leg.total_cartons, leg.total_weight, leg.total_cbm) == (5, 60, Decimal("0.48"))
 
     order = fresh(db, PurchaseOrder, order.id)
-    assert order.shipped_units == 100 and order.status == "shipped"  # statuses only change by hand
+    assert order.shipped_units == 100 and order.status == "ready_for_shipment"  # statuses only change by hand
     assert [line.shipped_units for line in order.lines] == [60, 40]
 
     page = unescape(logged_in.get(f"/shipments/{shipment_id}").text)
     for text in ["SH-2026-001", "PO-2026-001", "Amazon UK", "Fast Freight", "J10080025", "Ever Given / 025W",
-                 "UPS", FBA_ID, "Fragile", "arrives in", "Created as"]:
+                 "UPS", FBA_ID, "Fragile", "arrives in", "Shipment SH-2026-001 created: Amazon UK (100 units)"]:
         assert text in page, text
     assert 'href="https://www.ups.com/track?loc=en_GB&amp;tracknum=1Z999AA1"' in logged_in.get(f"/shipments/{shipment_id}").text
 
@@ -190,17 +236,17 @@ def test_shipments_cannot_exceed_remaining_units(logged_in, db):
     create(logged_in, order, {orange: 60, orange_fr: 40})
     response = logged_in.post("/shipments/new", data=shipment_form(order, {orange: 41}, destination="private_uk"))
     assert response.status_code == 400
-    assert "BPB-2P-O: 41 units is more than the 40 left to ship on this order." in unescape(response.text)
+    assert "BPB-2P-O: 41 units across the destinations is more than the 40 left to ship on this order." in unescape(response.text)
     response = logged_in.post("/shipments/new", data=shipment_form(order, {orange: 0}))
-    assert "Add at least one unit" in unescape(response.text)
+    assert "Destination 1 (Amazon UK): add at least one unit." in unescape(response.text)
     assert db.scalar(select(Shipment).where(Shipment.seq == 2)) is None
 
     # The rest goes; the order's status doesn't change by itself.
-    create(logged_in, order, {orange: 40}, destination="private_uk", fba_shipment_id=FBA_ID)
+    second = create(logged_in, order, {orange: 40}, destination="private_uk", fba_shipment_id=FBA_ID)
     order = fresh(db, PurchaseOrder, order.id)
-    assert order.status == "shipped" and order.remaining_units == 0
+    assert order.status == "ready_for_shipment" and order.remaining_units == 0
     assert order.history == []
-    assert fresh(db, Shipment, 2).fba_shipment_id is None  # FBA IDs only for Amazon destinations
+    assert legs_of(db, second)[0].fba_shipment_id is None  # FBA IDs only for Amazon destinations
     assert "Create shipment" not in logged_in.get(f"/orders/{order.id}").text
 
 
@@ -210,30 +256,33 @@ def test_shipment_form_checks(logged_in, db):
         ({"eta": "2026-10-01"}, "The ETA can't be before the dispatch date."),
         ({"fba_shipment_id": "12345"}, "should look like FBA15K2X9QZ1"),
         ({"tracking": "ok123 <script>"}, "doesn't look like a tracking number"),
-        ({"destination": "mars"}, "Choose a destination."),
-        ({"courier": "pigeon"}, "Choose a courier."),
+        ({"destination": "mars"}, "Destination 1: choose Amazon UK, Amazon FR or Private UK."),
+        ({"courier": "pigeon"}, "Destination 1 (Amazon UK): choose a courier."),
+        ({"destination": "private_uk", "address": "Somewhere nice"}, "The Private UK address needs a UK postcode."),
+        ({"destination": "private_uk", "address": " "}, "Enter the full delivery address for Private UK."),
+        ({"cartons": [("", 60, 40, 40, 12)]}, "enter the number of cartons"),
     ]:
         response = logged_in.post("/shipments/new", data=shipment_form(order, {orange: 10}, **fields))
         assert response.status_code == 400 and message in unescape(response.text), message
-    not_shipped = make_order(db, order.supplier, orange, 10, status="in_production")
-    response = logged_in.post("/shipments/new", data=shipment_form(not_shipped, {orange: 5}))
-    assert "Choose a shipped order" in unescape(response.text)
+    not_ready = make_order(db, order.supplier, orange, 10, status="in_production")
+    response = logged_in.post("/shipments/new", data=shipment_form(not_ready, {orange: 5}))
+    assert "Choose an order that's ready for shipment" in unescape(response.text)
     assert db.scalar(select(Shipment)) is None
 
 
 def test_order_rules_once_it_has_shipments(logged_in, db):
     order, orange, orange_fr = big_order(db)
     shipment_id = create(logged_in, order, {orange: 60})
-    # A shipped order can't be cancelled.
+    # An order with shipments can't be cancelled.
     logged_in.post(f"/orders/{order.id}/cancel")
-    assert fresh(db, PurchaseOrder, order.id).status == "shipped"
+    assert fresh(db, PurchaseOrder, order.id).status == "ready_for_shipment"
     # Can't order fewer units than are already on shipments.
     data = order_form(order.supplier, [(orange, 50, "2"), (orange_fr, 40, "2")], order_date="2026-10-01")
     response = logged_in.post(f"/orders/{order.id}/edit", data=data)
     assert response.status_code == 400
     assert "BPB-2P-O: 60 units are already on shipments, so the order can't have fewer." in unescape(response.text)
     # Cancelling the shipment gives the units back.
-    logged_in.post(f"/shipments/{shipment_id}/status", data={"status": "cancelled"})
+    logged_in.post(f"/shipments/{shipment_id}/cancel")
     order = fresh(db, PurchaseOrder, order.id)
     assert order.shipped_units == 0 and fresh(db, Shipment, shipment_id).status == "cancelled"
 
@@ -277,7 +326,7 @@ def test_default_contents_follow_the_planned_split(db):
 # ---------------------------------------------------------------- transit, Amazon inbound, storage
 
 
-def test_transit_counts_unreceived_units_except_ones_amazon_counts(logged_in, db):
+def test_transit_counts_unreceived_legs_except_ones_amazon_counts(logged_in, db):
     order, orange, orange_fr = big_order(db)
     uk = create(logged_in, order, {orange: 60}, fba_shipment_id=FBA_ID)
     private = create(logged_in, order, {orange: 40}, destination="private_uk")
@@ -286,20 +335,20 @@ def test_transit_counts_unreceived_units_except_ones_amazon_counts(logged_in, db
     assert missing_fba_ids(db, [orange.id, orange_fr.id]) == {orange_fr.id: ["SH-2026-003"]}
 
     # Amazon says it's shipped: those units are in Amazon's Inbound now, not Transit.
-    fresh(db, Shipment, uk).amazon_status = "SHIPPED"
+    legs_of(db, uk)[0].amazon_status = "SHIPPED"
     db.commit()
     assert transit_units(db, [orange.id])[orange.id] == 40
     # Amazon still preparing it: it stays in Transit.
-    fresh(db, Shipment, uk).amazon_status = "WORKING"
+    legs_of(db, uk)[0].amazon_status = "WORKING"
     db.commit()
     assert transit_units(db, [orange.id])[orange.id] == 100
     # Received or cancelled shipments aren't in transit.
-    logged_in.post(f"/shipments/{private}/status", data={"status": "cancelled"})
-    logged_in.post(f"/shipments/{no_id}/status", data={"status": "delivered"})
+    logged_in.post(f"/shipments/{private}/cancel")
+    set_leg(logged_in, db, no_id, "delivered")
     assert transit_units(db, [orange.id, orange_fr.id]) == {orange.id: 60, orange_fr.id: 40}
 
 
-def test_inventory_sync_checks_fba_shipments_with_amazon(logged_in, db, monkeypatch):
+def test_inventory_sync_checks_fba_legs_with_amazon(logged_in, db, monkeypatch):
     order, orange, _ = big_order(db)
     uk = create(logged_in, order, {orange: 60}, fba_shipment_id=FBA_ID)
     create(logged_in, order, {orange: 40}, destination="private_uk")
@@ -307,24 +356,27 @@ def test_inventory_sync_checks_fba_shipments_with_amazon(logged_in, db, monkeypa
 
     def fetch(ids, marketplace):
         asked.append((list(ids), marketplace))
-        return {FBA_ID: "RECEIVING"}
+        return {FBA_ID: amazon.InboundShipment(FBA_ID, "RECEIVING", "BHX4")}
 
-    monkeypatch.setattr(amazon, "fetch_inbound_statuses", fetch)
+    monkeypatch.setattr(amazon, "fetch_inbound_details", fetch)
     assert jobs.refresh_amazon_inbound() == 1
-    assert asked == [([FBA_ID], "UK")]  # only Amazon-bound shipments with an ID
-    shipment = fresh(db, Shipment, uk)
-    assert shipment.amazon_status == "RECEIVING" and shipment.amazon_checked_at is not None
-    assert shipment.amazon_counts_it
+    assert asked == [([FBA_ID], "UK")]  # only Amazon legs with an ID
+    leg = legs_of(db, uk)[0]
+    assert leg.amazon_status == "RECEIVING" and leg.amazon_checked_at is not None and leg.fc_code == "BHX4"
+    assert leg.amazon_counts_it
     assert transit_units(db, [orange.id])[orange.id] == 40
 
     def broken(ids, marketplace):
         raise RuntimeError("403 Unauthorized: missing role")
 
-    monkeypatch.setattr(amazon, "fetch_inbound_statuses", broken)
+    monkeypatch.setattr(amazon, "fetch_inbound_details", broken)
     assert jobs.refresh_amazon_inbound() == 0  # logged, never raised
-    assert amazon.parse_inbound_shipments(
-        {"ShipmentData": [{"ShipmentId": "fba1abcde", "ShipmentStatus": "closed"}, {"ShipmentId": ""}]}
-    ) == {"FBA1ABCDE": "CLOSED"}
+    details = amazon.parse_inbound_details(
+        {"ShipmentData": [{"ShipmentId": "fba1abcde", "ShipmentStatus": "closed", "DestinationFulfillmentCenterId": "ltn1"},
+                          {"ShipmentId": ""}]}
+    )
+    assert details == {"FBA1ABCDE": amazon.InboundShipment("FBA1ABCDE", "CLOSED", "LTN1")}
+    assert amazon.parse_inbound_shipments({"ShipmentData": [{"ShipmentId": "FBA1", "ShipmentStatus": "SHIPPED"}]}) == {"FBA1": "SHIPPED"}
 
 
 def test_receiving_adds_private_uk_units_to_storage_and_suggests_completing(logged_in, db):
@@ -332,33 +384,31 @@ def test_receiving_adds_private_uk_units_to_storage_and_suggests_completing(logg
     tick(db, orange)
     uk = create(logged_in, order, {orange: 60, orange_fr: 40}, fba_shipment_id=FBA_ID)
     private = create(logged_in, order, {orange: 40}, destination="private_uk")
-    assert fresh(db, PurchaseOrder, order.id).status == "shipped"
 
-    line = db.scalar(select(ShipmentLine).where(ShipmentLine.shipment_id == private))
-    response = logged_in.post(f"/shipments/{private}/receive", data={"line_id": [str(line.id)], "received": ["38"]})
+    response = receive(logged_in, db, private, [38])
     assert "BPB-2P-O: 2 short" in unescape(response.text) and "added to storage" in unescape(response.text)
     shipment = fresh(db, Shipment, private)
-    assert shipment.status == "received" and shipment.lines[0].received_units == 38
+    assert shipment.status == "received" and shipment.legs[0].lines[0].received_units == 38
     movement = db.scalar(select(StorageMovement))
     assert (movement.sku_id, movement.type, movement.quantity, movement.shipment_id) == (orange.id, "received", 38, private)
     assert storage_units(db, [orange.id]) == {orange.id: 38}
-    assert fresh(db, PurchaseOrder, order.id).status == "shipped"  # the Amazon shipment isn't received yet
+    assert fresh(db, PurchaseOrder, order.id).status == "ready_for_shipment"
 
     # Stock card: Storage 38, Transit 60 (the Amazon shipment).
     html = logged_in.get("/stock").text
     assert re.search(r'leading-tight">Storage</div>\s*<div class="[^"]*">38</div>', html)
     assert ">60</div>" in html.split(f'href="/shipments?sku_id={orange.id}&amp;open=1"')[1].split("</a>")[0]
 
-    # Received status can't be changed, and receiving twice is refused.
-    logged_in.post(f"/shipments/{private}/status", data={"status": "in_transit"})
-    assert fresh(db, Shipment, private).status == "received"
+    # A received leg can't change status, and can't be received twice.
+    set_leg(logged_in, db, private, "in_transit")
+    assert legs_of(db, private)[0].status == "received"
+    assert "already been received" in unescape(receive(logged_in, db, private, [40]).text)
 
-    lines = db.scalars(select(ShipmentLine).where(ShipmentLine.shipment_id == uk)).all()
-    logged_in.post(f"/shipments/{uk}/receive", data={"line_id": [str(x.id) for x in lines], "received": ["60", "40"]})
+    receive(logged_in, db, uk, [60, 40])
     order = fresh(db, PurchaseOrder, order.id)
-    assert order.status == "shipped" and order.history == []  # completed only by hand
+    assert order.status == "ready_for_shipment" and order.history == []  # completed only by hand
     page = logged_in.get(f"/orders/{order.id}").text
-    assert "all its shipments are received" in page and "Mark as completed" in page
+    assert "every destination of every shipment is received" in page and "Mark as completed" in page
     assert len(db.scalars(select(StorageMovement)).all()) == 1  # Amazon units don't go to storage
 
 
@@ -379,7 +429,7 @@ def test_storage_and_transit_count_in_the_pipeline(logged_in, db):
     db.add(StorageMovement(sku_id=orange.id, type="received", quantity=25))
     db.commit()
     page = logged_in.get(f"/skus/{orange.id}").text
-    # 1,234 at Amazon (shared pool) + 25 in storage + 60 in transit + still in production:
+    # 1,234 at Amazon (shared pool) + 25 in storage + 60 in transit + still to be made:
     # 40 BPB-2P-O and 40 BPB-2P-O - Fr (same barcode, so counted together).
     assert "Based on 1,399 units" in page
     on_the_way = page.split('id="on-the-way"')[1].split("</section>")[0]
@@ -404,34 +454,25 @@ def test_shipments_list_filters_and_search(logged_in, db):
     assert found(q="track123") == ["SH-2026-001"]
     assert found(q="BPB-2P-O - Fr") == ["SH-2026-002"]
     assert found(q="PO-2026-001") == ["SH-2026-001", "SH-2026-002"]
+    assert found(q=FBA_ID.lower()) == ["SH-2026-001"]
     assert found(status="booked") == ["SH-2026-001", "SH-2026-002"]
     assert found(sku_id=orange_fr.id, open="true") == ["SH-2026-002"]
     html = logged_in.get("/shipments").text
     assert "days overdue" in html and "border-red-300" in html  # ETA 1 Oct has passed
 
 
-def test_inventory_managers_can_view_shipments_only(logged_in, as_manager, db):
+def test_inventory_managers_create_and_receive_shipments_but_cannot_cancel_or_delete(logged_in, as_manager, db):
     order, orange, _ = big_order(db)
-    shipment_id = create(logged_in, order, {orange: 60})
     html = as_manager.get("/shipments").text
-    assert "SH-2026-001" in html and 'href="/shipments/new"' not in html
+    assert 'href="/shipments/new"' in html
+    shipment_id = create(as_manager, order, {orange: 60})
     page = as_manager.get(f"/shipments/{shipment_id}").text
-    assert "Mark received" not in page and "Change status" not in page and f"/shipments/{shipment_id}/edit" not in page
-    assert "Create shipment" not in as_manager.get(f"/orders/{order.id}").text
-    line = db.scalar(select(ShipmentLine))
-    for method, path, data in [
-        ("get", "/shipments/new", None),
-        ("post", "/shipments/new", shipment_form(order, {orange: 10})),
-        ("get", f"/shipments/{shipment_id}/edit", None),
-        ("post", f"/shipments/{shipment_id}/edit", shipment_form(order, {orange: 10})),
-        ("post", f"/shipments/{shipment_id}/status", {"status": "cancelled"}),
-        ("post", f"/shipments/{shipment_id}/receive", {"line_id": [str(line.id)], "received": ["60"]}),
-    ]:
-        response = getattr(as_manager, method)(path, data=data) if data else getattr(as_manager, method)(path)
-        assert response.status_code == 403, (method, path)
-    shipment = fresh(db, Shipment, shipment_id)
-    assert shipment.status == "booked" and shipment.total_units == 60
-    assert db.scalar(select(StorageMovement)) is None
+    assert "Mark received" in page and "Change status" in page and f"/shipments/{shipment_id}/edit" in page
+    assert "Cancel shipment" not in page and "delete-dialog" not in page
+    assert as_manager.post(f"/shipments/{shipment_id}/cancel").status_code == 403
+    assert as_manager.post(f"/shipments/{shipment_id}/delete", data={"confirm": "SH-2026-001"}).status_code == 403
+    receive(as_manager, db, shipment_id, [60])
+    assert fresh(db, Shipment, shipment_id).status == "received"
 
 
 def test_products_show_fba_only_unless_show_fbm(logged_in, db):
