@@ -656,7 +656,10 @@ def delete_shipment(session: Session, shipment: Shipment, user: User | None) -> 
         if entry.kind == "status":
             entry.kind = "shipment"
     log(order, "shipment", message, user)
-    order.shipments.remove(shipment)
+    # Delete it first, then reload the order's shipments (detaching it from the order would
+    # try to save it without an order).
     session.delete(shipment)
+    session.flush()
+    session.expire(order, ["shipments"])
     sync_order_shipped(order)
     return net

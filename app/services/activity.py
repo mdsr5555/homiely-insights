@@ -35,10 +35,9 @@ def log(
     to_status: str | None = None,
 ) -> Activity:
     """Add one entry to the order's log (and the shipment's, if given)."""
-    entry = Activity(
-        kind=kind, message=message, from_status=from_status, to_status=to_status, shipment=shipment, **_who(user)
-    )
-    order.activity.append(entry)
+    entry = Activity(kind=kind, message=message, from_status=from_status, to_status=to_status, **_who(user))
+    order.activity.append(entry)  # on the order (and so in the session) before it joins the shipment
+    entry.shipment = shipment
     return entry
 
 
