@@ -39,7 +39,7 @@
   </dl>
   {% endif %}
   {% if status.check_manually %}<p class="text-xs text-amber-700 mt-2">Check manually: this is based on limited or patchy sales history.</p>{% endif %}
-  <p class="text-xs text-slate-500 mt-2">Based on {{ status.pipeline|num }} units we have or have coming (Amazon available, reserved and inbound, plus storage, transit and production).</p>
+  <p class="text-xs text-slate-500 mt-2">Based on {{ status.pipeline|num }} units we have or have coming (Amazon available, reserved and inbound as Amazon reports them, plus our storage, transit to our storage unit, and production not yet on a shipment).</p>
 </section>
 
 <section class="rounded-xl bg-white border border-slate-200 p-4 mb-4">

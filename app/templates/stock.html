@@ -81,16 +81,13 @@
       <div class="grid grid-cols-3 sm:grid-cols-4 gap-1.5 mb-3">
         {{ figure("Avail", "Available", s.available|num, strong=true) }}
         {{ figure("Resv", "Reserved", s.reserved|num) }}
-        {{ figure("Inbound", "Inbound", s.inbound|num) }}
+        {{ figure("Inbound", "Inbound: Amazon's own figure (working, shipped and receiving), exactly as Amazon reports it", s.inbound|num) }}
         {{ figure("Unfulf.", "Unfulfillable", s.unfulfillable|num, warn=s.unfulfillable > 0) }}
         {{ figure("Storage", "In our storage unit (received shipments to Private UK)", card.storage|num, muted=not card.storage) }}
-        {{ figure("Transit", "On shipments not yet received (Amazon-bound ones leave this once Amazon counts them as Inbound). Click to see the shipments.", card.transit|num, href="/shipments?sku_id=" ~ sku.id ~ "&open=1") }}
-        {{ figure("Production", "On in-production and ready-for-shipment purchase orders, not yet on a shipment (orders still finding a supplier don't count). Click to see the orders.", card.production|num, href="/orders?sku_id=" ~ sku.id ~ "&open=1") }}
+        {{ figure("Transit", "On their way to our storage unit (Private UK shipment destinations and DDP deliveries), not yet received. Amazon-bound units are in Inbound instead. Click to see the shipments.", card.transit|num, href="/shipments?sku_id=" ~ sku.id ~ "&open=1") }}
+        {{ figure("Production", "On in-production and ready-for-shipment purchase orders, not yet on a shipment destination (or DDP delivery destination). Orders still finding a supplier don't count. Click to see the orders.", card.production|num, href="/orders?sku_id=" ~ sku.id ~ "&open=1") }}
       </div>
       {% endfor %}
-      {% if card.no_fba_id %}
-      <p class="-mt-1.5 mb-3 flex items-start gap-1 text-xs text-amber-800">{{ icon('alert', 'w-3.5 h-3.5 mt-px') }}<span>{{ card.no_fba_id|join(', ') }} {{ 'has' if card.no_fba_id|length == 1 else 'have' }} no FBA shipment ID, so {{ 'it stays' if card.no_fba_id|length == 1 else 'they stay' }} in Transit (and may also show in Inbound). FBA ID missing: add it on the shipment (or the DDP order).</span></p>
-      {% endif %}
 
       <h3 class="text-xs font-medium text-slate-500 mb-1.5">Forecast ({{ forecast_days }} days)<a href="#forecast-note" class="text-slate-400 no-underline" title="How this is worked out">*</a></h3>
       <div class="flex flex-wrap items-center gap-x-2 gap-y-1 mb-3">

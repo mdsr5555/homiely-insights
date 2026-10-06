@@ -16,7 +16,6 @@ from sqlalchemy.orm import Session
 
 from app.models import (
     AMAZON_DESTINATIONS,
-    AMAZON_INBOUND_STATUSES,
     LEG_STATUSES,
     SHIPMENT_DESTINATIONS,
     SHIPMENT_STATUSES,
@@ -495,100 +494,46 @@ def _off_the_way_order_ids():
 
 
 def transit_units(session: Session, sku_ids: Sequence[int]) -> dict[int, int]:
-    """sku_id -> units on legs not yet received (of shipments not cancelled), except Amazon
-    legs that Amazon already counts as inbound (they're in the Inbound figure instead)."""
+    """sku_id -> units on their way to our storage unit (Private UK) and not yet received:
+    shipment legs to Private UK (of shipments not cancelled), and the Private UK delivery
+    destinations of DDP orders that are ready for shipment.
+
+    Amazon UK / FR legs and destinations never count here: once the FBA shipment exists,
+    Amazon reports those units in its own Inbound figure, which the app shows as it is.
+    Test orders and completed orders (a "Complete with shortfall" can leave legs never
+    received) don't count either.
+    """
     totals: dict[int, int] = dict.fromkeys(sku_ids, 0)
     if not sku_ids:
         return totals
-    rows = session.execute(
-        select(
-            ShipmentLine.sku_id, ShipmentLine.units, ShipmentLeg.destination,
-            ShipmentLeg.fba_shipment_id, ShipmentLeg.amazon_status,
-        )
+    for sku_id, units in session.execute(
+        select(ShipmentLine.sku_id, ShipmentLine.units)
         .join(ShipmentLeg, ShipmentLeg.id == ShipmentLine.leg_id)
         .join(Shipment, Shipment.id == ShipmentLeg.shipment_id)
         .where(
             ShipmentLine.sku_id.in_(sku_ids),
+            ShipmentLeg.destination == "private_uk",
             ShipmentLeg.status.in_(TRANSIT_STATUSES),
             Shipment.status != "cancelled",
             Shipment.order_id.not_in(_off_the_way_order_ids()),
         )
-    )
-    for sku_id, units, destination, fba_id, amazon_status in rows:
-        if destination in AMAZON_DESTINATIONS and fba_id and amazon_status in AMAZON_INBOUND_STATUSES:
-            continue
+    ):
         totals[sku_id] += units
-    # DDP orders have no shipments: once Ready for shipment, their units are on the way, less
-    # those on delivery destinations already received or that Amazon already counts as
-    # inbound (the same as shipment legs). Units on no destination still count, so nothing
-    # drops out of the pipeline.
-    ddp_left: dict[tuple[int, int], int] = defaultdict(int)  # (order id, sku id) -> units
-    ready_ddp = (
-        PurchaseOrder.status == "ready_for_shipment", PurchaseOrder.incoterm == "DDP", PurchaseOrder.is_test.is_(False)
-    )
-    for order_id, sku_id, units in session.execute(
-        select(PurchaseOrderLine.order_id, PurchaseOrderLine.sku_id, PurchaseOrderLine.units)
-        .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderLine.order_id)
-        .where(PurchaseOrderLine.sku_id.in_(sku_ids), *ready_ddp)
-    ):
-        ddp_left[(order_id, sku_id)] += units
-    for order_id, sku_id, units, destination, fba_id, amazon_status, received_at in session.execute(
-        select(
-            DdpDestination.order_id, DdpDestinationLine.sku_id, DdpDestinationLine.units, DdpDestination.destination,
-            DdpDestination.fba_shipment_id, DdpDestination.amazon_status, DdpDestination.received_at,
-        )
-        .join(DdpDestination, DdpDestination.id == DdpDestinationLine.destination_id)
-        .join(PurchaseOrder, PurchaseOrder.id == DdpDestination.order_id)
-        .where(DdpDestinationLine.sku_id.in_(sku_ids), *ready_ddp)
-    ):
-        amazon_counts_it = destination in AMAZON_DESTINATIONS and fba_id and amazon_status in AMAZON_INBOUND_STATUSES
-        if received_at is not None or amazon_counts_it:
-            ddp_left[(order_id, sku_id)] -= units
-    for (_, sku_id), units in ddp_left.items():
-        totals[sku_id] += max(units, 0)
-    return totals
-
-
-def missing_fba_ids(session: Session, sku_ids: Sequence[int]) -> dict[int, list[str]]:
-    """sku_id -> numbers of shipments with an Amazon leg on the way but no FBA shipment ID."""
-    found: dict[int, list[str]] = defaultdict(list)
-    if not sku_ids:
-        return found
-    rows = session.execute(
-        select(ShipmentLine.sku_id, Shipment.shipment_number)
-        .join(ShipmentLeg, ShipmentLeg.id == ShipmentLine.leg_id)
-        .join(Shipment, Shipment.id == ShipmentLeg.shipment_id)
-        .where(
-            ShipmentLine.sku_id.in_(sku_ids),
-            ShipmentLeg.status.in_(TRANSIT_STATUSES),
-            Shipment.status != "cancelled",
-            Shipment.order_id.not_in(_off_the_way_order_ids()),
-            ShipmentLeg.destination.in_(AMAZON_DESTINATIONS),
-            ShipmentLeg.fba_shipment_id.is_(None),
-        )
-        .order_by(Shipment.id)
-    )
-    for sku_id, number in rows:
-        if number not in found[sku_id]:
-            found[sku_id].append(number)
-    # DDP orders: Amazon delivery destinations not yet received without an FBA ID.
-    for sku_id, number in session.execute(
-        select(DdpDestinationLine.sku_id, PurchaseOrder.po_number)
+    for sku_id, units in session.execute(
+        select(DdpDestinationLine.sku_id, DdpDestinationLine.units)
         .join(DdpDestination, DdpDestination.id == DdpDestinationLine.destination_id)
         .join(PurchaseOrder, PurchaseOrder.id == DdpDestination.order_id)
         .where(
             DdpDestinationLine.sku_id.in_(sku_ids),
-            PurchaseOrder.status.in_(("in_production", "ready_for_shipment")),
-            PurchaseOrder.is_test.is_(False),
-            DdpDestination.destination.in_(AMAZON_DESTINATIONS),
-            DdpDestination.fba_shipment_id.is_(None),
+            DdpDestination.destination == "private_uk",
             DdpDestination.received_at.is_(None),
+            PurchaseOrder.status == "ready_for_shipment",
+            PurchaseOrder.incoterm == "DDP",
+            PurchaseOrder.is_test.is_(False),
         )
-        .order_by(PurchaseOrder.id)
     ):
-        if number not in found[sku_id]:
-            found[sku_id].append(number)
-    return found
+        totals[sku_id] += units
+    return totals
 
 
 def storage_units(session: Session, sku_ids: Sequence[int]) -> dict[int, int]:

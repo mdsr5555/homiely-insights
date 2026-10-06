@@ -12,7 +12,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -21,6 +21,8 @@ from app.models import (
     ORDER_STATUS_FLOW,
     ORDER_STATUSES,
     PRODUCTION_STATUSES,
+    DdpDestination,
+    DdpDestinationLine,
     PurchaseOrder,
     PurchaseOrderAttachment,
     PurchaseOrderLine,
@@ -338,30 +340,45 @@ def supplier_used_anywhere(session: Session, supplier_id: int) -> bool:
 
 
 def production_units(session: Session, sku_ids: Sequence[int]) -> dict[int, int]:
-    """sku_id -> units on In production and Ready for shipment orders, minus units already on shipments.
+    """sku_id -> units on In production and Ready for shipment orders not yet allocated:
+    not on a shipment leg, or (DDP orders ready for shipment) not on a delivery destination.
 
-    A DDP order ready for shipment has no shipments; its units count as Transit instead (see
-    shipments.transit_units), so it isn't counted here.
+    Allocated units count elsewhere: on Private UK legs / destinations as Transit, and on
+    Amazon ones in Amazon's own Inbound. A DDP order in production is still being made, so
+    all its units count here until it's ready for shipment. Test orders never count.
     """
     totals: dict[int, int] = dict.fromkeys(sku_ids, 0)
     if not sku_ids:
         return totals
-    rows = session.execute(
-        select(PurchaseOrderLine.sku_id, PurchaseOrderLine.units, PurchaseOrderLine.shipped_units)
+    left: dict[tuple[int, int], int] = defaultdict(int)  # (order id, sku id) -> units not allocated
+    ready_ddp: set[int] = set()
+    for order_id, sku_id, units, shipped, status, incoterm in session.execute(
+        select(
+            PurchaseOrderLine.order_id, PurchaseOrderLine.sku_id, PurchaseOrderLine.units,
+            PurchaseOrderLine.shipped_units, PurchaseOrder.status, PurchaseOrder.incoterm,
+        )
         .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderLine.order_id)
         .where(
             PurchaseOrderLine.sku_id.in_(sku_ids),
             PurchaseOrder.status.in_(PRODUCTION_STATUSES),
             PurchaseOrder.is_test.is_(False),  # test orders never count in stock figures
-            or_(
-                PurchaseOrder.status != "ready_for_shipment",
-                PurchaseOrder.incoterm.is_(None),
-                PurchaseOrder.incoterm != "DDP",
-            ),
         )
-    )
-    for sku_id, units, shipped in rows:
-        totals[sku_id] += max(units - (shipped or 0), 0)
+    ):
+        if incoterm == "DDP":
+            left[(order_id, sku_id)] += units
+            if status == "ready_for_shipment":
+                ready_ddp.add(order_id)
+        else:
+            left[(order_id, sku_id)] += max(units - (shipped or 0), 0)
+    if ready_ddp:
+        for order_id, sku_id, units in session.execute(
+            select(DdpDestination.order_id, DdpDestinationLine.sku_id, DdpDestinationLine.units)
+            .join(DdpDestination, DdpDestination.id == DdpDestinationLine.destination_id)
+            .where(DdpDestination.order_id.in_(ready_ddp), DdpDestinationLine.sku_id.in_(sku_ids))
+        ):
+            left[(order_id, sku_id)] -= units
+    for (_, sku_id), units in left.items():
+        totals[sku_id] += max(units, 0)
     return totals
 
 

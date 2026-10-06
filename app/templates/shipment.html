@@ -72,7 +72,7 @@
   {% if leg.needs_fba_id %}
   <div class="mb-3 flex items-start gap-2 rounded-lg px-3 py-2 text-sm bg-amber-50 text-amber-900 border border-amber-200">
     {{ icon('alert', 'w-4 h-4 mt-0.5') }}
-    <span><strong class="font-semibold">FBA ID missing.</strong> Every Amazon destination needs its FBA shipment ID now: the next edit won't save without it. Until then these units stay in <strong class="font-medium">Transit</strong> and may also show as Inbound (counted twice).{% if can_edit %} <a href="/shipments/{{ s.id }}/edit" class="underline">Add it</a>.{% endif %}</span>
+    <span><strong class="font-semibold">FBA ID missing.</strong> Every Amazon destination needs its FBA shipment ID now: the next edit won't save without it. Without it, the shipment can't be matched to Amazon's inbound shipment.{% if can_edit %} <a href="/shipments/{{ s.id }}/edit" class="underline">Add it</a>.{% endif %}</span>
   </div>
   {% endif %}
 
@@ -84,7 +84,7 @@
       <dd>
         {% if leg.fba_shipment_id %}<span class="font-mono">{{ leg.fba_shipment_id }}</span>{% if leg.fc_code %} · {{ leg.fc_code }}{% endif %}
           {% if leg.amazon_status %} · Amazon: <strong class="font-medium">{{ leg.amazon_status|replace('_', ' ')|lower|capitalize }}</strong>{% endif %}
-          {% if leg.amazon_checked_at %}<span class="block text-xs text-slate-500">Checked {{ leg.amazon_checked_at|localtime }}{% if leg.amazon_counts_it %}: Amazon counts these units as Inbound, so they're not in Transit.{% endif %}</span>
+          {% if leg.amazon_checked_at %}<span class="block text-xs text-slate-500">Checked {{ leg.amazon_checked_at|localtime }}</span>
           {% else %}<span class="block text-xs text-slate-500">Not checked with Amazon yet (it happens with each stock update).</span>{% endif %}
         {% else %}–{% endif %}
       </dd>

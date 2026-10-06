@@ -208,7 +208,7 @@
     <h2 class="text-lg font-semibold">Delivery destinations</h2>
     {% if order.ddp_destinations %}<span class="text-sm text-slate-600 tabular-nums">{{ order.ddp_destinations|selectattr('received')|list|length }} of {{ order.ddp_destinations|length }} received</span>{% endif %}
   </div>
-  {% if order.status == 'ready_for_shipment' %}<p class="text-xs text-slate-500 mb-2">The supplier delivers (DDP). Units count as Transit until each destination is received; Private UK units then go into storage.</p>{% endif %}
+  {% if order.status == 'ready_for_shipment' %}<p class="text-xs text-slate-500 mb-2">The supplier delivers (DDP). Units to Private UK count as Transit until received, then go into storage; Amazon-bound units show in Amazon's own Inbound.</p>{% endif %}
   <div class="grid gap-3 sm:grid-cols-2">
     {% for d in order.ddp_destinations %}
     <div class="rounded-lg border {{ 'border-emerald-200 bg-emerald-50/40' if d.received else 'border-slate-200' }} p-3 text-sm grid gap-1.5" id="delivery-{{ d.id }}">
@@ -359,7 +359,7 @@
 <dialog id="ready-dialog" class="{{ dialog }}">
   <form method="post" action="/orders/{{ order.id }}/ready" class="p-4 grid gap-3 sm:grid-cols-2">
     <h2 class="sm:col-span-2 text-lg font-semibold">Mark {{ order.po_number }} ready for shipment</h2>
-    <p class="sm:col-span-2 text-sm text-slate-600">DDP: the supplier delivers. Its delivery destinations then count as Transit until each is received.</p>
+    <p class="sm:col-span-2 text-sm text-slate-600">DDP: the supplier delivers. Its Private UK units then count as Transit until received.</p>
     {% set field = "mt-1 w-full rounded-lg border border-slate-300 px-3 text-base sm:text-sm bg-white" %}
     <label class="block min-w-0"><span class="text-sm text-slate-600">Dispatch date</span>
       {{ date_input("ddp_dispatch_date", today|ukdate, field, required=true, attrs="data-ready-dispatch") }}</label>
