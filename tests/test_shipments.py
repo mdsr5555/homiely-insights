@@ -40,6 +40,9 @@ from .test_web import seed, tick
 FBA_ID = "FBA15K2X9QZ1"
 STORE_ADDRESS = "Homiely storage\n1 High Street\nCoventry CV1 1AA\nUnited Kingdom"
 LEG_FIELDS = {"fba_shipment_id": "fba", "courier": "courier", "tracking": "tracking", "fc_code": "fc_code", "leg_eta": "eta"}
+# Every destination needs its own ETA and at least one complete carton size.
+DEFAULT_LEG_ETA = "04/12/2026"  # the dispatch date the helper uses (05/10/2026) + 60 days
+DEFAULT_CARTONS = [(1, 60, 40, 40, 12)]
 
 
 # ---------------------------------------------------------------- helpers
@@ -73,12 +76,13 @@ def leg_fields(i: int, leg: dict) -> dict:
     data[prefix + "address"] = leg.get("address", STORE_ADDRESS if leg["destination"] == "private_uk" else "")
     if leg["destination"] in ("amazon_uk", "amazon_fr"):
         data[prefix + "fba"] = FBA_ID  # required for Amazon destinations (override with fba_shipment_id)
+    data[prefix + "eta"] = DEFAULT_LEG_ETA  # override with leg_eta
     for key, name in LEG_FIELDS.items():
         if key in leg:
             data[prefix + name] = leg[key]
     for sku, units in leg["units"].items():
         data[f"{prefix}units-{sku.id}"] = str(units)
-    cartons = leg.get("cartons") or []
+    cartons = leg.get("cartons", DEFAULT_CARTONS)  # cartons=[] posts none
     for n, name in enumerate(("count", "length", "width", "height", "weight")):
         if cartons:
             data[f"{prefix}carton-{name}"] = [str(c[n]) for c in cartons]
@@ -213,7 +217,7 @@ def test_create_a_shipment(logged_in, db):
     shipment = fresh(db, Shipment, shipment_id)
     leg = shipment.legs[0]
     assert shipment.shipment_number == "SH-2026-001" and shipment.status == "booked"
-    assert shipment.eta == date(2026, 12, 4) and leg.eta == date(2026, 12, 4)  # dispatch + 60 days
+    assert leg.eta == date(2026, 12, 4) and shipment.eta == leg.eta  # the shipment's ETA is its earliest leg's
     assert leg.fba_shipment_id == FBA_ID  # tidied to upper case
     assert [t.number for t in leg.tracking] == ["1Z999AA1", "1Z999AA2"]
     assert [(line.sku_id, line.units) for line in leg.lines] == [(orange.id, 60), (orange_fr.id, 40)]
@@ -240,7 +244,7 @@ def test_shipments_cannot_exceed_remaining_units(logged_in, db):
     assert response.status_code == 400
     assert "BPB-2P-O: 41 units across the destinations is more than the 40 left to ship on this order." in unescape(response.text)
     response = logged_in.post("/shipments/new", data=shipment_form(order, {orange: 0}))
-    assert "Destination 1 (Amazon UK): add at least one unit." in unescape(response.text)
+    assert "Destination 1 (Amazon UK): add at least one unit, or remove this destination." in unescape(response.text)
     assert db.scalar(select(Shipment).where(Shipment.seq == 2)) is None
 
     # The rest goes; the order's status doesn't change by itself.
@@ -255,7 +259,14 @@ def test_shipments_cannot_exceed_remaining_units(logged_in, db):
 def test_shipment_form_checks(logged_in, db):
     order, orange, _ = big_order(db)
     for fields, message in [
-        ({"eta": "2026-10-01"}, "The ETA can't be before the dispatch date."),
+        ({"leg_eta": "01/10/2026"}, "Destination 1 (Amazon UK): the ETA can't be before the dispatch date."),
+        ({"leg_eta": ""}, "Destination 1 (Amazon UK): enter its ETA (DD/MM/YYYY)."),
+        ({"leg_eta": "31/02/2027"}, "isn't a real date"),
+        ({"leg_eta": "2027/01/01"}, "must be a date like 25/12/2026 (DD/MM/YYYY)"),
+        ({"dispatch_date": "5th Oct"}, "The dispatch date must be a date like 25/12/2026"),
+        ({"cartons": []}, "Destination 1 (Amazon UK): add its cartons"),
+        ({"cartons": [(2, 60, 40, 0, 12)]}, "Destination 1 (Amazon UK), carton size 1: enter the number of cartons, all three dimensions and the weight per carton (each above 0)."),
+        ({"cartons": [(2, 60, 40, 40, "")]}, "carton size 1: enter the number of cartons"),
         ({"fba_shipment_id": "12345"}, "should start with FBA, like FBA15K2X9QZ1"),
         ({"fba_shipment_id": ""}, "Destination 1 (Amazon UK): enter the FBA shipment ID"),
         ({"tracking": "ok123 <script>"}, "doesn't look like a tracking number"),
@@ -452,7 +463,7 @@ def test_storage_and_transit_count_in_the_pipeline(logged_in, db):
 
 def test_shipments_list_filters_and_search(logged_in, db):
     order, orange, orange_fr = big_order(db)
-    create(logged_in, order, {orange: 60}, fba_shipment_id=FBA_ID, tracking="TRACK123", eta="2026-10-01",
+    create(logged_in, order, {orange: 60}, fba_shipment_id=FBA_ID, tracking="TRACK123", leg_eta="01/10/2026",
            dispatch_date="2026-09-01")
     create(logged_in, order, {orange_fr: 40}, destination="private_uk")
 

@@ -249,15 +249,17 @@ def test_new_order_starts_finding_a_supplier(logged_in, db):
     orange, orange_fr, red, *_ = seed(db)
     html = logged_in.get("/orders/new").text
     assert 'data-value="%d"' % orange.id in html and 'data-value="%d"' % red.id not in html  # active SKUs only
-    assert "Olivia Owner (you)" in html and 'name="target_unit_price"' in html
+    assert "Olivia Owner (you)" in html and 'name="line_target"' in html and 'name="target_unit_price"' not in html
+    assert 'placeholder="DD/MM/YYYY"' in html  # the target date is typed UK-style
     assert 'name="line_price"' not in html and 'name="supplier_id"' not in html  # prices come later
 
-    order = start_order(logged_in, db, [(orange, 100), (orange_fr, 40)], target_unit_price="2.5",
-                        target_date="2026-11-30", notes="Thicker fabric")
+    order = start_order(logged_in, db, [(orange, 100), (orange_fr, 40)], line_target=["2.5", ""],
+                        target_date="30/11/2026", notes="Thicker fabric")
     assert order.po_number == po(1) and order.status == "finding_supplier"
     assert order.supplier_id is None and order.currency is None and order.order_date is None
     assert [(line.sku_id, line.units, line.unit_price) for line in order.lines] == [(orange.id, 100, None), (orange_fr.id, 40, None)]
-    assert order.assignee.email == "owner@example.com" and order.target_unit_price == Decimal("2.5")
+    assert order.assignee.email == "owner@example.com"
+    assert [line.target_unit_price for line in order.lines] == [Decimal("2.5"), None]  # per line, USD
     assert order.target_date == date(2026, 11, 30) and order.notes == "Thicker fabric"
     assert [(h.from_status, h.to_status, h.user_name) for h in order.history] == [(None, "finding_supplier", "Olivia Owner")]
     assert "isn't set up" in order.asana_error  # Asana not configured: still saved
@@ -317,7 +319,7 @@ def test_move_to_production(logged_in, db):
     html = logged_in.get(f"/orders/{order.id}/submit").text
     assert "Move to production: " + po(1) in html and "Submit order" in html and 'name="status"' not in html
     assert 'name="line_units" value="100"' in html and 'name="line_units" value="40"' in html  # pre-filled
-    assert f'name="order_date" value="{local_today().isoformat()}"' in html
+    assert f'name="order_date" id="order_date" value="{local_today():%d/%m/%Y}"' in html  # DD/MM/YYYY
 
     data = order_form(supplier, [(orange, 100, "2.50"), (orange_fr, 40, "3")],
                       line_uk=["60", ""], line_fr=["40", ""], line_private=["", ""],
@@ -454,7 +456,7 @@ def test_orders_list_search_and_filters(logged_in, db):
 
     html = logged_in.get("/orders").text
     assert html.index("PO-2026-002") < html.index("PO-2026-001")  # newest first
-    assert "$200.00" in html and "Ready 15 Nov" in html and "In production" in html
+    assert "$200.00" in html and f"Ready 15/11/{local_today().year}" in html and "In production" in html
     options = html.split('name="status"')[1].split("</select>")[0]
     assert [label for label in ["Finding supplier", "In production", "Ready for shipment", "Shipped", "Completed", "Cancelled", "Draft"]
             if f">{label}</option>" in options] == ["Finding supplier", "In production", "Ready for shipment", "Completed", "Cancelled"]
@@ -501,7 +503,7 @@ def test_production_shows_on_stock_cards_and_counts_in_the_pipeline(logged_in, d
     assert "Based on 1,334 units" in page  # 1,234 at Amazon + 100 in production (not the 500 planned)
     open_orders = page.split('id="open-orders"')[1].split("</section>")[0]
     assert f'href="/orders/{order.id}"' in open_orders and "100 units" in open_orders
-    assert "In production" in open_orders and "Ready 15 Nov" in open_orders
+    assert "In production" in open_orders and f"Ready 15/11/{local_today().year}" in open_orders
     assert f'href="/orders/{planned.id}"' in open_orders and "Planned (finding supplier)" in open_orders
 
     linked = logged_in.get("/orders", params={"sku_id": orange.id, "open": "true"}).text

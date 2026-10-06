@@ -55,6 +55,7 @@ MATRIX = {
     "deactivate_suppliers": {S, A},
     "products": {S, A},  # the Products tab; SKU pages stay open to all
     "move_order_backwards": {S},
+    "override_status": {S},  # Change status with "Override for testing"
     "delete_orders": {S},
     "delete_shipments": {S},
     "delete_suppliers": {S},
@@ -292,11 +293,11 @@ def test_legs_together_cant_ship_more_than_is_left(db):
 def test_a_shipment_with_two_destinations(logged_in, db):
     order, orange, orange_fr = big_order(db)
     legs = [
-        {"destination": "amazon_uk", "units": {orange: 60, orange_fr: 40}, "fba_shipment_id": FBA_ID,
+        {"destination": "amazon_uk", "units": {orange: 60, orange_fr: 40}, "fba_shipment_id": FBA_ID, "leg_eta": "01/12/2026",
          "cartons": [(3, 60, 40, 40, 12), (2, 50, 40, 30, "10.5")], "courier": "dpd", "tracking": "DPD1 DPD2"},
         {"destination": "private_uk", "units": {orange: 40}, "cartons": [(2, 60, 40, 40, 12)], "leg_eta": "2026-12-20"},
     ]
-    response = logged_in.post("/shipments/new", data=shipment_form(order, legs=legs, eta="2026-12-01"), follow_redirects=False)
+    response = logged_in.post("/shipments/new", data=shipment_form(order, legs=legs), follow_redirects=False)
     assert response.status_code == 303, unescape(response.text)
     shipment_id = int(response.headers["location"].rsplit("/", 1)[1])
     shipment = fresh(db, Shipment, shipment_id)
@@ -304,7 +305,7 @@ def test_a_shipment_with_two_destinations(logged_in, db):
     assert (uk.destination, uk.total_units, uk.total_cartons, uk.total_weight, uk.total_cbm) == (
         "amazon_uk", 100, 5, Decimal("57"), Decimal("0.408"))
     assert (private.destination, private.total_units, private.total_cartons, private.address) == ("private_uk", 40, 2, STORE_ADDRESS)
-    assert uk.eta.isoformat() == "2026-12-01" and private.eta.isoformat() == "2026-12-20"  # defaults to the shipment's
+    assert uk.eta.isoformat() == "2026-12-01" and private.eta.isoformat() == "2026-12-20"  # each destination its own
     assert [t.number for t in uk.tracking] == ["DPD1", "DPD2"] and private.tracking == []
     assert (shipment.total_units, shipment.total_cartons, shipment.total_weight, shipment.total_cbm) == (
         140, 7, Decimal("81"), Decimal("0.6"))

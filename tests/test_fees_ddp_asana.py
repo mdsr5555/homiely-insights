@@ -1,6 +1,7 @@
 """Order fees, DDP delivery destinations, required FBA shipment IDs, and one Asana task that
 follows an order from Finding supplier to Completed (PLAN.md sections 6 and 9)."""
 import importlib.util
+from datetime import UTC, datetime
 from decimal import Decimal
 from html import unescape
 from pathlib import Path
@@ -295,7 +296,7 @@ def test_one_asana_task_follows_the_order_to_completion(logged_in, db, asana_on)
     [comment] = asana_on.comments()
     for text in ["PO-2026-001 submitted and now in production (by Olivia Owner).", "Supplier: Ningbo Bags",
                  "Incoterm: FOB", "- BPB-2P-O × 100 at $2.5 = $250.00", "Labelling fee: $10.00",
-                 "Total: $260.00 (USD)", "Expected ready: 01 Dec 2026", f"/orders/{order.id}"]:
+                 "Total: $260.00 (USD)", "Expected ready: 01/12/2026", f"/orders/{order.id}"]:
         assert text in comment, text
     [update] = calls(asana_on, "PUT /tasks/task99")
     assert update["completed"] is False and "Shipments:\n- none yet" in update["notes"]
@@ -306,6 +307,10 @@ def test_one_asana_task_follows_the_order_to_completion(logged_in, db, asana_on)
     asana_on.calls.clear()
     logged_in.post(f"/orders/{order.id}/ready")
     assert asana_on.comments() == ["PO-2026-001 is ready for shipment (by Olivia Owner)."]
+    # Shipments can't be dispatched before the order was ready; the helper dispatches on 05/10/2026.
+    ready = fresh(db, order.id)
+    ready.ready_at = datetime(2026, 10, 1, tzinfo=UTC)
+    db.commit()
     assert calls(asana_on, "POST /sections/s3/addTask") == [{"task": "task99"}]
 
     # A shipment: every destination's details, and the description's Shipments section.
@@ -314,13 +319,13 @@ def test_one_asana_task_follows_the_order_to_completion(logged_in, db, asana_on)
                          transport_mode="sea", vessel="Ever Given", voyage="025W", courier="ups", tracking="1Z1",
                          cartons=[(5, 60, 40, 40, 12)], address=AMAZON_ADDRESS)
     [comment] = asana_on.comments()
-    for text in ["Shipment SH-2026-001 created (by Olivia Owner).", "Mode: Sea · Vessel: Ever Given / 025W · Dispatch: 05 Oct 2026",
+    for text in ["Shipment SH-2026-001 created (by Olivia Owner).", "Mode: Sea · Vessel: Ever Given / 025W · Dispatch: 05/10/2026",
                  "Destination 1: Amazon UK", "Address: Amazon BHX4, Plot 1 Hams Hall, Coleshill B46 1DL",
                  f"FBA shipment ID: {FBA_ID}", "Units: BPB-2P-O × 100", "Cartons: 5 (60 kg, 0.48 m³)",
-                 "Tracking: 1Z1 (UPS)", "ETA: 04 Dec 2026"]:
+                 "Tracking: 1Z1 (UPS)", "ETA: 04/12/2026"]:
         assert text in comment, text
     [update] = calls(asana_on, "PUT /tasks/task99")
-    assert "Shipments:\n- SH-2026-001 (Booked, ETA 04 Dec 2026): Amazon UK 100 units (booked)" in update["notes"]
+    assert "Shipments:\n- SH-2026-001 (Booked): Amazon UK 100 units (booked, ETA 04/12/2026)" in update["notes"]
 
     # Changed: another comment (only when something changed).
     asana_on.calls.clear()

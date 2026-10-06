@@ -394,7 +394,7 @@ def test_sku_forecast_run_out_date(logged_in, db):
     html = logged_in.get(f"/skus/{red.id}/forecast", params={"days": 30}).text
     run_out = local_today() + timedelta(days=7)
     assert "won't cover the next 30 days" in html or "won&#39;t cover the next 30 days" in html
-    assert f"run out on <strong>{run_out.day} {run_out:%b %Y}</strong>" in html
+    assert f"run out on <strong>{run_out:%d/%m/%Y}</strong>" in html  # DD/MM/YYYY
 
 
 def test_sku_forecast_counts_shared_stock_once(logged_in, db):

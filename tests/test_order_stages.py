@@ -92,14 +92,14 @@ def asana_on(monkeypatch):
 def test_new_order_makes_an_asana_task_for_the_assignee(logged_in, db, asana_on):
     orange, orange_fr, *_ = seed(db)
     order = start_order(logged_in, db, [(orange, 200), (orange_fr, 50)], target_date="2026-11-30",
-                        target_unit_price="2.75", notes="Thicker fabric")
+                        line_target=["2.75", ""], notes="Thicker fabric")
     keys = [key for key, _, _ in asana_on.calls]
     assert keys == ["GET /users/owner@example.com", "POST /tasks", "GET /projects/proj1/sections"]
     _, task, params = asana_on.calls[1]
     assert task["name"] == f"Source: {po(1)} – BPB-2P-O × 200, BPB-2P-O - Fr × 50"
     assert task["assignee"] == "user77" and task["projects"] == ["proj1"] and task["workspace"] == "ws1"
     assert task["due_on"] == "2026-11-30" and params == {"opt_fields": "permalink_url"}
-    for text in ["BPB-2P-O × 200", "Target unit price: 2.75", "Target date: 30 Nov 2026", "Thicker fabric",
+    for text in ["BPB-2P-O × 200", "BPB-2P-O × 200 (Grow Bags Orange 2 Pack), target unit price $2.75", "Target date: 30/11/2026", "Thicker fabric",
                  f"https://inventory.example.com/orders/{order.id}"]:
         assert text in task["notes"], text
 
@@ -173,10 +173,10 @@ def submitted_order(client, db):
 def test_agreement_html_has_the_order_details(logged_in, db):
     order = submitted_order(logged_in, db)
     html = unescape(agreement.agreement_html(order))
-    for text in ["Purchase agreement", order.po_number, "05 October 2026", "Shopping Centre Limited (Homiely)",
+    for text in ["Purchase agreement", order.po_number, "05/10/2026", "Shopping Centre Limited (Homiely)",
                  "[Registered address]", "[Company number]", "Ningbo Bags Co. Ltd", "12 Harbour Road", "Ningbo, China",
                  "BPB-2P-O", "Grow Bags Orange 2 Pack", "$2.5", "$250.00", "$370.00", "Deposit: ", "$111.00",
-                 "Balance: ", "$259.00", "01 December 2026", "FNSKU on every bag", "[Governing law",
+                 "Balance: ", "$259.00", "01/12/2026", "FNSKU on every bag", "[Governing law",
                  "For the buyer", "For the supplier", "Name, signature and date"]:
         assert text in html, text
     assert "<img" not in html  # no logo uploaded

@@ -29,6 +29,8 @@ def test_super_admin_can_move_an_order_to_any_status(logged_in, as_admin, db):
     orange, *_ = seed(db)
     supplier = add_supplier(db)
     order = make_order(db, supplier, orange, 100, status="completed")
+    order.incoterm = "FOB"  # what In production needs: forward moves are checked
+    db.commit()
     page = logged_in.get(f"/orders/{order.id}").text
     assert "status-dialog" in page and "Change status" in page
     for status in ("ready_for_shipment", "in_production", "finding_supplier"):
