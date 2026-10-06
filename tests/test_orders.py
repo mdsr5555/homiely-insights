@@ -567,8 +567,8 @@ def test_admins_run_orders_and_change_money_but_not_delete_or_go_backwards(as_ad
     assert as_admin.get("/suppliers").status_code == 200
     as_admin.post(f"/orders/{order.id}/submit", data=order_form(supplier, [(orange, 5, "1")]))
     # Prices can still change after submission.
-    as_admin.post(f"/orders/{order.id}/edit", data=order_form(supplier, [(orange, 5, "1.25")], currency="EUR"))
-    assert fresh(db, order).lines[0].unit_price == Decimal("1.25") and fresh(db, order).currency == "EUR"
+    as_admin.post(f"/orders/{order.id}/edit", data=order_form(supplier, [(orange, 5, "1.25")], currency="GBP"))
+    assert fresh(db, order).lines[0].unit_price == Decimal("1.25") and fresh(db, order).currency == "GBP"
     as_admin.post(f"/orders/{order.id}/ready")
     assert as_admin.post(f"/orders/{order.id}/status", data={"status": "in_production"}).status_code == 403
     assert fresh(db, order).status == "ready_for_shipment"

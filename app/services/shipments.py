@@ -651,6 +651,10 @@ def delete_shipment(session: Session, shipment: Shipment, user: User | None) -> 
     message = f"Shipment {shipment.shipment_number} deleted ({shipment.total_units:,} units)"
     if net:
         message += f"; {sum(net.values()):,} units taken back out of storage"
+    # Its own status entries stay on the order, but must not read as the order's status history.
+    for entry in shipment.activity:
+        if entry.kind == "status":
+            entry.kind = "shipment"
     log(order, "shipment", message, user)
     order.shipments.remove(shipment)
     session.delete(shipment)

@@ -43,7 +43,8 @@ def test_migration_0011_moves_drafts_to_finding_supplier():
             conn.exec_driver_sql(statement)
         new = [row[0] for row in conn.exec_driver_sql("SELECT status FROM purchase_orders ORDER BY id")]
     assert new == ["finding_supplier", "in_production", "shipped", "completed", "cancelled"]
-    assert new == list(ORDER_STATUSES)  # exactly the five statuses, in order
+    # Migration 0013 then renames Shipped to Ready for shipment (test_legs_activity.py).
+    assert [s.replace("shipped", "ready_for_shipment") for s in new] == list(ORDER_STATUSES)
 
 
 # ---------------------------------------------------------------- Asana

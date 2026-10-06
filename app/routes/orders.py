@@ -584,12 +584,14 @@ def create_order(
     order.year = local_today().year
     order.seq, order.po_number = next_po_number(db, order.year)
     order.created_by = user.id
+    # Logged before the first flush: the status column's default would otherwise make
+    # set_status think nothing changed.
+    skus = ", ".join(f"{db.get(Sku, line.sku_id).seller_sku} × {line.units:,}" for line in order.lines)
+    assignee = db.get(User, order.assignee_id)
+    log(order, "created", f"Order created: {skus}; {assignee.name or assignee.email} to find the supplier", user)
+    set_status(db, order, "finding_supplier", user)
     db.add(order)
     db.flush()
-    skus = ", ".join(f"{line.sku.seller_sku} × {line.units:,}" for line in order.lines)
-    assignee = order.assignee.name or order.assignee.email
-    log(order, "created", f"Order created: {skus}; {assignee} to find the supplier", user)
-    set_status(db, order, "finding_supplier", user)
     problem = asana.create_task(order)
     if order.asana_task_url:
         log(order, "asana", "Asana task created" + (f" ({problem})" if problem else ""), user)
