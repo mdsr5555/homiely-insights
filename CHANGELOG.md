@@ -198,6 +198,37 @@
 - Migration `0014` (fees, `asana_pending`, `ddp_destinations`, `ddp_destination_lines`; existing
   DDP orders get destinations from their split and addresses, which then go). It can't be
   downgraded: take a backup first.
+- **Target price per SKU**: the New order form's lines are SKU · Units · Target unit price
+  (optional, USD). Existing order-level targets were copied onto each line. Shown per line on
+  the order page, in the Asana task and next to the agreed price on the production form.
+- **Change status checks forward moves** like the normal buttons: Finding supplier → In
+  production opens the production form; a DDP order going to Ready for shipment opens the
+  dispatch / ETA window; Cancelled needs no live shipments. Super admins can tick **Override for
+  testing** with a written reason instead: the order gets a **TEST** badge, the reason goes in
+  the activity log, and it's left out of Stock, Production, Transit, forecasts and the
+  Overview. Pages cope with the details such an order lacks (no agreement until it has them).
+- **Dates are DD/MM/YYYY everywhere**: on every page and in Asana comments, and typed that way
+  in every date field (with a "DD/MM/YYYY" hint), checked on the server with clear messages.
+  New rules: the expected ready date not before the order date or the day the order was
+  created; a shipment not dispatched before the order was marked Ready for shipment.
+- **Platform fee as % or amount**: a toggle next to it (% of the goods total, or a fixed
+  amount), with the worked-out amount shown; used in the total, deposit, balance and agreement.
+- **DDP destinations**: switching a row to Amazon clears its address (ready for the FBA-based
+  one); back to Private UK fills in ours again. New rows start with the units not yet on the
+  rows above, and too many units for a SKU are flagged as you type (and refused on saving).
+- **Double submits**: one click saves once. Buttons disable with a spinner after the first
+  click, and every form that creates or changes something carries a one-time token, so a
+  repeat (double click, resent request) gets the first result instead of a second order,
+  shipment, supplier, invite or receipt. `scripts/find_duplicate_orders.py` lists possible
+  duplicates made before this (nothing is deleted).
+- **Shipments**: no shipment-level ETA; each destination has its own, required (the list shows
+  the earliest–latest range, Asana each destination's). Every destination with units needs at
+  least one carton size with the number of cartons, L × W × H and weight, all above 0. New
+  destinations start with what the ones above them haven't taken, and follow them as they
+  change until you type your own.
+- Migration `0015` (line target prices, `is_test`, `test_reason`, `ready_at`,
+  `platform_fee_type`, `form_submissions`; legs without an ETA get their shipment's). It can't
+  be downgraded: take a backup first.
 
 ## v0.2.0 (2026-10-05)
 

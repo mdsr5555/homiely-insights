@@ -94,6 +94,10 @@ The top bar has:
 
 On a narrow phone the tabs sit on their own row, or fold into a small menu.
 
+**Dates** are shown and typed as **DD/MM/YYYY** everywhere (25/12/2026); every date box says so underneath, and the app explains any date it can't read.
+
+**Saving forms**: a button greys out with a spinner after the first click, and the app ignores a form sent twice, so a double click never makes two orders, shipments, suppliers or invites.
+
 Everything that needs action is colour-coded with a **status dot**:
 
 | Dot | Label | Means |
@@ -226,10 +230,14 @@ pictures, units, the order value once it's priced, and the expected ready date. 
 open the order.
 
 **1. New order** (anyone can start one): press **+ New order**.
-- Add the **lines**: pick a SKU (with pictures and a search box) and the units. **Add line**
-  adds another.
-- Choose **who finds the supplier** (required), and optionally a **target unit price**, a
-  **target date** and **notes**.
+- Add the **lines**: pick a SKU (with pictures and a search box), the units and, optionally, the
+  **target unit price** for that SKU (in USD; the $ is in the box). **Add line** adds another.
+- Choose **who finds the supplier** (required), and optionally a **target date** (DD/MM/YYYY)
+  and **notes**.
+- Each line's target price shows on the order page, in the Asana task, and under the agreed
+  unit price on the production form, so you can compare.
+- **Create order** saves once, however many times it's clicked: the button greys out with a
+  spinner after the first click, and the app ignores a repeat of the same form.
 - Save. The order gets its **PO number** straight away (`PO-2026-001`, `PO-2026-002`, … in
   order, starting again at 001 each year; it never changes) and its status is **Finding
   supplier**.
@@ -249,8 +257,10 @@ open the order.
 - the **lines**: SKU, units and **unit price** for each, plus optional carton details and the
   **planned split** between Amazon UK, Amazon FR and Private UK (it can't add up to more than
   the line's units; what's left shows as "unallocated"). You can add or remove SKUs;
-- **payments**: a **labelling fee** and a **platform fee** (e.g. Alibaba), both 0 unless the
-  supplier or platform charges one (rarely used); the deposit as a % or an amount, and the
+- **payments**: a **labelling fee** (an amount) and a **platform fee** (e.g. Alibaba: a fixed
+  amount or, with the small toggle next to it, a **%** of the goods total; the amount it comes
+  to shows underneath), both 0 unless the supplier or platform charges one (rarely used); the
+  deposit as a % or an amount, and the
   date you paid it; the balance (order total minus deposit) and the date you paid it. The
   **order total** is the goods plus the fees, and the deposit and balance are worked out on
   that total (the form shows the breakdown). Payment dates can't be before the order date,
@@ -315,6 +325,20 @@ with no shipments.
 change is logged and nothing on the order is lost. Admins can only move an order forwards (or
 to Cancelled). Super admins can also move it backwards (for example Completed → Ready for
 shipment → In production → Finding supplier) or reopen a cancelled order.
+
+Moving **forwards** gets the same checks as the normal buttons, so no stage is skipped without
+its details: Finding supplier → In production opens the **production form** (it says what's
+missing); a DDP order going to Ready for shipment opens the **dispatch date / ETA** window; an
+order lacking production details can't become Ready for shipment; Cancelled needs its
+shipments cancelled first. When the details are already there (say the order was moved back
+earlier), it just moves.
+
+**Override for testing** (super admins only): tick it in the Change status window and write why
+(at least 10 characters) to move the order without the checks. It becomes a **test order**: a
+pink **TEST** badge on the order and in the list, the reason in the activity log, and it's left
+out of Stock (Storage, Transit, Production), forecasts, the Overview and SKU pages, so missing
+details can't upset any figures. A test order without a supplier, order date or currency has
+no agreement.
 
 **Super admins** can also **Delete** an order (the bin): a window lists everything that goes (the order, its shipments, its
   attachments and its Asana task) and you type the PO number to confirm. The Asana task is
@@ -409,8 +433,9 @@ Shared by the whole shipment:
 - the **shipment number** (automatic: `SH-2026-001`, … in order, per year) and the order;
 - the **freight forwarder** (add forwarders on the Suppliers page, type Freight forwarder) and
   their **reference** (e.g. J10080025);
-- **transport**: Sea, Air, Rail or Truck, the vessel and voyage, the **dispatch date** and the
-  **ETA** (dispatch + 60 days unless you change it; never before dispatch);
+- **transport**: Sea, Air, Rail or Truck, the vessel and voyage, and the **dispatch date**
+  (DD/MM/YYYY; not before the day the order was marked ready for shipment). There's no
+  shipment-wide ETA: each destination has its own;
 - **notes**.
 
 For each **destination** (the form starts with one per destination in the order's planned
@@ -423,16 +448,23 @@ split; **+ Add destination** adds another):
   the app the fulfilment centre code (e.g. BHX4), and if an earlier shipment (or DDP delivery)
   went to that centre its address is filled in. (Amazon's API gives the centre's code, not its
   full address, so the first time you type it yourself.)
-- **Contents**: each SKU of the order, filled in from the planned split (what's left of the plan
-  for that destination). Across all destinations a SKU can't ship more than is left on the
-  order; the form shows what's left as you type.
-- **Cartons**: one row per carton size: how many cartons, L × W × H (cm) and kg **per carton**;
-  **+ Add carton size** adds a row. Filled in from the order's packing details. Totals of
-  cartons, weight and CBM show per destination and for the whole shipment.
+- **Contents**: each SKU of the order, filled in with what's left to ship (and no more than
+  what's left of the planned split for that destination). A destination you add starts with
+  only what the destinations above it haven't taken (0 where nothing is left), and follows them
+  as they change until you type its units yourself. Across all destinations a SKU can't ship
+  more than is left on the order; the form shows what's left as you type, and won't save more.
+  A destination with no units can't be saved: remove it or add units.
+- **Cartons** (required): at least one carton size per destination: how many cartons, L × W × H
+  (cm) and kg **per carton**, all above 0; **+ Add carton size** adds a row. Filled in from the
+  order's packing details where there are some. Totals of cartons, weight and CBM show per
+  destination and for the whole shipment. If one is missing, the message says which
+  destination.
 - **Courier** for the last mile (DPD, UPS, DHL, FedEx, Royal Mail, Evri or Other) and the
   **tracking numbers** (one per line, or separated by spaces); each becomes a link to the
   courier's tracking page (except Other).
-- **ETA** (the shipment's unless you change it).
+- **ETA** (required, DD/MM/YYYY): dispatch + 60 days until you change it; never before dispatch.
+  The shipments list shows each destination's ETA, and the earliest–latest range for the
+  shipment.
 
 With the FBA shipment ID the app asks Amazon about that destination after every stock update,
 and once Amazon counts the units as Inbound it stops counting them as Transit. Amazon
@@ -819,6 +851,16 @@ docker compose exec web python -m scripts.create_user someone@example.com --name
 ```
 docker compose exec web python -m scripts.set_role someone@example.com admin
 ```
+
+### Find duplicate orders
+
+Lists orders that look like the same order made twice (same person, same lines, created within
+10 minutes of each other), e.g. from a double click before forms were protected against it.
+It only reports; review them in the app and cancel or delete any real duplicate yourself.
+```
+docker compose run --rm web python -m scripts.find_duplicate_orders
+```
+Add `--minutes 60` to look further apart.
 
 ### Take a backup now
 
