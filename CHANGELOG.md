@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.3.0 (2026-10-06)
 
 - **Stock status** (days of cover): every SKU gets a red / orange / green status from its
   pipeline (Amazon available + reserved + inbound, plus storage, transit and production,
