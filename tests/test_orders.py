@@ -279,7 +279,7 @@ def test_new_order_form_checks(logged_in, db):
         (new_order_form(None, [(orange, 10)]), "Choose who will find the supplier."),
         (new_order_form(owner(db), []), "Add at least one line"),
         (new_order_form(owner(db), [(orange, 0)]), "Line 1: units can't be less than 1."),
-        (new_order_form(owner(db), [(orange, 10)], target_date="soon"), "The target date isn't a valid date."),
+        (new_order_form(owner(db), [(orange, 10)], target_date="soon"), "The target date must be a date like 25/12/2026 (DD/MM/YYYY)."),
     ]:
         response = logged_in.post("/orders/new", data=data)
         assert response.status_code == 400 and message in unescape(response.text), message
@@ -354,7 +354,7 @@ def test_submit_needs_supplier_currency_and_prices(logged_in, db):
     for data, message in [
         (order_form(supplier, [(orange, 10, "")]), "Line 1: enter the unit price."),
         (order_form(supplier, [(orange, 10, "1")], currency=""), "Choose a currency."),
-        (order_form(supplier, [(orange, 10, "1")], order_date=""), "Please enter the order date."),
+        (order_form(supplier, [(orange, 10, "1")], order_date=""), "Please enter the order date (DD/MM/YYYY)."),
         (order_form(supplier, [(orange, 10, "1")], supplier_id=""), "Choose a supplier."),
         (order_form(inactive, [(orange, 10, "1")]), "deactivated"),
         (order_form(supplier, [(orange, 10, "1")], line_uk=["11"]), "Line 1: The planned split (11) is more than the line's 10 units."),

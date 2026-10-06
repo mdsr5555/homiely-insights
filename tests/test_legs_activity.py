@@ -274,17 +274,20 @@ def test_carton_totals_and_defaults(db):
 
 def test_legs_together_cant_ship_more_than_is_left(db):
     order, orange, orange_fr = big_order(db)
-    uk = LegInput("amazon_uk", contents={orange.id: 60, orange_fr.id: 40})
-    private = LegInput("private_uk", contents={orange.id: 40})
+    box = [CartonInput(1, Decimal(60), Decimal(40), Decimal(40), Decimal(12))]  # every leg needs cartons
+    uk = LegInput("amazon_uk", contents={orange.id: 60, orange_fr.id: 40}, cartons=box)
+    private = LegInput("private_uk", contents={orange.id: 40}, cartons=box)
     check_legs(order, [uk, private])
     with pytest.raises(ShipmentError, match="BPB-2P-O: 101 units across the destinations is more than the 100 left"):
-        check_legs(order, [uk, LegInput("private_uk", contents={orange.id: 41})])
-    with pytest.raises(ShipmentError, match="Destination 2 \\(Private UK\\): add at least one unit."):
-        check_legs(order, [uk, LegInput("private_uk", contents={orange.id: 0})])
+        check_legs(order, [uk, LegInput("private_uk", contents={orange.id: 41}, cartons=box)])
+    with pytest.raises(ShipmentError, match="Destination 2 \\(Private UK\\): add at least one unit, or remove this destination."):
+        check_legs(order, [uk, LegInput("private_uk", contents={orange.id: 0}, cartons=box)])
+    with pytest.raises(ShipmentError, match="Destination 2 \\(Private UK\\): add its cartons"):
+        check_legs(order, [uk, LegInput("private_uk", contents={orange.id: 40})])
     with pytest.raises(ShipmentError, match="Add at least one destination."):
         check_legs(order, [])
     with pytest.raises(ShipmentError, match="up to 10 destinations"):
-        check_legs(order, [LegInput("amazon_uk", contents={orange.id: 1})] * 11)
+        check_legs(order, [LegInput("amazon_uk", contents={orange.id: 1}, cartons=box)] * 11)
     # Units on received legs stay counted.
     with pytest.raises(ShipmentError, match="more than the 100 left"):
         check_legs(order, [private], locked={orange.id: 61})

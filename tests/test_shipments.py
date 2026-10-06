@@ -182,7 +182,7 @@ def test_order_form_refuses_early_payment_dates(logged_in, db):
     assert "The balance paid date can't be before the deposit paid date." in unescape(response.text)
     assert fresh(db, PurchaseOrder, order.id).status == "finding_supplier"
     html = logged_in.get(submit).text
-    assert 'id="deposit_paid_date"' in html and "setPaymentMins" in html  # also checked in the browser
+    assert 'id="deposit_paid_date"' in html and "checkDates" in html  # also checked in the browser
 
 
 # ---------------------------------------------------------------- creating shipments
