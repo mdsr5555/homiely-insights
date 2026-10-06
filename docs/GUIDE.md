@@ -116,9 +116,26 @@ A summary of the SKUs on your Stock tab (those ticked **Show in Stock** and not 
 Everyone can see it.
 
 - **Health**: how many SKUs are red, orange and green.
-- **Action needed**: the red SKUs, then the orange ones, the most urgent first. Each row shows
-  the days of stock left and the suggestion, e.g. "Suggested order: 76 units". Tap a row to
-  open that SKU; its page has the run-out and order-by dates.
+- **Action needed**, in two panels side by side (one above the other on a phone):
+  - **Stock**: the red SKUs, then the orange ones, the most urgent first. Each row shows the
+    days of stock left and the suggestion, e.g. "Suggested order: 76 units". Tap a row to open
+    that SKU; its page has the run-out and order-by dates.
+  - **Amazon shipments**: Amazon's FBA inbound shipments that need attention, the most serious
+    first (then the oldest). Each row has the FBA shipment ID (a link to it in Seller Central),
+    its name, destination fulfilment centre, Amazon's status, what's wrong in plain English,
+    units shipped and received, and our shipment number if one of our shipments has that FBA
+    ID. What's flagged:
+    - **Overdue**: past the ETA on our shipment and Amazon hasn't started receiving;
+    - **Receiving discrepancy**: Amazon received a different number of units than were shipped
+      (once it's closed), or more than were shipped;
+    - **Missing tracking**: shipped or in transit with no carrier tracking numbers (parcels) or no
+      PRO / bill of lading number (freight);
+    - **Receiving stalled**: still receiving three weeks after the ETA;
+    - **Not marked as shipped**: still Working in Seller Central.
+
+    The list is refreshed with every stock update (not on every page load); the time it was
+    last checked is shown. When nothing needs attention it says "All Amazon shipments look
+    good ✓". (It needs the SP-API app's **Amazon Fulfillment** role.)
 - **Sales trend**: bars for each day (up to 3 months) or a line for each week (6 months, 1 year),
   starting from 0. Tap or hover over a point to see the date and the value. Three controls
   above it (it updates straight away):
@@ -127,7 +144,7 @@ Everyone can see it.
   - **Product**: all products, or one SKU. The list shows each SKU's picture and title, with a
     search box at the top.
 
-  It starts on units sold, 30 days, all products. The total for the period is shown next to the title.
+  It starts on sales in £, 30 days, all products. The total for the period is shown next to the title.
 - **Top movers**: the SKUs whose sales rose or fell the most, comparing the last 30 days with
   the 30 days before ("new" means it sold nothing before). SKUs selling fewer than 5 units in
   both periods are left out, because small numbers swing wildly.
@@ -153,15 +170,11 @@ Each card shows:
   |---|---|
   | **Avail** | Available: ready to sell at Amazon. |
   | **Resv** | Reserved: being picked for orders, moved between warehouses, or being processed. |
-  | **Inbound** | On its way into Amazon (shipments you've created, in transit or being received). |
+  | **Inbound** | Amazon's own figure for stock on its way into Amazon (working, shipped and being received), exactly as Amazon reports it. Nothing in the app ever adds to or takes from it: not creating or receiving shipments, not completing orders. |
   | **Unfulf.** | Unfulfillable: damaged or otherwise unsellable. Shown in red when above 0. |
-  | **Storage** | Stock in the storage unit: Private UK shipments add to it when you mark them received. |
-  | **Transit** | Units on shipments not yet received (Shipments tab). Amazon-bound ones drop out as soon as Amazon counts them as Inbound, so nothing is counted twice. Tap it to see those shipments. |
-  | **Production** | Units on In production and Ready for shipment orders that aren't on a shipment yet (Orders tab). Orders still finding a supplier don't count. Tap it to see those orders. |
-
-  If an Amazon-bound shipment has no **FBA shipment ID**, a small amber warning appears under
-  the boxes: the app can't tell when Amazon starts counting it, so it stays in Transit (and may
-  also show in Inbound). Add the ID on the shipment.
+  | **Storage** | Stock in the storage unit: Private UK shipments (and DDP deliveries) add to it when you mark them received. |
+  | **Transit** | Units on their way to our storage unit: shipment destinations (and DDP delivery destinations) to **Private UK** not yet received. Shipments to Amazon UK / FR never count here: Amazon shows those units in its own Inbound. Tap it to see the shipments. |
+  | **Production** | Units on In production and Ready for shipment orders not yet on a shipment destination (for DDP orders that are ready: not on a delivery destination; while a DDP order is in production, all its units). Orders still finding a supplier don't count. Tap it to see those orders. |
 
 - **Forecast (90 days)**: units expected to sell in the next 90 days, allowing for the season,
   with a **High / Medium / Low confidence** badge (explained below).
@@ -580,10 +593,10 @@ shows **Medium** instead.
 
 **Status, days left and suggested order.** For each SKU:
 
-1. **Pipeline** = everything we have or have coming: Amazon available + reserved + inbound,
-   plus **storage** (the storage unit), **transit** (shipments not yet received, except ones
-   Amazon already counts as Inbound) and **production** (In production and Ready for shipment
-   orders, minus units already on shipments).
+1. **Pipeline** = everything we have or have coming: Amazon available + reserved + inbound (as
+   Amazon reports them), plus **storage** (the storage unit), **transit** (to the storage unit,
+   not yet received) and **production** (on orders, not yet on a shipment or delivery
+   destination).
 2. **Days left** = pipeline ÷ the daily sales rate (the base rate, without the seasonal factor). For SKUs
    sharing a barcode, the sales of all of them are added together, because they sell from
    the same pile of stock.
@@ -794,6 +807,7 @@ your developer.
 | Listings (incl. FBA / FBM tags), parents and images (a few minutes) | `docker compose exec worker python -m worker.jobs sync_listings` |
 | Stock (then checks FBA shipments with Amazon) | `docker compose exec worker python -m worker.jobs sync_inventory` |
 | Just the FBA shipment check | `docker compose exec worker python -m worker.jobs sync_inbound` |
+| Just the Amazon shipments panel (Overview) | `docker compose exec worker python -m worker.jobs sync_fba_shipments` |
 | Last 3 days of sales | `docker compose exec worker python -m worker.jobs sync_sales` |
 
 Each one prints what it did, and the result also shows in Settings → Amazon sync.

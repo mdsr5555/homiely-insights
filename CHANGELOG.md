@@ -250,6 +250,10 @@
   recorded per SKU on the order and in the activity log, and drop out of Production and
   Transit.
 - Migration `0016` (`shortfall`, `shortfall_reason` on orders).
+- **Stock boxes, exactly**: **Inbound** is Amazon's own figure, never changed by anything in the app (creating, receiving or completing). **Transit** is only units on their way to our storage unit (Private UK shipment destinations and DDP deliveries) not yet received; Amazon UK / FR shipments never count there (Amazon reports them in Inbound), so the "Amazon counts it" adjustment and the Stock card's missing-FBA-ID Transit warning are gone. **Production** is units on in-production and ready orders not yet on a shipment destination (or DDP delivery destination). **Storage** is the ledger, as before. The pipeline (days left, status) is Amazon available + reserved + inbound + storage + transit + production.
+- **Overview → Action needed** has two panels: **Stock** (as before) and **Amazon shipments**: FBA inbound shipments that need attention (overdue, receiving discrepancies, missing tracking, receiving stalled, not marked as shipped), with our linked shipment and a Seller Central link, most serious first. Fetched with every stock update via the Fulfillment Inbound API 2024-03-20 (v0 for units received, and as a fallback) and cached. "All Amazon shipments look good ✓" when there's nothing.
+- **Sales trend** starts on Sales (£) (30 days, all products, as before).
+- Migration `0017` (`amazon_inbound_shipments`).
 
 ## v0.2.0 (2026-10-05)
 
