@@ -156,7 +156,7 @@ def test_override_for_testing_needs_a_reason_and_makes_a_test_order(logged_in, a
 def test_test_orders_are_left_out_of_every_figure(logged_in, db):
     order, orange, orange_fr = big_order(db)  # 100 + 40 units, ready for shipment
     private = create(logged_in, order, {orange: 40}, destination="private_uk")
-    create(logged_in, order, {orange: 60})
+    create(logged_in, order, {orange: 60}, destination="private_uk")  # on its way: Transit
     receive(logged_in, db, private, [40])
     assert storage_units(db, [orange.id]) == {orange.id: 40} and transit_units(db, [orange.id])[orange.id] == 60
     assert production_units(db, [orange_fr.id]) == {orange_fr.id: 40}

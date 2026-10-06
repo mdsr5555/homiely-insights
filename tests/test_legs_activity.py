@@ -339,7 +339,8 @@ def test_each_leg_is_received_on_its_own(logged_in, db):
     ]
     response = logged_in.post("/shipments/new", data=shipment_form(order, legs=legs), follow_redirects=False)
     shipment_id = int(response.headers["location"].rsplit("/", 1)[1])
-    assert transit_units(db, [orange.id, orange_fr.id]) == {orange.id: 100, orange_fr.id: 40}
+    # Only the Private UK leg is Transit; the Amazon one is in Amazon's own Inbound.
+    assert transit_units(db, [orange.id, orange_fr.id]) == {orange.id: 40, orange_fr.id: 0}
 
     # Private UK arrives first: into storage, out of transit; the shipment is 1 of 2 received.
     receive(logged_in, db, shipment_id, [40], leg=1)
@@ -347,11 +348,11 @@ def test_each_leg_is_received_on_its_own(logged_in, db):
     assert [leg.status for leg in shipment.legs] == ["booked", "received"]
     assert shipment.status == "booked" and shipment.progress_label == "1 of 2 received"
     assert storage_units(db, [orange.id]) == {orange.id: 40}
-    assert transit_units(db, [orange.id, orange_fr.id]) == {orange.id: 60, orange_fr.id: 40}
+    assert transit_units(db, [orange.id, orange_fr.id]) == {orange.id: 0, orange_fr.id: 0}
     assert "1 of 2 received" in logged_in.get("/shipments").text
     assert "every destination of every shipment is received" not in logged_in.get(f"/orders/{order.id}").text
 
-    # Amazon counts the Amazon leg as inbound once it has an FBA ID and Amazon says shipped.
+    # Amazon's own status for the Amazon leg changes nothing here.
     uk = legs_of(db, shipment_id)[0]
     uk.fba_shipment_id, uk.amazon_status = FBA_ID, "IN_TRANSIT"
     db.commit()

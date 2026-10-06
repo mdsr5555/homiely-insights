@@ -11,7 +11,7 @@ from sqlalchemy import create_engine, select
 
 from app.models import CompanyProfile, DdpDestination, PurchaseOrder
 from app.services import agreement, asana
-from app.services.shipments import ShipmentError, missing_fba_ids, required_fba_id
+from app.services.shipments import ShipmentError, required_fba_id
 
 from .test_legs_activity import AMAZON_FR
 from .test_order_stages import asana_on  # noqa: F401  (fixture)
@@ -198,7 +198,6 @@ def test_ddp_amazon_destinations_without_an_fba_id_are_flagged(logged_in, db):
     uk.fba_shipment_id = None  # saved before FBA IDs were required
     db.commit()
     assert "FBA ID missing" in logged_in.get(f"/orders/{order.id}").text
-    assert missing_fba_ids(db, [orange.id]) == {orange.id: ["PO-2026-001"]}
     data = order_form(order.supplier, [(orange, 100, "2"), (orange_fr, 40, "2")], incoterm="DDP")
     data.update(dest_fields(("amazon_uk", {orange: 60}, AMAZON_ADDRESS, "", uk.id)))
     response = logged_in.post(f"/orders/{order.id}/edit", data=data)

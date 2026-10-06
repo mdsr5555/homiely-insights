@@ -26,7 +26,6 @@ from app.services.shipments import (
     arrival_note,
     clean_fba_id,
     default_contents,
-    missing_fba_ids,
     parse_tracking,
     storage_units,
     tracking_url,
@@ -340,15 +339,15 @@ def test_default_contents_follow_the_planned_split(db):
 # ---------------------------------------------------------------- transit, Amazon inbound, storage
 
 
-def test_transit_counts_unreceived_legs_except_ones_amazon_counts(logged_in, db):
+def test_transit_counts_only_private_uk_legs_not_yet_received(logged_in, db):
     order, orange, orange_fr = big_order(db)
     uk = create(logged_in, order, {orange: 60}, fba_shipment_id=FBA_ID)
     private = create(logged_in, order, {orange: 40}, destination="private_uk")
     no_id = create(logged_in, order, {orange_fr: 40})
     legs_of(db, no_id)[0].fba_shipment_id = None  # saved before FBA IDs were required
     db.commit()
-    assert transit_units(db, [orange.id, orange_fr.id]) == {orange.id: 100, orange_fr.id: 40}
-    assert missing_fba_ids(db, [orange.id, orange_fr.id]) == {orange_fr.id: ["SH-2026-003"]}
+    # Amazon-bound legs never count: Amazon reports those units in its own Inbound.
+    assert transit_units(db, [orange.id, orange_fr.id]) == {orange.id: 40, orange_fr.id: 0}
     assert "FBA ID missing" in logged_in.get("/shipments").text
     assert "FBA ID missing" in logged_in.get(f"/shipments/{no_id}").text
     # Its next edit has to add one.
@@ -356,18 +355,16 @@ def test_transit_counts_unreceived_legs_except_ones_amazon_counts(logged_in, db)
         order, {orange_fr: 40}, fba_shipment_id="", **{"leg-0-id": str(legs_of(db, no_id)[0].id)}))
     assert "Destination 1 (Amazon UK): enter the FBA shipment ID" in unescape(response.text)
 
-    # Amazon says it's shipped: those units are in Amazon's Inbound now, not Transit.
-    legs_of(db, uk)[0].amazon_status = "SHIPPED"
-    db.commit()
+    # Whatever Amazon says about its shipment, it stays out of Transit.
+    for status in ("WORKING", "SHIPPED", None):
+        legs_of(db, uk)[0].amazon_status = status
+        db.commit()
+        assert transit_units(db, [orange.id])[orange.id] == 40
+    # Delivered (not yet received) still counts; cancelled doesn't.
+    set_leg(logged_in, db, private, "delivered")
     assert transit_units(db, [orange.id])[orange.id] == 40
-    # Amazon still preparing it: it stays in Transit.
-    legs_of(db, uk)[0].amazon_status = "WORKING"
-    db.commit()
-    assert transit_units(db, [orange.id])[orange.id] == 100
-    # Received or cancelled shipments aren't in transit.
     logged_in.post(f"/shipments/{private}/cancel")
-    set_leg(logged_in, db, no_id, "delivered")
-    assert transit_units(db, [orange.id, orange_fr.id]) == {orange.id: 60, orange_fr.id: 40}
+    assert transit_units(db, [orange.id, orange_fr.id]) == {orange.id: 0, orange_fr.id: 0}
 
 
 def test_inventory_sync_checks_fba_legs_with_amazon(logged_in, db, monkeypatch):
@@ -416,10 +413,10 @@ def test_receiving_adds_private_uk_units_to_storage_and_suggests_completing(logg
     assert storage_units(db, [orange.id]) == {orange.id: 38}
     assert fresh(db, PurchaseOrder, order.id).status == "ready_for_shipment"
 
-    # Stock card: Storage 38, Transit 60 (the Amazon shipment).
+    # Stock card: Storage 38, Transit 0 (the Amazon shipment is in Amazon's Inbound, not here).
     html = logged_in.get("/stock").text
     assert re.search(r'leading-tight">Storage</div>\s*<div class="[^"]*">38</div>', html)
-    assert ">60</div>" in html.split(f'href="/shipments?sku_id={orange.id}&amp;open=1"')[1].split("</a>")[0]
+    assert ">0</div>" in html.split(f'href="/shipments?sku_id={orange.id}&amp;open=1"')[1].split("</a>")[0]
 
     # A received leg can't change status, and can't be received twice.
     set_leg(logged_in, db, private, "in_transit")
@@ -447,11 +444,11 @@ def test_storage_ledger_counts_from_the_latest_count(db):
 def test_storage_and_transit_count_in_the_pipeline(logged_in, db):
     order, orange, _ = big_order(db)
     tick(db, orange)
-    create(logged_in, order, {orange: 60}, fba_shipment_id=FBA_ID)
+    create(logged_in, order, {orange: 60}, destination="private_uk")  # to our storage unit: Transit
     db.add(StorageMovement(sku_id=orange.id, type="received", quantity=25))
     db.commit()
     page = logged_in.get(f"/skus/{orange.id}").text
-    # 1,234 at Amazon (shared pool) + 25 in storage + 60 in transit + still to be made:
+    # 1,234 at Amazon (shared pool) + 25 in storage + 60 in transit to Private UK + still to be made:
     # 40 BPB-2P-O and 40 BPB-2P-O - Fr (same barcode, so counted together).
     assert "Based on 1,399 units" in page
     on_the_way = page.split('id="on-the-way"')[1].split("</section>")[0]

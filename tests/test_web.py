@@ -517,29 +517,30 @@ def test_trend_defaults_and_controls(logged_in, db):
     trend = html.split('<section id="trend"')[1].split("</section>")[0]
     for control in ['name="metric"', 'name="period"', 'name="product"', 'hx-get="/overview/trend"']:
         assert control in trend
-    assert '<option value="units" selected>' in trend
+    assert '<option value="sales" selected>' in trend  # Sales (£) by default
     assert '<option value="30" selected>' in trend
     assert '<option value="all" selected>All products</option>' in trend
     # Products: every SKU on the Stock tab, by SKU.
     assert trend.index(f'<option value="{orange.id}"') < trend.index(f'<option value="{red.id}"')
-    # Total next to the title: 30 days = 29 full days of 3 + 1 (today has none yet).
-    assert ">116 units</span>" in trend
+    # Units sold: total next to the title, 30 days = 29 full days of 3 + 1 (today has none yet).
+    html = logged_in.get("/", params={"metric": "units"}).text
+    assert ">116 units</span>" in html.split('<section id="trend"')[1].split("</section>")[0]
 
 
 def test_trend_partial_period_product_and_weekly_points(logged_in, db):
     orange, red = _overview_seed(db)
-    html, values = _trend(logged_in, period=7)
+    html, values = _trend(logged_in, period=7, metric="units")
     assert "<html" not in html and len(values) == 7 and ">24 units<" in html  # 6 days x 4
 
-    html, values = _trend(logged_in, period=90, product=red.id)
+    html, values = _trend(logged_in, period=90, product=red.id, metric="units")
     assert len(values) == 90 and sum(values) == 60 and ">60 units<" in html  # red only
     assert "last 3 months, BPB-2P-R." in html  # the chosen SKU is named in the caption
 
-    html, values = _trend(logged_in, period=365)
+    html, values = _trend(logged_in, period=365, metric="units")
     assert len(values) == 53  # weekly points: 52 full weeks + 1 short one
     assert sum(values) == 300 + 60 and "per week" in html
 
-    html, values = _trend(logged_in, period=180)
+    html, values = _trend(logged_in, period=180, metric="units")
     assert len(values) == 26 and "per week" in html  # 25 full weeks + 1 short one
 
 
@@ -560,7 +561,7 @@ def test_trend_ignores_unknown_choices(logged_in, db):
     _overview_seed(db)
     html, values = _trend(logged_in, metric="profit", period=45, product="999999")
     assert len(values) == 30 and '<option value="all" selected>' in html
-    assert '<option value="units" selected>' in html
+    assert '<option value="sales" selected>' in html  # back to the default
 
 
 def test_trend_without_javascript(logged_in, db):

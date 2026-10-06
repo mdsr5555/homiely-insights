@@ -199,21 +199,22 @@ def test_ddp_orders_count_as_transit_once_ready_and_each_destination_is_received
     # The supplier delivers: no shipments to create; the units are on the way.
     page = logged_in.get(f"/orders/{order.id}").text
     assert "Create shipment" not in page and "arrives in 45 days" in page
-    # Every unit of the order (on a destination or not yet) is on the way.
-    assert transit_units(db, [orange.id, orange_fr.id]) == {orange.id: 100, orange_fr.id: 40}
-    assert production_units(db, [orange.id]) == {orange.id: 0}
+    # Transit: the Private UK destination's units (40 + 10). Amazon UK's 60 are for Amazon's
+    # own Inbound; the 30 BPB-2P-O - Fr on no destination stay in Production.
+    assert transit_units(db, [orange.id, orange_fr.id]) == {orange.id: 40, orange_fr.id: 10}
+    assert production_units(db, [orange.id, orange_fr.id]) == {orange.id: 0, orange_fr.id: 30}
 
-    # Amazon says the Amazon UK delivery is in: those units are in Amazon's Inbound instead.
+    # Amazon's own status for the Amazon UK delivery changes nothing in our figures.
     uk, private = order.ddp_destinations
     uk.amazon_status = "RECEIVING"
     db.commit()
-    assert transit_units(db, [orange.id, orange_fr.id]) == {orange.id: 40, orange_fr.id: 40}
+    assert transit_units(db, [orange.id, orange_fr.id]) == {orange.id: 40, orange_fr.id: 10}  # unchanged
 
     # Private UK arrives: into storage (the units that came), out of transit.
     page = unescape(receive_delivery(logged_in, order, private, [38, 10]).text)
     assert "Private UK received. The units were added to storage. Shortfall: BPB-2P-O: 2 short." in page
     assert storage_units(db, [orange.id, orange_fr.id]) == {orange.id: 38, orange_fr.id: 10}
-    assert transit_units(db, [orange.id, orange_fr.id]) == {orange.id: 0, orange_fr.id: 30}
+    assert transit_units(db, [orange.id, orange_fr.id]) == {orange.id: 0, orange_fr.id: 0}
     assert "already been received" in unescape(receive_delivery(logged_in, order, fresh(db, order.id).ddp_destinations[1], [40, 10]).text)
     page = logged_in.get(f"/orders/{order.id}").text
     assert "1 of 2 received" in page and "every destination" not in page

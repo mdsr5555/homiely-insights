@@ -79,7 +79,8 @@ def test_complete_with_shortfall(logged_in, as_admin, as_manager, db):
         {"sku": "BPB-2P-O - Fr", "not_shipped": 40, "not_received": 0},
     ]
     assert describe(shortfall_by_sku(order), False) == "BPB-2P-O: 40 not shipped, 60 not received; BPB-2P-O - Fr: 40 not shipped"
-    assert transit_units(db, [orange.id])[orange.id] == 60 and production_units(db, [orange.id])[orange.id] == 40
+    assert transit_units(db, [orange.id])[orange.id] == 0  # an Amazon leg: Amazon's Inbound, never Transit
+    assert production_units(db, [orange.id])[orange.id] == 40
 
     url = f"/orders/{order.id}/complete-shortfall"
     assert as_manager.post(url, data={"reason": "Supplier short-shipped"}).status_code == 403
