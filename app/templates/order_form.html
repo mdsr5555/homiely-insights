@@ -8,6 +8,7 @@
 
 <a href="/orders/{{ order.id }}" class="text-sm text-slate-500 hover:underline">← {{ order.po_number }}</a>
 <h1 class="text-2xl font-semibold mt-2 mb-1">{{ ('Move to production: ' if mode == 'submit' else 'Edit ') ~ order.po_number }}</h1>
+{% if locked %}<div class="mb-4 rounded-lg px-4 py-3 text-sm bg-slate-50 text-slate-700 border border-slate-200">This order has been submitted, so its supplier, currency, incoterm, unit prices, deposit and payment dates are read-only for you (admins can change them). You can still change units, packing, the split, dates, notes and files.</div>{% endif %}
 <p class="text-sm text-slate-500 mb-4">
   {% if mode == 'submit' %}Fill in the supplier, prices, payments and packing details, then <strong class="font-medium">Submit order</strong> to move it to In production.{% if order.target_unit_price is not none or order.target_date %} Targets: {% if order.target_unit_price is not none %}unit price {{ order.target_unit_price|plain }}{% endif %}{% if order.target_unit_price is not none and order.target_date %}, {% endif %}{% if order.target_date %}by {{ order.target_date|shortdate }}{% endif %}.{% endif %}
   {% else %}Change the order's details. Its status only changes with the buttons on the order page.{% endif %}
@@ -30,14 +31,14 @@
     <div class="min-w-0">
       <label for="supplier_id" class="text-sm text-slate-600">Supplier</label>
       <div class="mt-1 flex gap-2">
-        <select id="supplier_id" name="supplier_id" required class="{{ input }} !mt-0 flex-1">
+        <select id="supplier_id" name="supplier_id" required class="{{ input }} !mt-0 flex-1 disabled:bg-slate-50" {{ 'disabled' if locked }}>
           <option value="">Choose a supplier…</option>
           {% for s in suppliers %}
           <option value="{{ s.id }}" data-currency="{{ s.default_currency or '' }}" data-days="{{ s.default_production_days or '' }}"
                   {{ 'selected' if s.id|string == h.supplier_id }}>{{ s.name }}{{ ' (deactivated)' if not s.active }}</option>
           {% endfor %}
         </select>
-        {% if can(me, 'suppliers') %}
+        {% if can(me, 'suppliers') and not locked %}
         <button type="button" id="add-supplier" class="shrink-0 inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 text-sm text-emerald-700 hover:bg-emerald-50" title="Add a supplier">
           {{ icon('plus', 'w-4 h-4') }}<span class="hidden sm:inline">Add</span>
         </button>
@@ -47,7 +48,7 @@
     <label class="block min-w-0"><span class="text-sm text-slate-600">Order date</span>
       <input id="order_date" type="date" name="order_date" value="{{ h.order_date }}" required class="{{ input }}"></label>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Currency</span>
-      <select id="currency" name="currency" required class="{{ input }}">
+      <select id="currency" name="currency" required class="{{ input }} disabled:bg-slate-50" {{ 'disabled' if locked }}>
         <option value="">Choose…</option>
         {% for c in currencies %}<option value="{{ c }}" {{ 'selected' if c == h.currency }}>{{ c }} ({{ symbols[c] }})</option>{% endfor %}
       </select></label>
@@ -60,11 +61,11 @@
   <section class="rounded-xl bg-white border border-slate-200 p-4">
     <h2 class="text-lg font-semibold mb-3">Lines</h2>
     <div id="lines" class="grid gap-3">
-      {% for l in lines %}{{ order_line(l, skus, input, small) }}{% endfor %}
+      {% for l in lines %}{{ order_line(l, skus, input, small, locked) }}{% endfor %}
     </div>
     <template id="line-template">{{ order_line({}, skus, input, small) }}</template>
     <div class="mt-3 flex flex-wrap items-center gap-3">
-      <button type="button" id="add-line" class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm text-emerald-700 hover:bg-emerald-50">{{ icon('plus', 'w-4 h-4') }} Add line</button>
+      <button type="button" id="add-line" {{ 'hidden' if locked }} class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm text-emerald-700 hover:bg-emerald-50">{{ icon('plus', 'w-4 h-4') }} Add line</button>
       <p class="ml-auto text-sm" aria-live="polite">
         <span id="total-units" class="font-semibold tabular-nums">0</span> units ·
         Order total <span id="total-value" class="text-lg font-semibold tabular-nums">–</span>
@@ -73,7 +74,7 @@
   </section>
 
   {# ---------------- Payments ---------------- #}
-  <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 sm:grid-cols-2">
+  <fieldset {{ 'disabled' if locked }} class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 sm:grid-cols-2 min-w-0">
     <h2 class="sm:col-span-2 text-lg font-semibold">Payments</h2>
     <div class="min-w-0">
       <span class="text-sm text-slate-600">Deposit</span>
@@ -101,12 +102,12 @@
     <label class="block min-w-0"><span class="text-sm text-slate-600">Balance paid on</span>
       <input id="balance_paid_date" type="date" name="balance_paid_date" value="{{ h.balance_paid_date }}" min="{{ h.deposit_paid_date or h.order_date }}" class="{{ input }}">
       <span class="block text-xs text-slate-500 mt-0.5">Not before the order date or the deposit date.</span></label>
-  </section>
+  </fieldset>
 
   {# ---------------- Delivery terms ---------------- #}
   <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3">
     <h2 class="text-lg font-semibold">Delivery terms</h2>
-    <fieldset>
+    <fieldset {{ 'disabled' if locked }}>
       <legend class="text-sm text-slate-600 mb-1">Incoterm <span class="text-red-600" aria-hidden="true">*</span></legend>
       <div class="grid gap-2 sm:grid-cols-3">
         {% for code, hint in incoterms.items() %}
@@ -117,7 +118,7 @@
         {% endfor %}
       </div>
     </fieldset>
-    <fieldset id="free-delivery" {{ 'hidden' if h.incoterm != 'EXW' }}>
+    <fieldset id="free-delivery" {{ 'hidden' if h.incoterm != 'EXW' }} {{ 'disabled' if locked }}>
       <legend class="text-sm text-slate-600 mb-1">Free delivery to our freight forwarder in China?</legend>
       <div class="flex gap-2">
         {% for value, label in (('yes', 'Yes'), ('no', 'No')) %}
@@ -127,7 +128,16 @@
         {% endfor %}
       </div>
     </fieldset>
-    <p id="ddp-note" class="text-xs text-slate-500" {{ 'hidden' if h.incoterm != 'DDP' }}>With DDP there are no shipments to create: when the order is marked shipped you'll be asked for the dispatch date and ETA, and its units count as Transit until it's completed.</p>
+    <div id="ddp-addresses" class="grid gap-2" {{ 'hidden' if h.incoterm != 'DDP' }}>
+      <p class="text-xs text-slate-500">With DDP the supplier delivers, so there are no shipments to create. Give a full delivery address (with postcode) for each destination in the planned split. When the order is marked ready for shipment you'll be asked for the dispatch date and ETA, and its units count as Transit until it's completed.</p>
+      <div class="grid gap-2 sm:grid-cols-3">
+        {% for code, label in destinations.items() %}
+        <label class="block min-w-0" data-ddp-address="{{ code }}"><span class="text-sm text-slate-600">Deliver to {{ label }}</span>
+          <textarea name="ddp_address_{{ code }}" rows="4" maxlength="1000" class="{{ input }}"
+                    placeholder="{{ 'Our address (from the company profile)' if code == 'private_uk' else 'Amazon warehouse address, with ' ~ ('code postal' if code == 'amazon_fr' else 'postcode') }}">{{ h['ddp_address_' ~ code] }}</textarea></label>
+        {% endfor %}
+      </div>
+    </div>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Customisation</span>
       <textarea name="customisation" rows="3" maxlength="5000" class="{{ input }}" placeholder="Logo, flyer or insert, custom packaging…">{{ h.customisation }}</textarea></label>
   </section>
@@ -136,8 +146,11 @@
   <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 sm:grid-cols-2">
     <label class="block min-w-0"><span class="text-sm text-slate-600">Notes</span>
       <textarea name="notes" rows="3" maxlength="5000" class="{{ input }}">{{ h.notes }}</textarea></label>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Packaging and label notes</span>
-      <textarea name="packaging_notes" rows="3" maxlength="5000" class="{{ input }}">{{ h.packaging_notes }}</textarea></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Packaging notes</span>
+      <textarea id="packaging_notes" name="packaging_notes" rows="4" maxlength="5000" class="{{ input }}">{{ h.packaging_notes }}</textarea></label>
+    <label class="block min-w-0 sm:col-span-2"><span class="text-sm text-slate-600">Label notes</span>
+      <textarea id="label_notes" name="label_notes" rows="5" maxlength="5000" class="{{ input }} font-mono text-sm">{{ h.label_notes }}</textarea>
+      <span class="block text-xs text-slate-500 mt-0.5">Filled in from the lines (the barcode for each SKU: its FNSKU if Amazon has its own, otherwise the EAN / GTIN), and kept up to date until you edit it.</span></label>
     <label class="block min-w-0 sm:col-span-2"><span class="text-sm text-slate-600">Attach files</span>
       <input id="attachments" type="file" name="attachments" multiple accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
              class="mt-1 block w-full min-w-0 max-w-full text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-4 file:py-2 file:text-sm hover:file:bg-slate-200">
@@ -266,13 +279,43 @@
   document.getElementById("add-line").addEventListener("click", () => setTimeout(symbolsUpdate));
   symbolsUpdate();
 
-  // Free delivery to the forwarder only matters for EXW; DDP has its own note.
+  // Free delivery to the forwarder only matters for EXW; DDP needs delivery addresses.
   function incotermUpdate() {
     const picked = form.querySelector("[data-incoterm]:checked");
     document.getElementById("free-delivery").hidden = !picked || picked.value !== "EXW";
-    document.getElementById("ddp-note").hidden = !picked || picked.value !== "DDP";
+    document.getElementById("ddp-addresses").hidden = !picked || picked.value !== "DDP";
   }
   form.querySelectorAll("[data-incoterm]").forEach((r) => r.addEventListener("change", incotermUpdate));
+
+  // DDP: one address box per destination the planned split uses.
+  function ddpUpdate() {
+    const used = new Set();
+    lines.querySelectorAll("[data-split][data-dest]").forEach((s) => { if (num(s) > 0) used.add(s.dataset.dest); });
+    form.querySelectorAll("[data-ddp-address]").forEach((box) => {
+      box.hidden = !used.has(box.dataset.ddpAddress) && !box.querySelector("textarea").value.trim();
+    });
+  }
+  form.addEventListener("input", ddpUpdate);
+  ddpUpdate();
+
+  // Label notes: rebuilt from the chosen SKUs until someone edits the box by hand.
+  const skuLabels = {{ sku_labels|tojson }};
+  const labelHeader = {{ label_header|tojson }};
+  const labelBox = document.getElementById("label_notes");
+  let labelTouched = false;
+  function labelText() {
+    const seen = new Set();
+    const rows = [];
+    lines.querySelectorAll('[name="line_sku"]').forEach((s) => {
+      if (s.value && !seen.has(s.value) && skuLabels[s.value]) { seen.add(s.value); rows.push(skuLabels[s.value]); }
+    });
+    return [labelHeader, ...rows].join("\n");
+  }
+  labelTouched = labelBox.value.trim() !== "" && labelBox.value.trim() !== labelText().trim();
+  labelBox.addEventListener("input", () => { labelTouched = true; });
+  function labelsUpdate() { if (!labelTouched) labelBox.value = labelText(); }
+  lines.addEventListener("change", labelsUpdate);
+  lines.addEventListener("click", () => setTimeout(labelsUpdate));
   form.addEventListener("input", recalc);
   form.addEventListener("change", recalc);
 

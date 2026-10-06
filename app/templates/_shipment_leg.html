@@ -1,0 +1,101 @@
+{# One destination leg on the shipment form (also rendered with index "__i__" into a
+   <template> that "+ Add destination" copies). `leg` is a dict of posted / saved values. #}
+{% from "_macros.html" import sku_image %}
+{% from "_icons.html" import icon %}
+
+{% macro carton_row(i, row) %}
+<div class="grid grid-cols-[1fr_1fr_1fr_1fr_1fr_auto] gap-1.5 items-end" data-carton-row>
+  <label class="block min-w-0"><span class="text-[11px] text-slate-500">Cartons</span>
+    <input name="leg-{{ i }}-carton-count" value="{{ row.count }}" type="number" min="1" step="1" inputmode="numeric" data-carton="count" class="mt-0.5 w-full rounded-lg border border-slate-300 px-2 text-base sm:text-sm tabular-nums"></label>
+  <label class="block min-w-0"><span class="text-[11px] text-slate-500">L (cm)</span>
+    <input name="leg-{{ i }}-carton-length" value="{{ row.length }}" type="number" min="0" step="0.1" inputmode="decimal" data-carton="length" class="mt-0.5 w-full rounded-lg border border-slate-300 px-2 text-base sm:text-sm tabular-nums"></label>
+  <label class="block min-w-0"><span class="text-[11px] text-slate-500">W (cm)</span>
+    <input name="leg-{{ i }}-carton-width" value="{{ row.width }}" type="number" min="0" step="0.1" inputmode="decimal" data-carton="width" class="mt-0.5 w-full rounded-lg border border-slate-300 px-2 text-base sm:text-sm tabular-nums"></label>
+  <label class="block min-w-0"><span class="text-[11px] text-slate-500">H (cm)</span>
+    <input name="leg-{{ i }}-carton-height" value="{{ row.height }}" type="number" min="0" step="0.1" inputmode="decimal" data-carton="height" class="mt-0.5 w-full rounded-lg border border-slate-300 px-2 text-base sm:text-sm tabular-nums"></label>
+  <label class="block min-w-0"><span class="text-[11px] text-slate-500">kg / carton</span>
+    <input name="leg-{{ i }}-carton-weight" value="{{ row.weight }}" type="number" min="0" step="0.01" inputmode="decimal" data-carton="weight" class="mt-0.5 w-full rounded-lg border border-slate-300 px-2 text-base sm:text-sm tabular-nums"></label>
+  <button type="button" data-remove-carton class="p-2 rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700" title="Remove this carton size" aria-label="Remove this carton size">{{ icon('x', 'w-4 h-4') }}</button>
+</div>
+{% endmacro %}
+
+{% macro leg_card(leg, sku_rows, destinations, amazon_destinations, couriers, input) %}
+{% set i = leg.index %}
+{% set amazon = leg.destination in amazon_destinations %}
+<section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3" data-leg data-index="{{ i }}">
+  <input type="hidden" name="leg-{{ i }}-id" value="{{ leg.id }}">
+  <div class="flex flex-wrap items-center gap-2">
+    <h3 class="text-base font-semibold">Destination <span data-leg-number></span></h3>
+    <label class="min-w-0"><span class="sr-only">Destination</span>
+      <select name="leg-{{ i }}-destination" data-leg-destination class="rounded-lg border border-slate-300 px-3 text-base sm:text-sm bg-white">
+        {% for value, label in destinations.items() %}<option value="{{ value }}" {{ 'selected' if value == leg.destination }}>{{ label }}</option>{% endfor %}
+      </select></label>
+    <button type="button" data-remove-leg class="ml-auto inline-flex items-center gap-1 rounded-lg px-2 text-sm text-slate-500 hover:bg-red-50 hover:text-red-700">{{ icon('trash', 'w-4 h-4') }} Remove</button>
+  </div>
+
+  <div class="grid gap-3 sm:grid-cols-2">
+    <label class="block min-w-0 sm:row-span-2"><span class="text-sm text-slate-600">Warehouse address (with postcode)</span>
+      <textarea name="leg-{{ i }}-address" rows="4" maxlength="1000" data-leg-address class="{{ input }}"
+                placeholder="Full address with postcode">{{ leg.address }}</textarea></label>
+    <div class="grid gap-2 grid-cols-[1fr_auto] items-end" data-amazon-only {{ 'hidden' if not amazon }}>
+      <label class="block min-w-0"><span class="text-sm text-slate-600">FBA shipment ID</span>
+        <input name="leg-{{ i }}-fba" value="{{ leg.fba }}" maxlength="20" placeholder="e.g. FBA15K2X9QZ1" autocomplete="off" data-leg-fba class="{{ input }} font-mono uppercase"></label>
+      <button type="button" data-fba-lookup class="rounded-lg border border-slate-300 px-3 text-sm hover:bg-slate-50" title="Ask Amazon for the FC code (and fill in an address used before for it)">Look up</button>
+      <label class="block min-w-0"><span class="text-sm text-slate-600">FC code</span>
+        <input name="leg-{{ i }}-fc_code" value="{{ leg.fc_code }}" maxlength="10" placeholder="e.g. BHX4" autocomplete="off" data-leg-fc class="{{ input }} font-mono uppercase"></label>
+      <p class="col-span-2 text-xs text-slate-500" data-fba-message>Without an FBA shipment ID these units stay in Transit (and may also show in Amazon's Inbound).</p>
+    </div>
+  </div>
+
+  <div class="grid gap-3 sm:grid-cols-3">
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Courier (last mile)</span>
+      <select name="leg-{{ i }}-courier" class="{{ input }}">
+        <option value="">–</option>
+        {% for value, label in couriers.items() %}<option value="{{ value }}" {{ 'selected' if value == leg.courier }}>{{ label }}</option>{% endfor %}
+      </select></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">ETA</span>
+      <input type="date" name="leg-{{ i }}-eta" value="{{ leg.eta }}" class="{{ input }}">
+      <span class="block text-xs text-slate-500 mt-0.5">Blank: the shipment's ETA.</span></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Tracking numbers</span>
+      <textarea name="leg-{{ i }}-tracking" rows="2" class="{{ input }} font-mono" placeholder="One per line, or separated by spaces">{{ leg.tracking }}</textarea></label>
+  </div>
+
+  <div>
+    <h4 class="text-sm font-medium text-slate-600 mb-1">Contents</h4>
+    <ul class="divide-y divide-slate-100">
+      {% for row in sku_rows %}
+      {% set sku_id = row.sku.id|string %}
+      <li class="flex items-center gap-3 py-1.5" data-content-row data-sku="{{ sku_id }}"
+          {% for dest, units in row.defaults.items() %}data-default-{{ dest }}="{{ units }}" {% endfor %}>
+        {{ sku_image(row.sku, "w-8 h-8") }}
+        <span class="min-w-0 flex-1 font-mono text-sm truncate">{{ row.sku.seller_sku }}</span>
+        <label class="w-24 shrink-0"><span class="sr-only">Units of {{ row.sku.seller_sku }}</span>
+          <input name="leg-{{ i }}-units-{{ sku_id }}" value="{{ leg.units.get(sku_id, '') }}" type="number" min="0" step="1" inputmode="numeric" data-leg-units
+                 class="w-full rounded-lg border border-slate-300 px-2 text-right tabular-nums text-base sm:text-sm bg-white"></label>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+
+  <div>
+    <h4 class="text-sm font-medium text-slate-600 mb-1">Cartons</h4>
+    <div class="grid gap-2" data-cartons>
+      {% for row in leg.cartons %}{{ carton_row(i, row) }}{% endfor %}
+    </div>
+    <div class="mt-2 flex flex-wrap items-center gap-3">
+      <button type="button" data-add-carton class="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 text-sm text-emerald-700 hover:bg-emerald-50">{{ icon('plus', 'w-4 h-4') }} Add carton size</button>
+      <p class="ml-auto text-sm tabular-nums" data-leg-totals></p>
+    </div>
+  </div>
+</section>
+{% endmacro %}
+
+{# A leg that has been received: shown, but its contents can't change any more. #}
+{% macro received_leg(leg) %}
+{% set l = leg.leg %}
+<section class="rounded-xl bg-slate-50 border border-slate-200 p-4 text-sm" data-received-leg>
+  <input type="hidden" name="leg-{{ leg.index }}-id" value="{{ leg.id }}">
+  <input type="hidden" name="leg-{{ leg.index }}-destination" value="{{ leg.destination }}">
+  <p><strong class="font-semibold">{{ l.destination_label }}</strong> · received {{ l.total_units|num }} units shipped. Received destinations can't be changed.</p>
+</section>
+{% endmacro %}

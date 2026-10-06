@@ -180,7 +180,7 @@
 {% macro order_status_badge(order) -%}
 <span class="inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium
              {{ {'finding_supplier': 'bg-sky-100 text-sky-800', 'in_production': 'bg-amber-100 text-amber-800',
-                 'shipped': 'bg-indigo-100 text-indigo-800', 'completed': 'bg-emerald-100 text-emerald-800',
+                 'ready_for_shipment': 'bg-indigo-100 text-indigo-800', 'completed': 'bg-emerald-100 text-emerald-800',
                  'cancelled': 'bg-red-100 text-red-700'}.get(order.status, 'bg-slate-100 text-slate-700') }}">{{ order.status_label }}</span>
 {%- endmacro %}
 
@@ -195,4 +195,39 @@
 {# Money in the order's currency: $1,234.50 / ¥8,000.00 / £12.00 #}
 {% macro money(value, currency) -%}
 {{ CURRENCY_SYMBOLS.get(currency, '') }}{{ '{:,.2f}'.format(value or 0) }}
+{%- endmacro %}
+
+{# Activity log: newest first; the first `shown` entries, the rest behind "Show all". #}
+{% macro activity_timeline(entries, shown=8, show_shipment=false) %}
+<section id="activity" class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
+  <h2 class="text-lg font-semibold mb-3">Activity</h2>
+  {% if entries %}
+  <ol class="relative border-l border-slate-200 ml-1.5 grid gap-3 text-sm">
+    {% for a in entries[:shown] %}{{ _activity_entry(a, show_shipment) }}{% endfor %}
+  </ol>
+  {% if entries|length > shown %}
+  <details class="mt-3">
+    <summary class="cursor-pointer text-sm text-emerald-700 underline">Show all {{ entries|length }} entries</summary>
+    <ol class="relative border-l border-slate-200 ml-1.5 mt-3 grid gap-3 text-sm">
+      {% for a in entries[shown:] %}{{ _activity_entry(a, show_shipment) }}{% endfor %}
+    </ol>
+  </details>
+  {% endif %}
+  {% else %}
+  <p class="text-sm text-slate-500">Nothing recorded yet.</p>
+  {% endif %}
+</section>
+{% endmacro %}
+
+{% macro _activity_entry(a, show_shipment) -%}
+<li class="pl-4 relative">
+  <span class="absolute -left-[5px] top-1.5 w-2.5 h-2.5 rounded-full {{ {'status': 'bg-emerald-500', 'created': 'bg-emerald-500', 'shipment': 'bg-sky-500', 'asana': 'bg-violet-500', 'attachment': 'bg-slate-400', 'storage': 'bg-amber-500'}.get(a.kind, 'bg-slate-300') }}" aria-hidden="true"></span>
+  <div class="break-words">
+    {# Entries copied from the old status history only say "Status changed": show the statuses. #}
+    {% if a.message in ('Status changed', 'Shipment status changed') %}{% if a.from_label %}{{ a.from_label }} → {% else %}Created as {% endif %}<strong class="font-medium">{{ a.to_label }}</strong>
+    {% else %}{{ a.message }}{% endif %}
+    {% if show_shipment and a.shipment %} <a href="/shipments/{{ a.shipment.id }}" class="text-xs font-mono text-emerald-800 underline">{{ a.shipment.shipment_number }}</a>{% endif %}
+  </div>
+  <div class="text-xs text-slate-500">{{ a.user_name or 'someone' }} · {{ a.created_at|localtime if a.created_at else '' }}</div>
+</li>
 {%- endmacro %}

@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% from "_macros.html" import sku_image %}
+{% from "_shipment_leg.html" import leg_card, received_leg, carton_row %}
+{% from "_icons.html" import icon %}
 {% block title %}{{ shipment.shipment_number if shipment else 'New shipment' }} · Homiely Insights{% endblock %}
 {% block content %}
 {% set input = "mt-1 w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white" %}
-{% set locked = shipment and shipment.status == 'received' %}
 <a href="{{ '/shipments/' ~ shipment.id if shipment else '/shipments' }}" class="text-sm text-slate-500 hover:underline">← {{ shipment.shipment_number if shipment else 'Shipments' }}</a>
 <h1 class="text-2xl font-semibold mt-2 mb-4">{{ 'Edit ' ~ shipment.shipment_number if shipment else 'New shipment' }}</h1>
 
@@ -17,7 +17,7 @@
       <option value="">Choose an order…</option>
       {% for o in orders %}<option value="{{ o.id }}">{{ o.po_number }} · {{ o.supplier.name }} · {{ o.remaining_units|num }} units left</option>{% endfor %}
     </select></label>
-  {% if not orders %}<p class="text-sm text-slate-500">No shipped orders have units left to put on a shipment. Use <strong class="font-medium">Mark as shipped</strong> on an order first.</p>{% endif %}
+  {% if not orders %}<p class="text-sm text-slate-500">No orders ready for shipment have units left to put on a shipment. Use <strong class="font-medium">Mark ready for shipment</strong> on an order first.</p>{% endif %}
   <div><button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2.5 hover:bg-emerald-700" {{ 'disabled' if not orders }}>Continue</button></div>
 </form>
 {% else %}
@@ -25,109 +25,69 @@
 <form id="shipment-form" method="post" action="{{ '/shipments/' ~ shipment.id ~ '/edit' if shipment else '/shipments/new' }}" class="grid gap-4">
   <input type="hidden" name="order_id" value="{{ order.id }}">
 
-  {# ---------------- Order and route ---------------- #}
+  {# ---------------- Shared details ---------------- #}
   <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
     <div class="min-w-0">
       <span class="text-sm text-slate-600">Shipment number</span>
-      <div class="mt-1 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2 font-mono text-sm text-slate-700">{{ shipment.shipment_number if shipment else 'SH-… (given when saved)' }}</div>
+      <div class="mt-1 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 h-10 flex items-center font-mono text-sm text-slate-700">{{ shipment.shipment_number if shipment else 'SH-… (given when saved)' }}</div>
     </div>
     <div class="min-w-0">
       <span class="text-sm text-slate-600">Order</span>
-      <div class="mt-1 flex items-center gap-2 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm">
+      <div class="mt-1 flex items-center gap-2 rounded-lg bg-slate-50 border border-slate-200 px-3 h-10 text-sm">
         <a href="/orders/{{ order.id }}" class="font-mono font-medium text-emerald-800 underline">{{ order.po_number }}</a>
+        <span class="truncate text-slate-500">{{ order.supplier.name }}</span>
         {% if not shipment %}<a href="/shipments/new" class="ml-auto text-xs text-slate-500 underline">change</a>{% endif %}
       </div>
     </div>
-    <div class="min-w-0">
-      <span class="text-sm text-slate-600">Supplier</span>
-      <div class="mt-1 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm truncate">{{ order.supplier.name }}</div>
-    </div>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Destination</span>
-      <select id="destination" name="destination" class="{{ input }}">
-        {% for value, label in destinations.items() %}<option value="{{ value }}" {{ 'selected' if value == v.destination }}>{{ label }}</option>{% endfor %}
-      </select></label>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Freight forwarder</span>
       <select name="forwarder_id" class="{{ input }}">
         <option value="">None / not yet</option>
         {% for f in forwarders %}<option value="{{ f.id }}" {{ 'selected' if f.id|string == v.forwarder_id }}>{{ f.name }}{{ ' (deactivated)' if not f.active }}</option>{% endfor %}
-      </select>
-      {% if not forwarders %}<span class="block text-xs text-slate-500 mt-0.5">Add forwarders on the Suppliers page (type: Freight forwarder).</span>{% endif %}</label>
+      </select></label>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Forwarder reference</span>
       <input name="forwarder_ref" value="{{ v.forwarder_ref }}" maxlength="100" placeholder="e.g. J10080025" autocomplete="off" class="{{ input }}"></label>
-  </section>
-
-  {# ---------------- Contents ---------------- #}
-  <section class="rounded-xl bg-white border border-slate-200 p-4">
-    <h2 class="text-lg font-semibold mb-1">Contents</h2>
-    <p class="text-sm text-slate-500 mb-3">
-      {% if locked %}This shipment has been received, so its contents can't change.
-      {% else %}Filled in with what's left to ship (or the planned split for this destination). Change as needed; a SKU can't ship more than is left.{% endif %}
-    </p>
-    <ul class="divide-y divide-slate-100">
-      {% for row in rows %}
-      <li class="flex items-center gap-3 py-2" data-content-row
-          {% for dest, units in row.defaults.items() %}data-default-{{ dest }}="{{ units }}" {% endfor %}>
-        {{ sku_image(row.sku, "w-10 h-10") }}
-        <div class="min-w-0 flex-1">
-          <div class="font-mono font-medium text-sm truncate">{{ row.sku.seller_sku }}</div>
-          <div class="text-xs text-slate-500">{{ row.remaining|num }} left to ship</div>
-        </div>
-        <input type="hidden" name="line_sku" value="{{ row.sku.id }}">
-        <label class="w-24 shrink-0"><span class="sr-only">Units of {{ row.sku.seller_sku }}</span>
-          <input name="line_units" value="{{ row.value }}" type="number" min="0" max="{{ row.remaining }}" step="1" inputmode="numeric"
-                 data-units {{ 'disabled' if locked }}
-                 class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-right tabular-nums text-base sm:text-sm bg-white disabled:bg-slate-50"></label>
-      </li>
-      {% endfor %}
-    </ul>
-    <p class="mt-2 text-sm text-right"><span id="total-units" class="font-semibold tabular-nums">0</span> units</p>
-  </section>
-
-  {# ---------------- Cartons and transport ---------------- #}
-  <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 grid-cols-2 sm:grid-cols-5">
-    <h2 class="col-span-2 sm:col-span-5 text-lg font-semibold">Cartons and transport</h2>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Cartons</span>
-      <input name="cartons" value="{{ v.cartons }}" type="number" min="0" step="1" inputmode="numeric" class="{{ input }}"></label>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Length (cm)</span>
-      <input name="carton_length" value="{{ v.carton_length }}" type="number" min="0" step="0.1" inputmode="decimal" class="{{ input }}"></label>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Width (cm)</span>
-      <input name="carton_width" value="{{ v.carton_width }}" type="number" min="0" step="0.1" inputmode="decimal" class="{{ input }}"></label>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Height (cm)</span>
-      <input name="carton_height" value="{{ v.carton_height }}" type="number" min="0" step="0.1" inputmode="decimal" class="{{ input }}"></label>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Total weight (kg)</span>
-      <input name="weight_kg" value="{{ v.weight_kg }}" type="number" min="0" step="0.01" inputmode="decimal" class="{{ input }}"></label>
-    <p class="col-span-2 sm:col-span-5 text-xs text-slate-500 -mt-1">Filled in from the order's packing details where known.</p>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Mode</span>
       <select name="transport_mode" class="{{ input }}">
         <option value="">–</option>
         {% for value, label in modes.items() %}<option value="{{ value }}" {{ 'selected' if value == v.transport_mode }}>{{ label }}</option>{% endfor %}
       </select></label>
-    <label class="block min-w-0 col-span-1 sm:col-span-2"><span class="text-sm text-slate-600">Vessel</span>
-      <input name="vessel" value="{{ v.vessel }}" maxlength="200" autocomplete="off" class="{{ input }}"></label>
-    <label class="block min-w-0 col-span-2 sm:col-span-2"><span class="text-sm text-slate-600">Voyage</span>
-      <input name="voyage" value="{{ v.voyage }}" maxlength="100" autocomplete="off" class="{{ input }}"></label>
-    <label class="block min-w-0 col-span-1 sm:col-span-2"><span class="text-sm text-slate-600">Dispatch date</span>
+    <div class="grid grid-cols-2 gap-2 min-w-0">
+      <label class="block min-w-0"><span class="text-sm text-slate-600">Vessel</span>
+        <input name="vessel" value="{{ v.vessel }}" maxlength="200" autocomplete="off" class="{{ input }}"></label>
+      <label class="block min-w-0"><span class="text-sm text-slate-600">Voyage</span>
+        <input name="voyage" value="{{ v.voyage }}" maxlength="100" autocomplete="off" class="{{ input }}"></label>
+    </div>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Dispatch date</span>
       <input id="dispatch_date" type="date" name="dispatch_date" value="{{ v.dispatch_date }}" class="{{ input }}"></label>
-    <label class="block min-w-0 col-span-1 sm:col-span-2"><span class="text-sm text-slate-600">ETA</span>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">ETA</span>
       <input id="eta" type="date" name="eta" value="{{ v.eta }}" min="{{ v.dispatch_date }}" class="{{ input }}">
-      <span class="block text-xs text-slate-500 mt-0.5">Dispatch + 60 days unless you change it; not before dispatch.</span></label>
+      <span class="block text-xs text-slate-500 mt-0.5">Dispatch + 60 days unless you change it; each destination can have its own.</span></label>
+    <label class="block min-w-0 sm:col-span-2 lg:col-span-1"><span class="text-sm text-slate-600">Notes</span>
+      <textarea name="notes" rows="2" maxlength="5000" class="{{ input }}">{{ v.notes }}</textarea></label>
   </section>
 
-  {# ---------------- Last mile ---------------- #}
-  <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 sm:grid-cols-2">
-    <h2 class="sm:col-span-2 text-lg font-semibold">Delivery</h2>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Courier (last mile)</span>
-      <select name="courier" class="{{ input }}">
-        <option value="">–</option>
-        {% for value, label in couriers.items() %}<option value="{{ value }}" {{ 'selected' if value == v.courier }}>{{ label }}</option>{% endfor %}
-      </select></label>
-    <label id="fba-field" class="block min-w-0" {{ 'hidden' if v.destination == 'private_uk' }}><span class="text-sm text-slate-600">FBA shipment ID</span>
-      <input name="fba_shipment_id" value="{{ v.fba_shipment_id }}" maxlength="20" placeholder="e.g. FBA15K2X9QZ1" autocomplete="off" class="{{ input }} font-mono uppercase">
-      <span class="block text-xs text-slate-500 mt-0.5">From Seller Central. Lets the app see when Amazon counts these units as Inbound, so they aren't counted twice.</span></label>
-    <label class="block min-w-0 sm:col-span-2"><span class="text-sm text-slate-600">Tracking numbers</span>
-      <textarea name="tracking" rows="3" class="{{ input }} font-mono" placeholder="Paste them here: one per line, or separated by spaces">{{ v.tracking }}</textarea></label>
-    <label class="block min-w-0 sm:col-span-2"><span class="text-sm text-slate-600">Notes</span>
-      <textarea name="notes" rows="3" maxlength="5000" class="{{ input }}">{{ v.notes }}</textarea></label>
+  {# ---------------- Destinations ---------------- #}
+  <div id="legs" class="grid gap-4">
+    {% for leg in legs %}
+    {% if leg.get('received') %}{{ received_leg(leg) }}{% else %}{{ leg_card(leg, sku_rows, destinations, amazon_destinations, couriers, input) }}{% endif %}
+    {% endfor %}
+  </div>
+  <template id="leg-template">{{ leg_card({'index': '__i__', 'id': '', 'destination': 'amazon_uk', 'address': '', 'fc_code': '', 'fba': '', 'courier': '', 'eta': '', 'tracking': '', 'units': {}, 'cartons': []}, sku_rows, destinations, amazon_destinations, couriers, input) }}</template>
+  <template id="carton-template">{{ carton_row('__i__', {'count': '', 'length': '', 'width': '', 'height': '', 'weight': ''}) }}</template>
+
+  <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-2">
+    <div class="flex flex-wrap items-center gap-3">
+      <button type="button" id="add-leg" class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 text-sm text-emerald-700 hover:bg-emerald-50">{{ icon('plus', 'w-4 h-4') }} Add destination</button>
+      <p class="ml-auto text-sm tabular-nums" id="shipment-totals"></p>
+    </div>
+    <ul class="text-sm grid gap-1" id="allocation">
+      {% for row in sku_rows %}
+      <li data-allocation="{{ row.sku.id }}" data-remaining="{{ row.remaining }}" class="flex flex-wrap gap-x-2">
+        <span class="font-mono">{{ row.sku.seller_sku }}</span>
+        <span class="tabular-nums" data-allocation-text>{{ row.remaining|num }} left to ship</span>
+      </li>
+      {% endfor %}
+    </ul>
   </section>
 
   <div class="flex flex-wrap items-center gap-3">
@@ -139,30 +99,123 @@
 <script>
 (function () {
   const form = document.getElementById("shipment-form");
-  const destination = document.getElementById("destination");
+  const legsBox = document.getElementById("legs");
+  const amazon = {{ amazon_destinations|list|tojson }};
+  const companyAddress = {{ company_address|tojson }};
+  const isNew = {{ (shipment is none)|tojson }};
   const dispatch = document.getElementById("dispatch_date");
   const eta = document.getElementById("eta");
-  const isNew = {{ (shipment is none)|tojson }};
   let etaTouched = !isNew;
-  const touched = new Set();
+  let next = 0;
+  legsBox.querySelectorAll("[data-leg]").forEach((leg) => { next = Math.max(next, parseInt(leg.dataset.index, 10) + 1); });
+  legsBox.querySelectorAll("[data-received-leg]").forEach(() => { next += 1; });
+  const num = (el) => { const v = parseFloat(el && el.value); return isNaN(v) ? 0 : v; };
+  const fmt = (v, digits) => v.toLocaleString("en-GB", { maximumFractionDigits: digits });
 
-  function total() {
-    let sum = 0;
-    form.querySelectorAll("[data-units]").forEach((i) => { sum += parseInt(i.value, 10) || 0; });
-    document.getElementById("total-units").textContent = sum.toLocaleString("en-GB");
-  }
-  form.querySelectorAll("[data-units]").forEach((i) => i.addEventListener("input", () => { touched.add(i); total(); }));
-
-  // A new destination: suggest its units (the planned split), unless you've typed your own.
-  destination.addEventListener("change", () => {
-    document.getElementById("fba-field").hidden = destination.value === "private_uk";
-    if (!isNew) return;
-    form.querySelectorAll("[data-content-row]").forEach((row) => {
-      const input = row.querySelector("[data-units]");
-      if (!touched.has(input)) input.value = row.getAttribute("data-default-" + destination.value) || 0;
+  function cartonTotals(scope) {
+    let cartons = 0, kg = 0, cbm = 0;
+    scope.querySelectorAll("[data-carton-row]").forEach((row) => {
+      const get = (name) => num(row.querySelector('[data-carton="' + name + '"]'));
+      const n = get("count");
+      cartons += n;
+      kg += n * get("weight");
+      cbm += n * get("length") * get("width") * get("height") / 1e6;
     });
-    total();
+    return { cartons, kg, cbm };
+  }
+
+  function refresh() {
+    let all = { cartons: 0, kg: 0, cbm: 0 };
+    const allocated = {};
+    legsBox.querySelectorAll("[data-leg]").forEach((leg, n) => {
+      leg.querySelector("[data-leg-number]").textContent = n + 1;
+      const t = cartonTotals(leg);
+      all.cartons += t.cartons; all.kg += t.kg; all.cbm += t.cbm;
+      let units = 0;
+      leg.querySelectorAll("[data-content-row]").forEach((row) => {
+        const u = num(row.querySelector("[data-leg-units]"));
+        units += u;
+        allocated[row.dataset.sku] = (allocated[row.dataset.sku] || 0) + u;
+      });
+      leg.querySelector("[data-leg-totals]").textContent =
+        fmt(units, 0) + " units · " + fmt(t.cartons, 0) + " cartons · " + fmt(t.kg, 1) + " kg · " + fmt(t.cbm, 3) + " m³";
+      const isAmazon = amazon.includes(leg.querySelector("[data-leg-destination]").value);
+      leg.querySelector("[data-amazon-only]").hidden = !isAmazon;
+    });
+    document.getElementById("shipment-totals").textContent =
+      "Whole shipment: " + fmt(all.cartons, 0) + " cartons · " + fmt(all.kg, 1) + " kg · " + fmt(all.cbm, 3) + " m³";
+    document.querySelectorAll("[data-allocation]").forEach((item) => {
+      const left = parseInt(item.dataset.remaining, 10);
+      const used = allocated[item.dataset.allocation] || 0;
+      const text = item.querySelector("[data-allocation-text]");
+      text.textContent = fmt(used, 0) + " of " + fmt(left, 0) + " left to ship" + (used > left ? ": too many" : "");
+      text.className = "tabular-nums " + (used > left ? "text-red-700 font-medium" : "text-slate-600");
+    });
+  }
+
+  // A destination's suggested units (its planned split), unless typed by hand.
+  function fillDefaults(leg) {
+    const dest = leg.querySelector("[data-leg-destination]").value;
+    leg.querySelectorAll("[data-content-row]").forEach((row) => {
+      const input = row.querySelector("[data-leg-units]");
+      if (!input.dataset.touched) input.value = row.getAttribute("data-default-" + dest) || 0;
+    });
+    const address = leg.querySelector("[data-leg-address]");
+    if (dest === "private_uk" && !address.value.trim()) address.value = companyAddress;
+  }
+
+  function wire(leg) {
+    leg.querySelector("[data-leg-destination]").addEventListener("change", () => { fillDefaults(leg); refresh(); });
+    leg.querySelectorAll("[data-leg-units]").forEach((i) => i.addEventListener("input", () => { i.dataset.touched = "1"; }));
+    leg.querySelector("[data-add-carton]").addEventListener("click", () => {
+      const html = document.getElementById("carton-template").innerHTML.replaceAll("__i__", leg.dataset.index);
+      leg.querySelector("[data-cartons]").insertAdjacentHTML("beforeend", html);
+      refresh();
+    });
+    leg.querySelector("[data-remove-leg]").addEventListener("click", () => {
+      if (legsBox.querySelectorAll("[data-leg]").length + legsBox.querySelectorAll("[data-received-leg]").length > 1) leg.remove();
+      refresh();
+    });
+    leg.querySelector("[data-fba-lookup]").addEventListener("click", async () => {
+      const message = leg.querySelector("[data-fba-message]");
+      const fba = leg.querySelector("[data-leg-fba]").value.trim();
+      message.textContent = "Asking Amazon…";
+      try {
+        const params = new URLSearchParams({ fba_id: fba, destination: leg.querySelector("[data-leg-destination]").value });
+        const response = await fetch("/shipments/fba-lookup?" + params, { headers: { Accept: "application/json" } });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Couldn't look it up.");
+        if (data.fc_code) leg.querySelector("[data-leg-fc]").value = data.fc_code;
+        const address = leg.querySelector("[data-leg-address]");
+        if (data.address && !address.value.trim()) address.value = data.address;
+        message.textContent = "Amazon: " + (data.status || "found") + (data.fc_code ? ", going to " + data.fc_code : "") +
+          (data.address ? ". Address filled in from an earlier shipment to " + data.fc_code + "." : ". Enter the warehouse address (Amazon doesn't give it).");
+      } catch (err) {
+        message.textContent = err.message;
+      }
+    });
+  }
+
+  legsBox.querySelectorAll("[data-leg]").forEach(wire);
+  legsBox.addEventListener("click", (e) => {
+    const remove = e.target.closest("[data-remove-carton]");
+    if (remove) { remove.closest("[data-carton-row]").remove(); refresh(); }
   });
+  document.getElementById("add-leg").addEventListener("click", () => {
+    const html = document.getElementById("leg-template").innerHTML.replaceAll("__i__", String(next));
+    next += 1;
+    legsBox.insertAdjacentHTML("beforeend", html);
+    const leg = legsBox.lastElementChild;
+    // Pick a destination no other leg uses yet.
+    const used = new Set(Array.from(legsBox.querySelectorAll("[data-leg-destination]")).slice(0, -1).map((s) => s.value));
+    const select = leg.querySelector("[data-leg-destination]");
+    const free = Array.from(select.options).find((o) => !used.has(o.value));
+    if (free) select.value = free.value;
+    wire(leg);
+    fillDefaults(leg);
+    refresh();
+  });
+  form.addEventListener("input", refresh);
 
   // ETA: dispatch + 60 days until you set it yourself; never before dispatch.
   eta.addEventListener("input", () => { etaTouched = eta.value !== ""; });
@@ -174,7 +227,7 @@
       eta.value = d.toISOString().slice(0, 10);
     }
   });
-  total();
+  refresh();
 })();
 </script>
 {% endif %}

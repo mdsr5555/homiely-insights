@@ -55,14 +55,15 @@
   {% if shipments %}
   <ul class="grid gap-3">
     {% for s in shipments %}
-    {% set line_skus = s.lines|map(attribute='sku')|list %}
+    {% set line_skus = s.lines|map(attribute='sku')|unique(attribute='id')|list %}
     {% set note, overdue = arrivals[s.id] %}
-    <li class="rounded-xl bg-white border {{ 'border-red-300' if s.in_transit and overdue else 'border-slate-200' }} hover:border-emerald-300 {{ 'opacity-60' if s.status == 'cancelled' }}">
+    <li class="rounded-xl bg-white border {{ 'border-red-300' if s.in_transit and overdue else 'border-slate-200' }} hover:border-emerald-300 {{ 'opacity-60' if s.cancelled }}">
       <a href="/shipments/{{ s.id }}" class="block p-3 sm:p-4">
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span class="font-mono font-semibold">{{ s.shipment_number }}</span>
           {{ shipment_status_badge(s) }}
-          <span class="text-sm text-slate-600">{{ s.destination_label }}</span>
+          {% for leg in s.legs %}<span class="rounded-full bg-slate-100 px-2 py-0.5 text-[11px]">{{ leg.destination_label }}</span>{% endfor %}
+          {% if s.legs|length > 1 and not s.cancelled %}<span class="text-xs text-slate-600">{{ s.progress_label }}</span>{% endif %}
           <span class="text-xs text-slate-500 font-mono">{{ s.order.po_number }}</span>
           {% if s.in_transit %}
           <span class="ml-auto text-sm {{ 'text-red-700 font-semibold' if overdue else 'text-slate-600' }}">{{ note }}</span>
@@ -75,11 +76,17 @@
           </div>
           <dl class="flex flex-wrap gap-x-4 gap-y-1 text-sm">
             <div><dt class="sr-only">Units</dt><dd><strong class="tabular-nums">{{ s.total_units|num }}</strong> units</dd></div>
-            {% if s.cartons %}<div><dt class="sr-only">Cartons</dt><dd class="tabular-nums">{{ s.cartons|num }} carton{{ 's' if s.cartons != 1 }}</dd></div>{% endif %}
-            {% if s.courier_label %}<div><dt class="sr-only">Courier</dt><dd class="text-slate-600">{{ s.courier_label }}</dd></div>{% endif %}
+            {% if s.total_cartons %}<div><dt class="sr-only">Cartons</dt><dd class="tabular-nums">{{ s.total_cartons|num }} carton{{ 's' if s.total_cartons != 1 }}</dd></div>{% endif %}
             <div><dt class="sr-only">ETA</dt><dd class="text-slate-600">ETA {{ s.eta|shortdate if s.eta else 'not set' }}</dd></div>
           </dl>
         </div>
+        {% if s.legs|length > 1 or s.legs[0].tracking or s.legs[0].courier %}
+        <ul class="mt-2 grid gap-1 text-xs text-slate-600">
+          {% for leg in s.legs %}
+          <li class="flex flex-wrap gap-x-3"><span class="font-medium text-slate-700">{{ leg.destination_label }}</span><span>{{ leg.status_label }}</span><span class="tabular-nums">{{ leg.total_units|num }} units · {{ leg.total_cartons|num }} cartons</span>{% if leg.courier_label %}<span>{{ leg.courier_label }}{% if leg.tracking %}: {{ leg.tracking|length }} tracking number{{ 's' if leg.tracking|length != 1 }}{% endif %}</span>{% endif %}</li>
+          {% endfor %}
+        </ul>
+        {% endif %}
         {% if s.needs_fba_id %}
         <p class="mt-2 inline-flex items-center gap-1 text-xs text-amber-800">{{ icon('alert', 'w-3.5 h-3.5') }} Add the FBA shipment ID, so units Amazon already shows as Inbound aren't counted twice.</p>
         {% endif %}

@@ -86,7 +86,7 @@
     <li class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
       <a href="/shipments/{{ s.id }}" class="font-mono font-medium text-emerald-800 underline">{{ s.shipment_number }}</a>
       {{ shipment_status_badge(s) }}
-      <span>{{ s.destination_label }}</span>
+      {% for leg in s.legs %}<span class="rounded-full bg-slate-100 px-2 py-0.5 text-[11px]">{{ leg.destination_label }}</span>{% endfor %}
       <span class="tabular-nums">{{ units|num }} unit{{ 's' if units != 1 }}</span>
       <span class="ml-auto {{ 'text-red-700 font-medium' if overdue else 'text-slate-500' }}">{{ note }}</span>
     </li>

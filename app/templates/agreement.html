@@ -4,7 +4,8 @@
   placeholder to replace with your real details. Available values:
     order     the purchase order (po_number, order_date, currency, lines, total_units,
               total_value, deposit_type, deposit_value, deposit_amount, balance_amount,
-              expected_ready_date, packaging_notes, notes)
+              expected_ready_date, packaging_notes, label_notes, notes, and
+              ddp_address('amazon_uk' / 'amazon_fr' / 'private_uk') for DDP orders)
     supplier  the supplier (name, company, address, city, country, contact_person, email, phone)
     company   our company profile from Settings (legal_name, trading_name, company_number,
               vat_number, address, city, postcode, country, email, phone, website,
@@ -111,15 +112,26 @@
   <h2>Delivery</h2>
   {% if order.incoterm %}<p>Incoterm: <strong>{{ order.incoterm }}</strong> ({{ incoterms[order.incoterm].split(': ', 1)[1] }}).{% if order.incoterm == 'EXW' and order.free_delivery_to_forwarder is not none %} Free delivery to our freight forwarder in China: <strong>{{ 'Yes' if order.free_delivery_to_forwarder else 'No' }}</strong>.{% endif %}</p>{% endif %}
   <p>Expected ready date: <strong>{{ order.expected_ready_date.strftime('%d %B %Y') if order.expected_ready_date else 'to be confirmed' }}</strong>.</p>
+  {% if order.incoterm == 'DDP' %}
+  <p>Deliver, with duties paid, to:</p>
+  <table>
+    <tbody>
+      {% for code, label in (('amazon_uk', 'Amazon UK'), ('amazon_fr', 'Amazon FR'), ('private_uk', 'Private UK')) %}{% if order.ddp_address(code) %}
+      <tr><td style="width: 30mm"><strong>{{ label }}</strong></td><td style="white-space: pre-line">{{ order.ddp_address(code) }}</td></tr>
+      {% endif %}{% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
 
   {% if order.customisation %}
   <h2>Customisation</h2>
   <p style="white-space: pre-line">{{ order.customisation }}</p>
   {% endif %}
 
-  {% if order.packaging_notes %}
+  {% if order.packaging_notes or order.label_notes %}
   <h2>Packaging and labelling</h2>
-  <p style="white-space: pre-line">{{ order.packaging_notes }}</p>
+  {% if order.packaging_notes %}<p style="white-space: pre-line">{{ order.packaging_notes }}</p>{% endif %}
+  {% if order.label_notes %}<p style="white-space: pre-line">{{ order.label_notes }}</p>{% endif %}
   {% endif %}
 
   <h2>Terms</h2>
