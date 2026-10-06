@@ -167,6 +167,37 @@
 - Migration `0013` (order status rename, DDP addresses and label notes, `shipment_legs`,
   `shipment_carton_groups`, `activities`; old shipment columns and history tables moved in and
   dropped). It can't be downgraded: take a backup first.
+- **Products tab for super admins and admins only**: hidden from inventory managers and refused
+  by the server (with "Show in Stock" and archiving). They still open SKU pages from Stock
+  cards, orders and shipments (read-only), with a link back to Stock.
+- **Order fees**: a labelling fee and a platform fee (e.g. Alibaba) under Payments, in the order
+  currency, 0 by default. Order total = goods + fees; the deposit and balance use the full
+  total. Shown on the form, the order page and the agreement (only fees above 0). Locked for
+  inventory managers after Submit, like prices; changes are in the activity log.
+- **DDP delivery destinations** replace the three DDP address boxes: one row per destination
+  (from the planned split, or **+ Add destination**) with the address (Private UK from the
+  company profile), the FBA shipment ID for Amazon (required; **Look up** fills in the
+  fulfilment centre and an address used before) and the units per SKU. A ready DDP order's
+  units count as Transit until each destination is received (Amazon ones drop out once Amazon
+  counts them as inbound); **Mark received** per destination on the order page puts Private UK
+  units into storage. Completing a DDP order no longer adds storage by itself.
+- **Asana: one task for the whole order**. It stays open until the order is completed (or
+  cancelled) and gets a comment at each stage: submitted (supplier, incoterm, lines, fees,
+  total, ready date, link), ready for shipment, each shipment created or changed (every
+  destination's address, FBA ID, units, cartons, tracking and ETA), each destination received
+  (with any shortfall), and completed (a summary, then ticked off). Its description keeps a
+  Shipments (or DDP Deliveries) section up to date, and it moves to the project section named
+  like the order's status, if there is one. Comments that don't go through wait on the order
+  with a **Retry Asana** button; nothing ever stops because of Asana. Tasks the old Submit
+  ticked off are re-opened for orders not yet completed (`scripts/reopen_asana_tasks.py`).
+- **Suppliers**: no more default currency or production days. Orders start in USD and the
+  expected ready date is typed on the order. (The columns stay in the database, unused.)
+- **FBA shipment ID required** for every Amazon shipment destination and DDP Amazon delivery
+  (it starts with FBA; checked in the browser and on the server). Older ones without it show
+  **FBA ID missing** and must get one on their next edit.
+- Migration `0014` (fees, `asana_pending`, `ddp_destinations`, `ddp_destination_lines`; existing
+  DDP orders get destinations from their split and addresses, which then go). It can't be
+  downgraded: take a backup first.
 
 ## v0.2.0 (2026-10-05)
 

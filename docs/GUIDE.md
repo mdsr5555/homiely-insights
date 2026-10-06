@@ -88,7 +88,7 @@ units, number of orders and revenue per day.
 
 The top bar has:
 - your **logo** (click it for the Overview);
-- the tabs **Stock · Products · Shipments · Orders**;
+- the tabs **Stock · Products · Shipments · Orders** (inventory managers don't have Products);
 - a **bell** for notifications;
 - your **initials**: click for your name and role, **Settings** and **Suppliers** (admins only) and **Log out**.
 
@@ -170,6 +170,9 @@ English.
 
 ### Products
 
+Super admins and admins only: inventory managers don't see this tab (the server refuses it
+too). They still open a SKU's page from its Stock card, an order or a shipment.
+
 Every SKU listed on Amazon UK, active or inactive (inactive ones are greyed out and marked).
 One row per SKU: picture, SKU, Amazon title, an **FBA** (Amazon ships it) or **FBM** (you ship
 it) tag from the listings report, ASIN and UK available stock.
@@ -240,24 +243,33 @@ open the order.
 
 **2. Move to production** (anyone, on any order): press **Move to production** on the order. The full form opens with the lines already filled in:
 - the **supplier** (only active goods suppliers; **Add** makes a new one without leaving the
-  form), **order date** (today), **currency** (USD; picking a supplier with another default
-  currency switches it, and you can change it) and **expected ready date** (from the
-  supplier's production days). Every price shows its currency symbol inside the box;
+  form), **order date** (today), **currency** (USD unless you change it) and **expected ready
+  date** (type the date the supplier gives you). Every price shows its currency symbol inside
+  the box;
 - the **lines**: SKU, units and **unit price** for each, plus optional carton details and the
   **planned split** between Amazon UK, Amazon FR and Private UK (it can't add up to more than
   the line's units; what's left shows as "unallocated"). You can add or remove SKUs;
-- **payments**: the deposit as a % or an amount, and the date you paid it; the balance (order
-  total minus deposit) and the date you paid it. Payment dates can't be before the order date,
+- **payments**: a **labelling fee** and a **platform fee** (e.g. Alibaba), both 0 unless the
+  supplier or platform charges one (rarely used); the deposit as a % or an amount, and the
+  date you paid it; the balance (order total minus deposit) and the date you paid it. The
+  **order total** is the goods plus the fees, and the deposit and balance are worked out on
+  that total (the form shows the breakdown). Payment dates can't be before the order date,
   and the balance can't be paid before the deposit;
 - **delivery terms**: the **incoterm** (required):
   - **EXW**: we collect from the supplier and arrange freight. Also asks whether the supplier
     delivers free to our freight forwarder in China;
   - **FOB**: the supplier delivers to the China port and we arrange freight;
-  - **DDP**: the supplier delivers to our destination with duties paid (see below). A box
-    appears for the **delivery address** of each destination in the planned split (a planned
-    split is required for DDP). Each needs a full address with its postcode (a 5-digit code
-    postal for Amazon FR). Private UK is filled in from the company profile (you can change
-    it); type the Amazon warehouse addresses;
+  - **DDP**: the supplier delivers to our destination with duties paid (see below). A
+    **Delivery destinations** section appears, with a row for each destination in the planned
+    split (they follow the split as you type it, until you change a row yourself; **+ Add
+    destination** adds another). Each row has the destination (Amazon UK, Amazon FR or Private
+    UK), the **units per SKU**, and:
+    - Private UK: the delivery address, filled in from the company profile (you can change it);
+    - Amazon UK / FR: the **FBA shipment ID** (required, starts with FBA) and the fulfilment
+      centre address. **Look up** asks Amazon which fulfilment centre the FBA shipment goes to
+      and fills in its address if we've delivered there before; otherwise type it.
+    Every address needs its postcode (a 5-digit code postal for Amazon FR), and the rows
+    together can't have more units of a SKU than the order;
 - **customisation**: logo, flyer or insert, custom packaging and so on;
 - **packaging notes**, filled in with the standard export carton text;
 - **label notes**, filled in with "Please stick the correct barcode on every individual unit:"
@@ -269,26 +281,32 @@ open the order.
 
 Press **Submit order**. It needs a supplier, order date, currency, incoterm and a unit price on
 every line; if anything is missing it says what and keeps everything you typed (files need choosing
-again). The order becomes **In production**, and the Asana task gets a comment and is ticked off.
+again). The order becomes **In production**, and the Asana task gets a comment with the
+supplier, incoterm, lines, total and ready date (it stays open: see **Asana** below).
 
 **3. Mark ready for shipment** (on an In production order), when the goods are made. After
 that, **Create shipment** appears on the order (see Shipments below).
 
 **DDP orders** work differently, because the supplier delivers: there's never a Create shipment.
 **Mark ready for shipment** asks for the dispatch date and the ETA; from then on the order's units
-count as **Transit** on the Stock tab (to the destinations in the planned split) and the order
-page counts down to the ETA. When you **Mark as completed**, the units planned for **Private
-UK** are added to the Storage box; the Amazon ones are left to Amazon's own Inbound figures.
+count as **Transit** on the Stock tab and the order page counts down to the ETA. Each delivery
+destination has **Mark received** on the order page: enter the units that arrived (any
+shortfall is noted). Private UK units then go into the **Storage** box; Amazon ones drop out
+of Transit once received, or as soon as Amazon counts them as Inbound (it checks the FBA
+shipment ID with every stock update). When every destination is received, the order page
+suggests **Mark as completed**.
 
 **4. Mark as completed** (on a Ready for shipment order). When every unit is on a shipment and
-every destination of every shipment is received, the order page suggests it.
+every destination of every shipment is received (DDP: every delivery destination), the order
+page suggests it.
 
 **Edit**: while an order is finding a supplier, that's the short form (including who it's
 assigned to); after that, it's the full form. Once an order is submitted, its **unit prices,
-currency, supplier, incoterm, deposit and payment dates** are agreed: admins and super admins
-can still change them, inventory managers see them read-only (and can't add or remove SKUs,
-since a new SKU would need a price). Everything else (units, split, cartons, dates, notes,
-addresses) anyone can change.
+fees, currency, supplier, incoterm, deposit and payment dates** are agreed: admins and super
+admins can still change them, inventory managers see them read-only (and can't add or remove
+SKUs, since a new SKU would need a price). Everything else (units, split, cartons, dates,
+notes, DDP delivery destinations) anyone can change. A delivery destination that's been
+received can't change.
 
 **Cancel order** (admins and super admins) works on orders finding a supplier or in production
 with no shipments.
@@ -296,19 +314,36 @@ with no shipments.
 **Change status** (admins and super admins): a window shows the current and new status; the
 change is logged and nothing on the order is lost. Admins can only move an order forwards (or
 to Cancelled). Super admins can also move it backwards (for example Completed → Ready for
-shipment → In production → Finding supplier) or reopen a cancelled order. (Moving a completed
-DDP order back takes its Private UK units back out of storage.)
+shipment → In production → Finding supplier) or reopen a cancelled order.
 
 **Super admins** can also **Delete** an order (the bin): a window lists everything that goes (the order, its shipments, its
   attachments and its Asana task) and you type the PO number to confirm. The Asana task is
   deleted too; if Asana can't do that, the order is still deleted and the message gives you
-  the task's link to delete it yourself. Any units its received Private UK shipments added to
-  storage are taken back out, so the Storage figures stay right.
+  the task's link to delete it yourself. Any units its received Private UK shipments (or DDP
+  deliveries) added to storage are taken back out, so the Storage figures stay right.
 
 **The order page** shows everything: who it's assigned to and the targets (stage 1), the
 Asana link, the lines with pictures, cartons and split, **Shipped** and **Remaining** per line,
-whether the deposit and balance are paid, the DDP delivery addresses, its **shipments**,
-notes, label notes, attachments and the **activity log**.
+the fees (if any) and whether the deposit and balance are paid, the DDP **delivery
+destinations** (with Mark received), its **shipments**, notes, label notes, attachments and
+the **activity log**.
+
+**Asana**: each order has one task, from Finding supplier until it's completed. It isn't ticked
+off on Submit any more; it stays open and gets a comment at every step:
+- submitted: supplier, incoterm, lines with units and prices, fees, total, ready date and a link;
+- ready for shipment: a short note (DDP: dispatch date and ETA);
+- each shipment created or changed: number, mode, vessel, dispatch date, and per destination the
+  address, FBA ID, units per SKU, cartons, tracking numbers and ETA;
+- each destination received: the units received and any shortfall;
+- completed: a summary, then the task is ticked off (cancelling ticks it off too; a super
+  admin moving the order back re-opens it).
+
+The task's description keeps a **Shipments** section (DDP: **Deliveries**) up to date. If the
+Asana project has sections named like the statuses (**Finding supplier**, **In production**,
+**Ready for shipment**, **Completed**, **Cancelled**), the task moves to the matching section
+each time the status changes; without them it simply stays where it is. If Asana doesn't
+answer, nothing in the app stops: the order page shows a warning ("2 updates waiting to be
+sent") and **Retry Asana** sends them.
 
 **Activity log** (orders and shipments): everything that happened, newest first, with who and
 when: creation, status changes, every changed field as old → new ("Currency: USD → CNY",
@@ -319,7 +354,8 @@ also appear on its order.
 **Download agreement** (In production or later): a PDF purchase agreement with your logo, your
 company as the buyer (from **Settings → Company profile**), the supplier's details, the PO
 number and date, the lines (with each SKU's colour and size from Amazon) and totals, the
-deposit and balance, the incoterm (and the DDP delivery addresses), the expected ready date,
+fees (only those above 0), deposit and balance, the incoterm (and the DDP delivery
+destinations with their FBA IDs and units), the expected ready date,
 the customisation, packaging and label notes, the terms and signature blocks for both sides (yours with the authorised signatory).
 If the company profile is missing something, the button shows a small warning; hover over it
 to see what.
@@ -343,8 +379,8 @@ company, contact, city or country.
 
 **Add supplier** asks for the type and name (required) and, optionally, company, address, city,
 country, contact person, email, phone / WeChat, website / Alibaba link and notes. Goods
-suppliers also have a **default currency** (USD, CNY or GBP) and **production days**: new
-orders start with these.
+suppliers no longer have a default currency or production days: new orders start in USD and
+you type the expected ready date on the order.
 
 Everyone can view, add and edit suppliers. Admins and super admins can **deactivate** one: it
 stays on its old orders but can't be chosen for new ones (**Reactivate** brings it back).
@@ -380,11 +416,13 @@ Shared by the whole shipment:
 For each **destination** (the form starts with one per destination in the order's planned
 split; **+ Add destination** adds another):
 - **Destination**: Amazon UK, Amazon FR or Private UK.
+- **FBA shipment ID** (Amazon UK / FR, **required**: from Seller Central, it starts with FBA,
+  e.g. FBA15K2X9QZ1). The form won't save an Amazon destination without one.
 - **Delivery address** with postcode. Private UK is filled in from the company profile and is
-  required. For Amazon, type it, or type the **FBA shipment ID** (e.g. FBA15K2X9QZ1, from Seller
-  Central) and press **Look up**: Amazon tells the app the fulfilment centre code (e.g. BHX4),
-  and if an earlier shipment went to that centre its address is filled in. (Amazon's API gives
-  the centre's code, not its full address, so the first time you type it yourself.)
+  required. For Amazon, type it, or press **Look up** next to the FBA shipment ID: Amazon tells
+  the app the fulfilment centre code (e.g. BHX4), and if an earlier shipment (or DDP delivery)
+  went to that centre its address is filled in. (Amazon's API gives the centre's code, not its
+  full address, so the first time you type it yourself.)
 - **Contents**: each SKU of the order, filled in from the planned split (what's left of the plan
   for that destination). Across all destinations a SKU can't ship more than is left on the
   order; the form shows what's left as you type.
@@ -396,9 +434,10 @@ split; **+ Add destination** adds another):
   courier's tracking page (except Other).
 - **ETA** (the shipment's unless you change it).
 
-With an FBA shipment ID the app also asks Amazon about that destination after every stock
-update, and once Amazon counts the units as Inbound it stops counting them as Transit. An
-Amazon destination without an ID shows an amber warning (its units may be counted twice).
+With the FBA shipment ID the app asks Amazon about that destination after every stock update,
+and once Amazon counts the units as Inbound it stops counting them as Transit. Amazon
+destinations saved before the ID was required show **FBA ID missing**; add it on the next edit
+(the shipment won't save without it).
 
 **Statuses**: each destination goes **Booked → In transit → Delivered → Received** (change it on
 the shipment page). The shipment's own status follows its destinations: the earliest of them,
@@ -525,7 +564,7 @@ The 60 and 90 can be changed with `LEAD_TIME_DAYS` and `TARGET_COVER_DAYS` in `.
 |---|---|
 | **Super admin** | Everything, including managing other super admins, approving password resets, moving an order's status in any direction, deleting orders, shipments and suppliers, and the company profile. |
 | **Admin** | Everything except: creating, renaming, changing, disabling or deleting super admins (or making anyone a super admin); moving an order's status backwards; deleting orders, shipments or suppliers; the company profile. Admins can change prices, currency, supplier, incoterm and payments after an order is submitted, cancel orders and shipments, and deactivate suppliers. |
-| **Inventory manager** | Run the whole process on any order: start it, Move to production and Submit, Mark ready for shipment, create and edit shipments, mark destinations received, and Mark as completed; edit orders and attach files; add and edit suppliers. Once an order is submitted they see its unit prices, currency, supplier, incoterm, deposit and payment dates read-only (and can't add or remove SKUs). They can't cancel or delete orders or shipments, use Change status, remove attachments, deactivate or delete suppliers, tick "Show in Stock", archive or restore, or open Settings. These controls are hidden from them, and refused by the server even if someone tries. |
+| **Inventory manager** | Run the whole process on any order: start it, Move to production and Submit, Mark ready for shipment, create and edit shipments, mark destinations received (shipments and DDP deliveries), and Mark as completed; edit orders (including DDP delivery destinations) and attach files; add and edit suppliers; open SKU pages. Once an order is submitted they see its unit prices, fees, currency, supplier, incoterm, deposit and payment dates read-only (and can't add or remove SKUs). They don't see the **Products** tab, and can't cancel or delete orders or shipments, use Change status, remove attachments, deactivate or delete suppliers, tick "Show in Stock", archive or restore, or open Settings. These controls are hidden from them, and refused by the server even if someone tries. |
 
 Safety rules: nobody can change their own role, disable or delete themselves, and there is
 always at least one active super admin.
@@ -597,7 +636,8 @@ homiely-insights/
       forecast.py          forecast, seasonality, confidence and stock status maths
       orders.py            PO numbers, order checks, production units, attachments
       shipments.py         shipment numbers, what's left to ship, receiving, Transit and Storage
-      asana.py             the Asana task for a new order
+      asana.py             the Asana task for each order: comments at every stage, sections
+      ddp.py               DDP delivery destinations: checks, saving, receiving
       agreement.py         the purchase agreement PDF
       trends.py            top movers and best sellers (Overview)
       accounts.py          roles, invites, password links, reset requests
@@ -946,6 +986,18 @@ marketplace IDs UK `A1F83G8C2ARO7P` and FR `A13V1IB3VIYZZH`.
 
 Tasks are assigned to the Asana user with the same email as the person in the app. If there's
 no such user, the task is made without an assignee and the order page says so.
+
+Optional: **sections for the stages**. In the Asana project, add sections named exactly like the
+order statuses: **Finding supplier**, **In production**, **Ready for shipment**, **Completed**
+and **Cancelled** (capitals and spaces don't matter). Each task then moves to the matching
+section whenever its order's status changes. Leave them out and tasks just stay put.
+
+**Re-open old tasks** (once, after the 0014 update): orders submitted before this version had
+their task ticked off on Submit. The database update re-opens the tasks of orders in
+production or ready for shipment. If Asana wasn't reachable then, run:
+```
+docker compose run --rm web python -m scripts.reopen_asana_tasks
+```
 
 ---
 
