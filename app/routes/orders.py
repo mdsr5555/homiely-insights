@@ -75,6 +75,8 @@ from app.services.orders import (
     set_status,
 )
 from app.services.sales import local_today
+from app.services.supplier_tags import option as supplier_option
+from app.services.supplier_tags import picker_options, tags_with_counts
 from app.services.shipments import (
     SHIPPABLE_ORDER_STATUSES,
     all_received,
@@ -213,13 +215,6 @@ def _orderable_skus(db: Session, include_ids: set[int] = frozenset()) -> list[Sk
     return sorted(skus.values(), key=lambda s: s.seller_sku)
 
 
-def _goods_suppliers(db: Session, include_id: int | None = None) -> list[Supplier]:
-    stmt = select(Supplier).where(
-        Supplier.type == "goods", or_(Supplier.active.is_(True), Supplier.id == (include_id or -1))
-    )
-    return list(db.scalars(stmt.order_by(Supplier.name)))
-
-
 def _assignable_users(db: Session, include_id: int | None = None) -> list[User]:
     """Active users who can log in (plus the current assignee, so editing still works)."""
     stmt = select(User).where(
@@ -348,6 +343,7 @@ def _details_page(
     """The full form. mode: "submit" (Move to production) or "edit" (later stages)."""
     sku_ids = {int(line["sku"]) for line in lines if line.get("sku", "").isdigit()}
     supplier_id = int(header["supplier_id"]) if header.get("supplier_id", "").isdigit() else None
+    chosen = db.get(Supplier, supplier_id) if supplier_id else None
     skus = _orderable_skus(db, sku_ids)
     by_id = {s.id: s for s in skus}
     # DDP: units per SKU for each delivery destination, for the SKUs on the order's lines.
@@ -378,7 +374,9 @@ def _details_page(
             "skus": skus,
             "sku_labels": {s.id: label_line(s) for s in skus},
             "label_header": LABEL_HEADER,
-            "suppliers": _goods_suppliers(db, supplier_id),
+            # The supplier picker: the chosen one (even if deactivated since) and the tags to filter by.
+            "current_supplier": supplier_option(chosen) if chosen else None,
+            "supplier_tags": [tag for tag, _ in tags_with_counts(db)],
             "currencies": CURRENCIES,
             "symbols": CURRENCY_SYMBOLS,
             "error": error,
@@ -620,6 +618,16 @@ def orders_page(
 
 
 # ---------------------------------------------------------------- Stage 1: new order
+
+
+@router.get("/supplier-options")
+def supplier_options(
+    q: str = "", tag: str = "", db: Session = Depends(get_db), user: User = Depends(require("work_orders"))
+):
+    """For the production form's supplier picker: active goods suppliers whose name or company
+    contains `q`, with the tag `tag` if one is chosen (the first 50, and how many match)."""
+    options, total = picker_options(db, q, int(tag) if tag.isdigit() else None)
+    return {"options": options, "total": total}
 
 
 @router.get("/new")

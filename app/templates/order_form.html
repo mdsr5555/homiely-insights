@@ -31,20 +31,30 @@
         {{ order.po_number }}
       </div>
     </div>
-    <div class="min-w-0">
-      <label for="supplier_id" class="text-sm text-slate-600">Supplier</label>
-      <div class="mt-1 flex gap-2">
-        <select id="supplier_id" name="supplier_id" required class="{{ input }} !mt-0 flex-1 disabled:bg-slate-50" {{ 'disabled' if locked }}>
-          <option value="">Choose a supplier…</option>
-          {% for s in suppliers %}
-          <option value="{{ s.id }}" {{ 'selected' if s.id|string == h.supplier_id }}>{{ s.name }}{{ ' (deactivated)' if not s.active }}</option>
-          {% endfor %}
-        </select>
-        {% if can(me, 'suppliers') and not locked %}
-        <button type="button" id="add-supplier" class="shrink-0 inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 text-sm text-emerald-700 hover:bg-emerald-50" title="Add a supplier">
-          {{ icon('plus', 'w-4 h-4') }}<span class="hidden sm:inline">Add</span>
-        </button>
-        {% endif %}
+    {# Supplier: a searchable picker of active goods suppliers, with a tag filter at the top
+       right of the list. The list comes from the server as you type (/orders/supplier-options),
+       so hundreds of suppliers stay quick. New suppliers are added from the Suppliers menu. #}
+    <div class="min-w-0 relative" data-supplier-picker>
+      <span class="text-sm text-slate-600" id="supplier-label">Supplier</span>
+      <input type="hidden" name="supplier_id" id="supplier_id" value="{{ h.supplier_id }}" {{ 'disabled' if locked }}>
+      <button type="button" id="supplier-button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="supplier-label supplier-current"
+              {{ 'disabled' if locked }}
+              class="mt-1 w-full min-w-0 flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-left text-base sm:text-sm disabled:bg-slate-50">
+        <span id="supplier-current" class="min-w-0 flex-1 truncate {{ '' if current_supplier else 'text-slate-500' }}">{{ current_supplier.name ~ (' (deactivated)' if not current_supplier.active else '') if current_supplier else 'Choose a supplier…' }}</span>
+        <span aria-hidden="true" class="text-slate-400">▾</span>
+      </button>
+      <div id="supplier-panel" hidden class="absolute z-30 mt-1 w-full min-w-[18rem] rounded-xl border border-slate-200 bg-white shadow-lg">
+        <div class="flex gap-2 p-2 border-b border-slate-100">
+          <input id="supplier-search" type="search" autocomplete="off" placeholder="Search name or company…" aria-label="Search suppliers"
+                 role="combobox" aria-controls="supplier-options" aria-expanded="true"
+                 class="flex-1 min-w-0 rounded-lg border border-slate-300 px-2 text-base sm:text-sm">
+          <select id="supplier-tag" aria-label="Only suppliers with this tag" class="w-32 shrink-0 rounded-lg border border-slate-300 px-2 text-sm bg-white">
+            <option value="">All tags</option>
+            {% for t in supplier_tags %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <ul id="supplier-options" role="listbox" aria-labelledby="supplier-label" class="max-h-72 overflow-auto py-1 text-sm"></ul>
+        <p id="supplier-more" class="px-3 py-1.5 text-xs text-slate-500 border-t border-slate-100" hidden></p>
       </div>
     </div>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Order date</span>
@@ -190,27 +200,7 @@
   </div>
 </form>
 
-{% if can(me, 'suppliers') %}
-{# Quick "Add supplier": a goods supplier, saved straight away and chosen on this order. #}
-<dialog id="supplier-dialog" class="rounded-xl p-0 w-[min(32rem,calc(100vw-2rem))] backdrop:bg-slate-900/40">
-  <form id="supplier-quick" class="p-4 grid gap-3 sm:grid-cols-2">
-    <input type="hidden" name="form_token" value="{{ form_token() }}">
-    <h2 class="sm:col-span-2 text-lg font-semibold">Add a goods supplier</h2>
-    <p id="supplier-error" hidden role="alert" class="sm:col-span-2 rounded-lg px-3 py-2 text-sm bg-red-50 text-red-800 border border-red-200"></p>
-    <label class="block min-w-0 sm:col-span-2"><span class="text-sm text-slate-600">Name <span class="text-red-600" aria-hidden="true">*</span></span>
-      <input name="name" required maxlength="200" class="{{ input }}"></label>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Company</span>
-      <input name="company" maxlength="200" class="{{ input }}"></label>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Contact person</span>
-      <input name="contact_person" maxlength="200" class="{{ input }}"></label>
-    <p class="sm:col-span-2 text-xs text-slate-500">You can add the address and other details later on the Suppliers page.</p>
-    <div class="sm:col-span-2 flex justify-end gap-2">
-      <button type="button" data-close class="rounded-lg border border-slate-300 px-4 py-2 text-slate-700 hover:bg-slate-50">Cancel</button>
-      <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 py-2 hover:bg-emerald-700">Add supplier</button>
-    </div>
-  </form>
-</dialog>
-{% endif %}
+
 
 <script>
 (function () {
@@ -218,7 +208,6 @@
   const lines = document.getElementById("lines");
   const symbols = {{ symbols|tojson }};
   const currency = document.getElementById("currency");
-  const supplier = document.getElementById("supplier_id");
   const orderDate = document.getElementById("order_date");
 
   const num = (el) => { const v = parseFloat(el && el.value); return isNaN(v) ? 0 : v; };
@@ -513,34 +502,110 @@
     }
   });
 
-  // Quick "Add supplier".
-  const dialog = document.getElementById("supplier-dialog");
-  const addButton = document.getElementById("add-supplier");
-  if (dialog && addButton) {
-    const quick = document.getElementById("supplier-quick");
-    const error = document.getElementById("supplier-error");
-    addButton.addEventListener("click", () => { error.hidden = true; quick.reset(); dialog.showModal(); quick.elements.name.focus(); });
-    dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
-    quick.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      error.hidden = true;
-      try {
-        const response = await fetch("/suppliers/quick", { method: "POST", body: new FormData(quick), headers: { Accept: "application/json" } });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || "Couldn't add the supplier.");
-        supplier.add(new Option(data.name, data.id, true, true));
-        // A new token for the next supplier (set as the default too, as the dialog resets the form).
-        const next = (self.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + Math.random();
-        quick.elements.form_token.setAttribute("value", next);
-        quick.elements.form_token.value = next;
-        supplier.dispatchEvent(new Event("change", { bubbles: true }));
-        dialog.close();
-      } catch (err) {
-        error.textContent = err.message || "Couldn't add the supplier.";
-        error.hidden = false;
-      }
-    });
+  // Supplier picker: search name / company within the chosen tag; arrows, Enter and Escape
+  // work from the search box. The list is fetched as you type.
+  const picker = {
+    hidden: document.getElementById("supplier_id"),
+    button: document.getElementById("supplier-button"),
+    current: document.getElementById("supplier-current"),
+    panel: document.getElementById("supplier-panel"),
+    search: document.getElementById("supplier-search"),
+    tag: document.getElementById("supplier-tag"),
+    list: document.getElementById("supplier-options"),
+    more: document.getElementById("supplier-more"),
+    active: -1,
+    timer: null,
+    asked: 0,
+  };
+  function pickerOpen() {
+    if (picker.button.disabled) return;
+    picker.panel.hidden = false;
+    picker.button.setAttribute("aria-expanded", "true");
+    picker.search.focus();
+    pickerLoad();
   }
+  function pickerClose(focusButton) {
+    picker.panel.hidden = true;
+    picker.button.setAttribute("aria-expanded", "false");
+    if (focusButton) picker.button.focus();
+  }
+  async function pickerLoad() {
+    const ask = ++picker.asked;
+    const params = new URLSearchParams({ q: picker.search.value, tag: picker.tag.value });
+    try {
+      const response = await fetch("/orders/supplier-options?" + params, { headers: { Accept: "application/json" } });
+      const data = await response.json();
+      if (ask !== picker.asked) return;  // a newer search is on its way
+      pickerRender(data.options || [], data.total || 0);
+    } catch (err) {
+      picker.list.innerHTML = '<li class="px-3 py-2 text-red-700">Couldn\'t load the suppliers. Try again.</li>';
+    }
+  }
+  function pickerRender(options, total) {
+    picker.list.innerHTML = "";
+    options.forEach((o) => {
+      const li = document.createElement("li");
+      li.setAttribute("role", "option");
+      li.id = "supplier-option-" + o.id;
+      li.dataset.id = o.id;
+      li.dataset.name = o.name;
+      li.className = "px-3 py-2 cursor-pointer";
+      li.setAttribute("aria-selected", String(String(o.id) === picker.hidden.value));
+      const top = document.createElement("div");
+      top.className = "font-medium truncate";
+      top.textContent = o.name;
+      const sub = document.createElement("div");
+      sub.className = "text-xs text-slate-500 truncate";
+      sub.textContent = [o.company, o.place].filter(Boolean).join(" · ");
+      li.append(top);
+      if (sub.textContent) li.append(sub);
+      if (o.tags.length) {
+        const chips = document.createElement("div");
+        chips.className = "mt-0.5 flex flex-wrap gap-1";
+        o.tags.forEach((t) => {
+          const chip = document.createElement("span");
+          chip.className = "rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 px-1.5 text-[11px]";
+          chip.textContent = t;
+          chips.append(chip);
+        });
+        li.append(chips);
+      }
+      picker.list.append(li);
+    });
+    if (!options.length) picker.list.innerHTML = '<li class="px-3 py-2 text-slate-500">No active goods suppliers match.</li>';
+    picker.more.hidden = total <= options.length;
+    picker.more.textContent = "Showing " + options.length + " of " + total + ": type to narrow the list.";
+    picker.active = options.length ? 0 : -1;
+    pickerHighlight();
+  }
+  function pickerHighlight() {
+    const items = [...picker.list.querySelectorAll("[role=option]")];
+    items.forEach((li, i) => li.classList.toggle("bg-emerald-50", i === picker.active));
+    const on = items[picker.active];
+    picker.search.setAttribute("aria-activedescendant", on ? on.id : "");
+    if (on) on.scrollIntoView({ block: "nearest" });
+  }
+  function pickerChoose(li) {
+    picker.hidden.value = li.dataset.id;
+    picker.current.textContent = li.dataset.name;
+    picker.current.classList.remove("text-slate-500");
+    picker.hidden.dispatchEvent(new Event("change", { bubbles: true }));
+    pickerClose(true);
+  }
+  picker.button.addEventListener("click", () => (picker.panel.hidden ? pickerOpen() : pickerClose(false)));
+  picker.button.addEventListener("keydown", (e) => { if (e.key === "ArrowDown") { e.preventDefault(); pickerOpen(); } });
+  picker.search.addEventListener("input", () => { clearTimeout(picker.timer); picker.timer = setTimeout(pickerLoad, 200); });
+  picker.tag.addEventListener("change", pickerLoad);
+  picker.search.addEventListener("keydown", (e) => {
+    const items = [...picker.list.querySelectorAll("[role=option]")];
+    if (e.key === "ArrowDown") { e.preventDefault(); picker.active = Math.min(picker.active + 1, items.length - 1); pickerHighlight(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); picker.active = Math.max(picker.active - 1, 0); pickerHighlight(); }
+    else if (e.key === "Enter") { e.preventDefault(); if (items[picker.active]) pickerChoose(items[picker.active]); }
+    else if (e.key === "Escape") { e.preventDefault(); pickerClose(true); }
+  });
+  picker.list.addEventListener("click", (e) => { const li = e.target.closest("[role=option]"); if (li) pickerChoose(li); });
+  document.addEventListener("click", (e) => { if (!e.target.closest("[data-supplier-picker]")) pickerClose(false); });
+  picker.panel.addEventListener("keydown", (e) => { if (e.key === "Escape") pickerClose(true); });
 
   window.homielyPicker && window.homielyPicker.initAll(lines);
   recalc();
