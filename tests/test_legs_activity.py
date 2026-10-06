@@ -49,6 +49,7 @@ MATRIX = {
     "suppliers": {S, A, M},  # view, add, edit
     "edit_commercials": {S, A},  # prices, currency, supplier, incoterm, payments once submitted
     "cancel_orders": {S, A},
+    "complete_with_shortfall": {S, A},
     "remove_attachments": {S, A},
     "change_order_status": {S, A},
     "cancel_shipments": {S, A},

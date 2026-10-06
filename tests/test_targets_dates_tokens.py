@@ -196,7 +196,7 @@ def test_dates_show_as_dd_mm_yyyy_and_follow_the_rules(logged_in, db):
     order = start_order(logged_in, db, [(orange, 10)])
     submit = f"/orders/{order.id}/submit"
     html = logged_in.get(submit).text
-    assert html.count('placeholder="DD/MM/YYYY"') >= 4 and "DD/MM/YYYY</span>" in html
+    assert html.count('placeholder="DD/MM/YYYY"') >= 4 and html.count("data-date-open tabindex") >= 4  # typed, or picked
     for fields, message in [
         ({"order_date": "05/10/2026", "expected_ready_date": "04/10/2026"},
          "The expected ready date can't be before the order date (05/10/2026)."),

@@ -222,7 +222,11 @@ def test_ddp_orders_count_as_transit_once_ready_and_each_destination_is_received
     assert storage_units(db, [orange.id]) == {orange.id: 38}  # Amazon units aren't ours to store
     assert "Every delivery destination has been received." in unescape(logged_in.get(f"/orders/{order.id}").text)
 
-    logged_in.post(f"/orders/{order.id}/complete")
+    # 30 BPB-2P-O - Fr were never put on a destination: it can only complete with a shortfall.
+    page = unescape(logged_in.post(f"/orders/{order.id}/complete").text)
+    assert "BPB-2P-O - Fr: 30 units not on any delivery destination" in page
+    assert fresh(db, order.id).status == "ready_for_shipment"
+    logged_in.post(f"/orders/{order.id}/complete-shortfall", data={"reason": "Supplier only made 10 of the French bags"})
     assert fresh(db, order.id).status == "completed"
     assert transit_units(db, [orange.id, orange_fr.id]) == {orange.id: 0, orange_fr.id: 0}
     assert storage_units(db, [orange.id, orange_fr.id]) == {orange.id: 38, orange_fr.id: 10}  # nothing added twice

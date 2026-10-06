@@ -338,7 +338,7 @@ def test_move_to_production(logged_in, db):
 
     page = unescape(logged_in.get(f"/orders/{order.id}").text)
     for text in ["In production", "Ningbo Bags", "$370.00", "$111.00", "Not paid", "FNSKU labels on every bag",
-                 "proforma.pdf", "Finding supplier → ", "Shipped", "Remaining",
+                 "proforma.pdf", "Finding supplier → ", "Unit price", "Line total",
                  "Amazon UK 60 · Amazon FR 40 · Private UK 0", "Mark ready for shipment", "Download agreement", "Cancel order"]:
         assert text in page, text
     assert "Move to production" not in page
@@ -397,7 +397,12 @@ def test_ready_complete_and_cancel_are_logged(logged_in, db):
     assert "Create shipment" in page and "Mark as completed" in page and "Cancel order" not in page
     logged_in.post(f"/orders/{order.id}/cancel")  # too late to cancel
     assert fresh(db, order).status == "ready_for_shipment"
-    logged_in.post(f"/orders/{order.id}/complete")
+    # Nothing has been shipped, so it can't simply be completed...
+    page = unescape(logged_in.post(f"/orders/{order.id}/complete").text)
+    assert "PO-2026-001 can't be completed yet: BPB-2P-O: 100 units not on any shipment." in page
+    assert fresh(db, order).status == "ready_for_shipment"
+    # ...but a genuine short delivery can be completed with a reason.
+    logged_in.post(f"/orders/{order.id}/complete-shortfall", data={"reason": "Supplier cancelled the whole run"})
     order = fresh(db, order)
     assert order.status == "completed"
     assert [(h.from_status, h.to_status, h.user_name) for h in order.history] == [
@@ -558,8 +563,9 @@ def test_inventory_managers_run_any_order_but_not_its_money_or_deletes(as_manage
     # And on through the stages.
     as_manager.post(f"/orders/{in_production.id}/ready")
     assert fresh(db, in_production).status == "ready_for_shipment"
-    as_manager.post(f"/orders/{in_production.id}/complete")
-    assert fresh(db, in_production).status == "completed"
+    as_manager.post(f"/orders/{in_production.id}/complete")  # nothing shipped: refused
+    assert fresh(db, in_production).status == "ready_for_shipment"
+    assert as_manager.post(f"/orders/{in_production.id}/complete-shortfall", data={"reason": "Supplier short-shipped"}).status_code == 403
     assert db.get(Supplier, supplier.id).active
 
 
@@ -576,7 +582,7 @@ def test_admins_run_orders_and_change_money_but_not_delete_or_go_backwards(as_ad
     as_admin.post(f"/orders/{order.id}/ready")
     assert as_admin.post(f"/orders/{order.id}/status", data={"status": "in_production"}).status_code == 403
     assert fresh(db, order).status == "ready_for_shipment"
-    as_admin.post(f"/orders/{order.id}/complete")
+    as_admin.post(f"/orders/{order.id}/complete-shortfall", data={"reason": "Supplier short-shipped 5 units"})
     assert fresh(db, order).status == "completed"
     assert as_admin.post(f"/orders/{order.id}/delete", data={"confirm": order.po_number}).status_code == 403
 
