@@ -12,10 +12,10 @@ reads the cache. Fulfillment Inbound API ("Amazon Fulfillment" role), Europe end
 - v0 getShipments (by status): only if the 2024-03-20 calls fail; it has no tracking, so
   "missing tracking" can't be flagged then.
 
-Issues flagged, most severe first: overdue (past our leg's ETA and Amazon not receiving),
-receiving discrepancies (received ≠ shipped once closed, or more than shipped), missing
-tracking (shipped / in transit without carrier tracking or PRO / BOL), receiving stalled
-(well past the ETA, still receiving), not marked as shipped (still Working).
+Issues flagged. Red (most severe): missing tracking (shipped / in transit without carrier
+tracking or PRO / BOL), not marked as shipped (still Working), receiving discrepancies
+(received ≠ shipped once closed, or more than shipped). Orange: overdue (past our leg's ETA
+and Amazon not receiving) and receiving stalled (well past the ETA, still receiving).
 """
 import logging
 import time
@@ -46,8 +46,10 @@ STALLED_AFTER_DAYS = 21  # still receiving this long after the ETA
 CLOSED_RECENT_DAYS = 60  # closed shipments are only checked for this long
 SELLER_CENTRAL = {"UK": "https://sellercentral.amazon.co.uk", "FR": "https://sellercentral.amazon.fr"}
 
-# Severity: 1 most urgent.
-OVERDUE, DISCREPANCY, MISSING_TRACKING, STALLED, NOT_SHIPPED_YET = 1, 1, 2, 2, 3
+# Severity: 1 red (most urgent), 2 orange, 3 grey (for information).
+RED, ORANGE, GREY = 1, 2, 3
+MISSING_TRACKING, NOT_SHIPPED_YET, DISCREPANCY = RED, RED, RED
+OVERDUE, STALLED = ORANGE, ORANGE
 
 
 @dataclass
@@ -71,7 +73,8 @@ class FbaShipment:
 @dataclass(frozen=True)
 class Issue:
     severity: int
-    text: str
+    text: str  # the full explanation (the pill's tooltip)
+    label: str = ""  # the pill, e.g. "Missing tracking IDs"
 
 
 @dataclass
@@ -170,24 +173,24 @@ def shipment_issues(s, eta: date | None, today: date) -> list[Issue]:
     issues: list[Issue] = []
     if eta and eta < today and (status in NOT_SHIPPED or status in ON_THE_WAY):
         late = (today - eta).days
-        issues.append(Issue(OVERDUE, f"Overdue: the ETA was {fmt(eta)} ({late} day{'s' if late != 1 else ''} ago) and Amazon hasn't started receiving."))
+        issues.append(Issue(OVERDUE, label="Overdue", text=f"Overdue: the ETA was {fmt(eta)} ({late} day{'s' if late != 1 else ''} ago) and Amazon hasn't started receiving."))
     if status in ON_THE_WAY and s.has_tracking is False:
         if s.tracking_kind == "ltl":
-            issues.append(Issue(MISSING_TRACKING, "Missing tracking: no PRO or bill of lading number for this freight shipment."))
+            issues.append(Issue(MISSING_TRACKING, "Missing tracking: no PRO or bill of lading number for this freight shipment.", "Missing tracking IDs"))
         else:
-            issues.append(Issue(MISSING_TRACKING, "Missing tracking: no carrier tracking numbers on the boxes."))
+            issues.append(Issue(MISSING_TRACKING, "Missing tracking: no carrier tracking numbers on the boxes.", "Missing tracking IDs"))
     if shipped and received is not None:
         if status == "CLOSED" and received != shipped:
             diff = received - shipped
-            issues.append(Issue(DISCREPANCY, f"Received {received:,} of {shipped:,} units: {abs(diff):,} {'short' if diff < 0 else 'over'}."))
+            issues.append(Issue(DISCREPANCY, f"Received {received:,} of {shipped:,} units: {abs(diff):,} {'short' if diff < 0 else 'over'}.", "Discrepancy"))
         elif status in AT_AMAZON and received > shipped:
-            issues.append(Issue(DISCREPANCY, f"Received {received:,} units, more than the {shipped:,} shipped."))
+            issues.append(Issue(DISCREPANCY, f"Received {received:,} units, more than the {shipped:,} shipped.", "Discrepancy"))
     if status == "RECEIVING":
         since = eta or (local_date(s.updated_at) if s.updated_at else None)
         if since and (today - since).days > STALLED_AFTER_DAYS and (shipped is None or (received or 0) < shipped):
-            issues.append(Issue(STALLED, f"Receiving has stalled: still receiving {(today - since).days} days after {'the ETA' if eta else 'the last update'}."))
+            issues.append(Issue(STALLED, f"Receiving has stalled: still receiving {(today - since).days} days after {'the ETA' if eta else 'the last update'}.", "Stalled"))
     if status in NOT_SHIPPED:
-        issues.append(Issue(NOT_SHIPPED_YET, "Not marked as shipped: still Working in Seller Central."))
+        issues.append(Issue(NOT_SHIPPED_YET, "Not marked as shipped: still Working in Seller Central.", "Not shipped"))
     return sorted(issues, key=lambda i: i.severity)
 
 
