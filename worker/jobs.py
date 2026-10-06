@@ -19,6 +19,7 @@ from app.models import (
     DailySales,
     InventorySnapshot,
     Shipment,
+    ShipmentLeg,
     Sku,
     SyncRun,
 )
@@ -205,27 +206,32 @@ def _sync_inventory() -> int:
 
 
 def refresh_amazon_inbound() -> int:
-    """Ask Amazon (Fulfillment Inbound API) about our FBA shipments still on the way.
+    """Ask Amazon (Fulfillment Inbound API) about the Amazon legs of our shipments still on
+    the way that have an FBA shipment ID.
 
-    Once Amazon counts a shipment as inbound (shipped or later), its units are in Amazon's
-    Inbound figure, so the Stock tab's Transit leaves them out. Errors are logged, never
-    raised: Transit then simply keeps counting the units. Returns shipments updated.
+    Once Amazon counts a leg as inbound (shipped or later), its units are in Amazon's Inbound
+    figure, so the Stock tab's Transit leaves them out. The leg's FC code is filled in too.
+    Errors are logged, never raised: Transit then simply keeps counting the units.
+    Returns legs updated.
     """
     updated = 0
     with session_scope() as session:
-        shipments = session.scalars(
-            select(Shipment).where(
-                Shipment.status.in_(TRANSIT_STATUSES),
-                Shipment.destination.in_(AMAZON_DESTINATIONS),
-                Shipment.fba_shipment_id.is_not(None),
+        legs = session.scalars(
+            select(ShipmentLeg)
+            .join(Shipment, Shipment.id == ShipmentLeg.shipment_id)
+            .where(
+                ShipmentLeg.status.in_(TRANSIT_STATUSES),
+                Shipment.status != "cancelled",
+                ShipmentLeg.destination.in_(AMAZON_DESTINATIONS),
+                ShipmentLeg.fba_shipment_id.is_not(None),
             )
         ).all()
-        by_marketplace: dict[str, list[Shipment]] = {}
-        for shipment in shipments:
-            by_marketplace.setdefault(destination_marketplace(shipment.destination), []).append(shipment)
+        by_marketplace: dict[str, list[ShipmentLeg]] = {}
+        for leg in legs:
+            by_marketplace.setdefault(destination_marketplace(leg.destination), []).append(leg)
         for marketplace, items in by_marketplace.items():
             try:
-                statuses = amazon.fetch_inbound_statuses([s.fba_shipment_id for s in items], marketplace)
+                found = amazon.fetch_inbound_details([leg.fba_shipment_id for leg in items], marketplace)
             except Exception:
                 log.exception(
                     "Could not check FBA inbound shipments for %s (does the SP-API app have the "
@@ -233,13 +239,15 @@ def refresh_amazon_inbound() -> int:
                 )
                 continue
             checked_at = datetime.now(UTC)
-            for shipment in items:
-                status = statuses.get(shipment.fba_shipment_id)
-                if status:
-                    shipment.amazon_status = status
+            for leg in items:
+                info = found.get(leg.fba_shipment_id)
+                if info and info.status:
+                    leg.amazon_status = info.status
                     updated += 1
-                shipment.amazon_checked_at = checked_at
-    log.info("FBA inbound check: %s shipments updated", updated)
+                if info and info.fc_code and not leg.fc_code:
+                    leg.fc_code = info.fc_code
+                leg.amazon_checked_at = checked_at
+    log.info("FBA inbound check: %s legs updated", updated)
     return updated
 
 

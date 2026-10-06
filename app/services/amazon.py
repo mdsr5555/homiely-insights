@@ -374,28 +374,43 @@ def fetch_catalog_items(
 INBOUND_BATCH = 50  # shipment IDs per getShipments request
 
 
-def parse_inbound_shipments(payload: dict[str, Any] | None) -> dict[str, str]:
-    """getShipments payload -> {FBA shipment ID: Amazon's status, e.g. SHIPPED / RECEIVING}."""
-    statuses = {}
+@dataclass(frozen=True)
+class InboundShipment:
+    shipment_id: str
+    status: str | None  # e.g. WORKING, SHIPPED, RECEIVING, CLOSED
+    fc_code: str | None  # the fulfilment centre it's going to, e.g. BHX4
+
+
+def parse_inbound_details(payload: dict[str, Any] | None) -> dict[str, InboundShipment]:
+    """getShipments payload -> {FBA shipment ID: its status and destination FC}."""
+    found = {}
     for item in (payload or {}).get("ShipmentData") or []:
         shipment_id = (item.get("ShipmentId") or "").strip().upper()
-        status = (item.get("ShipmentStatus") or "").strip().upper()
-        if shipment_id and status:
-            statuses[shipment_id] = status
-    return statuses
+        if not shipment_id:
+            continue
+        status = (item.get("ShipmentStatus") or "").strip().upper() or None
+        fc_code = (item.get("DestinationFulfillmentCenterId") or "").strip().upper() or None
+        found[shipment_id] = InboundShipment(shipment_id, status, fc_code)
+    return found
 
 
-def fetch_inbound_statuses(
+def parse_inbound_shipments(payload: dict[str, Any] | None) -> dict[str, str]:
+    """getShipments payload -> {FBA shipment ID: Amazon's status, e.g. SHIPPED / RECEIVING}."""
+    return {i: s.status for i, s in parse_inbound_details(payload).items() if s.status}
+
+
+def fetch_inbound_details(
     shipment_ids: Sequence[str], marketplace: str, sleep: Callable[[float], None] = time.sleep
-) -> dict[str, str]:
-    """Amazon's status for each FBA shipment ID (Fulfillment Inbound API v0, getShipments).
+) -> dict[str, InboundShipment]:
+    """Status and destination FC for each FBA shipment ID (Fulfillment Inbound API v0,
+    getShipments). Needs the "Amazon Fulfillment" role. IDs Amazon doesn't know are left out.
 
-    Needs the "Amazon Fulfillment" role on the SP-API app. IDs Amazon doesn't know are left out.
+    (That API doesn't give the warehouse's street address, only its FC code.)
     """
     mp = MARKETPLACES[marketplace]
     api = FulfillmentInbound(credentials=_credentials(), marketplace=mp)
     ids = sorted({i.strip().upper() for i in shipment_ids if i and i.strip()})
-    statuses: dict[str, str] = {}
+    found: dict[str, InboundShipment] = {}
     for start in range(0, len(ids), INBOUND_BATCH):
         batch = ids[start : start + INBOUND_BATCH]
         response = with_backoff(
@@ -403,9 +418,14 @@ def fetch_inbound_statuses(
                 QueryType="SHIPMENT", ShipmentIdList=batch, MarketplaceId=mp.marketplace_id
             )
         )
-        statuses.update(parse_inbound_shipments(response.payload))
+        found.update(parse_inbound_details(response.payload))
         sleep(0.5)
-    return statuses
+    return found
+
+
+def fetch_inbound_statuses(shipment_ids: Sequence[str], marketplace: str) -> dict[str, str]:
+    """Amazon's status for each FBA shipment ID."""
+    return {i: s.status for i, s in fetch_inbound_details(shipment_ids, marketplace).items() if s.status}
 
 
 def pick_attribute(attributes: dict[str, Any], names: Sequence[str], marketplace_id: str) -> str | None:

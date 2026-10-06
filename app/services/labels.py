@@ -1,0 +1,57 @@
+"""Packaging and label notes for the Move to production form (PLAN.md section 9).
+
+Label notes list every SKU with the barcode to stick on each unit: the FNSKU when it
+differs from the ASIN (an Amazon barcode, "X00…"), otherwise the product's GTIN / EAN.
+"""
+from collections.abc import Iterable
+
+from app.models import Sku
+
+LABEL_HEADER = "Please stick the correct barcode on every individual unit:"
+PACKAGING_NOTES = (
+    "Use strong, export-grade double-wall cartons. Pack units securely to prevent movement and "
+    "damage. Each carton must contain one SKU only unless agreed. Mark each carton with the SKU, "
+    "quantity and carton number."
+)
+SHORT_TITLE = 45  # characters of the Amazon title to show
+
+
+def barcode_for(sku: Sku) -> str | None:
+    """"FNSKU X002OJ4FTP" when the FNSKU differs from the ASIN (Amazon's own barcode),
+    otherwise "EAN 5061234567890" (or GTIN / UPC), or None when we have neither."""
+    if sku.fnsku and sku.fnsku != sku.asin:
+        return f"FNSKU {sku.fnsku}"
+    if sku.gtin:
+        return f"{sku.gtin_type or 'GTIN'} {sku.gtin}"
+    return None
+
+
+def short_title(title: str | None) -> str | None:
+    if not title:
+        return None
+    title = " ".join(title.split())
+    return title if len(title) <= SHORT_TITLE else title[: SHORT_TITLE - 1].rstrip() + "…"
+
+
+def label_line(sku: Sku) -> str:
+    """- BPB-2P-O · Grow Bags Orange 2 Pack · Orange / 45 Litres · FNSKU X002OJ4FTP"""
+    parts = [
+        sku.seller_sku,
+        short_title(sku.title),
+        " / ".join(p for p in (sku.colour, sku.size) if p) or None,
+        barcode_for(sku) or "barcode: ask us",
+    ]
+    return "- " + " · ".join(p for p in parts if p)
+
+
+def label_notes(skus: Iterable[Sku]) -> str:
+    """The label notes for these SKUs (each once, in the order given)."""
+    seen: set = set()
+    lines = [LABEL_HEADER]
+    for sku in skus:
+        key = sku.id if sku.id is not None else id(sku)
+        if key in seen:
+            continue
+        seen.add(key)
+        lines.append(label_line(sku))
+    return "\n".join(lines)

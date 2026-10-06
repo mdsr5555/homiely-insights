@@ -22,17 +22,19 @@ from app.models import (
     PRODUCTION_STATUSES,
     PurchaseOrder,
     PurchaseOrderAttachment,
-    PurchaseOrderHistory,
     PurchaseOrderLine,
     Shipment,
     Supplier,
     User,
+    is_backwards,
+    order_status_label,
 )
 from app.services.accounts import can
+from app.services.activity import log
 
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 ATTACHMENT_TYPES = {"pdf": "application/pdf", "jpg": "image/jpeg", "png": "image/png"}
-OPEN_STATUSES = ("finding_supplier", "in_production", "shipped")  # not completed or cancelled
+OPEN_STATUSES = ("finding_supplier", "in_production", "ready_for_shipment")  # not completed or cancelled
 
 
 class OrderError(ValueError):
@@ -224,20 +226,18 @@ def apply_lines(order: PurchaseOrder, lines: Sequence[LineInput]) -> None:
         )
 
 
-def set_status(session: Session, order: PurchaseOrder, status: str, user: User | None) -> bool:
-    """Change the status and log it. Returns False if it didn't change."""
+def set_status(session: Session | None, order: PurchaseOrder, status: str, user: User | None) -> bool:
+    """Change the status and log it in the activity log. Returns False if it didn't change."""
     if status not in ORDER_STATUSES:
         raise OrderError("Choose a status.")
     if status == order.status:
         return False
-    order.history.append(
-        PurchaseOrderHistory(
-            from_status=order.status,  # None for a new order
-            to_status=status,
-            user_id=user.id if user else None,
-            user_name=(user.name or user.email) if user else None,
-        )
-    )
+    old = order.status  # None for a new order
+    if old is None:
+        message = f"Created as {ORDER_STATUSES[status]}"
+    else:
+        message = f"Status: {order_status_label(old)} → {ORDER_STATUSES[status]}"
+    log(order, "status", message, user, from_status=old, to_status=status)
     order.status = status
     return True
 
@@ -247,14 +247,14 @@ def set_status(session: Session, order: PurchaseOrder, status: str, user: User |
 # Each action moves an order from certain statuses to one status (PLAN.md section 9).
 ACTIONS = {
     "submit": (("finding_supplier",), "in_production"),  # Move to production -> Submit order
-    "ship": (("in_production",), "shipped"),
-    "complete": (("shipped",), "completed"),
+    "ready": (("in_production",), "ready_for_shipment"),  # Mark ready for shipment
+    "complete": (("ready_for_shipment",), "completed"),
     "cancel": (CANCELLABLE_ORDER_STATUSES, "cancelled"),
 }
 
 
 def move(order: PurchaseOrder, action: str, user: User | None) -> None:
-    """Do one stage action (logged in the history). Raises OrderError if it doesn't apply."""
+    """Do one stage action (logged). Raises OrderError if it doesn't apply."""
     sources, target = ACTIONS[action]
     if order.status not in sources:
         raise OrderError(f"{order.po_number} is {order.status_label.lower()}, so that can't be done now.")
@@ -263,22 +263,24 @@ def move(order: PurchaseOrder, action: str, user: User | None) -> None:
     set_status(None, order, target, user)
 
 
-def is_order_admin(user) -> bool:
-    """Super admins and admins can do everything on orders."""
-    return can(user, "edit_orders")
+def check_status_change(user, order: PurchaseOrder, status: str) -> None:
+    """Change status (super admins and admins): admins only forwards (or to Cancelled);
+    super admins any way, including backwards and reopening a cancelled order."""
+    if status not in ORDER_STATUSES:
+        raise OrderError("Choose a status.")
+    if is_backwards(order.status, status) and not can(user, "move_order_backwards"):
+        raise OrderError("Only super admins can move an order back to an earlier status.")
 
 
 def can_submit(user, order: PurchaseOrder) -> bool:
-    """The Stage 2 form (Move to production): admins, or the person the order is assigned to."""
-    if user is None or order.status != "finding_supplier":
-        return False
-    return is_order_admin(user) or order.assignee_id == user.id
+    """The Stage 2 form (Move to production): anyone who works on orders, on any order."""
+    return user is not None and order.status == "finding_supplier" and can(user, "work_orders")
 
 
-def can_retry_asana(user, order: PurchaseOrder) -> bool:
-    return user is not None and (
-        is_order_admin(user) or user.id in (order.assignee_id, order.created_by)
-    )
+def can_edit_commercials(user, order: PurchaseOrder) -> bool:
+    """Prices, currency, supplier, incoterm, deposit and payment dates: anyone before the order
+    is submitted; afterwards super admins and admins only."""
+    return not order.submitted or can(user, "edit_commercials")
 
 
 def supplier_in_use(session: Session, supplier_id: int) -> bool:
@@ -299,9 +301,9 @@ def supplier_used_anywhere(session: Session, supplier_id: int) -> bool:
 
 
 def production_units(session: Session, sku_ids: Sequence[int]) -> dict[int, int]:
-    """sku_id -> units on In production and Shipped orders, minus units already on shipments.
+    """sku_id -> units on In production and Ready for shipment orders, minus units already on shipments.
 
-    A shipped DDP order has no shipments; its units count as Transit instead (see
+    A DDP order ready for shipment has no shipments; its units count as Transit instead (see
     shipments.transit_units), so it isn't counted here.
     """
     totals: dict[int, int] = dict.fromkeys(sku_ids, 0)
@@ -314,7 +316,7 @@ def production_units(session: Session, sku_ids: Sequence[int]) -> dict[int, int]
             PurchaseOrderLine.sku_id.in_(sku_ids),
             PurchaseOrder.status.in_(PRODUCTION_STATUSES),
             or_(
-                PurchaseOrder.status != "shipped",
+                PurchaseOrder.status != "ready_for_shipment",
                 PurchaseOrder.incoterm.is_(None),
                 PurchaseOrder.incoterm != "DDP",
             ),

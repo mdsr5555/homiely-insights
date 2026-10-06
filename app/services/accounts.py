@@ -26,11 +26,22 @@ PERMISSIONS = {
     "settings": {"super_admin", "admin"},  # open Settings (logo, users, sync)
     "manage_users": {"super_admin", "admin"},  # invite, rename, change role, disable, delete
     "handle_resets": {"super_admin"},  # act on password reset requests
-    "create_orders": {"super_admin", "admin", "inventory_manager"},  # start a new order (finding supplier)
-    "edit_orders": {"super_admin", "admin"},  # the normal order actions (everyone can view; assignees submit theirs)
-    "force_order_status": {"super_admin"},  # move an order to any status, backwards too
+    # Orders. Everyone runs the whole process on any order: create, Move to production and
+    # Submit, Mark ready for shipment, Mark as completed, edit, attach files, retry Asana.
+    "create_orders": {"super_admin", "admin", "inventory_manager"},
+    "work_orders": {"super_admin", "admin", "inventory_manager"},
+    # After an order is submitted: unit prices, currency, supplier, incoterm, deposit and
+    # payment dates (read-only for inventory managers).
+    "edit_commercials": {"super_admin", "admin"},
+    "cancel_orders": {"super_admin", "admin"},
+    "remove_attachments": {"super_admin", "admin"},
+    "change_order_status": {"super_admin", "admin"},  # Change status (admins: forwards only)
+    "move_order_backwards": {"super_admin"},  # ...backwards too, or reopen a cancelled order
     "delete_orders": {"super_admin"},  # delete an order at any status (with its shipments)
-    "edit_shipments": {"super_admin", "admin"},  # create / edit / receive shipments (everyone can view)
+    # Shipments: everyone creates, edits and receives them.
+    "edit_shipments": {"super_admin", "admin", "inventory_manager"},
+    "cancel_shipments": {"super_admin", "admin"},
+    "delete_shipments": {"super_admin"},
     "suppliers": {"super_admin", "admin", "inventory_manager"},  # Suppliers: view, add, edit
     "deactivate_suppliers": {"super_admin", "admin"},
     "delete_suppliers": {"super_admin"},  # only if no order or shipment uses it
