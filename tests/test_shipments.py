@@ -71,6 +71,8 @@ def leg_fields(i: int, leg: dict) -> dict:
     prefix = f"leg-{i}-"
     data = {prefix + "destination": leg["destination"], prefix + "id": str(leg.get("id", ""))}
     data[prefix + "address"] = leg.get("address", STORE_ADDRESS if leg["destination"] == "private_uk" else "")
+    if leg["destination"] in ("amazon_uk", "amazon_fr"):
+        data[prefix + "fba"] = FBA_ID  # required for Amazon destinations (override with fba_shipment_id)
     for key, name in LEG_FIELDS.items():
         if key in leg:
             data[prefix + name] = leg[key]
@@ -254,7 +256,8 @@ def test_shipment_form_checks(logged_in, db):
     order, orange, _ = big_order(db)
     for fields, message in [
         ({"eta": "2026-10-01"}, "The ETA can't be before the dispatch date."),
-        ({"fba_shipment_id": "12345"}, "should look like FBA15K2X9QZ1"),
+        ({"fba_shipment_id": "12345"}, "should start with FBA, like FBA15K2X9QZ1"),
+        ({"fba_shipment_id": ""}, "Destination 1 (Amazon UK): enter the FBA shipment ID"),
         ({"tracking": "ok123 <script>"}, "doesn't look like a tracking number"),
         ({"destination": "mars"}, "Destination 1: choose Amazon UK, Amazon FR or Private UK."),
         ({"courier": "pigeon"}, "Destination 1 (Amazon UK): choose a courier."),
@@ -331,8 +334,16 @@ def test_transit_counts_unreceived_legs_except_ones_amazon_counts(logged_in, db)
     uk = create(logged_in, order, {orange: 60}, fba_shipment_id=FBA_ID)
     private = create(logged_in, order, {orange: 40}, destination="private_uk")
     no_id = create(logged_in, order, {orange_fr: 40})
+    legs_of(db, no_id)[0].fba_shipment_id = None  # saved before FBA IDs were required
+    db.commit()
     assert transit_units(db, [orange.id, orange_fr.id]) == {orange.id: 100, orange_fr.id: 40}
     assert missing_fba_ids(db, [orange.id, orange_fr.id]) == {orange_fr.id: ["SH-2026-003"]}
+    assert "FBA ID missing" in logged_in.get("/shipments").text
+    assert "FBA ID missing" in logged_in.get(f"/shipments/{no_id}").text
+    # Its next edit has to add one.
+    response = logged_in.post(f"/shipments/{no_id}/edit", data=shipment_form(
+        order, {orange_fr: 40}, fba_shipment_id="", **{"leg-0-id": str(legs_of(db, no_id)[0].id)}))
+    assert "Destination 1 (Amazon UK): enter the FBA shipment ID" in unescape(response.text)
 
     # Amazon says it's shipped: those units are in Amazon's Inbound now, not Transit.
     legs_of(db, uk)[0].amazon_status = "SHIPPED"

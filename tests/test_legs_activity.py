@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import create_engine, select
 
 from app.models import CompanyProfile, PurchaseOrder, Shipment, Sku
-from app.services import agreement, amazon
+from app.services import amazon
 from app.services.accounts import PERMISSIONS, can
 from app.services.activity import changes, order_changes, show
 from app.services.addresses import address_problem, company_address
@@ -53,6 +53,7 @@ MATRIX = {
     "change_order_status": {S, A},
     "cancel_shipments": {S, A},
     "deactivate_suppliers": {S, A},
+    "products": {S, A},  # the Products tab; SKU pages stay open to all
     "move_order_backwards": {S},
     "delete_orders": {S},
     "delete_shipments": {S},
@@ -125,64 +126,6 @@ def test_address_problems():
                              postcode="CV1 1AA", country="United Kingdom")
     assert company_address(profile) == "Shopping Centre Limited\n1 High Street\nCoventry\nCV1 1AA\nUnited Kingdom"
     assert company_address(None) == ""
-
-
-def ddp_form(supplier, orange, orange_fr, **fields):
-    return order_form(supplier, [(orange, 100, "2"), (orange_fr, 40, "2")], incoterm="DDP",
-                      line_uk=["60", ""], line_fr=["", "40"], line_private=["40", ""], **fields)
-
-
-def test_ddp_needs_an_address_for_every_planned_destination(logged_in, db):
-    orange, orange_fr, *_ = seed(db)
-    supplier = add_supplier(db)
-    db.add(CompanyProfile(id=1, legal_name="Shopping Centre Limited", address="1 High Street", city="Coventry",
-                          postcode="CV1 1AA", country="United Kingdom"))
-    db.commit()
-    order = start_order(logged_in, db, [(orange, 100), (orange_fr, 40)])
-    submit = f"/orders/{order.id}/submit"
-    html = unescape(logged_in.get(submit).text)
-    assert "Shopping Centre Limited\n1 High Street\nCoventry\nCV1 1AA" in html  # Private UK pre-filled, editable
-    assert 'name="ddp_address_amazon_uk"' in html and 'name="ddp_address_amazon_fr"' in html
-
-    for fields, message in [
-        ({}, "Enter the full delivery address for Amazon UK."),
-        ({"ddp_address_amazon_uk": AMAZON_UK}, "Enter the full delivery address for Amazon FR."),
-        ({"ddp_address_amazon_uk": AMAZON_UK, "ddp_address_amazon_fr": "Lisses"}, "needs a French postcode"),
-        ({"ddp_address_amazon_uk": AMAZON_UK, "ddp_address_amazon_fr": AMAZON_FR, "ddp_address_private_uk": "Coventry"},
-         "The Private UK address needs a UK postcode."),
-    ]:
-        response = logged_in.post(submit, data=ddp_form(supplier, orange, orange_fr, **fields))
-        assert response.status_code == 400 and message in unescape(response.text), message
-    response = logged_in.post(submit, data=order_form(supplier, [(orange, 100, "2"), (orange_fr, 40, "2")], incoterm="DDP"))
-    assert "For DDP, plan the split" in unescape(response.text)
-    assert fresh(db, PurchaseOrder, order.id).status == "finding_supplier"
-
-    response = logged_in.post(submit, data=ddp_form(
-        supplier, orange, orange_fr, ddp_address_amazon_uk=AMAZON_UK, ddp_address_amazon_fr=AMAZON_FR,
-        ddp_address_private_uk=STORE_ADDRESS), follow_redirects=False)
-    assert response.status_code == 303, unescape(response.text)
-    order = fresh(db, PurchaseOrder, order.id)
-    assert order.ddp_address("amazon_uk") == AMAZON_UK and order.ddp_address("private_uk") == STORE_ADDRESS
-    page = unescape(logged_in.get(f"/orders/{order.id}").text)
-    assert "Deliver to Amazon FR" in page and "91090 Lisses" in page and "Create shipment" not in page
-
-    html = unescape(agreement.agreement_html(order))
-    assert "Deliver, with duties paid, to:" in html and "Hams Hall" in html and "91090 Lisses" in html
-
-    # DDP orders never get shipments: the supplier delivers.
-    order.status = "ready_for_shipment"
-    db.commit()
-    response = logged_in.post("/shipments/new", data=shipment_form(order, {orange: 10}))
-    assert "Choose an order that's ready for shipment" in unescape(response.text)
-
-
-def test_addresses_are_only_needed_for_ddp(logged_in, db):
-    orange, *_ = seed(db)
-    supplier = add_supplier(db)
-    order = start_order(logged_in, db, [(orange, 10)])
-    data = order_form(supplier, [(orange, 10, "1")], line_uk=["10"], ddp_address_amazon_uk="left over")
-    assert logged_in.post(f"/orders/{order.id}/submit", data=data, follow_redirects=False).status_code == 303
-    assert fresh(db, PurchaseOrder, order.id).ddp_address("amazon_uk") is None  # FOB: not kept
 
 
 # ---------------------------------------------------------------- label and packaging notes

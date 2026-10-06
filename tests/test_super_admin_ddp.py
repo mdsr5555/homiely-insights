@@ -147,19 +147,40 @@ AMAZON_ADDRESS = "Amazon BHX4\nPlot 1 Hams Hall\nColeshill B46 1DL"
 STORE_ADDRESS = "Homiely storage\n1 High Street\nCoventry CV1 1AA"
 
 
+def dest_fields(*destinations) -> dict:
+    """DDP delivery destinations as form fields: (destination, {sku: units}, address, fba[, id])."""
+    data = {}
+    for i, (destination, units, address, fba, *rest) in enumerate(destinations):
+        prefix = f"dest-{i}-"
+        data.update({prefix + "destination": destination, prefix + "address": address, prefix + "fba": fba,
+                     prefix + "id": str(rest[0]) if rest else ""})
+        for sku, n in units.items():
+            data[f"{prefix}units-{sku.id}"] = str(n)
+    return data
+
+
 def ddp_order(client, db):
+    """In production, DDP: Amazon UK 60 × BPB-2P-O; Private UK 40 × BPB-2P-O and 10 × BPB-2P-O - Fr
+    (the other 30 BPB-2P-O - Fr aren't on a destination yet)."""
     orange, orange_fr, *_ = seed(db)
     supplier = add_supplier(db)
     order = start_order(client, db, [(orange, 100), (orange_fr, 40)])
     data = order_form(supplier, [(orange, 100, "2"), (orange_fr, 40, "2")], incoterm="DDP",
-                      line_uk=["60", ""], line_private=["40", "10"],
-                      ddp_address_amazon_uk=AMAZON_ADDRESS, ddp_address_private_uk=STORE_ADDRESS)
+                      line_uk=["60", ""], line_private=["40", "10"])
+    data.update(dest_fields(("amazon_uk", {orange: 60}, AMAZON_ADDRESS, FBA_ID),
+                            ("private_uk", {orange: 40, orange_fr: 10}, STORE_ADDRESS, "")))
     response = client.post(f"/orders/{order.id}/submit", data=data, follow_redirects=False)
     assert response.status_code == 303, unescape(response.text)
     return fresh(db, order.id), orange, orange_fr
 
 
-def test_ddp_orders_count_as_transit_once_ready_and_go_to_storage_when_completed(logged_in, db):
+def receive_delivery(client, order, destination, received):
+    lines = destination.lines
+    return client.post(f"/orders/{order.id}/deliveries/{destination.id}/receive",
+                       data={"line_id": [str(line.id) for line in lines], "received": [str(n) for n in received]})
+
+
+def test_ddp_orders_count_as_transit_once_ready_and_each_destination_is_received(logged_in, db):
     order, orange, orange_fr = ddp_order(logged_in, db)
     assert order.incoterm == "DDP" and order.status == "in_production"
     assert production_units(db, [orange.id]) == {orange.id: 100}
@@ -176,21 +197,43 @@ def test_ddp_orders_count_as_transit_once_ready_and_go_to_storage_when_completed
     # The supplier delivers: no shipments to create; the units are on the way.
     page = logged_in.get(f"/orders/{order.id}").text
     assert "Create shipment" not in page and "arrives in 45 days" in page
+    # Every unit of the order (on a destination or not yet) is on the way.
     assert transit_units(db, [orange.id, orange_fr.id]) == {orange.id: 100, orange_fr.id: 40}
     assert production_units(db, [orange.id]) == {orange.id: 0}
+
+    # Amazon says the Amazon UK delivery is in: those units are in Amazon's Inbound instead.
+    uk, private = order.ddp_destinations
+    uk.amazon_status = "RECEIVING"
+    db.commit()
+    assert transit_units(db, [orange.id, orange_fr.id]) == {orange.id: 40, orange_fr.id: 40}
+
+    # Private UK arrives: into storage (the units that came), out of transit.
+    page = unescape(receive_delivery(logged_in, order, private, [38, 10]).text)
+    assert "Private UK received. The units were added to storage. Shortfall: BPB-2P-O: 2 short." in page
+    assert storage_units(db, [orange.id, orange_fr.id]) == {orange.id: 38, orange_fr.id: 10}
+    assert transit_units(db, [orange.id, orange_fr.id]) == {orange.id: 0, orange_fr.id: 30}
+    assert "already been received" in unescape(receive_delivery(logged_in, order, fresh(db, order.id).ddp_destinations[1], [40, 10]).text)
+    page = logged_in.get(f"/orders/{order.id}").text
+    assert "1 of 2 received" in page and "every destination" not in page
+
+    receive_delivery(logged_in, order, fresh(db, order.id).ddp_destinations[0], [60])
+    assert storage_units(db, [orange.id]) == {orange.id: 38}  # Amazon units aren't ours to store
+    assert "Every delivery destination has been received." in unescape(logged_in.get(f"/orders/{order.id}").text)
 
     logged_in.post(f"/orders/{order.id}/complete")
     assert fresh(db, order.id).status == "completed"
     assert transit_units(db, [orange.id, orange_fr.id]) == {orange.id: 0, orange_fr.id: 0}
-    # Planned Private UK units go to storage; Amazon-bound ones are left to Amazon.
-    assert storage_units(db, [orange.id, orange_fr.id]) == {orange.id: 40, orange_fr.id: 10}
-
-    # A super admin moving it back from Completed takes them back out.
+    assert storage_units(db, [orange.id, orange_fr.id]) == {orange.id: 38, orange_fr.id: 10}  # nothing added twice
+    # Moving it back from Completed doesn't undo deliveries that really arrived.
     logged_in.post(f"/orders/{order.id}/status", data={"status": "ready_for_shipment"})
-    assert storage_units(db, [orange.id, orange_fr.id]) == {orange.id: 0, orange_fr.id: 0}
-    assert transit_units(db, [orange.id])[orange.id] == 100
-    logged_in.post(f"/orders/{order.id}/complete")
-    assert storage_units(db, [orange.id, orange_fr.id]) == {orange.id: 40, orange_fr.id: 10}
+    assert storage_units(db, [orange.id]) == {orange.id: 38}
+
+
+def test_ddp_deliveries_are_received_only_once_the_order_is_ready(logged_in, db):
+    order, orange, _ = ddp_order(logged_in, db)
+    page = unescape(receive_delivery(logged_in, order, order.ddp_destinations[0], [60]).text)
+    assert "Mark the order ready for shipment first." in page
+    assert fresh(db, order.id).ddp_destinations[0].received_at is None
 
 
 def test_ddp_ship_dates_must_make_sense(logged_in, db):

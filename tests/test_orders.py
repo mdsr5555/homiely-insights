@@ -110,7 +110,8 @@ def test_attachments_must_really_be_pdf_jpg_or_png():
 
 
 def add_supplier(db, name="Ningbo Bags", **fields):
-    supplier = Supplier(type="goods", name=name, default_currency="USD", default_production_days=30, **fields)
+    # The default currency / production days columns are left over and unused: orders don't read them.
+    supplier = Supplier(type="goods", name=name, default_currency="CNY", default_production_days=30, **fields)
     db.add(supplier)
     db.commit()
     return supplier
@@ -154,11 +155,13 @@ def test_add_edit_and_deactivate_a_supplier(logged_in, db):
     }, follow_redirects=False)
     assert response.status_code == 303
     supplier = db.scalar(select(Supplier))
-    assert supplier.name == "Ningbo Bags" and supplier.default_currency == "CNY" and supplier.default_production_days == 35
+    assert supplier.name == "Ningbo Bags" and supplier.contact_person == "Lily"
+    # No default currency or production days any more: posted ones are ignored.
+    assert supplier.default_currency is None and supplier.default_production_days is None
+    html = logged_in.get("/suppliers/new").text
+    assert 'name="default_currency"' not in html and 'name="default_production_days"' not in html
 
-    logged_in.post("/suppliers/new", data={"type": "forwarder", "name": "Fast Freight", "default_currency": "USD"})
-    forwarder = db.scalar(select(Supplier).where(Supplier.type == "forwarder"))
-    assert forwarder.default_currency is None  # goods suppliers only
+    logged_in.post("/suppliers/new", data={"type": "forwarder", "name": "Fast Freight"})
 
     html = logged_in.get("/suppliers", params={"type": "goods"}).text
     assert "Ningbo Bags" in html and "Fast Freight" not in html
@@ -181,7 +184,6 @@ def test_supplier_form_checks_its_fields(logged_in, db):
         ({"type": "goods", "name": " "}, "Please enter a name."),
         ({"type": "nope", "name": "X"}, "Choose a type"),
         ({"type": "goods", "name": "X", "website": "javascript:alert(1)"}, "must start with https://"),
-        ({"type": "goods", "name": "X", "default_production_days": "soon"}, "whole number of days"),
         ({"type": "goods", "name": "X" * 201}, "too long"),
     ]:
         response = logged_in.post("/suppliers/new", data=data)
@@ -202,11 +204,10 @@ def test_suppliers_used_on_orders_are_never_deleted(logged_in, db):
 
 
 def test_quick_add_supplier_from_the_order_form(logged_in, db):
-    response = logged_in.post("/suppliers/quick", data={"name": "Quick Co", "default_currency": "GBP",
-                                                        "default_production_days": "20"})
+    response = logged_in.post("/suppliers/quick", data={"name": "Quick Co"})
     assert response.status_code == 200
     body = response.json()
-    assert body["name"] == "Quick Co" and body["currency"] == "GBP" and body["production_days"] == 20
+    assert body == {"id": body["id"], "name": "Quick Co"}
     assert db.get(Supplier, body["id"]).type == "goods"
     assert logged_in.post("/suppliers/quick", data={"name": ""}).json() == {"error": "Please enter a name."}
 
@@ -328,7 +329,8 @@ def test_move_to_production(logged_in, db):
     assert order.status == "in_production" and order.supplier_id == supplier.id and order.currency == "USD"
     assert order.total_units == 140 and order.total_value == Decimal("370")
     assert order.deposit_amount == Decimal("111") and order.balance_amount == Decimal("259")
-    assert order.expected_ready_date == date(2026, 11, 4)  # order date + the supplier's 30 days
+    assert order.expected_ready_date is None  # entered on the order (no supplier production days any more)
+    assert order.currency == "USD"  # USD unless changed, whatever the supplier used to default to
     assert [h.to_status for h in order.history] == ["finding_supplier", "in_production"]
     assert [a.filename for a in order.attachments] == ["proforma.pdf"]
 

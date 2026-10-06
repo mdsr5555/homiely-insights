@@ -61,6 +61,7 @@ def asana_on(monkeypatch):
     class Fake:
         calls: list = []
         fail: set = set()  # e.g. {"POST /tasks"} or {"GET /users"}
+        sections: list = []  # the project's sections, e.g. [{"gid": "s1", "name": "In production"}]
 
         def __call__(self, method, path, data=None, params=None):
             key = f"{method} {path}"
@@ -72,10 +73,18 @@ def asana_on(monkeypatch):
                 return {"gid": "user77"}
             if key == "POST /tasks":
                 return {"gid": "task99", "permalink_url": "https://app.asana.com/0/proj1/task99"}
+            if key == "GET /projects/proj1/sections":
+                return self.sections
             return {}
 
+        def keys(self):
+            return [key for key, _, _ in self.calls]
+
+        def comments(self):
+            return [data["text"] for key, data, _ in self.calls if key.endswith("/stories")]
+
     fake = Fake()
-    fake.calls, fake.fail = [], set()
+    fake.calls, fake.fail, fake.sections = [], set(), []
     monkeypatch.setattr(asana, "_request", fake)
     return fake
 
@@ -85,7 +94,7 @@ def test_new_order_makes_an_asana_task_for_the_assignee(logged_in, db, asana_on)
     order = start_order(logged_in, db, [(orange, 200), (orange_fr, 50)], target_date="2026-11-30",
                         target_unit_price="2.75", notes="Thicker fabric")
     keys = [key for key, _, _ in asana_on.calls]
-    assert keys == ["GET /users/owner@example.com", "POST /tasks"]
+    assert keys == ["GET /users/owner@example.com", "POST /tasks", "GET /projects/proj1/sections"]
     _, task, params = asana_on.calls[1]
     assert task["name"] == f"Source: {po(1)} – BPB-2P-O × 200, BPB-2P-O - Fr × 50"
     assert task["assignee"] == "user77" and task["projects"] == ["proj1"] and task["workspace"] == "ws1"
@@ -128,7 +137,7 @@ def test_assignee_missing_from_asana_still_gets_a_task(logged_in, db, asana_on):
     orange, *_ = seed(db)
     asana_on.fail = {"GET /users/"}
     order = fresh(db, start_order(logged_in, db, [(orange, 10)]))
-    _, task, _ = asana_on.calls[-1]
+    task = next(data for key, data, _ in asana_on.calls if key == "POST /tasks")
     assert "assignee" not in task and order.asana_task_gid == "task99"
     assert "owner@example.com isn't in Asana" in order.asana_error
 
@@ -139,28 +148,6 @@ def test_without_asana_settings_orders_still_save(logged_in, db):
     assert order.asana_task_url is None and "isn't set up" in order.asana_error
     page = unescape(logged_in.post(f"/orders/{order.id}/asana/retry").text)
     assert "Still no Asana task" in page
-
-
-def test_submitting_comments_on_and_completes_the_task(logged_in, db, asana_on):
-    orange, *_ = seed(db)
-    supplier = add_supplier(db)
-    order = start_order(logged_in, db, [(orange, 10)])
-    asana_on.calls.clear()
-    logged_in.post(f"/orders/{order.id}/submit", data=order_form(supplier, [(orange, 10, "1")]))
-    assert fresh(db, order).status == "in_production"
-    (story_key, story, _), (done_key, done, _) = asana_on.calls
-    assert story_key == "POST /tasks/task99/stories" and "moved to production by Olivia Owner, with Ningbo Bags" in story["text"]
-    assert done_key == "PUT /tasks/task99" and done == {"completed": True}
-
-
-def test_asana_update_failure_doesnt_stop_the_move_to_production(logged_in, db, asana_on):
-    orange, *_ = seed(db)
-    supplier = add_supplier(db)
-    order = start_order(logged_in, db, [(orange, 10)])
-    asana_on.fail = {"POST /tasks/"}
-    page = unescape(logged_in.post(f"/orders/{order.id}/submit", data=order_form(supplier, [(orange, 10, "1")])).text)
-    assert "the Asana task wasn't updated" in page
-    assert fresh(db, order).status == "in_production"
 
 
 def test_task_name_lists_every_sku(db):
