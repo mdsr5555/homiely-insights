@@ -151,7 +151,7 @@ Each card shows:
   | **Unfulf.** | Unfulfillable: damaged or otherwise unsellable. Shown in red when above 0. |
   | **Storage** | Stock in the storage unit: Private UK shipments add to it when you mark them received. |
   | **Transit** | Units on shipments not yet received (Shipments tab). Amazon-bound ones drop out as soon as Amazon counts them as Inbound, so nothing is counted twice. Tap it to see those shipments. |
-  | **Production** | Units on In production and Shipped orders that aren't on a shipment yet (Orders tab). Orders still finding a supplier don't count. Tap it to see those orders. |
+  | **Production** | Units on In production and Ready for shipment orders that aren't on a shipment yet (Orders tab). Orders still finding a supplier don't count. Tap it to see those orders. |
 
   If an Amazon-bound shipment has no **FBA shipment ID**, a small amber warning appears under
   the boxes: the app can't tell when Amazon starts counting it, so it stays in Transit (and may
@@ -210,10 +210,12 @@ In the Forecast section, pick 7 days, 30 days, 3 months, 6 months or 1 year and 
 
 Purchase orders to your goods suppliers, in four stages:
 
-**Finding supplier → In production → Shipped → Completed** (or **Cancelled**)
+**Finding supplier → In production → Ready for shipment → Completed** (or **Cancelled**)
 
 A status only changes when someone presses one of the buttons below. Each asks you to confirm
-and is recorded in the order's history (who and when). Everyone can see every order.
+and is recorded in the order's **activity log** (who and when). Everyone can see every order,
+and everyone can run it through every stage; what each role can't do is listed under
+[Users and roles](#4-users-and-roles).
 
 **The list** shows the newest orders first. Search by PO number or SKU, and filter by status
 or supplier. Each card shows the PO number, status, supplier (or who's finding one), SKU
@@ -236,8 +238,7 @@ open the order.
 - Orders still finding a supplier are only plans: they don't count in any Stock box or the
   stock status. SKU pages list them as "Planned (finding supplier)".
 
-**2. Move to production** (admins, or the person the order is assigned to): press **Move to
-production** on the order. The full form opens with the lines already filled in:
+**2. Move to production** (anyone, on any order): press **Move to production** on the order. The full form opens with the lines already filled in:
 - the **supplier** (only active goods suppliers; **Add** makes a new one without leaving the
   form), **order date** (today), **currency** (USD; picking a supplier with another default
   currency switches it, and you can change it) and **expected ready date** (from the
@@ -252,36 +253,53 @@ production** on the order. The full form opens with the lines already filled in:
   - **EXW**: we collect from the supplier and arrange freight. Also asks whether the supplier
     delivers free to our freight forwarder in China;
   - **FOB**: the supplier delivers to the China port and we arrange freight;
-  - **DDP**: the supplier delivers to our destination with duties paid (see below);
+  - **DDP**: the supplier delivers to our destination with duties paid (see below). A box
+    appears for the **delivery address** of each destination in the planned split (a planned
+    split is required for DDP). Each needs a full address with its postcode (a 5-digit code
+    postal for Amazon FR). Private UK is filled in from the company profile (you can change
+    it); type the Amazon warehouse addresses;
 - **customisation**: logo, flyer or insert, custom packaging and so on;
-- **notes**, **packaging / label notes** and **attachments** (PDF, JPG or PNG, up to 10 MB each).
+- **packaging notes**, filled in with the standard export carton text;
+- **label notes**, filled in with "Please stick the correct barcode on every individual unit:"
+  and a line per SKU: the SKU, a short title, colour / size and the barcode. The barcode is the
+  **FNSKU** when it differs from the ASIN (an Amazon "X00…" label), otherwise the product's
+  **GTIN / EAN** ("barcode: ask us" if we have neither). The list follows the lines as you add
+  or remove SKUs, until you type in the box yourself;
+- **notes** and **attachments** (PDF, JPG or PNG, up to 10 MB each).
 
 Press **Submit order**. It needs a supplier, order date, currency, incoterm and a unit price on
 every line; if anything is missing it says what and keeps everything you typed (files need choosing
 again). The order becomes **In production**, and the Asana task gets a comment and is ticked off.
 
-**3. Mark as shipped** (admins, on an In production order). After that, **Create shipment**
-appears on the order (see Shipments below).
+**3. Mark ready for shipment** (on an In production order), when the goods are made. After
+that, **Create shipment** appears on the order (see Shipments below).
 
-**DDP orders** work differently, because the supplier delivers: there's no Create shipment.
-**Mark as shipped** asks for the dispatch date and the ETA; from then on the order's units
+**DDP orders** work differently, because the supplier delivers: there's never a Create shipment.
+**Mark ready for shipment** asks for the dispatch date and the ETA; from then on the order's units
 count as **Transit** on the Stock tab (to the destinations in the planned split) and the order
 page counts down to the ETA. When you **Mark as completed**, the units planned for **Private
 UK** are added to the Storage box; the Amazon ones are left to Amazon's own Inbound figures.
 
-**4. Mark as completed** (admins, on a Shipped order). When every unit has been shipped and all
-its shipments are received, the order page suggests it.
+**4. Mark as completed** (on a Ready for shipment order). When every unit is on a shipment and
+every destination of every shipment is received, the order page suggests it.
 
-**Cancel order** (admins) works on orders finding a supplier or in production. Admins can also
-**Edit** an order: while it's finding a supplier, that's the short form (including who it's
-assigned to); in production or shipped, it's the full form.
+**Edit**: while an order is finding a supplier, that's the short form (including who it's
+assigned to); after that, it's the full form. Once an order is submitted, its **unit prices,
+currency, supplier, incoterm, deposit and payment dates** are agreed: admins and super admins
+can still change them, inventory managers see them read-only (and can't add or remove SKUs,
+since a new SKU would need a price). Everything else (units, split, cartons, dates, notes,
+addresses) anyone can change.
 
-**Super admins** have two more buttons:
-- **Change status**: move the order to any status, backwards too (for example Completed →
-  Shipped → In production → Finding supplier). A window shows the current and new status;
-  the change is logged and nothing on the order is lost. (Moving a completed DDP order back
-  takes its Private UK units back out of storage.)
-- **Delete** (the bin): a window lists everything that goes (the order, its shipments, its
+**Cancel order** (admins and super admins) works on orders finding a supplier or in production
+with no shipments.
+
+**Change status** (admins and super admins): a window shows the current and new status; the
+change is logged and nothing on the order is lost. Admins can only move an order forwards (or
+to Cancelled). Super admins can also move it backwards (for example Completed → Ready for
+shipment → In production → Finding supplier) or reopen a cancelled order. (Moving a completed
+DDP order back takes its Private UK units back out of storage.)
+
+**Super admins** can also **Delete** an order (the bin): a window lists everything that goes (the order, its shipments, its
   attachments and its Asana task) and you type the PO number to confirm. The Asana task is
   deleted too; if Asana can't do that, the order is still deleted and the message gives you
   the task's link to delete it yourself. Any units its received Private UK shipments added to
@@ -289,14 +307,20 @@ assigned to); in production or shipped, it's the full form.
 
 **The order page** shows everything: who it's assigned to and the targets (stage 1), the
 Asana link, the lines with pictures, cartons and split, **Shipped** and **Remaining** per line,
-whether the deposit and balance are paid, the history, its **shipments**, notes and
-attachments.
+whether the deposit and balance are paid, the DDP delivery addresses, its **shipments**,
+notes, label notes, attachments and the **activity log**.
+
+**Activity log** (orders and shipments): everything that happened, newest first, with who and
+when: creation, status changes, every changed field as old → new ("Currency: USD → CNY",
+"BPB-2P-O units: 100 → 120"), the Asana task, shipments created, changed and received, and
+files added or removed. The latest few show; **Show all** opens the rest. A shipment's entries
+also appear on its order.
 
 **Download agreement** (In production or later): a PDF purchase agreement with your logo, your
 company as the buyer (from **Settings → Company profile**), the supplier's details, the PO
 number and date, the lines (with each SKU's colour and size from Amazon) and totals, the
-deposit and balance, the incoterm, the expected ready date, the customisation and packaging
-notes, the terms and signature blocks for both sides (yours with the authorised signatory).
+deposit and balance, the incoterm (and the DDP delivery addresses), the expected ready date,
+the customisation, packaging and label notes, the terms and signature blocks for both sides (yours with the authorised signatory).
 If the company profile is missing something, the button shows a small warning; hover over it
 to see what.
 
@@ -306,7 +330,7 @@ details come from the company profile; replace the **[terms]** placeholders with
 terms. Then deploy as usual; the next download uses the new
 version.
 
-**How orders feed the Stock tab**: units on **In production** and **Shipped** orders that
+**How orders feed the Stock tab**: units on **In production** and **Ready for shipment** orders that
 aren't on a shipment yet appear in the **Production** box on the Stock card (tap it to see
 those orders) and count towards days left and the stock status. Once units are on a shipment
 they count as **Transit** instead.
@@ -329,44 +353,69 @@ otherwise the app says to deactivate it instead.
 
 ### Shipments
 
-Goods from one purchase order on their way to **Amazon UK**, **Amazon FR** or our storage unit
-(**Private UK**). Everyone can see them; only admins and super admins can create, change or
-receive them.
+Goods from one purchase order on their way to **Amazon UK**, **Amazon FR** and / or our storage
+unit (**Private UK**). One shipment (one forwarder booking) can go to **several destinations**;
+each destination is a **leg** with its own contents, cartons, tracking and status. Everyone can
+see, create, change and receive shipments; admins and super admins can cancel one, and only
+super admins can delete one.
 
 **The list** shows shipments on the way first, soonest ETA first, then the rest. Each card shows
-the shipment number, status, destination, PO number, SKU pictures, units, cartons, courier and
-an ETA countdown ("arrives in 12 days"; overdue ones in red). Filter by destination or status;
-search by shipment number, PO number, SKU, tracking number or FBA shipment ID.
+the shipment number, status (or "2 of 3 received"), a badge per destination, PO number, SKU
+pictures, units, and per destination its cartons, tracking and status, with an ETA countdown
+("arrives in 12 days"; overdue ones in red). Filter by destination or status; search by
+shipment number, PO number, SKU, tracking number or FBA shipment ID.
 
 **New shipment**: press **New shipment** and choose the order, or press **Create shipment** on
-an order page. Only **Shipped** orders (press **Mark as shipped** on the order first) with units left can be shipped.
-- The **shipment number** is automatic: `SH-2026-001`, … in order, per year.
-- The **supplier** comes from the order. Choose the **freight forwarder** (add forwarders on the
-  Suppliers page, type Freight forwarder) and type their **reference** (e.g. J10080025).
+an order page. Only **Ready for shipment** orders (press **Mark ready for shipment** on the
+order first) with units left can be shipped, and never DDP orders (the supplier delivers).
+
+Shared by the whole shipment:
+- the **shipment number** (automatic: `SH-2026-001`, … in order, per year) and the order;
+- the **freight forwarder** (add forwarders on the Suppliers page, type Freight forwarder) and
+  their **reference** (e.g. J10080025);
+- **transport**: Sea, Air, Rail or Truck, the vessel and voyage, the **dispatch date** and the
+  **ETA** (dispatch + 60 days unless you change it; never before dispatch);
+- **notes**.
+
+For each **destination** (the form starts with one per destination in the order's planned
+split; **+ Add destination** adds another):
 - **Destination**: Amazon UK, Amazon FR or Private UK.
-- **Contents**: each SKU of the order, filled in with what's left to ship. If the order line has
-  a planned split, it uses what's left of the plan for that destination. Change them as you
-  like, but a SKU can't ship more than is left on the order.
-- **Cartons**: how many, their size (cm) and the total weight (kg), filled in from the order's
-  packing details.
-- **Transport**: Sea, Air, Rail or Truck, the vessel and voyage, the dispatch date and the
-  **ETA** (dispatch + 60 days unless you change it; never before dispatch).
+- **Delivery address** with postcode. Private UK is filled in from the company profile and is
+  required. For Amazon, type it, or type the **FBA shipment ID** (e.g. FBA15K2X9QZ1, from Seller
+  Central) and press **Look up**: Amazon tells the app the fulfilment centre code (e.g. BHX4),
+  and if an earlier shipment went to that centre its address is filled in. (Amazon's API gives
+  the centre's code, not its full address, so the first time you type it yourself.)
+- **Contents**: each SKU of the order, filled in from the planned split (what's left of the plan
+  for that destination). Across all destinations a SKU can't ship more than is left on the
+  order; the form shows what's left as you type.
+- **Cartons**: one row per carton size: how many cartons, L × W × H (cm) and kg **per carton**;
+  **+ Add carton size** adds a row. Filled in from the order's packing details. Totals of
+  cartons, weight and CBM show per destination and for the whole shipment.
 - **Courier** for the last mile (DPD, UPS, DHL, FedEx, Royal Mail, Evri or Other) and the
-  **tracking numbers**: paste them, one per line or separated by spaces. Each one becomes a link
-  to the courier's tracking page (except Other).
-- **FBA shipment ID** (Amazon destinations only, e.g. FBA15K2X9QZ1, from Seller Central): with
-  it, the app asks Amazon about the shipment after every stock update, and once Amazon counts
-  the units as Inbound it stops counting them as Transit.
-- **Notes**.
+  **tracking numbers** (one per line, or separated by spaces); each becomes a link to the
+  courier's tracking page (except Other).
+- **ETA** (the shipment's unless you change it).
 
-**Statuses**: Booked → In transit → Delivered → Received, or Cancelled (it asks you to confirm;
-the units go back to the order as not shipped). Every change is kept in the history.
+With an FBA shipment ID the app also asks Amazon about that destination after every stock
+update, and once Amazon counts the units as Inbound it stops counting them as Transit. An
+Amazon destination without an ID shows an amber warning (its units may be counted twice).
 
-**Mark received** (on the shipment page): enter the units that actually arrived for each SKU
-(filled in with the units shipped); any shortfall is highlighted in red as you type and noted
-afterwards. For **Private UK** shipments the received units are added to the storage unit's
-stock (the **Storage** box). When all of an order's shipments are received and every unit has
-been shipped, the order page suggests **Mark as completed**. A received shipment can't be changed.
+**Statuses**: each destination goes **Booked → In transit → Delivered → Received** (change it on
+the shipment page). The shipment's own status follows its destinations: the earliest of them,
+with "1 of 2 received" while some are received. **Cancel shipment** (admins and super admins,
+only while nothing is received) gives the units back to the order. Every change is in the
+activity log.
+
+**Mark received** (per destination, on the shipment page): enter the units that actually
+arrived for each SKU (filled in with the units shipped); any shortfall is highlighted in red as
+you type and noted afterwards. For **Private UK** the received units are added to the storage
+unit's stock (the **Storage** box). A received destination can't be changed. When every unit of
+the order is on a shipment and every destination of every shipment is received, the order page
+suggests **Mark as completed**.
+
+**Delete** (super admins, the bin): type the shipment number to confirm. Its units go back to
+the order as not shipped, and anything its received Private UK destinations added to storage is
+taken back out.
 
 ### Settings (account menu; admins and super admins only)
 
@@ -448,7 +497,8 @@ shows **Medium** instead.
 
 1. **Pipeline** = everything we have or have coming: Amazon available + reserved + inbound,
    plus **storage** (the storage unit), **transit** (shipments not yet received, except ones
-   Amazon already counts as Inbound) and **production** (In production orders not yet shipped).
+   Amazon already counts as Inbound) and **production** (In production and Ready for shipment
+   orders, minus units already on shipments).
 2. **Days left** = pipeline ÷ the daily sales rate (the base rate, without the seasonal factor). For SKUs
    sharing a barcode, the sales of all of them are added together, because they sell from
    the same pile of stock.
@@ -473,9 +523,9 @@ The 60 and 90 can be changed with `LEAD_TIME_DAYS` and `TARGET_COVER_DAYS` in `.
 
 | Role | Can do |
 |---|---|
-| **Super admin** | Everything, including managing other super admins, approving password resets, changing an order's status freely, deleting orders and suppliers, and the company profile. |
-| **Admin** | Everything except: creating, renaming, changing, disabling or deleting super admins (or making anyone a super admin); changing an order's status backwards or deleting orders; deleting suppliers; the company profile. |
-| **Inventory manager** | Look at the Overview, Stock, Products, Shipments, Orders (with their files and agreements) and SKU pages; start new orders; and fill in and submit (Move to production) the orders assigned to them. They can't tick "Show in Stock", archive or restore, change, cancel or delete other orders, mark orders shipped or completed, change shipments, deactivate or delete suppliers, or open Settings. They can add and edit suppliers. These controls are hidden from them, and refused by the server even if someone tries. |
+| **Super admin** | Everything, including managing other super admins, approving password resets, moving an order's status in any direction, deleting orders, shipments and suppliers, and the company profile. |
+| **Admin** | Everything except: creating, renaming, changing, disabling or deleting super admins (or making anyone a super admin); moving an order's status backwards; deleting orders, shipments or suppliers; the company profile. Admins can change prices, currency, supplier, incoterm and payments after an order is submitted, cancel orders and shipments, and deactivate suppliers. |
+| **Inventory manager** | Run the whole process on any order: start it, Move to production and Submit, Mark ready for shipment, create and edit shipments, mark destinations received, and Mark as completed; edit orders and attach files; add and edit suppliers. Once an order is submitted they see its unit prices, currency, supplier, incoterm, deposit and payment dates read-only (and can't add or remove SKUs). They can't cancel or delete orders or shipments, use Change status, remove attachments, deactivate or delete suppliers, tick "Show in Stock", archive or restore, or open Settings. These controls are hidden from them, and refused by the server even if someone tries. |
 
 Safety rules: nobody can change their own role, disable or delete themselves, and there is
 always at least one active super admin.

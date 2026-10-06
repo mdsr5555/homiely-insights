@@ -140,6 +140,33 @@
   shown in the agreement's lines.
 - Migration `0012` (`company_profile`; incoterm, free delivery, customisation and DDP dates on
   orders; `storage_movements.order_id`; `skus.colour` and `size`).
+- **Permissions by role** (checked by the server, controls hidden): inventory managers run the
+  whole process on any order (create, Move to production and Submit, Mark ready for shipment,
+  shipments, receiving, Mark as completed) and add / edit suppliers, but once an order is
+  submitted its unit prices, currency, supplier, incoterm, deposit and payment dates are
+  read-only for them (and they can't add or remove SKUs); they can't cancel or delete. Admins
+  do everything except delete and move a status backwards. Super admins do everything.
+- **Shipped is now "Ready for shipment"**: Finding supplier → In production → Ready for shipment
+  → Completed, or Cancelled. Existing orders and their history were renamed. Button: **Mark
+  ready for shipment**.
+- **DDP delivery addresses**: a DDP order needs a full address with postcode for each
+  destination in its planned split (Private UK pre-filled from the company profile); shown on
+  the order page and in the agreement.
+- **Label and packaging notes** pre-filled on Move to production: one line per SKU with its
+  barcode (the FNSKU when it differs from the ASIN, otherwise the GTIN / EAN), kept in step
+  with the lines until you edit them; the standard export carton text.
+- **Activity log** for orders and shipments, replacing the status history: creation, status
+  changes, every field change (old → new), Asana, shipments, receiving and attachments, with
+  who and when. Newest first, with Show all.
+- **Shipments with several destinations**: each destination (leg) has its own address, FBA
+  shipment ID (with a lookup that fills the fulfilment centre code), contents, carton sizes
+  (with carton, weight and CBM totals), courier, tracking, ETA and status (Booked → In transit
+  → Delivered → Received). The shipment's status follows its legs ("2 of 3 received").
+  Receiving is per leg; Private UK units go into storage. Transit counts legs not yet received
+  (minus Amazon legs Amazon already counts as inbound). Existing shipments became one leg each.
+- Migration `0013` (order status rename, DDP addresses and label notes, `shipment_legs`,
+  `shipment_carton_groups`, `activities`; old shipment columns and history tables moved in and
+  dropped). It can't be downgraded: take a backup first.
 
 ## v0.2.0 (2026-10-05)
 
