@@ -116,7 +116,8 @@ A summary of the SKUs on your Stock tab (those ticked **Show in Stock** and not 
 Everyone can see it.
 
 - **Health**: how many SKUs are red, orange and green.
-- **Action needed**, in two panels side by side (one above the other on a phone):
+- **Action needed**, in two panels side by side (one above the other on a phone), both the
+  same fixed height: the heading stays put and the list scrolls inside the panel.
   - **Stock**: the red SKUs, then the orange ones, the most urgent first. Each row shows the
     days of stock left and the suggestion, e.g. "Suggested order: 76 units". Tap a row to open
     that SKU; its page has the run-out and order-by dates.
@@ -124,14 +125,14 @@ Everyone can see it.
     first (then the oldest). Each row has the FBA shipment ID (a link to it in Seller Central),
     its name, destination fulfilment centre, Amazon's status, what's wrong in plain English,
     units shipped and received, and our shipment number if one of our shipments has that FBA
-    ID. What's flagged:
-    - **Overdue**: past the ETA on our shipment and Amazon hasn't started receiving;
-    - **Receiving discrepancy**: Amazon received a different number of units than were shipped
-      (once it's closed), or more than were shipped;
-    - **Missing tracking**: shipped or in transit with no carrier tracking numbers (parcels) or no
-      PRO / bill of lading number (freight);
-    - **Receiving stalled**: still receiving three weeks after the ETA;
-    - **Not marked as shipped**: still Working in Seller Central.
+    ID. A coloured dot before the ID and a pill at the top right show what's wrong; if there's
+    more than one problem the pill says "+1" (or more): tap or hover over it to see them all.
+    - Red: **Missing tracking IDs** (shipped or in transit with no carrier tracking numbers for
+      parcels, or no PRO / bill of lading number for freight), **Not shipped** (still Working in
+      Seller Central) and **Discrepancy** (Amazon received a different number of units than were
+      shipped once it's closed, or more than were shipped);
+    - Orange: **Overdue** (past the ETA on our shipment and Amazon hasn't started receiving) and
+      **Stalled** (still receiving three weeks after the ETA).
 
     The list is refreshed with every stock update (not on every page load); the time it was
     last checked is shown. When nothing needs attention it says "All Amazon shipments look
@@ -265,8 +266,10 @@ open the order.
   stock status. SKU pages list them as "Planned (finding supplier)".
 
 **2. Move to production** (anyone, on any order): press **Move to production** on the order. The full form opens with the lines already filled in:
-- the **supplier** (only active goods suppliers; **Add** makes a new one without leaving the
-  form), **order date** (today), **currency** (USD unless you change it) and **expected ready
+- the **supplier**: tap it, then type part of the name or company, or pick a tag at the top
+  right to see only those suppliers (each shows its company, city / country and tags; only
+  active goods suppliers are listed). New suppliers are added from the Suppliers menu.
+- the **order date** (today), **currency** (USD unless you change it) and **expected ready
   date** (type the date the supplier gives you). Every price shows its currency symbol inside
   the box;
 - the **lines**: SKU, units and **unit price** for each, plus optional carton details and the
@@ -436,6 +439,14 @@ Everyone can view, add and edit suppliers. Admins and super admins can **deactiv
 stays on its old orders but can't be chosen for new ones (**Reactivate** brings it back).
 Only super admins can **delete** a supplier, and only one that no order or shipment uses;
 otherwise the app says to deactivate it instead.
+
+**Tags** (goods suppliers only) label suppliers, usually with what they make ("Rugs",
+"Cushions"). A supplier can have several. On the supplier form, type in the Tags box: pick an
+existing tag or press **+ Create tag**. On the list, tags show under each supplier; tap one, or
+use the **Tags** filter, to see suppliers with any of the ticked tags. **Sort** by name (A–Z) or
+most recently added. **Manage tags** at the bottom of the page: everyone can rename a tag; only
+super admins can delete one (the suppliers keep everything else). Tag changes are recorded in
+the supplier's activity, shown at the bottom of its form.
 
 ### Shipments
 

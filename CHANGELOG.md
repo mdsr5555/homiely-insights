@@ -254,6 +254,28 @@
 - **Overview → Action needed** has two panels: **Stock** (as before) and **Amazon shipments**: FBA inbound shipments that need attention (overdue, receiving discrepancies, missing tracking, receiving stalled, not marked as shipped), with our linked shipment and a Seller Central link, most serious first. Fetched with every stock update via the Fulfillment Inbound API 2024-03-20 (v0 for units received, and as a fallback) and cached. "All Amazon shipments look good ✓" when there's nothing.
 - **Sales trend** starts on Sales (£) (30 days, all products, as before).
 - Migration `0017` (`amazon_inbound_shipments`).
+- **Action needed panels** are the same width and a fixed 420px high, side by side (stacked on
+  phones at the same height). The header stays put and the list scrolls inside with a slim
+  scrollbar; rows in both panels have the same padding and a 32px picture or icon.
+- **Amazon shipment rows**: a status dot (red for missing tracking IDs, not marked as shipped or a
+  receiving discrepancy; orange for overdue or receiving stalled; grey for information only) and
+  a pill at the top right naming the most serious issue ("Missing tracking IDs", "Not shipped",
+  "Discrepancy", "Overdue", "Stalled"), with "+1" for more; tap or hover for the full list. The
+  rest fits on two lines on a phone.
+- **Supplier tags** (goods suppliers only): a supplier can have several tags and a tag many
+  suppliers. On the supplier form, type to search the existing tags or **+ Create tag**
+  (freight forwarders don't show the field). The Suppliers list shows tag chips, a **Tags**
+  filter (suppliers with any of the ticked tags) and **Sort** (Name A–Z / Recently added).
+  **Manage tags** at the bottom: everyone who edits suppliers can rename a tag; only super
+  admins delete one (the confirmation says how many suppliers use it; the suppliers stay). Tag
+  changes are recorded in the supplier's activity log, shown on its form.
+- **Supplier picker** on Move to production: a searchable list of active goods suppliers (name
+  or company) with a tag filter at the top right; each option shows the name, company,
+  city / country and tags. It loads as you type (the first 50 matches), so hundreds of
+  suppliers stay quick; works with the keyboard and on phones. The **Add** button is gone:
+  suppliers are added from the Suppliers menu only.
+- Migration `0018` (`supplier_tags`, `supplier_tag_links`; activity entries can belong to a
+  supplier).
 
 ## v0.2.0 (2026-10-05)
 
