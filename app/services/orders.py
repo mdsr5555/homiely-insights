@@ -8,7 +8,7 @@ import secrets
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -24,7 +24,6 @@ from app.models import (
     PurchaseOrderAttachment,
     PurchaseOrderLine,
     Shipment,
-    Supplier,
     User,
     is_backwards,
     order_status_label,
@@ -198,13 +197,6 @@ def check_payment_dates(order_date: date, deposit_paid: date | None, balance_pai
         raise OrderError("The balance paid date can't be before the order date.")
     if balance_paid and deposit_paid and balance_paid < deposit_paid:
         raise OrderError("The balance paid date can't be before the deposit paid date.")
-
-
-def default_ready_date(order_date: date, supplier: Supplier | None) -> date | None:
-    """Order date + the supplier's usual production days (if known)."""
-    if supplier is None or not supplier.default_production_days:
-        return None
-    return order_date + timedelta(days=supplier.default_production_days)
 
 
 # ---------------------------------------------------------------- saving

@@ -21,6 +21,8 @@ from app.models import (
     SHIPMENT_DESTINATIONS,
     SHIPMENT_STATUSES,
     TRANSIT_STATUSES,
+    DdpDestination,
+    DdpDestinationLine,
     PurchaseOrder,
     PurchaseOrderLine,
     Shipment,
@@ -110,8 +112,16 @@ def clean_fba_id(value: str, destination: str) -> str | None:
     if destination not in AMAZON_DESTINATIONS or not value:
         return None
     if not FBA_SHIPMENT_ID.match(value):
-        raise ShipmentError("The FBA shipment ID should look like FBA15K2X9QZ1 (from Seller Central).")
+        raise ShipmentError("The FBA shipment ID should start with FBA, like FBA15K2X9QZ1 (from Seller Central).")
     return value
+
+
+def required_fba_id(value: str, destination: str, label: str) -> str | None:
+    """Like clean_fba_id, but an Amazon destination must have one (to be saved)."""
+    fba = clean_fba_id(value, destination)
+    if destination in AMAZON_DESTINATIONS and not fba:
+        raise ShipmentError(f"{label}: enter the FBA shipment ID (from Seller Central; it starts with FBA).")
+    return fba
 
 
 def arrival_note(eta: date | None, today: date) -> tuple[str, bool]:
@@ -475,18 +485,32 @@ def transit_units(session: Session, sku_ids: Sequence[int]) -> dict[int, int]:
         if destination in AMAZON_DESTINATIONS and fba_id and amazon_status in AMAZON_INBOUND_STATUSES:
             continue
         totals[sku_id] += units
-    # DDP orders have no shipments: once Ready for shipment, all their units are on the way
-    # (to the destinations in the planned split) until the order is completed.
-    for sku_id, units in session.execute(
-        select(PurchaseOrderLine.sku_id, PurchaseOrderLine.units)
+    # DDP orders have no shipments: once Ready for shipment, their units are on the way, less
+    # those on delivery destinations already received or that Amazon already counts as
+    # inbound (the same as shipment legs). Units on no destination still count, so nothing
+    # drops out of the pipeline.
+    ddp_left: dict[tuple[int, int], int] = defaultdict(int)  # (order id, sku id) -> units
+    ready_ddp = (PurchaseOrder.status == "ready_for_shipment", PurchaseOrder.incoterm == "DDP")
+    for order_id, sku_id, units in session.execute(
+        select(PurchaseOrderLine.order_id, PurchaseOrderLine.sku_id, PurchaseOrderLine.units)
         .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderLine.order_id)
-        .where(
-            PurchaseOrderLine.sku_id.in_(sku_ids),
-            PurchaseOrder.status == "ready_for_shipment",
-            PurchaseOrder.incoterm == "DDP",
-        )
+        .where(PurchaseOrderLine.sku_id.in_(sku_ids), *ready_ddp)
     ):
-        totals[sku_id] += units
+        ddp_left[(order_id, sku_id)] += units
+    for order_id, sku_id, units, destination, fba_id, amazon_status, received_at in session.execute(
+        select(
+            DdpDestination.order_id, DdpDestinationLine.sku_id, DdpDestinationLine.units, DdpDestination.destination,
+            DdpDestination.fba_shipment_id, DdpDestination.amazon_status, DdpDestination.received_at,
+        )
+        .join(DdpDestination, DdpDestination.id == DdpDestinationLine.destination_id)
+        .join(PurchaseOrder, PurchaseOrder.id == DdpDestination.order_id)
+        .where(DdpDestinationLine.sku_id.in_(sku_ids), *ready_ddp)
+    ):
+        amazon_counts_it = destination in AMAZON_DESTINATIONS and fba_id and amazon_status in AMAZON_INBOUND_STATUSES
+        if received_at is not None or amazon_counts_it:
+            ddp_left[(order_id, sku_id)] -= units
+    for (_, sku_id), units in ddp_left.items():
+        totals[sku_id] += max(units, 0)
     return totals
 
 
@@ -509,6 +533,22 @@ def missing_fba_ids(session: Session, sku_ids: Sequence[int]) -> dict[int, list[
         .order_by(Shipment.id)
     )
     for sku_id, number in rows:
+        if number not in found[sku_id]:
+            found[sku_id].append(number)
+    # DDP orders: Amazon delivery destinations not yet received without an FBA ID.
+    for sku_id, number in session.execute(
+        select(DdpDestinationLine.sku_id, PurchaseOrder.po_number)
+        .join(DdpDestination, DdpDestination.id == DdpDestinationLine.destination_id)
+        .join(PurchaseOrder, PurchaseOrder.id == DdpDestination.order_id)
+        .where(
+            DdpDestinationLine.sku_id.in_(sku_ids),
+            PurchaseOrder.status.in_(("in_production", "ready_for_shipment")),
+            DdpDestination.destination.in_(AMAZON_DESTINATIONS),
+            DdpDestination.fba_shipment_id.is_(None),
+            DdpDestination.received_at.is_(None),
+        )
+        .order_by(PurchaseOrder.id)
+    ):
         if number not in found[sku_id]:
             found[sku_id].append(number)
     return found
@@ -548,33 +588,23 @@ def destination_marketplace(destination: str) -> str | None:
 
 
 def known_address(session: Session, fc_code: str) -> str | None:
-    """The address last used for this Amazon fulfilment centre, if any leg had one."""
-    return session.scalar(
+    """The address last used for this Amazon fulfilment centre, on a shipment leg or a DDP
+    delivery destination, if any."""
+    found = session.scalar(
         select(ShipmentLeg.address)
         .where(ShipmentLeg.fc_code == fc_code, ShipmentLeg.address.is_not(None), ShipmentLeg.address != "")
         .order_by(ShipmentLeg.id.desc())
         .limit(1)
     )
+    return found or session.scalar(
+        select(DdpDestination.address)
+        .where(DdpDestination.fc_code == fc_code, DdpDestination.address.is_not(None), DdpDestination.address != "")
+        .order_by(DdpDestination.id.desc())
+        .limit(1)
+    )
 
 
-# ---------------------------------------------------------------- DDP orders, deleting
-
-
-def ddp_storage_in(session: Session, order: PurchaseOrder, user: User | None) -> int:
-    """A DDP order completed: its units planned for Private UK go into storage (Amazon-bound
-    units are left to Amazon's own inbound figures). Returns units added."""
-    added = 0
-    for line in order.lines:
-        units = line.split_private_uk or 0
-        if units > 0:
-            session.add(StorageMovement(
-                sku_id=line.sku_id, type="received", quantity=units, order_id=order.id,
-                created_by=user.id if user else None, note=f"DDP order {order.po_number} completed",
-            ))
-            added += units
-    if added:
-        log(order, "storage", f"{added:,} units (planned for Private UK) added to storage", user)
-    return added
+# ---------------------------------------------------------------- deleting
 
 
 def _net_storage(session: Session, *conditions) -> dict[int, int]:
@@ -587,32 +617,6 @@ def _net_storage(session: Session, *conditions) -> dict[int, int]:
     ):
         totals[sku_id] += quantity
     return {sku_id: units for sku_id, units in totals.items() if units}
-
-
-def ddp_storage_out(session: Session, order: PurchaseOrder, user: User | None, note: str) -> int:
-    """Undo the storage a DDP order added (e.g. when a super admin moves it back from
-    Completed). Adds reversing ledger entries; returns units removed."""
-    session.flush()
-    removed = 0
-    for sku_id, units in _net_storage(session, StorageMovement.order_id == order.id).items():
-        session.add(StorageMovement(
-            sku_id=sku_id, type="adjust", quantity=-units, order_id=order.id,
-            created_by=user.id if user else None, note=note,
-        ))
-        removed += units
-    if removed:
-        log(order, "storage", f"{removed:,} units taken back out of storage", user)
-    return removed
-
-
-def after_status_change(session: Session, order: PurchaseOrder, old: str | None, user: User | None) -> None:
-    """Keep storage right when a DDP order enters or leaves Completed."""
-    if not order.is_ddp or old == order.status:
-        return
-    if order.status == "completed":
-        ddp_storage_in(session, order, user)
-    elif old == "completed":
-        ddp_storage_out(session, order, user, f"Reversed: {order.po_number} moved back from Completed")
 
 
 def _reverse_storage(session: Session, conditions: list, user: User | None, note: str) -> dict[int, int]:
@@ -629,7 +633,7 @@ def _reverse_storage(session: Session, conditions: list, user: User | None, note
 
 def reverse_order_storage(session: Session, order: PurchaseOrder, user: User | None) -> dict[int, int]:
     """Before deleting an order: reverse every unit its received Private UK legs (and, for
-    DDP, its completion) added to storage, so stock stays correct. The reversing entries
+    DDP, its received Private UK delivery destinations) added to storage, so stock stays correct. The reversing entries
     stay in the ledger; links to the deleted order and shipments are cleared.
     Returns sku_id -> units removed."""
     session.flush()

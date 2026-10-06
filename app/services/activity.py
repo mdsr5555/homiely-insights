@@ -100,8 +100,15 @@ def order_snapshot(order: PurchaseOrder) -> dict[str, object]:
         "Label notes": order.label_notes,
         "Customisation": order.customisation,
     }
-    for destination, label in SHIPMENT_DESTINATIONS.items():
-        snap[f"DDP address ({label})"] = order.ddp_address(destination)
+    snap["Labelling fee"] = order.labelling_fee
+    snap["Platform fee"] = order.platform_fee
+    for n, d in enumerate(order.ddp_destinations, 1):
+        name = f"DDP destination {n} ({d.destination_label})"
+        snap[name] = f"{d.total_units:,} units"
+        snap[f"{name} address"] = d.address
+        snap[f"{name} FBA shipment ID"] = d.fba_shipment_id
+        for line in d.lines:
+            snap[f"{name} {line.sku.seller_sku if line.sku else line.sku_id}"] = line.units
     snap["DDP dispatch date"] = order.ddp_dispatch_date
     snap["DDP ETA"] = order.ddp_eta
     lines = _line_snapshot(order)

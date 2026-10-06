@@ -17,7 +17,9 @@ from app.models import (
     AMAZON_DESTINATIONS,
     TRANSIT_STATUSES,
     DailySales,
+    DdpDestination,
     InventorySnapshot,
+    PurchaseOrder,
     Shipment,
     ShipmentLeg,
     Sku,
@@ -207,7 +209,7 @@ def _sync_inventory() -> int:
 
 def refresh_amazon_inbound() -> int:
     """Ask Amazon (Fulfillment Inbound API) about the Amazon legs of our shipments still on
-    the way that have an FBA shipment ID.
+    the way that have an FBA shipment ID, and the Amazon delivery destinations of DDP orders.
 
     Once Amazon counts a leg as inbound (shipped or later), its units are in Amazon's Inbound
     figure, so the Stock tab's Transit leaves them out. The leg's FC code is filled in too.
@@ -216,7 +218,7 @@ def refresh_amazon_inbound() -> int:
     """
     updated = 0
     with session_scope() as session:
-        legs = session.scalars(
+        legs: list = session.scalars(
             select(ShipmentLeg)
             .join(Shipment, Shipment.id == ShipmentLeg.shipment_id)
             .where(
@@ -226,7 +228,19 @@ def refresh_amazon_inbound() -> int:
                 ShipmentLeg.fba_shipment_id.is_not(None),
             )
         ).all()
-        by_marketplace: dict[str, list[ShipmentLeg]] = {}
+        legs = list(legs)
+        # DDP orders: Amazon delivery destinations not yet received.
+        legs += session.scalars(
+            select(DdpDestination)
+            .join(PurchaseOrder, PurchaseOrder.id == DdpDestination.order_id)
+            .where(
+                PurchaseOrder.status.in_(("in_production", "ready_for_shipment")),
+                DdpDestination.received_at.is_(None),
+                DdpDestination.destination.in_(AMAZON_DESTINATIONS),
+                DdpDestination.fba_shipment_id.is_not(None),
+            )
+        ).all()
+        by_marketplace: dict[str, list] = {}
         for leg in legs:
             by_marketplace.setdefault(destination_marketplace(leg.destination), []).append(leg)
         for marketplace, items in by_marketplace.items():
