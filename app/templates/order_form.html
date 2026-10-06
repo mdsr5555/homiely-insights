@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_order_line.html" import order_line %}
+{% from "_ddp_destination.html" import ddp_row, received_row %}
 {% from "_icons.html" import icon %}
 {% block title %}{{ ('Move to production: ' if mode == 'submit' else 'Edit ') ~ order.po_number }} · Homiely Insights{% endblock %}
 {% block content %}
@@ -8,7 +9,7 @@
 
 <a href="/orders/{{ order.id }}" class="text-sm text-slate-500 hover:underline">← {{ order.po_number }}</a>
 <h1 class="text-2xl font-semibold mt-2 mb-1">{{ ('Move to production: ' if mode == 'submit' else 'Edit ') ~ order.po_number }}</h1>
-{% if locked %}<div class="mb-4 rounded-lg px-4 py-3 text-sm bg-slate-50 text-slate-700 border border-slate-200">This order has been submitted, so its supplier, currency, incoterm, unit prices, deposit and payment dates are read-only for you (admins can change them). You can still change units, packing, the split, dates, notes and files.</div>{% endif %}
+{% if locked %}<div class="mb-4 rounded-lg px-4 py-3 text-sm bg-slate-50 text-slate-700 border border-slate-200">This order has been submitted, so its supplier, currency, incoterm, unit prices, fees, deposit and payment dates are read-only for you (admins can change them). You can still change units, packing, the split, delivery destinations, dates, notes and files.</div>{% endif %}
 <p class="text-sm text-slate-500 mb-4">
   {% if mode == 'submit' %}Fill in the supplier, prices, payments and packing details, then <strong class="font-medium">Submit order</strong> to move it to In production.{% if order.target_unit_price is not none or order.target_date %} Targets: {% if order.target_unit_price is not none %}unit price {{ order.target_unit_price|plain }}{% endif %}{% if order.target_unit_price is not none and order.target_date %}, {% endif %}{% if order.target_date %}by {{ order.target_date|shortdate }}{% endif %}.{% endif %}
   {% else %}Change the order's details. Its status only changes with the buttons on the order page.{% endif %}
@@ -34,8 +35,7 @@
         <select id="supplier_id" name="supplier_id" required class="{{ input }} !mt-0 flex-1 disabled:bg-slate-50" {{ 'disabled' if locked }}>
           <option value="">Choose a supplier…</option>
           {% for s in suppliers %}
-          <option value="{{ s.id }}" data-currency="{{ s.default_currency or '' }}" data-days="{{ s.default_production_days or '' }}"
-                  {{ 'selected' if s.id|string == h.supplier_id }}>{{ s.name }}{{ ' (deactivated)' if not s.active }}</option>
+          <option value="{{ s.id }}" {{ 'selected' if s.id|string == h.supplier_id }}>{{ s.name }}{{ ' (deactivated)' if not s.active }}</option>
           {% endfor %}
         </select>
         {% if can(me, 'suppliers') and not locked %}
@@ -54,7 +54,7 @@
       </select></label>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Expected ready date</span>
       <input id="expected_ready_date" type="date" name="expected_ready_date" value="{{ h.expected_ready_date }}" class="{{ input }}">
-      <span class="block text-xs text-slate-500 mt-0.5">Filled in from the supplier's production days; change it if you know better.</span></label>
+      <span class="block text-xs text-slate-500 mt-0.5">When the supplier says the goods will be ready.</span></label>
   </section>
 
   {# ---------------- Lines ---------------- #}
@@ -68,7 +68,7 @@
       <button type="button" id="add-line" {{ 'hidden' if locked }} class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm text-emerald-700 hover:bg-emerald-50">{{ icon('plus', 'w-4 h-4') }} Add line</button>
       <p class="ml-auto text-sm" aria-live="polite">
         <span id="total-units" class="font-semibold tabular-nums">0</span> units ·
-        Order total <span id="total-value" class="text-lg font-semibold tabular-nums">–</span>
+        Goods total <span id="goods-value" class="text-lg font-semibold tabular-nums">–</span>
       </p>
     </div>
   </section>
@@ -76,6 +76,19 @@
   {# ---------------- Payments ---------------- #}
   <fieldset {{ 'disabled' if locked }} class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 sm:grid-cols-2 min-w-0">
     <h2 class="sm:col-span-2 text-lg font-semibold">Payments</h2>
+    {% for name, label in (('labelling_fee', 'Labelling fee'), ('platform_fee', 'Platform fee (e.g. Alibaba)')) %}
+    <label class="block min-w-0"><span class="text-sm text-slate-600">{{ label }}</span>
+      <span class="relative mt-1 block"><span data-currency-symbol class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-sm text-slate-500">$</span>
+        <input id="{{ name }}" name="{{ name }}" value="{{ h[name] or '0' }}" type="number" min="0" step="0.01" inputmode="decimal" data-fee
+               class="{{ input }} !mt-0 pl-7"></span></label>
+    {% endfor %}
+    <p class="sm:col-span-2 -mt-1 text-xs text-slate-500">Rarely used: leave at 0 unless the supplier charges for labelling or the platform adds a fee. In the order currency; added to the order total.</p>
+    <div class="sm:col-span-2 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm tabular-nums grid gap-0.5">
+      <div class="flex justify-between gap-2"><span>Goods</span><span id="breakdown-goods">–</span></div>
+      <div class="flex justify-between gap-2" id="breakdown-labelling-row"><span>Labelling fee</span><span id="breakdown-labelling">–</span></div>
+      <div class="flex justify-between gap-2" id="breakdown-platform-row"><span>Platform fee</span><span id="breakdown-platform">–</span></div>
+      <div class="flex justify-between gap-2 font-semibold border-t border-slate-200 pt-0.5"><span>Order total</span><span id="total-value">–</span></div>
+    </div>
     <div class="min-w-0">
       <span class="text-sm text-slate-600">Deposit</span>
       <div class="mt-1 flex gap-2">
@@ -97,7 +110,7 @@
     <div class="min-w-0">
       <span class="text-sm text-slate-600">Balance</span>
       <div class="mt-1 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 font-semibold tabular-nums" id="balance-amount">–</div>
-      <span class="block text-xs text-slate-500 mt-0.5">Order total minus the deposit.</span>
+      <span class="block text-xs text-slate-500 mt-0.5">Order total (goods and fees) minus the deposit.</span>
     </div>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Balance paid on</span>
       <input id="balance_paid_date" type="date" name="balance_paid_date" value="{{ h.balance_paid_date }}" min="{{ h.deposit_paid_date or h.order_date }}" class="{{ input }}">
@@ -128,16 +141,18 @@
         {% endfor %}
       </div>
     </fieldset>
-    <div id="ddp-addresses" class="grid gap-2" {{ 'hidden' if h.incoterm != 'DDP' }}>
-      <p class="text-xs text-slate-500">With DDP the supplier delivers, so there are no shipments to create. Give a full delivery address (with postcode) for each destination in the planned split. When the order is marked ready for shipment you'll be asked for the dispatch date and ETA, and its units count as Transit until it's completed.</p>
-      <div class="grid gap-2 sm:grid-cols-3">
-        {% for code, label in destinations.items() %}
-        <label class="block min-w-0" data-ddp-address="{{ code }}"><span class="text-sm text-slate-600">Deliver to {{ label }}</span>
-          <textarea name="ddp_address_{{ code }}" rows="4" maxlength="1000" class="{{ input }}"
-                    placeholder="{{ 'Our address (from the company profile)' if code == 'private_uk' else 'Amazon warehouse address, with ' ~ ('code postal' if code == 'amazon_fr' else 'postcode') }}">{{ h['ddp_address_' ~ code] }}</textarea></label>
-        {% endfor %}
+    {# DDP: where the supplier delivers. Its own fieldset, so inventory managers can still change
+       it when the commercial terms are locked; disabled (not checked or sent) unless DDP. #}
+    <fieldset id="ddp-destinations" class="grid gap-2 min-w-0" {{ 'hidden disabled' if h.incoterm != 'DDP' }}>
+      <legend class="text-sm font-medium text-slate-700">Delivery destinations</legend>
+      <p class="text-xs text-slate-500">With DDP the supplier delivers, so there are no shipments to create. Add each place it delivers to and the units per SKU (filled in from the planned split). Amazon destinations need their FBA shipment ID; Private UK starts with our address from the company profile. Once the order is ready for shipment the units count as Transit until each destination is received.</p>
+      <div id="ddp-rows" class="grid gap-2">
+        {% for row in ddp_rows %}{% if row.received %}{{ received_row(row) }}{% else %}{{ ddp_row(row, ddp_skus, destinations, amazon_destinations, input) }}{% endif %}{% endfor %}
       </div>
-    </div>
+      <template id="ddp-template">{{ ddp_row({'index': '__i__', 'id': '', 'destination': 'amazon_uk', 'address': '', 'fba': '', 'fc_code': '', 'units': {}}, ddp_skus, destinations, amazon_destinations, input) }}</template>
+      <div><button type="button" id="add-ddp" class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm text-emerald-700 hover:bg-emerald-50">{{ icon('plus', 'w-4 h-4') }} Add destination</button></div>
+      <p class="text-xs text-slate-500">SKUs added to the lines just now appear here once the order is saved.</p>
+    </fieldset>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Customisation</span>
       <textarea name="customisation" rows="3" maxlength="5000" class="{{ input }}" placeholder="Logo, flyer or insert, custom packaging…">{{ h.customisation }}</textarea></label>
   </section>
@@ -175,10 +190,6 @@
       <input name="company" maxlength="200" class="{{ input }}"></label>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Contact person</span>
       <input name="contact_person" maxlength="200" class="{{ input }}"></label>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Default currency</span>
-      <select name="default_currency" class="{{ input }}"><option value="">Not set</option>{% for c in currencies %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select></label>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Production days</span>
-      <input name="default_production_days" type="number" min="0" max="1000" step="1" inputmode="numeric" class="{{ input }}"></label>
     <p class="sm:col-span-2 text-xs text-slate-500">You can add the address and other details later on the Suppliers page.</p>
     <div class="sm:col-span-2 flex justify-end gap-2">
       <button type="button" data-close class="rounded-lg border border-slate-300 px-4 py-2 text-slate-700 hover:bg-slate-50">Cancel</button>
@@ -196,9 +207,6 @@
   const currency = document.getElementById("currency");
   const supplier = document.getElementById("supplier_id");
   const orderDate = document.getElementById("order_date");
-  const ready = document.getElementById("expected_ready_date");
-  let readyTouched = ready.value !== "";
-  let currencyTouched = currency.value !== "";
 
   const num = (el) => { const v = parseFloat(el && el.value); return isNaN(v) ? 0 : v; };
   const money = (v) => (symbols[currency.value] || "") + v.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -228,6 +236,16 @@
       }
     });
     document.getElementById("total-units").textContent = units.toLocaleString("en-GB");
+    // The order total (and so the deposit and balance) includes the fees.
+    const labelling = num(document.getElementById("labelling_fee"));
+    const platform = num(document.getElementById("platform_fee"));
+    document.getElementById("goods-value").textContent = money(total);
+    document.getElementById("breakdown-goods").textContent = money(total);
+    document.getElementById("breakdown-labelling").textContent = money(labelling);
+    document.getElementById("breakdown-platform").textContent = money(platform);
+    document.getElementById("breakdown-labelling-row").hidden = !labelling;
+    document.getElementById("breakdown-platform-row").hidden = !platform;
+    total += labelling + platform;
     document.getElementById("total-value").textContent = money(total);
     const dv = num(document.getElementById("deposit_value"));
     const deposit = document.getElementById("deposit_type").value === "percent" ? total * Math.min(dv, 100) / 100 : Math.min(dv, total);
@@ -235,22 +253,6 @@
     document.getElementById("balance-amount").textContent = money(total - (dv ? deposit : 0));
   }
 
-  function setReadyDefault() {
-    const opt = supplier.selectedOptions[0];
-    const days = opt && parseInt(opt.dataset.days, 10);
-    if (readyTouched || !days || !orderDate.value) return;
-    const d = new Date(orderDate.value + "T00:00:00Z");
-    d.setUTCDate(d.getUTCDate() + days);
-    ready.value = d.toISOString().slice(0, 10);
-  }
-
-  supplier.addEventListener("change", () => {
-    const opt = supplier.selectedOptions[0];
-    if (!currencyTouched && opt && opt.dataset.currency) currency.value = opt.dataset.currency;
-    setReadyDefault();
-    recalc();
-  });
-  orderDate.addEventListener("change", setReadyDefault);
 
   // Payment dates: not before the order date; the balance not before the deposit either.
   const depositPaid = document.getElementById("deposit_paid_date");
@@ -265,8 +267,7 @@
   }
   [orderDate, depositPaid, balancePaid].forEach((el) => el.addEventListener("change", setPaymentMins));
   setPaymentMins();
-  ready.addEventListener("input", () => { readyTouched = ready.value !== ""; });
-  currency.addEventListener("change", () => { currencyTouched = true; recalc(); });
+  currency.addEventListener("change", recalc);
 
   // Currency symbols inside the price fields; % or the symbol for the deposit.
   function symbolsUpdate() {
@@ -279,24 +280,103 @@
   document.getElementById("add-line").addEventListener("click", () => setTimeout(symbolsUpdate));
   symbolsUpdate();
 
-  // Free delivery to the forwarder only matters for EXW; DDP needs delivery addresses.
+  // Free delivery to the forwarder only matters for EXW; DDP needs delivery destinations
+  // (disabled otherwise, so they're neither checked nor sent).
+  const ddpBox = document.getElementById("ddp-destinations");
   function incotermUpdate() {
     const picked = form.querySelector("[data-incoterm]:checked");
     document.getElementById("free-delivery").hidden = !picked || picked.value !== "EXW";
-    document.getElementById("ddp-addresses").hidden = !picked || picked.value !== "DDP";
+    const isDdp = !!picked && picked.value === "DDP";
+    ddpBox.hidden = !isDdp;
+    ddpBox.disabled = !isDdp;
   }
   form.querySelectorAll("[data-incoterm]").forEach((r) => r.addEventListener("change", incotermUpdate));
 
-  // DDP: one address box per destination the planned split uses.
-  function ddpUpdate() {
-    const used = new Set();
-    lines.querySelectorAll("[data-split][data-dest]").forEach((s) => { if (num(s) > 0) used.add(s.dataset.dest); });
-    form.querySelectorAll("[data-ddp-address]").forEach((box) => {
-      box.hidden = !used.has(box.dataset.ddpAddress) && !box.querySelector("textarea").value.trim();
+  // DDP delivery destinations: add / remove, Amazon fields, our address for Private UK.
+  const ddpRows = document.getElementById("ddp-rows");
+  const amazonDestinations = {{ amazon_destinations|list|tojson }};
+  const ourAddress = {{ company_address|tojson }};
+  let ddpNext = 1000;
+  function ddpRefresh() {
+    ddpRows.querySelectorAll("[data-ddp-row]").forEach((row, n) => {
+      row.querySelector("[data-ddp-number]").textContent = n + 1;
+      const isAmazon = amazonDestinations.includes(row.querySelector("[data-ddp-destination]").value);
+      row.querySelector("[data-ddp-amazon]").hidden = !isAmazon;
+      row.querySelector("[data-ddp-fba]").required = isAmazon;
+      row.querySelector("[data-ddp-address-label]").textContent = isAmazon ? "Fulfilment centre address" : "Delivery address";
     });
   }
-  form.addEventListener("input", ddpUpdate);
-  ddpUpdate();
+  document.getElementById("add-ddp").addEventListener("click", () => {
+    const html = document.getElementById("ddp-template").innerHTML.replaceAll("__i__", String(ddpNext++));
+    ddpRows.insertAdjacentHTML("beforeend", html);
+    ddpRefresh();
+  });
+  ddpRows.addEventListener("click", async (e) => {
+    const remove = e.target.closest("[data-remove-ddp]");
+    if (remove) { remove.closest("[data-ddp-row]").remove(); ddpRefresh(); return; }
+    const lookup = e.target.closest("[data-ddp-lookup]");
+    if (!lookup) return;
+    const row = lookup.closest("[data-ddp-row]");
+    const message = row.querySelector("[data-ddp-message]");
+    const fba = row.querySelector("[data-ddp-fba]").value.trim();
+    message.textContent = "Asking Amazon…";
+    try {
+      const params = new URLSearchParams({ fba_id: fba, destination: row.querySelector("[data-ddp-destination]").value });
+      const response = await fetch("/shipments/fba-lookup?" + params, { headers: { Accept: "application/json" } });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Amazon didn't answer.");
+      row.querySelector("[data-ddp-fba]").value = data.fba_id;
+      row.querySelector("[data-ddp-fc]").value = data.fc_code || "";
+      const address = row.querySelector("[data-ddp-address]");
+      if (data.address && !address.value.trim()) address.value = data.address;
+      message.textContent = "Fulfilment centre " + (data.fc_code || "unknown") + (data.address ? "; address filled in from an earlier delivery." : ": type its address.");
+    } catch (err) {
+      message.textContent = (err.message || "Couldn't look it up") + " Type the address instead.";
+    }
+  });
+  ddpRows.addEventListener("change", (e) => {
+    const select = e.target.closest("[data-ddp-destination]");
+    if (!select) return;
+    const address = select.closest("[data-ddp-row]").querySelector("[data-ddp-address]");
+    if (select.value === "private_uk" && !address.value.trim()) address.value = ourAddress;
+    ddpRefresh();
+  });
+
+  // Until someone changes a destination by hand, the rows follow the planned split: one per
+  // destination it uses, with its units per SKU.
+  let ddpTouched = [...ddpRows.querySelectorAll("[data-ddp-row]")].some((row) =>
+    [...row.querySelectorAll("[data-ddp-units]")].some((u) => u.value !== "") ||
+    [...row.querySelectorAll("[data-ddp-fba]")].some((f) => f.value !== ""));
+  ddpRows.addEventListener("input", () => { ddpTouched = true; });
+  ddpRows.addEventListener("click", (e) => { if (e.target.closest("[data-remove-ddp]")) ddpTouched = true; });
+  document.getElementById("add-ddp").addEventListener("click", () => { ddpTouched = true; });
+  function ddpFromSplit() {
+    if (ddpTouched) return;
+    const plan = {};  // destination -> sku id -> units
+    lines.querySelectorAll("[data-line]").forEach((line) => {
+      const sku = (line.querySelector('[name="line_sku"]') || {}).value;
+      line.querySelectorAll("[data-split][data-dest]").forEach((s) => {
+        const units = num(s);
+        if (!sku || !units) return;
+        plan[s.dataset.dest] = plan[s.dataset.dest] || {};
+        plan[s.dataset.dest][sku] = (plan[s.dataset.dest][sku] || 0) + units;
+      });
+    });
+    const used = ["amazon_uk", "amazon_fr", "private_uk"].filter((d) => plan[d]);
+    if (!used.length) return;
+    ddpRows.querySelectorAll("[data-ddp-row]").forEach((row) => row.remove());
+    used.forEach((destination) => {
+      ddpRows.insertAdjacentHTML("beforeend", document.getElementById("ddp-template").innerHTML.replaceAll("__i__", String(ddpNext++)));
+      const row = ddpRows.lastElementChild;
+      row.querySelector("[data-ddp-destination]").value = destination;
+      if (destination === "private_uk") row.querySelector("[data-ddp-address]").value = ourAddress;
+      row.querySelectorAll("[data-ddp-units]").forEach((u) => { u.value = plan[destination][u.dataset.sku] || ""; });
+    });
+    ddpRefresh();
+  }
+  lines.addEventListener("input", ddpFromSplit);
+  form.querySelectorAll("[data-incoterm]").forEach((r) => r.addEventListener("change", ddpFromSplit));
+  ddpRefresh();
 
   // Label notes: rebuilt from the chosen SKUs until someone edits the box by hand.
   const skuLabels = {{ sku_labels|tojson }};
@@ -367,10 +447,7 @@
         const response = await fetch("/suppliers/quick", { method: "POST", body: new FormData(quick), headers: { Accept: "application/json" } });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Couldn't add the supplier.");
-        const option = new Option(data.name, data.id, true, true);
-        option.dataset.currency = data.currency || "";
-        option.dataset.days = data.production_days || "";
-        supplier.add(option);
+        supplier.add(new Option(data.name, data.id, true, true));
         supplier.dispatchEvent(new Event("change", { bubbles: true }));
         dialog.close();
       } catch (err) {
@@ -381,7 +458,6 @@
   }
 
   window.homielyPicker && window.homielyPicker.initAll(lines);
-  setReadyDefault();
   recalc();
 })();
 </script>

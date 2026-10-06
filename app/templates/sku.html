@@ -2,7 +2,7 @@
 {% from "_macros.html" import stock_table, sku_image, status_dot, channel_sales_table, order_status_badge, shipment_status_badge %}
 {% block title %}{{ sku.seller_sku }} · Homiely Insights{% endblock %}
 {% block content %}
-<a href="/products" class="text-sm text-slate-500 hover:underline">← Products</a>
+{% if can(me, 'products') %}<a href="/products" class="text-sm text-slate-500 hover:underline">← Products</a>{% else %}<a href="/stock" class="text-sm text-slate-500 hover:underline">← Stock</a>{% endif %}
 
 <div class="flex items-start gap-4 mt-2">
   {{ sku_image(sku, "w-20 h-20 sm:w-28 sm:h-28") }}

@@ -38,12 +38,14 @@
       <textarea name="leg-{{ i }}-address" rows="4" maxlength="1000" data-leg-address class="{{ input }}"
                 placeholder="Full address with postcode">{{ leg.address }}</textarea></label>
     <div class="grid gap-2 grid-cols-[1fr_auto] items-end" data-amazon-only {{ 'hidden' if not amazon }}>
-      <label class="block min-w-0"><span class="text-sm text-slate-600">FBA shipment ID</span>
-        <input name="leg-{{ i }}-fba" value="{{ leg.fba }}" maxlength="20" placeholder="e.g. FBA15K2X9QZ1" autocomplete="off" data-leg-fba class="{{ input }} font-mono uppercase"></label>
+      <label class="block min-w-0"><span class="text-sm text-slate-600">FBA shipment ID <span class="text-red-600" aria-hidden="true">*</span></span>
+        <input name="leg-{{ i }}-fba" value="{{ leg.fba }}" maxlength="20" placeholder="e.g. FBA15K2X9QZ1" autocomplete="off" data-leg-fba
+               pattern="[Ff][Bb][Aa][0-9A-Za-z]{5,17}" title="Starts with FBA, like FBA15K2X9QZ1 (from Seller Central)" {{ 'required' if amazon }}
+               class="{{ input }} font-mono uppercase"></label>
       <button type="button" data-fba-lookup class="rounded-lg border border-slate-300 px-3 text-sm hover:bg-slate-50" title="Ask Amazon for the FC code (and fill in an address used before for it)">Look up</button>
       <label class="block min-w-0"><span class="text-sm text-slate-600">FC code</span>
         <input name="leg-{{ i }}-fc_code" value="{{ leg.fc_code }}" maxlength="10" placeholder="e.g. BHX4" autocomplete="off" data-leg-fc class="{{ input }} font-mono uppercase"></label>
-      <p class="col-span-2 text-xs text-slate-500" data-fba-message>Without an FBA shipment ID these units stay in Transit (and may also show in Amazon's Inbound).</p>
+      <p class="col-span-2 text-xs text-slate-500" data-fba-message>Required for Amazon: from Seller Central, it starts with FBA. Look up fills in the FC code (and an address used before for it).</p>
     </div>
   </div>
 

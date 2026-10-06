@@ -51,9 +51,6 @@
         <p class="text-xs text-slate-500 break-words">
           {% if s.email %}<a href="mailto:{{ s.email }}" class="underline">{{ s.email }}</a>{% endif %}
           {% if s.phone %}{{ ' · ' if s.email }}{{ s.phone }}{% endif %}
-          {% if s.type == 'goods' and (s.default_currency or s.default_production_days) %}
-          {{ ' · ' if s.email or s.phone }}{{ s.default_currency or '' }}{% if s.default_production_days %}{{ ', ' if s.default_currency }}{{ s.default_production_days }} days to make{% endif %}
-          {% endif %}
         </p>
       </div>
       <div class="flex shrink-0 items-center gap-1">

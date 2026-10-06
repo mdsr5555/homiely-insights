@@ -141,6 +141,7 @@
         fmt(units, 0) + " units · " + fmt(t.cartons, 0) + " cartons · " + fmt(t.kg, 1) + " kg · " + fmt(t.cbm, 3) + " m³";
       const isAmazon = amazon.includes(leg.querySelector("[data-leg-destination]").value);
       leg.querySelector("[data-amazon-only]").hidden = !isAmazon;
+      leg.querySelector("[data-leg-fba]").required = isAmazon;  // required for Amazon destinations
     });
     document.getElementById("shipment-totals").textContent =
       "Whole shipment: " + fmt(all.cartons, 0) + " cartons · " + fmt(all.kg, 1) + " kg · " + fmt(all.cbm, 3) + " m³";

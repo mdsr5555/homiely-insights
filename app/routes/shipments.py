@@ -2,7 +2,9 @@
 one or more destination legs (PLAN.md sections 6 and 9).
 
 Everyone can view shipments, and everyone can create, edit and receive them. Super admins
-and admins can also cancel a shipment; only super admins can delete one.
+and admins can also cancel a shipment; only super admins can delete one. Every Amazon
+destination needs its FBA shipment ID to be saved. The order's Asana task hears about each
+shipment created, changed or received.
 """
 import re
 from datetime import date
@@ -32,7 +34,7 @@ from app.models import (
     Supplier,
     User,
 )
-from app.services import amazon
+from app.services import amazon, asana
 from app.services.accounts import can
 from app.services.activity import changes, log, shipment_snapshot
 from app.services.addresses import address_problem, company_address
@@ -62,6 +64,7 @@ from app.services.shipments import (
     parse_tracking,
     receive_leg,
     remaining_by_sku,
+    required_fba_id,
     set_leg_status,
     sync_order_shipped,
     tracking_url,
@@ -347,7 +350,7 @@ def _parse_leg(raw: dict, n: int, dispatch: date | None, shipment_eta: date | No
         destination=destination,
         address=address,
         fc_code=fc_code if destination in AMAZON_DESTINATIONS else None,
-        fba_shipment_id=clean_fba_id(raw["fba"], destination),
+        fba_shipment_id=required_fba_id(raw["fba"], destination, label),
         courier=courier,
         eta=eta,
         tracking=parse_tracking(raw["tracking"]),
@@ -414,6 +417,18 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
     shipment.notes = header["notes"].strip() or None
     apply_legs(shipment, order, legs)
     return order
+
+
+def _asana(order: PurchaseOrder, comment: str | None, user: User) -> str | None:
+    """Tell the order's Asana task (never blocks: a failure is logged and kept for Retry Asana)."""
+    warning = asana.update(order, comment)
+    if warning:
+        log(order, "asana", warning, user)
+    return warning
+
+
+def _done(request: Request, message: str, warning: str | None) -> None:
+    flash(request, f"{message} {warning}" if warning else message, "error" if warning else "ok")
 
 
 # ---------------------------------------------------------------- list
@@ -516,7 +531,8 @@ def create_shipment(
     sync_order_shipped(order)
     legs = ", ".join(f"{leg.destination_label} ({leg.total_units:,} units)" for leg in shipment.legs)
     log(order, "shipment", f"Shipment {shipment.shipment_number} created: {legs}", user, shipment=shipment)
-    flash(request, f"Created {shipment.shipment_number} for {order.po_number}.")
+    warning = _asana(order, asana.shipment_comment(shipment, user.name or user.email, created=True), user)
+    _done(request, f"Created {shipment.shipment_number} for {order.po_number}.", warning)
     return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
 
 
@@ -574,9 +590,13 @@ def edit_shipment(
     db.flush()
     sync_order_shipped(order)
     db.refresh(shipment, ["legs"])
-    for message in changes(before, shipment_snapshot(shipment)):
+    changed = changes(before, shipment_snapshot(shipment))
+    for message in changed:
         log(order, "shipment", f"{shipment.shipment_number}: {message}", user, shipment=shipment)
-    flash(request, f"Saved {shipment.shipment_number}.")
+    warning = None
+    if changed:
+        warning = _asana(order, asana.shipment_comment(shipment, user.name or user.email, created=False), user)
+    _done(request, f"Saved {shipment.shipment_number}.", warning)
     return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
 
 
@@ -623,7 +643,8 @@ def change_leg_status(
     else:
         try:
             if set_leg_status(leg, status, user):
-                flash(request, f"{shipment.shipment_number} {leg.destination_label} is now {leg.status_label.lower()}.")
+                warning = _asana(shipment.order, None, user)  # the task's Shipments section
+                _done(request, f"{shipment.shipment_number} {leg.destination_label} is now {leg.status_label.lower()}.", warning)
         except ShipmentError as exc:
             flash(request, str(exc), "error")
     return RedirectResponse(f"/shipments/{shipment.id}#leg-{leg_id}", status_code=303)
@@ -655,12 +676,20 @@ def receive_leg_route(
         db.rollback()
         flash(request, str(exc), "error")
         return RedirectResponse(f"/shipments/{shipment_id}#leg-{leg_id}", status_code=303)
+    db.flush()
+    comment = asana.received_comment(
+        shipment.shipment_number, leg.destination_label, sum(line.received_units or 0 for line in leg.lines),
+        leg.total_units, shortfalls, user.name or user.email,
+    )
+    warning = _asana(shipment.order, comment, user)
     message = f"{shipment.shipment_number} {leg.destination_label} received."
     if leg.destination == "private_uk":
         message += " The units were added to storage."
     if shortfalls:
         message += " Shortfall: " + "; ".join(shortfalls) + "."
-    flash(request, message, "error" if shortfalls else "ok")
+    if warning:
+        message += " " + warning
+    flash(request, message, "error" if shortfalls or warning else "ok")
     return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
 
 
@@ -674,7 +703,9 @@ def cancel_shipment_route(
     except ShipmentError as exc:
         flash(request, str(exc), "error")
     else:
-        flash(request, f"{shipment.shipment_number} is cancelled; its units go back to the order as not shipped.")
+        db.flush()
+        warning = _asana(shipment.order, f"Shipment {shipment.shipment_number} cancelled (by {user.name or user.email}).", user)
+        _done(request, f"{shipment.shipment_number} is cancelled; its units go back to the order as not shipped.", warning)
     return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
 
 
@@ -691,10 +722,12 @@ def delete_shipment_route(
     if confirm.strip().upper() != shipment.shipment_number.upper():
         flash(request, f"Type {shipment.shipment_number} to confirm the delete.", "error")
         return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
-    number, order_id = shipment.shipment_number, shipment.order_id
+    number, order = shipment.shipment_number, shipment.order
+    order_id = order.id
     removed = delete_shipment(db, shipment, user)
     message = f"Deleted {number}."
     if removed:
         message += f" {sum(removed.values()):,} units were taken back out of storage."
-    flash(request, message)
+    warning = _asana(order, f"Shipment {number} deleted (by {user.name or user.email}).", user)
+    _done(request, message, warning)
     return RedirectResponse(f"/orders/{order_id}", status_code=303)

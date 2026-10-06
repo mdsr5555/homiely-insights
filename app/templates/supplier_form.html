@@ -21,8 +21,7 @@
     <div class="flex flex-wrap gap-2">
       {% for value, label in types.items() %}
       <label class="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 cursor-pointer has-[:checked]:border-emerald-500 has-[:checked]:bg-emerald-50">
-        <input type="radio" name="type" value="{{ value }}" {{ 'checked' if v.get('type', 'goods') == value }} required class="accent-emerald-600"
-               onchange="document.getElementById('goods-only').hidden = this.value !== 'goods'">
+        <input type="radio" name="type" value="{{ value }}" {{ 'checked' if v.get('type', 'goods') == value }} required class="accent-emerald-600">
         {{ label }}
       </label>
       {% endfor %}
@@ -40,23 +39,6 @@
   {{ field("email", "Email", type="email", maxlength=320) }}
   {{ field("phone", "Phone / WeChat", maxlength=100) }}
   {{ field("website", "Website / Alibaba link", type="url", maxlength=500, hint="Starts with https://") }}
-
-  <div id="goods-only" class="sm:col-span-2 grid gap-4 sm:grid-cols-2 rounded-lg bg-slate-50 p-3" {{ 'hidden' if v.get('type', 'goods') != 'goods' }}>
-    <p class="sm:col-span-2 text-xs text-slate-500">Goods suppliers only: new orders start with these.</p>
-    <label class="block min-w-0">
-      <span class="text-sm text-slate-600">Default currency</span>
-      <select name="default_currency" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white">
-        <option value="">Not set</option>
-        {% for c in currencies %}<option value="{{ c }}" {{ 'selected' if v.get('default_currency') == c }}>{{ c }}</option>{% endfor %}
-      </select>
-    </label>
-    <label class="block min-w-0">
-      <span class="text-sm text-slate-600">Production days</span>
-      <input type="number" name="default_production_days" value="{{ v.get('default_production_days', '') }}" min="0" max="1000" step="1" inputmode="numeric"
-             class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white">
-      <span class="block text-xs text-slate-500 mt-0.5">Usual days from order to ready; sets the expected ready date.</span>
-    </label>
-  </div>
 
   <label class="block min-w-0 sm:col-span-2">
     <span class="text-sm text-slate-600">Notes</span>

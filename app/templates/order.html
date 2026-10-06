@@ -30,7 +30,7 @@
     <a href="/shipments/new?order_id={{ order.id }}" class="{{ button }} bg-emerald-600 text-white font-medium hover:bg-emerald-700">{{ icon('truck', 'w-4 h-4') }} Create shipment</a>
     {% endif %}
     {% if can_work and order.status == 'ready_for_shipment' %}
-    <form method="post" action="/orders/{{ order.id }}/complete" onsubmit="return confirm('Mark {{ order.po_number }} as completed?{{ ' Its Private UK units go into storage.' if order.is_ddp }}')">
+    <form method="post" action="/orders/{{ order.id }}/complete" onsubmit="return confirm('Mark {{ order.po_number }} as completed?')">
       <button class="{{ button }} border border-emerald-300 text-emerald-800 hover:bg-emerald-50">Mark as completed</button>
     </form>
     {% endif %}
@@ -65,12 +65,16 @@
 
 {# ---------------- Asana ---------------- #}
 {% if order.asana_task_url %}
-<p class="mb-4 text-sm"><a href="{{ order.asana_task_url }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-emerald-800 underline">Open in Asana {{ icon('external', 'w-3.5 h-3.5') }}</a>
-  {% if order.asana_error %}<span class="block text-xs text-amber-800 mt-0.5">{{ order.asana_error }}</span>{% endif %}</p>
-{% elif finding or order.asana_error %}
+<p class="mb-4 text-sm"><a href="{{ order.asana_task_url }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-emerald-800 underline">Open in Asana {{ icon('external', 'w-3.5 h-3.5') }}</a></p>
+{% endif %}
+{% if order.asana_error or asana_waiting or (finding and not order.asana_task_url) %}
 <div class="mb-4 flex flex-wrap items-center gap-3 rounded-lg px-4 py-2.5 text-sm bg-amber-50 text-amber-900 border border-amber-200">
   {{ icon('alert', 'w-4 h-4') }}
-  <span class="min-w-0 flex-1">No Asana task{% if order.asana_error %}: {{ order.asana_error }}{% else %}.{% endif %}</span>
+  <span class="min-w-0 flex-1">
+    {% if not order.asana_task_url %}No Asana task{% if order.asana_error %}: {{ order.asana_error }}{% else %}.{% endif %}
+    {% else %}{{ order.asana_error or 'Asana is behind.' }}{% endif %}
+    {% if asana_waiting %}<span class="block text-xs">{{ asana_waiting }} update{{ 's' if asana_waiting != 1 }} waiting to be sent to the task.</span>{% endif %}
+  </span>
   {% if can_retry_asana %}
   <form method="post" action="/orders/{{ order.id }}/asana/retry"><button class="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-sm hover:bg-amber-100">Retry Asana</button></form>
   {% endif %}
@@ -79,7 +83,7 @@
 
 {% if all_received %}
 <div class="mb-4 rounded-lg px-4 py-3 text-sm bg-emerald-50 text-emerald-900 border border-emerald-200">
-  ✓ Every unit has been shipped and every destination of every shipment is received.{% if can_work %} Time to <strong class="font-medium">Mark as completed</strong>.{% endif %}
+  ✓ {% if order.is_ddp %}Every delivery destination has been received.{% else %}Every unit has been shipped and every destination of every shipment is received.{% endif %}{% if can_work %} Time to <strong class="font-medium">Mark as completed</strong>.{% endif %}
 </div>
 {% endif %}
 
@@ -105,15 +109,8 @@
   <h2 class="text-lg font-semibold mb-1">Delivery terms</h2>
   {% if order.incoterm %}<p><strong class="font-semibold">{{ order.incoterm }}</strong>: {{ incoterms[order.incoterm].split(': ', 1)[1] }}.</p>{% endif %}
   {% if order.incoterm == 'EXW' and order.free_delivery_to_forwarder is not none %}<p>Free delivery to our freight forwarder in China: <strong class="font-medium">{{ 'Yes' if order.free_delivery_to_forwarder else 'No' }}</strong></p>{% endif %}
-  {% if order.is_ddp %}
-  <div class="grid gap-2 sm:grid-cols-3 my-1">
-    {% for code, label in destinations.items() %}{% if order.ddp_address(code) %}
-    <div class="rounded-lg bg-slate-50 px-3 py-2"><span class="text-xs text-slate-500">Deliver to {{ label }}</span><p class="whitespace-pre-line break-words">{{ order.ddp_address(code) }}</p></div>
-    {% endif %}{% endfor %}
-  </div>
-  {% endif %}
   {% if order.is_ddp and order.ddp_dispatch_date %}<p>Dispatched {{ order.ddp_dispatch_date|shortdate }} · ETA {{ order.ddp_eta|shortdate }}{% if ddp_arrival and order.status == 'ready_for_shipment' %} · <span class="{{ 'text-red-700 font-medium' if ddp_arrival[1] }}">{{ ddp_arrival[0] }}</span>{% endif %}</p>{% endif %}
-  {% if order.is_ddp and order.status == 'ready_for_shipment' %}<p class="text-xs text-slate-500">The supplier delivers (DDP): no shipments to create. These units count as Transit until the order is completed; then units planned for Private UK go into storage.</p>{% endif %}
+  {% if order.is_ddp %}<p class="text-xs text-slate-500">The supplier delivers (DDP): no shipments to create. See <a href="#deliveries" class="underline">Delivery destinations</a>.</p>{% endif %}
   {% if order.customisation %}<div class="mt-1"><span class="text-xs text-slate-500">Customisation</span><p class="whitespace-pre-line break-words">{{ order.customisation }}</p></div>{% endif %}
 </section>
 {% endif %}
@@ -158,6 +155,48 @@
   <p class="text-xs text-slate-500 mt-3">Shipped = units on this order's shipments (cancelled ones don't count).</p>
 </section>
 
+{% if order.is_ddp and (order.ddp_destinations or not finding) %}
+{# ---------------- DDP delivery destinations ---------------- #}
+<section id="deliveries" class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
+  <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2">
+    <h2 class="text-lg font-semibold">Delivery destinations</h2>
+    {% if order.ddp_destinations %}<span class="text-sm text-slate-600 tabular-nums">{{ order.ddp_destinations|selectattr('received')|list|length }} of {{ order.ddp_destinations|length }} received</span>{% endif %}
+  </div>
+  {% if order.status == 'ready_for_shipment' %}<p class="text-xs text-slate-500 mb-2">The supplier delivers (DDP). Units count as Transit until each destination is received; Private UK units then go into storage.</p>{% endif %}
+  <div class="grid gap-3 sm:grid-cols-2">
+    {% for d in order.ddp_destinations %}
+    <div class="rounded-lg border {{ 'border-emerald-200 bg-emerald-50/40' if d.received else 'border-slate-200' }} p-3 text-sm grid gap-1.5" id="delivery-{{ d.id }}">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="font-semibold">{{ d.destination_label }}</span>
+        {% if d.received %}<span class="rounded-full bg-emerald-100 text-emerald-800 text-[11px] px-2 py-0.5">Received {{ d.received_at|shortdate if d.received_at else '' }}</span>
+        {% elif order.status == 'ready_for_shipment' %}<span class="rounded-full bg-sky-100 text-sky-800 text-[11px] px-2 py-0.5">On the way</span>{% endif %}
+        {% if d.needs_fba_id %}<span class="rounded-full bg-amber-100 text-amber-800 text-[11px] px-2 py-0.5">FBA ID missing</span>{% endif %}
+      </div>
+      <p class="whitespace-pre-line break-words text-slate-700">{{ d.address or '–' }}</p>
+      {% if d.is_amazon %}<p>FBA shipment: {% if d.fba_shipment_id %}<span class="font-mono">{{ d.fba_shipment_id }}</span>{% if d.fc_code %} · {{ d.fc_code }}{% endif %}{% if d.amazon_status %} · Amazon: <strong class="font-medium">{{ d.amazon_status|replace('_', ' ')|lower|capitalize }}</strong>{% endif %}{% else %}<span class="text-amber-800">missing: add it with Edit</span>{% endif %}</p>{% endif %}
+      <ul class="text-slate-700">
+        {% for line in d.lines %}<li><span class="font-mono">{{ line.sku.seller_sku }}</span> × {{ line.units|num }}{% if d.received %} · received {{ (line.received_units or 0)|num }}{% if (line.received_units or 0) < line.units %} <span class="text-red-700 font-medium">({{ (line.units - (line.received_units or 0))|num }} short)</span>{% endif %}{% endif %}</li>{% endfor %}
+      </ul>
+      {% if can_receive_ddp and not d.received and d.lines %}
+      <form method="post" action="/orders/{{ order.id }}/deliveries/{{ d.id }}/receive" class="mt-1 grid gap-2 rounded-lg bg-slate-50 p-2"
+            onsubmit="return confirm('Mark {{ d.destination_label }} received?{{ ' The units go into storage.' if d.destination == 'private_uk' }}')">
+        <span class="text-xs text-slate-600">Units that arrived</span>
+        {% for line in d.lines %}
+        <label class="flex items-center gap-2"><span class="font-mono text-xs flex-1 truncate">{{ line.sku.seller_sku }}</span>
+          <input type="hidden" name="line_id" value="{{ line.id }}">
+          <input name="received" value="{{ line.units }}" type="number" min="0" step="1" inputmode="numeric" required class="w-24 rounded-lg border border-slate-300 px-2 py-1 text-base sm:text-sm tabular-nums bg-white"></label>
+        {% endfor %}
+        <button class="justify-self-end rounded-lg bg-emerald-600 text-white font-medium px-3 py-1.5 text-sm hover:bg-emerald-700">Mark received</button>
+      </form>
+      {% endif %}
+    </div>
+    {% else %}
+    <p class="text-sm text-slate-500">No delivery destinations yet.{% if can_work and order.status in ('in_production', 'ready_for_shipment') %} Add them with <a href="/orders/{{ order.id }}/edit" class="underline">Edit</a>.{% endif %}</p>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
 {% if order.shipments or (order.status in ('ready_for_shipment', 'completed') and not order.is_ddp) %}
 {# ---------------- Shipments ---------------- #}
 <section id="shipments" class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
@@ -189,6 +228,14 @@
 {# ---------------- Payments ---------------- #}
 <section class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
   <h2 class="text-lg font-semibold mb-3">Payments</h2>
+  {% if order.labelling_fee or order.platform_fee %}
+  <dl class="mb-3 rounded-lg bg-slate-50 px-3 py-2 text-sm tabular-nums grid gap-0.5">
+    <div class="flex justify-between gap-2"><dt>Goods</dt><dd>{{ money(order.goods_total, c) }}</dd></div>
+    {% if order.labelling_fee %}<div class="flex justify-between gap-2"><dt>Labelling fee</dt><dd>{{ money(order.labelling_fee, c) }}</dd></div>{% endif %}
+    {% if order.platform_fee %}<div class="flex justify-between gap-2"><dt>Platform fee</dt><dd>{{ money(order.platform_fee, c) }}</dd></div>{% endif %}
+    <div class="flex justify-between gap-2 font-semibold border-t border-slate-200 pt-0.5"><dt>Order total</dt><dd>{{ money(order.total_value, c) }}</dd></div>
+  </dl>
+  {% endif %}
   <dl class="grid gap-2 text-sm sm:grid-cols-2">
     <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2">
       <dt>Deposit{% if order.deposit_value and order.deposit_type == 'percent' %} ({{ order.deposit_value|plain }}%){% endif %}</dt>
@@ -264,7 +311,7 @@
 <dialog id="ready-dialog" class="{{ dialog }}">
   <form method="post" action="/orders/{{ order.id }}/ready" class="p-4 grid gap-3 sm:grid-cols-2">
     <h2 class="sm:col-span-2 text-lg font-semibold">Mark {{ order.po_number }} ready for shipment</h2>
-    <p class="sm:col-span-2 text-sm text-slate-600">DDP: the supplier delivers. Its units count as Transit until you mark the order completed.</p>
+    <p class="sm:col-span-2 text-sm text-slate-600">DDP: the supplier delivers. Its delivery destinations then count as Transit until each is received.</p>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Dispatch date</span>
       <input type="date" name="ddp_dispatch_date" value="{{ today.isoformat() }}" required class="mt-1 w-full rounded-lg border border-slate-300 px-3 text-base sm:text-sm bg-white"></label>
     <label class="block min-w-0"><span class="text-sm text-slate-600">ETA</span>
@@ -303,7 +350,7 @@
       {% if order.shipments %}<li>its {{ order.shipments|length }} shipment{{ 's' if order.shipments|length != 1 }}: {{ order.shipments|map(attribute='shipment_number')|join(', ') }};</li>{% endif %}
       {% if order.attachments %}<li>{{ order.attachments|length }} attached file{{ 's' if order.attachments|length != 1 }};</li>{% endif %}
       {% if order.asana_task_url %}<li>its <a href="{{ order.asana_task_url }}" target="_blank" rel="noopener noreferrer" class="underline">Asana task</a>;</li>{% endif %}
-      <li>any units its shipments (or completion) added to storage: they're taken back out, so stock stays right.</li>
+      <li>any units its shipments (or DDP deliveries) added to storage: they're taken back out, so stock stays right.</li>
     </ul>
     <label class="block"><span class="text-sm text-slate-600">Type <strong class="font-mono">{{ order.po_number }}</strong> to confirm</span>
       <input name="confirm" id="delete-confirm" autocomplete="off" data-expected="{{ order.po_number }}" class="mt-1 w-full rounded-lg border border-slate-300 px-3 font-mono text-base sm:text-sm bg-white"></label>

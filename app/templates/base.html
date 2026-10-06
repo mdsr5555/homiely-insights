@@ -36,7 +36,8 @@
   {% if not hide_nav and me %}
   {% set path = request.url.path %}
   {# Main sections: (link, label, other paths that count as this section). #}
-  {% set sections = [('/stock', 'Stock', none), ('/products', 'Products', '/skus/'), ('/shipments', 'Shipments', none), ('/orders', 'Orders', none)] %}
+  {# Products: super admins and admins only. #}
+  {% set sections = [('/stock', 'Stock', none)] + ([('/products', 'Products', '/skus/')] if can(me, 'products') else []) + [('/shipments', 'Shipments', none), ('/orders', 'Orders', none)] %}
   {% macro is_active(href, also, path) -%}
     {{- 'yes' if path == href or path.startswith(href ~ '/') or (also and path.startswith(also)) -}}
   {%- endmacro %}

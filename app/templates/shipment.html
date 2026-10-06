@@ -72,7 +72,7 @@
   {% if leg.needs_fba_id %}
   <div class="mb-3 flex items-start gap-2 rounded-lg px-3 py-2 text-sm bg-amber-50 text-amber-900 border border-amber-200">
     {{ icon('alert', 'w-4 h-4 mt-0.5') }}
-    <span>No FBA shipment ID yet. Until you add one, these units stay in <strong class="font-medium">Transit</strong>, and once Amazon starts receiving them they may also show as Inbound (counted twice).{% if can_edit %} <a href="/shipments/{{ s.id }}/edit" class="underline">Add it</a>.{% endif %}</span>
+    <span><strong class="font-semibold">FBA ID missing.</strong> Every Amazon destination needs its FBA shipment ID now: the next edit won't save without it. Until then these units stay in <strong class="font-medium">Transit</strong> and may also show as Inbound (counted twice).{% if can_edit %} <a href="/shipments/{{ s.id }}/edit" class="underline">Add it</a>.{% endif %}</span>
   </div>
   {% endif %}
 

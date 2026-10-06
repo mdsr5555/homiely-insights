@@ -89,7 +89,7 @@
       </div>
       {% endfor %}
       {% if card.no_fba_id %}
-      <p class="-mt-1.5 mb-3 flex items-start gap-1 text-xs text-amber-800">{{ icon('alert', 'w-3.5 h-3.5 mt-px') }}<span>{{ card.no_fba_id|join(', ') }} {{ 'has' if card.no_fba_id|length == 1 else 'have' }} no FBA shipment ID, so {{ 'it stays' if card.no_fba_id|length == 1 else 'they stay' }} in Transit (and may also show in Inbound). Add one on the shipment.</span></p>
+      <p class="-mt-1.5 mb-3 flex items-start gap-1 text-xs text-amber-800">{{ icon('alert', 'w-3.5 h-3.5 mt-px') }}<span>{{ card.no_fba_id|join(', ') }} {{ 'has' if card.no_fba_id|length == 1 else 'have' }} no FBA shipment ID, so {{ 'it stays' if card.no_fba_id|length == 1 else 'they stay' }} in Transit (and may also show in Inbound). FBA ID missing: add it on the shipment (or the DDP order).</span></p>
       {% endif %}
 
       <h3 class="text-xs font-medium text-slate-500 mb-1.5">Forecast ({{ forecast_days }} days)<a href="#forecast-note" class="text-slate-400 no-underline" title="How this is worked out">*</a></h3>

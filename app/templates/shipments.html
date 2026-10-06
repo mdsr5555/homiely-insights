@@ -88,7 +88,7 @@
         </ul>
         {% endif %}
         {% if s.needs_fba_id %}
-        <p class="mt-2 inline-flex items-center gap-1 text-xs text-amber-800">{{ icon('alert', 'w-3.5 h-3.5') }} Add the FBA shipment ID, so units Amazon already shows as Inbound aren't counted twice.</p>
+        <p class="mt-2 inline-flex items-center gap-1 text-xs text-amber-800">{{ icon('alert', 'w-3.5 h-3.5') }} <strong class="font-semibold">FBA ID missing</strong>: add it on the next edit (it's required now).</p>
         {% endif %}
       </a>
     </li>

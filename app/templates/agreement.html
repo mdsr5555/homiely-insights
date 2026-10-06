@@ -3,9 +3,10 @@
   HTML and CSS, made into an A4 PDF by WeasyPrint. Text in [square brackets] is a
   placeholder to replace with your real details. Available values:
     order     the purchase order (po_number, order_date, currency, lines, total_units,
-              total_value, deposit_type, deposit_value, deposit_amount, balance_amount,
-              expected_ready_date, packaging_notes, label_notes, notes, and
-              ddp_address('amazon_uk' / 'amazon_fr' / 'private_uk') for DDP orders)
+              goods_total, labelling_fee, platform_fee, total_value (goods + fees),
+              deposit_type, deposit_value, deposit_amount, balance_amount,
+              expected_ready_date, packaging_notes, label_notes, notes, and for DDP
+              orders ddp_destinations: destination_label, address, fba_shipment_id, lines)
     supplier  the supplier (name, company, address, city, country, contact_person, email, phone)
     company   our company profile from Settings (legal_name, trading_name, company_number,
               vat_number, address, city, postcode, country, email, phone, website,
@@ -94,7 +95,14 @@
       {% endfor %}
     </tbody>
     <tfoot>
+      {% if order.labelling_fee or order.platform_fee %}
+      <tr><td colspan="3" style="font-weight: normal">Goods</td><td class="num" style="font-weight: normal">{{ order.total_units|num }}</td><td></td><td class="num" style="font-weight: normal">{{ money(order.goods_total) }}</td></tr>
+      {% if order.labelling_fee %}<tr><td colspan="5" style="font-weight: normal">Labelling fee</td><td class="num" style="font-weight: normal">{{ money(order.labelling_fee) }}</td></tr>{% endif %}
+      {% if order.platform_fee %}<tr><td colspan="5" style="font-weight: normal">Platform fee</td><td class="num" style="font-weight: normal">{{ money(order.platform_fee) }}</td></tr>{% endif %}
+      <tr><td colspan="5">Order total ({{ order.currency }})</td><td class="num">{{ money(order.total_value) }}</td></tr>
+      {% else %}
       <tr><td colspan="3">Order total ({{ order.currency }})</td><td class="num">{{ order.total_units|num }}</td><td></td><td class="num">{{ money(order.total_value) }}</td></tr>
+      {% endif %}
     </tfoot>
   </table>
 
@@ -116,9 +124,13 @@
   <p>Deliver, with duties paid, to:</p>
   <table>
     <tbody>
-      {% for code, label in (('amazon_uk', 'Amazon UK'), ('amazon_fr', 'Amazon FR'), ('private_uk', 'Private UK')) %}{% if order.ddp_address(code) %}
-      <tr><td style="width: 30mm"><strong>{{ label }}</strong></td><td style="white-space: pre-line">{{ order.ddp_address(code) }}</td></tr>
-      {% endif %}{% endfor %}
+      {% for d in order.ddp_destinations %}
+      <tr>
+        <td style="width: 30mm"><strong>{{ d.destination_label }}</strong>{% if d.fba_shipment_id %}<br><span class="muted">{{ d.fba_shipment_id }}</span>{% endif %}</td>
+        <td style="white-space: pre-line">{{ d.address or '' }}</td>
+        <td>{% for line in d.lines %}{{ line.sku.seller_sku }} × {{ line.units|num }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
+      </tr>
+      {% endfor %}
     </tbody>
   </table>
   {% endif %}

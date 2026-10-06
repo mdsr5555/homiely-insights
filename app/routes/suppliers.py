@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import require
 from app.db import get_db
-from app.models import CURRENCIES, SUPPLIER_TYPES, Supplier, User
+from app.models import SUPPLIER_TYPES, Supplier, User
 from app.services.orders import supplier_in_use, supplier_used_anywhere
 from app.templating import flash, templates
 
@@ -56,7 +56,6 @@ def _form_page(request: Request, supplier: Supplier | None, error: str | None = 
             "v": values or {},
             "error": error,
             "types": SUPPLIER_TYPES,
-            "currencies": CURRENCIES,
         },
         status_code=400 if error else 200,
     )
@@ -83,18 +82,6 @@ def _apply(supplier: Supplier, form: dict) -> None:
     for name in TEXT_FIELDS:
         value = (form.get(name) or "").strip()
         setattr(supplier, name, value or None)
-    if supplier.type == "goods":
-        currency = form.get("default_currency") or None
-        if currency and currency not in CURRENCIES:
-            raise ValueError("Choose a currency.")
-        days = (form.get("default_production_days") or "").strip()
-        if days and (not days.isdigit() or int(days) > 1000):
-            raise ValueError("Production days must be a whole number of days.")
-        supplier.default_currency = currency
-        supplier.default_production_days = int(days) if days else None
-    else:
-        supplier.default_currency = None
-        supplier.default_production_days = None
 
 
 class SupplierForm:
@@ -113,14 +100,11 @@ class SupplierForm:
         phone: str = Form(""),
         website: str = Form(""),
         notes: str = Form(""),
-        default_currency: str = Form(""),
-        default_production_days: str = Form(""),
     ):
         self.values = {
             "type": type, "name": name, "company": company, "address": address, "city": city,
             "country": country, "contact_person": contact_person, "email": email, "phone": phone,
-            "website": website, "notes": notes, "default_currency": default_currency,
-            "default_production_days": default_production_days,
+            "website": website, "notes": notes,
         }
 
 
@@ -150,12 +134,7 @@ def quick_add_supplier(f: SupplierForm = Depends(), db: Session = Depends(get_db
         return JSONResponse({"error": str(exc)}, status_code=400)
     db.add(supplier)
     db.flush()
-    return {
-        "id": supplier.id,
-        "name": supplier.name,
-        "currency": supplier.default_currency,
-        "production_days": supplier.default_production_days,
-    }
+    return {"id": supplier.id, "name": supplier.name}
 
 
 def _get(db: Session, supplier_id: int) -> Supplier:
@@ -169,12 +148,7 @@ def _get(db: Session, supplier_id: int) -> Supplier:
 def edit_supplier_page(supplier_id: int, request: Request, db: Session = Depends(get_db)):
     supplier = _get(db, supplier_id)
     values = {name: getattr(supplier, name) or "" for name in TEXT_FIELDS}
-    values.update(
-        type=supplier.type,
-        default_currency=supplier.default_currency or "",
-        default_production_days=supplier.default_production_days or "",
-        active=supplier.active,
-    )
+    values.update(type=supplier.type, active=supplier.active)
     return _form_page(request, supplier, values=values)
 
 
