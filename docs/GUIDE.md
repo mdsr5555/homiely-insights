@@ -94,7 +94,9 @@ The top bar has:
 
 On a narrow phone the tabs sit on their own row, or fold into a small menu.
 
-**Dates** are shown and typed as **DD/MM/YYYY** everywhere (25/12/2026); every date box says so underneath, and the app explains any date it can't read.
+**Dates** are shown and typed as **DD/MM/YYYY** everywhere (25/12/2026; the empty box says so). Or press the small **calendar** button at the right of any date box to pick a day (weeks start on Monday; it works on phones too).
+
+**Live checks**: while you fill in a form, any rule that's broken (a date before the order date, an ETA before dispatch, more units than the order has…) shows as a short red message under that field, and the save button stays off until it's fixed. The server checks everything again when you save.
 
 **Saving forms**: a button greys out with a spinner after the first click, and the app ignores a form sent twice, so a double click never makes two orders, shipments, suppliers or invites.
 
@@ -279,7 +281,8 @@ open the order.
       centre address. **Look up** asks Amazon which fulfilment centre the FBA shipment goes to
       and fills in its address if we've delivered there before; otherwise type it.
     Every address needs its postcode (a 5-digit code postal for Amazon FR), and the rows
-    together can't have more units of a SKU than the order;
+    together can't have more units of a SKU than the order. Under each units box a grey hint
+    says "of 500 total" on the first destination and "200 remaining" on later ones;
 - **customisation**: logo, flyer or insert, custom packaging and so on;
 - **packaging notes**, filled in with the standard export carton text;
 - **label notes**, filled in with "Please stick the correct barcode on every individual unit:"
@@ -306,9 +309,17 @@ of Transit once received, or as soon as Amazon counts them as Inbound (it checks
 shipment ID with every stock update). When every destination is received, the order page
 suggests **Mark as completed**.
 
-**4. Mark as completed** (on a Ready for shipment order). When every unit is on a shipment and
-every destination of every shipment is received (DDP: every delivery destination), the order
-page suggests it.
+**4. Mark as completed** (on a Ready for shipment order). Only when every unit is accounted for:
+every SKU's ordered units on shipments (DDP: on delivery destinations), and every one of those
+received. Until then the button is greyed out and the order page lists what's missing, each
+with a link to fix it, e.g. "BPB-2P-R: 100 units not on any shipment · Create shipment" or
+"SH-2026-003 → Amazon UK not yet received · Open shipment". Change status to Completed follows
+the same rule.
+
+**Complete with shortfall** (admins and super admins), for a genuine short delivery: press it,
+write why (e.g. "supplier short-shipped 100 units"), and the order completes anyway. The units
+never shipped or never received are recorded per SKU on the order page ("Completed with a
+shortfall") and in the activity log, and they drop out of Production and Transit.
 
 **Edit**: while an order is finding a supplier, that's the short form (including who it's
 assigned to); after that, it's the full form. Once an order is submitted, its **unit prices,
@@ -347,7 +358,9 @@ no agreement.
   deliveries) added to storage are taken back out, so the Storage figures stay right.
 
 **The order page** shows everything: who it's assigned to and the targets (stage 1), the
-Asana link, the lines with pictures, cartons and split, **Shipped** and **Remaining** per line,
+Asana link, the lines with pictures, cartons and split (while finding a supplier: units and
+target price; from In production also unit price and line total; from Ready for shipment also
+**Shipped** and **Remaining**),
 the fees (if any) and whether the deposit and balance are paid, the DDP **delivery
 destinations** (with Mark received), its **shipments**, notes, label notes, attachments and
 the **activity log**.
@@ -453,7 +466,8 @@ split; **+ Add destination** adds another):
   only what the destinations above it haven't taken (0 where nothing is left), and follows them
   as they change until you type its units yourself. Across all destinations a SKU can't ship
   more than is left on the order; the form shows what's left as you type, and won't save more.
-  A destination with no units can't be saved: remove it or add units.
+  A destination with no units can't be saved: remove it or add units. Under each units box a
+  grey hint says "of 500 total" on the first destination and "200 remaining" on later ones.
 - **Cartons** (required): at least one carton size per destination: how many cartons, L × W × H
   (cm) and kg **per carton**, all above 0; **+ Add carton size** adds a row. Filled in from the
   order's packing details where there are some. Totals of cartons, weight and CBM show per

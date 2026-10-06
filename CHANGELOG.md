@@ -229,6 +229,27 @@
 - Migration `0015` (line target prices, `is_test`, `test_reason`, `ready_at`,
   `platform_fee_type`, `form_submissions`; legs without an ETA get their shipment's). It can't
   be downgraded: take a backup first.
+- **Date picker**: every date field has a small calendar button at its right edge (flatpickr,
+  served by the app itself, d/m/Y, weeks from Monday; typing still works). The hint lines under
+  date fields are gone: the DD/MM/YYYY placeholder stays in the box.
+- **Live checks**: date rules (expected ready ≥ order date; payments ≥ order date, balance ≥
+  deposit; dispatch ≥ the day the order was ready for shipment; each ETA ≥ dispatch) and units
+  limits (DDP destinations, shipment legs) are checked as you type or pick: a short red message
+  under the field, and the save button is off until it's fixed. The server still checks.
+- **Order lines by stage** on the order page: finding a supplier shows units and target price;
+  in production adds unit price and line total; ready for shipment and later add shipped and
+  remaining. The New order form lost its "target prices are per line" note.
+- **Production form lines** line up: SKU, Units, Unit price and Line total share one row at the
+  same height; the "Target $5" hint no longer pushes the price box up.
+- **Units hints** under each SKU's units box on DDP destinations and shipment legs: "of 500
+  total" on the first, "200 remaining" on later ones, kept up to date as you type.
+- **Completing an order** needs every unit accounted for: on shipment legs (DDP: delivery
+  destinations), all received. Otherwise Mark as completed is off and the order page lists
+  what's missing with links to fix it (Change status follows the same rule). Admins and super
+  admins can **Complete with shortfall** with a reason: the units never shipped / received are
+  recorded per SKU on the order and in the activity log, and drop out of Production and
+  Transit.
+- Migration `0016` (`shortfall`, `shortfall_reason` on orders).
 
 ## v0.2.0 (2026-10-05)
 
