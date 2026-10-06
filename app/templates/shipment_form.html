@@ -60,8 +60,7 @@
         <input name="voyage" value="{{ v.voyage }}" maxlength="100" autocomplete="off" class="{{ input }}"></label>
     </div>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Dispatch date</span>
-      {{ date_input("dispatch_date", v.dispatch_date, input, id="dispatch_date") }}
-      <span class="block text-xs text-slate-500">Not before the order was marked ready for shipment{% if order and order.ready_at %} ({{ order.ready_at|ukdate }}){% endif %}. Each destination has its own ETA, below.</span></label>
+      {{ date_input("dispatch_date", v.dispatch_date, input, id="dispatch_date") }}</label>
     <label class="block min-w-0 sm:col-span-2 lg:col-span-1"><span class="text-sm text-slate-600">Notes</span>
       <textarea name="notes" rows="2" maxlength="5000" class="{{ input }}">{{ v.notes }}</textarea></label>
   </section>
@@ -144,8 +143,13 @@
       let units = 0;
       leg.querySelectorAll("[data-content-row]").forEach((row) => {
         const u = num(row.querySelector("[data-leg-units]"));
+        // Under each units box: "of 500 total" on the first destination, then what's still
+        // left after the destinations above ("200 remaining").
+        const left = remaining[row.dataset.sku] || 0, above = allocated[row.dataset.sku] || 0;
+        row.querySelector("[data-units-hint]").textContent =
+          n === 0 ? "of " + fmt(left, 0) + " total" : fmt(Math.max(left - above, 0), 0) + " remaining";
         units += u;
-        allocated[row.dataset.sku] = (allocated[row.dataset.sku] || 0) + u;
+        allocated[row.dataset.sku] = above + u;
       });
       leg.querySelector("[data-leg-totals]").textContent =
         fmt(units, 0) + " units · " + fmt(t.cartons, 0) + " cartons · " + fmt(t.kg, 1) + " kg · " + fmt(t.cbm, 3) + " m³";
@@ -161,6 +165,10 @@
       const text = item.querySelector("[data-allocation-text]");
       text.textContent = fmt(used, 0) + " of " + fmt(left, 0) + " left to ship" + (used > left ? ": too many" : "");
       text.className = "tabular-nums " + (used > left ? "text-red-700 font-medium" : "text-slate-600");
+      // Too many: flag the boxes for this SKU (the save button waits until it's fixed).
+      legsBox.querySelectorAll('[data-content-row][data-sku="' + item.dataset.allocation + '"] [data-leg-units]').forEach((input) => {
+        input.setCustomValidity(used > left ? "More than the " + fmt(left, 0) + " left to ship on this order, across the destinations." : "");
+      });
     });
   }
 
@@ -244,8 +252,12 @@
     d.setUTCDate(d.getUTCDate() + days);
     return String(d.getUTCDate()).padStart(2, "0") + "/" + String(d.getUTCMonth() + 1).padStart(2, "0") + "/" + d.getUTCFullYear();
   }
+  // Not dispatched before the order was marked ready for shipment.
+  const readyOn = {{ (order.ready_at|ukdate if order and order.ready_at else '')|tojson }};
   function checkEtas() {
-    const start = isoOf(dispatch.value);
+    const start = isoOf(dispatch.value), ready = isoOf(readyOn);
+    dispatch.setCustomValidity(start && ready && start < ready
+      ? "Not before " + readyOn + ", when the order was marked ready for shipment." : "");
     legsBox.querySelectorAll("[data-leg-eta]").forEach((input) => {
       const value = isoOf(input.value);
       input.setCustomValidity(start && value && value < start ? "The ETA can't be before the dispatch date." : "");

@@ -1,8 +1,14 @@
-{# A date field in the UK format: typed as DD/MM/YYYY, with the hint underneath. The server
-   checks it again (services/dates.py). `attrs`: extra attributes, e.g. 'data-leg-eta'. #}
+{# A date field in the UK format: typed as DD/MM/YYYY (the placeholder says so), or picked
+   with the calendar button at its right edge (flatpickr, self-hosted; see base.html). The
+   server checks it again (services/dates.py). `attrs`: extra attributes, e.g. 'data-leg-eta'. #}
 {% macro date_input(name, value, class, required=false, id=none, attrs="") -%}
-<input name="{{ name }}"{% if id %} id="{{ id }}"{% endif %} value="{{ value or '' }}" type="text" inputmode="numeric"
-       placeholder="DD/MM/YYYY" maxlength="10" autocomplete="off" pattern="\d{1,2}/\d{1,2}/\d{4}"
-       title="A date like 25/12/2026 (DD/MM/YYYY)" {{ 'required' if required }} {{ attrs|safe }} data-date class="{{ class }} tabular-nums">
-<span class="block text-xs text-slate-500 mt-0.5">DD/MM/YYYY</span>
+<span class="relative block" data-date-field>
+  <input name="{{ name }}"{% if id %} id="{{ id }}"{% endif %} value="{{ value or '' }}" type="text" inputmode="numeric"
+         placeholder="DD/MM/YYYY" maxlength="10" autocomplete="off" pattern="\d{1,2}/\d{1,2}/\d{4}"
+         title="A date like 25/12/2026 (DD/MM/YYYY)" {{ 'required' if required }} {{ attrs|safe }} data-date class="{{ class }} tabular-nums pr-10">
+  <button type="button" data-date-open tabindex="-1" aria-label="Pick a date"
+          class="absolute right-1 bottom-0 h-10 w-8 flex items-center justify-center text-slate-500 hover:text-emerald-700">
+    <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+  </button>
+</span>
 {%- endmacro %}

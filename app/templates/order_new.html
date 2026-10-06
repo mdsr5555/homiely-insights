@@ -37,7 +37,6 @@
       <span class="block text-xs text-slate-500 mt-0.5">They get an Asana task, and can fill in and submit the order themselves.</span></label>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Target date</span>
       {{ date_input("target_date", v.target_date, input) }}</label>
-    <p class="sm:col-span-2 self-end text-xs text-slate-500">Target unit prices (USD) are per line, above.</p>
     <label class="block min-w-0 sm:col-span-3"><span class="text-sm text-slate-600">Notes</span>
       <textarea name="notes" rows="3" maxlength="5000" class="{{ input }}" placeholder="Anything the person finding the supplier should know">{{ v.notes }}</textarea></label>
   </section>

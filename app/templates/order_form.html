@@ -55,8 +55,7 @@
         {% for c in currencies %}<option value="{{ c }}" {{ 'selected' if c == h.currency }}>{{ c }} ({{ symbols[c] }})</option>{% endfor %}
       </select></label>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Expected ready date</span>
-      {{ date_input("expected_ready_date", h.expected_ready_date, input, id="expected_ready_date") }}
-      <span class="block text-xs text-slate-500">When the supplier says the goods will be ready: not before the order date.</span></label>
+      {{ date_input("expected_ready_date", h.expected_ready_date, input, id="expected_ready_date") }}</label>
   </section>
 
   {# ---------------- Lines ---------------- #}
@@ -119,16 +118,14 @@
       <span class="block text-xs text-slate-500 mt-0.5">Deposit: <strong id="deposit-amount" class="tabular-nums">–</strong></span>
     </div>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Deposit paid on</span>
-      {{ date_input("deposit_paid_date", h.deposit_paid_date, input, id="deposit_paid_date") }}
-      <span class="block text-xs text-slate-500">Not before the order date.</span></label>
+      {{ date_input("deposit_paid_date", h.deposit_paid_date, input, id="deposit_paid_date") }}</label>
     <div class="min-w-0">
       <span class="text-sm text-slate-600">Balance</span>
       <div class="mt-1 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 font-semibold tabular-nums" id="balance-amount">–</div>
       <span class="block text-xs text-slate-500 mt-0.5">Order total (goods and fees) minus the deposit.</span>
     </div>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Balance paid on</span>
-      {{ date_input("balance_paid_date", h.balance_paid_date, input, id="balance_paid_date") }}
-      <span class="block text-xs text-slate-500">Not before the order date or the deposit date.</span></label>
+      {{ date_input("balance_paid_date", h.balance_paid_date, input, id="balance_paid_date") }}</label>
   </fieldset>
 
   {# ---------------- Delivery terms ---------------- #}
@@ -335,6 +332,18 @@
       row.querySelector("[data-ddp-amazon]").hidden = !isAmazon;
       row.querySelector("[data-ddp-fba]").required = isAmazon;
       row.querySelector("[data-ddp-address-label]").textContent = isAmazon ? "Fulfilment centre address" : "Delivery address";
+    });
+    // Under each units box: "of 500 total" on the first destination, then what's still left
+    // after the destinations above ("200 remaining").
+    const orderedNow = orderedBySku();
+    ddpRows.querySelectorAll("[data-ddp-row]").forEach((row, n) => {
+      const above = ddpUsed(row);
+      row.querySelectorAll("[data-ddp-units]").forEach((u) => {
+        const hint = u.parentElement.querySelector("[data-units-hint]");
+        const total = orderedNow[u.dataset.sku] || 0;
+        if (hint) hint.textContent = n === 0 ? "of " + total.toLocaleString("en-GB") + " total"
+          : Math.max(total - (above[u.dataset.sku] || 0), 0).toLocaleString("en-GB") + " remaining";
+      });
     });
     // Units per SKU across all destinations can't be more than the order has (checked again
     // on the server).

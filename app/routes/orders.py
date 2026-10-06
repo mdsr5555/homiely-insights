@@ -48,6 +48,7 @@ from app.services.accounts import can
 from app.services.activity import log, order_changes, order_snapshot
 from app.services.addresses import company_address
 from app.services.company import get_profile, missing_labels
+from app.services.completion import MIN_REASON, completion_problems, describe, record_shortfall
 from app.services.labels import LABEL_HEADER, PACKAGING_NOTES, label_line, label_notes
 from app.services.orders import (
     LineForm,
@@ -858,6 +859,11 @@ def order_page(order_id: int, request: Request, db: Session = Depends(get_db), u
             "has_agreement": order.status in AGREEMENT_STATUSES and not _agreement_missing(order),
             "company_missing": missing_labels(company),
             "can_override": can(user, "override_status"),
+            # Mark as completed: only when every unit is on a shipment / destination, all received.
+            "completion_problems": completion_problems(order) if order.status == "ready_for_shipment" else [],
+            "can_shortfall": can(user, "complete_with_shortfall") and order.status == "ready_for_shipment",
+            "min_reason": MIN_REASON,
+            "shortfall_text": describe(order.shortfall_items, order.is_ddp) if order.shortfall else "",
             "min_justification": MIN_JUSTIFICATION,
             # Change status sends you here to fill in a stage's details (e.g. the DDP ready dialog).
             "open_dialog": request.query_params.get("open") if request.query_params.get("open") in ("ready-dialog",) else None,
@@ -874,6 +880,12 @@ def _action(request: Request, db: Session, order_id: int, action: str, user: Use
     """Mark as completed and Cancel (each confirmed in the browser first)."""
     order = _get_order(db, order_id)
     old = order.status
+    if action == "complete" and order.status == "ready_for_shipment":
+        # Every ordered unit must be on a shipment / delivery destination, all received.
+        problems = completion_problems(order)
+        if problems:
+            flash(request, f"{order.po_number} can't be completed yet: " + "; ".join(p.text for p in problems) + ".", "error")
+            return RedirectResponse(f"/orders/{order.id}", status_code=303)
     try:
         move(order, action, user)
     except OrderError as exc:
@@ -889,6 +901,42 @@ def _action(request: Request, db: Session, order_id: int, action: str, user: Use
         log(order, "asana", "Asana task completed", user)
     _done(request, done.format(po=order.po_number), warning)
     return RedirectResponse(f"/orders/{order.id}", status_code=303)
+
+
+@router.post("/{order_id}/complete-shortfall")
+def complete_with_shortfall(
+    order_id: int,
+    request: Request,
+    reason: str = Form(""),
+    db: Session = Depends(get_db),
+    user: User = Depends(require("complete_with_shortfall")),
+):
+    """Admins: complete an order whose units aren't all shipped / received (a genuine short
+    delivery). The missing units are recorded per SKU with the reason, and the order
+    completes, so they drop out of Production and Transit."""
+    order = _get_order(db, order_id)
+    back = RedirectResponse(f"/orders/{order.id}", status_code=303)
+    if order.status != "ready_for_shipment":
+        flash(request, f"{order.po_number} is {order.status_label.lower()}, so it can't be completed now.", "error")
+        return back
+    reason = reason.strip()
+    if len(reason) < MIN_REASON:
+        flash(request, f"Write why it's short (at least {MIN_REASON} characters), e.g. \"supplier short-shipped 100 units\". Nothing was changed.", "error")
+        return back
+    if len(reason) > MAX_TEXT:
+        flash(request, "The reason is too long.", "error")
+        return back
+    items = record_shortfall(order, reason)
+    move(order, "complete", user)
+    db.flush()
+    missing = describe(items, order.is_ddp) or "nothing missing"
+    log(order, "change", f"Completed with shortfall ({missing}). Reason: {reason}", user)
+    comment = asana.completed_comment(order, _who(user)) + f"\nCompleted with shortfall: {missing}. Reason: {reason}"
+    warning = _asana(order, comment, user)
+    if not warning and order.asana_task_gid:
+        log(order, "asana", "Asana task completed", user)
+    _done(request, f"{order.po_number} is completed with a shortfall ({missing}).", warning)
+    return back
 
 
 @router.post("/{order_id}/ready")
@@ -960,6 +1008,12 @@ def _forward_checks(request: Request, order: PurchaseOrder, old: str, new: str) 
             if missing:
                 flash(request, f"{order.po_number} can't be ready for shipment yet: it needs {', '.join(missing)}. "
                                "Use Edit to add them.", "error")
+                return RedirectResponse(f"/orders/{order.id}", status_code=303)
+        elif step == "completed":
+            problems = completion_problems(order)
+            if problems:
+                flash(request, f"{order.po_number} can't be completed yet: " + "; ".join(p.text for p in problems)
+                               + ". Fix them, use Complete with shortfall, or Override for testing.", "error")
                 return RedirectResponse(f"/orders/{order.id}", status_code=303)
     return None
 

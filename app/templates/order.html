@@ -6,6 +6,9 @@
 {% block content %}
 {% set c = order.currency %}
 {% set finding = order.status == 'finding_supplier' %}
+{# What the lines show: prices once in production; shipped / remaining once ready for shipment. #}
+{% set priced = not finding and not (order.status == 'cancelled' and order.supplier_id is none) %}
+{% set shipping = order.status in ('ready_for_shipment', 'completed') %}
 {% set button = "inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm" %}
 <a href="/orders" class="text-sm text-slate-500 hover:underline">← Orders</a>
 
@@ -33,8 +36,13 @@
     {% endif %}
     {% if can_work and order.status == 'ready_for_shipment' %}
     <form method="post" action="/orders/{{ order.id }}/complete" onsubmit="return confirm('Mark {{ order.po_number }} as completed?')">
-      <button class="{{ button }} border border-emerald-300 text-emerald-800 hover:bg-emerald-50">Mark as completed</button>
+      {# Only when every unit is on a shipment (DDP: a delivery destination) and all are received. #}
+      <button {{ 'disabled data-keep-disabled' if completion_problems }} {% if completion_problems %}title="Not yet: see what's missing below"{% endif %}
+              class="{{ button }} border border-emerald-300 text-emerald-800 hover:bg-emerald-50 disabled:opacity-50 disabled:cursor-not-allowed">Mark as completed</button>
     </form>
+    {% if can_shortfall and completion_problems %}
+    <button type="button" data-open="shortfall-dialog" class="{{ button }} border border-amber-300 text-amber-900 hover:bg-amber-50">Complete with shortfall</button>
+    {% endif %}
     {% endif %}
     {% if has_agreement %}
     <a href="/orders/{{ order.id }}/agreement" class="{{ button }} border {{ 'border-amber-300' if company_missing else 'border-slate-300' }} hover:bg-slate-50"
@@ -90,6 +98,29 @@
 </div>
 {% endif %}
 
+{% if completion_problems and can_work %}
+<div class="mb-4 rounded-lg px-4 py-3 text-sm bg-amber-50 text-amber-900 border border-amber-200" id="completion-problems">
+  <p class="font-medium">Can't be completed yet: every unit must be on {{ 'a delivery destination' if order.is_ddp else 'a shipment' }}, and all of them received.</p>
+  <ul class="mt-1 grid gap-0.5">
+    {% for p in completion_problems %}
+    <li>{{ p.text }}{% if p.link %} · <a href="{{ p.link }}" class="underline">{{ p.action }}</a>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% if can_shortfall %}<p class="mt-1 text-xs">If the supplier really delivered less, use <strong class="font-medium">Complete with shortfall</strong> and say why.</p>{% endif %}
+</div>
+{% endif %}
+{% if order.shortfall %}
+<div class="mb-4 rounded-lg px-4 py-3 text-sm bg-amber-50 text-amber-900 border border-amber-200" id="shortfall">
+  <p class="font-medium">Completed with a shortfall</p>
+  <ul class="mt-1 grid gap-0.5 tabular-nums">
+    {% for item in order.shortfall_items %}
+    <li><span class="font-mono">{{ item.sku }}</span>:
+      {% if item.not_shipped %}{{ item.not_shipped|num }} {{ 'not on a delivery destination' if order.is_ddp else 'not shipped' }}{% endif %}{% if item.not_shipped and item.not_received %}, {% endif %}{% if item.not_received %}{{ item.not_received|num }} not received{% endif %}</li>
+    {% endfor %}
+  </ul>
+  <p class="mt-1 whitespace-pre-line">Reason: {{ order.shortfall_reason }}</p>
+</div>
+{% endif %}
 {% if all_received %}
 <div class="mb-4 rounded-lg px-4 py-3 text-sm bg-emerald-50 text-emerald-900 border border-emerald-200">
   ✓ {% if order.is_ddp %}Every delivery destination has been received.{% else %}Every unit has been shipped and every destination of every shipment is received.{% endif %}{% if can_work %} Time to <strong class="font-medium">Mark as completed</strong>.{% endif %}
@@ -134,13 +165,19 @@
         <div class="min-w-0 flex-1">
           <a href="/skus/{{ line.sku.id }}" class="font-mono font-semibold hover:underline break-all">{{ line.sku.seller_sku }}</a>
           <p class="text-sm text-slate-500 truncate">{{ line.sku.title or '' }}</p>
-          <dl class="mt-1 grid grid-cols-2 sm:grid-cols-5 gap-x-4 gap-y-1 text-sm tabular-nums">
+          {# Columns by stage: finding a supplier = units and target; in production adds the
+             price and line total; ready for shipment and later add shipped and remaining. #}
+          <dl class="mt-1 grid grid-cols-2 sm:grid-cols-{{ 3 if not priced else (5 if not shipping else 7) }} gap-x-4 gap-y-1 text-sm tabular-nums" data-line-grid>
             <div><dt class="text-xs text-slate-500">Units</dt><dd class="font-medium">{{ line.units|num }}</dd></div>
+            <div><dt class="text-xs text-slate-500">Target unit price</dt><dd>{{ ('$' ~ (line.target_unit_price|plain)) if line.target_unit_price is not none else '–' }}</dd></div>
+            {% if priced %}
             <div><dt class="text-xs text-slate-500">Unit price</dt><dd>{% if line.unit_price is none %}–{% elif (line.unit_price * 100) % 1 == 0 %}{{ money(line.unit_price, c) }}{% else %}{{ CURRENCY_SYMBOLS.get(c, '') }}{{ line.unit_price|plain }}{% endif %}</dd></div>
             <div><dt class="text-xs text-slate-500">Line total</dt><dd class="font-medium">{{ money(line.line_total, c) }}</dd></div>
-            {% if line.target_unit_price is not none %}<div><dt class="text-xs text-slate-500">Target unit price</dt><dd>${{ line.target_unit_price|plain }}</dd></div>{% endif %}
+            {% endif %}
+            {% if shipping %}
             <div><dt class="text-xs text-slate-500">Shipped</dt><dd>{{ line.shipped_units|num }}</dd></div>
             <div><dt class="text-xs text-slate-500">Remaining</dt><dd class="font-medium">{{ line.remaining_units|num }}</dd></div>
+            {% endif %}
           </dl>
           {% if line.units_per_carton or line.carton_length_cm or line.carton_weight_kg %}
           <p class="text-xs text-slate-500 mt-1">
@@ -161,7 +198,7 @@
     </li>
     {% endfor %}
   </ul>
-  <p class="text-xs text-slate-500 mt-3">Shipped = units on this order's shipments (cancelled ones don't count).</p>
+  {% if shipping %}<p class="text-xs text-slate-500 mt-3">Shipped = units on this order's {{ 'delivery destinations' if order.is_ddp else "shipments (cancelled ones don't count)" }}.</p>{% endif %}
 </section>
 
 {% if order.is_ddp and (order.ddp_destinations or not finding) %}
@@ -325,12 +362,28 @@
     <p class="sm:col-span-2 text-sm text-slate-600">DDP: the supplier delivers. Its delivery destinations then count as Transit until each is received.</p>
     {% set field = "mt-1 w-full rounded-lg border border-slate-300 px-3 text-base sm:text-sm bg-white" %}
     <label class="block min-w-0"><span class="text-sm text-slate-600">Dispatch date</span>
-      {{ date_input("ddp_dispatch_date", today|ukdate, field, required=true) }}</label>
+      {{ date_input("ddp_dispatch_date", today|ukdate, field, required=true, attrs="data-ready-dispatch") }}</label>
     <label class="block min-w-0"><span class="text-sm text-slate-600">ETA</span>
-      {{ date_input("ddp_eta", default_eta|ukdate, field, required=true) }}</label>
+      {{ date_input("ddp_eta", default_eta|ukdate, field, required=true, attrs="data-ready-eta") }}</label>
     <div class="sm:col-span-2 flex justify-end gap-2">
       <button type="button" data-close class="rounded-lg border border-slate-300 px-4 text-slate-700 hover:bg-slate-50">Cancel</button>
       <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 hover:bg-emerald-700">Mark ready for shipment</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+{% if can_shortfall and completion_problems %}
+<dialog id="shortfall-dialog" class="{{ dialog }}">
+  <form method="post" action="/orders/{{ order.id }}/complete-shortfall" class="p-4 grid gap-3">
+    <h2 class="text-lg font-semibold">Complete {{ order.po_number }} with a shortfall</h2>
+    <p class="text-sm text-slate-600">For a genuine short delivery. These units are recorded as missing (on the order and in the activity log), drop out of Production and Transit, and the order is completed:</p>
+    <ul class="text-sm list-disc pl-5">{% for p in completion_problems %}<li>{{ p.text }}</li>{% endfor %}</ul>
+    <label class="block"><span class="text-sm text-slate-600">Why (required, at least {{ min_reason }} characters)</span>
+      <textarea name="reason" rows="2" maxlength="5000" required minlength="{{ min_reason }}" placeholder="e.g. supplier short-shipped 100 units"
+                class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white"></textarea></label>
+    <div class="flex justify-end gap-2">
+      <button type="button" data-close class="rounded-lg border border-slate-300 px-4 text-slate-700 hover:bg-slate-50">Cancel</button>
+      <button class="rounded-lg bg-amber-600 text-white font-medium px-4 hover:bg-amber-700">Complete with shortfall</button>
     </div>
   </form>
 </dialog>
@@ -386,6 +439,17 @@
 (function () {
   document.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => document.getElementById(b.dataset.open).showModal()));
   document.querySelectorAll("dialog [data-close]").forEach((b) => b.addEventListener("click", () => b.closest("dialog").close()));
+  // DDP ready window: the ETA can't be before the dispatch date (checked as you type or pick).
+  const readyDispatch = document.querySelector("[data-ready-dispatch]"), readyEta = document.querySelector("[data-ready-eta]");
+  if (readyDispatch && readyEta) {
+    const isoOf = (text) => { const m = /^\s*(\d{1,2})\/(\d{1,2})\/(\d{4})\s*$/.exec(text || ""); return m ? m[3] + "-" + m[2].padStart(2, "0") + "-" + m[1].padStart(2, "0") : ""; };
+    const check = () => {
+      const start = isoOf(readyDispatch.value), end = isoOf(readyEta.value);
+      readyEta.setCustomValidity(start && end && end < start ? "The ETA can't be before the dispatch date." : "");
+    };
+    [readyDispatch, readyEta].forEach((el) => el.addEventListener("input", check));
+    check();
+  }
   // Override for testing needs a written reason.
   const override = document.getElementById("override");
   if (override) override.addEventListener("change", () => {

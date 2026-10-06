@@ -57,8 +57,7 @@
         {% for value, label in couriers.items() %}<option value="{{ value }}" {{ 'selected' if value == leg.courier }}>{{ label }}</option>{% endfor %}
       </select></label>
     <label class="block min-w-0"><span class="text-sm text-slate-600">ETA <span class="text-red-600" aria-hidden="true">*</span></span>
-      {{ date_input("leg-" ~ i ~ "-eta", leg.eta, input, required=true, attrs="data-leg-eta") }}
-      <span class="block text-xs text-slate-500">This destination's arrival; not before dispatch.</span></label>
+      {{ date_input("leg-" ~ i ~ "-eta", leg.eta, input, required=true, attrs="data-leg-eta") }}</label>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Tracking numbers</span>
       <textarea name="leg-{{ i }}-tracking" rows="2" class="{{ input }} font-mono" placeholder="One per line, or separated by spaces">{{ leg.tracking }}</textarea></label>
   </div>
@@ -74,7 +73,8 @@
         <span class="min-w-0 flex-1 font-mono text-sm truncate">{{ row.sku.seller_sku }}</span>
         <label class="w-24 shrink-0"><span class="sr-only">Units of {{ row.sku.seller_sku }}</span>
           <input name="leg-{{ i }}-units-{{ sku_id }}" value="{{ leg.units.get(sku_id, '') }}" type="number" min="0" step="1" inputmode="numeric" data-leg-units
-                 class="w-full rounded-lg border border-slate-300 px-2 text-right tabular-nums text-base sm:text-sm bg-white"></label>
+                 class="w-full rounded-lg border border-slate-300 px-2 text-right tabular-nums text-base sm:text-sm bg-white">
+          <span data-units-hint class="block text-right text-[11px] text-slate-500 tabular-nums"></span></label>
       </li>
       {% endfor %}
     </ul>

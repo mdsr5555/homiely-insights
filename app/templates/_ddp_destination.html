@@ -35,7 +35,8 @@
       {% for sku in skus %}
       <label class="block min-w-0"><span class="block text-xs font-mono text-slate-600 truncate" title="{{ sku.seller_sku }}">{{ sku.seller_sku }}</span>
         <input name="dest-{{ i }}-units-{{ sku.id }}" value="{{ row.units.get(sku.id|string, '') }}" type="number" min="0" step="1" inputmode="numeric"
-               data-ddp-units data-sku="{{ sku.id }}" class="{{ input }} !mt-0.5 tabular-nums"></label>
+               data-ddp-units data-sku="{{ sku.id }}" class="{{ input }} !mt-0.5 tabular-nums">
+        <span data-units-hint class="block text-[11px] text-slate-500 tabular-nums"></span></label>
       {% else %}
       <p class="col-span-full text-xs text-slate-500">Add the order's lines first.</p>
       {% endfor %}
