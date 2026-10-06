@@ -1,4 +1,9 @@
+import json
+import re
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+
+from sqlalchemy import select
 
 from app.models import DailySales, InventorySnapshot, Sku
 from app.services.sales import local_today
@@ -98,7 +103,7 @@ def test_nav_tabs_and_active_highlight(logged_in, db):
     assert '<a href="/" title="Overview" aria-current=page' in html  # name/logo -> Overview
     assert 'src="/logo' not in html  # no logo uploaded: the name "Homiely" shows instead
     assert ">Overview</a>" not in html  # no Overview tab
-    for tab in ["/stock", "/products", "/shipments", "/production", "/settings"]:
+    for tab in ["/stock", "/products", "/shipments", "/orders", "/settings", "/suppliers"]:
         assert f'href="{tab}" aria-current=page' not in html
         page = logged_in.get(tab).text
         assert f'href="{tab}" aria-current=page' in page
@@ -108,24 +113,76 @@ def test_nav_tabs_and_active_highlight(logged_in, db):
 def test_tabs_and_settings_gear(logged_in, db):
     html = logged_in.get("/stock").text
     nav = html.split('aria-label="Main"')[1].split("</nav>")[0]
-    assert [t for t in ["Stock", "Products", "Shipments", "Production", "Settings"] if f">{t}</a>" in nav] == [
-        "Stock", "Products", "Shipments", "Production"
+    assert [t for t in ["Stock", "Products", "Shipments", "Orders", "Production", "Settings"] if f">{t}</a>" in nav] == [
+        "Stock", "Products", "Shipments", "Orders"
     ]
-    assert 'title="Settings" aria-label="Settings"' in html  # the gear, next to the bell
     assert 'aria-label="Sections"' in html  # compact menu for very narrow phones
+    # Settings and Suppliers live in the account menu, above Log out (no gear in the top bar).
+    assert 'aria-label="Settings"' not in html
+    menu = html.split('aria-label="Account menu"')[1].split("</details>")[0]
+    assert menu.index('href="/settings"') < menu.index('href="/suppliers"') < menu.index('action="/logout"')
+    # One icon set (Lucide): the gear, the factory and the log-out arrow.
+    assert 'd="M12.22 2h-.44' in menu and 'd="M2 20a2 2 0 0 0 2 2h16' in menu and 'points="16 17 21 12 16 7"' in menu
 
 
-def test_shipments_and_production_are_coming_soon(logged_in, as_manager, db):
-    for path in ["/shipments", "/production"]:
-        for client in (logged_in, as_manager):
-            response = client.get(path)
-            assert response.status_code == 200 and "Coming soon" in response.text
+def test_inventory_manager_menu_has_suppliers_but_not_settings(as_manager, db):
+    menu = as_manager.get("/stock").text.split('aria-label="Account menu"')[1].split("</details>")[0]
+    assert 'href="/settings"' not in menu and 'href="/suppliers"' in menu
+    assert 'action="/logout"' in menu
 
 
-def test_overview_is_a_charts_placeholder(logged_in, db):
+def test_shipments_tab_and_production_moved_to_orders(logged_in, as_manager, db):
+    for client in (logged_in, as_manager):
+        response = client.get("/shipments")
+        assert response.status_code == 200 and "No shipments yet" in response.text
+        response = client.get("/production", follow_redirects=False)
+        assert response.status_code == 301 and response.headers["location"] == "/orders"
+
+
+def test_overview_with_nothing_ticked(logged_in, as_manager, db):
+    seed(db)
     html = logged_in.get("/").text
-    assert "Charts coming soon" in html
-    assert 'href="/stock"' in html
+    assert "Nothing to show yet" in html and 'href="/products"' in html
+    assert "An administrator chooses" in as_manager.get("/").text
+
+
+def _overview_seed(db):
+    orange, orange_fr, red, *_ = seed(db)
+    add_sales(db, orange, per_day=3, days=100)  # 1,234 in stock: ~411 days left, green
+    add_sales(db, red, per_day=1, days=60)  # 7 in stock: 7 days left, red
+    tick(db, orange, red)
+    return orange, red
+
+
+def test_overview_health_and_action_needed(logged_in, as_manager, db):
+    orange, red = _overview_seed(db)
+    for client in (logged_in, as_manager):  # every role sees the Overview
+        html = client.get("/").text
+        health = html.split('aria-label="Stock health"')[1].split("</section>")[0]
+        assert [int(n) for n in re.findall(r'text-3xl font-semibold tabular-nums mt-1">(\d+)<', health)] == [1, 0, 1]
+
+        action = html.split("Action needed")[1].split("Sales trend")[0]
+        assert f'href="/skus/{red.id}"' in action and f'href="/skus/{orange.id}"' not in action
+        assert ">7</strong> days left" in action
+        assert "runs out" not in action and "order by" not in action  # dates are on the SKU page
+        assert "Suggested order: <strong class=\"tabular-nums\">143</strong> units" in action  # 150 - 7
+
+
+def test_overview_sales_trend_movers_and_best_sellers(logged_in, db):
+    orange, red = _overview_seed(db)
+    html = logged_in.get("/", params={"metric": "units"}).text  # the chart opens on £; units here
+    assert 'id="sales-trend"' in html and "Chart.js" in html
+    values = json.loads(re.search(r"data: (\[[\d, ]*\])", html).group(1))
+    assert len(values) == 30  # 30 days by default, one point a day
+    assert values[-1] == 0 and values[-2] == 4  # today none yet; yesterday 3 + 1
+
+    best = html.split("Best sellers")[1]
+    assert best.index("BPB-2P-O") < best.index("BPB-2P-R")  # 87 vs 29 units
+    assert ">87</span>" in best
+
+    movers = html.split("Top movers")[1].split("Best sellers")[0]
+    assert "Falling" in movers  # 87 vs 90, and 29 vs 30
+    assert "-3%" in movers
 
 
 # ---------------------------------------------------------------- products tab
@@ -220,20 +277,43 @@ def test_stock_card_shows_stock_forecast_and_sales(logged_in, db):
     html = logged_in.get("/stock").text
     assert f'href="/skus/{orange.id}"' in html and "Grow Bags Orange 2 Pack" in html
     assert "BPB-2P-R" not in html  # not ticked
-    for label in [">Avail<", ">Resv<", ">Inbound<", ">Unfulf.<", ">Transit<", ">In prod.<", "Units sold in last"]:
-        assert label in html
+    labels = re.findall(r'uppercase text-slate-500 leading-tight">([^<]+)<', html)
+    assert labels[:7] == ["Avail", "Resv", "Inbound", "Unfulf.", "Storage", "Transit", "Production"]
+    assert "In prod." not in html and "Units sold in last" not in html
     assert ">1,234</div>" in html
-    assert html.count(">N/A</div>") == 2
-    # 3 a day for 100 days -> 180 in the next 60 days.
-    assert ">180</span>" in html and "next 60 days" in html
-    assert "High confidence" in html  # 100 steady days, no stockouts
+    assert ">N/A</div>" not in html  # Storage, Transit and Production are real figures now
+    assert f'href="/shipments?sku_id={orange.id}&amp;open=1"' in html  # Transit lists the shipments
+    # Production: units on open orders (none yet), linking to them.
+    assert f'href="/orders?sku_id={orange.id}&amp;open=1"' in html
+    # 3 a day for 100 days -> 270 in the next 90 days.
+    assert "Forecast (90 days)" in html and ">270</span>" in html
+    # Status: 1,234 in stock at 3 a day (BPB-2P-O - Fr shares the stock but has no sales).
+    assert 'aria-label="OK"' in html and ">411</strong> days left" not in html  # just the dot on cards
+    # 100 steady days, no stockouts, but under a year of history: no seasons to compare yet.
+    assert "Medium confidence" in html and "High confidence" not in html
     # Units sold in 7d, 30d, 3m, 6m and 1y (today has no sales yet): 18, 87, 267, 300, 300.
     for value in [18, 87, 267]:
-        assert f">{value}</div>" in html
-    assert html.count(">300</div>") == 2
+        assert f">{value}</td>" in html
+    assert html.count(">300</td>") == 2
     assert "shares stock with BPB-2P-O - Fr" in html
     assert "Total for" not in html  # no totals grid any more
     assert "9,999" not in html and "🇫🇷" not in html
+
+
+def test_stock_search_and_sort(logged_in, db):
+    orange, red = _overview_seed(db)  # red: 7 days left, 29 sold in 30 days; orange: 411 days, 87
+    low = logged_in.get("/stock").text
+    assert low.index(f'href="/skus/{red.id}"') < low.index(f'href="/skus/{orange.id}"')
+    assert 'aria-label="Order now"' in low
+    best = logged_in.get("/stock", params={"sort": "best"}).text
+    assert best.index(f'href="/skus/{orange.id}"') < best.index(f'href="/skus/{red.id}"')
+    assert '<option value="best" selected>' in best
+
+    found = logged_in.get("/stock", params={"q": "red 2"}).text
+    assert f'href="/skus/{red.id}"' in found and f'href="/skus/{orange.id}"' not in found
+    nothing = logged_in.get("/stock", params={"q": "zzz"}).text
+    assert "No SKUs match" in nothing and "No SKUs on your Stock tab yet" not in nothing
+    assert logged_in.get("/stock", params={"sort": "nonsense"}).status_code == 200
 
 
 def test_stock_card_flags_low_confidence(logged_in, db):
@@ -254,15 +334,31 @@ def test_sku_page(logged_in, db):
     assert "🇫🇷" not in html
 
 
+def test_sku_page_status_gtin_and_no_history(logged_in, db):
+    orange, _, red, *_ = seed(db)
+    red.gtin, red.gtin_type = "5012345678900", "EAN"
+    db.commit()
+    add_sales(db, red, per_day=1, days=60)
+    html = logged_in.get(f"/skus/{red.id}").text
+    assert ">EAN</dt>" in html and "5012345678900" in html
+    assert "Stock status" in html and 'aria-label="Order now"' in html
+    assert ">143</dd>" in html  # suggested order
+    assert "Recent stock updates" not in html
+
+    html = logged_in.get(f"/skus/{orange.id}").text
+    assert ">GTIN</dt>" in html  # no barcode yet: labelled GTIN, shown as –
+    assert "No recent sales" in html
+
+
 def test_sku_page_units_sold_in_last(logged_in, db):
     orange, *_ = seed(db)
     add_sales(db, orange, per_day=2, days=40)
     html = logged_in.get(f"/skus/{orange.id}").text
-    assert "Units sold in last" in html and "Sales (units sold)" not in html
+    assert ">Amazon</th>" in html and ">eBay</th>" in html and ">TikTok Shop</th>" in html
     # 7 days: 6 full days (today has none yet) = 12; 30 days = 58; 3 months and more = 80.
     for value in [12, 58]:
-        assert f">{value}</div>" in html
-    assert html.count(">80</div>") == 3
+        assert f">{value}</td>" in html
+    assert html.count(">80</td>") == 3
 
 
 def test_parent_sku_page_is_not_found(logged_in, db):
@@ -285,8 +381,10 @@ def test_sku_forecast_via_htmx(logged_in, db):
     html = logged_in.get(f"/skus/{orange.id}/forecast", params={"days": 30}).text
     assert "<html" not in html  # just the result, for htmx to swap in
     assert ">60</span>" in html and "next 30 days" in html
-    assert "2.0</strong> units a day" in html
-    assert "Based on 60 days of sales" in html
+    assert "Base rate" in html and "2.0/day" in html and "× 1.00" in html
+    assert "2.0 a day × 1.00 × 30 days = 60 units." in html
+    assert "less than a year of sales history" in html  # no seasonal adjustment yet
+    assert "uses 60 days of sales" in html
     assert "covers the next 30 days" in html  # 1,234 units at 2 a day
 
 
@@ -296,7 +394,7 @@ def test_sku_forecast_run_out_date(logged_in, db):
     html = logged_in.get(f"/skus/{red.id}/forecast", params={"days": 30}).text
     run_out = local_today() + timedelta(days=7)
     assert "won't cover the next 30 days" in html or "won&#39;t cover the next 30 days" in html
-    assert f"run out on <strong>{run_out.day} {run_out:%b %Y}</strong>" in html
+    assert f"run out on <strong>{run_out:%d/%m/%Y}</strong>" in html  # DD/MM/YYYY
 
 
 def test_sku_forecast_counts_shared_stock_once(logged_in, db):
@@ -402,3 +500,128 @@ def test_logo_settings_need_login(client, db):
         "/settings/logo", files={"logo": ("brand.png", PNG, "image/png")}, follow_redirects=False
     )
     assert response.status_code == 303 and response.headers["location"] == "/login"
+
+
+# ---------------------------------------------------------------- sales trend controls
+
+
+def _trend(client, **params):
+    html = client.get("/overview/trend", params=params).text
+    values = json.loads(re.search(r"data: (\[[\d., ]*\])", html).group(1))
+    return html, values
+
+
+def test_trend_defaults_and_controls(logged_in, db):
+    orange, red = _overview_seed(db)
+    html = logged_in.get("/").text
+    trend = html.split('<section id="trend"')[1].split("</section>")[0]
+    for control in ['name="metric"', 'name="period"', 'name="product"', 'hx-get="/overview/trend"']:
+        assert control in trend
+    assert '<option value="sales" selected>' in trend  # Sales (£) by default
+    assert '<option value="30" selected>' in trend
+    assert '<option value="all" selected>All products</option>' in trend
+    # Products: every SKU on the Stock tab, by SKU.
+    assert trend.index(f'<option value="{orange.id}"') < trend.index(f'<option value="{red.id}"')
+    # Units sold: total next to the title, 30 days = 29 full days of 3 + 1 (today has none yet).
+    html = logged_in.get("/", params={"metric": "units"}).text
+    assert ">116 units</span>" in html.split('<section id="trend"')[1].split("</section>")[0]
+
+
+def test_trend_partial_period_product_and_weekly_points(logged_in, db):
+    orange, red = _overview_seed(db)
+    html, values = _trend(logged_in, period=7, metric="units")
+    assert "<html" not in html and len(values) == 7 and ">24 units<" in html  # 6 days x 4
+
+    html, values = _trend(logged_in, period=90, product=red.id, metric="units")
+    assert len(values) == 90 and sum(values) == 60 and ">60 units<" in html  # red only
+    assert "last 3 months, BPB-2P-R." in html  # the chosen SKU is named in the caption
+
+    html, values = _trend(logged_in, period=365, metric="units")
+    assert len(values) == 53  # weekly points: 52 full weeks + 1 short one
+    assert sum(values) == 300 + 60 and "per week" in html
+
+    html, values = _trend(logged_in, period=180, metric="units")
+    assert len(values) == 26 and "per week" in html  # 25 full weeks + 1 short one
+
+
+def test_trend_sales_in_pounds_with_vat_note(logged_in, db):
+    orange, red = _overview_seed(db)
+    today = local_today()
+    for n, revenue in [(1, "19.99"), (2, "1000.01")]:
+        row = db.scalar(select(DailySales).where(DailySales.sku_id == orange.id, DailySales.date == today - timedelta(days=n)))
+        row.revenue = Decimal(revenue)
+    db.commit()
+    html, values = _trend(logged_in, metric="sales", period=7)
+    assert ">£1,020</span>" in html  # £1,020.00, shown without pence
+    assert "including VAT" in html
+    assert values[-2] == 19.99 and values[-3] == 1000.01
+
+
+def test_trend_ignores_unknown_choices(logged_in, db):
+    _overview_seed(db)
+    html, values = _trend(logged_in, metric="profit", period=45, product="999999")
+    assert len(values) == 30 and '<option value="all" selected>' in html
+    assert '<option value="sales" selected>' in html  # back to the default
+
+
+def test_trend_without_javascript(logged_in, db):
+    orange, _ = _overview_seed(db)
+    html = logged_in.get("/", params={"period": 7, "product": orange.id}).text
+    assert '<option value="7" selected>' in html and f'<option value="{orange.id}" selected>' in html
+
+
+def test_units_sold_table_shows_other_channels_in_grey(logged_in, db):
+    orange, *_ = seed(db)
+    tick(db, orange)
+    add_sales(db, orange, per_day=2, days=10)
+    db.add(DailySales(sku_id=orange.id, channel="tiktok", marketplace="UK", date=local_today(),
+                      units=5, orders=5, revenue=0, currency="GBP"))
+    db.commit()
+    html = logged_in.get("/stock").text
+    table = html.split("Units sold per sales channel")[1].split("</table>")[0]
+    assert re.search(r'text-slate-400">\s*<th scope="row" class="[^"]*font-normal">eBay', table)
+    tiktok = table.split(">TikTok Shop</th>")[1].split("</tr>")[0]
+    assert tiktok.count(">5</td>") == 5  # sold today, so in every period
+    assert "text-slate-400" not in table.split("TikTok Shop")[0].split("eBay")[1]  # TikTok has sales: not grey
+
+
+def test_trend_bar_for_daily_line_for_weekly(logged_in, db):
+    _overview_seed(db)
+    html, _ = _trend(logged_in, period=90)
+    assert "const weekly = false;" in html and 'weekly ? "line" : "bar"' in html
+    html, _ = _trend(logged_in, period=180)
+    assert "const weekly = true;" in html and "tension: 0," in html
+    # Fixed-height box (plain CSS) and the old chart destroyed before drawing a new one.
+    assert 'class="chart-box"' in html and "homielyTrendChart.destroy()" in html
+    assert "beginAtZero: true, min: 0" in html and "autoSkip: true" in html
+
+
+def test_trend_product_picker_has_pictures_titles_and_search(logged_in, db):
+    orange, red = _overview_seed(db)
+    orange.image_url = "https://m.media-amazon.com/images/I/orange._SL500_.jpg"
+    db.commit()
+    html, _ = _trend(logged_in, product=orange.id)
+    picker = html.split("data-picker>")[1].split("<noscript>")[0]
+    assert 'role="listbox"' in picker and "data-picker-search" in picker and 'aria-haspopup="listbox"' in picker
+    opts = re.findall(r'<li role="option" data-value="(\w+)"', picker)
+    assert opts == ["all", str(orange.id), str(red.id)]  # All products first, then by SKU
+    assert "Grow Bags Red 2 Pack" in picker  # the title as a sub-line
+    assert 'src="https://m.media-amazon.com/images/I/orange._SL500_.jpg"' in picker
+    assert 'aria-selected="true"' in picker.split(f'data-value="{orange.id}"')[1].split("</li>")[0]
+    # The chosen SKU shows on the closed picker button.
+    current = picker.split("data-picker-current")[1].split("</button>")[0]
+    assert "BPB-2P-O" in current and "orange._SL500_.jpg" in current
+    # The shared script (app/static/picker.js) runs it.
+    assert "homielyPicker.initAll" in html
+    assert logged_in.get("/static/picker.js").status_code == 200
+
+
+def test_overview_lists_have_thumbnails(logged_in, db):
+    orange, red = _overview_seed(db)
+    red.image_url = "https://m.media-amazon.com/images/I/red.jpg"
+    db.commit()
+    html = logged_in.get("/").text
+    for section, end in [("Action needed", "Sales trend"), ("Top movers", "Best sellers"), ("Best sellers", "</main>")]:
+        part = html.split(section)[1].split(end)[0]
+        assert 'w-8 h-8' in part, section
+    assert 'src="https://m.media-amazon.com/images/I/red.jpg"' in html.split("Action needed")[1].split("Sales trend")[0]

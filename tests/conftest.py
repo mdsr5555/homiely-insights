@@ -8,12 +8,19 @@ _db_file.close()
 os.environ["DATABASE_URL"] = f"sqlite:///{_db_file.name}"
 os.environ["SESSION_SECRET"] = "test-secret-" + "x" * 40
 os.environ["ENABLED_MARKETPLACES"] = "UK"
+# The tests assume the default stock-status thresholds, whatever the server's .env says.
+os.environ["LEAD_TIME_DAYS"] = "60"
+os.environ["TARGET_COVER_DAYS"] = "90"
 # Uploads (the logo) go to a throwaway folder too, never the real volume.
 os.environ["UPLOAD_DIR"] = tempfile.mkdtemp(prefix="homiely-test-uploads-")
 # Never send real email from tests, even on a server whose .env has SMTP set up.
 os.environ["SMTP_HOST"] = ""
 os.environ["SMTP_FROM"] = ""
 os.environ["APP_BASE_URL"] = "https://inventory.example.com"
+# Never call the real Asana from tests (tests that need it mock the API).
+os.environ["ASANA_PAT"] = ""
+os.environ["ASANA_WORKSPACE_GID"] = ""
+os.environ["ASANA_PROJECT_GID"] = ""
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

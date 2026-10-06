@@ -6,15 +6,15 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
 
-# Defaults the forecast uses. Kept in code for now (no Settings section).
-LEAD_TIME_DAYS = 60
-SAFETY_DAYS = 14
-TARGET_COVER_DAYS = 90
+# Lead time (60) and target cover (90) are settings: LEAD_TIME_DAYS / TARGET_COVER_DAYS
+# in .env, read through app.config. These are their defaults for the pure functions.
+DEFAULT_LEAD_TIME_DAYS = 60
+DEFAULT_TARGET_COVER_DAYS = 90
 HISTORY_DAYS = 180
 
 HALF_LIFE_WEEKS = 4  # a week 4 weeks ago counts half as much as last week
 LOW_CONFIDENCE_DAYS = 30
-STOCK_TAB_FORECAST_DAYS = 60
+STOCK_TAB_FORECAST_DAYS = 90
 # Periods offered for sales totals and forecasts: days -> label.
 PERIODS = {7: "7 days", 30: "30 days", 90: "3 months", 180: "6 months", 365: "1 year"}
 
@@ -128,6 +128,133 @@ def forecast_units(per_day: float, days: int) -> int:
     return math.floor(per_day * days + 0.5)
 
 
+# ---------------------------------------------------------------- seasonality
+
+YEAR_DAYS = 364  # "the same time last year": 52 weeks back, so weekdays line up
+SEASONAL_BASE_DAYS = HISTORY_DAYS  # last year's base period: the 180 days before the window
+SEASONAL_MAX_YEARS = 5
+SEASONAL_MIN_UNITS = 20  # last year's base period needs this many units to mean anything
+SEASONAL_MIN_FACTOR, SEASONAL_MAX_FACTOR = 0.5, 2.5
+
+
+@dataclass(frozen=True)
+class Seasonality:
+    factor: float  # applied to the base rate (1.0 = no seasonal adjustment)
+    years_used: int  # past years that gave a usable comparison
+    history_days: int  # days of sales history the SKU has
+    last_year_units: int | None  # units sold in the same upcoming window a year ago
+    last_year_daily: float | None  # ...as a daily average
+    last_year_base_daily: float | None  # last year's daily rate in the 180-day base period
+    capped: bool  # the raw factor was outside 0.5-2.5 and was limited
+
+    @property
+    def applied(self) -> bool:
+        return self.years_used > 0
+
+
+NO_SEASONALITY = Seasonality(1.0, 0, 0, None, None, None, False)
+
+
+def _units_in(daily_units: Mapping[date, int], first: date, days: int) -> int:
+    return sum(daily_units.get(first + timedelta(days=i), 0) for i in range(days))
+
+
+def seasonal_factor(
+    daily_units: Mapping[date, int],
+    today: date,
+    horizon_days: int,
+    history_start: date | None,
+    base_days: int = SEASONAL_BASE_DAYS,
+    max_years: int = SEASONAL_MAX_YEARS,
+) -> Seasonality:
+    """How much busier (or quieter) the next `horizon_days` usually are than the last 180.
+
+    For each past year k (up to 5): last year's daily rate in the same upcoming window ÷
+    last year's daily rate in the same 180-day base period. Years are averaged with recent
+    ones counting more (each older year half as much), then capped to 0.5-2.5. A year only
+    counts when its base period is covered by sales history and sold at least 20 units.
+    No usable year: factor 1.0.
+    """
+    if history_start is None:
+        return NO_SEASONALITY
+    history_days = max((today - history_start).days, 0)
+    weighted = total_weight = 0.0
+    years_used = 0
+    last_year: tuple[int, float, float] | None = None
+
+    for k in range(1, max_years + 1):
+        window_start = today - timedelta(days=YEAR_DAYS * k)
+        base_start = window_start - timedelta(days=base_days)
+        if base_start < history_start:
+            break  # no history that far back
+        window_units = _units_in(daily_units, window_start, horizon_days)
+        base_units = _units_in(daily_units, base_start, base_days)
+        if k == 1:
+            last_year = (window_units, window_units / horizon_days, base_units / base_days)
+        if base_units < SEASONAL_MIN_UNITS:
+            continue  # too few sales that year to say anything
+        factor = (window_units / horizon_days) / (base_units / base_days)
+        weight = 0.5 ** (k - 1)
+        weighted += weight * factor
+        total_weight += weight
+        years_used += 1
+
+    if not years_used:
+        raw, capped = 1.0, False
+    else:
+        raw = weighted / total_weight
+        capped = not SEASONAL_MIN_FACTOR <= raw <= SEASONAL_MAX_FACTOR
+    factor = min(max(raw, SEASONAL_MIN_FACTOR), SEASONAL_MAX_FACTOR)
+    return Seasonality(
+        factor=factor,
+        years_used=years_used,
+        history_days=history_days,
+        last_year_units=last_year[0] if last_year else None,
+        last_year_daily=last_year[1] if last_year else None,
+        last_year_base_daily=last_year[2] if last_year else None,
+        capped=capped,
+    )
+
+
+def adjust_confidence(confidence: str, seasonality: Seasonality) -> str:
+    """Confidence also needs a year-plus of history and a seasonal factor from enough data.
+
+    High drops to Medium when no past year could be compared (so seasonal swings can't be
+    allowed for), or when the factor had to be capped (an unusually extreme season).
+    """
+    if confidence == HIGH and (not seasonality.applied or seasonality.capped):
+        return MEDIUM
+    return confidence
+
+
+@dataclass(frozen=True)
+class Forecast:
+    days: int
+    base: SalesRate  # recency-weighted rate over the last 180 days
+    seasonality: Seasonality
+    units: int  # base rate × seasonal factor × days, rounded
+    confidence: str
+
+    @property
+    def per_day(self) -> float:
+        return self.base.per_day * self.seasonality.factor
+
+    @property
+    def low_confidence(self) -> bool:
+        return self.confidence == LOW
+
+
+def make_forecast(base: SalesRate, seasonality: Seasonality, days: int) -> Forecast:
+    """Forecast = base rate × seasonal factor × days, rounded (PLAN.md section 8)."""
+    return Forecast(
+        days=days,
+        base=base,
+        seasonality=seasonality,
+        units=forecast_units(base.per_day * seasonality.factor, days),
+        confidence=adjust_confidence(base.confidence, seasonality),
+    )
+
+
 def amazon_stock(snapshot: Any) -> int:
     """Stock at or heading to Amazon. Pending customer orders are already sold."""
     return (
@@ -158,4 +285,77 @@ def stock_coverage(stock: int, per_day: float, days: int, today: date) -> Covera
         covers=False,
         days_of_stock=days_of_stock,
         run_out=today + timedelta(days=math.floor(days_of_stock)),
+    )
+
+
+# ---------------------------------------------------------------- stock status (days of cover)
+
+RED, ORANGE, GREEN = "red", "orange", "green"
+STATUS_LABELS = {RED: "Order now", ORANGE: "Order soon", GREEN: "OK"}
+STATUS_DOTS = {RED: "🔴", ORANGE: "🟠", GREEN: "🟢"}
+
+
+@dataclass(frozen=True)
+class StockStatus:
+    colour: str  # red / orange / green
+    pipeline: int  # all stock we have or have coming
+    days_left: float | None  # None when nothing has sold in the history window
+    run_out: date | None
+    order_by: date | None
+    suggested_order: int
+    no_recent_sales: bool
+    check_manually: bool  # low-confidence forecast: the colour stands, but double-check
+
+    @property
+    def label(self) -> str:
+        return STATUS_LABELS[self.colour]
+
+    @property
+    def dot(self) -> str:
+        return STATUS_DOTS[self.colour]
+
+
+def pipeline_units(
+    available: int, reserved: int, inbound: int, storage: int = 0, transit: int = 0, production: int = 0
+) -> int:
+    """Everything we have or have coming: Amazon stock, the storage unit, shipments on the
+    way (not yet received) and units still to be made on In production orders."""
+    return available + reserved + inbound + storage + transit + production
+
+
+def stock_status(
+    pipeline: int,
+    rate: SalesRate,
+    today: date,
+    lead_time_days: int = DEFAULT_LEAD_TIME_DAYS,
+    target_cover_days: int = DEFAULT_TARGET_COVER_DAYS,
+) -> StockStatus:
+    """Option A, days of cover (PLAN.md section 8).
+
+    - days left = pipeline ÷ daily sales rate
+    - red under the lead time (60), orange under the target cover (90), green otherwise
+    - run-out = today + days left; order by = run-out − lead time
+    - suggested order = rate × (lead time + target cover) − pipeline, at least 0, rounded up
+    - nothing sold in the history window: green, "no recent sales"
+    - low-confidence forecast: same colour, plus "check manually"
+    """
+    pipeline = max(pipeline, 0)
+    if rate.per_day <= 0:
+        return StockStatus(GREEN, pipeline, None, None, None, 0, no_recent_sales=True, check_manually=False)
+
+    days_left = pipeline / rate.per_day
+    colour = RED if days_left < lead_time_days else ORANGE if days_left < target_cover_days else GREEN
+    run_out = today + timedelta(days=math.floor(days_left))
+    needed = rate.per_day * (lead_time_days + target_cover_days) - pipeline
+    # The small tolerance stops float noise (e.g. 30.000000001) rounding up a whole unit.
+    suggested = max(0, math.ceil(needed - 1e-9))
+    return StockStatus(
+        colour=colour,
+        pipeline=pipeline,
+        days_left=days_left,
+        run_out=run_out,
+        order_by=run_out - timedelta(days=lead_time_days),
+        suggested_order=suggested,
+        no_recent_sales=False,
+        check_manually=rate.low_confidence,
     )

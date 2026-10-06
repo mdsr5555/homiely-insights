@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% from "_macros.html" import sku_image, order_status_badge, money %}
+{% from "_icons.html" import icon %}
+{% block title %}Orders · Homiely Insights{% endblock %}
+{% block content %}
+{% set editor = can(me, 'create_orders') %}
+<div class="flex flex-wrap items-center justify-between gap-3 mb-1">
+  <h1 class="text-2xl font-semibold">Orders</h1>
+  {% if editor %}
+  <a href="/orders/new" class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 text-white font-medium px-4 py-2.5 text-sm hover:bg-emerald-700">
+    {{ icon('plus', 'w-4 h-4') }} New order
+  </a>
+  {% endif %}
+</div>
+<p class="text-sm text-slate-500 mb-4">Purchase orders to our goods suppliers, newest first: Finding supplier → In production → Ready for shipment → Completed. Units on in-production and ready orders that aren't on a shipment yet count as <strong class="font-medium">Production</strong> on the Stock tab.</p>
+
+{# Works without JavaScript (press Enter); with htmx the list updates as you type. #}
+<form method="get" action="/orders" role="search" class="flex flex-wrap items-center gap-2 mb-3"
+      hx-get="/orders" hx-trigger="input changed delay:300ms from:#q, change from:#status, change from:#supplier, submit"
+      hx-target="#order-list" hx-select="#order-list" hx-swap="outerHTML" hx-push-url="true">
+  {% if sku %}<input type="hidden" name="sku_id" value="{{ sku.id }}">{% endif %}
+  {% if open %}<input type="hidden" name="open" value="true">{% endif %}
+  <label class="relative flex-1 min-w-[12rem]">
+    <span class="sr-only">Search</span>
+    <span class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-slate-400">{{ icon('search', 'w-4 h-4') }}</span>
+    <input id="q" type="search" name="q" value="{{ q }}" placeholder="Search PO number or SKU…" autocomplete="off"
+           class="w-full h-10 rounded-full border border-slate-300 bg-white pl-8 pr-3 text-base sm:text-sm">
+  </label>
+  <label><span class="sr-only">Status</span>
+    <select id="status" name="status" class="h-10 max-w-[10rem] rounded-full border border-slate-300 bg-white px-3 text-sm">
+      <option value="">All statuses</option>
+      {% for value, label in statuses.items() %}<option value="{{ value }}" {{ 'selected' if value == status }}>{{ label }}</option>{% endfor %}
+    </select></label>
+  <label><span class="sr-only">Supplier</span>
+    <select id="supplier" name="supplier" class="h-10 max-w-[12rem] rounded-full border border-slate-300 bg-white px-3 text-sm">
+      <option value="">All suppliers</option>
+      {% for s in suppliers %}<option value="{{ s.id }}" {{ 'selected' if s.id|string == supplier }}>{{ s.name }}</option>{% endfor %}
+    </select></label>
+  <noscript><button class="h-10 rounded-full border border-slate-300 px-4 text-sm">Apply</button></noscript>
+</form>
+
+{% if sku or open %}
+<div class="flex flex-wrap items-center gap-2 mb-3 text-sm">
+  {% if sku %}
+  <span class="inline-flex items-center gap-2 rounded-full bg-emerald-50 border border-emerald-200 pl-1 pr-3 py-0.5">
+    {{ sku_image(sku, "w-6 h-6") }} <span>SKU <span class="font-mono">{{ sku.seller_sku }}</span></span>
+  </span>
+  {% endif %}
+  {% if open %}<span class="rounded-full bg-emerald-50 border border-emerald-200 px-3 py-0.5">In production or ready for shipment</span>{% endif %}
+  <a href="/orders" class="text-emerald-700 underline">Show all orders</a>
+</div>
+{% endif %}
+
+<div id="order-list">
+  {% if orders %}
+  <ul class="grid gap-3">
+    {% for order in orders %}
+    {% set line_skus = order.lines|map(attribute='sku')|unique(attribute='id')|list %}
+    <li class="rounded-xl bg-white border border-slate-200 hover:border-emerald-300">
+      <a href="/orders/{{ order.id }}" class="block p-3 sm:p-4">
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span class="font-mono font-semibold">{{ order.po_number }}</span>
+          {{ order_status_badge(order) }}
+          {% if order.is_test %}<span class="rounded-full bg-fuchsia-100 text-fuchsia-800 border border-fuchsia-300 px-1.5 text-[11px] font-bold" title="Test order: left out of stock figures">TEST</span>{% endif %}
+          {% if order.status in ('in_production', 'ready_for_shipment') and order.shipped_units %}<span class="text-xs text-slate-600 tabular-nums">{{ order.shipped_units|num }} / {{ order.total_units|num }} on shipments</span>{% endif %}
+          <span class="text-sm text-slate-600 truncate min-w-0">{{ order.supplier.name if order.supplier else ("Finding supplier" ~ ((" · " ~ (order.assignee.name or order.assignee.email)) if order.assignee else "")) }}</span>
+          <span class="ml-auto text-xs text-slate-500">{{ ("Ordered " ~ (order.order_date|shortdate)) if order.order_date else ("Target " ~ (order.target_date|shortdate) if order.target_date else "") }}</span>
+        </div>
+        <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div class="flex items-center -space-x-1.5" aria-label="SKUs on this order: {{ line_skus|map(attribute='seller_sku')|join(', ') }}">
+            {% for s in line_skus[:5] %}<span class="rounded-lg ring-2 ring-white" title="{{ s.seller_sku }}">{{ sku_image(s, "w-9 h-9") }}</span>{% endfor %}
+            {% if line_skus|length > 5 %}<span class="w-9 h-9 rounded-lg ring-2 ring-white bg-slate-100 text-xs text-slate-600 flex items-center justify-center">+{{ line_skus|length - 5 }}</span>{% endif %}
+          </div>
+          <dl class="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+            <div><dt class="sr-only">Units</dt><dd><strong class="tabular-nums">{{ order.total_units|num }}</strong> units</dd></div>
+            {% if order.currency %}<div><dt class="sr-only">Value</dt><dd class="tabular-nums">{{ money(order.total_value, order.currency) }}</dd></div>{% endif %}
+            {% if order.status != 'finding_supplier' %}<div><dt class="sr-only">Expected ready</dt><dd class="text-slate-600">Ready {{ order.expected_ready_date|shortdate if order.expected_ready_date else 'date not set' }}</dd></div>{% endif %}
+          </dl>
+        </div>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="rounded-xl bg-white border border-slate-200 p-6 text-center text-slate-500">
+    {% if q or status or supplier or sku or open %}No orders match. <a href="/orders" class="text-emerald-700 underline">Show all orders</a>
+    {% elif editor %}No orders yet. <a href="/orders/new" class="text-emerald-700 underline">Create the first one</a>
+    {% else %}No orders yet.{% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

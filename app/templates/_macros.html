@@ -68,6 +68,38 @@
       title="Forecast confidence">{{ level }} confidence</span>
 {%- endmacro %}
 
+{# Stock status (PLAN.md section 8): a coloured dot, with the meaning for screen readers and on hover. #}
+{% macro status_dot(status, size="w-3 h-3") -%}
+<span class="inline-block {{ size }} shrink-0 rounded-full align-middle {{ {'red': 'bg-red-500', 'orange': 'bg-orange-400'}.get(status.colour, 'bg-emerald-500') }}"
+      title="{{ status.label }}" role="img" aria-label="{{ status.label }}"></span>
+{%- endmacro %}
+
+{# Units sold per channel and period: rows Amazon / eBay / TikTok Shop, columns 7d … 1y.
+   A channel with no sales at all (not connected yet) is shown in grey. Fits 360px. #}
+{% macro channel_sales_table(by_channel) -%}
+<table class="w-full table-fixed text-xs tabular-nums">
+  <caption class="sr-only">Units sold per sales channel</caption>
+  <thead>
+    <tr class="text-slate-500">
+      <th scope="col" class="w-[30%] text-left font-normal py-1"><span class="sr-only">Channel</span></th>
+      {% for days, short in PERIOD_SHORT.items() %}
+      <th scope="col" class="text-right font-normal py-1" title="Last {{ PERIOD_LABELS[days] }}">{{ short }}</th>
+      {% endfor %}
+    </tr>
+  </thead>
+  <tbody>
+    {% for channel, label in CHANNEL_LABELS.items() %}
+    {% set row = by_channel[channel] %}
+    {% set idle = row.values()|sum == 0 and channel != 'amazon' %}
+    <tr class="border-t border-slate-100 {{ 'text-slate-400' if idle }}">
+      <th scope="row" class="text-left py-1.5 truncate {{ 'font-normal' if idle else 'font-medium' }}">{{ label }}</th>
+      {% for days in PERIOD_SHORT %}<td class="text-right py-1.5 truncate">{{ row[days]|num }}</td>{% endfor %}
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{%- endmacro %}
+
 {% macro sync_status(sync) %}
 {% if sync.newest and sync.newest.status == 'failed' %}
 <p class="text-sm text-red-700">⚠ The last stock update failed ({{ sync.newest.started_at|localtime }}). Last good update: {{ sync.success.finished_at|localtime if sync.success else 'never' }}.</p>
@@ -77,3 +109,125 @@
 <p class="text-sm text-slate-500">No stock update has run yet.</p>
 {% endif %}
 {% endmacro %}
+
+{# A searchable SKU picker with pictures (app/static/picker.js). The plain <select> holds
+   the value and is what you get without JavaScript. `all_label` adds an "all" choice;
+   otherwise the empty choice shows `placeholder`. #}
+{% macro sku_picker(name, skus, selected, label, all_label=none, placeholder="Choose a SKU…") %}
+{% set selected = selected|string %}
+{% set ns = namespace(chosen=none) %}
+{% for sku in skus %}{% if sku.id|string == selected %}{% set ns.chosen = sku %}{% endif %}{% endfor %}
+<div class="relative min-w-0" data-picker>
+  <select name="{{ name }}" aria-label="{{ label }}" data-picker-select
+          class="w-full min-w-0 rounded-lg border border-slate-300 px-2 py-2 text-sm bg-white">
+    {% if all_label %}<option value="all" {{ 'selected' if selected == 'all' }}>{{ all_label }}</option>
+    {% else %}<option value="">{{ placeholder }}</option>{% endif %}
+    {% for sku in skus %}<option value="{{ sku.id }}" {{ 'selected' if sku.id|string == selected }}>{{ sku.seller_sku }}</option>{% endfor %}
+  </select>
+  <button type="button" data-picker-button hidden aria-haspopup="listbox" aria-expanded="false"
+          class="w-full min-w-0 flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm text-left hover:border-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+    <span class="sr-only">{{ label }}: </span>
+    <span data-picker-current class="min-w-0 flex-1 flex items-center gap-2">
+      {% if ns.chosen %}{{ _picker_sku(ns.chosen) }}
+      {% elif all_label %}{{ _picker_all(all_label) }}
+      {% else %}<span class="py-1 text-slate-500">{{ placeholder }}</span>{% endif %}
+    </span>
+    <svg viewBox="0 0 20 20" class="w-4 h-4 shrink-0 text-slate-400" fill="currentColor" aria-hidden="true"><path d="M5.5 7.5 10 12l4.5-4.5"/></svg>
+  </button>
+  <div data-picker-panel hidden
+       class="absolute z-30 mt-1 left-0 right-0 sm:left-auto sm:right-0 sm:w-80 max-w-[calc(100vw-2rem)] rounded-xl bg-white border border-slate-200 shadow-lg">
+    <div class="p-2 border-b border-slate-100">
+      <input type="search" data-picker-search placeholder="Search SKU or title…" autocomplete="off"
+             role="combobox" aria-expanded="true" aria-autocomplete="list" aria-label="Search products"
+             class="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-base sm:text-sm">
+    </div>
+    <ul role="listbox" aria-label="{{ label }}" class="max-h-72 overflow-y-auto p-1">
+      {% if all_label %}
+      <li role="option" data-value="all" data-search="{{ all_label|lower }}" aria-selected="{{ 'true' if selected == 'all' else 'false' }}"
+          class="flex items-center gap-2 px-2 py-2 rounded-lg cursor-pointer aria-selected:bg-emerald-50 data-[active]:bg-slate-100">
+        <span data-picker-display class="min-w-0 flex-1 flex items-center gap-2">{{ _picker_all(all_label) }}</span>
+      </li>
+      {% endif %}
+      {% for sku in skus %}
+      <li role="option" data-value="{{ sku.id }}" data-search="{{ (sku.seller_sku ~ ' ' ~ (sku.title or ''))|lower }}"
+          aria-selected="{{ 'true' if sku.id|string == selected else 'false' }}"
+          class="flex items-center gap-2 px-2 py-2 rounded-lg cursor-pointer aria-selected:bg-emerald-50 data-[active]:bg-slate-100">
+        <span data-picker-display class="min-w-0 flex-1 flex items-center gap-2">{{ _picker_sku(sku) }}</span>
+      </li>
+      {% endfor %}
+      <li data-picker-empty hidden class="px-2 py-3 text-sm text-slate-500">No products match.</li>
+    </ul>
+  </div>
+</div>
+{% endmacro %}
+
+{% macro _picker_sku(sku) -%}
+{{ sku_image(sku, "w-8 h-8") }}
+<span class="min-w-0 flex-1">
+  <span class="block text-sm font-mono font-medium truncate">{{ sku.seller_sku }}</span>
+  <span class="block text-xs text-slate-500 truncate">{{ sku.title or '' }}</span>
+</span>
+{%- endmacro %}
+
+{% macro _picker_all(label) -%}
+<span class="w-8 h-8 shrink-0 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center" aria-hidden="true">
+  <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+</span>
+<span class="text-sm font-medium">{{ label }}</span>
+{%- endmacro %}
+
+{# Order status badge (PLAN.md section 9). #}
+{% macro order_status_badge(order) -%}
+<span class="inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium
+             {{ {'finding_supplier': 'bg-sky-100 text-sky-800', 'in_production': 'bg-amber-100 text-amber-800',
+                 'ready_for_shipment': 'bg-indigo-100 text-indigo-800', 'completed': 'bg-emerald-100 text-emerald-800',
+                 'cancelled': 'bg-red-100 text-red-700'}.get(order.status, 'bg-slate-100 text-slate-700') }}">{{ order.status_label }}</span>
+{%- endmacro %}
+
+{# Shipment status badge (PLAN.md section 9). #}
+{% macro shipment_status_badge(shipment) -%}
+<span class="inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium
+             {{ {'booked': 'bg-slate-100 text-slate-700', 'in_transit': 'bg-sky-100 text-sky-800',
+                 'delivered': 'bg-violet-100 text-violet-800', 'received': 'bg-emerald-100 text-emerald-800',
+                 'cancelled': 'bg-red-100 text-red-700'}.get(shipment.status, 'bg-slate-100 text-slate-700') }}">{{ shipment.status_label }}</span>
+{%- endmacro %}
+
+{# Money in the order's currency: $1,234.50 / ¥8,000.00 / £12.00 #}
+{% macro money(value, currency) -%}
+{{ CURRENCY_SYMBOLS.get(currency, '') }}{{ '{:,.2f}'.format(value or 0) }}
+{%- endmacro %}
+
+{# Activity log: newest first; the first `shown` entries, the rest behind "Show all". #}
+{% macro activity_timeline(entries, shown=8, show_shipment=false) %}
+<section id="activity" class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
+  <h2 class="text-lg font-semibold mb-3">Activity</h2>
+  {% if entries %}
+  <ol class="relative border-l border-slate-200 ml-1.5 grid gap-3 text-sm">
+    {% for a in entries[:shown] %}{{ _activity_entry(a, show_shipment) }}{% endfor %}
+  </ol>
+  {% if entries|length > shown %}
+  <details class="mt-3">
+    <summary class="cursor-pointer text-sm text-emerald-700 underline">Show all {{ entries|length }} entries</summary>
+    <ol class="relative border-l border-slate-200 ml-1.5 mt-3 grid gap-3 text-sm">
+      {% for a in entries[shown:] %}{{ _activity_entry(a, show_shipment) }}{% endfor %}
+    </ol>
+  </details>
+  {% endif %}
+  {% else %}
+  <p class="text-sm text-slate-500">Nothing recorded yet.</p>
+  {% endif %}
+</section>
+{% endmacro %}
+
+{% macro _activity_entry(a, show_shipment) -%}
+<li class="pl-4 relative">
+  <span class="absolute -left-[5px] top-1.5 w-2.5 h-2.5 rounded-full {{ {'status': 'bg-emerald-500', 'created': 'bg-emerald-500', 'shipment': 'bg-sky-500', 'asana': 'bg-violet-500', 'attachment': 'bg-slate-400', 'storage': 'bg-amber-500'}.get(a.kind, 'bg-slate-300') }}" aria-hidden="true"></span>
+  <div class="break-words">
+    {# Entries copied from the old status history only say "Status changed": show the statuses. #}
+    {% if a.message in ('Status changed', 'Shipment status changed') %}{% if a.from_label %}{{ a.from_label }} → {% else %}Created as {% endif %}<strong class="font-medium">{{ a.to_label }}</strong>
+    {% else %}{{ a.message }}{% endif %}
+    {% if show_shipment and a.shipment %} <a href="/shipments/{{ a.shipment.id }}" class="text-xs font-mono text-emerald-800 underline">{{ a.shipment.shipment_number }}</a>{% endif %}
+  </div>
+  <div class="text-xs text-slate-500">{{ a.user_name or 'someone' }} · {{ a.created_at|localtime if a.created_at else '' }}</div>
+</li>
+{%- endmacro %}

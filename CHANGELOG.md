@@ -1,5 +1,282 @@
 # Changelog
 
+## v0.3.0 (2026-10-06)
+
+- **Stock status** (days of cover): every SKU gets a red / orange / green status from its
+  pipeline (Amazon available + reserved + inbound, plus storage, transit and production,
+  0 for now) divided by its daily sales rate: red under 60 days, orange under 90. Also its
+  run-out date, order-by date (run-out − 60 days) and suggested order (enough for 150 days
+  of sales, minus the pipeline, rounded up). No recent sales: green, "no recent sales".
+  Low-confidence forecasts show "check manually". `LEAD_TIME_DAYS` / `TARGET_COVER_DAYS`
+  settings (defaults 60 / 90).
+- **Overview** (every role): health counts, an "Action needed" list (most urgent first), a
+  sales trend chart, top movers (30 days vs the previous 30) and the top 5 best sellers.
+  The chart has controls that update it in place: Show (units sold / sales in £, including
+  VAT), Period (7 days to 1 year; weekly points beyond 3 months) and Product (all, or one SKU),
+  with the period total next to the title.
+- **Stock tab**: search box, sort (low stock first / best selling first), a status dot on each
+  card (the full status is on the SKU page and Overview), "Forecast (90 days)", boxes
+  Avail · Resv · Inbound · Unfulf. · Storage · Transit · Production, and a "Units sold" table
+  per channel (Amazon · eBay · TikTok Shop × 7d · 30d · 3m · 6m · 1y).
+- **SKU page**: GTIN (or EAN / UPC) from the Catalog Items API, refreshed daily; a Stock status
+  box; the same "Units sold" table; the "Recent stock updates" table is gone.
+- **Sales channels**: `daily_sales` has a `channel` (amazon / ebay / tiktok; existing rows are
+  Amazon). Totals, forecasts and status use all channels combined (Amazon only, so far).
+- **Settings** moved from the top bar into the account menu, above Log out (admins only).
+- **Sales trend chart**: bars for daily points, a straight line for weekly ones, y-axis from 0,
+  readable date labels and tooltips; a fixed-height box so it's never cut off. The Product
+  control is now a picker with thumbnails, titles and a search box.
+- **Thumbnails** (32px) in Action needed, Top movers and Best sellers.
+- **Product pictures**: a SKU always shows its own ASIN's UK MAIN image (or a placeholder);
+  an old picture is no longer kept when the catalog has none, and only the listings report
+  can change a SKU's ASIN. New `scripts/check_sku_image.py` explains any SKU's picture.
+- Migrations `0007` (`skus.gtin`, `skus.gtin_type`) and `0008` (`daily_sales.channel`).
+- **Suppliers** (account menu, admins and super admins): one list of goods suppliers and freight
+  forwarders with type filter and search; add, edit, deactivate / reactivate (never deleted).
+  Goods suppliers have a default currency (USD / CNY / GBP) and production days.
+- **Orders tab** (replaces the Production placeholder; `/production` redirects): purchase orders
+  with automatic PO numbers (`PO-YYYY-NNN`, per year), supplier, dates, currency, lines (SKU
+  picker with pictures, units, unit price, optional cartons and planned UK / FR / Private split
+  with the unallocated remainder), deposit and balance with paid dates, notes, packaging notes
+  and attachments (PDF / JPG / PNG, 10 MB, stored in the uploads volume). Statuses Draft →
+  Confirmed → In production → Ready → Partly shipped → Shipped → Closed, or Cancelled, with a
+  history of who changed what and when; only drafts can be deleted. Inventory managers can
+  view orders only (enforced by the server).
+- **Production on the Stock tab**: units on Confirmed / In production / Ready orders minus
+  shipped units fill the Production box (linking to those orders) and count in the pipeline
+  for days left and status. SKU pages list their **open orders**.
+- **Seasonal forecast**: forecast = base rate × seasonal factor × days. The factor compares the
+  same upcoming window with the 180 days before it in up to 5 past years (recent years count
+  more), capped to 0.5–2.5; 1.0 with under a year of history or too few sales. Confidence High
+  drops to Medium without a usable season or when the factor is capped. The SKU page shows the
+  base rate, same period last year, last year's daily average and the factor.
+- **backfill_sales** goes back up to 5 years (`backfill_sales [years]`), newest month first,
+  stopping when Amazon refuses older dates or after 6 empty months, and reports where the
+  history now starts (also shown in Settings → Amazon sync).
+- **FBA / FBM tag** on Products rows, from the listings report's fulfillment channel
+  (`skus.fulfillment_channel`, refreshed daily).
+- **Icons**: one Lucide set (settings gear, factory for Suppliers, log-out, search, …). Stock tab
+  toolbar: compact search with a magnifier and a sort pill side by side.
+- The SKU picker is now shared (`app/static/picker.js`) by the Overview chart and order lines.
+- Migration `0009` (suppliers, purchase orders, lines, history, attachments,
+  `skus.fulfillment_channel`).
+- **Simpler order statuses**: Draft → In production → Shipped → Completed, or Cancelled. Existing
+  orders moved (Confirmed / Ready / Partly shipped → In production, Closed → Completed); the
+  history keeps the old entries. Shipped is set automatically when every unit is on a shipment,
+  Completed when all those shipments are received (admins can also complete by hand); "120 / 300
+  shipped" shows while in production. Orders with shipments can't go back to Draft, be cancelled
+  or drop below the units already shipped.
+- **Payment dates**: the deposit and balance can't be paid before the order date, nor the
+  balance before the deposit (checked in the browser and on the server).
+- **Shipments tab** (replaces the placeholder): automatic `SH-YYYY-NNN` numbers; created from the
+  tab or with **Create shipment** on an order; forwarder and reference; destination Amazon UK /
+  Amazon FR / Private UK; contents pre-filled with what's left (or the planned split), never
+  more than is left; cartons, size and weight from the order's packing details; mode, vessel,
+  voyage, dispatch date and ETA (dispatch + 60 days); courier and pasted tracking numbers as
+  tracking links; FBA shipment ID for Amazon destinations; notes. Statuses Booked → In transit →
+  Delivered → Received, or Cancelled, with history. **Mark received** records the units that
+  arrived (shortfalls highlighted); Private UK units go into the storage ledger. The list puts
+  shipments on the way first with an ETA countdown (overdue in red), filters and search.
+- **Stock tab**: Storage (storage ledger), Transit (shipments not yet received) and Production
+  (In production orders not yet shipped) are real figures and all count in the pipeline. After
+  each inventory sync the app asks Amazon (Fulfillment Inbound API) about FBA shipments; once
+  Amazon counts one as inbound it leaves Transit, so nothing is counted twice. Amazon-bound
+  shipments without an FBA shipment ID stay in Transit with a warning. Transit and Production
+  link to the shipments and orders. SKU pages list shipments on the way.
+- **Products**: only FBA SKUs by default; **Show FBM** includes FBM ones.
+- **Overview → Action needed**: rows show days left and "Suggested order: N units" (dates are on
+  the SKU page).
+- Shipments are created and edited by super admins and admins; inventory managers can view.
+- Migration `0010` (order statuses, `shipments`, `shipment_lines`, `shipment_tracking`,
+  `shipment_history`, `storage_movements.shipment_id`; the unused v0.1 shipment tables are
+  replaced).
+- **Order stages** (replacing the automatic Shipped / Completed above): Finding supplier → In
+  production → Shipped → Completed, or Cancelled; Draft orders became Finding supplier. Statuses
+  change only through confirmed, logged actions; the status filter, badges and history use
+  exactly these five.
+  - **+ New order**: a short form (SKUs and units, who finds the supplier, optional target unit
+    price and date, notes). The PO number is given on saving.
+  - **Asana**: a "Source: PO-… – SKU × units" task for the assignee in the configured project,
+    with a link back and the target date as due date; **Open in Asana** on the order. If Asana
+    isn't set up or fails, the order is still saved, with a warning and **Retry Asana**.
+  - **Move to production**: the full form, pre-filled; **Submit order** needs a supplier, order
+    date, currency and every unit price, moves the order to In production and comments on and
+    completes the Asana task.
+  - **Mark as shipped** (then **Create shipment**), **Mark as completed** (suggested once all
+    shipments are received), **Cancel order** (finding supplier or in production).
+  - **Download agreement**: a purchase agreement PDF (WeasyPrint) from the editable
+    `app/templates/agreement.html`.
+  - **Stock**: Production = In production and Shipped orders minus units on shipments;
+    orders finding a supplier count nowhere and show on SKU pages as "Planned (finding
+    supplier)". Shipments are created from Shipped orders.
+  - **Permissions**: anyone can start an order; super admins and admins do everything;
+    inventory managers can fill in and submit the orders assigned to them, but can't cancel,
+    delete or change other orders (enforced on the server).
+- New settings `ASANA_PAT`, `ASANA_WORKSPACE_GID`, `ASANA_PROJECT_GID`. The Docker image now
+  includes the libraries WeasyPrint needs.
+- Deploying now applies database changes before restarting (`build`, `alembic upgrade`, `up -d`).
+- Migration `0011` (order statuses, assignee, targets, Asana task link; supplier, order date,
+  currency and unit prices may be empty until an order moves to production).
+- **Super admins on orders**: **Change status** to any status, backwards too (confirmed in a
+  window showing current and new status, logged, nothing lost). **Delete order** at any status
+  (super admins only; a window lists what goes and needs the PO number typed): deletes the
+  Asana task (warning with its link if that fails), the order's shipments and attachments, and
+  reverses in the storage ledger any units its received shipments added to storage.
+- **Suppliers** in the menu for everyone: all roles view, add and edit; admins deactivate; only
+  super admins delete, and only suppliers no order or shipment uses.
+- **Company profile** (Settings, super admins): legal and trading name, company and VAT
+  numbers, address, contacts and the authorised signatory; used as the buyer on agreements,
+  with a warning on Download agreement while it's incomplete.
+- **Move to production**: required **incoterm** (EXW / FOB / DDP, with hints), free delivery to
+  our forwarder (EXW), and **customisation**; shown on the order page and in the agreement.
+- **DDP orders**: no shipments; Mark as shipped asks for dispatch date and ETA; units count as
+  Transit until completed; on completion Private UK units go into storage (reversed if a super
+  admin moves it back).
+- **Currency**: USD by default on the production form (still editable); every price field
+  shows its symbol ($ ¥ £) inside the box, the deposit % or symbol; target price in USD.
+- **Form controls**: inputs, selects, the SKU picker and buttons share one 40px height, set once
+  in `base.html`; the closed SKU picker shows a smaller picture and just the SKU.
+- **Colour and size** for each SKU from the Catalog Items API attributes (refreshed daily),
+  shown in the agreement's lines.
+- Migration `0012` (`company_profile`; incoterm, free delivery, customisation and DDP dates on
+  orders; `storage_movements.order_id`; `skus.colour` and `size`).
+- **Permissions by role** (checked by the server, controls hidden): inventory managers run the
+  whole process on any order (create, Move to production and Submit, Mark ready for shipment,
+  shipments, receiving, Mark as completed) and add / edit suppliers, but once an order is
+  submitted its unit prices, currency, supplier, incoterm, deposit and payment dates are
+  read-only for them (and they can't add or remove SKUs); they can't cancel or delete. Admins
+  do everything except delete and move a status backwards. Super admins do everything.
+- **Shipped is now "Ready for shipment"**: Finding supplier → In production → Ready for shipment
+  → Completed, or Cancelled. Existing orders and their history were renamed. Button: **Mark
+  ready for shipment**.
+- **DDP delivery addresses**: a DDP order needs a full address with postcode for each
+  destination in its planned split (Private UK pre-filled from the company profile); shown on
+  the order page and in the agreement.
+- **Label and packaging notes** pre-filled on Move to production: one line per SKU with its
+  barcode (the FNSKU when it differs from the ASIN, otherwise the GTIN / EAN), kept in step
+  with the lines until you edit them; the standard export carton text.
+- **Activity log** for orders and shipments, replacing the status history: creation, status
+  changes, every field change (old → new), Asana, shipments, receiving and attachments, with
+  who and when. Newest first, with Show all.
+- **Shipments with several destinations**: each destination (leg) has its own address, FBA
+  shipment ID (with a lookup that fills the fulfilment centre code), contents, carton sizes
+  (with carton, weight and CBM totals), courier, tracking, ETA and status (Booked → In transit
+  → Delivered → Received). The shipment's status follows its legs ("2 of 3 received").
+  Receiving is per leg; Private UK units go into storage. Transit counts legs not yet received
+  (minus Amazon legs Amazon already counts as inbound). Existing shipments became one leg each.
+- Migration `0013` (order status rename, DDP addresses and label notes, `shipment_legs`,
+  `shipment_carton_groups`, `activities`; old shipment columns and history tables moved in and
+  dropped). It can't be downgraded: take a backup first.
+- **Products tab for super admins and admins only**: hidden from inventory managers and refused
+  by the server (with "Show in Stock" and archiving). They still open SKU pages from Stock
+  cards, orders and shipments (read-only), with a link back to Stock.
+- **Order fees**: a labelling fee and a platform fee (e.g. Alibaba) under Payments, in the order
+  currency, 0 by default. Order total = goods + fees; the deposit and balance use the full
+  total. Shown on the form, the order page and the agreement (only fees above 0). Locked for
+  inventory managers after Submit, like prices; changes are in the activity log.
+- **DDP delivery destinations** replace the three DDP address boxes: one row per destination
+  (from the planned split, or **+ Add destination**) with the address (Private UK from the
+  company profile), the FBA shipment ID for Amazon (required; **Look up** fills in the
+  fulfilment centre and an address used before) and the units per SKU. A ready DDP order's
+  units count as Transit until each destination is received (Amazon ones drop out once Amazon
+  counts them as inbound); **Mark received** per destination on the order page puts Private UK
+  units into storage. Completing a DDP order no longer adds storage by itself.
+- **Asana: one task for the whole order**. It stays open until the order is completed (or
+  cancelled) and gets a comment at each stage: submitted (supplier, incoterm, lines, fees,
+  total, ready date, link), ready for shipment, each shipment created or changed (every
+  destination's address, FBA ID, units, cartons, tracking and ETA), each destination received
+  (with any shortfall), and completed (a summary, then ticked off). Its description keeps a
+  Shipments (or DDP Deliveries) section up to date, and it moves to the project section named
+  like the order's status, if there is one. Comments that don't go through wait on the order
+  with a **Retry Asana** button; nothing ever stops because of Asana. Tasks the old Submit
+  ticked off are re-opened for orders not yet completed (`scripts/reopen_asana_tasks.py`).
+- **Suppliers**: no more default currency or production days. Orders start in USD and the
+  expected ready date is typed on the order. (The columns stay in the database, unused.)
+- **FBA shipment ID required** for every Amazon shipment destination and DDP Amazon delivery
+  (it starts with FBA; checked in the browser and on the server). Older ones without it show
+  **FBA ID missing** and must get one on their next edit.
+- Migration `0014` (fees, `asana_pending`, `ddp_destinations`, `ddp_destination_lines`; existing
+  DDP orders get destinations from their split and addresses, which then go). It can't be
+  downgraded: take a backup first.
+- **Target price per SKU**: the New order form's lines are SKU · Units · Target unit price
+  (optional, USD). Existing order-level targets were copied onto each line. Shown per line on
+  the order page, in the Asana task and next to the agreed price on the production form.
+- **Change status checks forward moves** like the normal buttons: Finding supplier → In
+  production opens the production form; a DDP order going to Ready for shipment opens the
+  dispatch / ETA window; Cancelled needs no live shipments. Super admins can tick **Override for
+  testing** with a written reason instead: the order gets a **TEST** badge, the reason goes in
+  the activity log, and it's left out of Stock, Production, Transit, forecasts and the
+  Overview. Pages cope with the details such an order lacks (no agreement until it has them).
+- **Dates are DD/MM/YYYY everywhere**: on every page and in Asana comments, and typed that way
+  in every date field (with a "DD/MM/YYYY" hint), checked on the server with clear messages.
+  New rules: the expected ready date not before the order date or the day the order was
+  created; a shipment not dispatched before the order was marked Ready for shipment.
+- **Platform fee as % or amount**: a toggle next to it (% of the goods total, or a fixed
+  amount), with the worked-out amount shown; used in the total, deposit, balance and agreement.
+- **DDP destinations**: switching a row to Amazon clears its address (ready for the FBA-based
+  one); back to Private UK fills in ours again. New rows start with the units not yet on the
+  rows above, and too many units for a SKU are flagged as you type (and refused on saving).
+- **Double submits**: one click saves once. Buttons disable with a spinner after the first
+  click, and every form that creates or changes something carries a one-time token, so a
+  repeat (double click, resent request) gets the first result instead of a second order,
+  shipment, supplier, invite or receipt. `scripts/find_duplicate_orders.py` lists possible
+  duplicates made before this (nothing is deleted).
+- **Shipments**: no shipment-level ETA; each destination has its own, required (the list shows
+  the earliest–latest range, Asana each destination's). Every destination with units needs at
+  least one carton size with the number of cartons, L × W × H and weight, all above 0. New
+  destinations start with what the ones above them haven't taken, and follow them as they
+  change until you type your own.
+- Migration `0015` (line target prices, `is_test`, `test_reason`, `ready_at`,
+  `platform_fee_type`, `form_submissions`; legs without an ETA get their shipment's). It can't
+  be downgraded: take a backup first.
+- **Date picker**: every date field has a small calendar button at its right edge (flatpickr,
+  served by the app itself, d/m/Y, weeks from Monday; typing still works). The hint lines under
+  date fields are gone: the DD/MM/YYYY placeholder stays in the box.
+- **Live checks**: date rules (expected ready ≥ order date; payments ≥ order date, balance ≥
+  deposit; dispatch ≥ the day the order was ready for shipment; each ETA ≥ dispatch) and units
+  limits (DDP destinations, shipment legs) are checked as you type or pick: a short red message
+  under the field, and the save button is off until it's fixed. The server still checks.
+- **Order lines by stage** on the order page: finding a supplier shows units and target price;
+  in production adds unit price and line total; ready for shipment and later add shipped and
+  remaining. The New order form lost its "target prices are per line" note.
+- **Production form lines** line up: SKU, Units, Unit price and Line total share one row at the
+  same height; the "Target $5" hint no longer pushes the price box up.
+- **Units hints** under each SKU's units box on DDP destinations and shipment legs: "of 500
+  total" on the first, "200 remaining" on later ones, kept up to date as you type.
+- **Completing an order** needs every unit accounted for: on shipment legs (DDP: delivery
+  destinations), all received. Otherwise Mark as completed is off and the order page lists
+  what's missing with links to fix it (Change status follows the same rule). Admins and super
+  admins can **Complete with shortfall** with a reason: the units never shipped / received are
+  recorded per SKU on the order and in the activity log, and drop out of Production and
+  Transit.
+- Migration `0016` (`shortfall`, `shortfall_reason` on orders).
+- **Stock boxes, exactly**: **Inbound** is Amazon's own figure, never changed by anything in the app (creating, receiving or completing). **Transit** is only units on their way to our storage unit (Private UK shipment destinations and DDP deliveries) not yet received; Amazon UK / FR shipments never count there (Amazon reports them in Inbound), so the "Amazon counts it" adjustment and the Stock card's missing-FBA-ID Transit warning are gone. **Production** is units on in-production and ready orders not yet on a shipment destination (or DDP delivery destination). **Storage** is the ledger, as before. The pipeline (days left, status) is Amazon available + reserved + inbound + storage + transit + production.
+- **Overview → Action needed** has two panels: **Stock** (as before) and **Amazon shipments**: FBA inbound shipments that need attention (overdue, receiving discrepancies, missing tracking, receiving stalled, not marked as shipped), with our linked shipment and a Seller Central link, most serious first. Fetched with every stock update via the Fulfillment Inbound API 2024-03-20 (v0 for units received, and as a fallback) and cached. "All Amazon shipments look good ✓" when there's nothing.
+- **Sales trend** starts on Sales (£) (30 days, all products, as before).
+- Migration `0017` (`amazon_inbound_shipments`).
+- **Action needed panels** are the same width and a fixed 420px high, side by side (stacked on
+  phones at the same height). The header stays put and the list scrolls inside with a slim
+  scrollbar; rows in both panels have the same padding and a 32px picture or icon.
+- **Amazon shipment rows**: a status dot (red for missing tracking IDs, not marked as shipped or a
+  receiving discrepancy; orange for overdue or receiving stalled; grey for information only) and
+  a pill at the top right naming the most serious issue ("Missing tracking IDs", "Not shipped",
+  "Discrepancy", "Overdue", "Stalled"), with "+1" for more; tap or hover for the full list. The
+  rest fits on two lines on a phone.
+- **Supplier tags** (goods suppliers only): a supplier can have several tags and a tag many
+  suppliers. On the supplier form, type to search the existing tags or **+ Create tag**
+  (freight forwarders don't show the field). The Suppliers list shows tag chips, a **Tags**
+  filter (suppliers with any of the ticked tags) and **Sort** (Name A–Z / Recently added).
+  **Manage tags** at the bottom: everyone who edits suppliers can rename a tag; only super
+  admins delete one (the confirmation says how many suppliers use it; the suppliers stay). Tag
+  changes are recorded in the supplier's activity log, shown on its form.
+- **Supplier picker** on Move to production: a searchable list of active goods suppliers (name
+  or company) with a tag filter at the top right; each option shows the name, company,
+  city / country and tags. It loads as you type (the first 50 matches), so hundreds of
+  suppliers stay quick; works with the keyboard and on phones. The **Add** button is gone:
+  suppliers are added from the Suppliers menu only.
+- Migration `0018` (`supplier_tags`, `supplier_tag_links`; activity entries can belong to a
+  supplier).
+
 ## v0.2.0 (2026-10-05)
 
 Web app basics, plus sales and forecasting (brought forward from v0.4).

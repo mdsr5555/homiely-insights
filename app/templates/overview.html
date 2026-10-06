@@ -1,10 +1,174 @@
 {% extends "base.html" %}
+{% from "_macros.html" import sync_status, sku_image, status_dot %}
+{% from "_icons.html" import icon %}
 {% block content %}
-<h1 class="text-2xl font-semibold mb-4">Overview</h1>
-<div class="rounded-xl bg-white border border-dashed border-slate-300 p-10 text-center">
-  <svg viewBox="0 0 24 24" class="w-10 h-10 mx-auto mb-3 text-slate-300" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
-  <p class="text-lg font-medium mb-1">Charts coming soon</p>
-  <p class="text-slate-500 mb-5">This page will show sales and stock charts. For now, your stock and sales are on the Stock tab.</p>
-  <a href="/stock" class="inline-block rounded-lg bg-emerald-600 text-white px-5 py-3 font-medium hover:bg-emerald-700">Go to Stock</a>
+<div class="flex flex-wrap items-baseline justify-between gap-2 mb-4">
+  <h1 class="text-2xl font-semibold">Overview</h1>
+  {% if skus %}{{ sync_status(sync) }}{% endif %}
 </div>
+
+{% if not skus %}
+<div class="rounded-xl bg-white border border-slate-200 p-6 sm:p-8 text-center">
+  <p class="text-lg font-medium mb-1">Nothing to show yet</p>
+  {% if can(me, 'edit_skus') %}
+  <p class="text-slate-500 mb-5">The Overview covers the SKUs on your Stock tab. Tick the ones you want to keep an eye on.</p>
+  <a href="/products" class="inline-block rounded-lg bg-emerald-600 text-white px-5 py-3 font-medium hover:bg-emerald-700">Choose SKUs on the Products tab</a>
+  {% else %}
+  <p class="text-slate-500">An administrator chooses which SKUs appear here.</p>
+  {% endif %}
+</div>
+{% else %}
+
+{# ---------------- Health summary ---------------- #}
+<section aria-label="Stock health" class="grid grid-cols-3 gap-2 sm:gap-3 mb-6">
+  {% for colour, label, classes in [('red', 'Order now', 'border-red-200 bg-red-50 text-red-900'), ('orange', 'Order soon', 'border-orange-200 bg-orange-50 text-orange-900'), ('green', 'OK', 'border-emerald-200 bg-emerald-50 text-emerald-900')] %}
+  <div class="min-w-0 rounded-xl border {{ classes }} px-3 py-3">
+    <div class="flex items-center gap-1.5 text-xs sm:text-sm font-medium">
+      <span class="inline-block w-2.5 h-2.5 rounded-full {{ {'red': 'bg-red-500', 'orange': 'bg-orange-400'}.get(colour, 'bg-emerald-500') }}"></span>
+      <span class="truncate">{{ label }}</span>
+    </div>
+    <div class="text-2xl sm:text-3xl font-semibold tabular-nums mt-1">{{ counts[colour] }}</div>
+  </div>
+  {% endfor %}
+</section>
+
+{# ---------------- Action needed ---------------- #}
+<section class="mb-6">
+  <h2 class="text-lg font-semibold mb-2">Action needed</h2>
+  {# Two panels of one fixed height, side by side (stacked on phones, same height). The header
+     stays put and the list scrolls inside the panel. Rows match: same padding, 32px picture. #}
+  <div class="grid gap-4 lg:grid-cols-2">
+  <div class="action-panel min-w-0" id="action-stock">
+    <h3 class="action-panel-head">Stock</h3>
+    {% if action %}
+    <ul class="thin-scroll flex-1 min-h-0 overflow-y-auto divide-y divide-slate-100">
+      {% for sku in action %}
+      {% set st = statuses[sku.id][0] %}
+      <li>
+        <a href="/skus/{{ sku.id }}" class="flex items-start gap-3 px-3 sm:px-4 py-2.5 hover:bg-slate-50">
+          {{ sku_image(sku, "w-8 h-8") }}
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-2 min-w-0">
+              {{ status_dot(st) }}
+              <span class="font-semibold font-mono text-sm truncate">{{ sku.seller_sku }}</span>
+            </div>
+            <div class="text-xs text-slate-600 mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5">
+              <span><strong class="tabular-nums">{{ st.days_left|round|int|num }}</strong> days left</span>
+              <span>Suggested order: <strong class="tabular-nums">{{ st.suggested_order|num }}</strong> unit{{ 's' if st.suggested_order != 1 }}</span>
+              {% if st.check_manually %}<span class="text-amber-700">check manually</span>{% endif %}
+            </div>
+          </div>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="p-4 text-sm text-slate-600">Nothing needs ordering right now: every SKU has at least {{ target_cover_days }} days of stock.</p>
+    {% endif %}
+  </div>
+
+  <div class="action-panel min-w-0" id="action-amazon">
+    <h3 class="action-panel-head flex flex-wrap items-baseline gap-x-2">Amazon shipments
+      <span class="text-xs font-normal text-slate-500">{% if amazon_checked %}checked {{ amazon_checked|localtime }}{% else %}not checked yet (with the next stock update){% endif %}</span></h3>
+    {% if amazon_rows %}
+    <ul class="thin-scroll flex-1 min-h-0 overflow-y-auto divide-y divide-slate-100">
+      {% for r in amazon_rows %}
+      {% set s = r.shipment %}
+      {% set top = r.issues[0] if r.issues else none %}
+      {% set red = r.severity == 1 %}{% set orange = r.severity == 2 %}
+      <li class="flex items-start gap-3 px-3 sm:px-4 py-2.5 text-sm" data-amazon-row="{{ s.fba_id }}">
+        <span class="w-8 h-8 shrink-0 rounded-lg flex items-center justify-center bg-slate-100 text-slate-600" aria-hidden="true">{{ icon('truck', 'w-4 h-4') }}</span>
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="w-2.5 h-2.5 shrink-0 rounded-full {{ 'bg-red-500' if red else ('bg-amber-500' if orange else 'bg-slate-400') }}" aria-hidden="true"></span>
+            <a href="{{ r.seller_central_url }}" target="_blank" rel="noopener noreferrer" class="font-mono font-semibold text-emerald-800 underline truncate" title="{{ s.name or '' }}">{{ s.fba_id }}</a>
+            {% if top %}
+            {# The most severe issue's pill, "+N" for the others; tap or hover for the full list. #}
+            <details class="relative ml-auto shrink-0" data-issue-pill>
+              <summary class="list-none cursor-pointer whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium {{ 'bg-red-100 text-red-800' if top.severity == 1 else ('bg-amber-100 text-amber-800' if top.severity == 2 else 'bg-slate-100 text-slate-700') }}"
+                       title="{{ r.issues|map(attribute='text')|join(' · ') }}">{{ top.label or top.text }}{% if r.issues|length > 1 %} +{{ r.issues|length - 1 }}{% endif %}</summary>
+              <ul class="absolute right-0 z-20 mt-1 w-64 max-w-[80vw] rounded-lg border border-slate-200 bg-white shadow-lg p-2 grid gap-1 text-xs">
+                {% for issue in r.issues %}<li class="{{ 'text-red-700' if issue.severity == 1 else ('text-amber-800' if issue.severity == 2 else 'text-slate-700') }}">{{ issue.text }}</li>{% endfor %}
+              </ul>
+            </details>
+            {% endif %}
+          </div>
+          <p class="text-xs text-slate-500 mt-0.5 truncate tabular-nums">
+            {{ (s.status or '–')|replace('_', ' ')|lower|capitalize }}{% if s.fc_code %} → {{ s.fc_code }}{% endif %}
+            · Units shipped {{ s.units_shipped|num }} · received {{ s.units_received|num }}{% if r.eta %} · our ETA {{ r.eta|shortdate }}{% endif %}
+            {% if r.linked_number %} · <a href="{{ r.linked_url }}" class="font-mono text-emerald-800 underline">{{ r.linked_number }}</a>{% endif %}
+            {% if s.name %} · {{ s.name }}{% endif %}
+          </p>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="p-4 text-sm text-slate-600">All Amazon shipments look good ✓</p>
+    {% endif %}
+  </div>
+  </div>
+</section>
+
+{# ---------------- Sales trend (controls update it without reloading the page) ---------------- #}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+{% include "_trend.html" %}
+
+<div class="grid gap-6 md:grid-cols-2 mb-2">
+  {# ---------------- Top movers ---------------- #}
+  <section>
+    <h2 class="text-lg font-semibold mb-2">Top movers</h2>
+    <div class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4">
+      <p class="text-xs text-slate-500 mb-2">Units sold, last {{ movers_days }} days vs the {{ movers_days }} days before</p>
+      {% if not rises and not drops %}
+      <p class="text-sm text-slate-500">No big changes (SKUs selling fewer than 5 units in both periods are left out).</p>
+      {% endif %}
+      {% for title, items in [('Rising', rises), ('Falling', drops)] if items %}
+      <h3 class="text-xs font-medium text-slate-500 mt-2 mb-1">{{ title }}</h3>
+      <ul class="divide-y divide-slate-100">
+        {% for m in items %}
+        {% set sku = by_id[m.sku_id] %}
+        <li>
+          <a href="/skus/{{ sku.id }}" class="flex items-center gap-2 py-2 hover:bg-slate-50 rounded">
+            {{ sku_image(sku, "w-8 h-8") }}
+            <span class="font-mono text-sm truncate min-w-0 flex-1">{{ sku.seller_sku }}</span>
+            <span class="text-xs text-slate-500 tabular-nums whitespace-nowrap">{{ m.previous|num }} → {{ m.current|num }}</span>
+            <span class="text-sm font-semibold tabular-nums whitespace-nowrap {{ 'text-emerald-700' if m.change > 0 else 'text-red-700' }}">
+              {% if m.change_pct is none %}new{% else %}{{ '+' if m.change_pct > 0 }}{{ m.change_pct|round|int }}%{% endif %}
+            </span>
+          </a>
+        </li>
+        {% endfor %}
+      </ul>
+      {% endfor %}
+    </div>
+  </section>
+
+  {# ---------------- Best sellers ---------------- #}
+  <section>
+    <h2 class="text-lg font-semibold mb-2">Best sellers</h2>
+    <div class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4">
+      <p class="text-xs text-slate-500 mb-2">Most units sold, last {{ movers_days }} days</p>
+      {% if best %}
+      <ol class="divide-y divide-slate-100">
+        {% for sku_id, units in best %}
+        {% set sku = by_id[sku_id] %}
+        <li>
+          <a href="/skus/{{ sku.id }}" class="flex items-center gap-3 py-2 hover:bg-slate-50 rounded">
+            <span class="w-5 text-right text-sm text-slate-400 tabular-nums">{{ loop.index }}</span>
+            {{ sku_image(sku, "w-8 h-8") }}
+            <span class="font-mono text-sm truncate min-w-0 flex-1">{{ sku.seller_sku }}</span>
+            <span class="text-sm font-semibold tabular-nums whitespace-nowrap">{{ units|num }}</span>
+          </a>
+        </li>
+        {% endfor %}
+      </ol>
+      {% else %}
+      <p class="text-sm text-slate-500">No sales in the last {{ movers_days }} days.</p>
+      {% endif %}
+    </div>
+  </section>
+</div>
+
+{% endif %}
 {% endblock %}

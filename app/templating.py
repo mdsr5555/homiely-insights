@@ -1,5 +1,6 @@
 """Jinja2 setup shared by all routes."""
-from datetime import UTC, datetime
+import secrets
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -8,8 +9,11 @@ from fastapi import Request
 from fastapi.templating import Jinja2Templates
 
 from app.config import get_settings
+from app.models import CHANNEL_LABELS, CURRENCY_SYMBOLS
 from app.services.accounts import can
+from app.services.forecast import PERIODS
 from app.services.logo import logo_url
+from app.services.orders import plain_number
 
 
 def flash(request: Request, message: str, kind: str = "ok", link: str | None = None) -> None:
@@ -29,6 +33,9 @@ def _context(request: Request) -> dict[str, Any]:
         "me": getattr(request.state, "user", None),
         "unread": getattr(request.state, "unread", 0),
         "can": can,
+        # Stock status thresholds, for the explanations on Stock / SKU pages.
+        "lead_time_days": get_settings().lead_time_days,
+        "target_cover_days": get_settings().target_cover_days,
     }
 
 
@@ -42,20 +49,34 @@ def _local(value: datetime) -> datetime:
     return value.astimezone(ZoneInfo(get_settings().timezone))
 
 
+# Dates are UK style everywhere: DD/MM/YYYY (services/dates.py).
+
+
 def _localtime(value: datetime | None) -> str:
-    """2 Oct 2026, 14:05"""
+    """02/10/2026 14:05"""
     if value is None:
         return "never"
-    local = _local(value)
-    return f"{local.day} {local:%b %Y, %H:%M}"
+    return f"{_local(value):%d/%m/%Y %H:%M}"
 
 
 def _shorttime(value: datetime | None) -> str:
-    """2 Oct 14:05 (fits narrow phone tables)."""
+    """02/10/2026 14:05 (the same as localtime; kept for the narrow tables that use it)."""
+    return _localtime(value)
+
+
+def _shortdate(value: date | datetime | None) -> str:
+    """28/10/2026"""
     if value is None:
-        return "never"
-    local = _local(value)
-    return f"{local.day} {local:%b %H:%M}"
+        return "–"
+    if isinstance(value, datetime):
+        value = _local(value).date()
+    return f"{value:%d/%m/%Y}"
+
+
+def _form_token() -> str:
+    """A one-time token for a form (hidden input "form_token"): a second submission with the
+    same token is recognised as a repeat (services/idempotency.py)."""
+    return secrets.token_urlsafe(18)
 
 
 templates = Jinja2Templates(
@@ -64,3 +85,13 @@ templates = Jinja2Templates(
 templates.env.filters["num"] = _num
 templates.env.filters["localtime"] = _localtime
 templates.env.filters["shorttime"] = _shorttime
+templates.env.filters["shortdate"] = _shortdate
+templates.env.filters["ukdate"] = _shortdate
+templates.env.globals["form_token"] = _form_token
+templates.env.globals["DATE_HINT"] = "DD/MM/YYYY"
+# Available in every template and macro.
+templates.env.globals["CHANNEL_LABELS"] = CHANNEL_LABELS
+templates.env.globals["PERIOD_LABELS"] = PERIODS
+templates.env.globals["PERIOD_SHORT"] = {7: "7d", 30: "30d", 90: "3m", 180: "6m", 365: "1y"}
+templates.env.globals["CURRENCY_SYMBOLS"] = CURRENCY_SYMBOLS
+templates.env.filters["plain"] = plain_number

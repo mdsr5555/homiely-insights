@@ -12,7 +12,7 @@ from typing import Any, TypeVar
 from zoneinfo import ZoneInfo
 
 import requests
-from sp_api.api import CatalogItems, Inventories, Reports
+from sp_api.api import CatalogItems, FulfillmentInbound, Inventories, Reports
 from sp_api.base import Marketplaces
 from sp_api.base.exceptions import SellingApiRequestThrottledException
 
@@ -181,8 +181,19 @@ def _read_flat_file(text: str) -> csv.DictReader:
     return reader
 
 
+def fulfillment_from_channel(value: str | None) -> str | None:
+    """The listings report's fulfillment-channel: AMAZON_EU / AMAZON_NA ... = FBA, DEFAULT = FBM."""
+    value = (value or "").strip().upper()
+    if value.startswith("AMAZON"):
+        return "FBA"
+    if value == "DEFAULT":
+        return "FBM"
+    return None
+
+
 def parse_listings(text: str) -> list[dict[str, Any]]:
-    """Rows of the listings report -> seller_sku, asin, title, status (active/inactive)."""
+    """Rows of the listings report -> seller_sku, asin, title, status (active/inactive),
+    fulfillment_channel (FBA / FBM)."""
     reader = _read_flat_file(text)
     if reader.fieldnames is None:
         return []
@@ -201,6 +212,7 @@ def parse_listings(text: str) -> list[dict[str, Any]]:
                 "asin": (row.get("asin1") or "").strip() or None,
                 "title": (row.get("item-name") or "").strip() or None,
                 "status": "active" if status == "active" else "inactive",
+                "fulfillment_channel": fulfillment_from_channel(row.get("fulfillment-channel")),
             }
         )
     return listings
@@ -294,9 +306,30 @@ class CatalogInfo:
     parent_asin: str | None  # set for a variation child
     is_parent: bool  # True for a variation parent (it has children)
     image_url: str | None = None  # MAIN image, around 200-500px wide
+    gtin: str | None = None  # product barcode: GTIN, else EAN, else UPC
+    gtin_type: str | None = None  # "GTIN", "EAN" or "UPC"
+    colour: str | None = None  # from the catalog attributes (e.g. "Orange")
+    size: str | None = None  # e.g. "45 Litres"
 
 
 IMAGE_MIN_WIDTH, IMAGE_MAX_WIDTH = 200, 500
+
+
+BARCODE_PREFERENCE = ("GTIN", "EAN", "UPC")
+
+
+def pick_barcode(identifiers: list[dict[str, Any]]) -> tuple[str | None, str | None]:
+    """(type, value): GTIN if present, otherwise EAN, otherwise UPC; (None, None) if none."""
+    found = {}
+    for entry in identifiers:
+        kind = (entry.get("identifierType") or "").upper()
+        value = (entry.get("identifier") or "").strip()
+        if kind in BARCODE_PREFERENCE and value and kind not in found:
+            found[kind] = value
+    for kind in BARCODE_PREFERENCE:
+        if kind in found:
+            return kind, found[kind]
+    return None, None
 
 
 def pick_main_image(images: list[dict[str, Any]]) -> str | None:
@@ -316,7 +349,7 @@ def pick_main_image(images: list[dict[str, Any]]) -> str | None:
 def fetch_catalog_items(
     asins: Sequence[str], marketplace: str, sleep: Callable[[float], None] = time.sleep
 ) -> list[dict[str, Any]]:
-    """Catalog items (relationships, summaries, images) for these ASINs, 20 per request."""
+    """Catalog items (relationships, summaries, images, identifiers, attributes) for these ASINs, 20 per request."""
     mp = MARKETPLACES[marketplace]
     api = CatalogItems(credentials=_credentials(), marketplace=mp, version=CATALOG_VERSION)
     items: list[dict[str, Any]] = []
@@ -326,7 +359,7 @@ def fetch_catalog_items(
             lambda: api.search_catalog_items(
                 identifiers=batch,
                 identifiersType="ASIN",
-                includedData="relationships,summaries,images",
+                includedData="relationships,summaries,images,identifiers,attributes",
                 marketplaceIds=mp.marketplace_id,
                 pageSize=CATALOG_BATCH,
             )
@@ -334,6 +367,79 @@ def fetch_catalog_items(
         items.extend((response.payload or {}).get("items", []))
         sleep(0.5)  # the API allows about 2 requests a second
     return items
+
+
+# ---------------------------------------------------------------- FBA inbound shipments
+
+INBOUND_BATCH = 50  # shipment IDs per getShipments request
+
+
+@dataclass(frozen=True)
+class InboundShipment:
+    shipment_id: str
+    status: str | None  # e.g. WORKING, SHIPPED, RECEIVING, CLOSED
+    fc_code: str | None  # the fulfilment centre it's going to, e.g. BHX4
+
+
+def parse_inbound_details(payload: dict[str, Any] | None) -> dict[str, InboundShipment]:
+    """getShipments payload -> {FBA shipment ID: its status and destination FC}."""
+    found = {}
+    for item in (payload or {}).get("ShipmentData") or []:
+        shipment_id = (item.get("ShipmentId") or "").strip().upper()
+        if not shipment_id:
+            continue
+        status = (item.get("ShipmentStatus") or "").strip().upper() or None
+        fc_code = (item.get("DestinationFulfillmentCenterId") or "").strip().upper() or None
+        found[shipment_id] = InboundShipment(shipment_id, status, fc_code)
+    return found
+
+
+def parse_inbound_shipments(payload: dict[str, Any] | None) -> dict[str, str]:
+    """getShipments payload -> {FBA shipment ID: Amazon's status, e.g. SHIPPED / RECEIVING}."""
+    return {i: s.status for i, s in parse_inbound_details(payload).items() if s.status}
+
+
+def fetch_inbound_details(
+    shipment_ids: Sequence[str], marketplace: str, sleep: Callable[[float], None] = time.sleep
+) -> dict[str, InboundShipment]:
+    """Status and destination FC for each FBA shipment ID (Fulfillment Inbound API v0,
+    getShipments). Needs the "Amazon Fulfillment" role. IDs Amazon doesn't know are left out.
+
+    (That API doesn't give the warehouse's street address, only its FC code.)
+    """
+    mp = MARKETPLACES[marketplace]
+    api = FulfillmentInbound(credentials=_credentials(), marketplace=mp)
+    ids = sorted({i.strip().upper() for i in shipment_ids if i and i.strip()})
+    found: dict[str, InboundShipment] = {}
+    for start in range(0, len(ids), INBOUND_BATCH):
+        batch = ids[start : start + INBOUND_BATCH]
+        response = with_backoff(
+            lambda batch=batch: api.get_shipments(
+                QueryType="SHIPMENT", ShipmentIdList=batch, MarketplaceId=mp.marketplace_id
+            )
+        )
+        found.update(parse_inbound_details(response.payload))
+        sleep(0.5)
+    return found
+
+
+def fetch_inbound_statuses(shipment_ids: Sequence[str], marketplace: str) -> dict[str, str]:
+    """Amazon's status for each FBA shipment ID."""
+    return {i: s.status for i, s in fetch_inbound_details(shipment_ids, marketplace).items() if s.status}
+
+
+def pick_attribute(attributes: dict[str, Any], names: Sequence[str], marketplace_id: str) -> str | None:
+    """The first value of the first attribute present (e.g. color), preferring this marketplace's.
+
+    Catalog attributes look like {"color": [{"value": "Orange", "marketplace_id": "A1F83G8C2ARO7P"}]}.
+    """
+    for name in names:
+        entries = [e for e in attributes.get(name) or [] if isinstance(e, dict) and e.get("value")]
+        if not entries:
+            continue
+        ours = [e for e in entries if e.get("marketplace_id") in (None, marketplace_id)]
+        return str((ours or entries)[0]["value"]).strip()[:100] or None
+    return None
 
 
 def parse_catalog_item(item: dict[str, Any], marketplace: str) -> CatalogInfo:
@@ -360,6 +466,14 @@ def parse_catalog_item(item: dict[str, Any], marketplace: str) -> CatalogInfo:
         if group.get("marketplaceId") == marketplace_id
         for image in group.get("images") or []
     ]
+    identifiers = [
+        identifier
+        for group in item.get("identifiers") or []
+        if group.get("marketplaceId") == marketplace_id
+        for identifier in group.get("identifiers") or []
+    ]
+    gtin_type, gtin = pick_barcode(identifiers)
+    attributes = item.get("attributes") or {}
 
     return CatalogInfo(
         asin=item["asin"],
@@ -367,4 +481,8 @@ def parse_catalog_item(item: dict[str, Any], marketplace: str) -> CatalogInfo:
         parent_asin=parents[0] if parents else None,
         is_parent=has_children,
         image_url=pick_main_image(images),
+        gtin=gtin,
+        gtin_type=gtin_type,
+        colour=pick_attribute(attributes, ("color", "colour", "color_name"), marketplace_id),
+        size=pick_attribute(attributes, ("size", "size_name"), marketplace_id),
     )

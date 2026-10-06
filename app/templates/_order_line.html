@@ -1,0 +1,60 @@
+{# One order line on the order form. Also rendered (blank) into a <template> that "Add line" copies. #}
+{% from "_macros.html" import sku_picker %}
+{% from "_icons.html" import icon %}
+{% macro order_line(l, skus, input, small, locked=false) %}
+<div class="order-line rounded-lg border border-slate-200 p-3" data-line>
+  {# One row: SKU · Units · Unit price · Line total, each a one-line label over a 40px control,
+     tops aligned. The target-price hint sits in space kept free under the row (pb-4), so it
+     never pushes the price box out of line (on phones the SKU takes its own row). #}
+  <div class="grid grid-cols-6 sm:grid-cols-12 gap-x-2 gap-y-2 items-start pb-4">
+    <div class="col-span-6 sm:col-span-5 min-w-0">
+      <span class="block h-4 leading-4 text-xs text-slate-500" aria-hidden="true">SKU</span>
+      {% if locked %}{# Submitted, read-only for this user: the SKU stays (its price is agreed). #}
+      {% for s in skus if s.id|string == l.sku|string %}<div class="mt-0.5 rounded-lg border border-slate-200 bg-slate-50 px-2 h-10 flex items-center font-mono text-sm truncate" data-locked-sku>{{ s.seller_sku }}</div>{% endfor %}
+      <input type="hidden" name="line_sku" value="{{ l.sku }}">
+      {% else %}<div class="mt-0.5">{{ sku_picker("line_sku", skus, l.sku, "SKU") }}</div>{% endif %}
+    </div>
+    <label class="col-span-2 sm:col-span-2 block min-w-0"><span class="block h-4 leading-4 text-xs text-slate-500">Units</span>
+      <input name="line_units" value="{{ l.units }}" type="number" min="1" step="1" inputmode="numeric" data-units class="{{ small }}"></label>
+    <label class="relative col-span-2 sm:col-span-2 block min-w-0"><span class="block h-4 leading-4 text-xs text-slate-500">Unit price</span>
+      <span class="relative mt-0.5 block"><span data-currency-symbol class="pointer-events-none absolute inset-y-0 left-2 flex items-center text-sm text-slate-500">$</span>
+      <input name="line_price" value="{{ l.price }}" type="number" min="0" step="0.0001" inputmode="decimal" data-price {{ 'readonly' if locked }} class="{{ small }} !mt-0 pl-6 read-only:bg-slate-50"></span>
+      <input type="hidden" name="line_target" value="{{ l.target }}">
+      {% if l.target %}<span class="absolute left-0 top-full mt-0.5 whitespace-nowrap text-[11px] leading-4 text-slate-500 tabular-nums" title="Target unit price from the New order form (USD)" data-target-hint>Target ${{ l.target }}</span>{% endif %}</label>
+    <div class="col-span-2 sm:col-span-2 min-w-0">
+      <span class="block h-4 leading-4 text-xs text-slate-500">Line total</span>
+      <div class="mt-0.5 h-10 flex items-center font-semibold tabular-nums truncate" data-line-total aria-live="polite">–</div>
+    </div>
+    <div class="col-span-6 sm:col-span-1 flex justify-end sm:pt-[1.125rem]">
+      <button type="button" data-remove-line {{ 'hidden' if locked }} class="p-2 rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700" title="Remove this line" aria-label="Remove this line">{{ icon('trash', 'w-4 h-4') }}</button>
+    </div>
+  </div>
+  <details class="mt-2 group" {{ 'open' if l.per_carton or l.length or l.width or l.height or l.weight or l.uk or l.fr or l.private }}>
+    <summary class="list-none inline-flex items-center gap-1 cursor-pointer text-xs text-emerald-700">
+      <span class="group-open:rotate-90 transition-transform">›</span> Cartons and planned split (optional)
+      <span class="ml-2 text-slate-500" data-unallocated-summary></span>
+    </summary>
+    <div class="mt-2 grid grid-cols-2 sm:grid-cols-5 gap-2">
+      <label class="block min-w-0"><span class="text-xs text-slate-500">Units / carton</span>
+        <input name="line_per_carton" value="{{ l.per_carton }}" type="number" min="1" step="1" inputmode="numeric" class="{{ small }}"></label>
+      <label class="block min-w-0"><span class="text-xs text-slate-500">Length (cm)</span>
+        <input name="line_length" value="{{ l.length }}" type="number" min="0" step="0.1" inputmode="decimal" class="{{ small }}"></label>
+      <label class="block min-w-0"><span class="text-xs text-slate-500">Width (cm)</span>
+        <input name="line_width" value="{{ l.width }}" type="number" min="0" step="0.1" inputmode="decimal" class="{{ small }}"></label>
+      <label class="block min-w-0"><span class="text-xs text-slate-500">Height (cm)</span>
+        <input name="line_height" value="{{ l.height }}" type="number" min="0" step="0.1" inputmode="decimal" class="{{ small }}"></label>
+      <label class="block min-w-0"><span class="text-xs text-slate-500">Weight (kg)</span>
+        <input name="line_weight" value="{{ l.weight }}" type="number" min="0" step="0.01" inputmode="decimal" class="{{ small }}"></label>
+    </div>
+    <div class="mt-2 grid grid-cols-3 sm:grid-cols-5 gap-2 items-end">
+      <label class="block min-w-0"><span class="text-xs text-slate-500">Amazon UK</span>
+        <input name="line_uk" value="{{ l.uk }}" type="number" min="0" step="1" inputmode="numeric" data-split data-dest="amazon_uk" class="{{ small }}"></label>
+      <label class="block min-w-0"><span class="text-xs text-slate-500">Amazon FR</span>
+        <input name="line_fr" value="{{ l.fr }}" type="number" min="0" step="1" inputmode="numeric" data-split data-dest="amazon_fr" class="{{ small }}"></label>
+      <label class="block min-w-0"><span class="text-xs text-slate-500">Private UK</span>
+        <input name="line_private" value="{{ l.private }}" type="number" min="0" step="1" inputmode="numeric" data-split data-dest="private_uk" class="{{ small }}"></label>
+      <p class="col-span-3 sm:col-span-2 text-xs py-1.5" data-unallocated aria-live="polite"></p>
+    </div>
+  </details>
+</div>
+{% endmacro %}

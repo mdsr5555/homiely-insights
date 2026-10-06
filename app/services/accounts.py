@@ -22,10 +22,34 @@ MIN_PASSWORD_LENGTH = 10
 
 # What each role may do. Pages check these on the server; templates hide the controls.
 PERMISSIONS = {
+    "products": {"super_admin", "admin"},  # the Products tab (SKU pages stay open to everyone)
     "edit_skus": {"super_admin", "admin"},  # tick "Show in Stock", archive/unarchive
     "settings": {"super_admin", "admin"},  # open Settings (logo, users, sync)
     "manage_users": {"super_admin", "admin"},  # invite, rename, change role, disable, delete
     "handle_resets": {"super_admin"},  # act on password reset requests
+    # Orders. Everyone runs the whole process on any order: create, Move to production and
+    # Submit, Mark ready for shipment, Mark as completed, edit, attach files, retry Asana.
+    "create_orders": {"super_admin", "admin", "inventory_manager"},
+    "work_orders": {"super_admin", "admin", "inventory_manager"},
+    # After an order is submitted: unit prices, currency, supplier, incoterm, deposit and
+    # payment dates (read-only for inventory managers).
+    "edit_commercials": {"super_admin", "admin"},
+    "cancel_orders": {"super_admin", "admin"},
+    "complete_with_shortfall": {"super_admin", "admin"},  # complete although units are missing, with a reason
+    "remove_attachments": {"super_admin", "admin"},
+    "change_order_status": {"super_admin", "admin"},  # Change status (admins: forwards only)
+    "move_order_backwards": {"super_admin"},  # ...backwards too, or reopen a cancelled order
+    "override_status": {"super_admin"},  # Change status with "Override for testing" (makes a TEST order)
+    "delete_orders": {"super_admin"},  # delete an order at any status (with its shipments)
+    # Shipments: everyone creates, edits and receives them.
+    "edit_shipments": {"super_admin", "admin", "inventory_manager"},
+    "cancel_shipments": {"super_admin", "admin"},
+    "delete_shipments": {"super_admin"},
+    "suppliers": {"super_admin", "admin", "inventory_manager"},  # Suppliers: view, add, edit
+    "deactivate_suppliers": {"super_admin", "admin"},
+    "delete_suppliers": {"super_admin"},  # only if no order or shipment uses it
+    "delete_supplier_tags": {"super_admin"},  # delete a supplier tag (the suppliers stay)
+    "company_profile": {"super_admin"},  # Settings -> Company profile (the buyer on agreements)
 }
 
 

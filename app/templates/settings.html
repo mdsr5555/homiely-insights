@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block title %}Settings · Homiely Insights{% endblock %}
 {% block content %}
 <h1 class="text-2xl font-semibold mb-6">Settings</h1>
@@ -30,18 +31,43 @@
   </div>
 </section>
 
+{# ---------------- Company profile (super admins) ---------------- #}
+{% if can(me, 'company_profile') %}
+<section id="company" class="mb-10">
+  <h2 class="text-lg font-semibold mb-1">Company profile</h2>
+  <p class="text-sm text-slate-500 mb-3">Our details as the buyer on purchase agreements (and their signature block).
+    {% if company.missing %}<span class="text-amber-700">Still needed for agreements: {{ company.missing|map('replace', '_', ' ')|join(', ') }}.</span>{% endif %}</p>
+  <form method="post" action="/settings/company" class="rounded-xl bg-white border border-slate-200 p-4 max-w-3xl grid gap-3 sm:grid-cols-2">
+    {% for name, spec in company_fields.items() %}
+    {% set label, limit = spec %}
+    {% if name == 'address' %}
+    <label class="block min-w-0 sm:col-span-2"><span class="text-sm text-slate-600">{{ label }}{% if name in company.REQUIRED %} <span class="text-red-600" aria-hidden="true">*</span>{% endif %}</span>
+      <textarea name="address" rows="2" maxlength="{{ limit }}" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm">{{ company.address or '' }}</textarea></label>
+    {% else %}
+    <label class="block min-w-0"><span class="text-sm text-slate-600">{{ label }}{% if name in company.REQUIRED %} <span class="text-red-600" aria-hidden="true">*</span>{% endif %}</span>
+      <input name="{{ name }}" value="{{ company[name] or '' }}" maxlength="{{ limit }}" autocomplete="off"
+             {% if name == 'email' %}type="email"{% elif name == 'website' %}type="url" placeholder="https://"{% endif %}
+             class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white"></label>
+    {% endif %}
+    {% endfor %}
+    <div class="sm:col-span-2"><button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2 hover:bg-emerald-700">Save company profile</button></div>
+  </form>
+</section>
+{% endif %}
+
 {# ---------------- Users ---------------- #}
 {% set assignable = roles if me.role == 'super_admin' else roles|reject('equalto', 'super_admin')|list %}
 <section id="users" class="mb-10">
   <h2 class="text-lg font-semibold mb-1">Users</h2>
   <p class="text-sm text-slate-500 mb-3">
     <strong>Super admin</strong>: everything. <strong>Admin</strong>: everything except managing super admins.
-    <strong>Inventory manager</strong>: can view Stock, Products and SKU pages only.
+    <strong>Inventory manager</strong>: can view Stock, Products, SKU pages, Shipments and Orders, add and edit suppliers, start new orders, and fill in and submit orders assigned to them.
   </p>
 
   <details class="rounded-xl bg-white border border-slate-200 p-4 mb-3">
     <summary class="cursor-pointer font-medium text-emerald-700">+ Invite someone</summary>
     <form method="post" action="/settings/users/invite" class="mt-4 grid gap-3 sm:grid-cols-3">
+      <input type="hidden" name="form_token" value="{{ form_token() }}">
       <label class="block min-w-0"><span class="text-sm text-slate-600">Name</span>
         <input name="name" required maxlength="200" autocomplete="off" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base"></label>
       <label class="block min-w-0"><span class="text-sm text-slate-600">Email</span>
@@ -79,7 +105,7 @@
       {% if not hands_off %}
       <details class="relative shrink-0">
         <summary class="list-none p-2 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer" title="Options for {{ u.display_name }}" aria-label="Options for {{ u.display_name }}">
-          <svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+          {{ icon("settings", "w-5 h-5") }}
         </summary>
         <div class="absolute right-0 mt-1 w-56 max-w-[calc(100vw-2rem)] rounded-xl bg-white border border-slate-200 shadow-lg p-1.5 z-20">
           <div class="px-2.5 py-2 text-xs text-slate-500 break-all border-b border-slate-100 mb-1">{{ u.email }}</div>
@@ -165,7 +191,8 @@
 
 {# ---------------- Sync status ---------------- #}
 <section id="sync">
-  <h2 class="text-lg font-semibold mb-3">Amazon sync</h2>
+  <h2 class="text-lg font-semibold mb-1">Amazon sync</h2>
+  <p class="text-sm text-slate-500 mb-3">Sales history starts on <strong class="font-medium text-slate-700">{{ sales_history_start|shortdate if sales_history_start else "no date yet" }}</strong>. Seasonal forecasts need at least a year of history.</p>
   {% if sync_runs %}
   <ul class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100 text-sm">
     {% for r in sync_runs %}

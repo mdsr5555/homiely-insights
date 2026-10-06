@@ -1,0 +1,278 @@
+{% extends "base.html" %}
+{% from "_shipment_leg.html" import leg_card, received_leg, carton_row %}
+{% from "_icons.html" import icon %}
+{% from "_dates.html" import date_input %}
+{% block title %}{{ shipment.shipment_number if shipment else 'New shipment' }} · Homiely Insights{% endblock %}
+{% block content %}
+{% set input = "mt-1 w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white" %}
+<a href="{{ '/shipments/' ~ shipment.id if shipment else '/shipments' }}" class="text-sm text-slate-500 hover:underline">← {{ shipment.shipment_number if shipment else 'Shipments' }}</a>
+<h1 class="text-2xl font-semibold mt-2 mb-4">{{ 'Edit ' ~ shipment.shipment_number if shipment else 'New shipment' }}</h1>
+
+{% if error %}<div class="mb-4 rounded-lg px-4 py-3 text-sm bg-red-50 text-red-800 border border-red-200" role="alert">{{ error }} Nothing was saved.</div>{% endif %}
+
+{% if not order %}
+{# Step 1 (new shipments): choose the order. Works without JavaScript. #}
+<form method="get" action="/shipments/new" class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 max-w-xl">
+  <label class="block min-w-0"><span class="text-sm text-slate-600">Order</span>
+    <select name="order_id" required class="{{ input }}">
+      <option value="">Choose an order…</option>
+      {% for o in orders %}<option value="{{ o.id }}">{{ o.po_number }} · {{ o.supplier.name }} · {{ o.remaining_units|num }} units left</option>{% endfor %}
+    </select></label>
+  {% if not orders %}<p class="text-sm text-slate-500">No orders ready for shipment have units left to put on a shipment. Use <strong class="font-medium">Mark ready for shipment</strong> on an order first.</p>{% endif %}
+  <div><button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2.5 hover:bg-emerald-700" {{ 'disabled' if not orders }}>Continue</button></div>
+</form>
+{% else %}
+
+<form id="shipment-form" method="post" action="{{ '/shipments/' ~ shipment.id ~ '/edit' if shipment else '/shipments/new' }}" class="grid gap-4">
+  <input type="hidden" name="form_token" value="{{ form_token() }}">
+  <input type="hidden" name="order_id" value="{{ order.id }}">
+
+  {# ---------------- Shared details ---------------- #}
+  <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
+    <div class="min-w-0">
+      <span class="text-sm text-slate-600">Shipment number</span>
+      <div class="mt-1 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 h-10 flex items-center font-mono text-sm text-slate-700">{{ shipment.shipment_number if shipment else 'SH-… (given when saved)' }}</div>
+    </div>
+    <div class="min-w-0">
+      <span class="text-sm text-slate-600">Order</span>
+      <div class="mt-1 flex items-center gap-2 rounded-lg bg-slate-50 border border-slate-200 px-3 h-10 text-sm">
+        <a href="/orders/{{ order.id }}" class="font-mono font-medium text-emerald-800 underline">{{ order.po_number }}</a>
+        <span class="truncate text-slate-500">{{ order.supplier.name }}</span>
+        {% if not shipment %}<a href="/shipments/new" class="ml-auto text-xs text-slate-500 underline">change</a>{% endif %}
+      </div>
+    </div>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Freight forwarder</span>
+      <select name="forwarder_id" class="{{ input }}">
+        <option value="">None / not yet</option>
+        {% for f in forwarders %}<option value="{{ f.id }}" {{ 'selected' if f.id|string == v.forwarder_id }}>{{ f.name }}{{ ' (deactivated)' if not f.active }}</option>{% endfor %}
+      </select></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Forwarder reference</span>
+      <input name="forwarder_ref" value="{{ v.forwarder_ref }}" maxlength="100" placeholder="e.g. J10080025" autocomplete="off" class="{{ input }}"></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Mode</span>
+      <select name="transport_mode" class="{{ input }}">
+        <option value="">–</option>
+        {% for value, label in modes.items() %}<option value="{{ value }}" {{ 'selected' if value == v.transport_mode }}>{{ label }}</option>{% endfor %}
+      </select></label>
+    <div class="grid grid-cols-2 gap-2 min-w-0">
+      <label class="block min-w-0"><span class="text-sm text-slate-600">Vessel</span>
+        <input name="vessel" value="{{ v.vessel }}" maxlength="200" autocomplete="off" class="{{ input }}"></label>
+      <label class="block min-w-0"><span class="text-sm text-slate-600">Voyage</span>
+        <input name="voyage" value="{{ v.voyage }}" maxlength="100" autocomplete="off" class="{{ input }}"></label>
+    </div>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Dispatch date</span>
+      {{ date_input("dispatch_date", v.dispatch_date, input, id="dispatch_date") }}</label>
+    <label class="block min-w-0 sm:col-span-2 lg:col-span-1"><span class="text-sm text-slate-600">Notes</span>
+      <textarea name="notes" rows="2" maxlength="5000" class="{{ input }}">{{ v.notes }}</textarea></label>
+  </section>
+
+  {# ---------------- Destinations ---------------- #}
+  <div id="legs" class="grid gap-4">
+    {% for leg in legs %}
+    {% if leg.get('received') %}{{ received_leg(leg) }}{% else %}{{ leg_card(leg, sku_rows, destinations, amazon_destinations, couriers, input) }}{% endif %}
+    {% endfor %}
+  </div>
+  <template id="leg-template">{{ leg_card({'index': '__i__', 'id': '', 'destination': 'amazon_uk', 'address': '', 'fc_code': '', 'fba': '', 'courier': '', 'eta': default_leg_eta, 'tracking': '', 'units': {}, 'cartons': [{'count': '', 'length': '', 'width': '', 'height': '', 'weight': ''}]}, sku_rows, destinations, amazon_destinations, couriers, input) }}</template>
+  <template id="carton-template">{{ carton_row('__i__', {'count': '', 'length': '', 'width': '', 'height': '', 'weight': ''}) }}</template>
+
+  <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-2">
+    <div class="flex flex-wrap items-center gap-3">
+      <button type="button" id="add-leg" class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 text-sm text-emerald-700 hover:bg-emerald-50">{{ icon('plus', 'w-4 h-4') }} Add destination</button>
+      <p class="ml-auto text-sm tabular-nums" id="shipment-totals"></p>
+    </div>
+    <ul class="text-sm grid gap-1" id="allocation">
+      {% for row in sku_rows %}
+      <li data-allocation="{{ row.sku.id }}" data-remaining="{{ row.remaining }}" class="flex flex-wrap gap-x-2">
+        <span class="font-mono">{{ row.sku.seller_sku }}</span>
+        <span class="tabular-nums" data-allocation-text>{{ row.remaining|num }} left to ship</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+
+  <div class="flex flex-wrap items-center gap-3">
+    <button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2.5 hover:bg-emerald-700">{{ 'Save shipment' if shipment else 'Create shipment' }}</button>
+    <a href="{{ '/shipments/' ~ shipment.id if shipment else '/shipments' }}" class="rounded-lg border border-slate-300 px-4 py-2.5 text-slate-700 hover:bg-slate-50">Cancel</a>
+  </div>
+</form>
+
+<script>
+(function () {
+  const form = document.getElementById("shipment-form");
+  const legsBox = document.getElementById("legs");
+  const amazon = {{ amazon_destinations|list|tojson }};
+  const companyAddress = {{ company_address|tojson }};
+  const isNew = {{ (shipment is none)|tojson }};
+  const dispatch = document.getElementById("dispatch_date");
+  let next = 0;
+  legsBox.querySelectorAll("[data-leg]").forEach((leg) => { next = Math.max(next, parseInt(leg.dataset.index, 10) + 1); });
+  legsBox.querySelectorAll("[data-received-leg]").forEach(() => { next += 1; });
+  const num = (el) => { const v = parseFloat(el && el.value); return isNaN(v) ? 0 : v; };
+  const fmt = (v, digits) => v.toLocaleString("en-GB", { maximumFractionDigits: digits });
+
+  function cartonTotals(scope) {
+    let cartons = 0, kg = 0, cbm = 0;
+    scope.querySelectorAll("[data-carton-row]").forEach((row) => {
+      const get = (name) => num(row.querySelector('[data-carton="' + name + '"]'));
+      const n = get("count");
+      cartons += n;
+      kg += n * get("weight");
+      cbm += n * get("length") * get("width") * get("height") / 1e6;
+    });
+    return { cartons, kg, cbm };
+  }
+
+  // What's left to ship per SKU (before this shipment's destinations).
+  const remaining = {};
+  document.querySelectorAll("[data-allocation]").forEach((item) => { remaining[item.dataset.allocation] = parseInt(item.dataset.remaining, 10) || 0; });
+
+  function refresh() {
+    let all = { cartons: 0, kg: 0, cbm: 0 };
+    const allocated = {};
+    legsBox.querySelectorAll("[data-leg]").forEach((leg, n) => {
+      leg.querySelector("[data-leg-number]").textContent = n + 1;
+      // A destination added here starts with what the destinations above it haven't taken,
+      // and follows them as they change, until you type its units yourself.
+      if (leg.dataset.auto) {
+        leg.querySelectorAll("[data-content-row]").forEach((row) => {
+          const input = row.querySelector("[data-leg-units]");
+          if (!input.dataset.touched) input.value = Math.max((remaining[row.dataset.sku] || 0) - (allocated[row.dataset.sku] || 0), 0);
+        });
+      }
+      const t = cartonTotals(leg);
+      all.cartons += t.cartons; all.kg += t.kg; all.cbm += t.cbm;
+      let units = 0;
+      leg.querySelectorAll("[data-content-row]").forEach((row) => {
+        const u = num(row.querySelector("[data-leg-units]"));
+        // Under each units box: "of 500 total" on the first destination, then what's still
+        // left after the destinations above ("200 remaining").
+        const left = remaining[row.dataset.sku] || 0, above = allocated[row.dataset.sku] || 0;
+        row.querySelector("[data-units-hint]").textContent =
+          n === 0 ? "of " + fmt(left, 0) + " total" : fmt(Math.max(left - above, 0), 0) + " remaining";
+        units += u;
+        allocated[row.dataset.sku] = above + u;
+      });
+      leg.querySelector("[data-leg-totals]").textContent =
+        fmt(units, 0) + " units · " + fmt(t.cartons, 0) + " cartons · " + fmt(t.kg, 1) + " kg · " + fmt(t.cbm, 3) + " m³";
+      const isAmazon = amazon.includes(leg.querySelector("[data-leg-destination]").value);
+      leg.querySelector("[data-amazon-only]").hidden = !isAmazon;
+      leg.querySelector("[data-leg-fba]").required = isAmazon;  // required for Amazon destinations
+    });
+    document.getElementById("shipment-totals").textContent =
+      "Whole shipment: " + fmt(all.cartons, 0) + " cartons · " + fmt(all.kg, 1) + " kg · " + fmt(all.cbm, 3) + " m³";
+    document.querySelectorAll("[data-allocation]").forEach((item) => {
+      const left = parseInt(item.dataset.remaining, 10);
+      const used = allocated[item.dataset.allocation] || 0;
+      const text = item.querySelector("[data-allocation-text]");
+      text.textContent = fmt(used, 0) + " of " + fmt(left, 0) + " left to ship" + (used > left ? ": too many" : "");
+      text.className = "tabular-nums " + (used > left ? "text-red-700 font-medium" : "text-slate-600");
+      // Too many: flag the boxes for this SKU (the save button waits until it's fixed).
+      legsBox.querySelectorAll('[data-content-row][data-sku="' + item.dataset.allocation + '"] [data-leg-units]').forEach((input) => {
+        input.setCustomValidity(used > left ? "More than the " + fmt(left, 0) + " left to ship on this order, across the destinations." : "");
+      });
+    });
+  }
+
+  // A destination's suggested units (its planned split), unless typed by hand.
+  function fillDefaults(leg) {
+    const dest = leg.querySelector("[data-leg-destination]").value;
+    if (!leg.dataset.auto) {  // destinations from the plan follow their destination's plan
+      leg.querySelectorAll("[data-content-row]").forEach((row) => {
+        const input = row.querySelector("[data-leg-units]");
+        if (!input.dataset.touched) input.value = row.getAttribute("data-default-" + dest) || 0;
+      });
+    }
+    const address = leg.querySelector("[data-leg-address]");
+    if (dest === "private_uk" && !address.value.trim()) address.value = companyAddress;
+  }
+
+  function wire(leg) {
+    leg.querySelector("[data-leg-destination]").addEventListener("change", () => { fillDefaults(leg); refresh(); });
+    leg.querySelectorAll("[data-leg-units]").forEach((i) => i.addEventListener("input", () => { i.dataset.touched = "1"; }));
+    leg.querySelector("[data-add-carton]").addEventListener("click", () => {
+      const html = document.getElementById("carton-template").innerHTML.replaceAll("__i__", leg.dataset.index);
+      leg.querySelector("[data-cartons]").insertAdjacentHTML("beforeend", html);
+      refresh();
+    });
+    leg.querySelector("[data-remove-leg]").addEventListener("click", () => {
+      if (legsBox.querySelectorAll("[data-leg]").length + legsBox.querySelectorAll("[data-received-leg]").length > 1) leg.remove();
+      refresh();
+    });
+    leg.querySelector("[data-fba-lookup]").addEventListener("click", async () => {
+      const message = leg.querySelector("[data-fba-message]");
+      const fba = leg.querySelector("[data-leg-fba]").value.trim();
+      message.textContent = "Asking Amazon…";
+      try {
+        const params = new URLSearchParams({ fba_id: fba, destination: leg.querySelector("[data-leg-destination]").value });
+        const response = await fetch("/shipments/fba-lookup?" + params, { headers: { Accept: "application/json" } });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Couldn't look it up.");
+        if (data.fc_code) leg.querySelector("[data-leg-fc]").value = data.fc_code;
+        const address = leg.querySelector("[data-leg-address]");
+        if (data.address && !address.value.trim()) address.value = data.address;
+        message.textContent = "Amazon: " + (data.status || "found") + (data.fc_code ? ", going to " + data.fc_code : "") +
+          (data.address ? ". Address filled in from an earlier shipment to " + data.fc_code + "." : ". Enter the warehouse address (Amazon doesn't give it).");
+      } catch (err) {
+        message.textContent = err.message;
+      }
+    });
+  }
+
+  legsBox.querySelectorAll("[data-leg]").forEach(wire);
+  legsBox.addEventListener("click", (e) => {
+    const remove = e.target.closest("[data-remove-carton]");
+    if (remove) { remove.closest("[data-carton-row]").remove(); refresh(); }
+  });
+  document.getElementById("add-leg").addEventListener("click", () => {
+    const html = document.getElementById("leg-template").innerHTML.replaceAll("__i__", String(next));
+    next += 1;
+    legsBox.insertAdjacentHTML("beforeend", html);
+    const leg = legsBox.lastElementChild;
+    // Pick a destination no other leg uses yet.
+    const used = new Set(Array.from(legsBox.querySelectorAll("[data-leg-destination]")).slice(0, -1).map((s) => s.value));
+    const select = leg.querySelector("[data-leg-destination]");
+    const free = Array.from(select.options).find((o) => !used.has(o.value));
+    if (free) select.value = free.value;
+    leg.dataset.auto = "1";
+    const legEta = leg.querySelector("[data-leg-eta]");
+    if (isoOf(dispatch.value)) legEta.value = plusDays(dispatch.value, 60);
+    wire(leg);
+    fillDefaults(leg);
+    refresh();
+  });
+  form.addEventListener("input", refresh);
+
+  // Dates are DD/MM/YYYY. Each destination's ETA: dispatch + 60 days until you change it,
+  // and never before dispatch (checked here and on the server).
+  function isoOf(text) {
+    const m = /^\s*(\d{1,2})\/(\d{1,2})\/(\d{4})\s*$/.exec(text || "");
+    return m ? m[3] + "-" + m[2].padStart(2, "0") + "-" + m[1].padStart(2, "0") : "";
+  }
+  function plusDays(text, days) {
+    const d = new Date(isoOf(text) + "T00:00:00Z");
+    d.setUTCDate(d.getUTCDate() + days);
+    return String(d.getUTCDate()).padStart(2, "0") + "/" + String(d.getUTCMonth() + 1).padStart(2, "0") + "/" + d.getUTCFullYear();
+  }
+  // Not dispatched before the order was marked ready for shipment.
+  const readyOn = {{ (order.ready_at|ukdate if order and order.ready_at else '')|tojson }};
+  function checkEtas() {
+    const start = isoOf(dispatch.value), ready = isoOf(readyOn);
+    dispatch.setCustomValidity(start && ready && start < ready
+      ? "Not before " + readyOn + ", when the order was marked ready for shipment." : "");
+    legsBox.querySelectorAll("[data-leg-eta]").forEach((input) => {
+      const value = isoOf(input.value);
+      input.setCustomValidity(start && value && value < start ? "The ETA can't be before the dispatch date." : "");
+    });
+  }
+  legsBox.addEventListener("input", (e) => { if (e.target.matches("[data-leg-eta]")) e.target.dataset.touched = "1"; checkEtas(); });
+  dispatch.addEventListener("input", () => {
+    if (isNew && isoOf(dispatch.value)) {
+      legsBox.querySelectorAll("[data-leg-eta]").forEach((input) => { if (!input.dataset.touched) input.value = plusDays(dispatch.value, 60); });
+    }
+    checkEtas();
+  });
+  checkEtas();
+  refresh();
+})();
+</script>
+{% endif %}
+{% endblock %}

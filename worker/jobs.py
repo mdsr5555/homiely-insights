@@ -7,13 +7,26 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, select, text
+from sp_api.base.exceptions import SellingApiBadRequestException
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import session_scope
-from app.models import DailySales, InventorySnapshot, Sku, SyncRun
-from app.services import amazon
+from app.models import (
+    AMAZON_DESTINATIONS,
+    TRANSIT_STATUSES,
+    DailySales,
+    DdpDestination,
+    InventorySnapshot,
+    PurchaseOrder,
+    Shipment,
+    ShipmentLeg,
+    Sku,
+    SyncRun,
+)
+from app.services import amazon, amazon_inbound
+from app.services.shipments import destination_marketplace
 
 log = logging.getLogger(__name__)
 
@@ -52,9 +65,17 @@ def _run_job(name: str, work: Callable[[], int]) -> bool:
 
 
 def _upsert_skus(
-    session: Session, rows: list[dict[str, Any]], fields: tuple[str, ...]
+    session: Session,
+    rows: list[dict[str, Any]],
+    fields: tuple[str, ...],
+    fill_only: tuple[str, ...] = (),
 ) -> dict[str, Sku]:
-    """Make sure every seller SKU exists, updating `fields` from Amazon when present."""
+    """Make sure every seller SKU exists, updating `fields` from Amazon when present.
+
+    `fill_only` fields are only set when the SKU doesn't have a value yet. The listings
+    report is the one source allowed to change a SKU's ASIN; inventory and orders only
+    fill it in, so they can never swap a SKU onto another product's ASIN (and image).
+    """
     codes = {r["seller_sku"] for r in rows}
     existing = {
         s.seller_sku: s for s in session.scalars(select(Sku).where(Sku.seller_sku.in_(codes)))
@@ -67,6 +88,9 @@ def _upsert_skus(
             existing[sku.seller_sku] = sku
         for field in fields:
             if r.get(field):
+                setattr(sku, field, r[field])
+        for field in fill_only:
+            if r.get(field) and not getattr(sku, field):
                 setattr(sku, field, r[field])
     session.flush()
     return existing
@@ -120,8 +144,15 @@ def refresh_catalog(only_unchecked: bool) -> int:
                 info = infos.get(sku.asin)
                 sku.parent_asin = info.parent_asin if info else None
                 sku.is_parent = bool(info and info.is_parent)
-                if info and info.image_url:
+                if info:
+                    # Always this ASIN's own UK MAIN image, or none: never keep an old
+                    # picture (e.g. from a previous ASIN) when the catalog has no image.
                     sku.image_url = info.image_url
+                if info and info.gtin:
+                    sku.gtin, sku.gtin_type = info.gtin, info.gtin_type
+                if info:
+                    # Colour and size for the purchase agreement (cleared if Amazon has none).
+                    sku.colour, sku.size = info.colour, info.size
                 sku.catalog_checked_at = now
         # Any ASIN that is some SKU's parent is a parent, even if its own lookup failed.
         parents = {s.parent_asin for s in skus if s.parent_asin}
@@ -140,7 +171,7 @@ def _sync_inventory() -> int:
             captured_at = datetime.now(UTC)
             parsed = [amazon.parse_summary(s) for s in amazon.iter_inventory_summaries(marketplace)]
             with session_scope() as session:
-                skus = _upsert_skus(session, parsed, ("asin", "fnsku", "title"))
+                skus = _upsert_skus(session, parsed, ("fnsku", "title"), fill_only=("asin",))
                 for p in parsed:
                     session.add(
                         InventorySnapshot(
@@ -165,14 +196,83 @@ def _sync_inventory() -> int:
 
     # New SKUs may have appeared: check whether any are parents.
     refresh_catalog(only_unchecked=True)
+    # Our FBA shipments: does Amazon count them as inbound yet? (Never fails the sync.)
+    try:
+        refresh_amazon_inbound()
+    except Exception:
+        log.exception("FBA inbound check failed")
+    # Amazon's inbound shipments, for the Overview's "Amazon shipments" panel.
+    try:
+        refresh_amazon_shipments()
+    except Exception:
+        log.exception("Amazon shipments check failed")
 
     if failures:
         raise RuntimeError(f"{total} rows saved, but: " + " | ".join(failures))
     return total
 
 
+def refresh_amazon_inbound() -> int:
+    """Ask Amazon (Fulfillment Inbound API) about the Amazon legs of our shipments still on
+    the way that have an FBA shipment ID, and the Amazon delivery destinations of DDP orders.
+
+    Once Amazon counts a leg as inbound (shipped or later), its units are in Amazon's Inbound
+    figure, so the Stock tab's Transit leaves them out. The leg's FC code is filled in too.
+    Errors are logged, never raised: Transit then simply keeps counting the units.
+    Returns legs updated.
+    """
+    updated = 0
+    with session_scope() as session:
+        legs: list = session.scalars(
+            select(ShipmentLeg)
+            .join(Shipment, Shipment.id == ShipmentLeg.shipment_id)
+            .where(
+                ShipmentLeg.status.in_(TRANSIT_STATUSES),
+                Shipment.status != "cancelled",
+                ShipmentLeg.destination.in_(AMAZON_DESTINATIONS),
+                ShipmentLeg.fba_shipment_id.is_not(None),
+            )
+        ).all()
+        legs = list(legs)
+        # DDP orders: Amazon delivery destinations not yet received.
+        legs += session.scalars(
+            select(DdpDestination)
+            .join(PurchaseOrder, PurchaseOrder.id == DdpDestination.order_id)
+            .where(
+                PurchaseOrder.status.in_(("in_production", "ready_for_shipment")),
+                DdpDestination.received_at.is_(None),
+                DdpDestination.destination.in_(AMAZON_DESTINATIONS),
+                DdpDestination.fba_shipment_id.is_not(None),
+            )
+        ).all()
+        by_marketplace: dict[str, list] = {}
+        for leg in legs:
+            by_marketplace.setdefault(destination_marketplace(leg.destination), []).append(leg)
+        for marketplace, items in by_marketplace.items():
+            try:
+                found = amazon.fetch_inbound_details([leg.fba_shipment_id for leg in items], marketplace)
+            except Exception:
+                log.exception(
+                    "Could not check FBA inbound shipments for %s (does the SP-API app have the "
+                    "Amazon Fulfillment role?)", marketplace,
+                )
+                continue
+            checked_at = datetime.now(UTC)
+            for leg in items:
+                info = found.get(leg.fba_shipment_id)
+                if info and info.status:
+                    leg.amazon_status = info.status
+                    updated += 1
+                if info and info.fc_code and not leg.fc_code:
+                    leg.fc_code = info.fc_code
+                leg.amazon_checked_at = checked_at
+    log.info("FBA inbound check: %s legs updated", updated)
+    return updated
+
+
 def merge_listings(per_marketplace: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
-    """One row per seller SKU: active if active in any enabled marketplace."""
+    """One row per seller SKU: active if active in any enabled marketplace; FBA if Amazon
+    fulfils it in any enabled marketplace."""
     merged: dict[str, dict[str, Any]] = {}
     for listings in per_marketplace:
         for row in listings:
@@ -181,6 +281,9 @@ def merge_listings(per_marketplace: list[list[dict[str, Any]]]) -> list[dict[str
                 current["status"] = "active"
             current["asin"] = current["asin"] or row["asin"]
             current["title"] = current["title"] or row["title"]
+            channel = row.get("fulfillment_channel")
+            if channel == "FBA" or not current.get("fulfillment_channel"):
+                current["fulfillment_channel"] = channel
     for row in merged.values():
         row["listing_status"] = row.pop("status")
     return list(merged.values())
@@ -194,13 +297,15 @@ def _sync_listings() -> int:
         per_marketplace.append(listings)
     rows = merge_listings(per_marketplace)
     with session_scope() as session:
-        _upsert_skus(session, rows, ("asin", "title", "listing_status"))
+        _upsert_skus(session, rows, ("asin", "title", "listing_status", "fulfillment_channel"))
     refresh_catalog(only_unchecked=False)
     return len(rows)
 
 
 SALES_SYNC_DAYS = 3  # orders change after the fact (cancellations), so re-read 3 days
-BACKFILL_DAYS = 365
+BACKFILL_YEARS = 5  # how far back backfill_sales tries by default
+BACKFILL_MAX_YEARS = 5
+EMPTY_CHUNKS_TO_STOP = 6  # six 30-day chunks in a row with no orders: history has run out
 BACKFILL_CHUNK_DAYS = 30  # the most the orders report allows at once
 BACKFILL_PAUSE_SECONDS = 60  # createReport allows about one request a minute
 
@@ -217,16 +322,18 @@ def day_chunks(start: date, end: date, size: int = BACKFILL_CHUNK_DAYS) -> list[
 def _store_sales(
     marketplace: str, first_day: date, end_day: date, sales: list[amazon.DailySale]
 ) -> int:
-    """Replace daily_sales for [first_day, end_day) with these totals. Returns rows written.
+    """Replace Amazon's daily_sales for [first_day, end_day) with these totals.
 
-    Replacing (not adding) means a cancelled order disappears on the next sync.
+    Replacing (not adding) means a cancelled order disappears on the next sync. Only the
+    Amazon channel is touched; other channels' rows are left alone. Returns rows written.
     """
     with session_scope() as session:
         skus = _upsert_skus(
-            session, [{"seller_sku": s.seller_sku, "asin": s.asin} for s in sales], ("asin",)
+            session, [{"seller_sku": s.seller_sku, "asin": s.asin} for s in sales], (), fill_only=("asin",)
         )
         session.execute(
             delete(DailySales).where(
+                DailySales.channel == "amazon",
                 DailySales.marketplace == marketplace,
                 DailySales.date >= first_day,
                 DailySales.date < end_day,
@@ -238,6 +345,7 @@ def _store_sales(
                 session.add(
                     DailySales(
                         sku_id=skus[s.seller_sku].id,
+                        channel="amazon",
                         marketplace=marketplace,
                         date=s.day,
                         units=s.units,
@@ -281,16 +389,59 @@ def _sync_sales() -> int:
     )
 
 
-def _backfill_sales(sleep: Callable[[float], None] = time.sleep) -> int:
+def _amazon_refuses_dates(exc: Exception) -> bool:
+    """Amazon's "that start date is too far back" answer: a 400 error, or a report that
+    ends FATAL. (Backfill can be run again, so stopping early is never harmful.)"""
+    text = str(exc).lower()
+    return (
+        isinstance(exc, SellingApiBadRequestException)
+        or "datastarttime" in text
+        or "status fatal" in text
+    )
+
+
+def sales_history_start() -> date | None:
+    with session_scope() as session:
+        return session.scalar(select(func.min(DailySales.date)))
+
+
+def _backfill_sales(
+    years: int = BACKFILL_YEARS, sleep: Callable[[float], None] = time.sleep
+) -> int:
+    """Load sales history going back up to `years` years, newest month first.
+
+    It stops early when Amazon refuses older dates, or after EMPTY_CHUNKS_TO_STOP months
+    in a row with no orders at all (the history has run out). Safe to run again: each
+    chunk replaces its days.
+    """
+    years = max(1, min(int(years), BACKFILL_MAX_YEARS))
     today = _local_today()
-    chunks = day_chunks(today - timedelta(days=BACKFILL_DAYS), today + timedelta(days=1))
+    chunks = day_chunks(today - timedelta(days=365 * years), today + timedelta(days=1))[::-1]
     rows = 0
     for marketplace in get_settings().marketplaces:
+        empty_run = 0
         for i, (first_day, end_day) in enumerate(chunks):
             if i:
                 sleep(BACKFILL_PAUSE_SECONDS)
-            log.info("backfill_sales %s: chunk %s of %s", marketplace, i + 1, len(chunks))
-            rows += _sync_sales_range(marketplace, first_day, end_day)
+            log.info(
+                "backfill_sales %s: chunk %s of %s (%s to %s)",
+                marketplace, i + 1, len(chunks), first_day, end_day - timedelta(days=1),
+            )
+            try:
+                written = _sync_sales_range(marketplace, first_day, end_day)
+            except Exception as exc:
+                if _amazon_refuses_dates(exc):
+                    log.info("Amazon has no order data before %s: stopping here", end_day)
+                    break
+                raise
+            rows += written
+            empty_run = 0 if written else empty_run + 1
+            if empty_run >= EMPTY_CHUNKS_TO_STOP:
+                log.info("No orders for %s months before %s: stopping here", EMPTY_CHUNKS_TO_STOP, end_day)
+                break
+    start = sales_history_start()
+    log.info("Sales history now starts on %s", start or "(no sales found)")
+    print(f"Sales history now starts on {start or '(no sales found)'}")
     return rows
 
 
@@ -306,20 +457,51 @@ def sync_sales() -> bool:
     return _run_job("sync_sales", _sync_sales)
 
 
-def backfill_sales() -> bool:
-    return _run_job("backfill_sales", _backfill_sales)
+def refresh_amazon_shipments() -> int:
+    """Fetch Amazon's open FBA inbound shipments for each enabled marketplace and cache them
+    (services/amazon_inbound.py). A marketplace that fails keeps its last cached list.
+    Returns shipments cached."""
+    total = 0
+    for marketplace in get_settings().marketplaces:
+        try:
+            shipments = amazon_inbound.fetch_shipments(marketplace)
+        except Exception:
+            log.exception("Could not fetch Amazon inbound shipments for %s (does the SP-API app have the "
+                          "Amazon Fulfillment role?)", marketplace)
+            continue
+        with session_scope() as session:
+            total += amazon_inbound.store(session, marketplace, shipments)
+    log.info("Amazon shipments: %s cached", total)
+    return total
+
+
+def sync_fba_shipments() -> bool:
+    return _run_job("sync_fba_shipments", refresh_amazon_shipments)
+
+
+def sync_inbound() -> bool:
+    return _run_job("sync_inbound", refresh_amazon_inbound)
+
+
+def backfill_sales(years: int = BACKFILL_YEARS) -> bool:
+    return _run_job("backfill_sales", lambda: _backfill_sales(years))
 
 
 JOBS: dict[str, Callable[[], bool]] = {
     "sync_inventory": sync_inventory,
     "sync_listings": sync_listings,
     "sync_sales": sync_sales,
-    "backfill_sales": backfill_sales,  # run once by hand; takes about 30-60 minutes
+    "backfill_sales": backfill_sales,  # by hand: up to 5 years, about 1-2 hours
+    "sync_inbound": sync_inbound,  # also runs after every sync_inventory
+    "sync_fba_shipments": sync_fba_shipments,  # also runs after every sync_inventory
 }
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    if len(sys.argv) != 2 or sys.argv[1] not in JOBS:
-        sys.exit(f"Usage: python -m worker.jobs [{'|'.join(JOBS)}]")
-    sys.exit(0 if JOBS[sys.argv[1]]() else 1)
+    args = sys.argv[1:]
+    if not args or args[0] not in JOBS or (len(args) > 1 and args[0] != "backfill_sales") or len(args) > 2:
+        sys.exit(f"Usage: python -m worker.jobs [{'|'.join(JOBS)}]   (backfill_sales takes an optional number of years, 1-5)")
+    if args[0] == "backfill_sales" and len(args) == 2:
+        sys.exit(0 if backfill_sales(int(args[1])) else 1)
+    sys.exit(0 if JOBS[args[0]]() else 1)

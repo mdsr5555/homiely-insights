@@ -1,7 +1,8 @@
 """Products tab: every listed child SKU, one row each.
 
-Admins tick "Show in Stock" and archive/restore SKUs. Inventory
-managers see the list read-only; the server refuses their changes too.
+Super admins and admins only: they tick "Show in Stock" and archive/restore SKUs. Inventory
+managers don't see the tab, and the server refuses its pages and actions (they can still
+open SKU pages from Stock cards, orders and shipments).
 """
 from urllib.parse import urlencode
 
@@ -29,17 +30,20 @@ def _products_url(q: str = "", ticked: bool = False, archived: bool = False) -> 
 @router.get("/products")
 def products_page(
     request: Request,
+    user: User = Depends(require("products")),
     q: str = "",
     ticked: bool = False,
     archived: bool = False,
+    fbm: bool = False,
     db: Session = Depends(get_db),
 ):
-    skus = listed_skus(db, search=q, only_ticked=ticked, archived=archived)
+    # FBA SKUs only, unless "Show FBM" is ticked.
+    skus = listed_skus(db, search=q, only_ticked=ticked, archived=archived, include_fbm=fbm)
     stock = stock_by_sku(latest_stock(db, [s.id for s in skus]))
     return templates.TemplateResponse(
         request,
         "products.html",
-        {"skus": skus, "stock": stock, "q": q, "ticked": ticked, "archived": archived},
+        {"skus": skus, "stock": stock, "q": q, "ticked": ticked, "archived": archived, "fbm": fbm},
     )
 
 

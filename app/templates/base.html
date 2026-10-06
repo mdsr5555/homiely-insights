@@ -9,16 +9,49 @@
   <title>{% block title %}Homiely Insights{% endblock %}</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js"></script>
+  <script src="/static/picker.js"></script>
+  {# Date picker for every date field (self-hosted, MIT licence in the same folder). #}
+  <link rel="stylesheet" href="/static/vendor/flatpickr/flatpickr.min.css">
+  <script src="/static/vendor/flatpickr/flatpickr.min.js"></script>
   <style>
     summary::-webkit-details-marker { display: none; }
+    /* The hidden attribute always wins, even on elements with a display class like "flex". */
+    [hidden] { display: none !important; }
+    /* Chart box: plain CSS (not Tailwind classes, which the Tailwind script generates a
+       moment after load) so Chart.js always measures the real height. */
+    /* One height for every single-line field, the SKU picker and buttons (40px), so
+       controls side by side in a row line up. Plain CSS so it beats per-page classes. */
+    input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=hidden]),
+    select, [data-picker-button] {
+      height: 2.5rem; padding-top: 0; padding-bottom: 0; box-sizing: border-box;
+    }
+    button, a.inline-flex[class*="rounded-lg"] { min-height: 2.5rem; }
+    /* The closed picker shows a smaller picture and just the SKU, to fit the 40px. */
+    [data-picker-current] .w-8 { width: 1.75rem; height: 1.75rem; }
+    [data-picker-current] .text-xs { display: none; }
+    /* Overview action panels (stock, Amazon shipments): one fixed height, the header stays put and the list
+       scrolls inside with a slim scrollbar. */
+    .action-panel { height: 420px; display: flex; flex-direction: column; overflow: visible;
+      border-radius: 0.75rem; background: #fff; border: 1px solid rgb(226 232 240); }
+    .action-panel-head { flex: none; padding: 0.625rem 1rem; border-bottom: 1px solid rgb(241 245 249);
+      font-size: 0.875rem; font-weight: 500; color: rgb(71 85 105); }
+    .thin-scroll { scrollbar-width: thin; scrollbar-color: rgb(203 213 225) transparent; }
+    .thin-scroll::-webkit-scrollbar { width: 6px; }
+    .thin-scroll::-webkit-scrollbar-thumb { background: rgb(203 213 225); border-radius: 3px; }
+    .thin-scroll::-webkit-scrollbar-track { background: transparent; }
+    .flatpickr-calendar { z-index: 60; }
+    .chart-box { position: relative; width: 100%; height: 240px; overflow: visible; }
+    @media (min-width: 640px) { .chart-box { height: 300px; } }
   </style>
 </head>
 {# overflow-x-clip: a last safety net so a phone never scrolls sideways. #}
+{% from "_icons.html" import icon %}
 <body class="bg-slate-50 text-slate-900 min-h-screen overflow-x-clip">
   {% if not hide_nav and me %}
   {% set path = request.url.path %}
   {# Main sections: (link, label, other paths that count as this section). #}
-  {% set sections = [('/stock', 'Stock', none), ('/products', 'Products', '/skus/'), ('/shipments', 'Shipments', none), ('/production', 'Production', none)] %}
+  {# Products: super admins and admins only. #}
+  {% set sections = [('/stock', 'Stock', none)] + ([('/products', 'Products', '/skus/')] if can(me, 'products') else []) + [('/shipments', 'Shipments', none), ('/orders', 'Orders', none)] %}
   {% macro is_active(href, also, path) -%}
     {{- 'yes' if path == href or path.startswith(href ~ '/') or (also and path.startswith(also)) -}}
   {%- endmacro %}
@@ -60,13 +93,6 @@
           {% if unread %}<span class="absolute top-0.5 right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-semibold leading-[18px] text-center">{{ unread if unread < 100 else '99+' }}</span>{% endif %}
         </a>
 
-        {% if can(me, 'settings') %}
-        <a href="/settings" {{ 'aria-current=page' if path.startswith('/settings') }} title="Settings" aria-label="Settings"
-           class="p-2 rounded-lg hover:bg-slate-100 {{ 'bg-emerald-50 text-emerald-800' if path.startswith('/settings') else 'text-slate-600' }}">
-          <svg viewBox="0 0 24 24" class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
-        </a>
-        {% endif %}
-
         {% set initials = (me.display_name.split()|map('first')|join)[:2]|upper %}
         <details class="relative">
           <summary class="list-none flex items-center gap-2 p-1 lg:pr-2 rounded-lg hover:bg-slate-100 cursor-pointer" aria-label="Account menu">
@@ -83,8 +109,25 @@
               <div class="text-xs text-slate-500">{{ me.role_label }}</div>
               <div class="text-xs text-slate-500 truncate">{{ me.email }}</div>
             </div>
+            {% if can(me, 'settings') %}
+            <a href="/settings" {{ 'aria-current=page' if path.startswith('/settings') }}
+               class="flex items-center gap-2 px-2 py-2.5 rounded-lg hover:bg-slate-100 {{ 'bg-emerald-50 text-emerald-800 font-medium' if path.startswith('/settings') }}">
+              {{ icon('settings', 'w-4 h-4', 'text-slate-500') }}
+              Settings
+            </a>
+            {% endif %}
+            {% if can(me, 'suppliers') %}
+            <a href="/suppliers" {{ 'aria-current=page' if path.startswith('/suppliers') }}
+               class="flex items-center gap-2 px-2 py-2.5 rounded-lg hover:bg-slate-100 {{ 'bg-emerald-50 text-emerald-800 font-medium' if path.startswith('/suppliers') }}">
+              {{ icon('factory', 'w-4 h-4', 'text-slate-500') }}
+              Suppliers
+            </a>
+            {% endif %}
             <form method="post" action="/logout">
-              <button class="w-full text-left px-2 py-2.5 rounded-lg hover:bg-slate-100">Log out</button>
+              <button class="w-full flex items-center gap-2 text-left px-2 py-2.5 rounded-lg hover:bg-slate-100">
+                {{ icon('log-out', 'w-4 h-4', 'text-slate-500') }}
+                Log out
+              </button>
             </form>
           </div>
         </details>
@@ -109,5 +152,107 @@
     {% endif %}
     {% block content %}{% endblock %}
   </main>
+<script>
+/* Date fields: type DD/MM/YYYY, or press the calendar button at the right of the box to pick
+   one (flatpickr: d/m/Y, weeks start on Monday; the same calendar on phones). A picked date
+   counts as typing, so each page's own checks run straight away. */
+(function () {
+  function picker(input) {
+    if (input._picker || !window.flatpickr) return input._picker;
+    const dialog = input.closest("dialog");
+    input._picker = window.flatpickr(input, {
+      dateFormat: "d/m/Y",
+      allowInput: true,
+      clickOpens: false,
+      disableMobile: true,
+      static: !!dialog,  // inside a window (dialog), the calendar must stay inside it
+      locale: { firstDayOfWeek: 1 },
+      onChange: () => input.dispatchEvent(new Event("input", { bubbles: true })),
+    });
+    return input._picker;
+  }
+  document.addEventListener("click", (e) => {
+    const button = e.target.closest("[data-date-open]");
+    if (!button) return;
+    const input = button.closest("[data-date-field]").querySelector("input[data-date]");
+    const fp = picker(input);
+    if (fp) { fp.isOpen ? fp.close() : fp.open(); }
+  });
+})();
+
+/* Live checks: whenever a page's own script flags a field (a date before the order date, too
+   many units…), a short red message shows under it and the form's save button is disabled
+   until it's fixed. The server checks everything again. */
+(function () {
+  function fieldBox(el) {
+    return el.closest("[data-date-field]") || el;
+  }
+  window.homielyCheck = function (form) {
+    let broken = false;
+    form.querySelectorAll("input, select, textarea").forEach((el) => {
+      const box = fieldBox(el);
+      let note = box.nextElementSibling && box.nextElementSibling.matches("[data-live-error]") ? box.nextElementSibling : null;
+      if (el.validity && el.validity.customError && !el.disabled) {
+        broken = true;
+        if (!note) {
+          note = document.createElement("p");
+          note.setAttribute("data-live-error", "");
+          note.className = "text-xs text-red-700 mt-0.5";
+          note.setAttribute("role", "alert");
+          box.insertAdjacentElement("afterend", note);
+        }
+        note.textContent = el.validationMessage;
+      } else if (note) {
+        note.remove();
+      }
+    });
+    if (form.dataset.sending) return;
+    form.querySelectorAll('button:not([type="button"]), input[type="submit"]').forEach((b) => {
+      if (broken && !b.disabled) {
+        b.disabled = true;
+        b.dataset.liveDisabled = "1";
+        b.title = "Fix the fields marked in red first.";
+      } else if (!broken && b.dataset.liveDisabled) {  // only undo what this check did
+        b.disabled = false;
+        delete b.dataset.liveDisabled;
+        b.title = "";
+      }
+    });
+  };
+  ["input", "change"].forEach((type) => document.addEventListener(type, (e) => {
+    const form = e.target.closest && e.target.closest("form");
+    if (form && (form.method || "").toLowerCase() === "post") window.homielyCheck(form);
+  }));
+  document.querySelectorAll('form[method="post"]').forEach((form) => window.homielyCheck(form));
+})();
+
+/* Forms are sent once: after the first click (and any "Are you sure?" answered yes), the
+   form's buttons are disabled and show a spinner, so a double click can't send it twice.
+   The server also refuses a repeat of the same form (its one-time form_token). */
+(function () {
+  const spinner = '<svg data-spinner class="inline-block w-4 h-4 mr-1.5 -ml-0.5 animate-spin align-[-2px]" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity=".25"/><path d="M22 12a10 10 0 0 0-10-10" stroke="currentColor" stroke-width="3"/></svg>';
+  document.addEventListener("submit", (e) => {
+    const form = e.target;
+    if (e.defaultPrevented || (form.method || "").toLowerCase() !== "post") return;
+    if (form.dataset.sending) { e.preventDefault(); return; }
+    form.dataset.sending = "1";
+    // After this event, so the clicked button's own name/value is still sent.
+    setTimeout(() => {
+      form.querySelectorAll('button:not([type="button"]), input[type="submit"]').forEach((b) => {
+        b.disabled = true;
+        if (b === e.submitter && b.tagName === "BUTTON" && !b.querySelector("[data-spinner]")) b.insertAdjacentHTML("afterbegin", spinner);
+      });
+    });
+  });
+  // Back to a page from the browser history: its forms can be used again.
+  window.addEventListener("pageshow", () => {
+    document.querySelectorAll("form[data-sending]").forEach((form) => {
+      delete form.dataset.sending;
+      form.querySelectorAll("[data-spinner]").forEach((s) => s.remove());
+      form.querySelectorAll("button:disabled, input[type=submit]:disabled").forEach((b) => { if (!b.hasAttribute("data-keep-disabled")) b.disabled = false; });
+    });
+  });
+})();
+</script>
 </body>
 </html>

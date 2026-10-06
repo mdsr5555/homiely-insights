@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.auth import require
 from app.db import get_db
 from app.models import User
+from app.services import idempotency
 from app.services.accounts import (
     INVITE_HOURS,
     RESET_HOURS,
@@ -74,15 +75,21 @@ def invite(
     name: str = Form(""),
     email: str = Form(""),
     role: str = Form(""),
+    form_token: str = Form(""),
     db: Session = Depends(get_db),
     me: User = Depends(require("manage_users")),
 ):
+    if (again := idempotency.claim(db, form_token, me, "user:invite")) is not None:
+        flash(request, idempotency.REPEAT_MESSAGE)
+        return RedirectResponse(again, status_code=303)
     try:
         user, raw = invite_user(db, me, name, email, role)
     except AccountError as exc:
+        db.rollback()
         flash(request, str(exc), "error")
         return RedirectResponse(BACK, status_code=303)
     deliver_link(request, user, raw, "invite", f"Invited {user.display_name}.")
+    idempotency.done(db, form_token, BACK)
     return RedirectResponse(BACK, status_code=303)
 
 

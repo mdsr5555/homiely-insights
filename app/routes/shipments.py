@@ -1,0 +1,759 @@
+"""Shipments tab: goods from a purchase order on their way to Amazon or the storage unit, in
+one or more destination legs (PLAN.md sections 6 and 9).
+
+Everyone can view shipments, and everyone can create, edit and receive them. Super admins
+and admins can also cancel a shipment; only super admins can delete one. Every Amazon
+destination needs its FBA shipment ID to be saved. The order's Asana task hears about each
+shipment created, changed or received.
+"""
+import re
+from datetime import date
+
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi.responses import JSONResponse, RedirectResponse
+from sqlalchemy import case, or_, select
+from sqlalchemy.orm import Session, selectinload
+
+from app.auth import current_user, require
+from app.db import get_db
+from app.models import (
+    AMAZON_DESTINATIONS,
+    COURIERS,
+    LEG_STATUSES,
+    SHIPMENT_DESTINATIONS,
+    SHIPMENT_STATUSES,
+    TRANSIT_STATUSES,
+    TRANSPORT_MODES,
+    PurchaseOrder,
+    PurchaseOrderLine,
+    Shipment,
+    ShipmentLeg,
+    ShipmentLine,
+    ShipmentTracking,
+    Sku,
+    Supplier,
+    User,
+)
+from app.services import amazon, asana, dates, idempotency
+from app.services.accounts import can
+from app.services.activity import changes, log, shipment_snapshot
+from app.services.addresses import address_problem, company_address
+from app.services.company import get_profile
+from app.services.orders import OrderError, _decimal, _int, plain_number
+from app.services.sales import local_today
+from app.services.shipments import (
+    MANUAL_LEG_STATUSES,
+    SHIPPABLE_ORDER_STATUSES,
+    CartonInput,
+    LegInput,
+    ShipmentError,
+    apply_legs,
+    arrival_note,
+    cancel_shipment,
+    carton_totals,
+    check_dates,
+    check_legs,
+    clean_fba_id,
+    default_cartons,
+    default_contents,
+    default_eta,
+    delete_shipment,
+    destination_marketplace,
+    known_address,
+    next_shipment_number,
+    parse_tracking,
+    receive_leg,
+    remaining_by_sku,
+    required_fba_id,
+    set_leg_status,
+    sync_order_shipped,
+    tracking_url,
+)
+from app.templating import flash, templates
+
+router = APIRouter(prefix="/shipments", dependencies=[Depends(current_user)])
+
+# No shipment-level ETA: each destination (leg) has its own, required.
+HEADER_FIELDS = ("order_id", "forwarder_id", "forwarder_ref", "transport_mode", "vessel", "voyage", "dispatch_date", "notes")
+MAX_LENGTHS = {"forwarder_ref": 100, "vessel": 200, "voyage": 100, "notes": 5000}
+LEG_KEY = re.compile(r"^leg-(\d+)-destination$")
+CARTON_FIELDS = ("count", "length", "width", "height", "weight")
+
+
+async def posted_form(request: Request) -> dict[str, list[str]]:
+    """The posted form as {name: [values]} (legs have numbered field names)."""
+    form = await request.form()
+    return {key: [str(value) for value in form.getlist(key)] for key in form.keys()}
+
+
+def _one(form: dict[str, list[str]], key: str) -> str:
+    values = form.get(key) or [""]
+    return values[0].strip() if values[0] else ""
+
+
+def read_post(form: dict[str, list[str]]) -> tuple[dict[str, str], list[dict]]:
+    """Posted header values and legs (raw text, also used to show the form again)."""
+    header = {name: _one(form, name) for name in HEADER_FIELDS}
+    header["notes"] = (form.get("notes") or [""])[0]
+    indexes = sorted(int(m.group(1)) for key in form if (m := LEG_KEY.match(key)))
+    legs = []
+    for i in indexes:
+        prefix = f"leg-{i}-"
+        units = {
+            key[len(prefix) + len("units-"):]: _one(form, key)
+            for key in form if key.startswith(prefix + "units-")
+        }
+        carton_lists = [form.get(f"{prefix}carton-{name}") or [] for name in CARTON_FIELDS]
+        count = max((len(values) for values in carton_lists), default=0)
+        cartons = [
+            {name: (values[n] if n < len(values) else "") for name, values in zip(CARTON_FIELDS, carton_lists)}
+            for n in range(count)
+        ]
+        legs.append({
+            "index": i,
+            "id": _one(form, prefix + "id"),
+            "destination": _one(form, prefix + "destination"),
+            "address": (form.get(prefix + "address") or [""])[0].strip(),
+            "fc_code": _one(form, prefix + "fc_code").upper(),
+            "fba": _one(form, prefix + "fba"),
+            "courier": _one(form, prefix + "courier"),
+            "eta": _one(form, prefix + "eta"),
+            "tracking": (form.get(prefix + "tracking") or [""])[0],
+            "units": units,
+            "cartons": cartons,
+        })
+    return header, legs
+
+
+# ---------------------------------------------------------------- helpers
+
+
+def _order_query():
+    return select(PurchaseOrder).options(
+        selectinload(PurchaseOrder.lines).selectinload(PurchaseOrderLine.sku),
+        selectinload(PurchaseOrder.shipments).selectinload(Shipment.legs).selectinload(ShipmentLeg.lines),
+        selectinload(PurchaseOrder.supplier),
+    )
+
+
+def _shippable_orders(db: Session, include_id: int | None = None) -> list[PurchaseOrder]:
+    """Orders ready for shipment that still have units to put on shipments (plus `include_id`)."""
+    orders = db.scalars(
+        _order_query()
+        .where(or_(PurchaseOrder.status.in_(SHIPPABLE_ORDER_STATUSES), PurchaseOrder.id == (include_id or -1)))
+        .order_by(PurchaseOrder.order_date.desc(), PurchaseOrder.id.desc())
+    ).all()
+    # DDP orders never get shipments: the supplier delivers.
+    return [o for o in orders if o.id == include_id or (not o.is_ddp and sum(remaining_by_sku(o).values()) > 0)]
+
+
+def _forwarders(db: Session, include_id: int | None = None) -> list[Supplier]:
+    return list(
+        db.scalars(
+            select(Supplier)
+            .where(Supplier.type == "forwarder", or_(Supplier.active.is_(True), Supplier.id == (include_id or -1)))
+            .order_by(Supplier.name)
+        )
+    )
+
+
+def _get_shipment(db: Session, shipment_id: int) -> Shipment:
+    shipment = db.scalar(
+        select(Shipment)
+        .where(Shipment.id == shipment_id)
+        .options(
+            selectinload(Shipment.legs).selectinload(ShipmentLeg.lines).selectinload(ShipmentLine.sku),
+            selectinload(Shipment.order).selectinload(PurchaseOrder.lines).selectinload(PurchaseOrderLine.sku),
+        )
+    )
+    if shipment is None:
+        raise HTTPException(status_code=404, detail="Shipment not found")
+    return shipment
+
+
+def _get_leg(shipment: Shipment, leg_id: int) -> ShipmentLeg:
+    for leg in shipment.legs:
+        if leg.id == leg_id:
+            return leg
+    raise HTTPException(status_code=404, detail="Destination not found")
+
+
+def _date(value: str, label: str, required: bool = False) -> date | None:
+    """A DD/MM/YYYY date from the form (services/dates.py)."""
+    try:
+        return dates.parse(value, label, required=required)
+    except dates.DateError as exc:
+        raise ShipmentError(str(exc)) from exc
+
+
+def _carton_rows(groups) -> list[dict[str, str]]:
+    return [
+        {
+            "count": plain_number(g.cartons), "length": plain_number(getattr(g, "length_cm", None) or getattr(g, "length", None)),
+            "width": plain_number(getattr(g, "width_cm", None) or getattr(g, "width", None)),
+            "height": plain_number(getattr(g, "height_cm", None) or getattr(g, "height", None)),
+            "weight": plain_number(g.weight_kg),
+        }
+        for g in groups
+    ]
+
+
+def default_legs(order: PurchaseOrder, db: Session) -> list[dict]:
+    """A new shipment: one leg per destination in the planned split (or one Amazon UK leg),
+    pre-filled with what's left to ship: each leg only what the legs above it haven't taken
+    (and no more than the plan for its destination); Private UK gets our address. Each leg's
+    ETA starts at today + the usual transit days."""
+    eta = dates.fmt(default_eta(local_today()))
+    planned = [d for d in SHIPMENT_DESTINATIONS if any((line.planned_for(d) or 0) > 0 for line in order.lines)]
+    remaining = remaining_by_sku(order)
+    taken: dict[int, int] = {}
+    legs = []
+    for i, destination in enumerate(planned or ["amazon_uk"]):
+        # A SKU without a plan suggests all that's left: only the first leg gets it.
+        contents = {
+            sku_id: min(units, remaining.get(sku_id, 0) - taken.get(sku_id, 0))
+            for sku_id, units in default_contents(order, destination).items()
+        }
+        for sku_id, units in contents.items():
+            taken[sku_id] = taken.get(sku_id, 0) + units
+        legs.append({
+            "index": i, "id": "", "destination": destination,
+            "address": company_address(get_profile(db)) if destination == "private_uk" else "",
+            "fc_code": "", "fba": "", "courier": "", "eta": eta, "tracking": "",
+            "units": {str(k): str(v) for k, v in contents.items()},
+            "cartons": _carton_rows(default_cartons(order, contents)),
+        })
+    return legs
+
+
+def _legs_for(shipment: Shipment) -> list[dict]:
+    return [
+        {
+            "index": i, "id": str(leg.id), "destination": leg.destination, "address": leg.address or "",
+            "fc_code": leg.fc_code or "", "fba": leg.fba_shipment_id or "", "courier": leg.courier or "",
+            "eta": dates.fmt(leg.eta), "tracking": "\n".join(t.number for t in leg.tracking),
+            "units": {str(line.sku_id): str(line.units) for line in leg.lines},
+            "cartons": _carton_rows(leg.cartons),
+            "received": leg.status == "received", "leg": leg,
+        }
+        for i, leg in enumerate(shipment.legs)
+    ]
+
+
+def _values_for(shipment: Shipment) -> dict[str, str]:
+    def text(value) -> str:
+        return plain_number(value) if value is not None else ""
+
+    return {
+        "order_id": str(shipment.order_id), "forwarder_id": text(shipment.forwarder_id),
+        "forwarder_ref": shipment.forwarder_ref or "", "transport_mode": shipment.transport_mode or "",
+        "vessel": shipment.vessel or "", "voyage": shipment.voyage or "",
+        "dispatch_date": dates.fmt(shipment.dispatch_date), "notes": shipment.notes or "",
+    }
+
+
+def _sku_rows(order: PurchaseOrder | None, shipment: Shipment | None) -> list[dict]:
+    """The order's SKUs with what's left to ship (not counting this shipment) and each
+    destination's suggestion, for the contents of every leg."""
+    if order is None:
+        return []
+    exclude = shipment.id if shipment else None
+    remaining = remaining_by_sku(order, exclude)
+    defaults = {dest: default_contents(order, dest, exclude) for dest in SHIPMENT_DESTINATIONS}
+    rows, seen = [], set()
+    for line in order.lines:
+        if line.sku_id in seen:
+            continue
+        seen.add(line.sku_id)
+        rows.append({
+            "sku": line.sku,
+            "remaining": remaining.get(line.sku_id, 0),
+            "defaults": {dest: d.get(line.sku_id, 0) for dest, d in defaults.items()},
+        })
+    return rows
+
+
+def _form_page(
+    request: Request,
+    db: Session,
+    shipment: Shipment | None,
+    values: dict[str, str],
+    legs: list[dict],
+    error: str | None = None,
+):
+    if shipment:
+        order = shipment.order
+    else:
+        order_id = int(values["order_id"]) if values.get("order_id", "").isdigit() else None
+        order = db.scalar(_order_query().where(PurchaseOrder.id == order_id)) if order_id else None
+    forwarder_id = int(values["forwarder_id"]) if values.get("forwarder_id", "").isdigit() else None
+    if shipment:  # received legs are shown but can't change
+        received = {leg["id"]: leg for leg in _legs_for(shipment) if leg["received"]}
+        legs = [leg for leg in legs if leg.get("id") not in received] + list(received.values())
+    return templates.TemplateResponse(
+        request,
+        "shipment_form.html",
+        {
+            "shipment": shipment,
+            "v": values,
+            "order": order,
+            "orders": _shippable_orders(db, order.id if order else None) if not shipment else [order],
+            "forwarders": _forwarders(db, forwarder_id),
+            "legs": legs,
+            "sku_rows": _sku_rows(order, shipment),
+            "default_leg_eta": dates.fmt(default_eta(local_today())),
+            "company_address": company_address(get_profile(db)),
+            "destinations": SHIPMENT_DESTINATIONS,
+            "amazon_destinations": AMAZON_DESTINATIONS,
+            "modes": TRANSPORT_MODES,
+            "couriers": COURIERS,
+            "error": error,
+        },
+        status_code=400 if error else 200,
+    )
+
+
+def _parse_leg(raw: dict, n: int, dispatch: date | None, sku_ids: set[int]) -> LegInput:
+    destination = raw["destination"]
+    if destination not in SHIPMENT_DESTINATIONS:
+        raise ShipmentError(f"Destination {n}: choose Amazon UK, Amazon FR or Private UK.")
+    label = f"Destination {n} ({SHIPMENT_DESTINATIONS[destination]})"
+    address = raw["address"] or None
+    # Private UK needs our address; Amazon warehouses can be filled in once known.
+    if destination == "private_uk" or address:
+        problem = address_problem(address, destination)
+        if problem:
+            raise ShipmentError(f"{label}: {problem}")
+    courier = raw["courier"] or None
+    if courier and courier not in COURIERS:
+        raise ShipmentError(f"{label}: choose a courier.")
+    if not (raw["eta"] or "").strip():
+        raise ShipmentError(f"{label}: enter its ETA ({dates.HINT}).")
+    eta = _date(raw["eta"], f"{label} ETA")
+    check_dates(dispatch, eta, f"{label}: the ETA")
+    contents: dict[int, int] = {}
+    for sku, text in raw["units"].items():
+        if not sku.isdigit() or int(sku) not in sku_ids:
+            raise ShipmentError("Something went wrong with the contents; please reload the page.")
+        contents[int(sku)] = _int(text, f"{label}: units") or 0
+    cartons = []
+    for row in raw["cartons"]:
+        if not any(row.values()):
+            continue
+        count = _int(row["count"], f"{label}: number of cartons", minimum=1)
+        if count is None:
+            raise ShipmentError(f"{label}: enter the number of cartons for each carton size.")
+        cartons.append(CartonInput(
+            cartons=count,
+            length=_decimal(row["length"], f"{label}: carton length", maximum=10**6),
+            width=_decimal(row["width"], f"{label}: carton width", maximum=10**6),
+            height=_decimal(row["height"], f"{label}: carton height", maximum=10**6),
+            weight_kg=_decimal(row["weight"], f"{label}: carton weight", maximum=10**5),
+        ))
+    fc_code = (raw["fc_code"] or "")[:10] or None
+    return LegInput(
+        destination=destination,
+        address=address,
+        fc_code=fc_code if destination in AMAZON_DESTINATIONS else None,
+        fba_shipment_id=required_fba_id(raw["fba"], destination, label),
+        courier=courier,
+        eta=eta,
+        tracking=parse_tracking(raw["tracking"]),
+        contents=contents,
+        cartons=cartons,
+        leg_id=int(raw["id"]) if raw["id"].isdigit() else None,
+    )
+
+
+def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: list[dict], user: User, is_new: bool) -> PurchaseOrder:
+    """Check everything first, then write it onto `shipment`. Raises ShipmentError / OrderError."""
+    if is_new:
+        order_id = int(header["order_id"]) if header["order_id"].isdigit() else None
+        order = db.scalar(_order_query().where(PurchaseOrder.id == order_id)) if order_id else None
+        if order is None or order.status not in SHIPPABLE_ORDER_STATUSES or order.is_ddp:
+            raise ShipmentError("Choose an order that's ready for shipment (Mark ready for shipment on the order first) with units left to ship.")
+    else:
+        order = shipment.order
+    forwarder = None
+    if header["forwarder_id"]:
+        forwarder = db.get(Supplier, int(header["forwarder_id"])) if header["forwarder_id"].isdigit() else None
+        if forwarder is None or forwarder.type != "forwarder":
+            raise ShipmentError("Choose a freight forwarder from the list.")
+        if not forwarder.active and forwarder.id != shipment.forwarder_id:
+            raise ShipmentError(f"{forwarder.name} is deactivated; choose an active forwarder.")
+    for name, limit in MAX_LENGTHS.items():
+        if len(header[name].strip()) > limit:
+            raise ShipmentError(f"The {name.replace('_', ' ')} is too long.")
+    mode = header["transport_mode"] or None
+    if mode and mode not in TRANSPORT_MODES:
+        raise ShipmentError("Choose a transport mode.")
+    dispatch = _date(header["dispatch_date"], "dispatch date")
+    # Not dispatched before the order was ready for shipment.
+    if dispatch and order.ready_at and dispatch < dates.local_date(order.ready_at):
+        raise ShipmentError(
+            f"The dispatch date can't be before {dates.fmt(order.ready_at)}, when {order.po_number} "
+            "was marked ready for shipment."
+        )
+
+    received = {leg.id: leg for leg in shipment.legs if leg.status == "received"}
+    sku_ids = {line.sku_id for line in order.lines}
+    legs = [
+        _parse_leg(raw, n, dispatch, sku_ids)
+        for n, raw in enumerate(raw_legs, 1)
+        if not (raw["id"].isdigit() and int(raw["id"]) in received)
+    ]
+    locked: dict[int, int] = {}
+    for leg in received.values():
+        for line in leg.lines:
+            locked[line.sku_id] = locked.get(line.sku_id, 0) + line.units
+    check_legs(order, legs, shipment.id, locked)
+
+    # All good: write it.
+    if is_new:
+        shipment.year = (dispatch or local_today()).year
+        shipment.seq, shipment.shipment_number = next_shipment_number(db, shipment.year)
+        shipment.created_by = user.id
+        shipment.order = order
+        shipment.status = "booked"
+    shipment.forwarder_id = forwarder.id if forwarder else None
+    shipment.forwarder = forwarder
+    shipment.forwarder_ref = header["forwarder_ref"].strip() or None
+    shipment.transport_mode = mode
+    shipment.vessel = header["vessel"].strip() or None
+    shipment.voyage = header["voyage"].strip() or None
+    shipment.dispatch_date = dispatch
+    shipment.notes = header["notes"].strip() or None
+    apply_legs(shipment, order, legs)
+    # The shipment's own ETA is its earliest destination's (used for sorting and the lists).
+    shipment.eta = min((leg.eta for leg in shipment.legs if leg.eta), default=None)
+    return order
+
+
+def _asana(order: PurchaseOrder, comment: str | None, user: User) -> str | None:
+    """Tell the order's Asana task (never blocks: a failure is logged and kept for Retry Asana)."""
+    warning = asana.update(order, comment)
+    if warning:
+        log(order, "asana", warning, user)
+    return warning
+
+
+def _done(request: Request, message: str, warning: str | None) -> None:
+    flash(request, f"{message} {warning}" if warning else message, "error" if warning else "ok")
+
+
+# ---------------------------------------------------------------- list
+
+
+@router.get("")
+def shipments_page(
+    request: Request,
+    q: str = "",
+    destination: str = "",
+    status: str = "",
+    sku_id: int | None = None,
+    open: bool = False,
+    db: Session = Depends(get_db),
+):
+    in_transit_first = case((Shipment.status.in_(TRANSIT_STATUSES), 0), else_=1)
+    stmt = (
+        select(Shipment)
+        .options(
+            selectinload(Shipment.legs).selectinload(ShipmentLeg.lines).selectinload(ShipmentLine.sku),
+            selectinload(Shipment.legs).selectinload(ShipmentLeg.tracking),
+            selectinload(Shipment.legs).selectinload(ShipmentLeg.cartons),
+            selectinload(Shipment.order),
+        )
+        .order_by(in_transit_first, Shipment.eta.is_(None), Shipment.eta, Shipment.id.desc())
+    )
+    if q.strip():
+        like = q.strip()
+        stmt = stmt.where(
+            or_(
+                Shipment.shipment_number.icontains(like, autoescape=True),
+                Shipment.order.has(PurchaseOrder.po_number.icontains(like, autoescape=True)),
+                Shipment.legs.any(ShipmentLeg.lines.any(ShipmentLine.sku.has(Sku.seller_sku.icontains(like, autoescape=True)))),
+                Shipment.legs.any(ShipmentLeg.tracking.any(ShipmentTracking.number.icontains(like, autoescape=True))),
+                Shipment.legs.any(ShipmentLeg.fba_shipment_id.icontains(like, autoescape=True)),
+            )
+        )
+    if destination in SHIPMENT_DESTINATIONS:
+        stmt = stmt.where(Shipment.legs.any(ShipmentLeg.destination == destination))
+    if status in SHIPMENT_STATUSES:
+        stmt = stmt.where(Shipment.status == status)
+    sku = db.get(Sku, sku_id) if sku_id else None
+    if sku:
+        stmt = stmt.where(Shipment.legs.any(ShipmentLeg.lines.any(ShipmentLine.sku_id == sku.id)))
+    if open:
+        stmt = stmt.where(
+            Shipment.status != "cancelled", Shipment.legs.any(ShipmentLeg.status.in_(TRANSIT_STATUSES))
+        )
+    shipments = db.scalars(stmt).all()
+    today = local_today()
+    return templates.TemplateResponse(
+        request,
+        "shipments.html",
+        {
+            "shipments": shipments,
+            "arrivals": {s.id: arrival_note(s.eta, today) for s in shipments},
+            "q": q,
+            "destination": destination,
+            "status": status,
+            "sku": sku,
+            "open": open,
+            "destinations": SHIPMENT_DESTINATIONS,
+            "statuses": SHIPMENT_STATUSES,
+        },
+    )
+
+
+# ---------------------------------------------------------------- create / edit
+
+
+@router.get("/new")
+def new_shipment_page(
+    request: Request,
+    order_id: str = "",
+    db: Session = Depends(get_db),
+    user: User = Depends(require("edit_shipments")),
+):
+    values = dict.fromkeys(HEADER_FIELDS, "")
+    today = local_today()
+    values.update(order_id=order_id, dispatch_date=dates.fmt(today))
+    order = db.scalar(_order_query().where(PurchaseOrder.id == int(order_id))) if order_id.isdigit() else None
+    return _form_page(request, db, None, values, default_legs(order, db) if order else [])
+
+
+@router.post("/new")
+def create_shipment(
+    request: Request,
+    form: dict = Depends(posted_form),
+    db: Session = Depends(get_db),
+    user: User = Depends(require("edit_shipments")),
+):
+    header, raw_legs = read_post(form)
+    token = _one(form, "form_token")
+    if (again := idempotency.claim(db, token, user, "shipment:new")) is not None:
+        flash(request, idempotency.REPEAT_MESSAGE)
+        return RedirectResponse(again, status_code=303)
+    shipment = Shipment()
+    try:
+        order = _apply(db, shipment, header, raw_legs, user, is_new=True)
+    except (ShipmentError, OrderError) as exc:
+        db.rollback()
+        return _form_page(request, db, None, header, raw_legs, str(exc))
+    db.add(shipment)
+    db.flush()
+    sync_order_shipped(order)
+    legs = ", ".join(f"{leg.destination_label} ({leg.total_units:,} units)" for leg in shipment.legs)
+    log(order, "shipment", f"Shipment {shipment.shipment_number} created: {legs}", user, shipment=shipment)
+    warning = _asana(order, asana.shipment_comment(shipment, user.name or user.email, created=True), user)
+    _done(request, f"Created {shipment.shipment_number} for {order.po_number}.", warning)
+    idempotency.done(db, token, f"/shipments/{shipment.id}")
+    return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
+
+
+@router.get("/fba-lookup")
+def fba_lookup(fba_id: str = "", destination: str = "amazon_uk", db: Session = Depends(get_db),
+               user: User = Depends(require("edit_shipments"))):
+    """For the form: the FC code (and an address used before for that FC) for an FBA shipment ID."""
+    try:
+        fba_id = clean_fba_id(fba_id, destination if destination in AMAZON_DESTINATIONS else "amazon_uk") or ""
+    except ShipmentError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    if not fba_id:
+        return JSONResponse({"error": "Enter the FBA shipment ID first."}, status_code=400)
+    marketplace = destination_marketplace(destination) or "UK"
+    try:
+        found = amazon.fetch_inbound_details([fba_id], marketplace).get(fba_id)
+    except Exception:  # noqa: BLE001 - shown to the user, never fatal
+        return JSONResponse({"error": "Amazon didn't answer (the app may need the Amazon Fulfillment role)."}, status_code=502)
+    if found is None:
+        return JSONResponse({"error": f"Amazon doesn't know {fba_id} in {marketplace}."}, status_code=404)
+    address = known_address(db, found.fc_code) if found.fc_code else None
+    return {"fba_id": fba_id, "fc_code": found.fc_code, "status": found.status, "address": address}
+
+
+@router.get("/{shipment_id}/edit")
+def edit_shipment_page(
+    shipment_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("edit_shipments"))
+):
+    shipment = _get_shipment(db, shipment_id)
+    if shipment.cancelled:
+        flash(request, "Cancelled shipments can't be edited.", "error")
+        return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
+    return _form_page(request, db, shipment, _values_for(shipment), _legs_for(shipment))
+
+
+@router.post("/{shipment_id}/edit")
+def edit_shipment(
+    shipment_id: int,
+    request: Request,
+    form: dict = Depends(posted_form),
+    db: Session = Depends(get_db),
+    user: User = Depends(require("edit_shipments")),
+):
+    shipment = _get_shipment(db, shipment_id)
+    if shipment.cancelled:
+        flash(request, "Cancelled shipments can't be edited.", "error")
+        return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
+    header, raw_legs = read_post(form)
+    token = _one(form, "form_token")
+    if (again := idempotency.claim(db, token, user, "shipment:edit")) is not None:
+        flash(request, idempotency.REPEAT_MESSAGE)
+        return RedirectResponse(again, status_code=303)
+    before = shipment_snapshot(shipment)
+    try:
+        order = _apply(db, shipment, header, raw_legs, user, is_new=False)
+    except (ShipmentError, OrderError) as exc:
+        db.rollback()
+        return _form_page(request, db, _get_shipment(db, shipment_id), header, raw_legs, str(exc))
+    db.flush()
+    sync_order_shipped(order)
+    db.refresh(shipment, ["legs"])
+    changed = changes(before, shipment_snapshot(shipment))
+    for message in changed:
+        log(order, "shipment", f"{shipment.shipment_number}: {message}", user, shipment=shipment)
+    warning = None
+    if changed:
+        warning = _asana(order, asana.shipment_comment(shipment, user.name or user.email, created=False), user)
+    _done(request, f"Saved {shipment.shipment_number}.", warning)
+    idempotency.done(db, token, f"/shipments/{shipment.id}")
+    return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
+
+
+# ---------------------------------------------------------------- shipment page and actions
+
+
+@router.get("/{shipment_id}")
+def shipment_page(shipment_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    shipment = _get_shipment(db, shipment_id)
+    today = local_today()
+    return templates.TemplateResponse(
+        request,
+        "shipment.html",
+        {
+            "s": shipment,
+            "arrival": arrival_note(shipment.eta, today),
+            "leg_arrivals": {leg.id: arrival_note(leg.eta, today) for leg in shipment.legs},
+            "tracking": {leg.id: [(t.number, tracking_url(leg.courier, t.number)) for t in leg.tracking] for leg in shipment.legs},
+            "leg_statuses": {k: v for k, v in LEG_STATUSES.items() if k in MANUAL_LEG_STATUSES},
+            "can_edit": can(user, "edit_shipments"),
+            "can_cancel": can(user, "cancel_shipments"),
+            "can_delete": can(user, "delete_shipments"),
+            "timeline": sorted(shipment.activity, key=lambda a: (a.created_at is not None, a.created_at, a.id), reverse=True),
+            "timeline_shown": 8,
+        },
+    )
+
+
+@router.post("/{shipment_id}/legs/{leg_id}/status")
+def change_leg_status(
+    shipment_id: int,
+    leg_id: int,
+    request: Request,
+    status: str = Form(""),
+    db: Session = Depends(get_db),
+    user: User = Depends(require("edit_shipments")),
+):
+    shipment = _get_shipment(db, shipment_id)
+    leg = _get_leg(shipment, leg_id)
+    if shipment.cancelled:
+        flash(request, "This shipment is cancelled.", "error")
+    elif status not in MANUAL_LEG_STATUSES:
+        flash(request, "Choose a status. To finish a destination, use Mark received.", "error")
+    else:
+        try:
+            if set_leg_status(leg, status, user):
+                warning = _asana(shipment.order, None, user)  # the task's Shipments section
+                _done(request, f"{shipment.shipment_number} {leg.destination_label} is now {leg.status_label.lower()}.", warning)
+        except ShipmentError as exc:
+            flash(request, str(exc), "error")
+    return RedirectResponse(f"/shipments/{shipment.id}#leg-{leg_id}", status_code=303)
+
+
+@router.post("/{shipment_id}/legs/{leg_id}/receive")
+def receive_leg_route(
+    shipment_id: int,
+    leg_id: int,
+    request: Request,
+    line_id: list[str] = Form([]),
+    received: list[str] = Form([]),
+    form_token: str = Form(""),
+    db: Session = Depends(get_db),
+    user: User = Depends(require("edit_shipments")),
+):
+    """Mark received: the units that actually arrived, per line. Private UK goes into storage."""
+    shipment = _get_shipment(db, shipment_id)
+    leg = _get_leg(shipment, leg_id)
+    if (again := idempotency.claim(db, form_token, user, "shipment:receive")) is not None:
+        flash(request, idempotency.REPEAT_MESSAGE)
+        return RedirectResponse(again, status_code=303)
+    try:
+        units: dict[int, int] = {}
+        for raw_id, raw_units in zip(line_id, received):
+            if not raw_id.isdigit():
+                raise ShipmentError("Something went wrong with the form; please reload the page.")
+            value = _int(raw_units, "Received units")
+            if value is not None:
+                units[int(raw_id)] = value
+        shortfalls = receive_leg(db, leg, units, user)
+    except (ShipmentError, OrderError) as exc:
+        db.rollback()
+        flash(request, str(exc), "error")
+        return RedirectResponse(f"/shipments/{shipment_id}#leg-{leg_id}", status_code=303)
+    db.flush()
+    comment = asana.received_comment(
+        shipment.shipment_number, leg.destination_label, sum(line.received_units or 0 for line in leg.lines),
+        leg.total_units, shortfalls, user.name or user.email,
+    )
+    warning = _asana(shipment.order, comment, user)
+    message = f"{shipment.shipment_number} {leg.destination_label} received."
+    if leg.destination == "private_uk":
+        message += " The units were added to storage."
+    if shortfalls:
+        message += " Shortfall: " + "; ".join(shortfalls) + "."
+    if warning:
+        message += " " + warning
+    flash(request, message, "error" if shortfalls or warning else "ok")
+    idempotency.done(db, form_token, f"/shipments/{shipment.id}")
+    return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
+
+
+@router.post("/{shipment_id}/cancel")
+def cancel_shipment_route(
+    shipment_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("cancel_shipments"))
+):
+    shipment = _get_shipment(db, shipment_id)
+    try:
+        cancel_shipment(shipment, user)
+    except ShipmentError as exc:
+        flash(request, str(exc), "error")
+    else:
+        db.flush()
+        warning = _asana(shipment.order, f"Shipment {shipment.shipment_number} cancelled (by {user.name or user.email}).", user)
+        _done(request, f"{shipment.shipment_number} is cancelled; its units go back to the order as not shipped.", warning)
+    return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
+
+
+@router.post("/{shipment_id}/delete")
+def delete_shipment_route(
+    shipment_id: int,
+    request: Request,
+    confirm: str = Form(""),
+    db: Session = Depends(get_db),
+    user: User = Depends(require("delete_shipments")),
+):
+    """Super admins: delete a shipment (storage from its received Private UK legs is reversed)."""
+    shipment = _get_shipment(db, shipment_id)
+    if confirm.strip().upper() != shipment.shipment_number.upper():
+        flash(request, f"Type {shipment.shipment_number} to confirm the delete.", "error")
+        return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
+    number, order = shipment.shipment_number, shipment.order
+    order_id = order.id
+    removed = delete_shipment(db, shipment, user)
+    message = f"Deleted {number}."
+    if removed:
+        message += f" {sum(removed.values()):,} units were taken back out of storage."
+    warning = _asana(order, f"Shipment {number} deleted (by {user.name or user.email}).", user)
+    _done(request, message, warning)
+    return RedirectResponse(f"/orders/{order_id}", status_code=303)

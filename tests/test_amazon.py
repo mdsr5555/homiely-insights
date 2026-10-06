@@ -93,25 +93,37 @@ LISTINGS_HEADER = (
 )
 
 
-def _listing(name, sku, asin, status):
-    return f"{name}\t\t123\t{sku}\t9.99\t\t2025-01-01\ty\t1\t\t11\t{asin}\t\t\t{asin}\tAMAZON_EU\t{status}"
+def _listing(name, sku, asin, status, channel="AMAZON_EU"):
+    return f"{name}\t\t123\t{sku}\t9.99\t\t2025-01-01\ty\t1\t\t11\t{asin}\t\t\t{asin}\t{channel}\t{status}"
 
 
 def test_parse_listings():
     text = "\n".join(
         [
-            "\ufeff" + LISTINGS_HEADER,
+            "﻿" + LISTINGS_HEADER,
             _listing("Grow Bags Orange", "BPB-2P-O", "B0CHILD001", "Active"),
-            _listing("Grow Bags Red", "BPB-2P-R", "B0CHILD002", "Inactive"),
-            _listing("Grow Bags", "BPB-PARENT", "B0PARENT01", "Incomplete"),
+            _listing("Grow Bags Red", "BPB-2P-R", "B0CHILD002", "Inactive", channel="DEFAULT"),
+            _listing("Grow Bags", "BPB-PARENT", "B0PARENT01", "Incomplete", channel=""),
             _listing("", "", "", "Active"),  # blank row is skipped
         ]
     )
     assert amazon.parse_listings(text) == [
-        {"seller_sku": "BPB-2P-O", "asin": "B0CHILD001", "title": "Grow Bags Orange", "status": "active"},
-        {"seller_sku": "BPB-2P-R", "asin": "B0CHILD002", "title": "Grow Bags Red", "status": "inactive"},
-        {"seller_sku": "BPB-PARENT", "asin": "B0PARENT01", "title": "Grow Bags", "status": "inactive"},
+        {"seller_sku": "BPB-2P-O", "asin": "B0CHILD001", "title": "Grow Bags Orange", "status": "active",
+         "fulfillment_channel": "FBA"},
+        {"seller_sku": "BPB-2P-R", "asin": "B0CHILD002", "title": "Grow Bags Red", "status": "inactive",
+         "fulfillment_channel": "FBM"},
+        {"seller_sku": "BPB-PARENT", "asin": "B0PARENT01", "title": "Grow Bags", "status": "inactive",
+         "fulfillment_channel": None},
     ]
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [("AMAZON_EU", "FBA"), ("AMAZON_NA", "FBA"), ("amazon_eu", "FBA"), ("DEFAULT", "FBM"),
+     (" default ", "FBM"), ("", None), (None, None), ("SOMETHING_ELSE", None)],
+)
+def test_fulfillment_from_channel(value, expected):
+    assert amazon.fulfillment_from_channel(value) == expected
 
 
 def test_parse_listings_rejects_unexpected_report():
@@ -259,3 +271,28 @@ def test_parse_catalog_uk_main_image():
     }
     assert amazon.parse_catalog_item(item, "UK").image_url == "uk.jpg"
     assert amazon.parse_catalog_item({"asin": "B0X"}, "UK").image_url is None
+
+
+def test_pick_barcode_prefers_gtin_then_ean_then_upc():
+    gtin = {"identifierType": "GTIN", "identifier": "05012345678900"}
+    ean = {"identifierType": "EAN", "identifier": "5012345678900"}
+    upc = {"identifierType": "UPC", "identifier": "012345678905"}
+    isbn = {"identifierType": "ISBN", "identifier": "9780000000000"}
+    assert amazon.pick_barcode([upc, ean, gtin]) == ("GTIN", "05012345678900")
+    assert amazon.pick_barcode([upc, ean]) == ("EAN", "5012345678900")
+    assert amazon.pick_barcode([isbn, upc]) == ("UPC", "012345678905")
+    assert amazon.pick_barcode([isbn]) == (None, None)
+    assert amazon.pick_barcode([]) == (None, None)
+
+
+def test_parse_catalog_uk_barcode():
+    item = {
+        "asin": "B0CHILD001",
+        "identifiers": [
+            {"marketplaceId": "A13V1IB3VIYZZH", "identifiers": [{"identifierType": "EAN", "identifier": "3000000000001"}]},
+            {"marketplaceId": UK_ID, "identifiers": [{"identifierType": "EAN", "identifier": "5012345678900"}]},
+        ],
+    }
+    info = amazon.parse_catalog_item(item, "UK")
+    assert (info.gtin_type, info.gtin) == ("EAN", "5012345678900")
+    assert amazon.parse_catalog_item({"asin": "B0X"}, "UK").gtin is None

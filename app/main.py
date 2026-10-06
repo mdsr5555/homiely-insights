@@ -1,6 +1,9 @@
 """FastAPI app: middleware, routes and the health check."""
+from pathlib import Path
+
 from fastapi import FastAPI, Request
 from fastapi.exception_handlers import http_exception_handler
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
@@ -12,11 +15,14 @@ from app.routes import (
     coming_soon,
     logo,
     notifications,
+    orders,
     overview,
     products,
     settings,
+    shipments,
     skus,
     stock,
+    suppliers,
     users,
 )
 from app.templating import templates
@@ -55,6 +61,10 @@ app.include_router(skus.router)
 app.include_router(settings.router)
 app.include_router(users.router)
 app.include_router(notifications.router)
+app.include_router(shipments.router)
+app.include_router(orders.router)
+app.include_router(suppliers.router)
+app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
 
 @app.get("/health")

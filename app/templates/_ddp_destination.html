@@ -1,0 +1,55 @@
+{# A DDP delivery destination on the order form (also the <template> "+ Add destination"
+   copies). `row` is a dict of posted / saved values; `skus` the SKUs on the order's lines. #}
+{% from "_icons.html" import icon %}
+
+{% macro ddp_row(row, skus, destinations, amazon_destinations, input) %}
+{% set i = row.index %}
+{% set amazon = row.destination in amazon_destinations %}
+<div class="rounded-lg border border-slate-200 p-3 grid gap-3" data-ddp-row>
+  <input type="hidden" name="dest-{{ i }}-id" value="{{ row.id }}">
+  <div class="flex flex-wrap items-center gap-2">
+    <span class="text-sm font-semibold">Destination <span data-ddp-number></span></span>
+    <label class="min-w-0"><span class="sr-only">Destination</span>
+      <select name="dest-{{ i }}-destination" data-ddp-destination class="rounded-lg border border-slate-300 px-3 text-base sm:text-sm bg-white">
+        {% for value, label in destinations.items() %}<option value="{{ value }}" {{ 'selected' if value == row.destination }}>{{ label }}</option>{% endfor %}
+      </select></label>
+    <button type="button" data-remove-ddp class="ml-auto inline-flex items-center gap-1 rounded-lg px-2 text-sm text-slate-500 hover:bg-red-50 hover:text-red-700">{{ icon('trash', 'w-4 h-4') }} Remove</button>
+  </div>
+  <div class="grid gap-3 sm:grid-cols-2">
+    <label class="block min-w-0 sm:row-span-2"><span class="text-sm text-slate-600"><span data-ddp-address-label>{{ 'Fulfilment centre address' if amazon else 'Delivery address' }}</span> (with postcode) <span class="text-red-600" aria-hidden="true">*</span></span>
+      <textarea name="dest-{{ i }}-address" rows="4" maxlength="1000" required data-ddp-address class="{{ input }}"
+                placeholder="Full address with postcode">{{ row.address }}</textarea></label>
+    <div class="grid gap-2 grid-cols-[1fr_auto] items-end" data-ddp-amazon {{ 'hidden' if not amazon }}>
+      <label class="block min-w-0"><span class="text-sm text-slate-600">FBA shipment ID <span class="text-red-600" aria-hidden="true">*</span></span>
+        <input name="dest-{{ i }}-fba" value="{{ row.fba }}" maxlength="20" placeholder="e.g. FBA15K2X9QZ1" autocomplete="off" data-ddp-fba
+               pattern="[Ff][Bb][Aa][0-9A-Za-z]{5,17}" title="Starts with FBA, like FBA15K2X9QZ1 (from Seller Central)" {{ 'required' if amazon }}
+               class="{{ input }} font-mono uppercase"></label>
+      <button type="button" data-ddp-lookup class="rounded-lg border border-slate-300 px-3 text-sm hover:bg-slate-50" title="Ask Amazon for the fulfilment centre (and fill in an address used before for it)">Look up</button>
+      <input type="hidden" name="dest-{{ i }}-fc_code" value="{{ row.fc_code }}" data-ddp-fc>
+      <p class="col-span-2 text-xs text-slate-500" data-ddp-message>{% if row.fc_code %}Fulfilment centre {{ row.fc_code }}.{% else %}Look up fills in the fulfilment centre (and its address if we've delivered there before); otherwise type the address.{% endif %}</p>
+    </div>
+  </div>
+  <div>
+    <span class="text-sm text-slate-600">Units per SKU</span>
+    <div class="mt-1 grid gap-2 grid-cols-2 sm:grid-cols-4">
+      {% for sku in skus %}
+      <label class="block min-w-0"><span class="block text-xs font-mono text-slate-600 truncate" title="{{ sku.seller_sku }}">{{ sku.seller_sku }}</span>
+        <input name="dest-{{ i }}-units-{{ sku.id }}" value="{{ row.units.get(sku.id|string, '') }}" type="number" min="0" step="1" inputmode="numeric"
+               data-ddp-units data-sku="{{ sku.id }}" class="{{ input }} !mt-0.5 tabular-nums">
+        <span data-units-hint class="block text-[11px] text-slate-500 tabular-nums"></span></label>
+      {% else %}
+      <p class="col-span-full text-xs text-slate-500">Add the order's lines first.</p>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endmacro %}
+
+{% macro received_row(row) %}
+{% set d = row.row %}
+<div class="rounded-lg border border-emerald-200 bg-emerald-50/50 p-3 text-sm">
+  <p class="font-semibold">{{ d.destination_label }} <span class="ml-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] px-2 py-0.5 font-normal">Received</span></p>
+  <p class="text-slate-600 whitespace-pre-line break-words">{{ d.address or '' }}</p>
+  <p class="text-slate-600">{% for line in d.lines %}{{ line.sku.seller_sku }} × {{ line.units|num }}{{ ', ' if not loop.last }}{% endfor %} · received, so it can't change.</p>
+</div>
+{% endmacro %}

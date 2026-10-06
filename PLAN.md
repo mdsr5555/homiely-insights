@@ -52,11 +52,15 @@ homiely-insights/
     models.py          # SQLAlchemy models
     auth.py            # login, sessions, roles check, forgot / set password
     templating.py      # Jinja2 setup, flash messages, shared template helpers
-    routes/            # overview, stock, products, skus, coming_soon (shipments, production),
-                       # settings, users, notifications, logo
+    routes/            # overview, stock, products, skus, orders, suppliers,
+                       # coming_soon (shipments), settings, users, notifications, logo
     services/
-      forecast.py      # all forecasting / reorder maths (pure functions, unit-tested)
+      forecast.py      # all forecasting / reorder maths, incl. seasonality (pure functions, unit-tested)
       sales.py         # sales totals and forecast inputs read from the database
+      orders.py        # PO numbers, order line / split checks, stages and permissions, production units, attachments
+      shipments.py     # shipment numbers, what's left to ship, receiving, Transit and Storage
+      asana.py         # the "Source: …" task for a new order (create, complete)
+      agreement.py     # the purchase agreement PDF (template: templates/agreement.html)
       stock.py         # stock levels and the shared-barcode rule
       skus.py          # which SKUs are shown
       accounts.py      # roles and permissions, invites, set-password links, reset requests
@@ -64,8 +68,8 @@ homiely-insights/
       ratelimit.py     # login / forgot-password rate limits
       logo.py          # the uploaded logo
       amazon.py        # SP-API client wrapper
-    templates/         # Jinja2 templates (email/ holds the email templates)
-    static/            # css, js
+    templates/         # Jinja2 templates (email/ holds the email templates; _icons.html the Lucide icons)
+    static/            # picker.js (the searchable SKU picker with pictures)
   worker/
     main.py            # APScheduler entry point
     jobs.py            # sync_listings, sync_inventory, sync_sales, backfill_sales
@@ -73,6 +77,7 @@ homiely-insights/
   scripts/
     create_user.py     # create/reset a login
     set_role.py        # change a user's role
+    check_sku_image.py # explain where a SKU's picture comes from (read-only)
     backup.sh          # nightly pg_dump
   docs/
     GUIDE.md           # plain-English guide and runbook for the owner
@@ -104,8 +109,10 @@ ENABLED_MARKETPLACES=UK
 ```
 
 - **`ENABLED_MARKETPLACES`** (comma-separated, default `UK`): the only marketplaces that are synced, shown and used in calculations. **FR is switched off for now.** All FR code stays in place, so setting `UK,FR` turns it back on with no code changes.
+- **Stock status:** `LEAD_TIME_DAYS` (default 60) and `TARGET_COVER_DAYS` (default 90), see section 8. Optional: the defaults are right unless the supply chain changes.
 - **Email:** `SMTP_HOST`, `SMTP_PORT` (587 = STARTTLS, 465 = SSL), `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` (e.g. `Homiely <no-reply@homiely.com>`), and `APP_BASE_URL` (e.g. `https://inventory.homiely.com`, used to build links in emails). If `SMTP_HOST` or `SMTP_FROM` is blank, nothing is emailed: invite and reset links are shown on screen to the person who created them, so nothing is blocked.
-- `UPLOAD_DIR` (optional, default `/data/uploads`): where uploaded files (the logo) are stored. In Docker this is the `uploads` volume, so they survive rebuilds and are **never in git**.
+- **Asana** (optional): `ASANA_PAT` (a personal access token), `ASANA_WORKSPACE_GID`, `ASANA_PROJECT_GID`. Blank = no Asana tasks (orders still work, with a warning and Retry Asana).
+- `UPLOAD_DIR` (optional, default `/data/uploads`): where uploaded files (the logo, order attachments under `orders/<order id>/`) are stored. In Docker this is the `uploads` volume, so they survive rebuilds and are **never in git**.
 - SP-API region: **Europe** (`https://sellingpartnerapi-eu.amazon.com`). One refresh token covers UK and FR.
 - Marketplace IDs: **UK `A1F83G8C2ARO7P`** (GBP), **FR `A13V1IB3VIYZZH`** (EUR).
 - Never log or print credentials. Never hard-code them.
@@ -117,12 +124,15 @@ ENABLED_MARKETPLACES=UK
 **products**: id, name, slug, sku_prefix, source_asin, merged_into_id, lead_time_days, safety_days, target_cover_days, active, notes
 - **Unused since v0.2.** The table and columns are kept in the database (not dropped) in case grouping comes back later. Nothing reads or writes them, and `skus.product_id` is no longer set.
 
-**skus**: id, product_id (unused), seller_sku (unique), asin, fnsku, title, variant_label (e.g. "10m Roll – Twin Pack"), ean, pack_qty (default 1), active, listing_status, parent_asin, is_parent, catalog_checked_at, show_in_overview, image_url
+**skus**: id, product_id (unused), seller_sku (unique), asin, fnsku, title, variant_label (e.g. "10m Roll – Twin Pack"), ean, pack_qty (default 1), active, listing_status, parent_asin, is_parent, catalog_checked_at, show_in_overview, image_url, gtin, gtin_type, archived, fulfillment_channel, colour, size
+- `colour` / `size`: from the Catalog Items API attributes (`color`, `size`; UK values preferred), refreshed by the daily listings sync, shown in the purchase agreement's lines.
 - `listing_status`: `active` / `inactive` from the listings report (`NULL` = not in the report, e.g. a SKU only seen in FBA inventory).
+- `fulfillment_channel`: `FBA` / `FBM` from the listings report's `fulfillment-channel` column (`AMAZON_*` = FBA, `DEFAULT` = FBM; FBA wins if marketplaces differ), refreshed by the daily listings sync. Shown as a small tag on Products rows.
 - `parent_asin`: the child's variation parent, from the Catalog Items API.
 - **Parent ASINs never appear anywhere.** Their rows (from the listings report) have `is_parent = true` and are excluded from every list, count and stock total, and can't be ticked.
 - **Which SKUs the app shows:** child SKUs in the listings report of an enabled marketplace (`listing_status` not `NULL`, `is_parent` false), active and inactive.
 - `show_in_overview` (default false): ticked on the Products tab ("Show in Stock"); only ticked SKUs appear on the **Stock** tab. (The column keeps its original name.)
+- `gtin` / `gtin_type`: the product barcode from the Catalog Items API (UK identifiers): the GTIN if Amazon has one, otherwise the EAN, otherwise the UPC; `gtin_type` says which (shown as the label on the SKU page). Refreshed by the daily listings sync.
 - `image_url`: the MAIN product image for the main marketplace (UK), about 200–500px wide, from the Catalog Items API. Refreshed by the daily listings sync. Pages fall back to a placeholder when it's missing or fails to load.
 
 **Shared barcodes** (worked out from `skus`):
@@ -139,21 +149,86 @@ ENABLED_MARKETPLACES=UK
 - Keep every snapshot for 7 days. After that, keep one per SKU per marketplace per day (the last of the day).
 - The API returns every SKU for both UK and FR, so many snapshots are all zeros. They are stored as-is and hidden when displayed (see section 8).
 
-**daily_sales**: sku_id, marketplace, date, units, orders, revenue, currency. Unique on (sku_id, marketplace, date).
+**daily_sales**: sku_id, channel, marketplace, date, units, orders, revenue, currency. Unique on (sku_id, channel, marketplace, date).
+- `channel`: where the sale happened: `amazon`, `ebay` or `tiktok` (existing rows are `amazon`). Only Amazon is synced so far; eBay and TikTok Shop will add their own rows later. **Totals, the forecast and the stock status use all channels combined**; the "Units sold" table shows each channel separately.
 - `date` is the UK (Europe/London) day of the purchase. A day with no row means no sales.
-- `revenue` is the sum of `item-price` as Amazon reports it (pending orders may have no price yet). Not used on any page yet.
+- `revenue` is the sum of `item-price` as Amazon reports it: the **VAT-inclusive** order item price for UK orders, without shipping (pending orders may have no price yet, counted as 0). Used by the Overview's "Sales (£)" chart.
 
 **storage_movements**: a ledger for the storage unit, never edited, only appended.
 - id, sku_id, created_at, created_by, type, quantity, note
 - types: `count` (sets the absolute quantity), `adjust` (+/-), `sent_to_amazon` (-, with destination UK/FR), `received` (+, from a China shipment)
-- Current storage quantity = latest `count` + sum of all other movements after it.
+- Current storage quantity = latest `count` + sum of all other movements after it. Shown as **Storage** on the Stock tab and counted in the pipeline.
+- `order_id` (since migration 0012): for a DDP order, the order whose completion added the units.
+- `shipment_id` (since migration 0010): for `received` movements, the shipment that delivered the units. Receiving a **Private UK** shipment adds one `received` movement per SKU (the units that actually arrived).
 
-**shipments**: id, reference, supplier, ship_date, eta (default ship_date + the 60-day lead time), status (`planned`, `in_transit`, `arrived`, `cancelled`), notes, created_at
+**suppliers**: id, type (`goods` = goods supplier, `forwarder` = freight forwarder), name (required), company, address, city, country, contact_person, email, phone (phone or WeChat), website (website or Alibaba link, must start with http(s)://), notes, active, created_at; default_currency and default_production_days are left over and unused since v0.3 (orders start in USD; the expected ready date is typed on the order)
+- One master list. Every role can view, add and edit suppliers; super admins and admins can deactivate them; only super admins can **delete** one, and only if no order (as its supplier) or shipment (as its forwarder) uses it, otherwise the app says to deactivate it instead. Deactivated suppliers can't be chosen for new orders.
 
-**shipment_lines**: id, shipment_id, sku_id, destination (`UK_FBA`, `FR_FBA`, `STORAGE`), units
+**supplier_tags** (migration 0018): id, name (unique, up to 100 characters, matched ignoring case and extra spaces), created_at. **supplier_tag_links**: supplier_id, tag_id (many-to-many; both cascade on delete). Goods suppliers only (`services/supplier_tags.py`): saving a forwarder clears its tags. Everyone who can edit suppliers adds tags (from the supplier form, new names are created) and renames them; only super admins delete a tag (`delete_supplier_tags`), which takes it off its suppliers and keeps them. Tag changes are logged in `activities` with `supplier_id` (migration 0018 made `order_id` nullable and added `supplier_id`): "Tags: A, B → A, C", "Tag renamed: Old → New", "Tag removed: X (the tag was deleted)".
+
+**purchase_orders**: id, po_number (unique, `PO-YYYY-NNN`), year, seq (unique per year), supplier_id, order_date, currency, status, assignee_id, target_date, asana_task_gid, asana_task_url, asana_error, asana_pending (JSON list of comments not yet sent), incoterm (`EXW` / `FOB` / `DDP`), free_delivery_to_forwarder (EXW only), customisation, ddp_dispatch_date, ddp_eta, deposit_type (`percent` / `amount`), deposit_value, deposit_paid_date, balance_paid_date, labelling_fee, platform_fee (both default 0), platform_fee_type (`amount` / `percent` of the goods total), ready_at (when marked Ready for shipment), is_test, test_reason (super admin "Override for testing"), expected_ready_date, notes, packaging_notes, label_notes, created_by, created_at, updated_at
+- **PO numbers** are given automatically as soon as a new order is saved: the current year and the next number in that year (`PO-2026-001`, `PO-2026-002`, …; a new year starts again at 001). They never change.
+- **Statuses**: `finding_supplier` → `in_production` → `ready_for_shipment` ("Ready for shipment") → `completed`, plus `cancelled`. Migration 0013 renamed `shipped` to `ready_for_shipment` (orders and their activity entries); migration 0011 turned Draft into Finding supplier; migration 0010 moved Confirmed / Ready / Partly shipped → In production and Closed → Completed.
+  - Statuses **only** change through these actions, each confirmed in the browser and logged in the activity log (who, when). Nothing changes a status automatically.
+  - **New order** (any user) → Finding supplier.
+  - **Move to production**, then **Submit order** (any user, any order) → In production.
+  - **Mark ready for shipment** (any user; In production) → Ready for shipment. Shipments can then be created.
+  - **Mark as completed** (any user; Ready for shipment) → Completed, only when every SKU's ordered units are accounted for (`services/completion.py`): on shipment legs (EXW / FOB) or delivery destinations (DDP), every one of them received. Otherwise the button is disabled and the order page lists what's missing with links to fix it ("BPB-2P-R: 100 units not on any shipment · Create shipment", "SH-2026-003 → Amazon UK not yet received"); Change status to Completed follows the same rule (or the testing override).
+  - **Complete with shortfall** (super admins and admins; Ready for shipment): for a genuine short delivery, with a reason (10+ characters). The units never put on a shipment / destination and those on ones not received are recorded per SKU (`shortfall` JSON, `shortfall_reason`, migration 0016), shown on the order page and in the activity log and the Asana comment, and the order completes. Shipments of completed orders don't count as Transit, so those units drop out of Production and Transit.
+  - **Cancel** (admins and super admins; Finding supplier or In production, no shipments) → Cancelled.
+  - **Change status** (admins and super admins), confirmed in a window showing the current and new status and logged; all the order's data is kept. Admins only forwards (or to Cancelled); super admins any way, backwards too (e.g. Completed → Ready for shipment → In production → Finding supplier) or reopening a cancelled order.
+  - **Forward moves are checked like the normal actions** (each stage passed on the way): In production needs what the production form needs (supplier, order date, currency, incoterm, a unit price on every line; for DDP its delivery destinations with FBA IDs), so from Finding supplier it opens that form and says what's missing; Ready for shipment also needs a DDP order's dispatch date and ETA (it opens that window); Cancelled needs no live shipments. Backwards moves aren't checked.
+  - **Override for testing** (super admins only): tick it and write a justification (10+ characters) to move without the checks. The order becomes a **test order** (`is_test`, the reason in `test_reason` and the activity log; a TEST badge on the order and the list). Test orders are left out of every stock figure: Production, Transit, Storage (units received on their shipments or DDP destinations), open orders and shipments on SKU pages, and so the pipeline, stock status, forecasts' cover and the Overview. Every page copes with their missing details; the agreement needs a supplier, order date and currency.
+  - **Delete order** (super admins only, any status): a window lists what goes (the order, its shipments, attachments and Asana task) and needs the PO number typed in. The Asana task is deleted through the API (if that fails, the order is still deleted and the warning gives the task's link). Its shipments are deleted, and any units its received Private UK shipments (or a DDP completion) added to storage are taken back out with reversing ledger entries, so stock stays right.
+  - An order can't have fewer units of a SKU than are already on its shipments; one with shipments can't be cancelled (cancel the shipments first).
+  - In production / Ready for shipment orders with units on shipments show "120 / 300 on shipments".
+  - **After Submit** the commercial terms are agreed: unit prices, fees, currency, supplier, incoterm, deposit and payment dates can only be changed by admins and super admins (read-only for inventory managers, who also can't add or remove SKUs then; the server keeps the saved values whatever is posted).
+- **Stage 1 (Finding supplier)** needs only the lines (SKU and units, no prices), the **assignee** (an active user who can log in) and optionally a target unit price, target date and notes. Supplier, order date, currency and unit prices are empty until Stage 2.
+- **Stage 2 (Move to production)** needs a supplier (active goods supplier), order date, currency (USD unless changed), an **incoterm** and a unit price on every line; it also takes free delivery to our forwarder (EXW only), customisation (logo, inserts, packaging), fees, payments, packing details, DDP delivery destinations, the planned split, notes, packaging notes, label notes and attachments.
+- **Packaging and label notes** are pre-filled on the Move to production form (`services/labels.py`): the standard export carton text, and "Please stick the correct barcode on every individual unit:" followed by one line per SKU (SKU · short title · colour / size · barcode). The barcode is the **FNSKU** when it differs from the ASIN, otherwise the GTIN / EAN (labelled with its type), or "barcode: ask us". The label notes follow the lines in the browser until the user edits the box.
+- **Fees** (Payments, rarely used): a **labelling fee** (an amount) and a **platform fee** (e.g. Alibaba), in the order currency, default 0. The platform fee is a fixed amount or a % of the goods total (a toggle next to it; % up to 100), with the amount it comes to shown beside it. Order total = goods total + labelling fee + platform fee amount; the deposit (%) and balance are worked out on the full total, and a deposit amount can't exceed it. Shown on the form (with a breakdown), the order page and the agreement, each fee only when above 0. Changes are logged.
+- **DDP delivery destinations** (`ddp_destinations`, `services/ddp.py`): a DDP order lists at least one; each has a destination type, a full address with a postcode (UK, or a 5-digit French one for Amazon FR; Private UK pre-filled from the company profile), for Amazon a required **FBA shipment ID** (and the fulfilment centre from the lookup), and units per SKU (at least one; together not more than the order has of each SKU). The form pre-fills one per destination in the planned split and follows the split until a row is edited. Anyone who can work orders edits them, also after Submit; received ones can't change, and an order with a received destination can't stop being DDP. Shown on the order page (with **Mark received** per destination once ready for shipment) and in the agreement; dropped if the incoterm changes from DDP.
+- **Incoterms:** EXW (we collect from the supplier and arrange freight), FOB (the supplier delivers to the China port and we arrange freight) and DDP (the supplier delivers to our destination with duties paid). EXW and FOB orders use shipments as normal. **DDP** orders have no shipments: Create shipment is hidden and the server refuses them; Mark ready for shipment asks for the dispatch date and ETA; their units then count as **Transit** until received, the same way as shipment legs: all the order's units, less those on delivery destinations already received or that Amazon already counts as inbound (the destination's FBA ID is checked with each inventory sync). **Mark received** on a destination records the units that arrived (shortfall noted); for Private UK they go into storage through the ledger (`received` movements with `order_id`). The order page suggests **Mark as completed** when every destination is received. Completing (or moving back from Completed) doesn't change storage.
+- **Asana:** when an order is created, the app makes a task in the project `ASANA_PROJECT_GID`, assigned to the Asana user with the assignee's email (unassigned, with a note, if there's none): name "Source: PO-2026-004 – BPB-2P-R × 200" (every SKU when there are several), description with the SKUs, units, targets, notes and a link to the order, and the target date as its due date. The task URL is stored and shown as **Open in Asana**. **One task for the whole order** (`services/asana.py`): it stays open until the order is completed or cancelled (ticked off then; re-opened if a super admin moves the order back), and the app comments on it at each stage: submitted (supplier, incoterm, lines with units and prices, fees, total, expected ready date, link), ready for shipment (DDP: dispatch and ETA), each shipment created or changed (number, mode, vessel, dispatch date, and per destination the address, FBA ID, units per SKU, cartons, tracking and ETA), each shipment destination or DDP delivery received (units and shortfall), cancelled or deleted shipments, status changes, and completed (a summary). Each update also rewrites the task description with an up-to-date **Shipments** (DDP: **Deliveries**) section, and moves the task to the project section whose name matches the order's status (case and spaces ignored), if the project has one. Asana never blocks an order: if it isn't configured or a call fails, the problem is stored in `asana_error` and logged, comments that didn't go are kept in `asana_pending`, and the order page shows a warning with **Retry Asana** (makes the task if missing, sends what's waiting, brings the task up to date). Migration 0014 re-opens the tasks the old Submit ticked off, for orders in production or ready for shipment (`scripts/reopen_asana_tasks.py` does it again by hand).
+- **Payment dates:** the deposit paid date can't be before the order date; the balance paid date can't be before the order date or the deposit paid date. Checked in the browser and on the server.
+- Deposit: a % of the order total or a fixed amount (not more than 100% / the total). Balance = order total − deposit (worked out, not stored).
+- `expected_ready_date` is typed on the order (optional; "to be confirmed" on the agreement).
+
+**purchase_order_lines**: id, order_id, position, sku_id, units (> 0), unit_price (empty until Stage 2), units_per_carton, carton_length_cm, carton_width_cm, carton_height_cm, carton_weight_kg, split_amazon_uk, split_amazon_fr, split_private_uk, target_unit_price (USD, from the New order form), shipped_units (kept in step with the order's non-cancelled shipments)
+- Order lines can only use active, non-archived listed SKUs (lines already on an order stay valid).
+- The **planned split** (Amazon UK / Amazon FR / Private UK) is optional and can't add up to more than the line's units; the rest is shown as unallocated.
+- Remaining = units − shipped.
+
+**form_submissions** (migration 0015): token (primary key), purpose, user_id, result, created_at. One-time form tokens already used (`services/idempotency.py`): every form that creates or changes something (new order, Move to production, edits, attachments, DDP receiving, shipments and receiving, adding and editing suppliers, user invites) carries a hidden `form_token`, new each time the page is drawn. The first successful submission records it with where it went; a repeat (double click, resent request) gets that result back (with "That form was sent twice; it was only saved once.") instead of making a second record. A submission that fails a check is rolled back with its token, so the corrected form can be sent again. In the browser, buttons are disabled with a spinner after the first click. `scripts/find_duplicate_orders.py` lists orders that look like double-clicked duplicates (same creator, same lines, within 10 minutes); it changes nothing.
+
+**Dates** are DD/MM/YYYY everywhere: shown that way on every page, in the agreement and in Asana comments, and typed that way in every date field (a text box with the DD/MM/YYYY placeholder and no hint lines under it; `services/dates.py` also accepts YYYY-MM-DD), with clear messages for anything else. Every date box has a calendar button at its right edge that opens flatpickr (self-hosted under `app/static/vendor/flatpickr/`, MIT; d/m/Y, weeks from Monday, the same calendar on phones, typing still allowed). **Live checks** (base.html `homielyCheck`): page scripts flag broken rules with `setCustomValidity` as you type or pick (dates below, DDP and leg units over the limit); a short red message shows under the field and the form's save button is disabled until it's fixed; the server checks everything again. Rules: payment dates not before the order date (balance not before the deposit); the expected ready date not before the order date nor the day the order was created; a shipment's dispatch date not before the day the order was marked Ready for shipment; each leg's ETA not before the dispatch date.
+
+**activities** (migration 0013, replacing `purchase_order_history` and `shipment_history`, whose rows were copied in): id, order_id (cascade), shipment_id (set to NULL if the shipment is deleted), kind (`created`, `status`, `change`, `asana`, `shipment`, `attachment`, `storage`), message (readable, e.g. "Currency: USD → CNY"), from_status, to_status (status changes), user_id, user_name (kept if the user is deleted; "Automatic" for the system), created_at.
+- The activity log of an order and its shipments: creation, status changes, every changed field as old → new (`services/activity.py` compares labelled snapshots before and after a save; an added or removed line is one entry), Asana task created / completed / deleted or failed, shipments created, changed, received, cancelled or deleted, leg status changes, attachments added or removed, DDP storage in / out. Shown as a timeline, newest first, the latest 8 with **Show all**. A shipment's entries show on both the shipment and its order.
+
+**purchase_order_attachments**: id, order_id, filename (as uploaded), stored_name (random), content_type, size_bytes, uploaded_by, created_at
+- PDF, JPG or PNG only (checked by the file's real contents), up to 10 MB each. The files live in the `uploads` volume under `orders/<order id>/`, never in git or the database. Every role can open and add them; only admins and super admins can remove them.
+
+**shipments** (replaced in migration 0010; destinations moved into legs in 0013): id, shipment_number (unique, `SH-YYYY-NNN`, by dispatch year, or the current year without a dispatch date), year, seq, order_id (one purchase order per shipment; never a DDP order), forwarder_id (a Freight forwarder supplier), forwarder_ref (e.g. J10080025), transport_mode (`sea` / `air` / `rail` / `truck`), vessel, voyage, dispatch_date (not before the day the order was marked Ready for shipment, `ready_at`), eta (kept as the earliest leg's ETA, for sorting; there's no shipment-wide ETA field), notes, status, created_by, created_at, updated_at
+- **Status** is worked out from the legs: the earliest leg status (`booked` → `in_transit` → `delivered` → `received`), or `cancelled` (only while no leg is received). Lists show "2 of 3 received" while some legs are received.
+- Totals (units, cartons, weight, CBM, received) are the sums of its legs.
+
+**shipment_legs** (migration 0013; every older shipment became one leg): id, shipment_id (cascade), position, destination (`amazon_uk` / `amazon_fr` / `private_uk`), address (full, with postcode; required for Private UK, pre-filled from the company profile), fc_code (Amazon fulfilment centre, e.g. BHX4), fba_shipment_id (Amazon legs only and **required** for them since v0.3: starts with FBA, e.g. FBA15K2X9QZ1; older legs without one show "FBA ID missing" and can't be saved again until it's added), amazon_status, amazon_checked_at, courier (`dpd`, `ups`, `dhl`, `fedex`, `royal_mail`, `evri`, `other`), eta (required for each leg since 0015; never before dispatch; new legs start at dispatch + 60 days), status, received_at
+- **Statuses:** `booked` → `in_transit` → `delivered` → `received`. Received only comes from **Mark received** on that leg; a received leg can't change.
+- `amazon_status`: Amazon's own status for the leg's FBA shipment (Fulfillment Inbound API, `getShipments`), refreshed after each inventory sync, which also fills `fc_code`. The FBA lookup on the form asks the same API: it gives the FC code (not the address), and the app fills in the address last used for that FC, if any.
+- The new-shipment form starts with one leg per destination in the order's planned split, contents from what's left of the plan.
+
+**ddp_destinations** (migration 0014; existing DDP orders got one per destination in their split, or with an address): id, order_id (cascade), position, destination, address, fc_code, fba_shipment_id (Amazon, required), amazon_status, amazon_checked_at, received_at. **ddp_destination_lines**: id, destination_id (cascade), position, sku_id, units (> 0), received_units.
+
+**shipment_carton_groups** (migration 0013): id, leg_id (cascade), position, cartons (> 0), length_cm, width_cm, height_cm, weight_kg (**per carton**). A leg can have several carton sizes; CBM = L × W × H × cartons ÷ 1,000,000. Totals per leg and per shipment. Pre-filled from the order lines' packing details (lines with the same carton size and weight share a group).
+
+**shipment_lines**: id, shipment_id, leg_id, position, sku_id, units (> 0), received_units (set when the leg is received)
+- Across all legs (and all the order's other non-cancelled shipments), a SKU can't ship more than the order has.
+
+**shipment_tracking**: id, leg_id (shipment_id kept, now optional), position, number. One row per courier tracking number (pasted one per line or separated by spaces; letters, digits and dashes).
 
 **users**: id, name, email (unique, stored lower-case), password_hash (`NULL` until an invited user sets one), role, is_active, session_version, created_at
-- **Roles:** `super_admin` (everything), `admin` (everything except creating, changing or disabling super admins, or making anyone super admin), `inventory_manager` (read-only Stock, Products and SKU pages: can't tick "Show in Stock", archive/unarchive, or open Settings). Controls are hidden for roles that can't use them **and** refused by the server. Accounts that existed before roles became super admins.
+- **Roles:** `super_admin` (everything), `admin` (everything except creating, changing or disabling super admins, or making anyone super admin), `inventory_manager` (runs the whole process on any order: create, Move to production and Submit, Mark ready for shipment, create and edit shipments, mark legs received, Mark as completed, edit orders and attach files; add and edit suppliers. Can't change an order's commercial terms once it's submitted, cancel or delete orders or shipments, change status, remove attachments, deactivate or delete suppliers, tick "Show in Stock", archive/unarchive or open Settings). Admins can't move a status backwards or delete anything; super admins alone can move a status backwards, delete orders, shipments and suppliers, and edit the company profile. The permission table is `PERMISSIONS` in `services/accounts.py`. Controls are hidden for roles that can't use them **and** refused by the server. Accounts that existed before roles became super admins.
 - **Status** (worked out): `invited` (no password yet), `active`, `disabled` (`is_active` false).
 - Safety rules: nobody can change their own role, disable or delete themselves, and there is always at least one active super admin (which also means the last super admin can't be deleted). Admins can't rename, change, disable or delete super admins.
 - **Delete** permanently removes the user, their set-password links and their notifications (after a confirmation: "Delete [name]? This can't be undone."). Use Disable to keep the account but block logins.
@@ -180,28 +255,35 @@ All jobs work only on the marketplaces in `ENABLED_MARKETPLACES` (UK for now). T
 
 **sync_listings**: daily at 05:00 UK time, plus once when the worker starts
 - Report `GET_MERCHANT_LISTINGS_ALL_DATA` per enabled marketplace, so **every SKU exists in `skus`**, even one that has never had FBA stock.
-- Store each SKU's title, ASIN and listing status (`active` if active in any enabled marketplace, otherwise `inactive`).
+- Store each SKU's title, ASIN, listing status (`active` if active in any enabled marketplace, otherwise `inactive`) and fulfilment channel (`FBA` / `FBM`, see `skus.fulfillment_channel`).
+- **The listings report is the only source that can change a SKU's ASIN.** The inventory and orders syncs only fill the ASIN in when a SKU has none, so they can never move a SKU onto another product's ASIN (and picture).
 - Then refresh the catalog for all ASINs (below).
 
 **sync_inventory**: every 2 hours, plus once when the worker starts
 - SP-API FBA Inventory `getInventorySummaries`, `details=true`, granularity `Marketplace`, per enabled marketplace. Handle `nextToken` pagination.
 - Upsert unknown SKUs into `skus`, then write a snapshot row.
 - Then refresh the catalog for ASINs not yet checked.
+- Then the **Amazon shipments check** (`sync_fba_shipments`, also after every inventory sync): Fulfillment Inbound **2024-03-20** `listInboundPlans` (ACTIVE and SHIPPED, newest first, back 90 days) → `getInboundPlan` (its shipments) → `getShipment` (name, status, destination FC, `shipmentConfirmationId` = the FBA shipment ID, `trackingDetails`), plus **v0** `getShipmentItemsByShipmentId` for units shipped / received; if 2024-03-20 fails, **v0** `getShipments` by status (no tracking then). Cached in `amazon_inbound_shipments` (fba_id, marketplace, name, fc_code, status, tracking_kind, has_tracking, units_shipped, units_received, plan_id, source, updated_at, checked_at; migration 0017), replaced per marketplace; a marketplace that fails keeps its last list. Errors never fail the inventory sync.
+- Then the **FBA inbound check**: for shipment legs to Amazon UK / FR that are Booked, In transit or Delivered and have an FBA shipment ID (and DDP Amazon delivery destinations not yet received), ask the Fulfillment Inbound API (v0 `getShipments`, up to 50 IDs per call; needs the **Amazon Fulfillment** role) for Amazon's status and store it. It's shown on the shipment page (Amazon legs never count as Transit either way). Errors (e.g. a missing role) are logged and never fail the inventory sync. Also runnable by hand: `python -m worker.jobs sync_inbound`.
 
 **Catalog refresh** (runs at the end of both jobs)
-- Catalog Items API **2022-04-01** `searchCatalogItems`, `includedData=relationships,summaries,images`, up to 20 ASINs per call, first enabled marketplace.
+- Catalog Items API **2022-04-01** `searchCatalogItems`, `includedData=relationships,summaries,images,identifiers,attributes`, up to 20 ASINs per call, first enabled marketplace.
 - Record each child's `parent_asin` and flag parent ASINs (`is_parent`), so parents never appear. No products are created.
-- Store the MAIN image for that marketplace in `skus.image_url`: the largest one 200–500px wide; if none, the smallest wider one; otherwise the largest available.
+- Store the GTIN (else EAN, else UPC) in `skus.gtin` / `gtin_type`, and the colour and size (`includedData` also has `attributes`) in `skus.colour` / `size`.
+- Store the MAIN image of the **SKU's own (child) ASIN** for that marketplace in `skus.image_url`: the largest one 200–500px wide; if none, the smallest wider one; otherwise the largest available. Never the parent's image, never another marketplace's. If the catalog has no UK MAIN image for the ASIN, the stored picture is **cleared** (the app shows a placeholder), so an old or wrong picture never lingers.
+- To see where a SKU's picture comes from: `python -m scripts.check_sku_image SELLER-SKU` (read-only). It shows the ASIN, FNSKU, parent, other SKUs sharing them, the stored picture and Amazon's live UK images for the ASIN, and says whether the app or Amazon's catalog is at fault.
 
 **sync_sales**: daily at 06:00 UK time, covering the last 3 days (orders update after the fact)
 - Report `GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL` per enabled marketplace (UK), from midnight UK time 3 days ago until now.
 - Leave out cancelled orders, cancelled order lines, lines with zero quantity, and orders from other sales channels (e.g. "Non-Amazon" multi-channel orders). Total units, distinct orders and revenue per SKU per UK day.
-- **Replace** `daily_sales` for the days covered (delete, then insert), so a cancellation after the fact removes the sale. Unknown SKUs are added to `skus`.
+- **Replace** the **Amazon** rows of `daily_sales` for the days covered (other channels' rows are left alone) (delete, then insert), so a cancellation after the fact removes the sale. Unknown SKUs are added to `skus`.
 - If Amazon says there's no data for the period (report `CANCELLED`), that's treated as no sales, not an error.
 
-**backfill_sales**: manual command, run once (about 30–60 minutes)
-- Same report and rules, for the last 365 days in 30-day chunks (13 reports), oldest first, with a 60-second pause between reports to stay inside Amazon's report rate limit. Safe to run again: each chunk replaces its days.
-- Run it while the worker is otherwise quiet (not around 06:00).
+**backfill_sales**: manual command, `python -m worker.jobs backfill_sales [years]` (default and maximum **5 years**; about 1–2 hours for 5 years)
+- Same report and rules, going back up to 5 years in 30-day chunks, **newest first**, with a 60-second pause between reports to stay inside Amazon's report rate limit.
+- It stops early when Amazon refuses older dates (a "bad request" or a report that ends `FATAL`), or after **6 months in a row with no orders** (the history has run out). Other errors stop it with a failure in `sync_runs`.
+- At the end it logs and prints **"Sales history now starts on <date>"**: how far back the data actually reached. The same date is shown in Settings → Amazon sync.
+- Safe to run again: each chunk replaces its days. Run it while the worker is otherwise quiet (not around 06:00).
 
 All jobs: retry with backoff on throttling (HTTP 429), log to `sync_runs`, and never crash the worker on a single failure.
 
@@ -211,7 +293,7 @@ Data handling rule: **store no buyer personal information** (names, addresses, e
 
 Pure, unit-tested functions, worked out **per SKU** (no product-level figures); the database reads are in `services/sales.py`. Defaults, the same for every SKU and kept in code (no Settings section): **lead time 60 days, safety stock 14, target cover 90, history window 180 days**. Sales and forecasts use the main marketplace (the first in `ENABLED_MARKETPLACES`: UK).
 
-**Daily sales rate (velocity)** per SKU: a weighted average over the **last 180 days** (the history window), not fixed 7/30/90-day averages.
+**Daily sales rate (velocity)** per SKU, **all sales channels combined**: a weighted average over the **last 180 days** (the history window), not fixed 7/30/90-day averages.
 ```
 Use complete days only: yesterday back to 180 days ago (today isn't over yet).
 Split them into weeks, newest first (week 0 = the 7 days up to yesterday).
@@ -222,7 +304,7 @@ velocity       = Σ weight[w] × weekly_rate[w]  /  Σ weight[w]   (over weeks t
 ```
 - **Recent weeks count more**, so a SKU that's speeding up or slowing down is picked up quickly, while the older history still steadies the number.
 - **Out-of-stock days are left out** once inventory history exists: a day counts as out of stock when the SKU's last snapshot of that UK day had fulfillable = 0. Days before inventory history began are never excluded. A week with no in-stock days doesn't count at all.
-- **History starts** at the later of: the first day of sales data we hold (about a year ago after `backfill_sales`) and the SKU's first sale. Days before that aren't counted as zero sales, so a new SKU isn't penalised for the months before it launched. A SKU that has never sold has a rate of 0.
+- **History starts** at the later of: the first day of sales data we hold (up to 5 years ago after `backfill_sales`) and the SKU's first sale. Days before that aren't counted as zero sales, so a new SKU isn't penalised for the months before it launched. A SKU that has never sold has a rate of 0.
 - **Confidence (High / Medium / Low)**, shown as a badge next to every forecast. Four checks, 0–2 points each:
   | Check | 2 points | 1 point |
   |---|---|---|
@@ -235,7 +317,24 @@ velocity       = Σ weight[w] × weekly_rate[w]  /  Σ weight[w]   (over weeks t
 - The same plain-English explanation of the forecast and confidence appears as an asterisk footnote on the Stock tab and in the SKU page's Forecast section.
 - The 4-week half-life is a constant in code. It can become a setting later if needed.
 
-**Forecast for N days** (per SKU) = velocity × N, rounded to the nearest whole unit (halves round up). The Stock tab shows N = 60; the SKU page offers 7 days, 30 days, 3 months (90), 6 months (180) and 1 year (365).
+**Forecast for N days** (per SKU) = **base rate × seasonal factor × N**, rounded to the nearest whole unit (halves round up). The base rate is the velocity above. The Stock tab shows N = 90 ("Forecast (90 days)"); the SKU page offers 7 days, 30 days, 3 months (90), 6 months (180) and 1 year (365).
+
+**Seasonal factor** (`seasonal_factor()`, unit-tested): how much busier or quieter the next N days usually are than the 180 days before them.
+```
+for each past year k = 1 … 5 (52 weeks back each time, so weekdays line up):
+  window      = the same N upcoming days, k years ago
+  base period = the 180 days before that window
+  factor[k]   = (units in window ÷ N) ÷ (units in base period ÷ 180)
+  (a year only counts when sales history covers its whole base period
+   and the base period sold at least 20 units)
+seasonal factor = Σ weight[k] × factor[k] ÷ Σ weight[k],  weight[k] = 0.5 ^ (k − 1)
+                  (last year counts fully, the year before half, and so on)
+then capped to 0.5 – 2.5
+```
+- **No usable year** (under a year of history, or too few units): factor **1.0**, no seasonal adjustment.
+- **Confidence** also looks at seasons: **High** drops to **Medium** when no past year could be compared (e.g. under a year of history) or when the factor had to be capped (an unusually extreme season).
+- The SKU page's Forecast section shows the base rate, the same period last year (units), last year's daily average, the seasonal factor and the final forecast.
+- Days left and the stock status still use the base rate (not seasonally adjusted) for now.
 
 **Does stock cover the period?** (SKU page)
 - Uses the SKU's current `amazon_stock` (below) and the **pool velocity**: the sum of the velocities of every SKU sharing its FNSKU, because they all sell from the same stock. That keeps the shared-barcode rule: the stock is counted once, against everything that sells from it.
@@ -257,65 +356,103 @@ amazon_stock = fulfillable + fc_processing + fc_transshipment + inbound_working 
 ```
 (Pending customer orders are already sold, so they are excluded.)
 
-**Pipeline (per SKU, all locations)**
+**Stock status: Option A, days of cover** (`stock_status()` in `services/forecast.py`, unit-tested). Two settings, with defaults in `app/config.py` (overridable in `.env`): **lead time `LEAD_TIME_DAYS` = 60** and **target cover `TARGET_COVER_DAYS` = 90**.
 ```
-pipeline = amazon_UK + amazon_FR + storage + in-transit shipment units (status planned/in_transit)
+pipeline        = Amazon available + reserved + inbound + storage + transit + production
+  inbound    = Amazon's own figure (inbound working + shipped + receiving) from the latest
+               inventory snapshot, exactly as reported; no app action ever changes it
+  storage    = the storage ledger quantity (Private UK receipts add to it)
+  transit    = units on shipment legs to Private UK not yet received (shipments not
+               cancelled), plus the Private UK delivery destinations of Ready for shipment
+               DDP orders not yet received. Amazon UK / FR legs and destinations never
+               count: once the FBA shipment exists Amazon reports them in Inbound
+  production = units on In production and Ready for shipment orders not yet allocated to a
+               shipment leg (DDP orders: while in production all units; once ready, units not
+               on a delivery destination). Orders still finding a supplier count nowhere
+  (test orders, and shipments of completed orders, count in none of these)
+days left       = pipeline ÷ daily sales rate (the forecast's velocity above)
+status          = 🔴 red     if days left < lead time (60)
+                  🟠 orange  if days left < target cover (90)
+                  🟢 green   otherwise
+run-out date    = today + days left (whole days)
+order-by date   = run-out date − lead time (60)
+suggested order = daily rate × (lead time + target cover) − pipeline, at least 0, rounded up
 ```
+- **No sales** in the history window (rate 0): green, shown as "no recent sales", no dates, suggested order 0.
+- **Low-confidence** forecasts keep their colour but show a small "check manually" note.
+- **Shared barcodes:** SKUs sharing an FNSKU share one pile of stock, so days left uses the **combined** sales rate of every SKU on that FNSKU against the SKU's (shared) pipeline.
+- Shown as a coloured dot (with the label Order now / Order soon / OK) on each Stock card (just the dot), on the SKU page (with days left, run-out, order-by and suggested order) and in the Overview's Action needed list (with the same details).
 
-**Outputs per SKU**
-- days of cover (Amazon only, per marketplace) = amazon_stock / velocity_for_that_marketplace
-- days of cover (total) = pipeline / total_velocity
-- predicted run-out date
-- **Status**
-  - 🔴 **Order now**: total cover < lead_time + safety_days
-  - 🟠 **Order soon**: total cover < lead_time + safety_days + 14
-  - 🟢 **Healthy**: otherwise
-- **Top up from storage**: Amazon cover in a marketplace < 21 days AND storage > 0. Suggest how many units to send.
-- **Suggested China order quantity**
-  ```
-  max(0, total_velocity × (lead_time + safety_days + target_cover_days) − pipeline)
-  ```
-  Round up to a whole number.
+- An Amazon-bound shipment **without** an FBA shipment ID stays in Transit (the app can't tell when Amazon starts counting it), with a small warning on the Stock card and the shipment to add one.
+- Transit counts every destination (Amazon UK, Amazon FR, Private UK), as the pipeline is everything we have or have coming.
+
+**Later (with Storage):** a Storage page (counts, adjustments, send to Amazon); "top up from storage" when Amazon cover in a marketplace is under 21 days and storage > 0.
 
 There are no product-level figures: status, cover and order quantities are per SKU. (SKUs sharing an FNSKU share their pool's stock and velocity.)
 
 ## 9. Screens
 
+**Form controls:** every single-line input, select, the SKU picker and buttons share one height (40px), set once in `base.html`, so controls side by side line up (e.g. SKU + units on New order; SKU + units + unit price on Move to production). **Prices** show their currency symbol inside the field ( ¥, £; the deposit shows % or the symbol); new orders and the production form default to **USD**.
+
 **Phones first.** Every page must fit a 360px-wide phone screen with **no horizontal scrolling**, only vertical. Cards and stat boxes wrap onto new rows; long titles and names are cut short (truncated) or wrap; tables are avoided where they'd be too wide (lists are used instead). As a last safety net the page never scrolls sideways.
 
 **Top bar:**
 - Left: the **logo** (uploaded in Settings; the text "Homiely" if none), linking to the Overview. 32px tall on phones, 40px on desktop.
-- Tabs: **Stock · Products · Shipments · Production** (Shipments and Production are "Coming soon" placeholders for now). The active tab is clearly highlighted (coloured underline and background); SKU pages count as Products. On a phone the tabs sit on their own row underneath, sharing the full width; below 340px wide they fold into a compact menu, so the page never scrolls sideways.
-- Right: a **notification bell** with an unread count (password reset requests, for super admins), a **gear icon** for **Settings** (admins and super admins only), and an **account menu** showing the user's initials (plus name and role on wide screens). The menu shows name, role and email, and **Log out**. It works without JavaScript.
+- Tabs: **Stock · Products · Shipments · Orders** (the old `/production` address redirects to Orders). The active tab is clearly highlighted (coloured underline and background); SKU pages count as Products. On a phone the tabs sit on their own row underneath, sharing the full width; below 340px wide they fold into a compact menu, so the page never scrolls sideways.
+- Right: a **notification bell** with an unread count (password reset requests, for super admins), and an **account menu** showing the user's initials (plus name and role on wide screens). The menu shows name, role and email, then **Settings** and **Suppliers** (admins and super admins only), then **Log out**. It works without JavaScript.
+- **Icons:** one consistent inline SVG set, [Lucide](https://lucide.dev) (`templates/_icons.html`): the settings gear, factory (Suppliers), log-out, search and so on.
 
 **SKU row layout** (used on Products and Stock): the product's Amazon image in a square on the left (a placeholder if there's none or it fails to load), the **seller SKU in bold** (links to the SKU page), the Amazon title underneath in smaller grey text cut to one line, then small details. Inactive listings are marked "Inactive" and faded.
 
 1. **Login**, with a **Forgot your password?** link. **Forgot password** asks for an email and always shows the same neutral message. **Set password** (from an invite or reset link) asks for the new password twice (at least 10 characters).
-2. **Overview** (`/`): a placeholder for future charts ("Charts coming soon"), linking to the Stock tab.
-3. **Stock** (`/stock`): SKUs ticked "Show in Stock" on the Products tab, except archived ones, one card per SKU in the SKU row layout. **No totals** across SKUs. Each card shows:
-   - **Stock** in small boxes (3 per row on a phone, 6 on desktop) with short labels and the full name as a tooltip: **Avail** (Available), **Resv** (Reserved), **Inbound**, **Unfulf.** (Unfulfillable), **Transit** (In transit) and **In prod.** (In production). The last two show "N/A" until the Shipments and Production tabs exist. Every label fits on one line, uncut, at 360px wide.
-   - **Forecast**: units expected to sell in the next 60 days, with a **High / Medium / Low confidence** badge (section 8).
-   - **Units sold in last**: 7 days · 30 days · 3 months · 6 months · 1 year (today included); 3 boxes per row on a phone. The SKU page shows the same boxes with the same wording.
+2. **Overview** (`/`, every role): based on the SKUs ticked "Show in Stock" and not archived.
+   - **Health summary**: counts of red · orange · green.
+   - **Action needed**, two panels of the same width and a fixed 420px height, side by side (stacked on phones, same height). Each has a fixed header and a list that scrolls inside it (slim scrollbar, `.action-panel` / `.thin-scroll` in base.html); rows share the padding and a 32px picture (SKU thumbnail) or icon (truck):
+     - **Stock**: red then orange SKUs, most urgent (fewest days left) first. Each row: a 32px thumbnail, SKU, status dot, days left and "Suggested order: 76 units" (the run-out and order-by dates are on the SKU page); clicking opens the SKU page.
+     - **Amazon shipments** (`services/amazon_inbound.py`): Amazon's FBA inbound shipments for the enabled marketplaces that need attention, from the cache (`amazon_inbound_shipments`, refreshed after every inventory sync; pages never call Amazon). Each row: FBA shipment ID (linking to Seller Central: the Send to Amazon workflow for 2024-03-20 plans, else the shipping queue), shipment name, destination FC, status, the issue(s) in plain English, units shipped vs received, and our shipment number (or DDP PO) when a leg has that FBA ID. Issues: red (severity 1) **missing tracking** (shipped / in transit with no carrier tracking IDs for small parcel, no PRO / BOL for freight), **not marked as shipped** (Working / Ready to ship) and **receiving discrepancy** (closed with received ≠ shipped, or more received than shipped); orange (2) **overdue** (past our leg's ETA, Amazon not receiving yet) and **receiving stalled** (still receiving 21+ days after the ETA, or after Amazon's last update); grey (3) for information only. A dot before the FBA ID shows the row's colour; a pill at the top right names the most severe issue ("Missing tracking IDs", "Not shipped", "Discrepancy", "Overdue", "Stalled"; `Issue.label`) with "+N" for the rest, and tapping or hovering it lists the full texts. The rest of the row (status → FC · units · our ETA · linked shipment · name) is one truncated line. Sorted by severity, then age. Closed shipments are only checked for 60 days. With nothing to show: "All Amazon shipments look good ✓".
+   - **Sales trend**: a Chart.js chart: **bars** for daily points (7 days to 3 months) and a **straight line** (no smoothing) for weekly points (6 months, 1 year, weeks counted back from today). The y-axis always starts at 0; x-axis dates ("5 Oct") skip automatically so they never overlap; the tooltip shows the date (or "Week from …") and the value in units or £. The chart sits in a fixed-height box (240px on phones, 300px from 640px wide, set in plain CSS so it's right on first load) with `responsive: true, maintainAspectRatio: false`; the previous chart is destroyed before each redraw. Three controls above it update it without reloading the page (htmx; without JavaScript the page reloads): **Show** (Units sold / Sales (£), the VAT-inclusive revenue, with a small grey note saying so), **Period** (7 days · 30 days · 3 months · 6 months · 1 year) and **Product**. Product is a custom picker: each option shows a thumbnail, the SKU and the title as a grey sub-line; a search box at the top filters the list; "All products" comes first, then the SKUs ticked "Show in Stock" and not archived, by SKU. It works with the keyboard (arrow keys, Enter, Escape), closes on an outside click or tap, and falls back to a plain dropdown without JavaScript. Defaults: Sales (£), 30 days, All products. The period total is shown next to the title (e.g. "412 units" or "£5,230").
+   - **Top movers**: biggest rises and drops in units sold, last 30 days vs the previous 30 days, with % change and a 32px thumbnail ("new" when nothing sold before). SKUs with fewer than 5 units in both periods are ignored. Up to 5 each.
+   - **Best sellers**: top 5 SKUs by units sold in the last 30 days, each with a 32px thumbnail.
+   - If nothing is ticked: a friendly message (linking to Products for admins).
+3. **Stock** (`/stock`): SKUs ticked "Show in Stock" on the Products tab, except archived ones, one card per SKU in the SKU row layout. **No totals** across SKUs. At the top, one compact toolbar row (36px high, side by side on phones too): a rounded **search box** with a magnifier icon (SKU or title, filters as you type) and a **sort** pill: **Low stock first** (fewest days left; SKUs with no recent sales last) or **Best selling first** (most units sold in the last 30 days). Each card shows:
+   - **Status**: just the coloured **dot** next to the SKU (hover or long-press for the label). Days left, dates and the suggested order are on the SKU page and the Overview.
+   - **Stock** in small boxes (3 per row on a phone, 4 on wider screens) with short labels and the full name as a tooltip, in this order: **Avail** (Available), **Resv** (Reserved), **Inbound**, **Unfulf.** (Unfulfillable), **Storage** (the storage ledger), **Transit** (units on shipments not yet received, see section 8; clicking it lists those shipments) and **Production** (units on In production orders not yet on a shipment; clicking it lists those orders). A small warning appears under the boxes when an Amazon-bound shipment of the SKU has no FBA shipment ID. Every label fits on one line, uncut, at 360px wide.
+   - **Forecast (90 days)**: units expected to sell in the next 90 days (seasonally adjusted), with a **High / Medium / Low confidence** badge (section 8).
+   - **Units sold**: a small table, rows **Amazon** · **eBay** · **TikTok Shop**, columns **7d · 30d · 3m · 6m · 1y** (today included). Amazon shows the real figures; channels with no sales yet (eBay, TikTok Shop) show 0 in grey. Fits 360px with no sideways scrolling. The SKU page shows the same table.
    - A note when the SKU shares a barcode (and so its stock) with another SKU.
-   - At the bottom of the page, a short grey footnote marked with an asterisk, explaining in plain English how the forecast and confidence are worked out.
+   - At the bottom of the page, a short grey footnote marked with an asterisk, explaining in plain English how the forecast, confidence and status are worked out.
    - If nothing is ticked: a friendly message (linking to the Products tab for admins).
-4. **Products** (`/products`): every child SKU listed on Amazon UK (active and inactive), one row per SKU, no grouping. Each row: SKU row layout with ASIN and current UK available stock. For admins and super admins, the right of each row has:
+4. **Products** (`/products`, super admins and admins only: the tab is hidden from inventory managers and the server refuses its pages and actions; they still open SKU pages from Stock cards, orders and shipments): every child SKU listed on Amazon UK (active and inactive), one row per SKU, no grouping. Each row: SKU row layout with a small **FBA / FBM** tag, ASIN and current UK available stock. By default only **FBA** SKUs are listed (SKUs whose channel isn't known yet count as FBA); a **Show FBM** tick box next to the other filters includes FBM SKUs too. For admins and super admins, the right of each row has:
    - a **"Show in Stock"** tick box that saves immediately (htmx, no save button; if saving fails, the box flips back and says so);
    - a small **archive icon** (tooltip "Archive"). It opens a confirmation window: "Archive [SKU]? It will be hidden from Products and Stock. You can restore it from Show archived." Confirming removes the row straight away.
 
-   At the top: a search box (SKU or title, filters as you type), **"Show only ticked"**, and **"Show archived"**, which lists only archived SKUs, each with a small **restore icon** (tooltip "Restore", no confirmation needed). There is no bulk selection. Inventory managers see the same list without any of these controls. Click a SKU → SKU detail.
-5. **SKU detail**: image, key numbers (ASIN, FNSKU, listing status, parent ASIN), an "Archived" badge if archived, current stock, SKUs sharing its barcode or ASIN, **Units sold in last** (same boxes as the Stock tab), and recent stock updates (a compact table that fits a phone). At the bottom, a **Forecast** section: a dropdown (7 days, 30 days, 3 months, 6 months, 1 year) and a **See forecast** button (htmx; without JavaScript the page reloads with the result). It shows:
+   At the top: a search box (SKU or title, filters as you type), **"Show only ticked"**, and **"Show archived"**, which lists only archived SKUs, each with a small **restore icon** (tooltip "Restore", no confirmation needed). There is no bulk selection. Click a SKU → SKU detail (its back link goes to Products, or to Stock for inventory managers).
+5. **SKU detail**: image, key numbers (ASIN, FNSKU, **GTIN** / EAN / UPC (labelled by type), listing status, parent ASIN), an "Archived" badge if archived, a **Stock status** box (status dot and label, days left, runs out, order by, suggested order, the pipeline it's based on, and "check manually" when relevant), current stock, an **Open orders** section (POs with this SKU that are finding a supplier, in production or ready for shipment: PO number, status, units and expected ready date, linking to the order), SKUs sharing its barcode or ASIN, and the **Units sold** table (same as the Stock tab). There is no stock-history table. At the bottom, a **Forecast** section: a dropdown (7 days, 30 days, 3 months, 6 months, 1 year) and a **See forecast** button (htmx; without JavaScript the page reloads with the result). It shows:
    - the expected units for that period, with the confidence badge;
-   - the daily sales rate behind it;
-   - a one-line plain-English explanation;
+   - the **base rate**, the **same period last year** (units), **last year's daily average**, the **seasonal factor** and the final forecast;
+   - a plain-English explanation (base rate × factor × days, and why the factor is what it is);
    - whether current Amazon stock covers the period, with an estimated run-out date if not (section 8).
 
    Below the result is the same forecast and confidence explanation as the Stock tab. Later: a sales chart, a stock timeline and storage movements.
 6. **Notifications** (the bell): the user's notifications, newest first; new ones are highlighted, and opening the page marks them read. A password reset request shows who asked, with a **Reset** button for super admins (emails the user a 24-hour single-use link).
 7. **Storage** (later): every SKU with its current storage quantity and "last counted" date. Inline edit to enter a new count. A **Send to Amazon** button per SKU (units + marketplace) that records a `sent_to_amazon` movement.
-8. **Shipments** (`/shipments`, "Coming soon" for now): list (in transit first) and a form: reference, supplier, ship date, ETA (pre-filled from the 60-day lead time), and lines of SKU + units + destination. "Mark arrived" button. Arrival of STORAGE lines creates `received` movements automatically. FBA lines don't change storage; Amazon's own numbers take over once received. Feeds "Transit" on the Stock tab.
-9. **Production** (`/production`, "Coming soon" for now): stock being made at the supplier. Feeds "In production" on the Stock tab.
-10. **Settings** (the gear icon; admins and super admins only):
+8. **Shipments** (`/shipments`, between Products and Orders; every role views, creates, edits and receives; admins and super admins cancel; super admins delete, typing the shipment number):
+   - **List**: shipments on the way first (soonest ETA first), then the rest. Each card: shipment number, status (or "2 of 3 received"), a badge per destination, PO number, SKU thumbnails, units, per-leg cartons, tracking and status, and an ETA countdown ("arrives in 12 days"; overdue in red). Filters: destination (any leg) and status. Search: shipment number, PO number, SKU, tracking number or FBA shipment ID. A Transit box on a Stock card opens this list filtered to that SKU and "on the way".
+   - **New shipment**: from the Shipments tab (step 1: choose a Ready for shipment order, not DDP, that still has units to ship) or with **Create shipment** on an order page (order already chosen). Shared fields: the shipment number (automatic), the order and its supplier (read-only), the freight forwarder (Suppliers of type Freight forwarder) and their reference, transport mode (Sea / Air / Rail / Truck), vessel and voyage, dispatch date and ETA (dispatch + 60 days unless changed; not before dispatch), and notes.
+     - **Destinations (legs)**, one card each, **+ Add destination** for more (up to 10): destination; delivery address with postcode (Private UK pre-filled from the company profile and required; Amazon typed, or filled by **Look up** from the FBA shipment ID); FBA shipment ID (Amazon only, required); **contents** per SKU: the first legs from the planned split (capped by what's left), and a leg added with **+ Add destination** starts with what the legs above it haven't taken, following them live until edited (0 where nothing is left); a leg with no units can't be saved; **carton sizes** (required, at least one per leg with units: [cartons ≥ 1, L × W × H cm and kg per carton, all above 0], **+ Add carton size**) with cartons / weight / CBM totals per leg and for the shipment; courier (DPD, UPS, DHL, FedEx, Royal Mail, Evri, Other) and tracking numbers (pasted); **ETA** (required, DD/MM/YYYY, not before dispatch; new legs start at dispatch + 60 days). No shipment-wide ETA: the list shows each leg's and the earliest–latest range.
+     - The browser shows what's left per SKU across all legs; the server refuses more than the order has left.
+   - **Shipment page**: shared details and totals, then a card per leg: address, FBA ID with Amazon's status and when it was checked (amber warning without an ID), courier and tracking links (Other: plain text), cartons, contents (received units and any shortfall in red once received), ETA countdown, a status change (Booked / In transit / Delivered) and **Mark received**, which asks for the units that arrived per SKU (pre-filled with the units shipped), highlights any shortfall as you type, and records them; for Private UK the units are added to storage. Then Cancel (admins), Delete (super admins) and the activity log.
+9. **Orders** (`/orders`, every role views and runs orders through every stage; see the roles in section 6 for what only admins and super admins can do): purchase orders to goods suppliers, in four stages.
+   - **List**: newest first; search by PO number or SKU; filter by status (exactly Finding supplier, In production, Ready for shipment, Completed, Cancelled) and supplier (and, from a Stock card's Production box, by SKU and "in production or ready for shipment"). Each card: PO number, status badge, supplier (or "Finding supplier" and the assignee), order or target date, SKU thumbnails, total units, order value (once priced) and expected ready date. Fits a phone.
+   - **Stage 1, + New order** (short form): lines (SKU picker with thumbnails · units · optional target unit price in USD), who finds the supplier (active users, required), optional target date, notes. The target prices are stored per line (`purchase_order_lines.target_unit_price`; migration 0015 copied the old order-level one onto each line) and shown on the order page, in the Asana task and under the agreed price on the production form. Saving gives the PO number, sets Finding supplier and makes the Asana task (section 6). Admins can change these (including the assignee) with **Edit** while the order is still finding a supplier.
+   - **Stage 2, Move to production** (anyone, on a Finding supplier order): the full form, pre-filled with the existing lines: supplier (a searchable picker of active goods suppliers: search name or company, a tag filter at its top right, each option with name, company, city / country and tag chips; it asks `GET /orders/supplier-options?q=&tag=`, which returns the first 50 matches and the total, and works with arrow keys, Enter and Escape; new suppliers are added from the Suppliers menu only), order date (default today), currency (USD unless changed), expected ready date (typed), lines (SKU, units, unit price, optional packing details; add or remove SKUs), planned split (Amazon UK / Amazon FR / Private UK, unallocated remainder shown live and checked by the server), payments (labelling and platform fees with a breakdown, deposit % or amount and its paid date, balance and its paid date, with the date rules), DDP delivery destinations (rows from the split, **+ Add destination**, FBA ID with **Look up**), notes, packaging and label notes (pre-filled, section 6) and attachments (PDF / JPG / PNG, up to 10 MB each). No status field. **Submit order** (confirmed) checks supplier, order date, currency and a unit price on every line, moves the order to In production and updates the Asana task. A mistake keeps everything typed and saves nothing. The same form (**Edit**, **Save order**) changes In production or Ready for shipment orders; for inventory managers the supplier, currency, incoterm, prices, fees and payments are read-only there (delivery destinations stay editable).
+   - **Stages 3 and 4**: **Mark ready for shipment** on an In production order (DDP: in a window asking for the dispatch date and ETA); **Create shipment** then appears on the Ready for shipment order (not for DDP); **Mark as completed** on a Ready for shipment order (with a hint once every leg of every shipment is received). **Cancel order** (admins) on Finding supplier and In production orders. Each is confirmed and logged.
+   - **Order page**: all details, assignee and targets (while finding a supplier), **Open in Asana** (or a warning with **Retry Asana**), lines with thumbnails, cartons and split, columns by stage (Finding supplier: units and target price; In production: also unit price and line total; Ready for shipment and later: also shipped and remaining), fees breakdown (when there are fees), payment status (paid / not paid), DDP delivery destinations (status, FBA ID with Amazon's status, "FBA ID missing", **Mark received**), its shipments, notes, label notes, attachments (everyone opens and adds; admins remove) and the activity log, and **Download agreement** once In production or later.
+   - **Agreement PDF**: made by WeasyPrint from `app/templates/agreement.html` (plain HTML and CSS, editable without touching code): the logo (if uploaded), the buyer from the **company profile** (legal and trading name, address, company and VAT numbers, contact details; [placeholders] where it's empty), the supplier's name, company, address, city and country, PO number and order date, lines (SKU, title, colour / size, units, unit price, line total), goods total, fees above 0, order total and currency, deposit and balance terms, incoterm (and free delivery for EXW; DDP delivery destinations with FBA IDs and units), expected ready date, customisation, packaging / label notes, a placeholder terms section and signature blocks for both parties (ours with the authorised signatory's name and job title). If the company profile is incomplete, the Download agreement button shows a small warning listing what's missing.
+   - The server refuses anything a role can't do: inventory managers can't cancel, delete or change the status of orders, change commercial terms after Submit, or remove attachments; admins can't move a status backwards or delete.
+10. **Suppliers** (`/suppliers`, in the account menu for every role): one list of goods suppliers and freight forwarders with a type filter, search (name, company, contact, city, country) "Include deactivated", a **Tags** filter (any of the ticked tags), **Sort** (Name A–Z / Recently added) and tag chips on goods suppliers; **Manage tags** at the bottom (rename; super admins delete, with the usage count in the confirmation). **Add supplier** opens a form: type, name (required), company, address, city, country, contact person, email, phone / WeChat, website / Alibaba link, notes and (goods suppliers) tags: chips with a type-to-search box that suggests existing tags or offers **+ Create tag**; the form shows the supplier's activity log. Everyone can add and edit; admins and super admins deactivate and reactivate; super admins can delete a supplier no order or shipment uses (the server enforces all of this).
+11. **Settings** (in the account menu; admins and super admins only):
+    - **Company profile** (super admins only): legal company name, trading name, company number, VAT number, registered address, city, postcode, country, email, phone, website, authorised signatory name and job title (table `company_profile`, one row). Used as the buyer on purchase agreements.
     - **Logo**: upload a PNG, JPG/JPEG or WebP (max 2 MB, checked by the file's real contents, not just its name), with a preview before uploading and a "Remove logo" option.
     - **Users**:
       - **Invite** (name, email, role).
@@ -323,7 +460,7 @@ There are no product-level figures: status, cover and order quantities are per S
       - A small **gear icon** on the right of each row opens a menu: the user's email at the top, then **Rename**, **Change role** (a window showing the current role, then the role options; saves on confirm), **Resend invite** (invited users), **Disable** / **Enable**, and **Delete** (asks "Delete [name]? This can't be undone."). On your own row only Rename is offered.
       - Admins don't see the super admin role, and super admin rows have no gear for them.
       - If email isn't set up, the invite link is shown on screen with a **Copy** button.
-    - **Amazon sync** status, as a list that fits a phone.
+    - **Amazon sync** status, as a list that fits a phone, with the date sales history starts on.
 
     There is no forecast or products section: forecast defaults are in code (section 8).
 
@@ -379,14 +516,14 @@ The server uses a **read-only GitHub deploy key**.
 - Caddy + HTTPS deployment on the VPS.
 - Done when: the user logs in at `https://inventory.homiely.com` on phone and desktop, picks SKUs on the Products tab and sees their live stock, sales and forecast on the Stock tab.
 
-**v0.3: Storage and shipments**
-- Storage page (counts, adjustments, send to Amazon).
-- Shipments page (create, list, mark arrived).
+**v0.3: Suppliers, orders, storage and shipments**
+- (Done on `dev`: Suppliers master list; Orders tab in four stages (Finding supplier with an Asana task for the assignee, Move to production, Mark ready for shipment, Mark as completed) with PO numbers, lines, splits, incoterms (DDP orders without shipments), payments, attachments, history, super admin status changes and deletes, and a purchase agreement PDF using the company profile; Shipments tab (create from an order, contents limited to what is left, cartons, transport, tracking links, FBA shipment IDs checked with Amazon, Mark received into storage); Storage, Transit and Production on the Stock tab and in the pipeline; open orders and shipments on SKU pages; FBA / FBM tags and the Show FBM filter; Lucide icons; the compact Stock toolbar; seasonal forecasts and the 5-year sales backfill.)
+- Still to do: a Storage page (counts, adjustments, send to Amazon); the ledger already receives Private UK shipments.
 - Done when: stock totals include storage and on-the-way units.
 
 **v0.4: Reorder logic**
-- (Sales sync, the weighted sales rate, forecasts, cover and run-out dates were done in v0.2.)
-- Total cover including storage and shipments, statuses, top-up and reorder suggestions, SKU sales chart, Overview charts.
+- (Done early: sales sync, the weighted sales rate, forecasts, cover and run-out dates in v0.2; stock status (red / orange / green), order-by dates, suggested order quantities and the Overview health, action list, sales trend chart, top movers and best sellers after v0.2.0.)
+- Still to do: storage and shipments counted in the pipeline, top-up-from-storage suggestions, a per-SKU sales chart.
 - Done when: every SKU shows a status and a suggested order quantity, and the forecast tests pass.
 
 **Later (not now):**

@@ -1,0 +1,97 @@
+{# Sales trend: controls + chart. Rendered inside overview.html, and on its own by
+   /overview/trend when a control changes (htmx swaps this whole section). #}
+{% from "_macros.html" import sku_picker %}
+{% set t = trend %}
+<section id="trend" class="mb-6">
+  <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 mb-2">
+    <h2 class="text-lg font-semibold">Sales trend</h2>
+    <span class="text-lg font-semibold tabular-nums text-emerald-800">{{ t.total }}</span>
+  </div>
+  <div class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4">
+    {# Without JavaScript the form reloads the Overview; with htmx only this section updates. #}
+    <form method="get" action="/" class="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-3"
+          hx-get="/overview/trend" hx-trigger="change" hx-target="#trend" hx-swap="outerHTML">
+      <label class="block min-w-0">
+        <span class="text-xs text-slate-500">Show</span>
+        <select name="metric" class="mt-0.5 w-full min-w-0 rounded-lg border border-slate-300 px-2 py-2 text-sm bg-white">
+          {% for value, label in t.metrics.items() %}<option value="{{ value }}" {{ 'selected' if value == t.metric }}>{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+      <label class="block min-w-0">
+        <span class="text-xs text-slate-500">Period</span>
+        <select name="period" class="mt-0.5 w-full min-w-0 rounded-lg border border-slate-300 px-2 py-2 text-sm bg-white">
+          {% for days, label in t.periods.items() %}<option value="{{ days }}" {{ 'selected' if days == t.period }}>{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+
+      {# Product: a picker with pictures and a search box (_macros.html sku_picker). #}
+      <div class="min-w-0 col-span-2 sm:col-span-1">
+        <span class="text-xs text-slate-500" aria-hidden="true">Product</span>
+        <div class="mt-0.5">{{ sku_picker("product", t.skus|sort(attribute='seller_sku'), t.product, "Product", all_label="All products") }}</div>
+      </div>
+      <noscript><button class="col-span-2 sm:col-span-3 rounded-lg border border-slate-300 px-4 py-2 text-sm">Update chart</button></noscript>
+    </form>
+
+    <p class="text-xs text-slate-500 mb-2">
+      {{ 'Sales (£)' if t.metric == 'sales' else 'Units sold' }} per {{ 'week' if t.weekly else 'day' }}, last {{ t.periods[t.period] }}{% if t.chosen %}, {{ t.chosen.seller_sku }}{% else %}, all SKUs on the Stock tab{% endif %}.
+      {% if t.metric == 'sales' %}Order prices as Amazon reports them, <strong class="font-medium">including VAT</strong> (shipping not included; orders without a price yet count as £0).{% endif %}
+    </p>
+    <div class="chart-box">
+      <canvas id="sales-trend" role="img" aria-label="{{ 'Sales' if t.metric == 'sales' else 'Units sold' }} per {{ 'week' if t.weekly else 'day' }}, last {{ t.periods[t.period] }}: {{ t.total }} in total"></canvas>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      // ---- Chart: bars for daily points, a straight line for weekly ones. ----
+      const el = document.getElementById("sales-trend");
+      if (el && window.Chart) {
+        // htmx replaces the whole section, so the old canvas is gone: destroy its chart too.
+        if (window.homielyTrendChart) window.homielyTrendChart.destroy();
+        const weekly = {{ t.weekly|tojson }};
+        const money = {{ (t.metric == 'sales')|tojson }};
+        const fmt = (v) => money
+          ? "£" + Number(v).toLocaleString("en-GB", { minimumFractionDigits: 0, maximumFractionDigits: 2 })
+          : Number(v).toLocaleString("en-GB") + (Number(v) === 1 ? " unit" : " units");
+        const tick = (v) => money ? "£" + Number(v).toLocaleString("en-GB") : Number(v).toLocaleString("en-GB");
+        window.homielyTrendChart = new Chart(el, {
+          type: weekly ? "line" : "bar",
+          data: {
+            labels: {{ t.labels|tojson }},
+            datasets: [{
+              label: {{ ('Sales' if t.metric == 'sales' else 'Units sold')|tojson }},
+              data: {{ t.series|tojson }},
+              borderColor: "#059669",
+              backgroundColor: weekly ? "rgba(5, 150, 105, 0.12)" : "rgba(5, 150, 105, 0.8)",
+              borderWidth: weekly ? 2 : 0,
+              borderRadius: weekly ? 0 : 3,
+              maxBarThickness: 28,
+              fill: weekly,
+              tension: 0,
+              pointRadius: weekly ? 2 : 0,
+            }],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: "index", intersect: false },
+            plugins: {
+              legend: { display: false },
+              tooltip: { callbacks: {
+                title: (items) => (weekly ? "Week from " : "") + items[0].label,
+                label: (item) => fmt(item.parsed.y),
+              } },
+            },
+            scales: {
+              x: { grid: { display: false }, ticks: { autoSkip: true, autoSkipPadding: 12, maxRotation: 0 } },
+              y: { beginAtZero: true, min: 0, ticks: { precision: 0, callback: tick } },
+            },
+          },
+        });
+      }
+
+      // ---- Product picker (app/static/picker.js). ----
+      if (window.homielyPicker) window.homielyPicker.initAll(document.getElementById("trend"));
+    })();
+  </script>
+</section>
