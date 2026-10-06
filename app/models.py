@@ -6,6 +6,7 @@ from decimal import Decimal
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Column,
     Date,
     DateTime,
     ForeignKey,
@@ -13,6 +14,7 @@ from sqlalchemy import (
     Integer,
     Numeric,
     String,
+    Table,
     Text,
     UniqueConstraint,
     func,
@@ -373,6 +375,27 @@ COURIERS = {
 AMAZON_INBOUND_STATUSES = ("SHIPPED", "IN_TRANSIT", "DELIVERED", "CHECKED_IN", "RECEIVING", "CLOSED")
 
 
+# Which tags each goods supplier has (many-to-many).
+supplier_tag_links = Table(
+    "supplier_tag_links",
+    Base.metadata,
+    Column("supplier_id", ForeignKey("suppliers.id", ondelete="CASCADE"), primary_key=True),
+    Column("tag_id", ForeignKey("supplier_tags.id", ondelete="CASCADE"), primary_key=True),
+)
+
+
+class SupplierTag(Base):
+    """A label for goods suppliers, usually a product they make ("Bread proofing basket")."""
+
+    __tablename__ = "supplier_tags"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), unique=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    suppliers: Mapped[list["Supplier"]] = relationship(secondary=supplier_tag_links, back_populates="tags")
+
+
 class Supplier(Base):
     """One master list: goods suppliers (orders) and freight forwarders (shipments)."""
 
@@ -402,6 +425,13 @@ class Supplier(Base):
     default_production_days: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
+    )
+
+    tags: Mapped[list[SupplierTag]] = relationship(
+        secondary=supplier_tag_links, back_populates="suppliers", order_by="SupplierTag.name"
+    )
+    activity: Mapped[list["Activity"]] = relationship(
+        back_populates="supplier", cascade="all, delete-orphan", order_by="Activity.id"
     )
 
     @property
@@ -726,14 +756,20 @@ class Activity(Base):
 
     `kind`: created, status, change, asana, shipment, attachment, storage. Status changes
     also keep `from_status` / `to_status`. Entries about a shipment have `shipment_id` and
-    show on both the shipment and its order.
+    show on both the shipment and its order. Entries about a supplier (e.g. its tags) have
+    `supplier_id` instead of an order.
     """
 
     __tablename__ = "activities"
-    __table_args__ = (Index("ix_activities_order", "order_id"), Index("ix_activities_shipment", "shipment_id"))
+    __table_args__ = (
+        Index("ix_activities_order", "order_id"),
+        Index("ix_activities_shipment", "shipment_id"),
+        Index("ix_activities_supplier", "supplier_id"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    order_id: Mapped[int] = mapped_column(ForeignKey("purchase_orders.id", ondelete="CASCADE"))
+    order_id: Mapped[int | None] = mapped_column(ForeignKey("purchase_orders.id", ondelete="CASCADE"))
+    supplier_id: Mapped[int | None] = mapped_column(ForeignKey("suppliers.id", ondelete="CASCADE"))
     shipment_id: Mapped[int | None] = mapped_column(ForeignKey("shipments.id", ondelete="SET NULL"))
     kind: Mapped[str] = mapped_column(String(20))
     message: Mapped[str] = mapped_column(Text)
@@ -745,7 +781,8 @@ class Activity(Base):
         DateTime(timezone=True), server_default=func.now()
     )
 
-    order: Mapped[PurchaseOrder] = relationship(back_populates="activity")
+    order: Mapped[PurchaseOrder | None] = relationship(back_populates="activity")
+    supplier: Mapped[Supplier | None] = relationship(back_populates="activity")
     shipment: Mapped["Shipment | None"] = relationship(back_populates="activity")
 
     def _label(self, status: str | None) -> str | None:

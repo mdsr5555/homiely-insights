@@ -1,21 +1,21 @@
 """Suppliers: one master list of goods suppliers and freight forwarders.
 
-Every role can view, add and edit suppliers. Super admins and admins can deactivate them;
-only super admins can delete one, and only if no order or shipment uses it (deactivate it
-otherwise, so old orders keep pointing at it). The server enforces all of this.
+Every role can view, add and edit suppliers, and add and rename supplier tags (goods suppliers
+only, usually the products they make). Super admins and admins can deactivate suppliers; only
+super admins can delete one (and only if no order or shipment uses it, otherwise deactivate
+it so old orders keep pointing at it) or delete a tag. The server enforces all of this.
 """
-import json
-
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
+from fastapi.responses import RedirectResponse
 from sqlalchemy import or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.auth import current_user, require
 from app.db import get_db
-from app.models import SUPPLIER_TYPES, Supplier, User
+from app.models import SUPPLIER_TYPES, Supplier, SupplierTag, User
 from app.services import idempotency
 from app.services.orders import supplier_in_use, supplier_used_anywhere
+from app.services.supplier_tags import TagError, delete_tag, rename_tag, set_tags, tags_with_counts
 from app.templating import flash, templates
 
 router = APIRouter(prefix="/suppliers", dependencies=[Depends(require("suppliers"))])
@@ -23,15 +23,31 @@ router = APIRouter(prefix="/suppliers", dependencies=[Depends(require("suppliers
 TEXT_FIELDS = ("name", "company", "address", "city", "country", "contact_person", "email", "phone", "website", "notes")
 # Column sizes (models.Supplier); anything not listed is 200.
 MAX_LENGTHS = {"address": 1000, "city": 100, "country": 100, "email": 320, "phone": 100, "website": 500, "notes": 5000}
+SORTS = {"name": "Name (A–Z)", "recent": "Recently added"}
 
 
 @router.get("")
-def suppliers_page(request: Request, q: str = "", type: str = "", show: str = "active", db: Session = Depends(get_db)):
-    stmt = select(Supplier).order_by(Supplier.active.desc(), Supplier.name)
+def suppliers_page(
+    request: Request,
+    q: str = "",
+    type: str = "",
+    show: str = "active",
+    tag: list[int] = Query([]),
+    sort: str = "name",
+    db: Session = Depends(get_db),
+):
+    stmt = select(Supplier).options(selectinload(Supplier.tags))
+    if sort == "recent":
+        stmt = stmt.order_by(Supplier.active.desc(), Supplier.created_at.desc(), Supplier.id.desc())
+    else:
+        sort = "name"
+        stmt = stmt.order_by(Supplier.active.desc(), Supplier.name)
     if type in SUPPLIER_TYPES:
         stmt = stmt.where(Supplier.type == type)
     if show == "active":
         stmt = stmt.where(Supplier.active.is_(True))
+    if tag:  # any of the chosen tags
+        stmt = stmt.where(Supplier.tags.any(SupplierTag.id.in_(tag)))
     if q.strip():
         like = q.strip()
         stmt = stmt.where(
@@ -46,11 +62,14 @@ def suppliers_page(request: Request, q: str = "", type: str = "", show: str = "a
     return templates.TemplateResponse(
         request,
         "suppliers.html",
-        {"suppliers": db.scalars(stmt).all(), "q": q, "type": type, "show": show, "types": SUPPLIER_TYPES},
+        {
+            "suppliers": db.scalars(stmt).all(), "q": q, "type": type, "show": show, "types": SUPPLIER_TYPES,
+            "tag_ids": tag, "sort": sort, "sorts": SORTS, "tags": tags_with_counts(db),
+        },
     )
 
 
-def _form_page(request: Request, supplier: Supplier | None, error: str | None = None, values: dict | None = None):
+def _form_page(request: Request, db: Session, supplier: Supplier | None, error: str | None = None, values: dict | None = None):
     return templates.TemplateResponse(
         request,
         "supplier_form.html",
@@ -59,14 +78,17 @@ def _form_page(request: Request, supplier: Supplier | None, error: str | None = 
             "v": values or {},
             "error": error,
             "types": SUPPLIER_TYPES,
+            # For the tag field's suggestions.
+            "all_tags": [t.name for t, _ in tags_with_counts(db)],
+            "timeline": sorted(supplier.activity, key=lambda a: a.id, reverse=True) if supplier else [],
         },
         status_code=400 if error else 200,
     )
 
 
 @router.get("/new")
-def new_supplier_page(request: Request, type: str = "goods"):
-    return _form_page(request, None, values={"type": type if type in SUPPLIER_TYPES else "goods", "active": True})
+def new_supplier_page(request: Request, type: str = "goods", db: Session = Depends(get_db)):
+    return _form_page(request, db, None, values={"type": type if type in SUPPLIER_TYPES else "goods", "active": True, "tags": []})
 
 
 def _apply(supplier: Supplier, form: dict) -> None:
@@ -103,12 +125,13 @@ class SupplierForm:
         phone: str = Form(""),
         website: str = Form(""),
         notes: str = Form(""),
+        tags: list[str] = Form([]),  # tag names (new ones are made); goods suppliers only
         form_token: str = Form(""),
     ):
         self.values = {
             "type": type, "name": name, "company": company, "address": address, "city": city,
             "country": country, "contact_person": contact_person, "email": email, "phone": phone,
-            "website": website, "notes": notes,
+            "website": website, "notes": notes, "tags": [t for t in tags if t.strip()],
         }
         self.token = form_token
 
@@ -124,38 +147,15 @@ def create_supplier(
     supplier = Supplier(active=True)
     try:
         _apply(supplier, form)
-    except ValueError as exc:
+        db.add(supplier)
+        set_tags(db, supplier, form["tags"], user)
+    except (ValueError, TagError) as exc:
         db.rollback()
-        return _form_page(request, None, str(exc), form)
-    db.add(supplier)
+        return _form_page(request, db, None, str(exc), form)
     db.flush()
     flash(request, f"Added {supplier.name}.")
     idempotency.done(db, f.token, "/suppliers")
     return RedirectResponse("/suppliers", status_code=303)
-
-
-@router.post("/quick")
-def quick_add_supplier(f: SupplierForm = Depends(), db: Session = Depends(get_db), user: User = Depends(current_user)):
-    """From the order form's "Add supplier" window: a goods supplier, returned as JSON. A
-    repeated click gets the same supplier back."""
-    if (again := idempotency.claim(db, f.token, user, "supplier:quick")) is not None:
-        try:
-            return json.loads(again)
-        except ValueError:
-            return JSONResponse({"error": "That was sent twice; reload the page."}, status_code=409)
-    form = dict(f.values)
-    form["type"] = "goods"
-    supplier = Supplier(active=True)
-    try:
-        _apply(supplier, form)
-    except ValueError as exc:
-        db.rollback()
-        return JSONResponse({"error": str(exc)}, status_code=400)
-    db.add(supplier)
-    db.flush()
-    result = {"id": supplier.id, "name": supplier.name}
-    idempotency.done(db, f.token, json.dumps(result))
-    return result
 
 
 def _get(db: Session, supplier_id: int) -> Supplier:
@@ -169,20 +169,28 @@ def _get(db: Session, supplier_id: int) -> Supplier:
 def edit_supplier_page(supplier_id: int, request: Request, db: Session = Depends(get_db)):
     supplier = _get(db, supplier_id)
     values = {name: getattr(supplier, name) or "" for name in TEXT_FIELDS}
-    values.update(type=supplier.type, active=supplier.active)
-    return _form_page(request, supplier, values=values)
+    values.update(type=supplier.type, active=supplier.active, tags=[t.name for t in supplier.tags])
+    return _form_page(request, db, supplier, values=values)
 
 
 @router.post("/{supplier_id}/edit")
-def edit_supplier(supplier_id: int, request: Request, f: SupplierForm = Depends(), db: Session = Depends(get_db)):
+def edit_supplier(
+    supplier_id: int, request: Request, f: SupplierForm = Depends(), db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    if (again := idempotency.claim(db, f.token, user, "supplier:edit")) is not None:
+        flash(request, idempotency.REPEAT_MESSAGE)
+        return RedirectResponse(again, status_code=303)
     supplier = _get(db, supplier_id)
     form = dict(f.values)
     try:
         _apply(supplier, form)
-    except ValueError as exc:
+        set_tags(db, supplier, form["tags"], user)
+    except (ValueError, TagError) as exc:
         db.rollback()
-        return _form_page(request, db.get(Supplier, supplier_id), str(exc), form)
+        return _form_page(request, db, db.get(Supplier, supplier_id), str(exc), form)
     flash(request, f"Saved {supplier.name}.")
+    idempotency.done(db, f.token, "/suppliers")
     return RedirectResponse("/suppliers", status_code=303)
 
 
@@ -219,3 +227,41 @@ def delete_supplier(
     db.delete(supplier)
     flash(request, f"Deleted {supplier.name}.")
     return RedirectResponse("/suppliers", status_code=303)
+
+
+# ---------------------------------------------------------------- tags
+
+
+def _get_tag(db: Session, tag_id: int) -> SupplierTag:
+    tag = db.get(SupplierTag, tag_id)
+    if tag is None:
+        raise HTTPException(status_code=404, detail="Tag not found")
+    return tag
+
+
+@router.post("/tags/{tag_id}/rename")
+def rename_supplier_tag(
+    tag_id: int, request: Request, name: str = Form(""), db: Session = Depends(get_db), user: User = Depends(current_user)
+):
+    """Everyone who can edit suppliers: rename a tag (on every supplier that has it)."""
+    tag = _get_tag(db, tag_id)
+    try:
+        old = rename_tag(db, tag, name, user)
+    except TagError as exc:
+        db.rollback()
+        flash(request, str(exc), "error")
+    else:
+        flash(request, f"Renamed the tag \"{old}\" to \"{tag.name}\".")
+    return RedirectResponse("/suppliers#tags", status_code=303)
+
+
+@router.post("/tags/{tag_id}/delete")
+def delete_supplier_tag(
+    tag_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("delete_supplier_tags"))
+):
+    """Super admins: delete a tag. It's taken off its suppliers, which stay."""
+    tag = _get_tag(db, tag_id)
+    name = tag.name
+    count = delete_tag(db, tag, user)
+    flash(request, f"Deleted the tag \"{name}\"" + (f" and took it off {count} supplier{'s' if count != 1 else ''}." if count else "."))
+    return RedirectResponse("/suppliers#tags", status_code=303)

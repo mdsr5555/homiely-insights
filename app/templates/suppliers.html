@@ -12,7 +12,7 @@
 
 {# Works without JavaScript (press Enter); with htmx the list updates as you type. #}
 <form method="get" action="/suppliers" role="search" class="flex flex-wrap items-center gap-2 mb-4"
-      hx-get="/suppliers" hx-trigger="input changed delay:300ms from:#q, change from:#type, change from:#show, submit"
+      hx-get="/suppliers" hx-trigger="input changed delay:300ms from:#q, change, submit"
       hx-target="#supplier-list" hx-select="#supplier-list" hx-swap="outerHTML" hx-push-url="true">
   <label class="relative flex-1 min-w-[12rem]">
     <span class="sr-only">Search</span>
@@ -29,6 +29,26 @@
     <select id="show" name="show" class="h-10 rounded-full border border-slate-300 bg-white px-3 text-sm">
       <option value="active" {{ 'selected' if show == 'active' }}>Active only</option>
       <option value="all" {{ 'selected' if show == 'all' }}>Include deactivated</option>
+    </select></label>
+  {# Tags: any of the ticked ones. #}
+  <details class="relative" id="tag-filter">
+    <summary class="list-none h-10 inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 text-sm cursor-pointer">
+      Tags{% if tag_ids %} <span class="rounded-full bg-emerald-600 text-white text-[11px] px-1.5">{{ tag_ids|length }}</span>{% endif %} ▾
+    </summary>
+    <div class="absolute right-0 z-20 mt-1 w-64 max-h-72 overflow-auto rounded-xl border border-slate-200 bg-white shadow-lg p-2 grid gap-0.5">
+      {% for t, count in tags %}
+      <label class="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-slate-50 cursor-pointer">
+        <input type="checkbox" name="tag" value="{{ t.id }}" {{ 'checked' if t.id in tag_ids }} class="accent-emerald-600">
+        <span class="flex-1 min-w-0 truncate">{{ t.name }}</span><span class="text-xs text-slate-400 tabular-nums">{{ count }}</span>
+      </label>
+      {% else %}
+      <p class="px-2 py-1.5 text-sm text-slate-500">No tags yet: add them on a goods supplier.</p>
+      {% endfor %}
+    </div>
+  </details>
+  <label><span class="sr-only">Sort</span>
+    <select id="sort" name="sort" class="h-10 rounded-full border border-slate-300 bg-white px-3 text-sm">
+      {% for value, label in sorts.items() %}<option value="{{ value }}" {{ 'selected' if value == sort }}>{{ label }}</option>{% endfor %}
     </select></label>
   <noscript><button class="h-10 rounded-full border border-slate-300 px-4 text-sm">Apply</button></noscript>
 </form>
@@ -48,6 +68,11 @@
         <p class="text-sm text-slate-600 break-words">
           {{ [s.company, s.contact_person, [s.city, s.country]|select|join(', ')]|select|join(' · ') or 'No details yet' }}
         </p>
+        {% if s.type == 'goods' and s.tags %}
+        <div class="mt-1 flex flex-wrap gap-1" data-supplier-tags>
+          {% for t in s.tags %}<a href="/suppliers?tag={{ t.id }}" class="rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 text-[11px] hover:bg-emerald-100">{{ t.name }}</a>{% endfor %}
+        </div>
+        {% endif %}
         <p class="text-xs text-slate-500 break-words">
           {% if s.email %}<a href="mailto:{{ s.email }}" class="underline">{{ s.email }}</a>{% endif %}
           {% if s.phone %}{{ ' · ' if s.email }}{{ s.phone }}{% endif %}
@@ -75,9 +100,37 @@
   </ul>
   {% else %}
   <div class="rounded-xl bg-white border border-slate-200 p-6 text-center text-slate-500">
-    {% if q or type or show == 'all' %}No suppliers match. <a href="/suppliers" class="text-emerald-700 underline">Clear the filters</a>
+    {% if q or type or show == 'all' or tag_ids %}No suppliers match. <a href="/suppliers" class="text-emerald-700 underline">Clear the filters</a>
     {% else %}No suppliers yet. <a href="/suppliers/new" class="text-emerald-700 underline">Add your first supplier</a>{% endif %}
   </div>
   {% endif %}
 </div>
+
+{# ---------------- Manage tags ---------------- #}
+<section id="tags" class="mt-6">
+  <h2 class="text-lg font-semibold mb-1">Manage tags</h2>
+  <p class="text-sm text-slate-500 mb-2">Tags label goods suppliers, usually with the products they make. Add them on a supplier's form; rename them here{% if can(me, 'delete_supplier_tags') %} or delete them (the suppliers stay, they just lose the tag){% endif %}.</p>
+  {% if tags %}
+  <ul class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100">
+    {% for t, count in tags %}
+    <li class="flex flex-wrap items-center gap-2 px-3 sm:px-4 py-2" data-tag-row="{{ t.id }}">
+      <form method="post" action="/suppliers/tags/{{ t.id }}/rename" class="flex flex-1 min-w-[14rem] items-center gap-2">
+        <label class="flex-1 min-w-0"><span class="sr-only">Name of the tag {{ t.name }}</span>
+          <input name="name" value="{{ t.name }}" maxlength="100" required class="w-full rounded-lg border border-slate-300 px-3 text-sm bg-white"></label>
+        <button class="rounded-lg border border-slate-300 px-3 text-sm hover:bg-slate-50">Rename</button>
+      </form>
+      <a href="/suppliers?tag={{ t.id }}" class="text-xs text-slate-500 underline tabular-nums">{{ count }} supplier{{ 's' if count != 1 }}</a>
+      {% if can(me, 'delete_supplier_tags') %}
+      <form method="post" action="/suppliers/tags/{{ t.id }}/delete"
+            onsubmit='return confirm({{ ("Delete the tag \"" ~ t.name ~ "\"? " ~ (count ~ " supplier" ~ ("s" if count != 1 else "") ~ " use" ~ ("" if count != 1 else "s") ~ " it; it will be taken off them (the suppliers stay).") )|tojson }})'>
+        <button class="p-2 rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700" title="Delete the tag {{ t.name }}" aria-label="Delete the tag {{ t.name }}">{{ icon('trash', 'w-4 h-4') }}</button>
+      </form>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="rounded-xl bg-white border border-slate-200 p-4 text-sm text-slate-500">No tags yet.</p>
+  {% endif %}
+</section>
 {% endblock %}

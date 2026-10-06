@@ -48,6 +48,7 @@ PERMISSIONS = {
     "suppliers": {"super_admin", "admin", "inventory_manager"},  # Suppliers: view, add, edit
     "deactivate_suppliers": {"super_admin", "admin"},
     "delete_suppliers": {"super_admin"},  # only if no order or shipment uses it
+    "delete_supplier_tags": {"super_admin"},  # delete a supplier tag (the suppliers stay)
     "company_profile": {"super_admin"},  # Settings -> Company profile (the buyer on agreements)
 }
 

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import activity_timeline %}
 {% block title %}{{ supplier.name if supplier else 'Add supplier' }} · Homiely Insights{% endblock %}
 {% block content %}
 {% macro field(name, label, type="text", maxlength=200, required=false, hint=none, autocomplete="off") %}
@@ -22,7 +23,7 @@
     <div class="flex flex-wrap gap-2">
       {% for value, label in types.items() %}
       <label class="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 cursor-pointer has-[:checked]:border-emerald-500 has-[:checked]:bg-emerald-50">
-        <input type="radio" name="type" value="{{ value }}" {{ 'checked' if v.get('type', 'goods') == value }} required class="accent-emerald-600">
+        <input type="radio" name="type" value="{{ value }}" {{ 'checked' if v.get('type', 'goods') == value }} required class="accent-emerald-600" data-supplier-type>
         {{ label }}
       </label>
       {% endfor %}
@@ -41,6 +42,24 @@
   {{ field("phone", "Phone / WeChat", maxlength=100) }}
   {{ field("website", "Website / Alibaba link", type="url", maxlength=500, hint="Starts with https://") }}
 
+  {# Tags (goods suppliers only): type to search the existing ones, or create a new one. #}
+  <div class="sm:col-span-2 min-w-0 relative" id="tags-field" {{ 'hidden' if v.get('type', 'goods') != 'goods' }}>
+    <span class="text-sm text-slate-600" id="tags-label">Tags</span>
+    <div class="mt-1 flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2 py-1" data-tag-box>
+      {% for t in v.get('tags', []) %}
+      <span class="inline-flex items-center gap-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 pl-2 pr-1 text-xs" data-tag-chip>
+        <span data-tag-name>{{ t }}</span><input type="hidden" name="tags" value="{{ t }}">
+        <button type="button" data-tag-remove class="rounded-full w-5 h-5 !min-h-0 leading-none hover:bg-emerald-100" aria-label="Remove {{ t }}">×</button>
+      </span>
+      {% endfor %}
+      <input id="tag-input" type="text" autocomplete="off" maxlength="100" placeholder="Type to search or create a tag…"
+             role="combobox" aria-expanded="false" aria-controls="tag-options" aria-labelledby="tags-label"
+             class="flex-1 min-w-[10rem] border-0 bg-transparent px-1 text-base sm:text-sm focus:outline-none">
+    </div>
+    <ul id="tag-options" role="listbox" hidden class="absolute z-20 mt-1 w-full max-h-64 overflow-auto rounded-lg border border-slate-200 bg-white shadow-lg py-1 text-sm"></ul>
+    <span class="block text-xs text-slate-500 mt-0.5">Usually the products they make, e.g. "Rugs" or "Bread proofing basket". Freight forwarders don't have tags.</span>
+  </div>
+
   <label class="block min-w-0 sm:col-span-2">
     <span class="text-sm text-slate-600">Notes</span>
     <textarea name="notes" rows="3" maxlength="5000" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base">{{ v.get('notes', '') }}</textarea>
@@ -52,4 +71,86 @@
     {% if supplier %}<span class="text-xs text-slate-500 ml-auto">{{ 'Active' if supplier.active else 'Deactivated' }}: change this from the Suppliers list.</span>{% endif %}
   </div>
 </form>
+
+{% if supplier and timeline %}
+<div class="max-w-3xl mt-4">{{ activity_timeline(timeline, 8) }}</div>
+{% endif %}
+
+<script>
+(function () {
+  const field = document.getElementById("tags-field");
+  const box = field.querySelector("[data-tag-box]");
+  const input = document.getElementById("tag-input");
+  const list = document.getElementById("tag-options");
+  const allTags = {{ all_tags|tojson }};
+  let active = -1;
+
+  // Freight forwarders don't have tags.
+  document.querySelectorAll("[data-supplier-type]").forEach((r) => r.addEventListener("change", () => {
+    field.hidden = r.value !== "goods" && r.checked;
+  }));
+
+  const chosen = () => [...box.querySelectorAll("[data-tag-name]")].map((s) => s.textContent.trim().toLowerCase());
+  function addTag(name) {
+    name = name.replace(/\s+/g, " ").trim();
+    if (!name || chosen().includes(name.toLowerCase())) { input.value = ""; close(); return; }
+    const chip = document.createElement("span");
+    chip.className = "inline-flex items-center gap-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 pl-2 pr-1 text-xs";
+    chip.setAttribute("data-tag-chip", "");
+    const label = document.createElement("span"); label.setAttribute("data-tag-name", ""); label.textContent = name;
+    const hidden = document.createElement("input"); hidden.type = "hidden"; hidden.name = "tags"; hidden.value = name;
+    const remove = document.createElement("button"); remove.type = "button"; remove.setAttribute("data-tag-remove", "");
+    remove.className = "rounded-full w-5 h-5 !min-h-0 leading-none hover:bg-emerald-100"; remove.textContent = "×";
+    remove.setAttribute("aria-label", "Remove " + name);
+    chip.append(label, hidden, remove);
+    box.insertBefore(chip, input);
+    input.value = "";
+    close();
+  }
+  function close() { list.hidden = true; input.setAttribute("aria-expanded", "false"); active = -1; }
+  function render() {
+    const text = input.value.replace(/\s+/g, " ").trim();
+    const have = chosen();
+    const matches = allTags.filter((t) => !have.includes(t.toLowerCase()) && t.toLowerCase().includes(text.toLowerCase())).slice(0, 8);
+    const exact = allTags.some((t) => t.toLowerCase() === text.toLowerCase()) || have.includes(text.toLowerCase());
+    list.innerHTML = "";
+    matches.forEach((t) => {
+      const li = document.createElement("li");
+      li.setAttribute("role", "option"); li.dataset.value = t; li.textContent = t;
+      li.className = "px-3 py-2 cursor-pointer hover:bg-emerald-50";
+      list.appendChild(li);
+    });
+    if (text && !exact) {
+      const li = document.createElement("li");
+      li.setAttribute("role", "option"); li.dataset.value = text; li.dataset.create = "1";
+      li.className = "px-3 py-2 cursor-pointer text-emerald-700 hover:bg-emerald-50";
+      li.textContent = "+ Create tag “" + text + "”";
+      list.appendChild(li);
+    }
+    active = list.children.length ? 0 : -1;
+    highlight();
+    list.hidden = !list.children.length;
+    input.setAttribute("aria-expanded", String(!list.hidden));
+  }
+  function highlight() {
+    [...list.children].forEach((li, i) => { li.classList.toggle("bg-emerald-50", i === active); li.setAttribute("aria-selected", String(i === active)); });
+  }
+  input.addEventListener("input", render);
+  input.addEventListener("focus", render);
+  input.addEventListener("keydown", (e) => {
+    const items = [...list.children];
+    if (e.key === "ArrowDown") { e.preventDefault(); if (list.hidden) render(); active = Math.min(active + 1, items.length - 1); highlight(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); active = Math.max(active - 1, 0); highlight(); }
+    else if (e.key === "Enter") { e.preventDefault(); if (items[active]) addTag(items[active].dataset.value); else if (input.value.trim()) addTag(input.value); }
+    else if (e.key === "Escape") { close(); }
+    else if (e.key === "Backspace" && !input.value) { const last = box.querySelectorAll("[data-tag-chip]"); if (last.length) last[last.length - 1].remove(); }
+  });
+  list.addEventListener("mousedown", (e) => { const li = e.target.closest("li"); if (li) { e.preventDefault(); addTag(li.dataset.value); input.focus(); } });
+  box.addEventListener("click", (e) => {
+    const remove = e.target.closest("[data-tag-remove]");
+    if (remove) remove.closest("[data-tag-chip]").remove(); else input.focus();
+  });
+  input.addEventListener("blur", () => setTimeout(close, 100));
+})();
+</script>
 {% endblock %}
