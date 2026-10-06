@@ -35,6 +35,7 @@ PERMISSIONS = {
     # payment dates (read-only for inventory managers).
     "edit_commercials": {"super_admin", "admin"},
     "cancel_orders": {"super_admin", "admin"},
+    "complete_with_shortfall": {"super_admin", "admin"},  # complete although units are missing, with a reason
     "remove_attachments": {"super_admin", "admin"},
     "change_order_status": {"super_admin", "admin"},  # Change status (admins: forwards only)
     "move_order_backwards": {"super_admin"},  # ...backwards too, or reopen a cancelled order

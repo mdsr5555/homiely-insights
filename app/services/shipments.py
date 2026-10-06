@@ -487,6 +487,12 @@ def _test_order_ids():
     return select(PurchaseOrder.id).where(PurchaseOrder.is_test.is_(True))
 
 
+def _off_the_way_order_ids():
+    """Orders whose shipments aren't on their way any more: test orders, and completed ones (a
+    "Complete with shortfall" can leave legs never received; those units aren't coming)."""
+    return select(PurchaseOrder.id).where(or_(PurchaseOrder.is_test.is_(True), PurchaseOrder.status == "completed"))
+
+
 
 def transit_units(session: Session, sku_ids: Sequence[int]) -> dict[int, int]:
     """sku_id -> units on legs not yet received (of shipments not cancelled), except Amazon
@@ -505,7 +511,7 @@ def transit_units(session: Session, sku_ids: Sequence[int]) -> dict[int, int]:
             ShipmentLine.sku_id.in_(sku_ids),
             ShipmentLeg.status.in_(TRANSIT_STATUSES),
             Shipment.status != "cancelled",
-            Shipment.order_id.not_in(_test_order_ids()),
+            Shipment.order_id.not_in(_off_the_way_order_ids()),
         )
     )
     for sku_id, units, destination, fba_id, amazon_status in rows:
@@ -556,7 +562,7 @@ def missing_fba_ids(session: Session, sku_ids: Sequence[int]) -> dict[int, list[
             ShipmentLine.sku_id.in_(sku_ids),
             ShipmentLeg.status.in_(TRANSIT_STATUSES),
             Shipment.status != "cancelled",
-            Shipment.order_id.not_in(_test_order_ids()),
+            Shipment.order_id.not_in(_off_the_way_order_ids()),
             ShipmentLeg.destination.in_(AMAZON_DESTINATIONS),
             ShipmentLeg.fba_shipment_id.is_(None),
         )
@@ -617,7 +623,7 @@ def shipments_for_sku(session: Session, sku_id: int) -> list[tuple[Shipment, int
         .join(ShipmentLine, ShipmentLine.leg_id == ShipmentLeg.id)
         .where(
             ShipmentLine.sku_id == sku_id, ShipmentLeg.status.in_(TRANSIT_STATUSES), Shipment.status != "cancelled",
-            Shipment.order_id.not_in(_test_order_ids()),
+            Shipment.order_id.not_in(_off_the_way_order_ids()),
         )
         .group_by(Shipment.id)
         .order_by(Shipment.eta.is_(None), Shipment.eta, Shipment.id)

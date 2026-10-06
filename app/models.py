@@ -1,5 +1,6 @@
 """SQLAlchemy models. See PLAN.md section 6."""
 import datetime as dt
+import json
 from decimal import Decimal
 
 from sqlalchemy import (
@@ -464,6 +465,10 @@ class PurchaseOrder(Base):
     # out of Stock, Production, Transit, forecasts and the Overview.
     is_test: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     test_reason: Mapped[str | None] = mapped_column(Text)
+    # "Complete with shortfall" (admins): the reason, and per SKU the units never shipped or
+    # received (a JSON list of {"sku", "not_shipped", "not_received"}).
+    shortfall: Mapped[str | None] = mapped_column(Text)
+    shortfall_reason: Mapped[str | None] = mapped_column(Text)
     expected_ready_date: Mapped[dt.date | None] = mapped_column(Date)
     notes: Mapped[str | None] = mapped_column(Text)
     packaging_notes: Mapped[str | None] = mapped_column(Text)
@@ -559,6 +564,15 @@ class PurchaseOrder(Base):
     def planned_destinations(self) -> list[str]:
         """Destinations with units in the planned split (amazon_uk, amazon_fr, private_uk)."""
         return [d for d in SHIPMENT_DESTINATIONS if any((line.planned_for(d) or 0) > 0 for line in self.lines)]
+
+    @property
+    def shortfall_items(self) -> list[dict]:
+        """What a "Complete with shortfall" left unshipped or unreceived, per SKU."""
+        try:
+            items = json.loads(self.shortfall or "[]")
+        except ValueError:
+            return []
+        return items if isinstance(items, list) else []
 
     @property
     def ddp_all_received(self) -> bool:
