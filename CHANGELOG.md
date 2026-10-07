@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.4.0 (2026-10-07)
 
 - **Backups** (`scripts/backup.sh <env>`): the database (compressed `pg_dump`) and the uploaded
   files, in `/opt/backups/<env>/<date_time>/` with checksums; production's are also copied to
@@ -38,6 +38,7 @@
   down and up again on an empty Postgres; pip-audit, Bandit, Gitleaks and Trivy. Dependabot
   for Python packages, the Docker image and the Actions. `main` changes by pull request.
 - Migration `0019` (`users.mail_blocked`).
+- WeasyPrint 70 (a security fix for the PDF library).
 
 ## v0.3.0 (2026-10-06)
 
