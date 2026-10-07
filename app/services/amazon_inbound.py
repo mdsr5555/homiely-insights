@@ -174,7 +174,9 @@ def shipment_issues(s, eta: date | None, today: date) -> list[Issue]:
     if eta and eta < today and (status in NOT_SHIPPED or status in ON_THE_WAY):
         late = (today - eta).days
         issues.append(Issue(OVERDUE, label="Overdue", text=f"Overdue: the ETA was {fmt(eta)} ({late} day{'s' if late != 1 else ''} ago) and Amazon hasn't started receiving."))
-    if status in ON_THE_WAY and s.has_tracking is False:
+    # Not shipped yet or on its way, with no tracking: both pills show for a Working shipment
+    # without tracking; with tracking entered it's only "Not shipped".
+    if (status in ON_THE_WAY or status in NOT_SHIPPED) and s.has_tracking is False:
         if s.tracking_kind == "ltl":
             issues.append(Issue(MISSING_TRACKING, "Missing tracking: no PRO or bill of lading number for this freight shipment.", "Missing tracking IDs"))
         else:
