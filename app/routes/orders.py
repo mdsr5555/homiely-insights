@@ -905,7 +905,7 @@ def _action(request: Request, db: Session, order_id: int, action: str, user: Use
     else:
         comment = asana.status_comment(order, old, _who(user))
     warning = _asana(order, comment, user)
-    if not warning and order.asana_task_gid and order.status in asana.DONE_STATUSES:
+    if not warning and order.asana_task_gid and asana.task_done(order):
         log(order, "asana", "Asana task completed", user)
     _done(request, done.format(po=order.po_number), warning)
     return RedirectResponse(f"/orders/{order.id}", status_code=303)
@@ -941,7 +941,7 @@ def complete_with_shortfall(
     log(order, "change", f"Completed with shortfall ({missing}). Reason: {reason}", user)
     comment = asana.completed_comment(order, _who(user)) + f"\nCompleted with shortfall: {missing}. Reason: {reason}"
     warning = _asana(order, comment, user)
-    if not warning and order.asana_task_gid:
+    if not warning and order.asana_task_gid and asana.task_done(order):
         log(order, "asana", "Asana task completed", user)
     _done(request, f"{order.po_number} is completed with a shortfall ({missing}).", warning)
     return back

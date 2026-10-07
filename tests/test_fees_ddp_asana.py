@@ -356,16 +356,17 @@ def test_one_asana_task_follows_the_order_to_completion(logged_in, db, asana_on)
     assert "Asana task completed" in [a.message for a in order.activity]
 
 
-def test_cancelling_ticks_the_task_off_and_moving_back_reopens_it(logged_in, db, asana_on):
+def test_cancelling_never_ticks_the_task_off(logged_in, db, asana_on):
     orange, *_ = seed(db)
+    asana_on.sections = [{"gid": "s5", "name": "Cancelled"}, {"gid": "s6", "name": "Done"}]
     order = start_order(logged_in, db, [(orange, 10)])
     asana_on.calls.clear()
     logged_in.post(f"/orders/{order.id}/cancel")
     assert asana_on.comments() == ["PO-2026-001: Finding supplier → Cancelled (by Olivia Owner)."]
-    assert calls(asana_on, "PUT /tasks/task99")[-1]["completed"] is True
-    asana_on.calls.clear()
-    logged_in.post(f"/orders/{order.id}/status", data={"status": "finding_supplier"})  # super admin reopens it
     assert calls(asana_on, "PUT /tasks/task99")[-1]["completed"] is False
+    assert calls(asana_on, "POST /sections/s5/addTask") == [{"task": "task99"}]  # its status's section, not Done
+    assert not calls(asana_on, "POST /sections/s6/addTask")
+    assert "Asana task completed" not in [a.message for a in fresh(db, order.id).activity]
 
 
 def test_asana_comments_that_fail_wait_for_retry(logged_in, db, asana_on):

@@ -74,6 +74,9 @@ class Settings(BaseSettings):
     asana_pat: SecretStr = SecretStr("")  # a personal access token
     asana_workspace_gid: str = ""
     asana_project_gid: str = ""
+    # The project section a finished order's task moves to. Blank: one called "Done" or
+    # "Completed" (ignoring case), if the project has one.
+    asana_done_section: str = ""
     # Default: on in production only. Elsewhere set ASANA_ENABLED=true and a sandbox
     # project's ASANA_PROJECT_GID, so a test copy never touches the real tasks.
     asana_enabled: bool | None = None

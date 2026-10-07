@@ -1,12 +1,16 @@
 """Asana: one task per order, from Finding supplier to Completed.
 
 The task ("Source: …") is made when an order is created, for whoever is finding the
-supplier. It stays open until the order is completed (or cancelled), and the app comments on
-it at every stage: submitted (supplier, incoterm, lines, total, ready date), ready for
-shipment, each shipment created or changed (with every destination), each destination
-received, and completed (a summary, then the task is ticked off). Its description keeps an
-up-to-date "Shipments" section. If the project has sections named like the order statuses
-("In production", "Ready for shipment", …), the task moves to the matching one.
+supplier. The app comments on it at every stage: submitted (supplier, incoterm, lines, total,
+ready date), ready for shipment, each shipment created or changed (with every destination),
+each destination received, and completed (a summary). Its description keeps an up-to-date
+"Shipments" section. If the project has sections named like the order statuses ("In
+production", "Ready for shipment", …), the task moves to the matching one.
+
+The task is ticked off, and moved to the project's Done section (ASANA_DONE_SECTION, or a
+section called "Done" or "Completed", ignoring case), only when the order is really finished
+(`task_done`): Completed, with every shipment / delivery received or a shortfall recorded.
+Never at an earlier step, nor for a cancelled order or one forced to Completed for testing.
 
 Configured with ASANA_PAT, ASANA_WORKSPACE_GID and ASANA_PROJECT_GID. Asana never blocks an
 order: if it isn't set up or a call fails, the problem is stored on the order
@@ -27,8 +31,21 @@ log = logging.getLogger(__name__)
 
 API = "https://app.asana.com/api/1.0"
 TIMEOUT_SECONDS = 15
-# The task is ticked off in these statuses (and re-opened if the order moves back).
-DONE_STATUSES = ("completed", "cancelled")
+# Section names that count as "Done" when ASANA_DONE_SECTION isn't set (ignoring case).
+DONE_SECTIONS = ("done", "completed")
+
+
+def task_done(order: PurchaseOrder) -> bool:
+    """Should the order's task be ticked off? Only once the order is Completed and every unit
+    is accounted for: all its shipments (DDP: deliveries) received, or completed with a
+    recorded shortfall. Re-opened if the order moves back."""
+    if order.status != "completed":
+        return False
+    if order.shortfall_reason:
+        return True
+    from app.services.completion import completion_problems  # avoid an import loop
+
+    return not completion_problems(order)
 
 
 class AsanaError(RuntimeError):
@@ -231,12 +248,24 @@ def _assignee_gid(email: str) -> str | None:
         return None
 
 
+def _wanted_sections(order: PurchaseOrder) -> tuple[str, ...]:
+    """Section names (lower case) the task belongs in now; empty: leave it where it is."""
+    if task_done(order):
+        configured = get_settings().asana_done_section.strip().lower()
+        return (configured,) if configured else DONE_SECTIONS
+    if order.status == "completed":
+        return ()  # forced to Completed with units missing (testing): not "Done"
+    return (order.status_label.strip().lower(),)
+
+
 def _move_to_section(order: PurchaseOrder) -> None:
-    """Put the task in the project section named like the order's status, if there is one."""
+    """Put the task in the project section for the order's status, if there is one."""
+    wanted = _wanted_sections(order)
+    if not wanted:
+        return
     sections = _request("GET", f"/projects/{get_settings().asana_project_gid}/sections", params={"opt_fields": "name"})
-    wanted = order.status_label.strip().lower()
     for section in sections if isinstance(sections, list) else []:
-        if (section.get("name") or "").strip().lower() == wanted:
+        if (section.get("name") or "").strip().lower() in wanted:
             _request("POST", f"/sections/{section['gid']}/addTask", {"task": order.asana_task_gid})
             return
 
@@ -295,8 +324,8 @@ def _set_pending(order: PurchaseOrder, comments: list[str]) -> None:
 
 def update(order: PurchaseOrder, comment: str | None = None) -> str | None:
     """Comment on the order's task (with any comments that didn't go before), refresh its
-    description, move it to its status's section, and tick it off (or re-open it) to match
-    the order. Never raises: returns a warning, also stored in `asana_error`, if Asana
+    description, move it to its status's section, and tick it off (or re-open it) as
+    `task_done` says. Never raises: returns a warning, also stored in `asana_error`, if Asana
     didn't take it; the comments are kept for Retry Asana."""
     if not configured():
         return None  # the order already says Asana isn't set up
@@ -311,7 +340,7 @@ def update(order: PurchaseOrder, comment: str | None = None) -> str | None:
         while pending:
             _request("POST", f"/tasks/{gid}/stories", {"text": pending[0]})
             pending.pop(0)
-        _request("PUT", f"/tasks/{gid}", {"notes": full_notes(order), "completed": order.status in DONE_STATUSES})
+        _request("PUT", f"/tasks/{gid}", {"notes": full_notes(order), "completed": task_done(order)})
         _move_to_section(order)
     except AsanaError as exc:
         log.warning("Asana update for %s failed: %s", order.po_number, exc)
