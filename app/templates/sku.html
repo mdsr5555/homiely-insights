@@ -108,6 +108,32 @@
   {{ channel_sales_table(sales_by_channel) }}
 </section>
 
+{# ---------------- Returns (last 90 days, and the latest ones) ---------------- #}
+<section id="sku-returns" class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
+  <div class="flex flex-wrap items-baseline justify-between gap-2 mb-1">
+    <h2 class="text-sm font-medium text-slate-500">Returns</h2>
+    <a href="/returns?sku={{ sku.seller_sku|urlencode }}&amp;days=365" class="text-xs text-emerald-800 underline">All its returns</a>
+  </div>
+  <p class="text-sm">
+    Last {{ returns.days }} days: <strong class="tabular-nums">{{ returns.returned|num }}</strong> returned
+    {% if returns.rate is not none %}of {{ returns.sold|num }} sold, a <strong class="tabular-nums">{{ returns.rate }}%</strong> return rate{% else %}(no sales to compare with){% endif %}.
+  </p>
+  {% if returns.latest %}
+  <ul class="mt-2 divide-y divide-slate-100 text-sm">
+    {% for r in returns.latest %}
+    <li class="py-1.5">
+      <span class="tabular-nums text-slate-500">{{ r.return_date|shortdate }}</span>
+      <span class="rounded-full bg-slate-100 px-1.5 text-[11px]">{{ r.marketplace }} · {{ r.channel|upper }}</span>
+      × {{ r.quantity }} · {{ reason_label(r.reason) }} · {{ disposition_label(r.disposition) }}
+      {% if r.comment %}<span class="block text-xs text-slate-700 italic break-words">“{{ r.comment }}”</span>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="text-xs text-slate-500 mt-1">No returns recorded.</p>
+  {% endif %}
+</section>
+
 <section id="forecast" class="rounded-xl bg-white border border-slate-200 p-4 mt-4">
   <h2 class="text-lg font-semibold mb-3">Forecast</h2>
   {# Without JavaScript this reloads the page with ?days=...; with htmx only the result updates. #}

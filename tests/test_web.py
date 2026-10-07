@@ -113,9 +113,8 @@ def test_nav_tabs_and_active_highlight(logged_in, db):
 def test_tabs_and_settings_gear(logged_in, db):
     html = logged_in.get("/stock").text
     nav = html.split('aria-label="Main"')[1].split("</nav>")[0]
-    assert [t for t in ["Stock", "Products", "Shipments", "Orders", "Production", "Settings"] if f">{t}</a>" in nav] == [
-        "Stock", "Products", "Shipments", "Orders"
-    ]
+    tabs = ["Stock", "Products", "Shipments", "Returns", "Orders", "Production", "Settings"]
+    assert [t for t in tabs if f">{t}</a>" in nav] == ["Stock", "Products", "Shipments", "Returns", "Orders"]
     assert 'aria-label="Sections"' in html  # compact menu for very narrow phones
     # Settings and Suppliers live in the account menu, above Log out (no gear in the top bar).
     assert 'aria-label="Settings"' not in html

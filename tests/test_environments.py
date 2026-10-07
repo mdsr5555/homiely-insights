@@ -110,7 +110,7 @@ def test_scheduled_amazon_syncs_only_where_switched_on(as_env):
     from datetime import datetime
 
     now = datetime(2026, 10, 7, 9)
-    for env, enabled, expected in [("prod", None, 3), ("dev", None, 0), ("dev", True, 3), ("prod", False, 0)]:
+    for env, enabled, expected in [("prod", None, 4), ("dev", None, 0), ("dev", True, 4), ("prod", False, 0)]:
         scheduler = FakeScheduler()
         add_jobs(scheduler, as_env(env, sync_enabled=enabled), now)
         assert len(scheduler.ids) == expected, (env, enabled)

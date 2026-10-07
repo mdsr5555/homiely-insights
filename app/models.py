@@ -1191,3 +1191,37 @@ class AmazonInboundShipment(Base):
     source: Mapped[str] = mapped_column(String(12))  # "2024-03-20" or "v0"
     updated_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))  # Amazon's last change
     checked_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
+
+
+RETURN_CHANNELS = ("fba", "fbm")
+
+
+class AmazonReturn(Base):
+    """One customer return from Amazon's returns reports (FBA and FBM), synced daily for the
+    RETURNS_MARKETPLACES. No buyer details are kept: no name, address or order number, only
+    what was returned, when, why, its condition and the customer's comment."""
+
+    __tablename__ = "amazon_returns"
+    __table_args__ = (
+        Index("ix_amazon_returns_date", "marketplace", "return_date"),
+        Index("ix_amazon_returns_sku", "sku_id"),
+        CheckConstraint(_in("marketplace", MARKETPLACES), name="return_marketplace_valid"),
+        CheckConstraint(_in("channel", RETURN_CHANNELS), name="return_channel_valid"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    marketplace: Mapped[str] = mapped_column(String(2))
+    channel: Mapped[str] = mapped_column(String(3))  # fba / fbm
+    return_date: Mapped[dt.date] = mapped_column(Date)  # local (UK) day
+    # Our SKU when it matches (by seller SKU, else ASIN); the report's SKU is always kept.
+    sku_id: Mapped[int | None] = mapped_column(ForeignKey("skus.id", ondelete="SET NULL"))
+    seller_sku: Mapped[str] = mapped_column(String(100))
+    asin: Mapped[str | None] = mapped_column(String(20))
+    quantity: Mapped[int] = mapped_column(Integer, default=1)
+    reason: Mapped[str | None] = mapped_column(String(200))  # Amazon's code (FBA) or text (FBM)
+    disposition: Mapped[str | None] = mapped_column(String(40))  # SELLABLE, DEFECTIVE… (FBA only)
+    status: Mapped[str | None] = mapped_column(String(100))
+    comment: Mapped[str | None] = mapped_column(Text)  # the customer's own words
+    synced_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    sku: Mapped["Sku | None"] = relationship()

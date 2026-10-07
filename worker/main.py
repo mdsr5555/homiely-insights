@@ -1,7 +1,7 @@
 """Worker entry point: runs scheduled jobs (PLAN.md section 7).
 
     python -m worker.main          run the schedule (the worker container)
-    python -m worker.main --once   one sync now (listings, stock, sales), then stop; works
+    python -m worker.main --once   one sync now (listings, stock, sales, returns), then stop; works
                                    anywhere, e.g. in dev where the schedule is off
 
 The Amazon syncs only run on a schedule where SYNC_ENABLED says so (by default production
@@ -30,12 +30,14 @@ def add_jobs(scheduler, settings: Settings, now: datetime) -> list[str]:
     scheduler.add_job(jobs.sync_inventory, "interval", hours=2, id="sync_inventory", next_run_time=now)
     # Sales for the last 3 days, every morning. (The one-year backfill is run by hand.)
     scheduler.add_job(jobs.sync_sales, "cron", hour=6, minute=0, id="sync_sales")
-    return ["sync_listings", "sync_inventory", "sync_sales"]
+    # Returns (UK and FR) for the last 45 days, every morning.
+    scheduler.add_job(jobs.sync_returns, "cron", hour=6, minute=30, id="sync_returns")
+    return ["sync_listings", "sync_inventory", "sync_sales", "sync_returns"]
 
 
 def run_once() -> bool:
     """One sync of everything, in order. True if all of it worked."""
-    results = [jobs.sync_listings(), jobs.sync_inventory(), jobs.sync_sales()]
+    results = [jobs.sync_listings(), jobs.sync_inventory(), jobs.sync_sales(), jobs.sync_returns()]
     return all(results)
 
 

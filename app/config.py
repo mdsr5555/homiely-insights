@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     timezone: str = "Europe/London"
     # Comma-separated, e.g. "UK" or "UK,FR". Only these are synced and shown.
     enabled_marketplaces: str = "UK"
+    # Returns are synced for these, whatever ENABLED_MARKETPLACES says (the Returns tab).
+    returns_marketplaces: str = "UK,FR"
     # Stock status (PLAN.md section 8). Lead time: red below this many days of stock, and
     # the gap between "order by" and "run out". Target cover: orange below this many days,
     # and how many days a suggested order should last after it arrives.
@@ -131,7 +133,7 @@ class Settings(BaseSettings):
     def base_url(self) -> str:
         return (self.app_base_url or f"https://{self.app_domain}").rstrip("/")
 
-    @field_validator("enabled_marketplaces")
+    @field_validator("enabled_marketplaces", "returns_marketplaces")
     @classmethod
     def _check_marketplaces(cls, value: str) -> str:
         parse_marketplaces(value)
@@ -140,6 +142,10 @@ class Settings(BaseSettings):
     @property
     def marketplaces(self) -> tuple[str, ...]:
         return parse_marketplaces(self.enabled_marketplaces)
+
+    @property
+    def returns_marketplace_list(self) -> tuple[str, ...]:
+        return parse_marketplaces(self.returns_marketplaces)
 
 
 @lru_cache
