@@ -1,10 +1,11 @@
-# Checks on every push to dev and every pull request to main. Branch protection on main
-# requires all three jobs to pass before a pull request can be merged.
+# Checks on every push to dev or main and every pull request to main. A production deploy
+# (scripts/deploy.sh prod) asks GitHub whether exactly the commit it's deploying passed all
+# three jobs here, and refuses if not; so a release on main must have its own green run.
 name: CI
 
 on:
   push:
-    branches: [dev]
+    branches: [dev, main]
   pull_request:
     branches: [main]
 
