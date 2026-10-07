@@ -60,6 +60,7 @@ MATRIX = {
     "delete_orders": {S},
     "delete_shipments": {S},
     "delete_suppliers": {S},
+    "backups": {S},  # Settings → Backups
     "delete_supplier_tags": {S},  # Suppliers → Manage tags: delete (anyone who edits suppliers renames)
     "company_profile": {S},
 }
