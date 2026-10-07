@@ -16,18 +16,22 @@ DDP orders list their delivery destinations (address, FBA shipment ID, units per
 same form; each is received on the order page. The order's Asana task gets a comment at
 every stage (services/asana.py).
 """
+import re
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.auth import current_user, require
+from app.config import get_settings
 from app.db import get_db
 from app.models import (
     AMAZON_DESTINATIONS,
+    BALANCE_TERMS,
     CURRENCIES,
     CURRENCY_SYMBOLS,
     INCOTERMS,
@@ -74,6 +78,7 @@ from app.services.orders import (
     ready_problems,
     save_attachment,
     set_status,
+    store_file,
 )
 from app.services.sales import local_today
 from app.services.tags import option as supplier_option
@@ -95,10 +100,12 @@ HEADER_FIELDS = (
     "supplier_id", "order_date", "currency", "deposit_type", "deposit_value",
     "deposit_paid_date", "balance_paid_date", "expected_ready_date", "notes", "packaging_notes",
     "label_notes", "incoterm", "free_delivery", "customisation", "labelling_fee", "platform_fee",
-    "platform_fee_type",
+    "platform_fee_type", "forwarder_id", "port_of_loading", "lead_time_days", "domestic_delivery_days",
+    "balance_terms", "sample_cost",
 )
 LINE_FIELDS = (
     "sku", "units", "price", "per_carton", "length", "width", "height", "weight", "uk", "fr", "private", "target",
+    "name", "material", "colour", "size",
 )
 NEW_FIELDS = ("assignee_id", "target_date", "notes")
 MIN_JUSTIFICATION = 10  # characters, for "Override for testing"
@@ -131,6 +138,12 @@ class OrderForm:
         labelling_fee: str = Form(""),
         platform_fee: str = Form(""),
         platform_fee_type: str = Form("amount"),
+        forwarder_id: str = Form(""),
+        port_of_loading: str = Form(""),
+        lead_time_days: str = Form(""),
+        domestic_delivery_days: str = Form(""),
+        balance_terms: str = Form("before_shipment"),
+        sample_cost: str = Form(""),
         form_token: str = Form(""),
         line_sku: list[str] = Form([]),
         line_units: list[str] = Form([]),
@@ -144,6 +157,10 @@ class OrderForm:
         line_fr: list[str] = Form([]),
         line_private: list[str] = Form([]),
         line_target: list[str] = Form([]),
+        line_name: list[str] = Form([]),
+        line_material: list[str] = Form([]),
+        line_colour: list[str] = Form([]),
+        line_size: list[str] = Form([]),
         attachments: list[UploadFile] = File([]),
     ):
         self.header = {
@@ -153,13 +170,16 @@ class OrderForm:
             "expected_ready_date": expected_ready_date, "notes": notes, "packaging_notes": packaging_notes,
             "label_notes": label_notes, "incoterm": incoterm, "free_delivery": free_delivery,
             "customisation": customisation, "labelling_fee": labelling_fee, "platform_fee": platform_fee,
-            "platform_fee_type": platform_fee_type,
+            "platform_fee_type": platform_fee_type, "forwarder_id": forwarder_id, "port_of_loading": port_of_loading,
+            "lead_time_days": lead_time_days, "domestic_delivery_days": domestic_delivery_days,
+            "balance_terms": balance_terms, "sample_cost": sample_cost,
         }
         self.token = form_token
         self.lines = LineForm(
             sku=line_sku, units=line_units, price=line_price, per_carton=line_per_carton,
             length=line_length, width=line_width, height=line_height, weight=line_weight,
             uk=line_uk, fr=line_fr, private=line_private, target=line_target,
+            name=line_name, material=line_material, colour=line_colour, size=line_size,
         )
         # Browsers send an empty file part when nothing was chosen.
         self.files = [f for f in attachments if f.filename]
@@ -283,8 +303,21 @@ def _header_values(db: Session, order: PurchaseOrder) -> dict[str, str]:
         "labelling_fee": plain_number(order.labelling_fee) or "0",
         "platform_fee": plain_number(order.platform_fee) or "0",
         "platform_fee_type": order.platform_fee_type or "amount",
+        "forwarder_id": text(order.forwarder_id),
+        "port_of_loading": order.port_of_loading or "",
+        # Pre-filled from the expected ready date and the order date until someone sets it.
+        "lead_time_days": text(order.lead_time_days or _days_between(order.order_date, order.expected_ready_date)),
+        "domestic_delivery_days": order.domestic_delivery_days or "",
+        "balance_terms": order.balance_terms or "before_shipment",
+        "sample_cost": plain_number(order.sample_cost),  # blank: N/A
     }
     return values
+
+
+def _days_between(first: date | None, last: date | None) -> int | None:
+    if first and last and last > first:
+        return (last - first).days
+    return None
 
 
 def _ddp_rows(db: Session, order: PurchaseOrder) -> list[dict]:
@@ -301,6 +334,11 @@ def _line_values(order: PurchaseOrder) -> list[dict[str, str]]:
             "weight": plain_number(line.carton_weight_kg), "uk": plain_number(line.split_amazon_uk),
             "fr": plain_number(line.split_amazon_fr), "private": plain_number(line.split_private_uk),
             "target": plain_number(line.target_unit_price),
+            # The agreement's product details: the line's own, else pre-filled from the SKU.
+            "name": line.product_name or "",
+            "material": line.material or (line.sku.material if line.sku else None) or "",
+            "colour": line.colour or (line.sku.colour if line.sku else None) or "",
+            "size": line.size or (line.sku.size if line.sku else None) or "",
         }
         for line in order.lines
     ]
@@ -382,6 +420,9 @@ def _details_page(
             # The supplier picker: the chosen one (even if deactivated since) and the tags to filter by.
             "current_supplier": supplier_option(chosen) if chosen else None,
             "supplier_tags": [tag for tag, _ in tags_with_counts(db)],
+            # For the Supplier Agreement: our freight forwarders in China, and when the balance is due.
+            "forwarders": db.scalars(select(Supplier).where(Supplier.type == "forwarder", Supplier.active.is_(True)).order_by(Supplier.name)).all(),
+            "balance_terms": BALANCE_TERMS,
             "currencies": CURRENCIES,
             "symbols": CURRENCY_SYMBOLS,
             "error": error,
@@ -481,6 +522,8 @@ def _save_details(
         platform_fee_type = "percent" if h["platform_fee_type"] == "percent" else "amount"
         if platform_fee_type == "percent" and platform_fee > 100:
             raise OrderError("The platform fee can't be more than 100% of the goods.")
+        balance_terms = h["balance_terms"] if h["balance_terms"] in BALANCE_TERMS else "before_shipment"
+        sample_cost = _decimal(h["sample_cost"], "Sample cost")  # blank: N/A
     else:
         supplier, currency, incoterm = order.supplier, order.currency, order.incoterm
         free_delivery = order.free_delivery_to_forwarder
@@ -488,6 +531,7 @@ def _save_details(
         deposit_paid, balance_paid = order.deposit_paid_date, order.balance_paid_date
         labelling_fee, platform_fee = order.labelling_fee or Decimal("0"), order.platform_fee or Decimal("0")
         platform_fee_type = order.platform_fee_type or "amount"
+        balance_terms, sample_cost = order.balance_terms or "before_shipment", order.sample_cost
         lines = parse_lines(form.lines, allowed, require_price=False)
         prices = {line.sku_id: line.unit_price for line in order.lines}
         if {line.sku_id for line in lines} != set(prices):
@@ -498,12 +542,36 @@ def _save_details(
     targets = {line.sku_id: line.target_unit_price for line in order.lines}
     for line in lines:
         line.target_unit_price = targets.get(line.sku_id)
+    # The agreement's product details, pre-filled from the SKU where left blank.
+    skus_by_id = {s.id: s for s in db.scalars(select(Sku).where(Sku.id.in_({line.sku_id for line in lines})))}
+    for line in lines:
+        sku = skus_by_id.get(line.sku_id)
+        if sku is not None:
+            line.material = line.material or sku.material
+            line.colour = line.colour or sku.colour
+            line.size = line.size or sku.size
+    # Delivery details for the agreement (anyone who works on orders).
+    exw_free = incoterm == "EXW" and free_delivery is True
+    forwarder = None
+    if exw_free and h["forwarder_id"].isdigit():
+        forwarder = db.get(Supplier, int(h["forwarder_id"]))
+        if forwarder is None or forwarder.type != "forwarder":
+            raise OrderError("Choose a freight forwarder from the list (or none for now).")
+    port = " ".join(h["port_of_loading"].split()) if incoterm == "FOB" else ""
+    if len(port) > 100:
+        raise OrderError("Port of loading: too long.")
+    lead_time = _int(h["lead_time_days"], "Production lead time", minimum=1)
+    if lead_time is not None and lead_time > 365:
+        raise OrderError("Production lead time: at most 365 days.")
+    domestic = h["domestic_delivery_days"].replace(" ", "").replace("–", "-")
+    if domestic and not re.fullmatch(r"\d{1,2}(-\d{1,2})?", domestic):
+        raise OrderError("Domestic delivery time: business days, e.g. 3 or 2-3.")
     order_date = _date(h["order_date"], "order date", required=True)
     check_shipped_units(order, lines)
     # The order total includes the fees, so the deposit and balance do too.
     goods = sum((line.units * line.unit_price for line in lines), start=Decimal("0"))
     platform_amount = (goods * platform_fee / 100).quantize(Decimal("0.01")) if platform_fee_type == "percent" else platform_fee
-    total = goods + labelling_fee + platform_amount
+    total = goods + labelling_fee + platform_amount + (sample_cost or Decimal("0"))
     check_deposit(deposit_type, deposit_value, total)
     check_payment_dates(order_date, deposit_paid, balance_paid)
     ready = _date(h["expected_ready_date"], "expected ready date")
@@ -552,6 +620,13 @@ def _save_details(
     order.labelling_fee = labelling_fee
     order.platform_fee = platform_fee
     order.platform_fee_type = platform_fee_type
+    order.balance_terms = balance_terms
+    order.sample_cost = sample_cost
+    order.forwarder_id = forwarder.id if forwarder else None
+    order.forwarder = forwarder
+    order.port_of_loading = port or None
+    order.lead_time_days = lead_time
+    order.domestic_delivery_days = domestic or None
     apply_lines(order, lines)
     if destinations is not None:
         ddp.apply_destinations(order, destinations)
@@ -869,7 +944,12 @@ def order_page(order_id: int, request: Request, db: Session = Depends(get_db), u
             ),
             "can_receive_ddp": can(user, "work_orders") and order.status in ("ready_for_shipment", "completed"),
             # An order moved on with "Override for testing" may lack a supplier etc.: no agreement then.
+            # The Supplier Agreement panel: EXW / FOB orders in production or later.
             "has_agreement": order.status in AGREEMENT_STATUSES and not _agreement_missing(order),
+            "agreement_applies": agreement.applies(order),
+            "balance_terms": BALANCE_TERMS,
+            "agreement_checks": agreement.checklist(order, company) if agreement.applies(order) else [],
+            "agreement_files": [a for a in order.attachments if a.filename.startswith(agreement.TITLE)],
             "company_missing": missing_labels(company),
             "can_override": can(user, "override_status"),
             # Mark as completed: only when every unit is on a shipment / destination, all received.
@@ -1155,20 +1235,49 @@ def _agreement_missing(order: PurchaseOrder) -> bool:
     return order.supplier_id is None or order.order_date is None or not order.currency
 
 
-@router.get("/{order_id}/agreement")
-def download_agreement(order_id: int, db: Session = Depends(get_db)):
-    """The purchase agreement as a PDF (orders in production or later)."""
-    order = _get_order(db, order_id)
+def _agreement_doc(db: Session, order: PurchaseOrder) -> agreement.Agreement:
+    """The order's Supplier Agreement, or 404 / 409 with the reason."""
     if order.status not in AGREEMENT_STATUSES or _agreement_missing(order):
         raise HTTPException(status_code=404, detail="No agreement until the order is in production with a supplier, order date and currency")
-    return Response(
-        agreement.agreement_pdf(order, get_profile(db)),
-        media_type="application/pdf",
-        headers={
-            "Content-Disposition": f'attachment; filename="Agreement {order.po_number}.pdf"',
-            "Cache-Control": "private, no-store",
-        },
-    )
+    try:
+        return agreement.build(order, get_profile(db), agreement.current_terms(db))
+    except agreement.AgreementError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.get("/{order_id}/agreement")
+def agreement_panel(order_id: int):
+    """Old links: the agreement lives in a panel on the order page now."""
+    return RedirectResponse(f"/orders/{order_id}#agreement", status_code=303)
+
+
+@router.get("/{order_id}/agreement/preview")
+def preview_agreement(order_id: int, db: Session = Depends(get_db)):
+    """The agreement as a web page, to read through before generating it."""
+    return HTMLResponse(agreement.html(_agreement_doc(db, _get_order(db, order_id))))
+
+
+@router.post("/{order_id}/agreement")
+def generate_agreement(
+    order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("work_orders"))
+):
+    """Make the Supplier Agreement (PDF for signing, Word for small changes) from the order's
+    data and keep both as attachments, timestamped, with an activity entry."""
+    order = _get_order(db, order_id)
+    back = RedirectResponse(f"/orders/{order.id}#agreement", status_code=303)
+    try:
+        doc = _agreement_doc(db, order)
+    except HTTPException as exc:
+        flash(request, f"The agreement wasn't made: {exc.detail}", "error")
+        return back
+    stamp = datetime.now(UTC).astimezone(ZoneInfo(get_settings().timezone)).strftime("%Y-%m-%d %H%M")
+    stem = agreement.file_stem(doc, stamp)
+    store_file(order, f"{stem}.pdf", agreement.pdf(doc), "pdf", user)
+    store_file(order, f"{stem}.docx", agreement.docx(doc), "docx", user)
+    log(order, "attachment", f"Supplier Agreement generated (standard terms version {doc.terms_version}): "
+                             f"{stem}.pdf and {stem}.docx", user)
+    flash(request, f"Made the Supplier Agreement: {stem} (PDF and Word), in the attachments below.")
+    return back
 
 
 @router.post("/{order_id}/delete")

@@ -29,6 +29,18 @@
       <button type="button" data-remove-line {{ 'hidden' if locked }} class="p-2 rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700" title="Remove this line" aria-label="Remove this line">{{ icon('trash', 'w-4 h-4') }}</button>
     </div>
   </div>
+  {# For the Supplier Agreement: a short product name (not the Amazon title), material, colour
+     and size, pre-filled from the SKU where Amazon knows them; editable. #}
+  <div class="grid grid-cols-2 sm:grid-cols-4 gap-2" data-agreement-details>
+    <label class="block min-w-0 col-span-2 sm:col-span-1"><span class="text-xs text-slate-500">Product name (agreement)</span>
+      <input name="line_name" value="{{ l.name }}" maxlength="200" placeholder="e.g. 10&quot; Oval Bread Basket" class="{{ small }}"></label>
+    <label class="block min-w-0"><span class="text-xs text-slate-500">Material</span>
+      <input name="line_material" value="{{ l.material }}" maxlength="200" placeholder="e.g. Rattan" class="{{ small }}"></label>
+    <label class="block min-w-0"><span class="text-xs text-slate-500">Colour</span>
+      <input name="line_colour" value="{{ l.colour }}" maxlength="100" class="{{ small }}"></label>
+    <label class="block min-w-0"><span class="text-xs text-slate-500">Size</span>
+      <input name="line_size" value="{{ l.size }}" maxlength="100" placeholder="e.g. 26 × 15 × 9 cm" class="{{ small }}"></label>
+  </div>
   <details class="mt-2 group" {{ 'open' if l.per_carton or l.length or l.width or l.height or l.weight or l.uk or l.fr or l.private }}>
     <summary class="list-none inline-flex items-center gap-1 cursor-pointer text-xs text-emerald-700">
       <span class="group-open:rotate-90 transition-transform">›</span> Cartons and planned split (optional)

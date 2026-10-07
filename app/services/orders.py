@@ -36,6 +36,8 @@ from app.services.activity import log
 
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 ATTACHMENT_TYPES = {"pdf": "application/pdf", "jpg": "image/jpeg", "png": "image/png"}
+# Files the app makes itself (the Supplier Agreement): uploads stay PDF / JPG / PNG.
+GENERATED_TYPES = {**ATTACHMENT_TYPES, "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
 OPEN_STATUSES = ("finding_supplier", "in_production", "ready_for_shipment")  # not completed or cancelled
 
 
@@ -115,6 +117,10 @@ class LineInput:
     split_amazon_fr: int | None = None
     split_private_uk: int | None = None
     target_unit_price: Decimal | None = None  # USD, set on the New order form
+    product_name: str | None = None
+    material: str | None = None
+    colour: str | None = None
+    size: str | None = None
 
 
 @dataclass
@@ -133,6 +139,18 @@ class LineForm:
     fr: list[str] = field(default_factory=list)
     private: list[str] = field(default_factory=list)
     target: list[str] = field(default_factory=list)  # target unit price (USD)
+    # For the Supplier Agreement: short product name, material, colour, size.
+    name: list[str] = field(default_factory=list)
+    material: list[str] = field(default_factory=list)
+    colour: list[str] = field(default_factory=list)
+    size: list[str] = field(default_factory=list)
+
+
+def _text(value: str, label: str, limit: int) -> str | None:
+    value = " ".join((value or "").split())
+    if len(value) > limit:
+        raise OrderError(f"{label}: too long ({limit} characters at most).")
+    return value or None
 
 
 def parse_lines(form: LineForm, allowed_sku_ids: set[int], require_price: bool = True) -> list[LineInput]:
@@ -176,6 +194,10 @@ def parse_lines(form: LineForm, allowed_sku_ids: set[int], require_price: bool =
             split_amazon_fr=_int(cell(form.fr, i), f"Line {n}: Amazon FR units"),
             split_private_uk=_int(cell(form.private, i), f"Line {n}: Private UK units"),
             target_unit_price=_decimal(cell(form.target, i), f"Line {n}: target unit price"),
+            product_name=_text(cell(form.name, i), f"Line {n}: product name", 200),
+            material=_text(cell(form.material, i), f"Line {n}: material", 200),
+            colour=_text(cell(form.colour, i), f"Line {n}: colour", 100),
+            size=_text(cell(form.size, i), f"Line {n}: size", 100),
         )
         problem = split_problem(line.units, line.split_amazon_uk, line.split_amazon_fr, line.split_private_uk)
         if problem:
@@ -433,7 +455,11 @@ def check_attachment(filename: str, data: bytes) -> str:
 
 def save_attachment(order: PurchaseOrder, filename: str, data: bytes, user: User | None) -> PurchaseOrderAttachment:
     """Check and store one file (PDF / JPG / PNG, up to 10 MB) for the order (which needs an id)."""
-    kind = check_attachment(filename, data)
+    return store_file(order, filename, data, check_attachment(filename, data), user)
+
+
+def store_file(order: PurchaseOrder, filename: str, data: bytes, kind: str, user: User | None) -> PurchaseOrderAttachment:
+    """Store a checked upload, or a file the app made (kind "pdf", "docx"…), as an attachment."""
     name = os.path.basename(filename or "").strip() or "file"
     stored = f"{secrets.token_hex(16)}.{kind}"
     folder = _attachment_dir(order.id)
@@ -442,7 +468,7 @@ def save_attachment(order: PurchaseOrder, filename: str, data: bytes, user: User
     attachment = PurchaseOrderAttachment(
         filename=name[:255],
         stored_name=stored,
-        content_type=ATTACHMENT_TYPES[kind],
+        content_type=GENERATED_TYPES[kind],
         size_bytes=len(data),
         uploaded_by=user.id if user else None,
     )

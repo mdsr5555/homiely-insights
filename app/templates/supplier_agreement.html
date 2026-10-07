@@ -1,0 +1,98 @@
+<!doctype html>
+{# The Supplier Agreement (EXW / FOB) for the PDF (WeasyPrint). Everything comes from
+   services/agreement.py `build()`: no figures or names are worked out here, so the PDF and the
+   Word file always say the same. Layout: A4, a running header with the logo, and a footer on
+   every page ("PO-2026-001 · Supplier Agreement · Page X of Y"). #}
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<title>{{ title }} {{ doc.number }}</title>
+<style>
+  @page {
+    size: A4;
+    margin: 26mm 20mm 20mm 20mm;
+    @top-left { content: element(page-header); }
+    @bottom-center { content: "{{ doc.number }} · {{ title }} · Page " counter(page) " of " counter(pages); font-size: 8pt; color: #475569; }
+  }
+  body { font-family: "DejaVu Sans", Arial, sans-serif; font-size: 9.5pt; line-height: 1.45; color: #0f172a; }
+  .page-header { position: running(page-header); }
+  .page-header img { height: 11mm; width: auto; }
+  h1 { font-size: 20pt; text-align: center; margin: 0 0 2mm; letter-spacing: .3px; }
+  .meta { text-align: center; color: #334155; margin: 0 0 6mm; }
+  h2 { font-size: 12.5pt; margin: 7mm 0 2mm; padding-bottom: 1mm; border-bottom: 1.2px solid #0f172a; text-transform: uppercase; letter-spacing: .4px; }
+  h3 { font-size: 10.5pt; margin: 4mm 0 1.5mm; }
+  h2, h3 { break-after: avoid; page-break-after: avoid; }
+  p { margin: 0 0 2mm; }
+  ul { margin: 0 0 2mm; padding-left: 5mm; }
+  li { margin: 0 0 1mm; }
+  table { width: 100%; border-collapse: collapse; margin: 0 0 3mm; }
+  th, td { border: 0.8px solid #64748b; padding: 1.6mm 2mm; text-align: left; vertical-align: top; }
+  th { background: #f1f5f9; font-weight: bold; }
+  tr { break-inside: avoid; page-break-inside: avoid; }
+  thead { display: table-header-group; }
+  td.key { width: 32%; font-weight: bold; background: #f8fafc; }
+  tr.total td { font-weight: bold; background: #f1f5f9; }
+  td.num, th.num { text-align: right; white-space: nowrap; }
+  .block { break-inside: avoid; page-break-inside: avoid; }
+  .contents { margin: 0 0 4mm; }
+  .contents li { list-style: none; }
+  .contents a { color: #0f172a; text-decoration: none; }
+  .contents a::after { content: leader('.') target-counter(attr(href), page); }
+  .signatures td { height: 9mm; }
+  .signatures td.stamp { height: 24mm; }
+  .end { text-align: center; font-weight: bold; margin-top: 8mm; }
+  .version { text-align: center; color: #64748b; font-size: 8pt; }
+</style>
+</head>
+<body>
+<div class="page-header">{% if logo %}<img src="{{ logo }}" alt="">{% endif %}</div>
+
+<h1>{{ title }}</h1>
+<p class="meta">Agreement No. {{ doc.number }} · Effective date {{ doc.effective_date }}</p>
+
+<h3>Contents</h3>
+<ol class="contents">
+  {% for name in contents %}<li><a href="#section-{{ loop.index }}">{{ loop.index }}. {{ name }}</a></li>{% endfor %}
+</ol>
+
+{% set numeric = ["Quantity", "Unit price", "Amount", "Units per carton", "Gross weight (kg)", "Cartons"] %}
+{% for section in doc.sections %}
+<h2 id="section-{{ loop.index }}">{{ loop.index }}. {{ section.title }}</h2>
+{% if section.intro %}<p>{{ section.intro }}</p>{% endif %}
+{% for block in section.blocks %}
+<div class="block">
+  <h3>{{ block.title }}</h3>
+  {% if block.pairs %}
+  <table>
+    {% for key, value in block.pairs %}<tr><td class="key">{{ key }}</td><td>{{ value }}</td></tr>{% endfor %}
+  </table>
+  {% endif %}
+  {% if block.table %}
+  {% set t = block.table %}
+  <table>
+    {% if t.widths %}<colgroup>{% for w in t.widths %}<col style="width: {{ w }}%">{% endfor %}</colgroup>{% endif %}
+    <thead><tr>{% for h in t.header %}<th class="{{ 'num' if h in numeric }}">{{ h }}</th>{% endfor %}</tr></thead>
+    <tbody>
+      {% for row in t.rows %}<tr>{% for cell in row %}<td class="{{ 'num' if t.header[loop.index0] in numeric }}">{{ cell }}</td>{% endfor %}</tr>{% endfor %}
+      {% if t.total %}<tr class="total">{% for cell in t.total %}<td class="{{ 'num' if t.header[loop.index0] in numeric }}">{{ cell }}</td>{% endfor %}</tr>{% endif %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% if block.bullets %}<ul>{% for b in block.bullets %}<li>{{ b }}</li>{% endfor %}</ul>{% endif %}
+</div>
+{% endfor %}
+{% endfor %}
+
+{# Signatures: the last section ("Signatures"), its table. #}
+<table class="signatures block">
+  <tr><th></th><th>{{ doc.signatories[0].party }}</th><th>{{ doc.signatories[1].party }}</th></tr>
+  <tr><td class="key">Company</td><td>{{ doc.signatories[0].company }}</td><td>{{ doc.signatories[1].company }}</td></tr>
+  <tr><td class="key">Authorised representative</td><td>{{ doc.signatories[0].name }}</td><td>{{ doc.signatories[1].name }}</td></tr>
+  <tr><td class="key">Designation</td><td>{{ doc.signatories[0].title }}</td><td>{{ doc.signatories[1].title }}</td></tr>
+  <tr><td class="key stamp">Signature / Stamp</td><td class="stamp"></td><td class="stamp"></td></tr>
+  <tr><td class="key">Date</td><td></td><td></td></tr>
+</table>
+<p class="end">End of Agreement</p>
+<p class="version">Standard terms version {{ doc.terms_version }}</p>
+</body>
+</html>

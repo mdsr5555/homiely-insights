@@ -45,11 +45,7 @@
     {% endif %}
     {% endif %}
     {% if has_agreement %}
-    <a href="/orders/{{ order.id }}/agreement" class="{{ button }} border {{ 'border-amber-300' if company_missing else 'border-slate-300' }} hover:bg-slate-50"
-       {% if company_missing %}title="The company profile (Settings) is incomplete: {{ company_missing|join(', ') }}. The agreement shows placeholders for these."{% endif %}>
-      {{ icon('file', 'w-4 h-4') }} Download agreement
-      {% if company_missing %}<span class="text-amber-700" aria-label="Company profile incomplete">{{ icon('alert', 'w-4 h-4') }}</span>{% endif %}
-    </a>
+    <a href="#agreement" class="{{ button }} border border-slate-300 hover:bg-slate-50">{{ icon('file', 'w-4 h-4') }} Supplier Agreement</a>
     {% endif %}
     {% if can_work and order.status in ('finding_supplier', 'in_production', 'ready_for_shipment') %}
     <a href="/orders/{{ order.id }}/edit" class="{{ button }} border border-slate-300 hover:bg-slate-50">{{ icon('pencil', 'w-4 h-4') }} Edit</a>
@@ -148,6 +144,9 @@
   <h2 class="text-lg font-semibold mb-1">Delivery terms</h2>
   {% if order.incoterm %}<p><strong class="font-semibold">{{ order.incoterm }}</strong>: {{ incoterms[order.incoterm].split(': ', 1)[1] }}.</p>{% endif %}
   {% if order.incoterm == 'EXW' and order.free_delivery_to_forwarder is not none %}<p>Free delivery to our freight forwarder in China: <strong class="font-medium">{{ 'Yes' if order.free_delivery_to_forwarder else 'No' }}</strong></p>{% endif %}
+  {% if order.incoterm == 'EXW' and order.free_delivery_to_forwarder %}<p>Our freight forwarder: <strong class="font-medium">{{ order.forwarder.name if order.forwarder else 'to be advised' }}</strong></p>{% endif %}
+  {% if order.incoterm == 'FOB' and order.port_of_loading %}<p>Port of loading: <strong class="font-medium">{{ order.port_of_loading }}</strong></p>{% endif %}
+  {% if order.lead_time_days %}<p>Production lead time: <strong class="font-medium">{{ order.lead_time_days }} days from the deposit</strong>{% if order.domestic_delivery_days %} · domestic delivery {{ order.domestic_delivery_days }} business days{% endif %}</p>{% endif %}
   {% if order.is_ddp and order.ddp_dispatch_date %}<p>Dispatched {{ order.ddp_dispatch_date|shortdate }} · ETA {{ order.ddp_eta|shortdate }}{% if ddp_arrival and order.status == 'ready_for_shipment' %} · <span class="{{ 'text-red-700 font-medium' if ddp_arrival[1] }}">{{ ddp_arrival[0] }}</span>{% endif %}</p>{% endif %}
   {% if order.is_ddp %}<p class="text-xs text-slate-500">The supplier delivers (DDP): no shipments to create. See <a href="#deliveries" class="underline">Delivery destinations</a>.</p>{% endif %}
   {% if order.customisation %}<div class="mt-1"><span class="text-xs text-slate-500">Customisation</span><p class="whitespace-pre-line break-words">{{ order.customisation }}</p></div>{% endif %}
@@ -280,6 +279,7 @@
     <div class="flex justify-between gap-2"><dt>Goods</dt><dd>{{ money(order.goods_total, c) }}</dd></div>
     {% if order.labelling_fee %}<div class="flex justify-between gap-2"><dt>Labelling fee</dt><dd>{{ money(order.labelling_fee, c) }}</dd></div>{% endif %}
     {% if order.platform_fee_amount %}<div class="flex justify-between gap-2"><dt>Platform fee{% if order.platform_fee_type == 'percent' %} ({{ order.platform_fee|plain }}% of the goods){% endif %}</dt><dd>{{ money(order.platform_fee_amount, c) }}</dd></div>{% endif %}
+    {% if order.sample_cost is not none %}<div class="flex justify-between gap-2"><dt>Sample cost</dt><dd>{{ money(order.sample_cost, c) }}</dd></div>{% endif %}
     <div class="flex justify-between gap-2 font-semibold border-t border-slate-200 pt-0.5"><dt>Order total</dt><dd>{{ money(order.total_value, c) }}</dd></div>
   </dl>
   {% endif %}
@@ -295,7 +295,7 @@
       </dd>
     </div>
     <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2">
-      <dt>Balance</dt>
+      <dt>Balance <span class="text-xs text-slate-500">(due {{ balance_terms.get(order.balance_terms, 'before shipment')|lower }})</span></dt>
       <dd class="flex items-center gap-2">
         <span class="font-semibold tabular-nums">{{ money(order.balance_amount, c) }}</span>
         {% if order.balance_paid_date %}<span class="rounded-full bg-emerald-100 text-emerald-800 text-[11px] px-2 py-0.5">Paid {{ order.balance_paid_date|shortdate }}</span>
@@ -319,6 +319,52 @@
 {% endif %}
 
 {# ---------------- Attachments ---------------- #}
+{# ---------------- The Supplier Agreement (EXW / FOB): checklist, preview, generate ---------------- #}
+{% if has_agreement %}
+<section id="agreement" class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
+  <h2 class="text-lg font-semibold mb-1">Supplier Agreement</h2>
+  {% if not agreement_applies %}
+  {% if order.is_ddp %}
+  <p class="text-sm text-slate-600" data-ddp-agreement>DDP agreement template coming soon: a separate agreement for DDP orders (manufacturing plus delivery) will follow. The Supplier Agreement here is for EXW and FOB orders.</p>
+  {% else %}
+  <p class="text-sm text-slate-600">Choose the incoterm (EXW or FOB) with <strong>Edit</strong> first.</p>
+  {% endif %}
+  {% else %}
+  {% set blocking = agreement_checks|rejectattr('ok')|rejectattr('warning')|list %}
+  <p class="text-sm text-slate-500 mb-2">Made entirely from this order, its supplier, the SKUs and the company profile, so there's nothing to type. Everything below must be filled in first.</p>
+  <ul class="grid gap-1 text-sm mb-3" data-agreement-checklist>
+    {% for c in agreement_checks %}
+    <li class="flex items-start gap-2">
+      <span class="w-5 shrink-0 text-center font-bold {{ 'text-emerald-600' if c.ok else ('text-amber-600' if c.warning else 'text-red-600') }}" aria-hidden="true">{{ '✓' if c.ok else ('!' if c.warning else '✗') }}</span>
+      <span class="min-w-0 break-words {{ 'text-slate-600' if c.ok else '' }}" data-check="{{ 'ok' if c.ok else ('warning' if c.warning else 'missing') }}">
+        {{ c.label }}{% if not c.ok %}<span class="sr-only"> ({{ 'warning' if c.warning else 'missing' }})</span>{% if c.detail %}: <span class="{{ 'text-amber-800' if c.warning else 'text-red-700' }}">{{ c.detail }}</span>{% endif %}
+        {% if c.fix and can_work %} <a href="{{ c.fix }}" class="text-emerald-800 underline">Fix</a>{% endif %}{% endif %}
+      </span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% if blocking %}
+  <p class="text-sm text-red-700 font-medium" data-agreement-blocked>{{ blocking|length }} thing{{ 's' if blocking|length != 1 }} to fill in before the agreement can be made.</p>
+  {% else %}
+  <div class="flex flex-wrap items-center gap-2">
+    <a href="/orders/{{ order.id }}/agreement/preview" target="_blank" rel="noopener" class="{{ button }} border border-slate-300 hover:bg-slate-50">Preview</a>
+    {% if can_work %}
+    <form method="post" action="/orders/{{ order.id }}/agreement">
+      <button class="{{ button }} bg-emerald-600 text-white font-medium hover:bg-emerald-700" data-generate-agreement>{{ icon('file', 'w-4 h-4') }} Generate agreement (PDF and Word)</button>
+    </form>
+    {% endif %}
+  </div>
+  {% endif %}
+  {% if agreement_files %}
+  <p class="text-xs text-slate-500 mt-3">Made so far (newest last; also in the attachments):</p>
+  <ul class="text-sm mt-1 grid gap-0.5">
+    {% for a in agreement_files %}<li><a href="/orders/{{ order.id }}/attachments/{{ a.id }}" class="text-emerald-800 underline break-all">{{ a.filename }}</a></li>{% endfor %}
+  </ul>
+  {% endif %}
+  {% endif %}
+</section>
+{% endif %}
+
 <section id="attachments" class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
   <h2 class="text-lg font-semibold mb-3">Attachments</h2>
   {% if order.attachments %}

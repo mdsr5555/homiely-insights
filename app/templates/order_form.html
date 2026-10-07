@@ -105,11 +105,21 @@
       </div>
       <span class="block text-xs text-slate-500 mt-0.5">% of the goods total, or a fixed amount: <strong id="platform-amount" class="tabular-nums">–</strong></span>
     </div>
-    <p class="sm:col-span-2 -mt-1 text-xs text-slate-500">Rarely used: leave at 0 unless the supplier charges for labelling or the platform adds a fee. In the order currency; added to the order total.</p>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Sample cost</span>
+      <span class="relative mt-1 block"><span data-currency-symbol class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-sm text-slate-500">$</span>
+        <input id="sample_cost" name="sample_cost" value="{{ h.sample_cost }}" type="number" min="0" step="0.01" inputmode="decimal" data-fee placeholder="N/A"
+               class="{{ input }} !mt-0 pl-7"></span>
+      <span class="block text-xs text-slate-500 mt-0.5">Leave blank for N/A. Added to the order total.</span></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Balance due</span>
+      <select name="balance_terms" class="{{ input }}">
+        {% for value, label in balance_terms.items() %}<option value="{{ value }}" {{ 'selected' if h.balance_terms == value }}>{{ label }}</option>{% endfor %}
+      </select></label>
+    <p class="sm:col-span-2 -mt-1 text-xs text-slate-500">Fees are rarely used: leave them at 0 unless the supplier charges for labelling or the platform adds a fee. In the order currency; added to the order total.</p>
     <div class="sm:col-span-2 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm tabular-nums grid gap-0.5">
       <div class="flex justify-between gap-2"><span>Goods</span><span id="breakdown-goods">–</span></div>
       <div class="flex justify-between gap-2" id="breakdown-labelling-row"><span>Labelling fee</span><span id="breakdown-labelling">–</span></div>
       <div class="flex justify-between gap-2" id="breakdown-platform-row"><span>Platform fee</span><span id="breakdown-platform">–</span></div>
+      <div class="flex justify-between gap-2" id="breakdown-sample-row"><span>Sample cost</span><span id="breakdown-sample">–</span></div>
       <div class="flex justify-between gap-2 font-semibold border-t border-slate-200 pt-0.5"><span>Order total</span><span id="total-value">–</span></div>
     </div>
     <div class="min-w-0">
@@ -162,6 +172,27 @@
         {% endfor %}
       </div>
     </fieldset>
+    {# For the Supplier Agreement (anyone can change these). #}
+    <label class="block min-w-0" id="forwarder-field" {{ 'hidden' if not (h.incoterm == 'EXW' and h.free_delivery == 'yes') }}>
+      <span class="text-sm text-slate-600">Our freight forwarder in China</span>
+      <select name="forwarder_id" class="{{ input }}">
+        <option value="">Not chosen yet ("To be advised by the Buyer")</option>
+        {% for f in forwarders %}<option value="{{ f.id }}" {{ 'selected' if f.id|string == h.forwarder_id }}>{{ f.name }}{{ ' · ' ~ f.city if f.city }}</option>{% endfor %}
+      </select>
+      <span class="block text-xs text-slate-500 mt-0.5">Where the supplier delivers. Forwarders are added in Suppliers (type Freight forwarder).</span>
+    </label>
+    <label class="block min-w-0" id="port-field" {{ 'hidden' if h.incoterm != 'FOB' }}>
+      <span class="text-sm text-slate-600">Port of loading</span>
+      <input name="port_of_loading" value="{{ h.port_of_loading }}" maxlength="100" placeholder="e.g. Ningbo" class="{{ input }}">
+    </label>
+    <div class="grid gap-3 sm:grid-cols-2">
+      <label class="block min-w-0"><span class="text-sm text-slate-600">Production lead time (days from the deposit)</span>
+        <input name="lead_time_days" value="{{ h.lead_time_days }}" type="number" min="1" max="365" step="1" inputmode="numeric" class="{{ input }}">
+        <span class="block text-xs text-slate-500 mt-0.5">Filled in from the expected ready date; change it if the supplier said otherwise.</span></label>
+      <label class="block min-w-0"><span class="text-sm text-slate-600">Domestic delivery to the forwarder (business days)</span>
+        <input name="domestic_delivery_days" value="{{ h.domestic_delivery_days }}" maxlength="5" placeholder="e.g. 2-3" class="{{ input }}">
+        <span class="block text-xs text-slate-500 mt-0.5">Optional.</span></label>
+    </div>
     {# DDP: where the supplier delivers. Its own fieldset, so inventory managers can still change
        it when the commercial terms are locked; disabled (not checked or sent) unless DDP. #}
     <fieldset id="ddp-destinations" class="grid gap-2 min-w-0" {{ 'hidden disabled' if h.incoterm != 'DDP' }}>
@@ -251,7 +282,10 @@
     document.getElementById("breakdown-platform").textContent = money(platform);
     document.getElementById("breakdown-labelling-row").hidden = !labelling;
     document.getElementById("breakdown-platform-row").hidden = !platform;
-    total += labelling + platform;
+    const sample = num(document.getElementById("sample_cost"));
+    document.getElementById("breakdown-sample").textContent = money(sample);
+    document.getElementById("breakdown-sample-row").hidden = !sample;
+    total += labelling + platform + sample;
     document.getElementById("total-value").textContent = money(total);
     const dv = num(document.getElementById("deposit_value"));
     const deposit = document.getElementById("deposit_type").value === "percent" ? total * Math.min(dv, 100) / 100 : Math.min(dv, total);
@@ -303,11 +337,14 @@
   function incotermUpdate() {
     const picked = form.querySelector("[data-incoterm]:checked");
     document.getElementById("free-delivery").hidden = !picked || picked.value !== "EXW";
+    const free = form.querySelector('input[name="free_delivery"]:checked');
+    document.getElementById("forwarder-field").hidden = !(picked && picked.value === "EXW" && free && free.value === "yes");
+    document.getElementById("port-field").hidden = !picked || picked.value !== "FOB";
     const isDdp = !!picked && picked.value === "DDP";
     ddpBox.hidden = !isDdp;
     ddpBox.disabled = !isDdp;
   }
-  form.querySelectorAll("[data-incoterm]").forEach((r) => r.addEventListener("change", incotermUpdate));
+  form.querySelectorAll("[data-incoterm], input[name='free_delivery']").forEach((r) => r.addEventListener("change", incotermUpdate));
 
   // DDP delivery destinations: add / remove, Amazon fields, our address for Private UK.
   const ddpRows = document.getElementById("ddp-rows");

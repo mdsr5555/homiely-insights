@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.auth import require
 from app.db import get_db
 from app.models import ROLE_LABELS, ROLES, SyncRun, User
+from app.services import agreement
 from app.services.accounts import can
 from app.services.backups import status as backup_status
 from app.services.company import FIELDS as COMPANY_FIELDS
@@ -42,6 +43,8 @@ def settings_page(request: Request, db: Session = Depends(get_db)):
             "company": get_profile(db),
             "company_fields": COMPANY_FIELDS,
             "backups": backup_status() if can(request.state.user, "backups") else None,
+            "terms": agreement.current_terms(db),
+            "term_titles": {key: title for key, (title, _) in agreement.TERMS.items()},
         },
     )
 
@@ -78,6 +81,22 @@ def save_company(
         missing = missing_labels(profile)
         flash(request, "Company profile saved." + (f" Still missing for agreements: {', '.join(missing)}." if missing else ""))
     return RedirectResponse("/settings#company", status_code=303)
+
+
+@router.post("/agreement-terms")
+async def save_agreement_terms(
+    request: Request, db: Session = Depends(get_db), user: User = Depends(require("agreement_terms"))
+):
+    """Super admins: save the Supplier Agreement's standard clauses as a new version."""
+    form = await request.form()
+    try:
+        terms = agreement.save_terms(db, {key: str(form.get(key, "")) for key in agreement.TERMS}, user.name or user.email)
+    except agreement.AgreementError as exc:
+        db.rollback()
+        flash(request, str(exc), "error")
+    else:
+        flash(request, f"Saved the agreement terms as version {terms.version}. New agreements use them; ones already made keep theirs.")
+    return RedirectResponse("/settings#agreement-terms", status_code=303)
 
 
 @router.post("/logo")

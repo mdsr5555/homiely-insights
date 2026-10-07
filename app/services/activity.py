@@ -5,6 +5,7 @@ from datetime import date
 from decimal import Decimal
 
 from app.models import (
+    BALANCE_TERMS,
     COURIERS,
     INCOTERMS,
     SHIPMENT_DESTINATIONS,
@@ -99,6 +100,13 @@ def order_snapshot(order: PurchaseOrder) -> dict[str, object]:
         "Label notes": order.label_notes,
         "Customisation": order.customisation,
     }
+    # For the Supplier Agreement.
+    snap["Freight forwarder"] = order.forwarder.name if order.forwarder else None
+    snap["Port of loading"] = order.port_of_loading
+    snap["Production lead time (days)"] = order.lead_time_days
+    snap["Domestic delivery (business days)"] = order.domestic_delivery_days
+    snap["Balance due"] = BALANCE_TERMS.get(order.balance_terms) if order.balance_terms else None
+    snap["Sample cost"] = order.sample_cost
     snap["Labelling fee"] = order.labelling_fee
     snap["Platform fee"] = (
         f"{show(order.platform_fee)}%" if order.platform_fee_type == "percent" else order.platform_fee
@@ -121,7 +129,11 @@ def _line_keys(sku: str) -> list[str]:
     """The keys one order line adds to a snapshot (besides "Line <SKU>")."""
     return [f"{sku} units", f"{sku} unit price", f"{sku} target unit price"] + [
         f"{sku} planned for {label}" for label in SHIPMENT_DESTINATIONS.values()
-    ]
+    ] + [f"{sku} {detail}" for detail in LINE_DETAILS.values()]
+
+
+# The agreement's product details on each line: attribute -> label.
+LINE_DETAILS = {"product_name": "product name", "material": "material", "colour": "colour", "size": "size"}
 
 
 def _line_snapshot(order: PurchaseOrder) -> dict[str, object]:
@@ -131,12 +143,17 @@ def _line_snapshot(order: PurchaseOrder) -> dict[str, object]:
     for line in order.lines:
         sku = line.sku.seller_sku if line.sku else f"SKU {line.sku_id}"
         snap[f"Line {sku}"] = f"{line.units:,} units"
-        units_key, price_key, target_key, *planned_keys = _line_keys(sku)
+        keys = _line_keys(sku)
+        units_key, price_key, target_key = keys[:3]
+        planned_keys = keys[3:3 + len(SHIPMENT_DESTINATIONS)]
+        detail_keys = keys[3 + len(SHIPMENT_DESTINATIONS):]
         snap[units_key] = line.units
         snap[price_key] = line.unit_price
         snap[target_key] = line.target_unit_price
         for key, destination in zip(planned_keys, SHIPMENT_DESTINATIONS):
             snap[key] = line.planned_for(destination)
+        for key, attribute in zip(detail_keys, LINE_DETAILS):
+            snap[key] = getattr(line, attribute)
     return snap
 
 
