@@ -17,4 +17,5 @@ def test_without_a_terminal_it_prints_every_ten_percent(capsys):
         progress.done += 1
         progress._draw()
     printed = capsys.readouterr().out.splitlines()
-    assert len(printed) == 10 and printed[-1].startswith("█" * BAR) and "100%  20/20" in printed[-1]
+    # One line as each 10% is passed (the first after the first test), the last at 100%.
+    assert len(printed) == 11 and printed[-1].startswith("█" * BAR) and "100%  20/20" in printed[-1]

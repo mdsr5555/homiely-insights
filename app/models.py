@@ -455,7 +455,7 @@ class Supplier(Base):
     tags: Mapped[list[Tag]] = relationship(
         secondary="tag_links",
         primaryjoin="and_(Supplier.id == foreign(TagLink.entity_id), TagLink.entity_type == 'supplier')",
-        secondaryjoin="Tag.id == TagLink.tag_id",
+        secondaryjoin="Tag.id == foreign(TagLink.tag_id)",
         viewonly=True,
         order_by="Tag.name",
     )
