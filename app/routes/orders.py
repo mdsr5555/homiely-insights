@@ -33,6 +33,7 @@ from app.models import (
     INCOTERMS,
     ORDER_STATUSES,
     PRODUCTION_STATUSES,
+    READ_ONLY,
     SHIPMENT_DESTINATIONS,
     PurchaseOrder,
     PurchaseOrderAttachment,
@@ -75,8 +76,8 @@ from app.services.orders import (
     set_status,
 )
 from app.services.sales import local_today
-from app.services.supplier_tags import option as supplier_option
-from app.services.supplier_tags import picker_options, tags_with_counts
+from app.services.tags import option as supplier_option
+from app.services.tags import picker_options, tags_with_counts
 from app.services.shipments import (
     SHIPPABLE_ORDER_STATUSES,
     all_received,
@@ -216,9 +217,13 @@ def _orderable_skus(db: Session, include_ids: set[int] = frozenset()) -> list[Sk
 
 
 def _assignable_users(db: Session, include_id: int | None = None) -> list[User]:
-    """Active users who can log in (plus the current assignee, so editing still works)."""
+    """Active users who can log in and work on orders (plus the current assignee, so
+    editing still works). Read-only accounts can't be assigned."""
     stmt = select(User).where(
-        or_(User.is_active.is_(True) & User.password_hash.is_not(None), User.id == (include_id or -1))
+        or_(
+            User.is_active.is_(True) & User.password_hash.is_not(None) & (User.role != READ_ONLY),
+            User.id == (include_id or -1),
+        )
     )
     return sorted(db.scalars(stmt), key=lambda u: (u.name or u.email).lower())
 
@@ -678,7 +683,7 @@ def create_order(
 
 
 @router.get("/{order_id}/submit")
-def submit_order_page(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def submit_order_page(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("work_orders"))):
     order = _get_order(db, order_id)
     if not can_submit(user, order):
         raise _forbidden()

@@ -160,12 +160,15 @@ class DailySales(Base):
     currency: Mapped[str] = mapped_column(String(3))
 
 
-ROLES = ("super_admin", "admin", "inventory_manager")
+ROLES = ("super_admin", "admin", "inventory_manager", "read_only")
 ROLE_LABELS = {
     "super_admin": "Super admin",
     "admin": "Admin",
     "inventory_manager": "Inventory manager",
+    "read_only": "Read-only",
 }
+# Sees every page except Settings, changes nothing (the server refuses anything but reading).
+READ_ONLY = "read_only"
 
 
 class User(Base):
@@ -379,24 +382,42 @@ AMAZON_INBOUND_STATUSES = ("SHIPPED", "IN_TRANSIT", "DELIVERED", "CHECKED_IN", "
 
 
 # Which tags each goods supplier has (many-to-many).
-supplier_tag_links = Table(
-    "supplier_tag_links",
-    Base.metadata,
-    Column("supplier_id", ForeignKey("suppliers.id", ondelete="CASCADE"), primary_key=True),
-    Column("tag_id", ForeignKey("supplier_tags.id", ondelete="CASCADE"), primary_key=True),
-)
+# Tags: one shared list, usable on anything (goods suppliers and freight forwarders now; SKUs,
+# orders… later) through tag_links (tag, entity type, entity id). Migration 0021 moved the old
+# supplier_tags / supplier_tag_links here (those tables stay until a later release drops them).
+TAG_COLOURS = {
+    "slate": "Grey", "red": "Red", "orange": "Orange", "amber": "Amber", "green": "Green",
+    "emerald": "Emerald", "teal": "Teal", "sky": "Sky", "blue": "Blue", "indigo": "Indigo",
+    "violet": "Violet", "pink": "Pink",
+}
+DEFAULT_TAG_COLOUR = "emerald"
+# What can be tagged: entity type -> label. Add a type here (and where its pages show tags).
+TAGGABLE = {"supplier": "Suppliers"}
 
 
-class SupplierTag(Base):
-    """A label for goods suppliers, usually a product they make ("Bread proofing basket")."""
+class Tag(Base):
+    """A label, e.g. a product a supplier makes ("Bread proofing basket")."""
 
-    __tablename__ = "supplier_tags"
+    __tablename__ = "tags"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(100), unique=True)
+    colour: Mapped[str] = mapped_column(String(20), default=DEFAULT_TAG_COLOUR, server_default=DEFAULT_TAG_COLOUR)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
-    suppliers: Mapped[list["Supplier"]] = relationship(secondary=supplier_tag_links, back_populates="tags")
+
+class TagLink(Base):
+    """One tag on one thing: (tag, "supplier", supplier id). No foreign key to the thing, so
+    any type can be tagged; deleting a thing removes its links (services/tags.py)."""
+
+    __tablename__ = "tag_links"
+    __table_args__ = (Index("ix_tag_links_entity", "entity_type", "entity_id"),)
+
+    tag_id: Mapped[int] = mapped_column(ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True)
+    entity_type: Mapped[str] = mapped_column(String(20), primary_key=True)
+    entity_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+
+    tag: Mapped[Tag] = relationship()
 
 
 class Supplier(Base):
@@ -430,8 +451,13 @@ class Supplier(Base):
         DateTime(timezone=True), server_default=func.now()
     )
 
-    tags: Mapped[list[SupplierTag]] = relationship(
-        secondary=supplier_tag_links, back_populates="suppliers", order_by="SupplierTag.name"
+    # Read-only view of the shared tags on this supplier (set them with services/tags.py).
+    tags: Mapped[list[Tag]] = relationship(
+        secondary="tag_links",
+        primaryjoin="and_(Supplier.id == foreign(TagLink.entity_id), TagLink.entity_type == 'supplier')",
+        secondaryjoin="Tag.id == TagLink.tag_id",
+        viewonly=True,
+        order_by="Tag.name",
     )
     activity: Mapped[list["Activity"]] = relationship(
         back_populates="supplier", cascade="all, delete-orphan", order_by="Activity.id"

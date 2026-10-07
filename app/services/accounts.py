@@ -3,7 +3,11 @@
 Roles:
 - super_admin: everything.
 - admin: everything except creating, editing or removing super admins.
-- inventory_manager: read-only Stock, Products and SKU pages.
+- inventory_manager: runs orders and shipments, adds and edits suppliers and tags.
+- read_only: views Overview, Stock, Shipments, Orders, Returns, Products, Suppliers and Tags;
+  no create, edit, delete or status actions anywhere, and no Settings. Besides the
+  permissions below (which never include it), the server refuses anything but reading
+  for this role (auth.current_user).
 """
 import hashlib
 import secrets
@@ -22,7 +26,7 @@ MIN_PASSWORD_LENGTH = 10
 
 # What each role may do. Pages check these on the server; templates hide the controls.
 PERMISSIONS = {
-    "products": {"super_admin", "admin"},  # the Products tab (SKU pages stay open to everyone)
+    "products": {"super_admin", "admin", "read_only"},  # the Products tab (SKU pages stay open to everyone)
     "edit_skus": {"super_admin", "admin"},  # tick "Show in Stock", archive/unarchive
     "settings": {"super_admin", "admin"},  # open Settings (logo, users, sync)
     "manage_users": {"super_admin", "admin"},  # invite, rename, change role, disable, delete
@@ -46,10 +50,15 @@ PERMISSIONS = {
     "edit_shipments": {"super_admin", "admin", "inventory_manager"},
     "cancel_shipments": {"super_admin", "admin"},
     "delete_shipments": {"super_admin"},
-    "suppliers": {"super_admin", "admin", "inventory_manager"},  # Suppliers: view, add, edit
+    "view_suppliers": {"super_admin", "admin", "inventory_manager", "read_only"},  # the Suppliers list
+    "suppliers": {"super_admin", "admin", "inventory_manager"},  # Suppliers: add, edit
     "deactivate_suppliers": {"super_admin", "admin"},
     "delete_suppliers": {"super_admin"},  # only if no order or shipment uses it
-    "delete_supplier_tags": {"super_admin"},  # delete a supplier tag (the suppliers stay)
+    # Tags (account menu): everyone views them; supplier editors create and edit (name,
+    # colour) and tag things; super admins delete one (it's taken off everything).
+    "tags": {"super_admin", "admin", "inventory_manager", "read_only"},
+    "edit_tags": {"super_admin", "admin", "inventory_manager"},
+    "delete_tags": {"super_admin"},
     "company_profile": {"super_admin"},  # Settings -> Company profile (the buyer on agreements)
 }
 

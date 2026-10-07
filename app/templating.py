@@ -14,6 +14,7 @@ from app.services.accounts import can
 from app.services.forecast import PERIODS
 from app.services.logo import logo_url
 from app.services.orders import plain_number
+from app.services.tags import chip_class
 
 
 def flash(request: Request, message: str, kind: str = "ok", link: str | None = None) -> None:
@@ -118,3 +119,5 @@ def _environment() -> dict[str, Any]:
 
 templates.env.filters["filesize"] = _filesize
 templates.env.globals["environment"] = _environment
+# Tag chips in their colour, anywhere: {{ tag_chip(t.colour) }}
+templates.env.globals["tag_chip"] = chip_class

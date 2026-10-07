@@ -564,8 +564,9 @@
         chips.className = "mt-0.5 flex flex-wrap gap-1";
         o.tags.forEach((t) => {
           const chip = document.createElement("span");
-          chip.className = "rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 px-1.5 text-[11px]";
-          chip.textContent = t;
+          const c = t.colour || "emerald";  // the tag's colour, as on the Tags page
+          chip.className = "rounded-full px-1.5 text-[11px] bg-" + c + "-50 text-" + c + "-800 border border-" + c + "-200";
+          chip.textContent = t.name;
           chips.append(chip);
         });
         li.append(chips);

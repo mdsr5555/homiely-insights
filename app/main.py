@@ -23,6 +23,7 @@ from app.routes import (
     skus,
     stock,
     suppliers,
+    tags,
     users,
 )
 from app.templating import templates
@@ -64,6 +65,7 @@ app.include_router(notifications.router)
 app.include_router(shipments.router)
 app.include_router(orders.router)
 app.include_router(suppliers.router)
+app.include_router(tags.router)
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
 

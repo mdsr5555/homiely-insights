@@ -124,11 +124,18 @@
               Settings
             </a>
             {% endif %}
-            {% if can(me, 'suppliers') %}
+            {% if can(me, 'view_suppliers') %}
             <a href="/suppliers" {{ 'aria-current=page' if path.startswith('/suppliers') }}
                class="flex items-center gap-2 px-2 py-2.5 rounded-lg hover:bg-slate-100 {{ 'bg-emerald-50 text-emerald-800 font-medium' if path.startswith('/suppliers') }}">
               {{ icon('factory', 'w-4 h-4', 'text-slate-500') }}
               Suppliers
+            </a>
+            {% endif %}
+            {% if can(me, 'tags') %}
+            <a href="/tags" {{ 'aria-current=page' if path.startswith('/tags') }}
+               class="flex items-center gap-2 px-2 py-2.5 rounded-lg hover:bg-slate-100 {{ 'bg-emerald-50 text-emerald-800 font-medium' if path.startswith('/tags') }}">
+              {{ icon('tag', 'w-4 h-4', 'text-slate-500') }}
+              Tags
             </a>
             {% endif %}
             <form method="post" action="/logout">

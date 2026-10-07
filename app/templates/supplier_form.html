@@ -43,11 +43,11 @@
   {{ field("website", "Website / Alibaba link", type="url", maxlength=500, hint="Starts with https://") }}
 
   {# Tags (goods suppliers only): type to search the existing ones, or create a new one. #}
-  <div class="sm:col-span-2 min-w-0 relative" id="tags-field" {{ 'hidden' if v.get('type', 'goods') != 'goods' }}>
+  <div class="sm:col-span-2 min-w-0 relative" id="tags-field">
     <span class="text-sm text-slate-600" id="tags-label">Tags</span>
     <div class="mt-1 flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2 py-1" data-tag-box>
       {% for t in v.get('tags', []) %}
-      <span class="inline-flex items-center gap-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 pl-2 pr-1 text-xs" data-tag-chip>
+      <span class="inline-flex items-center gap-1 rounded-full pl-2 pr-1 text-xs {{ all_tags.get(t) or tag_chip('emerald') }}" data-tag-chip>
         <span data-tag-name>{{ t }}</span><input type="hidden" name="tags" value="{{ t }}">
         <button type="button" data-tag-remove class="rounded-full w-5 h-5 !min-h-0 leading-none hover:bg-emerald-100" aria-label="Remove {{ t }}">×</button>
       </span>
@@ -57,7 +57,7 @@
              class="flex-1 min-w-[10rem] border-0 bg-transparent px-1 text-base sm:text-sm focus:outline-none">
     </div>
     <ul id="tag-options" role="listbox" hidden class="absolute z-20 mt-1 w-full max-h-64 overflow-auto rounded-lg border border-slate-200 bg-white shadow-lg py-1 text-sm"></ul>
-    <span class="block text-xs text-slate-500 mt-0.5">Usually the products they make, e.g. "Rugs" or "Bread proofing basket". Freight forwarders don't have tags.</span>
+    <span class="block text-xs text-slate-500 mt-0.5">Usually the products they make, e.g. "Rugs" or "Bread proofing basket". Goods suppliers and freight forwarders can both have tags; their colours and names are managed on the <a href="/tags" class="underline">Tags</a> page.</span>
   </div>
 
   <label class="block min-w-0 sm:col-span-2">
@@ -82,20 +82,18 @@
   const box = field.querySelector("[data-tag-box]");
   const input = document.getElementById("tag-input");
   const list = document.getElementById("tag-options");
-  const allTags = {{ all_tags|tojson }};
+  const tagClasses = {{ all_tags|tojson }};  // existing tag name -> its colour's chip classes
+  const allTags = Object.keys(tagClasses);
+  const newTagClass = {{ tag_chip('emerald')|tojson }};
   let active = -1;
-
-  // Freight forwarders don't have tags.
-  document.querySelectorAll("[data-supplier-type]").forEach((r) => r.addEventListener("change", () => {
-    field.hidden = r.value !== "goods" && r.checked;
-  }));
 
   const chosen = () => [...box.querySelectorAll("[data-tag-name]")].map((s) => s.textContent.trim().toLowerCase());
   function addTag(name) {
     name = name.replace(/\s+/g, " ").trim();
     if (!name || chosen().includes(name.toLowerCase())) { input.value = ""; close(); return; }
     const chip = document.createElement("span");
-    chip.className = "inline-flex items-center gap-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 pl-2 pr-1 text-xs";
+    const known = allTags.find((t) => t.toLowerCase() === name.toLowerCase());
+    chip.className = "inline-flex items-center gap-1 rounded-full pl-2 pr-1 text-xs " + (known ? tagClasses[known] : newTagClass);
     chip.setAttribute("data-tag-chip", "");
     const label = document.createElement("span"); label.setAttribute("data-tag-name", ""); label.textContent = name;
     const hidden = document.createElement("input"); hidden.type = "hidden"; hidden.name = "tags"; hidden.value = name;

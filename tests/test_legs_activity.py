@@ -41,12 +41,17 @@ def fresh(db, model, id_):
 
 # ---------------------------------------------------------------- permissions matrix
 
-S, A, M = "super_admin", "admin", "inventory_manager"
+S, A, M, R = "super_admin", "admin", "inventory_manager", "read_only"
+# Read-only (R) only ever views: it's in the view permissions and nothing else.
 MATRIX = {
     "create_orders": {S, A, M},
     "work_orders": {S, A, M},  # Move to production, Submit, Mark ready, Mark completed, edit, attach
     "edit_shipments": {S, A, M},  # create, edit, change leg status, receive
-    "suppliers": {S, A, M},  # view, add, edit
+    "view_suppliers": {S, A, M, R},  # the Suppliers list
+    "suppliers": {S, A, M},  # add, edit
+    "tags": {S, A, M, R},  # the Tags page
+    "edit_tags": {S, A, M},  # create, rename, recolour; tag things
+    "delete_tags": {S},
     "edit_commercials": {S, A},  # prices, currency, supplier, incoterm, payments once submitted
     "cancel_orders": {S, A},
     "complete_with_shortfall": {S, A},
@@ -54,22 +59,29 @@ MATRIX = {
     "change_order_status": {S, A},
     "cancel_shipments": {S, A},
     "deactivate_suppliers": {S, A},
-    "products": {S, A},  # the Products tab; SKU pages stay open to all
+    "products": {S, A, R},  # the Products tab; SKU pages stay open to all
+    "edit_skus": {S, A},  # tick "Show in Stock", archive
+    "settings": {S, A},  # read-only accounts never see Settings
+    "manage_users": {S, A},
+    "handle_resets": {S},
     "move_order_backwards": {S},
     "override_status": {S},  # Change status with "Override for testing"
     "delete_orders": {S},
     "delete_shipments": {S},
     "delete_suppliers": {S},
     "backups": {S},  # Settings → Backups
-    "delete_supplier_tags": {S},  # Suppliers → Manage tags: delete (anyone who edits suppliers renames)
     "company_profile": {S},
 }
+
+
+def test_every_permission_is_in_the_matrix():
+    assert set(PERMISSIONS) == set(MATRIX)
 
 
 @pytest.mark.parametrize("permission", sorted(MATRIX))
 def test_permissions_matrix(permission):
     assert PERMISSIONS[permission] == MATRIX[permission]
-    for role in (S, A, M):
+    for role in (S, A, M, R):
         assert can(SimpleNamespace(role=role), permission) is (role in MATRIX[permission])
     assert not can(None, permission)
 
