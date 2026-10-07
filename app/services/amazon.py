@@ -310,6 +310,7 @@ class CatalogInfo:
     gtin_type: str | None = None  # "GTIN", "EAN" or "UPC"
     colour: str | None = None  # from the catalog attributes (e.g. "Orange")
     size: str | None = None  # e.g. "45 Litres"
+    material: str | None = None  # e.g. "Rattan"
 
 
 IMAGE_MIN_WIDTH, IMAGE_MAX_WIDTH = 200, 500
@@ -485,4 +486,5 @@ def parse_catalog_item(item: dict[str, Any], marketplace: str) -> CatalogInfo:
         gtin_type=gtin_type,
         colour=pick_attribute(attributes, ("color", "colour", "color_name"), marketplace_id),
         size=pick_attribute(attributes, ("size", "size_name"), marketplace_id),
+        material=pick_attribute(attributes, ("material", "material_type", "fabric_type", "outer_material_type"), marketplace_id),
     )

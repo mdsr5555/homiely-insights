@@ -85,6 +85,8 @@ class Sku(Base):
     # Colour and size from the Catalog Items API attributes (for the purchase agreement).
     colour: Mapped[str | None] = mapped_column(String(100))
     size: Mapped[str | None] = mapped_column(String(100))
+    # From the catalog's material attribute (pre-fills the order line's material).
+    material: Mapped[str | None] = mapped_column(String(200))
     # "FBA" (Amazon ships it) or "FBM" (we ship it), from the listings report.
     fulfillment_channel: Mapped[str | None] = mapped_column(String(3))
     # Ticked on the Products tab: the SKU appears on the Overview.
@@ -336,6 +338,12 @@ INCOTERMS = {
     "FOB": "FOB: the supplier delivers to the China port and we arrange freight",
     "DDP": "DDP: the supplier delivers to our destination with duties paid",
 }
+# When the balance is due (Move to production; the Supplier Agreement's payment terms).
+BALANCE_TERMS = {
+    "before_shipment": "Before shipment",
+    "against_bl": "Against a copy of the B/L",
+    "on_delivery": "On delivery",
+}
 
 
 def order_status_label(status: str | None) -> str | None:
@@ -443,6 +451,11 @@ class Supplier(Base):
     phone: Mapped[str | None] = mapped_column(String(100))  # phone or WeChat
     website: Mapped[str | None] = mapped_column(String(500))  # website or Alibaba link
     notes: Mapped[str | None] = mapped_column(Text)
+    # For the Supplier Agreement: the business registration number (in China the USCC, 18
+    # characters) and who signs for them.
+    registration_number: Mapped[str | None] = mapped_column(String(50))
+    representative_name: Mapped[str | None] = mapped_column(String(200))
+    representative_title: Mapped[str | None] = mapped_column(String(200))
     active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     # Goods suppliers only.
     default_currency: Mapped[str | None] = mapped_column(String(3))
@@ -504,6 +517,16 @@ class PurchaseOrder(Base):
     incoterm: Mapped[str | None] = mapped_column(String(3))  # EXW / FOB / DDP
     free_delivery_to_forwarder: Mapped[bool | None] = mapped_column(Boolean)  # EXW only
     customisation: Mapped[str | None] = mapped_column(Text)  # logo, inserts, custom packaging
+    # For the Supplier Agreement (migration 0023): our forwarder in China (EXW with free
+    # delivery to it), the port of loading (FOB), production days from the deposit, domestic
+    # delivery time to the forwarder in business days ("2-3"), when the balance is due, and
+    # the sample cost (None: N/A; added to the order total like the fees).
+    forwarder_id: Mapped[int | None] = mapped_column(ForeignKey("suppliers.id", ondelete="SET NULL"))
+    port_of_loading: Mapped[str | None] = mapped_column(String(100))
+    lead_time_days: Mapped[int | None] = mapped_column(Integer)
+    domestic_delivery_days: Mapped[str | None] = mapped_column(String(20))
+    balance_terms: Mapped[str] = mapped_column(String(20), default="before_shipment", server_default="before_shipment")
+    sample_cost: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     # DDP orders have no shipments: the supplier delivers to the order's delivery
     # destinations (ddp_destinations). Dates are set when marked Ready for shipment.
     ddp_dispatch_date: Mapped[dt.date | None] = mapped_column(Date)
@@ -540,7 +563,8 @@ class PurchaseOrder(Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
-    supplier: Mapped[Supplier | None] = relationship()
+    supplier: Mapped[Supplier | None] = relationship(foreign_keys=[supplier_id])
+    forwarder: Mapped[Supplier | None] = relationship(foreign_keys=[forwarder_id])
     assignee: Mapped["User | None"] = relationship(foreign_keys=[assignee_id])
     lines: Mapped[list["PurchaseOrderLine"]] = relationship(
         back_populates="order", cascade="all, delete-orphan", order_by="PurchaseOrderLine.position"
@@ -601,7 +625,8 @@ class PurchaseOrder(Base):
 
     @property
     def fees_total(self) -> Decimal:
-        return (self.labelling_fee or Decimal("0")) + self.platform_fee_amount
+        """Labelling and platform fees, and the sample cost (if there is one)."""
+        return (self.labelling_fee or Decimal("0")) + self.platform_fee_amount + (self.sample_cost or Decimal("0"))
 
     @property
     def total_value(self) -> Decimal:
@@ -663,6 +688,12 @@ class PurchaseOrderLine(Base):
     split_private_uk: Mapped[int | None] = mapped_column(Integer)
     # What we hoped to pay (USD), set on the New order form; compared with the agreed price.
     target_unit_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
+    # For the Supplier Agreement (pre-filled from the SKU, editable on the form): a short
+    # product name ("10" Oval Bread Basket"), material, colour and size.
+    product_name: Mapped[str | None] = mapped_column(String(200))
+    material: Mapped[str | None] = mapped_column(String(200))
+    colour: Mapped[str | None] = mapped_column(String(100))
+    size: Mapped[str | None] = mapped_column(String(100))
     # Units on this order's shipments (not cancelled), kept in step by the app.
     shipped_units: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
@@ -1225,3 +1256,17 @@ class AmazonReturn(Base):
     synced_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     sku: Mapped["Sku | None"] = relationship()
+
+
+class AgreementTerms(Base):
+    """One saved version of the Supplier Agreement's standard clauses (Settings → Agreement
+    terms, super admins). Every save is a new version; the newest is used, and each generated
+    agreement says which version it used. Without any, the defaults in services/agreement.py."""
+
+    __tablename__ = "agreement_terms"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, unique=True)
+    clauses: Mapped[str] = mapped_column(Text)  # JSON: {clause key: text, one bullet per line}
+    created_by: Mapped[str | None] = mapped_column(String(200))
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
