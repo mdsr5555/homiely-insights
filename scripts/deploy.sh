@@ -7,8 +7,9 @@
 #                                              migrations on real data
 #   scripts/deploy.sh prod v0.4.0              a release tag from main, to production
 #
-# Production: backup first (stops if it fails) -> check out the tag -> build -> database
-# upgrade (alembic upgrade head) -> start -> health check. If anything after the backup fails,
+# Production: the tag's commit must have passed CI on GitHub (all three jobs; asked with the
+# read-only token in /etc/homiely/github-token) -> backup (stops if it fails) -> check out
+# the tag -> build -> database upgrade (alembic upgrade head) -> start -> health check. If anything after the backup fails,
 # the previous version's code is put back and started, and the restore command is printed.
 # --allow-destructive REV lets migration REV drop a table or column (the "contract" step;
 # see docs/GUIDE.md). Logs to /var/log/homiely-deploy-<env>.log.
@@ -50,6 +51,10 @@ if [[ $ENV == prod ]]; then
 	[[ $REF =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Production only takes a release tag like v0.4.0, not '$REF'."
 	TARGET=$(git rev-parse -q --verify "refs/tags/$REF^{commit}") || die "There's no tag $REF."
 	git merge-base --is-ancestor "$TARGET" origin/main || die "$REF isn't on main: release it first."
+	# Exactly this commit must have passed CI (branch protection isn't enforced on this plan).
+	command -v python3 >/dev/null || die "python3 is needed for the CI check: apt install python3"
+	python3 "$SCRIPTS_DIR/ci_status.py" "$(git remote get-url origin)" "$TARGET" \
+		|| die "Not deploying $REF: GitHub doesn't show a passed CI run for it (see above). Nothing was changed."
 elif git rev-parse -q --verify "refs/remotes/origin/$REF" >/dev/null; then
 	TARGET=$(git rev-parse "refs/remotes/origin/$REF")
 else
