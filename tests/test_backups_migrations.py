@@ -141,7 +141,7 @@ def bash(script: str, env: dict | None = None) -> subprocess.CompletedProcess:
 
 @needs_bash
 def test_scripts_are_valid_bash():
-    for script in ("lib.sh", "backup.sh", "restore.sh", "refresh_from_prod.sh", "deploy.sh"):
+    for script in ("lib.sh", "backup.sh", "restore.sh", "refresh_from_prod.sh", "deploy.sh", "test.sh"):
         result = bash(f"bash -n scripts/{script}")
         assert result.returncode == 0, (script, result.stderr)
 

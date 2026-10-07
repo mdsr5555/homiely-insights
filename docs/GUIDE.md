@@ -829,16 +829,28 @@ To see which version the database is at: `docker compose exec web alembic curren
 
 ### Run the tests
 
+One command, for any environment (usually dev):
+
 ```
-docker compose build web
-docker compose run --rm web pytest -q 2>&1 | tail -30
+/opt/homiely-dev/scripts/test.sh dev
 ```
 
-The first line rebuilds the app with the latest code; the tests run inside it, so after a
-deploy they'd otherwise test the old code (GitHub also runs them on every push: section 8). The tests use a throwaway database and
-never send email, so they're always safe. The last
-line should say `N passed`. If anything says `failed`, don't release; send the output to
-your developer.
+It rebuilds that environment's app from its current code (so the latest code is what's
+tested), then runs every test with a live progress bar that moves as each test finishes:
+
+```
+██████████████████░░░░░░░░░░░░  57%  228/400  tests/test_orders.py   (0 failed)
+```
+
+The bar shows how far it's got, how many tests of how many, and the file being tested now.
+A failing test is named straight away above the bar. At the end comes the usual summary;
+the last line should say `N passed`. If anything says `failed`, don't release: send the
+output to your developer. A whole run takes about 4 minutes.
+
+To run just some tests, add them after the environment, e.g.
+`/opt/homiely-dev/scripts/test.sh dev tests/test_orders.py`. The tests use a throwaway
+database and never send email or contact Amazon or Asana, so they're always safe, and the
+running app isn't touched. GitHub also runs them on every push (section 8).
 
 ### Run a sync now (instead of waiting)
 

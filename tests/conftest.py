@@ -40,6 +40,14 @@ from app.models import Base, User  # noqa: E402
 PASSWORD = "a-long-test-password"
 
 
+def pytest_configure(config):
+    # scripts/test.sh: a live progress bar instead of dots (tests/progress.py).
+    if os.environ.get("TEST_PROGRESS") == "1":
+        from tests.progress import Progress
+
+        config.pluginmanager.register(Progress(config), "homiely-progress")
+
+
 @pytest.fixture(autouse=True)
 def no_logo():
     """Every test starts without an uploaded logo."""
