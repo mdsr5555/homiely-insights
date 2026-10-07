@@ -210,7 +210,7 @@ def test_needing_attention_links_our_shipments_and_sorts_by_severity(logged_in, 
     assert ">Missing tracking IDs<span" in panel and ">Not shipped<span" in panel and ">Overdue<span" in panel
     assert panel.count("bg-red-100") == 3 and panel.count("bg-amber-100") == 1
     # Every issue its own pill: the Working shipment without tracking has both.
-    socks = panel.split("FBA00000001")[1].split("FBA00000002")[0]
+    socks = panel.split('data-amazon-row="FBA00000001"')[1].split("data-amazon-row=")[0]
     assert ">Not shipped<span" in socks and ">Missing tracking IDs<span" in socks and "+1" not in socks
     assert html.count('class="action-panel min-w-0"') == 2 and "thin-scroll" in html
     assert 'id="action-stock"' in html and "lg:grid-cols-2" in html  # two panels, stacked on phones

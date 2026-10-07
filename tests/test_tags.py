@@ -105,6 +105,7 @@ def test_tagging_is_logged_on_the_supplier(as_manager, db):
 def test_only_super_admins_delete_tags_and_the_items_stay(logged_in, as_admin, as_manager, db):
     three_suppliers(logged_in)
     rugs = tag(db, "Rugs")
+    rugs_id = rugs.id  # (the object is gone once the tag is deleted)
     assert as_manager.post(f"/tags/{rugs.id}/delete").status_code == 403
     assert as_admin.post(f"/tags/{rugs.id}/delete").status_code == 403
     html = logged_in.get("/tags").text
@@ -112,7 +113,7 @@ def test_only_super_admins_delete_tags_and_the_items_stay(logged_in, as_admin, a
 
     assert logged_in.post(f"/tags/{rugs.id}/delete", follow_redirects=False).status_code == 303
     db.expire_all()
-    assert tag(db, "Rugs") is None and not db.scalars(select(TagLink).where(TagLink.tag_id == rugs.id)).all()
+    assert tag(db, "Rugs") is None and not db.scalars(select(TagLink).where(TagLink.tag_id == rugs_id)).all()
     assert [t.name for t in supplier(db, "Ningbo Bags").tags] == ["Bags"]
     assert [t.name for t in supplier(db, "Fast Freight").tags] == ["Sea freight"]
     deleted = db.scalars(select(Activity).where(Activity.message == "Tag removed: Rugs (the tag was deleted)")).all()
