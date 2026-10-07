@@ -8,7 +8,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.db import get_db, session_scope
-from app.models import User
+from app.models import READ_ONLY, User
 from app.services import ratelimit
 from app.services.accounts import (
     AccountError,
@@ -68,6 +68,10 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
             # Background (htmx) request: fail it, and tell htmx to open the login page.
             raise HTTPException(status_code=401, headers={"HX-Redirect": "/login"})
         raise HTTPException(status_code=303, headers={"Location": "/login"})
+    # Read-only accounts only ever read: anything else (saving a form, a button, a
+    # background change) is refused here, whatever the page or permission.
+    if user.role == READ_ONLY and request.method not in ("GET", "HEAD", "OPTIONS"):
+        raise HTTPException(status_code=403, detail="Read-only")
     # For the top bar: who is logged in, and the bell's unread count.
     request.state.user = Viewer.of(user)
     request.state.unread = unread_count(db, user)

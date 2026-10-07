@@ -61,7 +61,9 @@
   <h2 class="text-lg font-semibold mb-1">Users</h2>
   <p class="text-sm text-slate-500 mb-3">
     <strong>Super admin</strong>: everything. <strong>Admin</strong>: everything except managing super admins.
-    <strong>Inventory manager</strong>: can view Stock, Products, SKU pages, Shipments and Orders, add and edit suppliers, start new orders, and fill in and submit orders assigned to them.
+    <strong>Inventory manager</strong>: runs orders and shipments, adds and edits suppliers and tags (no Settings).
+    <strong>Read-only</strong>: sees Overview, Stock, Shipments, Orders, Returns, Products, Suppliers and Tags, but can't change anything.
+    Super admins can change anyone's role (other super admins too) from the gear next to their name, but not their own, and there's always at least one super admin.
   </p>
 
   <details class="rounded-xl bg-white border border-slate-200 p-4 mb-3">
