@@ -290,7 +290,10 @@ open the order.
   the box;
 - the **lines**: SKU, units and **unit price** for each, plus optional carton details and the
   **planned split** between Amazon UK, Amazon FR and Private UK (it can't add up to more than
-  the line's units; what's left shows as "unallocated"). You can add or remove SKUs;
+  the line's units; what's left shows as "unallocated"). You can add or remove SKUs. For the
+  Supplier Agreement each line also has a short **product name** (e.g. "10" Oval Bread Basket",
+  not the long Amazon title), **material**, **colour** and **size**; material, colour and size
+  are filled in from Amazon's catalogue where it has them, and you can change them;
 - **payments**: a **labelling fee** (an amount) and a **platform fee** (e.g. Alibaba: a fixed
   amount or, with the small toggle next to it, a **%** of the goods total; the amount it comes
   to shows underneath), both 0 unless the supplier or platform charges one (rarely used); the
@@ -298,11 +301,19 @@ open the order.
   date you paid it; the balance (order total minus deposit) and the date you paid it. The
   **order total** is the goods plus the fees, and the deposit and balance are worked out on
   that total (the form shows the breakdown). Payment dates can't be before the order date,
-  and the balance can't be paid before the deposit;
+  and the balance can't be paid before the deposit. Also: a **sample cost** (blank means N/A;
+  otherwise added to the order total like the fees) and when the **balance is due** (before
+  shipment, against a copy of the B/L, or on delivery);
+- **production lead time** in days from the deposit (filled in from the expected ready date
+  minus the order date; change it if the supplier said otherwise) and, optionally, the
+  **domestic delivery time** to the forwarder in business days (e.g. 2-3);
 - **delivery terms**: the **incoterm** (required):
   - **EXW**: we collect from the supplier and arrange freight. Also asks whether the supplier
-    delivers free to our freight forwarder in China;
-  - **FOB**: the supplier delivers to the China port and we arrange freight;
+    delivers free to our freight forwarder in China; if so, choose **our freight forwarder in
+    China** from the forwarders in Suppliers (or leave it for later: the agreement then says
+    "To be advised by the Buyer in writing");
+  - **FOB**: the supplier delivers to the China port and we arrange freight: type the **port
+    of loading** (e.g. Ningbo);
   - **DDP**: the supplier delivers to our destination with duties paid (see below). A
     **Delivery destinations** section appears, with a row for each destination in the planned
     split (they follow the split as you type it, until you change a row yourself; **+ Add
@@ -427,20 +438,55 @@ when: creation, status changes, every changed field as old → new ("Currency: U
 files added or removed. The latest few show; **Show all** opens the rest. A shipment's entries
 also appear on its order.
 
-**Download agreement** (In production or later): a PDF purchase agreement with your logo, your
-company as the buyer (from **Settings → Company profile**), the supplier's details, the PO
-number and date, the lines (with each SKU's colour and size from Amazon) and totals, the
-fees (only those above 0), deposit and balance, the incoterm (and the DDP delivery
-destinations with their FBA IDs and units), the expected ready date,
-the customisation, packaging and label notes, the terms and signature blocks for both sides (yours with the authorised signatory).
-If the company profile is missing something, the button shows a small warning; hover over it
-to see what.
+**Supplier Agreement** (EXW and FOB orders, In production or later): a professional agreement
+for the supplier to sign, made **entirely from the app's data**, so nothing is typed by hand
+and no figure can be mistyped. On the order page, **Supplier Agreement** (top) jumps to its
+panel:
 
-*To change the agreement's wording or layout*, edit `app/templates/agreement.html` in the
-repository (it's plain HTML; the comment at the top lists what you can use). Your company's
-details come from the company profile; replace the **[terms]** placeholders with your real
-terms. Then deploy as usual; the next download uses the new
-version.
+1. **The checklist** shows everything the agreement needs, with a **Fix** link to where each
+   one is filled in: the supplier's business registration number, address and authorised
+   representative (on the supplier's form); the **company profile** (Settings); the product
+   name, colour, size and material of every line; unit prices; carton details (units per
+   carton, size, gross weight); the deposit; the production lead time; and for FOB the port
+   of loading. **Generate** stays off until all are done. Warnings (a registration number
+   that isn't a Chinese USCC's 18 characters, a SKU without a known barcode) are shown but
+   don't block.
+2. **Preview** opens the agreement as a page, to read through.
+3. **Generate agreement (PDF and Word)** makes both: the **PDF** to sign and the **Word** file
+   for a small one-off change. Each is kept in the order's **attachments** with the date and
+   time in its name (e.g. "Supplier Agreement PO-2026-004 2026-10-09 1432.pdf"), and the
+   activity log records it. Generate again after a change: the older versions stay.
+
+What's in it, in the same order as the reference agreement: the title, agreement number (the
+PO number), effective date (the order date) and contents; the **Parties** (the supplier from
+its record, your company from the company profile, and for EXW with free delivery the freight
+forwarder, or "To be advised by the Buyer in writing"); **Product details** (per line the SKU,
+short name, colour, size, material and quantity; multi-packs as e.g. "150 sets × 2 = 300
+pieces", from the SKU's pack quantity; then the customisation); **Pricing and payment** (unit
+prices, line totals, any fees above 0, the sample cost or N/A, the order total, then the
+payment terms written out, e.g. "50% deposit (USD 1,170.00) payable on signing this Agreement;
+balance (USD 1,170.00) payable before shipment."); **Manufacturing and delivery** (lead time,
+shipping terms for the incoterm, domestic delivery time, delivery address); **Packaging and
+labelling** (your packaging notes, per SKU the units per carton, carton size, gross weight and
+number of cartons, the carton rules, and a barcode instruction per SKU, e.g. "Affix the
+BPB-2P-O barcode (FNSKU X00…) to each of the 600 units of …", using the same FNSKU / GTIN rule
+as the label notes); **General terms and conditions** (only the shipping clause for this
+incoterm); and **Signatures** (your authorised signatory and the supplier's representative,
+with blank signature / stamp and date boxes). Every page has "PO-… · Supplier Agreement · Page
+X of Y" at the bottom and your logo at the top. The app checks the totals add up (line totals
+and fees make the order total; deposit and balance make the total) before making it, and
+every amount shows the currency and two decimals.
+
+**DDP orders** show "DDP agreement template coming soon": a separate DDP agreement
+(manufacturing plus delivery) will follow, and later one for freight forwarders.
+
+**To change the standard wording** (pricing and adjustments, the EXW and FOB shipping
+clauses, quality control, defects, disputes, amendments, governing law, and the carton rules):
+your initials → **Settings** → **Agreement terms** (super admins; admins can read them). One
+point per line. **Save as a new version**: new agreements use it, ones already made keep the
+wording they had, and every agreement prints which version it used. Until anyone saves, the
+standard wording (version 0) is used. The layout itself is `app/templates/supplier_agreement.html`
+(PDF) and `app/services/agreement.py` (Word), changed by a developer.
 
 **How orders feed the Stock tab**: units on **In production** and **Ready for shipment** orders that
 aren't on a shipment yet appear in the **Production** box on the Stock card (tap it to see
@@ -454,7 +500,10 @@ products) and **freight forwarders** (who ship them). Filter by type, search by 
 company, contact, city or country.
 
 **Add supplier** asks for the type and name (required) and, optionally, company, address, city,
-country, contact person, email, phone / WeChat, website / Alibaba link and notes. Goods
+country, contact person, email, phone / WeChat, website / Alibaba link and notes, and for the
+Supplier Agreement the **business registration number** (in China the USCC: the form warns if
+it isn't 18 characters, but still saves), the **authorised representative** who signs, and
+their **designation**. Goods
 suppliers no longer have a default currency or production days: new orders start in USD and
 you type the expected ready date on the order.
 
@@ -591,7 +640,9 @@ Open it from your initials in the top right → **Settings**.
 
 - **Company profile** (super admins only): your legal company name, trading name, company and
   VAT numbers, registered address, contact details, and who signs agreements (name and job
-  title). Used as the buyer on purchase agreements.
+  title). Used as the buyer on Supplier Agreements.
+- **Agreement terms** (super admins edit; admins read): the standard clauses in every Supplier
+  Agreement, saved as numbered versions (see Orders above).
 - **Logo**: upload a PNG, JPG or WebP (up to 2 MB). It replaces the word "Homiely" in the top
   bar and appears in emails. You can remove it again.
 - **Users**: invite people and manage them (see [section 4](#4-users-and-roles)).
@@ -771,7 +822,7 @@ homiely-insights/
       shipments.py         shipment numbers, what's left to ship, receiving, Transit and Storage
       asana.py             the Asana task for each order: comments at every stage, sections
       ddp.py               DDP delivery destinations: checks, saving, receiving
-      agreement.py         the purchase agreement PDF
+      agreement.py         the Supplier Agreement (checklist, PDF and Word)
       trends.py            top movers and best sellers (Overview)
       accounts.py          roles, invites, password links, reset requests
       email.py             sending email
@@ -779,7 +830,7 @@ homiely-insights/
       logo.py              the uploaded logo
       skus.py              which SKUs are shown
     templates/           the page designs (HTML); templates/email/ = the emails;
-                         _icons.html = the icons (Lucide); agreement.html = the purchase agreement
+                         _icons.html = the icons (Lucide); supplier_agreement.html = the Supplier Agreement (PDF)
     static/picker.js     the SKU picker with pictures and search
   worker/
     main.py              the timetable (which job runs when)

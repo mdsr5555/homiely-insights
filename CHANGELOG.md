@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- **Supplier Agreement** for EXW and FOB orders replaces the old purchase agreement: modelled
+  on the reference agreement (same sections and style), made entirely from the app's data so
+  nothing is typed by hand. Parties (supplier record, company profile, and for EXW with free
+  delivery the freight forwarder or "To be advised by the Buyer in writing"); product details
+  per line (short name, colour, size, material, quantity, multi-packs as sets × pack =
+  pieces); prices, fees, sample cost and order total; payment terms written out from the
+  deposit and balance; lead time, shipping terms, domestic delivery time and delivery address;
+  cartons and a barcode instruction per SKU; the standard terms with only the shipping clause
+  for the incoterm; and a signature table. Every page has "PO-… · Supplier Agreement · Page X
+  of Y" and the logo. **PDF** (to sign) and **Word** (to edit) from the same data, stored as
+  timestamped order attachments and logged. A **checklist** on the order page blocks it until
+  everything it needs is filled in, and the totals are checked to add up. **DDP** orders show
+  "DDP agreement template coming soon".
+- **Settings → Agreement terms** (super admins edit, admins read): the standard clauses,
+  saved as numbered versions; each agreement prints the version it used.
+- **Suppliers**: business registration number (warns if it isn't a USCC's 18 characters),
+  authorised representative and designation.
+- **Move to production**: our freight forwarder in China (EXW with free delivery), port of
+  loading (FOB), production lead time (pre-filled from the dates), domestic delivery time,
+  when the balance is due, the sample cost (N/A or an amount, added to the order total), and
+  per line a short product name, material (from Amazon's catalogue where known), colour and
+  size.
+- Migration `0023`.
 - **Returns tab** (after Shipments, every role): Amazon customer returns (FBA and FBM) for UK
   and France, whatever marketplaces are switched on (`RETURNS_MARKETPLACES`, default UK,FR).
   Summary cards per marketplace (returned in the last 7 / 30 / 90 days and the return rate:
