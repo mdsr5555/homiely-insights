@@ -804,8 +804,10 @@ Production runs a **release** (a version tag such as `v0.4.0`, made from `main`)
 
 For production it:
 
-1. checks the folder's `.env` really is production's (`APP_ENV=prod`) and that `v0.4.0` is a
-   release on `main`;
+1. checks the folder's `.env` really is production's (`APP_ENV=prod`), that `v0.4.0` is a
+   release on `main`, and **asks GitHub whether exactly that commit passed all three checks**
+   (tests, migrations, security). If it hasn't, or they're still running, it refuses and
+   changes nothing. (It uses the read-only token in `/etc/homiely/github-token`: section 11.)
 2. **backs production up** (database and files, also to Google Drive); if that fails it stops
    and changes nothing;
 3. switches to that version, builds it, and upgrades the database (`alembic upgrade head`)
@@ -1129,7 +1131,7 @@ production.
 
 ### Automatic checks (GitHub Actions)
 
-On every push to `dev` and every pull request into `main`, GitHub runs three checks (the
+On every push to `dev` or `main` and every pull request into `main`, GitHub runs three checks (the
 **Actions** tab on GitHub shows them; a pull request shows them at the bottom):
 
 - **tests**: the whole test suite.
@@ -1170,7 +1172,10 @@ Each release gets a version number like **v0.4.0**, recorded as a git **tag** an
    **Merge pull request** (keep "Create a merge commit").
 4. **Tag**: the developer tags that merge on `main` (`v0.4.0`, with the release notes from
    CHANGELOG.md), pushes the tag, and brings `dev` level with `main`.
-5. **Production deploy**: `/opt/homiely-insights/scripts/deploy.sh prod v0.4.0` (runbook,
+5. **Wait for the checks on main**: merging starts the three checks once more, on the release
+   commit itself (GitHub → **Actions**, a few minutes). The production deploy refuses until
+   they're green.
+6. **Production deploy**: `/opt/homiely-insights/scripts/deploy.sh prod v0.4.0` (runbook,
    "Deploy an update"). Afterwards Settings → Backups shows the backup it took first.
 
 If the production deploy fails, the script puts the previous version back by itself and
@@ -1201,6 +1206,11 @@ rules:
 6. Keep migrations quick (seconds): big data fixes go in a script run after the deploy.
 
 ### Branch protection on main (set once, on GitHub)
+
+On a free private repository GitHub lets you save these rules but **doesn't enforce them**
+(enforcement needs a paid plan or a public repository). What actually protects production is
+the deploy script: it only deploys a commit whose three checks passed. The rules are still
+worth saving: they become real if the plan ever changes.
 
 So `main` only changes through a pull request whose checks passed:
 
@@ -1490,3 +1500,35 @@ Then check **Settings → Backups** shows that backup and "Uploaded to Google Dr
 **8. Dev back on the dev branch:** `/opt/homiely-dev/scripts/deploy.sh dev`
 
 **9. GitHub**: branch protection on `main` (section 8).
+
+### The GitHub token for the deploy check
+
+A production deploy asks GitHub whether the commit passed CI. It needs a token that can
+**only read the Actions results of this one repository**, kept in a file only root can read
+(never in the repository or `.env`). It doesn't need the Python app: just the server's own
+`python3` (Ubuntu has it).
+
+**Make the token** (on GitHub, in the browser):
+
+1. Your photo (top right) → **Settings** → **Developer settings** (bottom of the left list) →
+   **Personal access tokens** → **Fine-grained tokens** → **Generate new token**.
+2. **Token name**: `homiely server deploy check`. **Expiration**: **Custom**, a year ahead
+   (GitHub emails you a week before it expires; then make a new one the same way).
+3. **Resource owner**: `mdsr5555`. **Repository access**: **Only select repositories** →
+   `homiely-insights`.
+4. **Permissions** → **Repository permissions** → **Actions**: **Read-only**. Leave everything
+   else as it is ("Metadata: Read-only" is added by itself; it's required).
+5. **Generate token**, then copy it (it starts `github_pat_`; GitHub shows it only once).
+
+**Put it on the server** (it asks for the token without showing it):
+
+```
+install -d -m 700 /etc/homiely
+read -rsp "GitHub token: " T; echo; printf '%s\n' "$T" > /etc/homiely/github-token; unset T
+chmod 600 /etc/homiely/github-token
+python3 /opt/homiely-insights/scripts/ci_status.py "$(git -C /opt/homiely-insights remote get-url origin)" "$(git -C /opt/homiely-insights rev-parse origin/main)"
+```
+
+The last line should say `CI check: CI passed on …`. If the token has expired or is wrong,
+deploys stop with "GitHub refused the token": make a new one and run the two middle lines
+again. To revoke it: the same GitHub page → the token → **Delete**.

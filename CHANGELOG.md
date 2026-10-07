@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Production deploys check CI**: `scripts/deploy.sh prod` asks GitHub whether exactly the
+  commit being deployed passed all three checks (tests, migrations, security), and refuses if
+  not (or while they're still running). It uses a read-only token (only "Actions: Read-only"
+  on this repository) from `/etc/homiely/github-token` on the server, never from the
+  repository; the guide explains how to make one. CI now also runs on pushes to `main`, so a
+  release commit gets its own run.
+
 ## v0.4.0 (2026-10-07)
 
 - **Backups** (`scripts/backup.sh <env>`): the database (compressed `pg_dump`) and the uploaded
