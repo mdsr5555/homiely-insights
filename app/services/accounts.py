@@ -27,6 +27,7 @@ PERMISSIONS = {
     "settings": {"super_admin", "admin"},  # open Settings (logo, users, sync)
     "manage_users": {"super_admin", "admin"},  # invite, rename, change role, disable, delete
     "handle_resets": {"super_admin"},  # act on password reset requests
+    "backups": {"super_admin"},  # Settings → Backups (last backup, size, off-site copy)
     # Orders. Everyone runs the whole process on any order: create, Move to production and
     # Submit, Mark ready for shipment, Mark as completed, edit, attach files, retry Asana.
     "create_orders": {"super_admin", "admin", "inventory_manager"},

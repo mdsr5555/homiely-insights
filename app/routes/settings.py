@@ -7,6 +7,8 @@ from sqlalchemy.orm import Session
 from app.auth import require
 from app.db import get_db
 from app.models import ROLE_LABELS, ROLES, SyncRun, User
+from app.services.accounts import can
+from app.services.backups import status as backup_status
 from app.services.company import FIELDS as COMPANY_FIELDS
 from app.services.company import get_profile, missing_labels, save_profile
 from app.services.logo import MAX_LOGO_BYTES, LogoError, logo_url, remove_logo, save_logo
@@ -38,6 +40,7 @@ def settings_page(request: Request, db: Session = Depends(get_db)):
             "sales_history_start": sales_history_start(db),
             "company": get_profile(db),
             "company_fields": COMPANY_FIELDS,
+            "backups": backup_status() if can(request.state.user, "backups") else None,
         },
     )
 

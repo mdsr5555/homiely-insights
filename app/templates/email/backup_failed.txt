@@ -1,0 +1,10 @@
+Hi,
+
+Something went wrong with the {{ env }} backup of Homiely Insights:
+
+{{ problem }}
+
+Settings → Backups shows the latest backup and its off-site copy: {{ base_url }}/settings#backups
+The server's log has the details: /var/log/homiely-backup-{{ env }}.log
+
+Homiely Insights · {{ base_url }}
