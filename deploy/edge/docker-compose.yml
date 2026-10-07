@@ -1,0 +1,36 @@
+# The edge proxy: the only thing the internet reaches (ports 80 and 443). Lives in
+# /opt/homiely-edge (a copy of this folder) and sends each domain to its environment over the
+# shared "homiely-edge" Docker network:
+#   inventory.homiely.com      -> homiely-insights-web (production)
+#   dev.inventory.homiely.com  -> homiely-dev-web (dev, behind a password first)
+# Caddy gets and renews the HTTPS certificates itself.
+name: homiely-edge
+
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    env_file: .env  # PROD_DOMAIN, DEV_DOMAIN
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./sites:/etc/caddy/sites:ro
+      - ./auth:/etc/caddy/auth:ro  # dev's password (not in git)
+      - caddy_data:/data  # certificates: keep them (Let's Encrypt limits new ones)
+      - caddy_config:/config
+    networks:
+      - edge
+
+volumes:
+  caddy_data:
+    external: true  # docker volume create homiely-edge_caddy_data
+    name: homiely-edge_caddy_data
+  caddy_config:
+
+networks:
+  edge:
+    external: true  # docker network create homiely-edge
+    name: homiely-edge

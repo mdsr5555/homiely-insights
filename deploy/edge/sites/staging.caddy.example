@@ -1,0 +1,7 @@
+# Staging, later: copy to staging.caddy, add STAGING_DOMAIN to .env, make auth/staging.caddy
+# like auth/dev.caddy, and run the staging copy as /opt/homiely-staging (homiely-staging).
+{$STAGING_DOMAIN} {
+	import common
+	import /etc/caddy/auth/staging.caddy
+	reverse_proxy homiely-staging-web:8000
+}

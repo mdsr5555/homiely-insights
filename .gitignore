@@ -2,6 +2,8 @@
 .env
 .env.*
 !.env.example
+!.env.dev.example
+!deploy/edge/.env.example
 
 # Python
 __pycache__/
@@ -22,3 +24,7 @@ reports/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Server-only files of the edge proxy
+deploy/edge/.env
+deploy/edge/auth/*.caddy
