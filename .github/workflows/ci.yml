@@ -30,7 +30,9 @@ jobs:
       - name: System libraries for WeasyPrint (as in the Dockerfile)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-dejavu-core
       - run: pip install -r requirements.txt
-      - name: Tests
+      - name: Tests (a progress line every 10%)
+        env:
+          TEST_PROGRESS: "1"
         run: pytest -q -p no:warnings
 
   migrations:

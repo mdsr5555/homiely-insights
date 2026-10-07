@@ -953,6 +953,10 @@ A failing test is named straight away above the bar. At the end comes the usual 
 the last line should say `N passed`. If anything says `failed`, don't release: send the
 output to your developer. A whole run takes about 4 minutes.
 
+You can pipe the output on, e.g. `/opt/homiely-dev/scripts/test.sh dev | tail -30` to keep just
+the end: the bar still moves on your screen while the tests run. The build step at the start
+shows Docker's own progress.
+
 To run just some tests, add them after the environment, e.g.
 `/opt/homiely-dev/scripts/test.sh dev tests/test_orders.py`. The tests use a throwaway
 database and never send email or contact Amazon or Asana, so they're always safe, and the

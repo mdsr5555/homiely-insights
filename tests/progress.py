@@ -3,15 +3,19 @@
     ██████████████████░░░░░░░░░░░░  57%  228/400  tests/test_orders.py   (0 failed)
 
 On a terminal the line updates in place; otherwise (logs, CI) a line is printed every 10%.
+With TEST_PROGRESS_STREAM=1 (scripts/test.sh) every update is printed as its own line starting
+"##progress## ", for the script to draw on your screen, even when you pipe the output on.
 A failing test is named straight away, above the bar; the usual summary follows at the end.
 Turned on by TEST_PROGRESS=1 (see tests/conftest.py); off, pytest's output is unchanged.
 """
+import os
 import shutil
 import sys
 
 import pytest
 
 BAR = 30
+STREAM_MARK = "##progress## "
 
 
 class Progress:
@@ -22,6 +26,7 @@ class Progress:
         self.failed = 0
         self.file = ""
         self.tty = sys.stdout.isatty()
+        self.stream = os.environ.get("TEST_PROGRESS_STREAM") == "1"
         self.last_step = -1
 
     # -- collection
@@ -58,7 +63,7 @@ class Progress:
         self._draw()
 
     def pytest_sessionfinish(self):
-        if self.tty and self.total:
+        if self.tty and self.total and not self.stream:
             self._clear()
 
     # -- drawing
@@ -70,11 +75,14 @@ class Progress:
                 f"{self.file}   ({self.failed} failed)")
 
     def _clear(self):
-        if self.tty:
+        if self.tty and not self.stream:
             sys.stdout.write("\r" + " " * (shutil.get_terminal_size((100, 20)).columns - 1) + "\r")
 
     def _draw(self):
         if not self.total:
+            return
+        if self.stream:
+            print(STREAM_MARK + self.line(), flush=True)
             return
         if self.tty:
             width = shutil.get_terminal_size((100, 20)).columns - 1
