@@ -37,16 +37,15 @@ Run these on the VPS, in `/opt/homiely-insights`.
 4. Set up nightly backups (03:00, kept 14 days). Run `sudo crontab -e` and add:
    `0 3 * * * /opt/homiely-insights/scripts/backup.sh >> /var/log/homiely-backup.log 2>&1`
 
-**Every update** (the server runs the released `main` branch):
+**Every update**: production runs a release tag from `main`, dev the `dev` branch. The deploy
+script backs production up first and puts the previous version back if anything fails
+(docs/GUIDE.md, sections 6 and 8):
 ```
-cd /opt/homiely-insights
-git checkout main
-git pull
-docker compose build
-docker compose run --rm web alembic upgrade head
-docker compose up -d
+/opt/homiely-dev/scripts/deploy.sh dev v0.4.0 --rehearse   # rehearse on a copy of production's data
+/opt/homiely-insights/scripts/deploy.sh prod v0.4.0        # then production
+/opt/homiely-dev/scripts/deploy.sh dev                     # dev: the latest dev branch
 ```
-Then open https://inventory.homiely.com. The first time, Caddy needs up to a minute to get the certificate.
+HTTPS for both is the edge proxy's job (`/opt/homiely-edge`, from `deploy/edge`).
 
 ## Everyday commands
 
@@ -61,13 +60,18 @@ Then open https://inventory.homiely.com. The first time, Caddy needs up to a min
 | **Once:** load up to 5 years of sales (1-2 hours; keeps going if you close the window; the log ends with "Sales history now starts on …") | `nohup docker compose exec -T worker python -m worker.jobs backfill_sales 5 > ~/backfill.log 2>&1 &` then watch with `tail -f ~/backfill.log` (Ctrl+C stops watching, not the backfill) |
 | Watch the worker's log | `docker compose logs -f worker` |
 | Explain where a SKU's picture comes from (read-only) | `docker compose exec worker python -m scripts.check_sku_image SELLER-SKU` |
-| Watch Caddy's log (HTTPS problems) | `docker compose logs -f caddy` |
+| Watch the edge proxy's log (HTTPS problems) | `cd /opt/homiely-edge && docker compose logs -f caddy` |
 | Run the tests (they use a throwaway database, never the real one) | `docker compose build web` then `docker compose run --rm web pytest -q` (the build makes sure the latest code is tested) |
-| Back up the database now | `/opt/homiely-insights/scripts/backup.sh` |
-| Stop everything | `docker compose down` (your data is kept) |
+| Back up production now (database and files, also to Google Drive) | `/opt/homiely-insights/scripts/backup.sh prod` |
+| Restore a backup | `scripts/restore.sh <env> <backup>` (docs/GUIDE.md, section 10) |
+| Copy production's data into dev | `/opt/homiely-dev/scripts/refresh_from_prod.sh dev --fresh` |
+| A one-off Amazon sync in dev (no timetable there) | `docker compose run --rm worker python -m worker.main --once` |
+| Stop everything | `docker compose down` (your data is kept, even with `-v`: the volumes are external) |
 
 ## On your own computer
 
-Set `APP_DOMAIN=localhost` in `.env`, then run the same `docker compose up -d --build` and
-`alembic upgrade head` commands. Open http://localhost:8000 in Chrome or Firefox.
-(https://localhost also works, but shows a certificate warning.)
+Copy `.env.dev.example` to `.env` (set `COMPOSE_PROJECT_NAME=homiely-local`, `APP_ENV=dev`,
+the two passwords), then once: `docker network create homiely-edge`,
+`docker volume create homiely-local_pgdata`, `docker volume create homiely-local_uploads`.
+Then `docker compose up -d --build` and `docker compose run --rm web alembic upgrade head`,
+and open http://localhost:8001 (the `WEB_PORT`).

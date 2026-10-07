@@ -1,4 +1,9 @@
-"""Sending email over SMTP (settings in .env). Never logs passwords or links."""
+"""Sending email over SMTP (settings in .env). Never logs passwords or links.
+
+Outside production (APP_ENV dev / staging) every email goes to MAIL_REDIRECT_TO instead of
+its real recipient, or isn't sent at all. Accounts marked `mail_blocked` (every account in a
+copy refreshed from production) never get email directly, whatever APP_ENV says.
+"""
 import logging
 import smtplib
 import ssl
@@ -50,11 +55,48 @@ def build_message(to: str, subject: str, template: str, context: dict[str, Any])
     return msg
 
 
+def _mail_blocked(address: str) -> bool:
+    """Is this the address of an account marked mail_blocked?"""
+    from sqlalchemy import func, select
+
+    from app.db import session_scope
+    from app.models import User
+
+    try:
+        with session_scope() as db:
+            return bool(db.scalar(
+                select(func.count()).select_from(User)
+                .where(func.lower(User.email) == address.strip().lower(), User.mail_blocked.is_(True))
+            ))
+    except Exception:  # noqa: BLE001 - no database: fall back to APP_ENV alone
+        log.warning("Couldn't check whether %s is mail-blocked", "the recipient")
+        return False
+
+
+def redirect_if_needed(msg: EmailMessage) -> EmailMessage:
+    """Outside production, or for a blocked account: send to MAIL_REDIRECT_TO instead (the
+    subject says who it was for), or raise EmailError if there's no such address."""
+    s = get_settings()
+    to = str(msg["To"] or "")
+    if s.is_prod and not _mail_blocked(to):
+        return msg
+    redirect = s.mail_redirect_to.strip()
+    if not redirect:
+        raise EmailError(f"Not sent: this is the {s.app_env} copy and MAIL_REDIRECT_TO isn't set.")
+    subject = str(msg["Subject"] or "")
+    del msg["To"], msg["Subject"]
+    msg["To"] = redirect
+    msg["Subject"] = f"[{s.app_env.upper()}] {subject} (for {to})"
+    msg["X-Original-To"] = to
+    return msg
+
+
 def send(msg: EmailMessage) -> None:
     """Send one message. Raises EmailError if it couldn't be sent."""
     s = get_settings()
     if not s.smtp_configured:
         raise EmailError("Email isn't set up (SMTP_HOST and SMTP_FROM in .env).")
+    msg = redirect_if_needed(msg)
     context = ssl.create_default_context()
     try:
         if s.smtp_port == 465:

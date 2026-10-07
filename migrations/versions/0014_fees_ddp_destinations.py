@@ -129,7 +129,17 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    raise NotImplementedError(
-        "0014 moves DDP addresses into delivery destinations; restore a backup taken before "
-        "the upgrade instead of downgrading."
-    )
+    """DDP orders get one address per destination back (from their delivery destinations);
+    the destinations, fees and waiting Asana comments go. Re-opened Asana tasks stay open."""
+    for destination in SPLIT_COLUMNS:
+        op.add_column("purchase_orders", sa.Column(f"ddp_address_{destination}", sa.Text()))
+        op.execute(
+            f"UPDATE purchase_orders SET ddp_address_{destination} = (SELECT d.address FROM ddp_destinations d "
+            f"WHERE d.order_id = purchase_orders.id AND d.destination = '{destination}' "
+            f"AND d.address IS NOT NULL ORDER BY d.position, d.id LIMIT 1)"
+        )
+    op.drop_table("ddp_destination_lines")
+    op.drop_index("ix_ddp_destinations_order", "ddp_destinations")
+    op.drop_table("ddp_destinations")
+    for column in ("asana_pending", "platform_fee", "labelling_fee"):
+        op.drop_column("purchase_orders", column)

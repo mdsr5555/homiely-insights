@@ -1,0 +1,15 @@
+# Shared settings, then one file per environment in sites/ (prod, dev; staging later).
+(common) {
+	encode gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "same-origin"
+		X-Robots-Tag "noindex, nofollow"
+		-Server
+	}
+}
+
+import sites/*.caddy

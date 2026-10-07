@@ -1,20 +1,53 @@
-"""Worker entry point: runs scheduled jobs (PLAN.md section 7)."""
+"""Worker entry point: runs scheduled jobs (PLAN.md section 7).
+
+    python -m worker.main          run the schedule (the worker container)
+    python -m worker.main --once   one sync now (listings, stock, sales), then stop; works
+                                   anywhere, e.g. in dev where the schedule is off
+
+The Amazon syncs only run on a schedule where SYNC_ENABLED says so (by default production
+only, APP_ENV=prod); elsewhere the worker waits idle.
+"""
 import logging
+import sys
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from apscheduler.executors.pool import ThreadPoolExecutor
 from apscheduler.schedulers.blocking import BlockingScheduler
 
-from app.config import get_settings
+from app.config import Settings, get_settings
 from worker import jobs
 
 log = logging.getLogger("worker")
 
 
-def main() -> None:
+def add_jobs(scheduler, settings: Settings, now: datetime) -> list[str]:
+    """Schedule the Amazon syncs if they're on here. Returns the job ids."""
+    if not settings.syncs_scheduled:
+        return []
+    # Both also run once at startup: listings first, so every SKU exists.
+    scheduler.add_job(jobs.sync_listings, "cron", hour=5, minute=0, id="sync_listings", next_run_time=now)
+    scheduler.add_job(jobs.sync_inventory, "interval", hours=2, id="sync_inventory", next_run_time=now)
+    # Sales for the last 3 days, every morning. (The one-year backfill is run by hand.)
+    scheduler.add_job(jobs.sync_sales, "cron", hour=6, minute=0, id="sync_sales")
+    return ["sync_listings", "sync_inventory", "sync_sales"]
+
+
+def run_once() -> bool:
+    """One sync of everything, in order. True if all of it worked."""
+    results = [jobs.sync_listings(), jobs.sync_inventory(), jobs.sync_sales()]
+    return all(results)
+
+
+def main(argv: list[str]) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     settings = get_settings()
+    if argv == ["--once"]:
+        log.info("One-off sync (%s, marketplaces: %s)", settings.app_env, ", ".join(settings.marketplaces))
+        return 0 if run_once() else 1
+    if argv:
+        print("Usage: python -m worker.main [--once]", file=sys.stderr)
+        return 2
     tz = ZoneInfo(settings.timezone)
     # One job at a time, so two syncs never add the same new SKU at once.
     scheduler = BlockingScheduler(
@@ -22,15 +55,16 @@ def main() -> None:
         executors={"default": ThreadPoolExecutor(1)},
         job_defaults={"coalesce": True, "max_instances": 1, "misfire_grace_time": 3600},
     )
-    now = datetime.now(tz)
-    # Both also run once at startup: listings first, so every SKU exists.
-    scheduler.add_job(jobs.sync_listings, "cron", hour=5, minute=0, id="sync_listings", next_run_time=now)
-    scheduler.add_job(jobs.sync_inventory, "interval", hours=2, id="sync_inventory", next_run_time=now)
-    # Sales for the last 3 days, every morning. (The one-year backfill is run by hand.)
-    scheduler.add_job(jobs.sync_sales, "cron", hour=6, minute=0, id="sync_sales")
-    log.info("Worker started (marketplaces: %s)", ", ".join(settings.marketplaces))
-    scheduler.start()
+    if add_jobs(scheduler, settings, datetime.now(tz)):
+        log.info("Worker started (%s, marketplaces: %s)", settings.app_env, ", ".join(settings.marketplaces))
+    else:
+        log.info(
+            "Worker started (%s): scheduled Amazon syncs are off (SYNC_ENABLED). "
+            "For a one-off sync: python -m worker.main --once", settings.app_env,
+        )
+    scheduler.start()  # with no jobs it just waits
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main(sys.argv[1:]))

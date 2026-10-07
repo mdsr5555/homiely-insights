@@ -1,5 +1,8 @@
 .env
+.env.*
 .git
+.github
 **/__pycache__
 .pytest_cache
 .venv
+deploy/edge/auth

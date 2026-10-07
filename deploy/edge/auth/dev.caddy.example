@@ -1,0 +1,5 @@
+# Copy to dev.caddy and put in the user name and the hash from:
+#   docker run --rm -it caddy:2 caddy hash-password
+basic_auth {
+	homiely $2a$14$REPLACE_WITH_THE_HASH
+}

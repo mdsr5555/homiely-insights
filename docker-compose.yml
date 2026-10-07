@@ -1,5 +1,9 @@
-# Keep this project name: the server's existing database volume belongs to it.
-name: homiely-insights
+# One file for every environment; each has its own folder, .env and data:
+#   production  /opt/homiely-insights  COMPOSE_PROJECT_NAME=homiely-insights  APP_ENV=prod
+#   dev         /opt/homiely-dev       COMPOSE_PROJECT_NAME=homiely-dev       APP_ENV=dev
+#               (its .env adds COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml)
+# HTTPS is the edge proxy's job (deploy/edge), shared by all of them.
+name: ${COMPOSE_PROJECT_NAME:?set COMPOSE_PROJECT_NAME in .env (homiely-insights in production)}
 
 services:
   db:
@@ -13,7 +17,7 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U homiely -d insights"]
       interval: 5s
@@ -32,11 +36,18 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    # Only reachable from this machine; the public goes through Caddy.
+    # Only reachable from this machine (health checks); the public goes through the edge proxy.
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${WEB_PORT:-8000}:8000"
     volumes:
-      - uploads:/data/uploads  # the logo; survives rebuilds, never in git
+      - uploads:/data/uploads  # the logo and attachments; survives rebuilds, never in git
+      # This environment's backups, read-only, for Settings → Backups.
+      - /opt/backups/${APP_ENV:?set APP_ENV in .env (prod, dev or staging)}:/backups:ro
+    networks:
+      default: {}
+      edge:
+        # The edge proxy finds this environment by this name, e.g. homiely-insights-web.
+        aliases: ["${COMPOSE_PROJECT_NAME}-web"]
 
   worker:
     build: .
@@ -49,24 +60,20 @@ services:
       db:
         condition: service_healthy
 
-  caddy:
-    image: caddy:2
-    restart: unless-stopped
-    environment:
-      APP_DOMAIN: ${APP_DOMAIN:?set APP_DOMAIN in .env}
-    ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
-    depends_on:
-      - web
-
+# The data lives in external volumes: Compose never creates or deletes them, so
+# "docker compose down -v" can't wipe them. Make them once per environment:
+#   docker volume create homiely-dev_pgdata && docker volume create homiely-dev_uploads
+# (Production's are the ones Compose made before, under the same names.)
 volumes:
   pgdata:
+    external: true
+    name: ${COMPOSE_PROJECT_NAME}_pgdata
   uploads:
-  caddy_data:
-  caddy_config:
+    external: true
+    name: ${COMPOSE_PROJECT_NAME}_uploads
+
+networks:
+  # Shared with the edge proxy (docker network create homiely-edge, once).
+  edge:
+    external: true
+    name: homiely-edge

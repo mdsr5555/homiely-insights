@@ -13,6 +13,9 @@ for someone who isn't a developer. Every command is given in full, so you can co
 6. [Runbook: how to do common jobs](#6-runbook-how-to-do-common-jobs)
 7. [Configuration (`.env`)](#7-configuration-env)
 8. [Development workflow and releases](#8-development-workflow-and-releases)
+9. [Environments: production and dev](#9-environments-production-and-dev)
+10. [Backups and recovery](#10-backups-and-recovery)
+11. [One-time setup: backups, dev and the edge proxy (v0.4.0)](#11-one-time-setup-backups-dev-and-the-edge-proxy-v040)
 
 ---
 
@@ -42,20 +45,25 @@ you never need to type stock or sales figures in.
 
 ## 2. How it works
 
-### The four parts (Docker services)
+### The parts (Docker services)
 
-The app runs on your Hostinger VPS as four small programs ("services"), started together by
-Docker. Think of them as four workers in one office:
+The app runs on your Hostinger VPS as three small programs ("services"), started together by
+Docker. Think of them as three workers in one office:
 
 | Service | What it does | In plain English |
 |---|---|---|
 | **db** | PostgreSQL database | The filing cabinet. Holds every SKU, stock count, daily sale, user and setting. |
 | **web** | The website (FastAPI) | The front desk. Builds the pages you see and handles logins and buttons. |
 | **worker** | Background jobs (APScheduler) | The clerk who phones Amazon on a timetable and files what it hears. |
-| **caddy** | Web server with HTTPS | The doorman. Answers `https://inventory.homiely.com`, keeps the padlock certificate up to date, and passes visitors to **web**. |
 
-Only **caddy** can be reached from the internet (ports 80 and 443). The database and the
-website itself only accept connections from inside the server.
+The server runs **two copies** of these three, each with its own data: **production** (the
+real app, `inventory.homiely.com`) and **dev** (a test copy, `dev.inventory.homiely.com`).
+See section 9.
+
+In front of both sits the **edge proxy** (**caddy**, in its own folder): the doorman. It
+answers both addresses, keeps their padlock certificates up to date, and passes visitors to
+the right copy. Only the edge proxy can be reached from the internet (ports 80 and 443). The
+databases and websites only accept connections from inside the server.
 
 ### How data gets from Amazon to your screen
 
@@ -63,7 +71,7 @@ website itself only accept connections from inside the server.
 Amazon (SP-API)
    │  the worker asks Amazon on a timetable
    ▼
-worker  ──writes──►  db (database)  ◄──reads──  web  ──►  caddy  ──►  your browser
+worker  ──writes──►  db (database)  ◄──reads──  web  ──►  edge proxy (caddy)  ──►  your browser
 ```
 
 The worker runs these jobs by itself:
@@ -725,13 +733,21 @@ homiely-insights/
   scripts/
     create_user.py       create a login or reset a password from the command line
     set_role.py          change someone's role from the command line
-    backup.sh            the nightly database backup
+    backup.sh            back up an environment (database + files), copy it off-site
+    restore.sh           restore a backup into an environment
+    refresh_from_prod.sh copy production's data into dev
+    deploy.sh            deploy a version to an environment (with backup and rollback)
+    sanitize_copy.py     makes a copy of production safe (no email to real people)
+    backup_alert.py      emails the super admins when a backup fails
   tests/               automatic checks (run with pytest)
   docs/GUIDE.md        this guide
-  docker-compose.yml   defines the four services
+  docker-compose.yml   defines the three services (the same file for every environment)
+  docker-compose.dev.yml  dev only: memory limits and a small database
   Dockerfile           how the web and worker programs are built
-  Caddyfile            HTTPS settings
-  .env.example         list of every setting, with no real values
+  deploy/edge/         the edge proxy (HTTPS for every environment), copied to /opt/homiely-edge
+  .github/             the automatic checks on GitHub (CI) and Dependabot
+  .env.example         list of every production setting, with no real values
+  .env.dev.example     the same for dev
   PLAN.md              the full technical plan
   CHANGELOG.md         what changed in each version
   README.md            quick start and everyday commands
@@ -739,18 +755,25 @@ homiely-insights/
 
 ### On the server
 
-| What | Where |
-|---|---|
-| The app (a copy of the repository) | `/opt/homiely-insights` |
-| Secret settings (passwords, Amazon keys) | `/opt/homiely-insights/.env` (never in git) |
-| Database files | Docker volume `homiely-insights_pgdata` |
-| Uploaded logo | Docker volume `homiely-insights_uploads` (inside the web container at `/data/uploads`) |
-| HTTPS certificates | Docker volumes `homiely-insights_caddy_data` and `_caddy_config` |
-| Database backups | `/opt/backups/insights_YYYY-MM-DD_HHMM.sql.gz` (one a night at 03:00, kept 14 days) |
-| Backup log | `/var/log/homiely-backup.log` |
+| What | Production | Dev |
+|---|---|---|
+| The app (a copy of the repository) | `/opt/homiely-insights` | `/opt/homiely-dev` |
+| Secret settings | `/opt/homiely-insights/.env` | `/opt/homiely-dev/.env` |
+| Database files | Docker volume `homiely-insights_pgdata` | `homiely-dev_pgdata` |
+| Uploaded logo and attachments | Docker volume `homiely-insights_uploads` | `homiely-dev_uploads` |
+| Backups | `/opt/backups/prod/` (and Google Drive) | `/opt/backups/dev/` (only if you make one) |
+| Logs of backups, restores, deploys | `/var/log/homiely-backup-prod.log`, `homiely-restore.log`, `homiely-deploy-prod.log` | `…-dev.log` |
 
-Docker volumes survive restarts, rebuilds and updates. They're only removed if someone runs
-`docker compose down -v` (**never do that**: the `-v` deletes the database).
+| Shared | Where |
+|---|---|
+| The edge proxy (HTTPS for both) | `/opt/homiely-edge` (its `.env` has the domains; `auth/dev.caddy` dev's password) |
+| HTTPS certificates | Docker volume `homiely-edge_caddy_data` |
+| Old backups (before v0.4.0, database only) | `/opt/backups/insights_*.sql.gz` |
+
+The data volumes are **external**: Docker Compose never creates or deletes them, so even
+`docker compose down -v` can't wipe a database (it only removes the containers). Volumes
+survive restarts, rebuilds and updates; only `docker volume rm` deletes one (**never do that**
+to `homiely-insights_pgdata` or `homiely-insights_uploads`).
 
 ---
 
@@ -766,29 +789,33 @@ cd /opt/homiely-insights
 (Use your usual login if it isn't `root`. The exact SSH command is also shown in Hostinger
 hPanel → VPS → your server → Overview.)
 
+Commands starting `docker compose` work on the copy whose folder you're in: production in
+`/opt/homiely-insights`, dev in `/opt/homiely-dev`.
+
 ### Deploy an update
 
-The server normally runs the `main` branch (the released version).
+Production runs a **release** (a version tag such as `v0.4.0`, made from `main`); dev runs the
+`dev` branch. Always deploy with `scripts/deploy.sh`:
 
 ```
-git checkout main
-git pull
-docker compose build
-docker compose run --rm web alembic upgrade head
-docker compose up -d
+/opt/homiely-insights/scripts/deploy.sh prod v0.4.0     # production: a release tag
+/opt/homiely-dev/scripts/deploy.sh dev                  # dev: the latest dev branch
 ```
 
-These commands:
+For production it:
 
-1. make sure you're on the released version;
-2. download the latest code;
-3. build the new version (a few minutes when the app's software changes, for example the
-   first time after PDF agreements were added);
-4. apply any database changes, **before** the new version starts (so the worker's first sync
-   never meets an old database);
-5. restart whatever changed (the site may blip briefly).
+1. checks the folder's `.env` really is production's (`APP_ENV=prod`) and that `v0.4.0` is a
+   release on `main`;
+2. **backs production up** (database and files, also to Google Drive); if that fails it stops
+   and changes nothing;
+3. switches to that version, builds it, and upgrades the database (`alembic upgrade head`)
+   **before** the new version starts;
+4. starts it and checks it answers (`/health`);
+5. if any step fails, **puts the previous version back** and starts it, and prints the exact
+   restore command for the backup from step 2, in case the database change needs undoing too.
 
-Step 4 is always safe to run; if there's nothing to do, it does nothing.
+Before a production deploy, **rehearse it on dev** (section 8): that runs the same database
+upgrade on a fresh copy of production's data.
 
 ### Run database migrations on their own
 
@@ -806,7 +833,7 @@ docker compose run --rm web pytest -q 2>&1 | tail -30
 ```
 
 The first line rebuilds the app with the latest code; the tests run inside it, so after a
-`git pull` they'd otherwise test the old code. The tests use a throwaway database and
+deploy they'd otherwise test the old code (GitHub also runs them on every push: section 8). The tests use a throwaway database and
 never send email, so they're always safe. The last
 line should say `N passed`. If anything says `failed`, don't release; send the output to
 your developer.
@@ -822,6 +849,13 @@ your developer.
 | Last 3 days of sales | `docker compose exec worker python -m worker.jobs sync_sales` |
 
 Each one prints what it did, and the result also shows in Settings → Amazon sync.
+
+**In dev** the timetable is off (dev has the same Amazon keys, but only syncs when asked).
+For one sync of everything (listings, stock, sales), in `/opt/homiely-dev`:
+
+```
+docker compose run --rm worker python -m worker.main --once
+```
 
 ### Load sales history (backfill)
 
@@ -849,15 +883,15 @@ shown in Settings → Amazon sync. It's safe to run again: it replaces the days 
 docker compose ps
 docker compose logs --tail=100 worker
 docker compose logs --tail=100 web
-docker compose logs --tail=100 caddy
 docker compose logs --tail=100 db
+cd /opt/homiely-edge && docker compose logs --tail=100 caddy
 ```
 
 `docker compose ps` lists the four services; each should say `running` or `Up`. Then pick the
 log of the service you're interested in:
 - **worker**: Amazon syncs;
 - **web**: website errors, email problems;
-- **caddy**: HTTPS or certificate problems;
+- **caddy** (the edge proxy, in `/opt/homiely-edge`): HTTPS or certificate problems;
 - **db**: the database.
 
 Add `-f` (for example `docker compose logs -f worker`) to watch live; press Ctrl+C to stop
@@ -904,34 +938,23 @@ Add `--minutes 60` to look further apart.
 ### Take a backup now
 
 ```
-/opt/homiely-insights/scripts/backup.sh
-ls -lh /opt/backups
+/opt/homiely-insights/scripts/backup.sh prod
 ```
 
-### Restore a backup
+It prints where the backup went and whether the Google Drive copy worked. Section 10 has
+everything about backups, including how to **restore** one.
 
-This **replaces everything in the database** with the backup's contents. Anything changed
-since that backup is lost.
+### Refresh dev with production's data
 
-1. Take a fresh backup first, just in case: `/opt/homiely-insights/scripts/backup.sh`
-2. List the backups and pick one: `ls -lh /opt/backups`
-3. Stop the website and worker so nothing writes while you restore:
-   ```
-   docker compose stop web worker
-   ```
-4. Empty the database:
-   ```
-   docker compose exec -T db psql -U homiely -d postgres -c "DROP DATABASE insights;" -c "CREATE DATABASE insights OWNER homiely;"
-   ```
-5. Load the backup (put your chosen file name in):
-   ```
-   gunzip -c /opt/backups/insights_2026-10-05_0300.sql.gz | docker compose exec -T db psql -U homiely -d insights
-   ```
-6. Start everything again and bring the database up to the current version:
-   ```
-   docker compose start web worker
-   docker compose exec web alembic upgrade head
-   ```
+Replaces everything in dev with the newest production backup (add `--fresh` to back
+production up first). It asks you to type `YES`. Afterwards every account in dev is
+**mail-blocked**, so dev can never email a real person, and orders forget their Asana tasks.
+
+```
+/opt/homiely-dev/scripts/refresh_from_prod.sh dev --fresh
+```
+
+Log in to dev with your production email and password (as they were when the backup was taken).
 
 ### When the Amazon sync fails
 
@@ -1014,19 +1037,30 @@ After fixing `.env`, run `docker compose up -d`.
 
 ## 7. Configuration (`.env`)
 
-All settings live in `/opt/homiely-insights/.env` on the server. **It holds secrets: never
-put it in git, email it, or paste it into chats.** `.env.example` in the repository lists
-every setting with no real values. After changing `.env`, run `docker compose up -d`.
+Each environment has its own settings file: production's is `/opt/homiely-insights/.env`, dev's
+`/opt/homiely-dev/.env`. **They hold secrets: never put them in git, email them, or paste them
+into chats.** `.env.example` (production) and `.env.dev.example` (dev) in the repository list
+every setting with no real values. After changing a `.env`, run `docker compose up -d` in its
+folder.
 
 | Setting | What it is |
 |---|---|
+| `COMPOSE_PROJECT_NAME` | Which copy this is, for Docker: `homiely-insights` in production (**keep it**: the data volumes are named after it), `homiely-dev` in dev. |
+| `APP_ENV` | Required: `prod` in production, `dev` in dev (`staging` later). Only `prod` emails real people, runs the Amazon timetable and uses Asana by default; anything else shows an orange banner on every page. `scripts/deploy.sh` refuses a folder whose `APP_ENV` doesn't match. |
+| `COMPOSE_FILE` | Dev only: `docker-compose.yml:docker-compose.dev.yml` (adds dev's memory limits). |
+| `WEB_PORT`, `DB_PORT` | Optional, default `8000` and `5432` (production). Dev uses `8001` and `5433`. Only reachable on the server itself. |
+| `MAIL_REDIRECT_TO` | Outside production: every email goes to this one address instead, with "(for someone@…)" in the subject. Blank: nothing is emailed and links are shown on screen. |
+| `SYNC_ENABLED` | Optional. The Amazon timetable: on in production, off elsewhere unless set to `true`. |
+| `ASANA_ENABLED` | Optional. Asana: on in production, off elsewhere unless set to `true` (and then only with a sandbox project's `ASANA_PROJECT_GID`, never production's). |
+| `BACKUP_REMOTE` | Production: where backups are copied off-site, `gdrive:Homiely Insights Backups` (an rclone remote and folder, section 11). Blank: no off-site copy. |
+| `ALERT_EMAILS` | Optional, comma-separated: who to email about a failed backup if the database can't be asked for the super admins. |
 | `POSTGRES_PASSWORD` | Password for the database. Set once; **don't change it** on the live server (the existing database uses it). |
 | `DATABASE_URL` | How the app finds the database. Leave as `postgresql+psycopg://homiely:${POSTGRES_PASSWORD}@db:5432/insights`. |
 | `SP_CLIENT_ID` | Amazon SP-API app "Client identifier" (from Seller Central → Develop Apps). |
 | `SP_CLIENT_SECRET` | Amazon SP-API app "Client secret". Expires periodically and must be rotated. |
 | `SP_REFRESH_TOKEN` | Amazon refresh token from authorising your app on your seller account. Covers UK and FR. |
-| `SESSION_SECRET` | Long random text that protects login cookies. Make one with `openssl rand -hex 32`. Changing it logs everyone out. |
-| `APP_DOMAIN` | The website's address without `https://`: `inventory.homiely.com`. Caddy gets the HTTPS certificate for it. |
+| `SESSION_SECRET` | Long random text that protects login cookies. Make one with `openssl rand -hex 32`. Changing it logs everyone out. Dev has its own (never production's). |
+| `APP_DOMAIN` | The website's address without `https://`: `inventory.homiely.com` (dev: `dev.inventory.homiely.com`). The edge proxy's own `.env` (`/opt/homiely-edge/.env`) decides which addresses get certificates. |
 | `TIMEZONE` | `Europe/London`. Decides what counts as "a day" for sales and when the timetable runs. |
 | `ENABLED_MARKETPLACES` | Which Amazon marketplaces to sync and show: `UK` for now; `UK,FR` turns France on. |
 | `SMTP_HOST` | Your mail server, e.g. `smtp.hostinger.com`. Leave blank to switch email off (links are then shown on screen). |
@@ -1084,46 +1118,105 @@ docker compose run --rm web python -m scripts.reopen_asana_tasks
 
 ## 8. Development workflow and releases
 
-### Two branches
+### Branches and environments
 
-- **`main`**: the released, stable version. The live server runs this.
-- **`dev`**: work in progress. New changes go here first.
+- **`main`**: the released, stable versions. **Production** runs a release tag made from it.
+- **`dev`**: work in progress. New changes go here first; the **dev environment** runs it.
 
-Changes are made on `dev`, tested (including on the server when needed), and only then
-merged into `main` as a **release**.
+A change goes: `dev` branch → automatic checks on GitHub → dev environment → **rehearsal** on
+dev with a copy of production's data → **pull request** into `main` → release tag →
+production.
+
+### Automatic checks (GitHub Actions)
+
+On every push to `dev` and every pull request into `main`, GitHub runs three checks (the
+**Actions** tab on GitHub shows them; a pull request shows them at the bottom):
+
+- **tests**: the whole test suite.
+- **migrations**: every database change applied to an empty database, then every downgrade
+  (all the way back), then up again. So every change can be undone.
+- **security**: **pip-audit** (known vulnerabilities in the Python packages we use; any
+  listed one fails it), **Bandit** (high-severity security problems in our code),
+  **Gitleaks** (passwords or keys committed anywhere in the history) and **Trivy**
+  (high and critical vulnerabilities in the Docker image that have a fix available).
+
+A red cross means one failed: click it to see which step and why. Don't release until all
+three are green. **Dependabot** opens a pull request into `dev` each week when a package, the
+Docker base image or a GitHub Action has an update; the checks run on it, and it goes into
+the next release like any other change.
 
 ### Versions and tags
 
-Each release gets a version number like **v0.2.0**, recorded as a git **tag** and described in
+Each release gets a version number like **v0.4.0**, recorded as a git **tag** and described in
 **CHANGELOG.md**. While work is in progress, CHANGELOG.md has a section marked
-"(unreleased)"; at release time it gets the date.
+"Unreleased"; at release time it gets the version and date.
 
-- The middle number goes up for a new milestone (v0.2.0 → v0.3.0).
-- The last number goes up for a small fix to a release (v0.2.0 → v0.2.1).
+- The middle number goes up for a new milestone (v0.3.0 → v0.4.0).
+- The last number goes up for a small fix to a release (v0.4.0 → v0.4.1).
 
-### How to release
+### The release flow
 
-On the developer's computer:
-
-1. Make sure all tests pass on `dev`.
-2. In CHANGELOG.md, change "(unreleased)" to the date, e.g. `## v0.3.0 (2026-11-01)`, and
-   commit it on `dev`.
-3. Merge and tag:
+1. **dev**: the changes are on the `dev` branch and GitHub's checks are green. Try them in
+   the dev environment: `/opt/homiely-dev/scripts/deploy.sh dev`.
+2. **Rehearsal on dev with live data**: copies production's data into dev (a fresh backup)
+   and runs this version's database changes on it, exactly as production will:
    ```
-   git checkout main
-   git pull
-   git merge --no-ff dev -m "Release v0.3.0"
-   git tag -a v0.3.0 -m "v0.3.0: short description"
-   git push origin main v0.3.0
-   git checkout dev
-   git merge --ff-only main
-   git push
+   /opt/homiely-dev/scripts/deploy.sh dev dev --rehearse
    ```
-   These lines:
-   1. switch to `main`, update it and merge `dev` into it;
-   2. tag the release and push both to GitHub;
-   3. bring `dev` level with `main`, ready for the next changes.
-4. On the server, follow "Deploy an update" in the runbook.
+   It asks you to type `YES`. If it fails, stop: the release needs fixing first.
+3. **Pull request to main**: the developer dates CHANGELOG.md on `dev`; then open
+   <https://github.com/mdsr5555/homiely-insights/compare/main...dev>, press **Create pull
+   request** (title e.g. "Release v0.4.0"), wait for the three checks to go green, and press
+   **Merge pull request** (keep "Create a merge commit").
+4. **Tag**: the developer tags that merge on `main` (`v0.4.0`, with the release notes from
+   CHANGELOG.md), pushes the tag, and brings `dev` level with `main`.
+5. **Production deploy**: `/opt/homiely-insights/scripts/deploy.sh prod v0.4.0` (runbook,
+   "Deploy an update"). Afterwards Settings → Backups shows the backup it took first.
+
+If the production deploy fails, the script puts the previous version back by itself and
+prints the restore command, in case the database change needs undoing too (section 10).
+
+### Database changes: expand, then contract
+
+`deploy.sh` may put the **previous** version's code back after the new version's database
+change has already run, and a release is rehearsed on a copy of real data. So every database
+change must leave a database that **both** the previous and the new version can use. The
+rules:
+
+1. **Expand** first: add new tables and columns; never remove or rename in the same release.
+   A new column is nullable or has a default, so old code (which doesn't know it) can still
+   add rows.
+2. **Move over** in the code: the new version writes the new place (and, while needed, the
+   old one too) and reads the new one; the migration copies existing data across.
+3. **Contract** only in a **later** release, once no released version uses the old table or
+   column: then a migration drops it. The database refuses an upgrade that drops a table or
+   column unless it's named on purpose:
+   `scripts/deploy.sh prod v0.5.0 --allow-destructive 0021` (0021 = that migration's number).
+   Rehearse it on dev first.
+4. **Renames** are add-new + copy + (later) drop-old, never a rename in one step. The same for
+   changing a column's type or making it required: add, fill, then tighten in a later release.
+5. **Every migration has a working downgrade** (GitHub's "migrations" check runs them all
+   down and up again). A downgrade can't bring back data a change moved or removed, so on
+   real data, restoring the backup from just before the deploy is the safer undo.
+6. Keep migrations quick (seconds): big data fixes go in a script run after the deploy.
+
+### Branch protection on main (set once, on GitHub)
+
+So `main` only changes through a pull request whose checks passed:
+
+1. Open <https://github.com/mdsr5555/homiely-insights> → **Settings** (top bar) →
+   **Branches** (left, under "Code and automation") → **Add classic branch protection rule**.
+2. **Branch name pattern**: `main`.
+3. Tick **Require a pull request before merging**. Untick **Require approvals** (with one
+   person there's nobody else to approve).
+4. Tick **Require status checks to pass before merging**, then **Require branches to be up to
+   date before merging**. In the search box under it, add `tests`, `migrations` and `security`
+   one by one (they're listed once the checks have run at least once).
+5. Tick **Do not allow bypassing the above settings** (so it applies to you too).
+6. Leave **Allow force pushes** and **Allow deletions** unticked.
+7. Press **Create** at the bottom.
+8. Then **Settings** → **Code security** (or "Advanced Security"): turn on **Dependabot
+   alerts** and **Dependabot security updates**.
 
 ### Where things are written down
 
@@ -1131,3 +1224,269 @@ On the developer's computer:
 - **CHANGELOG.md**: what changed in each version.
 - **README.md**: quick start and everyday commands.
 - **docs/GUIDE.md**: this guide.
+
+---
+
+## 9. Environments: production and dev
+
+The server runs two separate copies of the app. Each has its own folder, settings, database,
+uploaded files and passwords; nothing is shared except the edge proxy in front and the
+server's memory.
+
+| | Production | Dev |
+|---|---|---|
+| Address | <https://inventory.homiely.com> | <https://dev.inventory.homiely.com> (a browser password first, then the app's login) |
+| Folder | `/opt/homiely-insights` | `/opt/homiely-dev` |
+| Runs | a release tag from `main` | the `dev` branch (or a release being rehearsed) |
+| Data | the real data | a copy of production's, refreshed when you choose |
+| Email | to the real people | only to `MAIL_REDIRECT_TO`, or not at all (links on screen); every copied account is mail-blocked as well |
+| Amazon | syncs on the timetable | no timetable; a one-off sync when asked |
+| Asana | the real project | off (or a sandbox project); copied orders forget their tasks |
+| Looks | normal | an orange **DEV** banner on every page, "[DEV]" in the tab title |
+| Memory | no limit | capped (database 256 MB, website 384 MB, worker 320 MB, no swap), so dev can never starve production; if the server runs short, dev is stopped first |
+
+**Dev's browser password** (the box that appears before the app's login): user name
+`homiely` and the password chosen during setup. To change it, on the server:
+
+```
+cd /opt/homiely-edge
+read -rsp "New dev password: " P; echo; HASH=$(docker run --rm caddy:2 caddy hash-password --plaintext "$P"); unset P
+printf 'basic_auth {\n\thomiely %s\n}\n' "$HASH" > auth/dev.caddy
+docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
+```
+
+**The edge proxy** (`/opt/homiely-edge`, a copy of `deploy/edge` from the repository): one
+Caddy for both addresses, on a shared Docker network (`homiely-edge`) that each environment's
+website joins as `homiely-insights-web` / `homiely-dev-web`. It gets and renews the HTTPS
+certificates itself. If the repository's `deploy/edge` changes, copy it over again and
+reload: `cp -r /opt/homiely-insights/deploy/edge/. /opt/homiely-edge/ && cd /opt/homiely-edge && docker compose up -d`.
+
+**Adding a staging copy later** follows the same pattern: folder `/opt/homiely-staging`,
+`COMPOSE_PROJECT_NAME=homiely-staging`, `APP_ENV=staging`, its own `.env`, volumes
+(`docker volume create homiely-staging_pgdata` and `_uploads`), ports and a
+`docker-compose.staging.yml` like dev's; a DNS record and `sites/staging.caddy` in the edge
+proxy (there's an example). The scripts already accept `staging`
+(`refresh_from_prod.sh staging`, `deploy.sh staging …`).
+
+## 10. Backups and recovery
+
+**What**: each backup is a folder named by its date and time, e.g.
+`/opt/backups/prod/2026-10-07_023001/`, holding `db.dump` (the whole database, compressed),
+`uploads.tar.gz` (the logo and order attachments) and `SHA256SUMS` (to spot a damaged copy).
+
+**When**: every night at 02:30 UK time; before every production deploy; before restoring
+anything into production.
+
+**Where**: on the server in `/opt/backups/prod/`, and a copy in Google Drive, in the folder
+**Homiely Insights Backups/prod/** (section 11 sets that up).
+
+**How long**: the newest backup of each of the last **14 days** and of each of the last
+**8 weeks** (about 20 backups), on the server and in Google Drive alike.
+
+**Is it working?** **Settings → Backups** (super admins) shows the last backup's time and
+size, whether its Google Drive copy worked, and the newest backups on the server; it turns
+red if the last backup is more than a day old or the last attempt failed. If a backup or
+its upload fails, every super admin is **emailed**. The log is
+`/var/log/homiely-backup-prod.log` (`tail -50 /var/log/homiely-backup-prod.log`).
+
+The nightly run is this line in root's crontab (`crontab -l` shows it). It runs every hour
+at half past and only does something when it's 2am in the UK, so it stays at 02:30 through
+the clock changes:
+
+```
+30 * * * * [ "$(TZ=Europe/London date +\%H)" = 02 ] && /opt/homiely-insights/scripts/backup.sh prod
+```
+
+### Restore a backup
+
+A restore **replaces all the data** (database and files) of an environment with a backup's.
+Anything changed since that backup is lost. To look at an old backup without touching
+production, restore it into **dev** first:
+
+```
+ls /opt/backups/prod
+/opt/homiely-dev/scripts/restore.sh dev /opt/backups/prod/2026-10-07_023001
+```
+
+Into **production** (it backs production up first, then asks you to type `YES`):
+
+```
+/opt/homiely-insights/scripts/restore.sh prod 2026-10-07_023001 --i-understand-prod
+```
+
+Afterwards the database is brought up to the running version and the app restarted. Older
+backups from before v0.4.0 (`/opt/backups/insights_*.sql.gz`, database only) work too: give
+the full path instead of a name.
+
+### When the server's copies are gone: restore from Google Drive
+
+```
+rclone lsf "gdrive:Homiely Insights Backups/prod"
+rclone copy "gdrive:Homiely Insights Backups/prod/2026-10-07_023001" /opt/backups/prod/2026-10-07_023001
+/opt/homiely-insights/scripts/restore.sh prod 2026-10-07_023001 --i-understand-prod
+```
+
+On a **new server**: install Docker and rclone, set up rclone again (section 11, step 2),
+clone the repository into `/opt/homiely-insights`, recreate `.env` (from your password
+manager: keep a copy of it there), then `docker network create homiely-edge`,
+`docker volume create homiely-insights_pgdata`, `docker volume create homiely-insights_uploads`,
+`mkdir -p /opt/backups/prod`, copy the backup down as above, run the restore with
+`--skip-safety-backup` added, and set up the edge proxy (section 11, step 5).
+
+### Why `docker compose down -v` can't delete the data
+
+The database and files live in Docker **volumes**. Ones that Docker Compose makes itself, it
+also deletes with `docker compose down -v`. Since v0.4.0 they're declared **external**: made
+once with `docker volume create` (production's are the very same volumes as before, just no
+longer owned by Compose), so Compose only uses them and never deletes them. Only an explicit
+`docker volume rm` can, and the backups cover even that.
+
+## 11. One-time setup: backups, dev and the edge proxy (v0.4.0)
+
+Done once, in this order. Run everything on the server as root. Part A works on the server as
+it is now; part B after v0.4.0 is released.
+
+### Part A: before the release
+
+**1. DNS.** Where homiely.com's DNS is managed (e.g. Hostinger hPanel → **Domains** →
+homiely.com → **DNS / Nameservers**), add a record: type **A**, name **`dev.inventory`**,
+pointing to the same IP address as `inventory` (on the server: `dig +short inventory.homiely.com`),
+TTL default. If `inventory` also has an **AAAA** record, add one for `dev.inventory` with the
+same value. Check after a few minutes: `dig +short dev.inventory.homiely.com` shows the IP.
+
+**2. Google Drive for the off-site copies (rclone).** On your PC, open PowerShell and connect
+with a tunnel (it lets the Google sign-in page talk to rclone on the server):
+
+```
+ssh -L 53682:127.0.0.1:53682 root@inventory.homiely.com
+```
+
+Then, in that SSH window:
+
+```
+curl -fsSLO https://downloads.rclone.org/rclone-current-linux-amd64.deb
+dpkg -i rclone-current-linux-amd64.deb && rm rclone-current-linux-amd64.deb
+rclone config
+```
+
+Answer the questions:
+
+1. `n` (new remote), name: `gdrive`
+2. Storage: type `drive` (Google Drive) and press Enter.
+3. `client_id` and `client_secret`: press Enter (leave blank).
+4. `scope`: choose **drive.file** ("Access to files created by rclone only": rclone can then
+   only see its own backups, nothing else in your Drive).
+5. `service_account_file`: Enter. "Edit advanced config?": `n`.
+6. "Use web browser to automatically authenticate?": `y`. It prints a link starting
+   `http://127.0.0.1:53682/auth?state=`. Copy it into the browser **on your PC**, sign in
+   with the Google account that should hold the backups, and press **Allow**. The page says
+   "Success!".
+7. "Configure this as a Shared Drive?": `n`. Then `y` to keep the remote, and `q` to quit.
+
+Check it: `rclone mkdir "gdrive:Homiely Insights Backups" && rclone lsd gdrive:` (shows the
+folder; it's also in Google Drive in the browser).
+
+**3. Production's new settings** (they don't change anything until v0.4.0 runs):
+
+```
+cd /opt/homiely-insights
+cp .env .env.before-v0.4.0
+printf '\n# v0.4.0: environments and backups\nCOMPOSE_PROJECT_NAME=homiely-insights\nAPP_ENV=prod\nBACKUP_REMOTE=gdrive:Homiely Insights Backups\n' >> .env
+docker network create homiely-edge
+mkdir -p /opt/backups/prod /opt/backups/dev
+```
+
+**4. The dev environment** (running on the server, not yet on the internet):
+
+```
+git clone /opt/homiely-insights /opt/homiely-dev
+cd /opt/homiely-dev
+git remote set-url origin "$(git -C /opt/homiely-insights remote get-url origin)"
+git fetch origin && git checkout -q --detach origin/dev
+cp .env.dev.example .env && chmod 600 .env
+sed -i "s/^POSTGRES_PASSWORD=$/POSTGRES_PASSWORD=$(openssl rand -hex 24)/; s/^SESSION_SECRET=$/SESSION_SECRET=$(openssl rand -hex 32)/" .env
+sed -i '/^SP_CLIENT_ID=$/d; /^SP_CLIENT_SECRET=$/d; /^SP_REFRESH_TOKEN=$/d' .env
+grep -E '^SP_(CLIENT_ID|CLIENT_SECRET|REFRESH_TOKEN)=' /opt/homiely-insights/.env >> .env
+docker volume create homiely-dev_pgdata && docker volume create homiely-dev_uploads
+/opt/homiely-dev/scripts/deploy.sh dev
+```
+
+Optional, so dev can send email (all of it to you): copy production's mail settings and set
+your address:
+
+```
+cd /opt/homiely-dev
+sed -i '/^SMTP_/d' .env && grep -E '^SMTP_' /opt/homiely-insights/.env >> .env
+sed -i 's/^MAIL_REDIRECT_TO=.*/MAIL_REDIRECT_TO=you@example.com/' .env
+docker compose up -d
+```
+
+Then a first backup of production in the new format (also to Google Drive), and production's
+data into dev:
+
+```
+/opt/homiely-dev/scripts/backup.sh prod
+/opt/homiely-dev/scripts/refresh_from_prod.sh dev
+curl -s http://127.0.0.1:8001/health
+```
+
+The last line should print `{"status":"ok"}`.
+
+### Part B: after v0.4.0 is released
+
+**5. Rehearse, then deploy production.** The rehearsal copies today's production data into
+dev and runs v0.4.0's database change on it. Then production (backed up first). Its site stays
+up meanwhile: the old built-in Caddy keeps serving it until step 6.
+
+```
+/opt/homiely-dev/scripts/deploy.sh dev v0.4.0 --rehearse
+docker volume ls | grep homiely-insights_
+/opt/homiely-dev/scripts/deploy.sh prod v0.4.0
+```
+
+The `docker volume ls` line must list `homiely-insights_pgdata` and `homiely-insights_uploads`
+(production's data; v0.4.0 uses them as they are). If either is missing, stop and ask.
+
+**6. The edge proxy.** Set it up, then swap it in for production's old Caddy (a few seconds
+offline):
+
+```
+mkdir -p /opt/homiely-edge
+cp -r /opt/homiely-insights/deploy/edge/. /opt/homiely-edge/
+cd /opt/homiely-edge
+cp .env.example .env
+read -rsp "Choose dev's browser password: " P; echo; HASH=$(docker run --rm caddy:2 caddy hash-password --plaintext "$P"); unset P
+printf 'basic_auth {\n\thomiely %s\n}\n' "$HASH" > auth/dev.caddy
+docker volume create homiely-edge_caddy_data
+docker run --rm -v homiely-insights_caddy_data:/from:ro -v homiely-edge_caddy_data:/to alpine cp -a /from/. /to/
+docker compose pull
+docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile
+docker stop homiely-insights-caddy-1 && docker compose up -d
+```
+
+(The `docker run … cp` line copies production's existing certificates across, so it doesn't
+need new ones.) Check both addresses:
+
+```
+curl -sI https://inventory.homiely.com/login | head -1
+curl -sI https://dev.inventory.homiely.com | head -1
+```
+
+The first should say `200`, the second `401` (dev asking for its password). Then open both in
+the browser. If production doesn't load, put the old Caddy back
+(`docker compose down && docker start homiely-insights-caddy-1`) and ask. When all is well,
+remove the old one: `docker rm homiely-insights-caddy-1`.
+
+**7. The nightly backup** (replaces the old 03:00 one):
+
+```
+( crontab -l 2>/dev/null | grep -v 'homiely-insights/scripts/backup.sh'; echo '30 * * * * [ "$(TZ=Europe/London date +\%H)" = 02 ] && /opt/homiely-insights/scripts/backup.sh prod' ) | crontab -
+crontab -l
+/opt/homiely-insights/scripts/backup.sh prod
+```
+
+Then check **Settings → Backups** shows that backup and "Uploaded to Google Drive".
+
+**8. Dev back on the dev branch:** `/opt/homiely-dev/scripts/deploy.sh dev`
+
+**9. GitHub**: branch protection on `main` (section 8).

@@ -1,0 +1,39 @@
+# Dev only, on top of docker-compose.yml (dev's .env has
+# COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml). Hard memory caps (no swap) and a
+# small Postgres, so dev can never starve production on the 3.8 GB server: if dev runs out,
+# dev is what stops. oom_score_adj makes the kernel pick dev's processes first too.
+# A staging copy later gets docker-compose.staging.yml in the same way.
+services:
+  db:
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 0.5
+    oom_score_adj: 500
+    command:
+      - postgres
+      - -c
+      - shared_buffers=32MB
+      - -c
+      - effective_cache_size=96MB
+      - -c
+      - work_mem=2MB
+      - -c
+      - maintenance_work_mem=16MB
+      - -c
+      - max_connections=20
+      - -c
+      - wal_buffers=1MB
+      - -c
+      - max_wal_size=256MB
+
+  web:
+    mem_limit: 384m
+    memswap_limit: 384m
+    cpus: 1.0
+    oom_score_adj: 500
+
+  worker:
+    mem_limit: 320m
+    memswap_limit: 320m
+    cpus: 0.5
+    oom_score_adj: 500

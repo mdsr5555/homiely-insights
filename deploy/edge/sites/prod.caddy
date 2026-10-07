@@ -1,0 +1,5 @@
+# Production.
+{$PROD_DOMAIN} {
+	import common
+	reverse_proxy homiely-insights-web:8000
+}

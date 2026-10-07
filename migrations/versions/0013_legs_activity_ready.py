@@ -182,7 +182,103 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    raise NotImplementedError(
-        "0013 merges shipments into legs and history into the activity log; restore a backup "
-        "taken before the upgrade instead of downgrading."
+    """Back to one destination per shipment and the two history tables. Each shipment keeps
+    its first leg's details (and all its cartons); activity entries other than status changes
+    are lost. Restoring a backup taken before the upgrade is better on real data."""
+    # ---- history tables, refilled from the activity log
+    op.create_table(
+        "purchase_order_history",
+        sa.Column("id", sa.Integer(), primary_key=True),
+        sa.Column("order_id", sa.Integer(), sa.ForeignKey("purchase_orders.id", ondelete="CASCADE"), nullable=False),
+        sa.Column("from_status", sa.String(20)),
+        sa.Column("to_status", sa.String(20), nullable=False),
+        sa.Column("user_id", sa.Integer(), sa.ForeignKey("users.id", ondelete="SET NULL")),
+        sa.Column("user_name", sa.String(200)),
+        _created_at(),
     )
+    op.create_table(
+        "shipment_history",
+        sa.Column("id", sa.Integer(), primary_key=True),
+        sa.Column("shipment_id", sa.Integer(), sa.ForeignKey("shipments.id", ondelete="CASCADE"), nullable=False),
+        sa.Column("from_status", sa.String(20)),
+        sa.Column("to_status", sa.String(20), nullable=False),
+        sa.Column("user_id", sa.Integer(), sa.ForeignKey("users.id", ondelete="SET NULL")),
+        sa.Column("user_name", sa.String(200)),
+        _created_at(),
+    )
+    op.execute(
+        """
+        INSERT INTO purchase_order_history (order_id, from_status, to_status, user_id, user_name, created_at)
+        SELECT order_id,
+               CASE WHEN from_status = 'ready_for_shipment' THEN 'shipped' ELSE from_status END,
+               CASE WHEN to_status = 'ready_for_shipment' THEN 'shipped' ELSE to_status END,
+               user_id, user_name, created_at
+        FROM activities WHERE kind = 'status' AND shipment_id IS NULL AND to_status IS NOT NULL
+        ORDER BY created_at, id
+        """
+    )
+    op.execute(
+        """
+        INSERT INTO shipment_history (shipment_id, from_status, to_status, user_id, user_name, created_at)
+        SELECT shipment_id, from_status, to_status, user_id, user_name, created_at
+        FROM activities WHERE kind = 'status' AND shipment_id IS NOT NULL AND to_status IS NOT NULL
+        ORDER BY created_at, id
+        """
+    )
+    op.drop_index("ix_activities_shipment", "activities")
+    op.drop_index("ix_activities_order", "activities")
+    op.drop_table("activities")
+
+    # ---- shipments get their single destination back, from their first leg
+    first_leg = (
+        "(SELECT l.id FROM shipment_legs l WHERE l.shipment_id = shipments.id ORDER BY l.position, l.id LIMIT 1)"
+    )
+    op.add_column("shipments", sa.Column("destination", sa.String(12)))
+    for column, kind in (
+        ("cartons", sa.Integer()), ("carton_length_cm", sa.Numeric(7, 1)), ("carton_width_cm", sa.Numeric(7, 1)),
+        ("carton_height_cm", sa.Numeric(7, 1)), ("weight_kg", sa.Numeric(10, 2)), ("courier", sa.String(20)),
+        ("fba_shipment_id", sa.String(20)), ("amazon_status", sa.String(30)),
+        ("amazon_checked_at", sa.DateTime(timezone=True)), ("received_at", sa.DateTime(timezone=True)),
+    ):
+        op.add_column("shipments", sa.Column(column, kind))
+    for column in ("destination", "courier", "fba_shipment_id", "amazon_status", "amazon_checked_at", "received_at"):
+        op.execute(f"UPDATE shipments SET {column} = (SELECT l.{column} FROM shipment_legs l WHERE l.id = {first_leg})")
+    op.execute(
+        """
+        UPDATE shipments SET
+            cartons = (SELECT SUM(g.cartons) FROM shipment_carton_groups g
+                       JOIN shipment_legs l ON l.id = g.leg_id WHERE l.shipment_id = shipments.id),
+            weight_kg = (SELECT SUM(g.cartons * g.weight_kg) FROM shipment_carton_groups g
+                         JOIN shipment_legs l ON l.id = g.leg_id WHERE l.shipment_id = shipments.id)
+        """
+    )
+    for column, source in (("carton_length_cm", "length_cm"), ("carton_width_cm", "width_cm"), ("carton_height_cm", "height_cm")):
+        op.execute(
+            f"UPDATE shipments SET {column} = (SELECT g.{source} FROM shipment_carton_groups g "
+            f"JOIN shipment_legs l ON l.id = g.leg_id WHERE l.shipment_id = shipments.id "
+            f"ORDER BY l.position, l.id, g.position, g.id LIMIT 1)"
+        )
+    op.execute("UPDATE shipments SET destination = 'amazon_uk' WHERE destination IS NULL")
+    op.alter_column("shipments", "destination", nullable=False)
+    op.create_check_constraint("destination_valid", "shipments", f"destination IN ({DESTINATIONS})")
+    op.create_check_constraint("courier_valid", "shipments", f"courier IS NULL OR courier IN ({COURIERS})")
+
+    # ---- lines and tracking belong to the shipment again
+    op.execute(
+        "UPDATE shipment_tracking SET shipment_id = "
+        "(SELECT l.shipment_id FROM shipment_legs l WHERE l.id = shipment_tracking.leg_id) WHERE shipment_id IS NULL"
+    )
+    op.execute("DELETE FROM shipment_tracking WHERE shipment_id IS NULL")
+    op.alter_column("shipment_tracking", "shipment_id", nullable=False)
+    op.drop_column("shipment_tracking", "leg_id")
+    op.drop_column("shipment_lines", "leg_id")
+    op.drop_table("shipment_carton_groups")
+    op.drop_index("ix_shipment_legs_shipment", "shipment_legs")
+    op.drop_table("shipment_legs")
+
+    # ---- orders
+    for column in ("ddp_address_amazon_uk", "ddp_address_amazon_fr", "ddp_address_private_uk", "label_notes"):
+        op.drop_column("purchase_orders", column)
+    op.drop_constraint("status_valid", "purchase_orders", type_="check")
+    op.execute("UPDATE purchase_orders SET status = 'shipped' WHERE status = 'ready_for_shipment'")
+    op.create_check_constraint("status_valid", "purchase_orders", f"status IN ({OLD_STATUSES})")

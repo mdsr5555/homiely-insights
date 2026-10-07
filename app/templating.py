@@ -95,3 +95,26 @@ templates.env.globals["PERIOD_LABELS"] = PERIODS
 templates.env.globals["PERIOD_SHORT"] = {7: "7d", 30: "30d", 90: "3m", 180: "6m", 365: "1y"}
 templates.env.globals["CURRENCY_SYMBOLS"] = CURRENCY_SYMBOLS
 templates.env.filters["plain"] = plain_number
+
+
+def _filesize(value: int | None) -> str:
+    """1536 -> "1.5 KB" (for backup sizes)."""
+    size = float(value or 0)
+    for unit in ("bytes", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            return f"{int(size)} bytes" if unit == "bytes" else f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{size:.1f} GB"
+
+
+def _environment() -> dict[str, Any]:
+    """Which copy this is, for the banner on every page outside production."""
+    s = get_settings()
+    return {
+        "name": s.app_env, "label": s.app_env.upper(), "is_prod": s.is_prod,
+        "mail_to": s.mail_redirect_to.strip(), "syncs": s.syncs_scheduled, "asana": s.asana_configured,
+    }
+
+
+templates.env.filters["filesize"] = _filesize
+templates.env.globals["environment"] = _environment

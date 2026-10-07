@@ -1,5 +1,6 @@
-# HTTPS for the app. Caddy gets and renews the Let's Encrypt certificate itself.
-# Locally, set APP_DOMAIN=localhost to get a self-signed https://localhost.
+# Before v0.4.0 only: the old built-in Caddy's settings, still read by the old caddy container
+# until the edge proxy (deploy/edge, /opt/homiely-edge) replaces it during the v0.4.0 setup
+# (docs/GUIDE.md, section 11). Delete this file in the release after that.
 {$APP_DOMAIN} {
 	encode gzip
 

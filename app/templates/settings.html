@@ -189,9 +189,52 @@
   </ul>
 </section>
 
+{# ---------------- Backups (super admins) ---------------- #}
+{% if backups %}
+{% set b = backups %}
+<section id="backups" class="mb-10">
+  <h2 class="text-lg font-semibold mb-1">Backups</h2>
+  <p class="text-sm text-slate-500 mb-3">The database and uploaded files are backed up every night on the server (14 daily and 8 weekly kept){% if environment().is_prod %}, with a copy on Google Drive{% endif %}. The owner's guide explains how to restore one.</p>
+  {% if not b.configured %}
+  <p class="rounded-xl bg-white border border-slate-200 p-4 text-sm text-slate-600">The server's backups folder isn't connected to this copy of the app, so there's nothing to show.</p>
+  {% else %}
+  <div class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100 text-sm" data-backup-status>
+    <div class="px-4 py-3 flex flex-wrap items-center gap-x-3 gap-y-1">
+      <span class="w-2.5 h-2.5 rounded-full {{ 'bg-red-500' if b.stale or b.failed else 'bg-emerald-500' }}" aria-hidden="true"></span>
+      <span class="font-medium">Last backup</span>
+      {% if b.finished_at %}
+      <span>{{ b.finished_at|localtime }}</span>
+      <span class="text-slate-500 tabular-nums">{{ ((b.last.db_bytes or 0) + (b.last.uploads_bytes or 0))|filesize }} (database {{ b.last.db_bytes|filesize }}, files {{ b.last.uploads_bytes|filesize }})</span>
+      {% else %}<span class="text-red-700">No backup yet.</span>{% endif %}
+      {% if b.stale and b.finished_at %}<span class="text-red-700">More than a day old.</span>{% endif %}
+    </div>
+    {% if b.failed %}
+    <div class="px-4 py-3 text-red-700 break-words">The last attempt ({{ b.attempt.started_at }}) failed: {{ b.attempt.error or 'see the server log' }}</div>
+    {% endif %}
+    <div class="px-4 py-3 flex flex-wrap items-center gap-x-3 gap-y-1">
+      <span class="font-medium">Off-site copy</span>
+      {% set off = b.last.offsite if b.last else none %}
+      {% if off == 'ok' %}<span class="rounded-full bg-emerald-100 text-emerald-800 px-2 py-0.5 text-xs">Uploaded to Google Drive</span>
+      {% elif off == 'failed' %}<span class="rounded-full bg-red-100 text-red-800 px-2 py-0.5 text-xs">Upload failed</span><span class="text-xs text-red-700 break-words">{{ b.last.offsite_error }}</span>
+      {% else %}<span class="rounded-full bg-slate-100 text-slate-700 px-2 py-0.5 text-xs">Not set up here</span>{% endif %}
+    </div>
+    {% if b.sets %}
+    <details class="px-4 py-3">
+      <summary class="cursor-pointer text-emerald-800">Backups on the server ({{ b.sets|length }} newest)</summary>
+      <ul class="mt-2 grid gap-1 font-mono text-xs">
+        {% for s in b.sets %}<li class="flex justify-between gap-3"><span>{{ s.name }}</span><span class="tabular-nums text-slate-500">{{ s.size|filesize }}</span></li>{% endfor %}
+      </ul>
+    </details>
+    {% endif %}
+  </div>
+  {% endif %}
+</section>
+{% endif %}
+
 {# ---------------- Sync status ---------------- #}
 <section id="sync">
   <h2 class="text-lg font-semibold mb-1">Amazon sync</h2>
+  {% if not environment().syncs %}<p class="text-sm text-amber-800 mb-2">Scheduled syncs are off in this copy ({{ environment().name }}). A one-off sync: <code>python -m worker.main --once</code> in the worker.</p>{% endif %}
   <p class="text-sm text-slate-500 mb-3">Sales history starts on <strong class="font-medium text-slate-700">{{ sales_history_start|shortdate if sales_history_start else "no date yet" }}</strong>. Seasonal forecasts need at least a year of history.</p>
   {% if sync_runs %}
   <ul class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100 text-sm">

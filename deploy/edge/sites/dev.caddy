@@ -1,0 +1,8 @@
+# Dev: a browser password (HTTP basic auth) before the app's own login. The user name and
+# password hash are in auth/dev.caddy on the server only (see docs/GUIDE.md); without that
+# file Caddy refuses to start rather than open dev to everyone.
+{$DEV_DOMAIN} {
+	import common
+	import /etc/caddy/auth/dev.caddy
+	reverse_proxy homiely-dev-web:8000
+}

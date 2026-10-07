@@ -6,7 +6,8 @@
   <meta name="robots" content="noindex, nofollow">
   {# Never send page addresses (which can hold set-password links) to other sites. #}
   <meta name="referrer" content="same-origin">
-  <title>{% block title %}Homiely Insights{% endblock %}</title>
+  {% set env = environment() %}
+  <title>{% if not env.is_prod %}[{{ env.label }}] {% endif %}{% block title %}Homiely Insights{% endblock %}</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js"></script>
   <script src="/static/picker.js"></script>
@@ -47,6 +48,13 @@
 {# overflow-x-clip: a last safety net so a phone never scrolls sideways. #}
 {% from "_icons.html" import icon %}
 <body class="bg-slate-50 text-slate-900 min-h-screen overflow-x-clip">
+  {% if not env.is_prod %}
+  {# Every page outside production says so, so test data is never mistaken for real. #}
+  <div id="env-banner" role="status" class="bg-orange-500 text-white text-center text-xs sm:text-sm font-semibold px-4 py-1.5">
+    {{ env.label }} · a test copy, not the real app ·
+    <span class="font-normal">emails {{ ('go only to ' ~ env.mail_to) if env.mail_to else "aren't sent (links show on screen)" }} · Amazon syncs {{ 'scheduled' if env.syncs else 'off' }} · Asana {{ 'sandbox' if env.asana else 'off' }}</span>
+  </div>
+  {% endif %}
   {% if not hide_nav and me %}
   {% set path = request.url.path %}
   {# Main sections: (link, label, other paths that count as this section). #}

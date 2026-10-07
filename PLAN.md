@@ -78,14 +78,23 @@ homiely-insights/
     create_user.py     # create/reset a login
     set_role.py        # change a user's role
     check_sku_image.py # explain where a SKU's picture comes from (read-only)
-    backup.sh          # nightly pg_dump
+    lib.sh             # shared helpers for the server scripts (environments, retention)
+    backup.sh          # back up an environment: pg_dump + uploads, off-site with rclone
+    restore.sh         # restore a backup into an environment (production needs a flag)
+    refresh_from_prod.sh  # production's latest backup into dev / staging, then sanitize
+    deploy.sh          # deploy a ref: backup, checkout, build, migrate, health, rollback
+    sanitize_copy.py   # mail-block every account, unlink Asana tasks (never in prod)
+    backup_alert.py    # email the super admins about a failed backup
   docs/
     GUIDE.md           # plain-English guide and runbook for the owner
   tests/
-  Caddyfile
-  docker-compose.yml
+  deploy/edge/         # the edge proxy: Caddy for every environment (/opt/homiely-edge)
+  .github/             # CI (tests, migrations, security) and Dependabot
+  Caddyfile            # the old built-in Caddy's settings (until the edge proxy; then deleted)
+  docker-compose.yml   # one file for every environment (project name, volumes from .env)
+  docker-compose.dev.yml  # dev: memory limits, a small Postgres
   Dockerfile
-  .env.example         # every variable, with blank values
+  .env.example         # every production variable, with blank values (.env.dev.example: dev)
   .gitignore           # MUST include .env
   CHANGELOG.md
   README.md
@@ -227,7 +236,7 @@ ENABLED_MARKETPLACES=UK
 
 **shipment_tracking**: id, leg_id (shipment_id kept, now optional), position, number. One row per courier tracking number (pasted one per line or separated by spaces; letters, digits and dashes).
 
-**users**: id, name, email (unique, stored lower-case), password_hash (`NULL` until an invited user sets one), role, is_active, session_version, created_at
+**users**: id, name, email (unique, stored lower-case), password_hash (`NULL` until an invited user sets one), role, is_active, mail_blocked (migration 0019: set on every account in a dev / staging copy of production; email for it only ever goes to `MAIL_REDIRECT_TO`), session_version, created_at
 - **Roles:** `super_admin` (everything), `admin` (everything except creating, changing or disabling super admins, or making anyone super admin), `inventory_manager` (runs the whole process on any order: create, Move to production and Submit, Mark ready for shipment, create and edit shipments, mark legs received, Mark as completed, edit orders and attach files; add and edit suppliers. Can't change an order's commercial terms once it's submitted, cancel or delete orders or shipments, change status, remove attachments, deactivate or delete suppliers, tick "Show in Stock", archive/unarchive or open Settings). Admins can't move a status backwards or delete anything; super admins alone can move a status backwards, delete orders, shipments and suppliers, and edit the company profile. The permission table is `PERMISSIONS` in `services/accounts.py`. Controls are hidden for roles that can't use them **and** refused by the server. Accounts that existed before roles became super admins.
 - **Status** (worked out): `invited` (no password yet), `active`, `disabled` (`is_active` false).
 - Safety rules: nobody can change their own role, disable or delete themselves, and there is always at least one active super admin (which also means the last super admin can't be deleted). Admins can't rename, change, disable or delete super admins.
@@ -468,33 +477,35 @@ Wherever this section mentions FR, it only applies while FR is in `ENABLED_MARKE
 
 ## 10. Deployment
 
-**Server:** Hostinger VPS (KVM 1, Ubuntu 24.04), Docker installed, UFW firewall + Fail2ban enabled. The app lives in `/opt/homiely-insights`.
+**Server:** Hostinger VPS (KVM 1, Ubuntu 24.04, 3.8 GB RAM + 4 GB swap), Docker installed, UFW firewall + Fail2ban enabled. The server uses a **read-only GitHub deploy key**.
 
-Docker Compose services: `db`, `web`, `worker`, `caddy`.
-- `db`: Postgres 16, port bound to `127.0.0.1` only, named volume `pgdata`.
-- `web`: FastAPI via uvicorn, only reachable through Caddy. Named volume `uploads` (mounted at `/data/uploads`) holds the uploaded logo.
-- `caddy`: serves `https://${APP_DOMAIN}`, ports 80/443 (open them in UFW).
+**Environments** (docs/GUIDE.md, section 9), each a checkout with its own `.env`, Compose project, database and uploads volumes (external: `docker compose down -v` can't delete them):
 
-**Note:** a temporary `docker-compose.yml`, `.env` and test scripts already exist in `/opt/homiely-insights` on the server, with Postgres running. When deploying, move them aside, clone the repo into that folder, and **reuse the existing `.env` values** (especially `POSTGRES_PASSWORD`). Keep the Compose project name `homiely-insights` so the existing database volume is kept.
+| | Folder | `COMPOSE_PROJECT_NAME` | `APP_ENV` | Runs | Address |
+|---|---|---|---|---|---|
+| Production | `/opt/homiely-insights` | `homiely-insights` | `prod` | a release tag from `main` | `inventory.homiely.com` |
+| Dev | `/opt/homiely-dev` | `homiely-dev` | `dev` | the `dev` branch | `dev.inventory.homiely.com` (+ HTTP basic auth) |
+| Staging (later) | `/opt/homiely-staging` | `homiely-staging` | `staging` | a release candidate | e.g. `staging.inventory.homiely.com` |
 
-**DNS:** an A record `inventory` → VPS IP, added in Hostinger DNS.
+Compose services per environment: `db` (Postgres 16, `127.0.0.1:${DB_PORT}`), `web` (uvicorn, `127.0.0.1:${WEB_PORT}`; on the shared `homiely-edge` network as `${COMPOSE_PROJECT_NAME}-web`; `/opt/backups/${APP_ENV}` mounted read-only at `/backups`), `worker`. Dev adds `docker-compose.dev.yml` (`COMPOSE_FILE` in its `.env`): hard memory caps without swap (db 256 MB, web 384 MB, worker 320 MB), `oom_score_adj` 500, a small Postgres (shared_buffers 32 MB, 20 connections).
 
-**Deploy / update:**
-```
-cd /opt/homiely-insights
-git pull
-docker compose up -d --build
-docker compose exec web alembic upgrade head
-```
-The server uses a **read-only GitHub deploy key**.
+**`APP_ENV`** (required): outside `prod`, an orange banner on every page; email only to `MAIL_REDIRECT_TO` (or not at all: links on screen); Asana off unless `ASANA_ENABLED=true` (a sandbox project); the Amazon timetable off unless `SYNC_ENABLED=true` (`python -m worker.main --once` for a one-off sync). Accounts with `mail_blocked` never get email directly in any environment.
 
-**Backups:** `scripts/backup.sh` runs nightly from cron: `pg_dump` → `/opt/backups`, keeping 14 days. (The logo lives in the `uploads` volume, not the database; it's easy to upload again if lost.)
+**Edge proxy** (`deploy/edge`, copied to `/opt/homiely-edge`, Compose project `homiely-edge`): Caddy on ports 80/443 and the external network `homiely-edge`, with automatic HTTPS; `Caddyfile` imports `sites/*.caddy` (prod, dev; `staging.caddy.example`). Dev's basic auth is in `auth/dev.caddy` on the server only; without it Caddy won't start. Certificates in the external volume `homiely-edge_caddy_data`.
+
+**Deploys** (`scripts/deploy.sh <env> [ref] [--rehearse] [--allow-destructive REV]`): checks `.env` (`APP_ENV` matches), a clean checkout and, for production, a release tag on `origin/main`; production is backed up first (abort on failure); checkout (detached) → `docker compose build --pull` → `alembic upgrade head` → `up -d` → `/health`; any failure in production checks the previous ref out again, starts it and prints the restore command. `--rehearse` (dev / staging): checkout and build, then `refresh_from_prod.sh --fresh` (whose restore runs this ref's migrations on production's data). Logs: `/var/log/homiely-deploy-<env>.log`.
+
+**Backups** (`scripts/backup.sh <env>`, nightly for production at 02:30 UK from root's crontab): `/opt/backups/<env>/<YYYY-MM-DD_HHMMSS>/` with `db.dump` (`pg_dump -Fc`, checked with `pg_restore --list`), `uploads.tar.gz` and `SHA256SUMS`; `last_success.json` / `last_attempt.json` for Settings → Backups (super admins); off-site with `rclone copy` to `BACKUP_REMOTE` (production: Google Drive, `drive.file` scope, folder "Homiely Insights Backups/prod"). Retention, local and off-site: the newest backup of each of the last 14 days and 8 ISO weeks. Failures email the super admins (`scripts.backup_alert`; `ALERT_EMAILS` if the database can't be asked). `scripts/restore.sh <env> <backup>` (type YES; production needs `--i-understand-prod` and takes a safety backup first) drops and recreates the database, `pg_restore`s, replaces the uploads, runs `alembic upgrade head`. `scripts/refresh_from_prod.sh dev|staging` restores production's newest backup and runs `scripts.sanitize_copy` (every account mail-blocked; orders unlinked from Asana tasks).
+
+**Migrations** (`app/migration_guard.py`, wired into `migrations/env.py`): an upgrade that drops a table or column (`op.drop_table`, `op.drop_column`, or `DROP TABLE` / `DROP COLUMN` in SQL) is refused and rolled back unless its revision is allowed (`-x allow_destructive=REV` or `ALLOW_DESTRUCTIVE_MIGRATION=REV`); 0010 and 0013-0015 predate the guard. Every migration has a working downgrade (0013-0015 got theirs in v0.4.0); expand-then-contract rules in docs/GUIDE.md, section 8.
+
+**CI** (`.github/workflows/ci.yml`, on pushes to `dev` and pull requests to `main`): `tests` (pytest), `migrations` (upgrade head, downgrade base, upgrade head on an empty Postgres 16), `security` (pip-audit, Bandit high severity, Gitleaks over the history, Trivy HIGH/CRITICAL fixable in the built image). Dependabot (pip, Docker, Actions) targets `dev` weekly. `main` is protected: pull request with those three checks passing.
 
 ## 11. Version control
 
 - Private GitHub repo `homiely-insights`.
-- `main` = stable, deployed to the server. `dev` = work in progress.
-- Small, clear commits. Merge `dev` → `main` only when a milestone works locally.
+- `main` = stable releases, deployed to production by tag. `dev` = work in progress, deployed to the dev environment.
+- Small, clear commits. `dev` → `main` by pull request once CI is green and the release has been rehearsed on dev with production's data.
 - Tag each release (`v0.1.0`, `v0.2.0`, …) and update `CHANGELOG.md`.
 - Never commit `.env`, credentials, database dumps or downloaded Amazon reports.
 

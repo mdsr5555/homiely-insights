@@ -21,6 +21,14 @@ os.environ["APP_BASE_URL"] = "https://inventory.example.com"
 os.environ["ASANA_PAT"] = ""
 os.environ["ASANA_WORKSPACE_GID"] = ""
 os.environ["ASANA_PROJECT_GID"] = ""
+# Tests behave like production (the dev / staging differences have their own tests), with
+# no email redirect and their own empty backups folder.
+os.environ["APP_ENV"] = "prod"
+os.environ["MAIL_REDIRECT_TO"] = ""
+os.environ["ALERT_EMAILS"] = ""
+os.environ["SYNC_ENABLED"] = ""
+os.environ["ASANA_ENABLED"] = ""
+os.environ["BACKUP_DIR"] = tempfile.mkdtemp(prefix="homiely-test-backups-")
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

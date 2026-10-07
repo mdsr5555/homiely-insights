@@ -1,5 +1,45 @@
 # Changelog
 
+## v0.4.0 (2026-10-07)
+
+- **Backups** (`scripts/backup.sh <env>`): the database (compressed `pg_dump`) and the uploaded
+  files, in `/opt/backups/<env>/<date_time>/` with checksums; production's are also copied to
+  Google Drive with rclone ("Homiely Insights Backups"). Kept: the newest of each of the last 14
+  days and 8 weeks, on the server and in Drive. Nightly at 02:30 UK time, before every
+  production deploy and before a production restore. Logged; the super admins are emailed if a
+  backup or its upload fails.
+- **Settings → Backups** (super admins): the last backup's time and size, its Google Drive copy,
+  a failed attempt, and the newest backups on the server.
+- **Restore** (`scripts/restore.sh <env> <backup>`): type YES to go ahead; production also needs
+  `--i-understand-prod` and is backed up first. Old database-only backups still restore.
+- **Two environments on the server**: production (`/opt/homiely-insights`, unchanged data) and
+  **dev** (`/opt/homiely-dev`, `dev.inventory.homiely.com`), each with its own database, files,
+  `.env`, passwords and secrets. `APP_ENV` (required): outside production an orange **DEV**
+  banner on every page, email only to `MAIL_REDIRECT_TO` (or links on screen), Asana off or a
+  sandbox project (`ASANA_ENABLED`), no Amazon timetable (`SYNC_ENABLED`; a one-off sync with
+  `python -m worker.main --once`). Dev has hard memory limits and a small database so it can
+  never starve production.
+- **Edge proxy** (`deploy/edge`, `/opt/homiely-edge`): one Caddy for both addresses with automatic
+  HTTPS, on a shared Docker network; dev has a browser password before the app's login.
+  Production's built-in Caddy goes. A staging copy can be added the same way later.
+- **Refresh dev from production** (`scripts/refresh_from_prod.sh dev`): production's latest backup
+  into dev, with confirmation; never into production. Afterwards every account is
+  mail-blocked (no email can reach a real person) and orders forget their Asana tasks.
+- **Deploys** (`scripts/deploy.sh <env> <ref>`): dev deploys the dev branch; production a release
+  tag from main: backup first (stops if it fails), build, database upgrade, health check, and
+  on failure the previous version is put back and the restore command printed. `--rehearse`
+  runs a release on dev with a fresh copy of production's data first.
+- **Safer database changes**: an upgrade that drops a table or column is refused unless named
+  (`--allow-destructive REV`); migrations 0013-0015 got real downgrades, so every change can
+  be undone. "Expand, then contract" rules in the guide.
+- **Data volumes are external**, so `docker compose down -v` can't delete them (production keeps
+  the same volumes).
+- **Checks on GitHub** (on pushes to dev and pull requests to main): tests; every migration up,
+  down and up again on an empty Postgres; pip-audit, Bandit, Gitleaks and Trivy. Dependabot
+  for Python packages, the Docker image and the Actions. `main` changes by pull request.
+- Migration `0019` (`users.mail_blocked`).
+- WeasyPrint 70 (a security fix for the PDF library).
+
 ## v0.3.0 (2026-10-06)
 
 - **Stock status** (days of cover): every SKU gets a red / orange / green status from its
