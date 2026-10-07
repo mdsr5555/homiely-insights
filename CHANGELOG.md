@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.4.1 (2026-10-07)
 
 - **Production deploys check CI**: `scripts/deploy.sh prod` asks GitHub whether exactly the
   commit being deployed passed all three checks (tests, migrations, security), and refuses if
