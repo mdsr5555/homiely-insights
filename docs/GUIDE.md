@@ -82,6 +82,8 @@ The worker runs these jobs by itself:
 | **sync_inventory** | Every 2 hours, and when the worker starts | Current FBA stock for every SKU: available, reserved, inbound, unfulfillable. |
 | **sync_sales** | Every day at 06:00 | Orders from the last 3 days, totalled into units sold per SKU per day. It re-reads 3 days because orders change after the fact (for example, cancellations). |
 | **backfill_sales** | Only when you run it by hand, normally once | The last 365 days of orders, so the sales figures and forecasts have a full year of history. |
+| **sync_returns** | Every day at 06:30 | Customer returns (FBA and FBM) for **UK and France** from the last 45 days, whatever marketplaces are switched on (`RETURNS_MARKETPLACES`). |
+| **backfill_returns** | Only when you run it by hand, normally once | The last 12 months of returns (about an hour: Amazon allows about one report a minute). |
 
 Each run is recorded and shown in **Settings → Amazon sync** (success or failure, and how
 many rows).
@@ -98,7 +100,10 @@ The top bar has:
 - your **logo** (click it for the Overview);
 - the tabs **Stock · Products · Shipments · Orders** (inventory managers don't have Products);
 - a **bell** for notifications;
-- your **initials**: click for your name and role, **Settings** and **Suppliers** (admins only) and **Log out**.
+- your **initials**: click for your name and role, **Settings** (admins only), **Suppliers**, **Tags** and **Log out**.
+
+Menus, dropdowns, pickers and calendars: only **one is open at a time** (opening one closes the
+others), and a click or tap anywhere else, or the **Escape** key, closes it.
 
 On a narrow phone the tabs sit on their own row, or fold into a small menu.
 
@@ -133,10 +138,13 @@ Everyone can see it.
     first (then the oldest). Each row has the FBA shipment ID (a link to it in Seller Central),
     its name, destination fulfilment centre, Amazon's status, what's wrong in plain English,
     units shipped and received, and our shipment number if one of our shipments has that FBA
-    ID. A coloured dot before the ID and a pill at the top right show what's wrong; if there's
-    more than one problem the pill says "+1" (or more): tap or hover over it to see them all.
-    - Red: **Missing tracking IDs** (shipped or in transit with no carrier tracking numbers for
-      parcels, or no PRO / bill of lading number for freight), **Not shipped** (still Working in
+    ID. A coloured dot before the ID shows the most serious problem's colour, and **every**
+    problem gets its own pill underneath (they wrap onto more lines on a phone; hover or
+    long-press one for the full explanation). A shipment that isn't marked as shipped and has
+    no tracking shows both **Not shipped** and **Missing tracking IDs**; once tracking is
+    entered, only **Not shipped**.
+    - Red: **Missing tracking IDs** (not shipped yet, shipped or in transit with no carrier
+      tracking numbers for parcels, or no PRO / bill of lading number for freight), **Not shipped** (still Working in
       Seller Central) and **Discrepancy** (Amazon received a different number of units than were
       shipped once it's closed, or more than were shipped);
     - Orange: **Overdue** (past the ETA on our shipment and Amazon hasn't started receiving) and
@@ -389,20 +397,27 @@ the fees (if any) and whether the deposit and balance are paid, the DDP **delive
 destinations** (with Mark received), its **shipments**, notes, label notes, attachments and
 the **activity log**.
 
-**Asana**: each order has one task, from Finding supplier until it's completed. It isn't ticked
-off on Submit any more; it stays open and gets a comment at every step:
+**Asana**: each order has one task, from Finding supplier until it's completed. It stays open
+and gets a comment at every step:
 - submitted: supplier, incoterm, lines with units and prices, fees, total, ready date and a link;
 - ready for shipment: a short note (DDP: dispatch date and ETA);
 - each shipment created or changed: number, mode, vessel, dispatch date, and per destination the
   address, FBA ID, units per SKU, cartons, tracking numbers and ETA;
 - each destination received: the units received and any shortfall;
-- completed: a summary, then the task is ticked off (cancelling ticks it off too; a super
-  admin moving the order back re-opens it).
+- completed: a summary.
+
+The task is **ticked off and moved to the project's Done section only when the order is
+really finished**: Completed, with every shipment (DDP: delivery) received, or completed with
+a recorded shortfall. Never at an earlier step: not on Submit, Ready for shipment or
+receiving, not for a cancelled order, and not for an order forced to Completed with
+"Override for testing". If a super admin moves the order back, the task is re-opened. The
+Done section is the one named in `ASANA_DONE_SECTION`, or else one called **Done** or
+**Completed** (any capitals).
 
 The task's description keeps a **Shipments** section (DDP: **Deliveries**) up to date. If the
 Asana project has sections named like the statuses (**Finding supplier**, **In production**,
-**Ready for shipment**, **Completed**, **Cancelled**), the task moves to the matching section
-each time the status changes; without them it simply stays where it is. If Asana doesn't
+**Ready for shipment**, **Cancelled**), the task moves to the matching section
+each time the status changes (and to Done, as above, when it's finished); without them it simply stays where it is. If Asana doesn't
 answer, nothing in the app stops: the order page shows a warning ("2 updates waiting to be
 sent") and **Retry Asana** sends them.
 
@@ -432,7 +447,7 @@ aren't on a shipment yet appear in the **Production** box on the Stock card (tap
 those orders) and count towards days left and the stock status. Once units are on a shipment
 they count as **Transit** instead.
 
-### Suppliers (account menu; everyone)
+### Suppliers (account menu; every role can view)
 
 Your initials (top right) → **Suppliers**. One list of **goods suppliers** (who make the
 products) and **freight forwarders** (who ship them). Filter by type, search by name,
@@ -443,18 +458,54 @@ country, contact person, email, phone / WeChat, website / Alibaba link and notes
 suppliers no longer have a default currency or production days: new orders start in USD and
 you type the expected ready date on the order.
 
-Everyone can view, add and edit suppliers. Admins and super admins can **deactivate** one: it
+Everyone can view the list; everyone but **Read-only** accounts can add and edit suppliers.
+Admins and super admins can **deactivate** one: it
 stays on its old orders but can't be chosen for new ones (**Reactivate** brings it back).
 Only super admins can **delete** a supplier, and only one that no order or shipment uses;
 otherwise the app says to deactivate it instead.
 
-**Tags** (goods suppliers only) label suppliers, usually with what they make ("Rugs",
-"Cushions"). A supplier can have several. On the supplier form, type in the Tags box: pick an
-existing tag or press **+ Create tag**. On the list, tags show under each supplier; tap one, or
-use the **Tags** filter, to see suppliers with any of the ticked tags. **Sort** by name (A–Z) or
-most recently added. **Manage tags** at the bottom of the page: everyone can rename a tag; only
-super admins can delete one (the suppliers keep everything else). Tag changes are recorded in
-the supplier's activity, shown at the bottom of its form.
+**Tags** label goods suppliers and freight forwarders alike, usually with what they make or
+handle ("Rugs", "Sea freight"). Something can have several. On the supplier form, type in the
+Tags box: pick an existing tag or press **+ Create tag**. On the list, tags show under each
+supplier in their colour; tap one, or use the **Tags** filter, to see suppliers with any of the
+ticked tags (both types). **Sort** by name (A–Z) or most recently added. Tag changes are
+recorded in the supplier's activity, shown at the bottom of its form.
+
+### Tags (account menu; every role can view)
+
+Your initials (top right) → **Tags**: every tag in one list, in its colour, with how many
+goods suppliers and freight forwarders use it (tap a count to see them). Everyone who can edit
+suppliers can **add** a tag (name and colour) and **edit** one (rename it or change its
+colour, with the pencil); the change shows everywhere and is recorded in the activity of
+everything using it. Only **super admins** can **delete** a tag: the confirmation says how many
+items use it; it's taken off them (they stay). Tags are built so other things (SKUs, orders)
+can be tagged later the same way.
+
+### Returns (every role)
+
+Amazon customer returns for **UK and France** (FBA and FBM), synced every morning; France is
+included even while its stock and sales aren't shown. No buyer details are kept (no name,
+address or order number): only what came back, when, why, its condition, Amazon's status
+and the customer's comment.
+
+- **Summary cards** (Amazon UK, Amazon FR): units returned in the last 7, 30 and 90 days, and
+  the **return rate**: units returned ÷ units sold in the same period. A marketplace whose
+  sales aren't synced (France while `ENABLED_MARKETPLACES` is UK only) shows no rate.
+- **Most returned SKUs** (with pictures): units returned, return rate and the most common
+  reason, for the chosen period.
+- **Reasons** and **Condition** (Amazon's disposition: sellable, defective, damaged…): simple
+  bars. FBM returns don't report a condition.
+- **The returns**, newest first, with filters: marketplace, period (7 days to 1 year), SKU or
+  ASIN, and reason.
+
+Each **SKU page** has a **Returns** section: its return rate over the last 90 days and its
+latest returns.
+
+To load the last 12 months of returns once (about an hour), on the server:
+
+```
+docker compose exec worker python -m worker.jobs backfill_returns
+```
 
 ### Shipments
 
@@ -636,16 +687,20 @@ The 60 and 90 can be changed with `LEAD_TIME_DAYS` and `TARGET_COVER_DAYS` in `.
 
 ## 4. Users and roles
 
-### The three roles
+### The four roles
 
 | Role | Can do |
 |---|---|
 | **Super admin** | Everything, including managing other super admins, approving password resets, moving an order's status in any direction, deleting orders, shipments and suppliers, and the company profile. |
 | **Admin** | Everything except: creating, renaming, changing, disabling or deleting super admins (or making anyone a super admin); moving an order's status backwards; deleting orders, shipments or suppliers; the company profile. Admins can change prices, currency, supplier, incoterm and payments after an order is submitted, cancel orders and shipments, and deactivate suppliers. |
-| **Inventory manager** | Run the whole process on any order: start it, Move to production and Submit, Mark ready for shipment, create and edit shipments, mark destinations received (shipments and DDP deliveries), and Mark as completed; edit orders (including DDP delivery destinations) and attach files; add and edit suppliers; open SKU pages. Once an order is submitted they see its unit prices, fees, currency, supplier, incoterm, deposit and payment dates read-only (and can't add or remove SKUs). They don't see the **Products** tab, and can't cancel or delete orders or shipments, use Change status, remove attachments, deactivate or delete suppliers, tick "Show in Stock", archive or restore, or open Settings. These controls are hidden from them, and refused by the server even if someone tries. |
+| **Inventory manager** | Run the whole process on any order (and add and edit tags): start it, Move to production and Submit, Mark ready for shipment, create and edit shipments, mark destinations received (shipments and DDP deliveries), and Mark as completed; edit orders (including DDP delivery destinations) and attach files; add and edit suppliers; open SKU pages. Once an order is submitted they see its unit prices, fees, currency, supplier, incoterm, deposit and payment dates read-only (and can't add or remove SKUs). They don't see the **Products** tab, and can't cancel or delete orders or shipments, use Change status, remove attachments, deactivate or delete suppliers, tick "Show in Stock", archive or restore, or open Settings. These controls are hidden from them, and refused by the server even if someone tries. |
 
-Safety rules: nobody can change their own role, disable or delete themselves, and there is
-always at least one active super admin.
+| **Read-only** | Sees Overview, Stock, Shipments, Orders, Returns, Products, Suppliers and Tags (and SKU, order and shipment pages). Can't create, edit, delete or change the status of anything, anywhere, and has no Settings. No buttons for changes are shown to them, and the server refuses any change from a Read-only account whatever page it comes from. They can't be chosen to find a supplier for an order. |
+
+Safety rules: nobody can change their own role (so you can't demote yourself), disable or
+delete themselves, and there is always at least one active super admin. Super admins can
+change anyone else's role, other super admins' included, with the **gear** next to their name
+(**Change role**; Read-only is one of the choices).
 
 ### Inviting someone
 
@@ -861,11 +916,13 @@ running app isn't touched. GitHub also runs them on every push (section 8).
 | Just the FBA shipment check | `docker compose exec worker python -m worker.jobs sync_inbound` |
 | Just the Amazon shipments panel (Overview) | `docker compose exec worker python -m worker.jobs sync_fba_shipments` |
 | Last 3 days of sales | `docker compose exec worker python -m worker.jobs sync_sales` |
+| Returns (UK and FR, last 45 days) | `docker compose exec worker python -m worker.jobs sync_returns` |
+| **Once:** the last 12 months of returns (about an hour) | `docker compose exec worker python -m worker.jobs backfill_returns` |
 
 Each one prints what it did, and the result also shows in Settings → Amazon sync.
 
 **In dev** the timetable is off (dev has the same Amazon keys, but only syncs when asked).
-For one sync of everything (listings, stock, sales), in `/opt/homiely-dev`:
+For one sync of everything (listings, stock, sales, returns), in `/opt/homiely-dev`:
 
 ```
 docker compose run --rm worker python -m worker.main --once

@@ -1,5 +1,42 @@
 # Changelog
 
+## Unreleased
+
+- **Returns tab** (after Shipments, every role): Amazon customer returns (FBA and FBM) for UK
+  and France, whatever marketplaces are switched on (`RETURNS_MARKETPLACES`, default UK,FR).
+  Summary cards per marketplace (returned in the last 7 / 30 / 90 days and the return rate:
+  units returned ÷ units sold in the same period), the most returned SKUs with thumbnails,
+  rate and most common reason, reasons and condition bars, and the list with filters
+  (marketplace, period, SKU, reason). SKU pages get a Returns section. Synced daily at 06:30
+  (last 45 days); `python -m worker.jobs backfill_returns` loads 12 months once. No buyer
+  details are kept.
+- **Tags** in the account menu: one place for every tag, with its colour and how many goods
+  suppliers and freight forwarders use it. Add, rename and recolour (anyone who edits
+  suppliers); delete (super admins, the confirmation says how many items use it). Tags are
+  shared and generic (`tags`, `tag_links` with an entity type), so freight forwarders can be
+  tagged too, and SKUs or orders later. Existing supplier tags were moved across (migration
+  `0021`; the old tables stay until a later release). The supplier filter works for both types.
+- **Read-only role**: sees Overview, Stock, Shipments, Orders, Returns, Products, Suppliers and
+  Tags, with no buttons for changes and no Settings; the server refuses any change from it.
+  In the role picker; can't be an order's assignee. Super admins change anyone's role (other
+  super admins too), never their own, and there's always a super admin.
+- **Amazon shipments panel**: every issue is its own pill (wrapping on a phone) instead of one
+  pill and "+1"; a shipment not yet shipped and without tracking shows both "Not shipped" and
+  "Missing tracking IDs" (with tracking: only "Not shipped"). The dot takes the most serious
+  colour.
+- **One menu open at a time** everywhere (`static/menus.js`): opening a menu, dropdown, picker
+  or calendar closes any other; an outside click or Escape closes it.
+- **Asana**: the task is ticked off and moved to the Done section (`ASANA_DONE_SECTION`, or a
+  section called "Done" or "Completed") only when the order is Completed with everything
+  received or a recorded shortfall. Before, it was also ticked off when an order was
+  cancelled or forced to Completed for testing, and it moved to a section named like the
+  status ("Completed"), so a "Done" section was never used.
+- **Tests show live progress**: `scripts/test.sh <env>` runs the suite with a progress bar
+  (percentage, count, current file) that moves as each test finishes.
+- The deploy script says when it couldn't ask GitHub about CI (e.g. no token) rather than
+  that CI failed.
+- Migrations `0020` (Read-only role), `0021` (shared tags), `0022` (`amazon_returns`).
+
 ## v0.4.1 (2026-10-07)
 
 - **Production deploys check CI**: `scripts/deploy.sh prod` asks GitHub whether exactly the
