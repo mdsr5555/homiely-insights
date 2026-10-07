@@ -1,0 +1,42 @@
+"""Make a dev / staging copy of production safe to use (run by scripts/refresh_from_prod.sh).
+
+Usage: python -m scripts.sanitize_copy
+
+- Every account is marked mail_blocked: email for it only ever goes to MAIL_REDIRECT_TO,
+  even if APP_ENV were set wrongly.
+- Orders forget their Asana tasks (they're production's real tasks): nothing done here can
+  comment on, move or tick them off. Retry Asana makes new ones in the sandbox project.
+
+Refuses to run in production (APP_ENV=prod).
+"""
+import sys
+
+from sqlalchemy import func, select, update
+
+from app.config import get_settings
+from app.db import session_scope
+from app.models import PurchaseOrder, User
+
+
+def sanitize() -> str:
+    settings = get_settings()
+    if settings.is_prod:
+        raise SystemExit("This is production (APP_ENV=prod): refusing to change it.")
+    with session_scope() as session:
+        users = session.execute(update(User).values(mail_blocked=True)).rowcount
+        linked = session.scalar(
+            select(func.count()).select_from(PurchaseOrder).where(PurchaseOrder.asana_task_gid.is_not(None))
+        )
+        session.execute(
+            update(PurchaseOrder).values(asana_task_gid=None, asana_task_url=None, asana_error=None, asana_pending=None)
+        )
+    return f"{settings.app_env}: {users} account(s) mail-blocked; {linked} order(s) unlinked from Asana."
+
+
+def main() -> None:
+    print(sanitize())
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()

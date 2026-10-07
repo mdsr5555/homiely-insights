@@ -18,10 +18,17 @@ def parse_marketplaces(value: str) -> tuple[str, ...]:
     return tuple(m for m in MARKETPLACES if m in wanted)
 
 
+# Where this copy of the app runs. Only "prod" emails real people, runs the Amazon syncs on
+# a schedule and talks to Asana without being told to.
+ENVIRONMENTS = ("dev", "staging", "prod")
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     database_url: str
+    # Required: dev, staging or prod (see ENVIRONMENTS). Each copy has its own .env.
+    app_env: str
     sp_client_id: SecretStr = SecretStr("")
     sp_client_secret: SecretStr = SecretStr("")
     sp_refresh_token: SecretStr = SecretStr("")
@@ -48,12 +55,53 @@ class Settings(BaseSettings):
     smtp_from: str = ""
     # Used to build links in emails, e.g. https://inventory.homiely.com
     app_base_url: str = ""
+    # Outside production every email goes to this one address (the subject names who it was
+    # for). Blank: nothing is emailed and links are shown on screen instead.
+    mail_redirect_to: str = ""
+    # Who to email if a backup fails when the database can't be asked for the super admins
+    # (comma-separated). Optional.
+    alert_emails: str = ""
+
+    # The Amazon syncs on a schedule (worker). Default: on in production only. A one-off
+    # sync works anywhere: python -m worker.main --once
+    sync_enabled: bool | None = None
+    # Where the server's backups of this environment are mounted (read-only), for
+    # Settings → Backups.
+    backup_dir: str = "/backups"
 
     # Asana (PLAN.md section 9): a task for whoever finds the supplier for a new order.
     # Leave blank to switch it off; orders are always saved either way.
     asana_pat: SecretStr = SecretStr("")  # a personal access token
     asana_workspace_gid: str = ""
     asana_project_gid: str = ""
+    # Default: on in production only. Elsewhere set ASANA_ENABLED=true and a sandbox
+    # project's ASANA_PROJECT_GID, so a test copy never touches the real tasks.
+    asana_enabled: bool | None = None
+
+    @field_validator("app_env")
+    @classmethod
+    def _check_env(cls, value: str) -> str:
+        value = value.strip().lower()
+        if value not in ENVIRONMENTS:
+            raise ValueError(f"APP_ENV must be one of {', '.join(ENVIRONMENTS)}")
+        return value
+
+    @field_validator("sync_enabled", "asana_enabled", mode="before")
+    @classmethod
+    def _blank_is_default(cls, value: object) -> object:
+        return None if value == "" else value
+
+    @property
+    def is_prod(self) -> bool:
+        return self.app_env == "prod"
+
+    @property
+    def syncs_scheduled(self) -> bool:
+        return self.is_prod if self.sync_enabled is None else self.sync_enabled
+
+    @property
+    def asana_on(self) -> bool:
+        return self.is_prod if self.asana_enabled is None else self.asana_enabled
 
     @field_validator("smtp_port", mode="before")
     @classmethod
@@ -62,12 +110,16 @@ class Settings(BaseSettings):
 
     @property
     def smtp_configured(self) -> bool:
-        return bool(self.smtp_host.strip() and self.smtp_from.strip())
+        """Email can go out: SMTP is set up and, outside production, there's an address to
+        redirect it all to (otherwise links are shown on screen)."""
+        smtp = bool(self.smtp_host.strip() and self.smtp_from.strip())
+        return smtp and (self.is_prod or bool(self.mail_redirect_to.strip()))
 
     @property
     def asana_configured(self) -> bool:
         return bool(
-            self.asana_pat.get_secret_value().strip()
+            self.asana_on
+            and self.asana_pat.get_secret_value().strip()
             and self.asana_workspace_gid.strip()
             and self.asana_project_gid.strip()
         )

@@ -181,6 +181,9 @@ class User(Base):
         String(20), default="inventory_manager", server_default="inventory_manager"
     )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    # Set on every account in a copy refreshed from production (scripts/sanitize_copy.py):
+    # email for them only ever goes to MAIL_REDIRECT_TO.
+    mail_blocked: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     # Bumped on password change or disable: logs out every other session of this user.
     session_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[dt.datetime] = mapped_column(
