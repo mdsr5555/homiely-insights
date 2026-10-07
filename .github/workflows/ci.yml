@@ -1,0 +1,89 @@
+# Checks on every push to dev and every pull request to main. Branch protection on main
+# requires all three jobs to pass before a pull request can be merged.
+name: CI
+
+on:
+  push:
+    branches: [dev]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read  # Gitleaks lists a pull request's commits
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: System libraries for WeasyPrint (as in the Dockerfile)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-dejavu-core
+      - run: pip install -r requirements.txt
+      - name: Tests
+        run: pytest -q -p no:warnings
+
+  migrations:
+    name: migrations
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: homiely
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: insights
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U homiely -d insights" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://homiely:ci-only@localhost:5432/insights
+      APP_ENV: dev
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Every migration, on an empty database
+        run: alembic upgrade head
+      - name: Every downgrade works
+        run: alembic downgrade base
+      - name: And up again
+        run: alembic upgrade head
+
+  security:
+    name: security
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # Gitleaks reads the whole history
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pip-audit bandit
+      - name: pip-audit (known vulnerabilities in the Python packages)
+        run: pip-audit -r requirements.txt
+      - name: Bandit (high-severity problems in our code)
+        run: bandit -r app worker scripts -q --severity-level high --confidence-level medium
+      - name: Gitleaks (secrets committed anywhere in the history)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build the image
+        run: docker build -t homiely-insights:ci .
+      - name: Trivy (high and critical vulnerabilities in the image that have a fix)
+        run: >-
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image
+          --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --no-progress homiely-insights:ci
