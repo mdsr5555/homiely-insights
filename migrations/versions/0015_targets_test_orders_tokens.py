@@ -78,6 +78,14 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    raise NotImplementedError(
-        "0015 moves target prices onto order lines; restore a backup taken before the upgrade instead."
+    """Target prices go back onto the order (the highest of its lines'); test orders, ready
+    dates, the fee type and form tokens go. Leg ETAs filled in by the upgrade stay."""
+    op.drop_table("form_submissions")
+    for column in ("test_reason", "is_test", "ready_at", "platform_fee_type"):
+        op.drop_column("purchase_orders", column)
+    op.add_column("purchase_orders", sa.Column("target_unit_price", sa.Numeric(12, 4)))
+    op.execute(
+        "UPDATE purchase_orders SET target_unit_price = ("
+        "SELECT MAX(l.target_unit_price) FROM purchase_order_lines l WHERE l.order_id = purchase_orders.id)"
     )
+    op.drop_column("purchase_order_lines", "target_unit_price")
