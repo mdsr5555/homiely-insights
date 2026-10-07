@@ -34,7 +34,7 @@
       <option value="all" {{ 'selected' if show == 'all' }}>Include deactivated</option>
     </select></label>
   {# Tags: any of the ticked ones. #}
-  <details class="relative" id="tag-filter">
+  <details class="relative" id="tag-filter" data-menu>
     <summary class="list-none h-10 inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 text-sm cursor-pointer">
       Tags{% if tag_ids %} <span class="rounded-full bg-emerald-600 text-white text-[11px] px-1.5">{{ tag_ids|length }}</span>{% endif %} ▾
     </summary>

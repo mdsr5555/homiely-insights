@@ -10,6 +10,8 @@
   <title>{% if not env.is_prod %}[{{ env.label }}] {% endif %}{% block title %}Homiely Insights{% endblock %}</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js"></script>
+  {# One menu open at a time (menus.js first: the pickers register with it). #}
+  <script src="/static/menus.js"></script>
   <script src="/static/picker.js"></script>
   {# Date picker for every date field (self-hosted, MIT licence in the same folder). #}
   <link rel="stylesheet" href="/static/vendor/flatpickr/flatpickr.min.css">
@@ -83,7 +85,7 @@
 
       <div class="order-2 md:order-3 ml-auto flex items-center gap-0.5 h-14">
         {# Very narrow phones: the tabs fold into this compact menu. #}
-        <details class="relative min-[340px]:hidden">
+        <details class="relative min-[340px]:hidden" data-menu>
           <summary class="list-none flex items-center gap-1 px-2 py-2 rounded-lg hover:bg-slate-100 cursor-pointer font-medium" aria-label="Sections">
             {% for href, label, also in sections %}{% if is_active(href, also, path) == 'yes' %}{{ label }}{% endif %}{% endfor %}
             <svg viewBox="0 0 20 20" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h14M3 10h14M3 14h14"/></svg>
@@ -102,7 +104,7 @@
         </a>
 
         {% set initials = (me.display_name.split()|map('first')|join)[:2]|upper %}
-        <details class="relative">
+        <details class="relative" data-menu>
           <summary class="list-none flex items-center gap-2 p-1 lg:pr-2 rounded-lg hover:bg-slate-100 cursor-pointer" aria-label="Account menu">
             <span class="w-8 h-8 shrink-0 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center font-semibold text-xs">{{ initials }}</span>
             <span class="hidden lg:flex flex-col leading-tight text-left max-w-[160px]">
@@ -183,8 +185,18 @@
       static: !!dialog,  // inside a window (dialog), the calendar must stay inside it
       locale: { firstDayOfWeek: 1 },
       onChange: () => input.dispatchEvent(new Event("input", { bubbles: true })),
+      onOpen: () => window.homielyMenus && homielyMenus.opened(input.closest("[data-date-field]") || input),
     });
-    return input._picker;
+    const fp = input._picker;
+    if (window.homielyMenus) {
+      homielyMenus.register({
+        el: input.closest("[data-date-field]") || input,
+        isOpen: () => fp.isOpen,
+        close: () => fp.close(),
+        contains: (target) => fp.calendarContainer.contains(target),
+      });
+    }
+    return fp;
   }
   document.addEventListener("click", (e) => {
     const button = e.target.closest("[data-date-open]");

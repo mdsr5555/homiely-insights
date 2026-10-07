@@ -49,6 +49,7 @@
       setActive(visible()[0]);
     };
     const open = () => {
+      if (window.homielyMenus) window.homielyMenus.opened(root);
       panel.hidden = false;
       button.setAttribute("aria-expanded", "true");
       search.value = "";
@@ -72,6 +73,10 @@
       select.dispatchEvent(new Event("change", { bubbles: true }));
     };
 
+    // One menu open at a time (menus.js also closes it on an outside click or Escape).
+    if (window.homielyMenus) {
+      window.homielyMenus.register({ el: root, isOpen: () => !panel.hidden, close: (focus) => close(focus) });
+    }
     button.addEventListener("click", () => (panel.hidden ? open() : close(true)));
     button.addEventListener("keydown", (e) => {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); open(); }
@@ -98,17 +103,7 @@
     (scope || document).querySelectorAll("[data-picker]").forEach(init);
   }
 
-  // One page-wide listener closes any open picker when you click or tap elsewhere.
-  document.addEventListener("click", (e) => {
-    document.querySelectorAll("[data-picker]").forEach((p) => {
-      const panel = p.querySelector("[data-picker-panel]");
-      if (panel && !panel.hidden && !p.contains(e.target)) {
-        panel.hidden = true;
-        const button = p.querySelector("[data-picker-button]");
-        if (button) button.setAttribute("aria-expanded", "false");
-      }
-    });
-  });
+  // (Outside clicks and Escape: menus.js closes any open picker.)
 
   window.homielyPicker = { init, initAll };
 })();

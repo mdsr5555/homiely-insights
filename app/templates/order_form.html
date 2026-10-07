@@ -519,6 +519,7 @@
   };
   function pickerOpen() {
     if (picker.button.disabled) return;
+    if (window.homielyMenus) homielyMenus.opened(picker.panel.closest("[data-supplier-picker]"));
     picker.panel.hidden = false;
     picker.button.setAttribute("aria-expanded", "true");
     picker.search.focus();
@@ -605,7 +606,12 @@
     else if (e.key === "Escape") { e.preventDefault(); pickerClose(true); }
   });
   picker.list.addEventListener("click", (e) => { const li = e.target.closest("[role=option]"); if (li) pickerChoose(li); });
-  document.addEventListener("click", (e) => { if (!e.target.closest("[data-supplier-picker]")) pickerClose(false); });
+  // One menu open at a time; menus.js closes it on an outside click or Escape.
+  if (window.homielyMenus) {
+    homielyMenus.register({
+      el: picker.panel.closest("[data-supplier-picker]"), isOpen: () => !picker.panel.hidden, close: (focus) => pickerClose(focus),
+    });
+  }
   picker.panel.addEventListener("keydown", (e) => { if (e.key === "Escape") pickerClose(true); });
 
   window.homielyPicker && window.homielyPicker.initAll(lines);

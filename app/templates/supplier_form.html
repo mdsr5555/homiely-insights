@@ -129,7 +129,9 @@
     highlight();
     list.hidden = !list.children.length;
     input.setAttribute("aria-expanded", String(!list.hidden));
+    if (!list.hidden && window.homielyMenus) homielyMenus.opened(field);
   }
+  if (window.homielyMenus) homielyMenus.register({ el: field, isOpen: () => !list.hidden, close: () => close() });
   function highlight() {
     [...list.children].forEach((li, i) => { li.classList.toggle("bg-emerald-50", i === active); li.setAttribute("aria-selected", String(i === active)); });
   }
