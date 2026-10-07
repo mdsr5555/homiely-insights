@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import create_engine, func, select
 
 from app.models import PurchaseOrder, Shipment, Supplier, User
-from app.services import agreement, dates
+from app.services import dates
 from app.services.orders import forward_path, orders_for_sku, production_problems, production_units
 from app.services.shipments import storage_units, transit_units
 from scripts.find_duplicate_orders import find_duplicates
@@ -145,8 +145,8 @@ def test_override_for_testing_needs_a_reason_and_makes_a_test_order(logged_in, a
     # Every page copes with the missing details.
     page = unescape(logged_in.get(f"/orders/{order_id}").text)
     assert "TEST" in page and "Test order." in page and "Why: Trying the shipment screens" in page
-    assert "Download agreement" not in page
-    assert logged_in.get(f"/orders/{order_id}/agreement").status_code == 404
+    assert 'href="#agreement"' not in page
+    assert logged_in.get(f"/orders/{order_id}/agreement/preview").status_code == 404
     assert "TEST" in logged_in.get("/orders").text
     assert logged_in.get(f"/orders/{order_id}/edit").status_code == 200
     assert logged_in.get(f"/skus/{orange.id}").status_code == 200
@@ -245,8 +245,6 @@ def test_platform_fee_as_a_percent_of_the_goods(logged_in, db):
     assert order.total_value == Decimal("265.00") and order.deposit_amount == Decimal("79.50")
     page = unescape(logged_in.get(f"/orders/{order.id}").text)
     assert "Platform fee (2% of the goods)" in page and "$5.00" in page and "$265.00" in page and "Platform fee: – → 2%" not in page
-    html = unescape(agreement.agreement_html(order))
-    assert "Platform fee (2% of the goods)" in html and "$265.00" in html
     # Back to an amount.
     logged_in.post(f"/orders/{order.id}/edit", data=order_form(supplier, [(orange, 100, "2.50")], platform_fee="7",
                                                                platform_fee_type="amount", labelling_fee="10"))

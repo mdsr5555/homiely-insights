@@ -267,7 +267,7 @@ def test_new_order_starts_finding_a_supplier(logged_in, db):
     for text in [po(1), "Finding supplier", "Move to production", "assigned to", "Olivia Owner", "Retry Asana",
                  "No Asana task", "Target unit price", "Cancel order"]:
         assert text in page, text
-    assert "Download agreement" not in page and "Mark ready for shipment" not in page and "Payments" not in page
+    assert 'href="#agreement"' not in page and "Mark ready for shipment" not in page and "Payments" not in page
 
     assert start_order(logged_in, db, [(orange, 5)]).po_number == po(2)
 
@@ -338,7 +338,7 @@ def test_move_to_production(logged_in, db):
     page = unescape(logged_in.get(f"/orders/{order.id}").text)
     for text in ["In production", "Ningbo Bags", "$370.00", "$111.00", "Not paid", "FNSKU labels on every bag",
                  "proforma.pdf", "Finding supplier → ", "Unit price", "Line total",
-                 "Amazon UK 60 · Amazon FR 40 · Private UK 0", "Mark ready for shipment", "Download agreement", "Cancel order"]:
+                 "Amazon UK 60 · Amazon FR 40 · Private UK 0", "Mark ready for shipment", "Supplier Agreement", "Cancel order"]:
         assert text in page, text
     assert "Move to production" not in page
     # It can't be submitted twice.

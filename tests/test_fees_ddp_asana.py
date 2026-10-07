@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import create_engine, select
 
 from app.models import CompanyProfile, DdpDestination, PurchaseOrder
-from app.services import agreement, asana
+from app.services import asana
 from app.services.shipments import ShipmentError, required_fba_id
 
 from .test_legs_activity import AMAZON_FR
@@ -70,8 +70,6 @@ def test_fees_add_to_the_order_total_deposit_and_balance(logged_in, db):
     for text in ["Labelling fee", "$25.00", "Platform fee", "$12.50", "$287.50", "$86.25", "$201.25",
                  "Labelling fee: 0 → 25", "Platform fee: 0 → 12.5"]:
         assert text in page, text
-    html = unescape(agreement.agreement_html(order))
-    assert "Labelling fee" in html and "Platform fee" in html and "$287.50" in html and "$250.00" in html
 
 
 def test_fee_lines_only_show_when_above_zero(logged_in, db):
@@ -81,8 +79,6 @@ def test_fee_lines_only_show_when_above_zero(logged_in, db):
     db.commit()
     page = logged_in.get(f"/orders/{order.id}").text
     assert "Platform fee" in page and "Labelling fee" not in page
-    html = agreement.agreement_html(fresh(db, order.id))
-    assert "Platform fee" in html and "Labelling fee" not in html and "$205.00" in html
 
 
 def test_fees_are_locked_for_inventory_managers_after_submission(logged_in, as_manager, as_admin, db):
@@ -152,8 +148,8 @@ def test_ddp_delivery_destinations_are_checked(logged_in, db):
     for text in ["Delivery destinations", FR_FBA_ID, "91090 Lisses", "Hams Hall", "DDP destination 1 (Amazon UK) added (60 units)"]:
         assert text in page, text
     assert "Create shipment" not in page and "FBA ID missing" not in page
-    html = unescape(agreement.agreement_html(order))
-    assert "Deliver, with duties paid, to:" in html and FR_FBA_ID in html and "91090 Lisses" in html and "BPB-2P-O × 60" in html
+    # DDP orders get their own agreement template later.
+    assert "DDP agreement template coming soon" in page
 
 
 def test_ddp_destinations_can_be_changed_by_anyone_until_received(logged_in, as_manager, db):

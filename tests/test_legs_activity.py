@@ -71,6 +71,7 @@ MATRIX = {
     "delete_suppliers": {S},
     "backups": {S},  # Settings → Backups
     "company_profile": {S},
+    "agreement_terms": {S},  # Settings → Agreement terms (admins can read them)
 }
 
 

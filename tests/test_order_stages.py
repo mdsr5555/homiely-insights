@@ -1,4 +1,4 @@
-"""Order stages, Asana tasks and the purchase agreement PDF (PLAN.md sections 6 and 9)."""
+"""Order stages and Asana tasks (PLAN.md sections 6 and 9). The Supplier Agreement: test_supplier_agreement.py."""
 import importlib.util
 from html import unescape
 from pathlib import Path
@@ -9,14 +9,12 @@ from sqlalchemy import create_engine, select
 
 from app.config import get_settings
 from app.models import ORDER_STATUSES, PurchaseOrder
-from app.services import agreement, asana
+from app.services import asana
 from app.services.asana import AsanaError
-from app.services.logo import save_logo
 
-from .test_orders import add_supplier, make_order, order_form, owner, po, start_order
+from .test_orders import add_supplier, make_order, owner, po, start_order
 from .test_web import seed
 
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 40
 
 
 def fresh(db, order):
@@ -154,46 +152,3 @@ def test_task_name_lists_every_sku(db):
     orange, orange_fr, *_ = seed(db)
     order = make_order(db, add_supplier(db), orange, 200, status="finding_supplier")
     assert asana.task_name(order) == "Source: PO-2026-001 – BPB-2P-O × 200"
-
-
-# ---------------------------------------------------------------- agreement PDF
-
-
-def submitted_order(client, db):
-    orange, orange_fr, *_ = seed(db)
-    supplier = add_supplier(db, company="Ningbo Bags Co. Ltd", address="12 Harbour Road", city="Ningbo",
-                           country="China", contact_person="Lily")
-    order = start_order(client, db, [(orange, 100), (orange_fr, 40)])
-    data = order_form(supplier, [(orange, 100, "2.50"), (orange_fr, 40, "3")], packaging_notes="FNSKU on every bag",
-                      expected_ready_date="2026-12-01")
-    client.post(f"/orders/{order.id}/submit", data=data)
-    return fresh(db, order)
-
-
-def test_agreement_html_has_the_order_details(logged_in, db):
-    order = submitted_order(logged_in, db)
-    html = unescape(agreement.agreement_html(order))
-    for text in ["Purchase agreement", order.po_number, "05/10/2026", "Shopping Centre Limited (Homiely)",
-                 "[Registered address]", "[Company number]", "Ningbo Bags Co. Ltd", "12 Harbour Road", "Ningbo, China",
-                 "BPB-2P-O", "Grow Bags Orange 2 Pack", "$2.5", "$250.00", "$370.00", "Deposit: ", "$111.00",
-                 "Balance: ", "$259.00", "01/12/2026", "FNSKU on every bag", "[Governing law",
-                 "For the buyer", "For the supplier", "Name, signature and date"]:
-        assert text in html, text
-    assert "<img" not in html  # no logo uploaded
-    save_logo("logo.png", PNG)
-    assert 'src="data:image/png;base64,' in agreement.agreement_html(order)
-
-
-def test_download_agreement_pdf(logged_in, as_manager, db):
-    order = submitted_order(logged_in, db)
-    for client in (logged_in, as_manager):  # every role can download it
-        response = client.get(f"/orders/{order.id}/agreement")
-        assert response.status_code == 200 and response.content.startswith(b"%PDF")
-        assert response.headers["content-type"] == "application/pdf"
-        assert f'filename="Agreement {order.po_number}.pdf"' in response.headers["content-disposition"]
-    assert "Download agreement" in logged_in.get(f"/orders/{order.id}").text
-
-    orange = order.lines[0].sku
-    planned = start_order(logged_in, db, [(orange, 5)])
-    assert logged_in.get(f"/orders/{planned.id}/agreement").status_code == 404  # not until in production
-    assert "Download agreement" not in logged_in.get(f"/orders/{planned.id}").text
