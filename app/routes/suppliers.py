@@ -21,9 +21,20 @@ from app.templating import flash, templates
 
 router = APIRouter(prefix="/suppliers", dependencies=[Depends(require("view_suppliers"))])
 
-TEXT_FIELDS = ("name", "company", "address", "city", "country", "contact_person", "email", "phone", "website", "notes")
+TEXT_FIELDS = ("name", "company", "address", "city", "country", "contact_person", "email", "phone", "website", "notes",
+               "registration_number", "representative_name", "representative_title")
 # Column sizes (models.Supplier); anything not listed is 200.
-MAX_LENGTHS = {"address": 1000, "city": 100, "country": 100, "email": 320, "phone": 100, "website": 500, "notes": 5000}
+MAX_LENGTHS = {"address": 1000, "city": 100, "country": 100, "email": 320, "phone": 100, "website": 500, "notes": 5000,
+               "registration_number": 50}
+USCC_LENGTH = 18  # a Chinese business registration number (Unified Social Credit Code)
+
+
+def _registration_warning(supplier: Supplier) -> str:
+    """A note (not an error) when a registration number isn't a USCC's 18 characters."""
+    reg = (supplier.registration_number or "").strip()
+    if reg and len(reg) != USCC_LENGTH:
+        return f" Check the registration number: it has {len(reg)} characters, but a Chinese USCC has {USCC_LENGTH}."
+    return ""
 SORTS = {"name": "Name (A–Z)", "recent": "Recently added"}
 
 
@@ -127,12 +138,17 @@ class SupplierForm:
         website: str = Form(""),
         notes: str = Form(""),
         tags: list[str] = Form([]),  # tag names (new ones are made)
+        registration_number: str = Form(""),
+        representative_name: str = Form(""),
+        representative_title: str = Form(""),
         form_token: str = Form(""),
     ):
         self.values = {
             "type": type, "name": name, "company": company, "address": address, "city": city,
             "country": country, "contact_person": contact_person, "email": email, "phone": phone,
             "website": website, "notes": notes, "tags": [t for t in tags if t.strip()],
+            "registration_number": registration_number, "representative_name": representative_name,
+            "representative_title": representative_title,
         }
         self.token = form_token
 
@@ -155,7 +171,7 @@ def create_supplier(
         db.rollback()
         return _form_page(request, db, None, str(exc), form)
     db.flush()
-    flash(request, f"Added {supplier.name}.")
+    flash(request, f"Added {supplier.name}." + _registration_warning(supplier))
     idempotency.done(db, f.token, "/suppliers")
     return RedirectResponse("/suppliers", status_code=303)
 
@@ -191,7 +207,7 @@ def edit_supplier(
     except (ValueError, TagError) as exc:
         db.rollback()
         return _form_page(request, db, db.get(Supplier, supplier_id), str(exc), form)
-    flash(request, f"Saved {supplier.name}.")
+    flash(request, f"Saved {supplier.name}." + _registration_warning(supplier))
     idempotency.done(db, f.token, "/suppliers")
     return RedirectResponse("/suppliers", status_code=303)
 

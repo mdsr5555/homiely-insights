@@ -42,6 +42,20 @@
   {{ field("phone", "Phone / WeChat", maxlength=100) }}
   {{ field("website", "Website / Alibaba link", type="url", maxlength=500, hint="Starts with https://") }}
 
+  {# For the Supplier Agreement (goods suppliers): who they are officially and who signs. #}
+  <fieldset class="sm:col-span-2 grid gap-4 sm:grid-cols-3 rounded-lg border border-slate-200 p-3" id="agreement-details">
+    <legend class="px-1 text-sm font-medium text-slate-700">For the Supplier Agreement</legend>
+    <label class="block min-w-0">
+      <span class="text-sm text-slate-600">Business registration number</span>
+      <input name="registration_number" id="registration_number" value="{{ v.get('registration_number', '') }}" maxlength="50" autocomplete="off"
+             class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white font-mono">
+      <span class="block text-xs text-slate-500 mt-0.5">In China the USCC (统一社会信用代码), 18 characters.</span>
+      <span class="block text-xs text-amber-800 mt-0.5" id="uscc-warning" aria-live="polite"></span>
+    </label>
+    {{ field("representative_name", "Authorised representative", hint="Who signs for them.") }}
+    {{ field("representative_title", "Designation", hint="e.g. Director, Sales Manager.") }}
+  </fieldset>
+
   {# Tags (goods suppliers only): type to search the existing ones, or create a new one. #}
   <div class="sm:col-span-2 min-w-0 relative" id="tags-field">
     <span class="text-sm text-slate-600" id="tags-label">Tags</span>
@@ -77,6 +91,17 @@
 {% endif %}
 
 <script>
+// A Chinese USCC has 18 characters: say so (it's only a warning, the form still saves).
+(function () {
+  const reg = document.getElementById("registration_number");
+  const warning = document.getElementById("uscc-warning");
+  const check = () => {
+    const n = reg.value.trim().length;
+    warning.textContent = n && n !== 18 ? `This has ${n} characters; a Chinese USCC has 18. Check it before making an agreement.` : "";
+  };
+  reg.addEventListener("input", check);
+  check();
+})();
 (function () {
   const field = document.getElementById("tags-field");
   const box = field.querySelector("[data-tag-box]");
