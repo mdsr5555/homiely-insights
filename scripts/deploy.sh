@@ -53,8 +53,10 @@ if [[ $ENV == prod ]]; then
 	git merge-base --is-ancestor "$TARGET" origin/main || die "$REF isn't on main: release it first."
 	# Exactly this commit must have passed CI (branch protection isn't enforced on this plan).
 	command -v python3 >/dev/null || die "python3 is needed for the CI check: apt install python3"
-	python3 "$SCRIPTS_DIR/ci_status.py" "$(git remote get-url origin)" "$TARGET" \
-		|| die "Not deploying $REF: GitHub doesn't show a passed CI run for it (see above). Nothing was changed."
+	ci=0
+	python3 "$SCRIPTS_DIR/ci_status.py" "$(git remote get-url origin)" "$TARGET" || ci=$?
+	[[ $ci -ne 2 ]] || die "Not deploying $REF: couldn't ask GitHub about its CI run (see above). Nothing was changed."
+	[[ $ci -eq 0 ]] || die "Not deploying $REF: it hasn't passed CI on GitHub (see above). Nothing was changed."
 elif git rev-parse -q --verify "refs/remotes/origin/$REF" >/dev/null; then
 	TARGET=$(git rev-parse "refs/remotes/origin/$REF")
 else
