@@ -93,7 +93,7 @@ def test_gtin_conflict_and_legacy_sku_bridge_consistency(db):
     c.connect(db,a,v,None,'Confirmed identical product despite report error')
     assert sku.master_variant_id==v.id
     with pytest.raises(c.CatalogueError,match='different product'):c.connect(db,b,other,None)
-    c.connect(db,b,v,None);db.flush()
+    c.connect(db,b,v,None,"Verified source ASIN discrepancy in fixture");db.flush()
     c.disconnect(db,a,None,'Remove duplicate')
     assert sku.master_variant_id==v.id
     c.disconnect(db,b,None,'Remove remaining mapping')
@@ -149,7 +149,7 @@ def test_catalogue_pages_create_search_filter_archive_and_legacy_urls(logged_in,
         page=logged_in.get(path);assert page.status_code==200,(path,page.text[:400])
     assert logged_in.get('/catalogue/api/variants?q=MASTER').json()['total']==1
     assert logged_in.get('/catalogue/api/variants?q=absent').json()['total']==0
-    assert 'Amazon Products' in logged_in.get('/products').text
+    assert 'Amazon listings' in logged_in.get('/products').text
     assert logged_in.post(url+'/archive',follow_redirects=False).status_code==303
     assert 'Archived' in logged_in.get('/catalogue?status=archived').text
     assert db.scalar(select(func.count(Sku.id)).where(Sku.catalogue_only.is_(False)))==5

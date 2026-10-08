@@ -21,7 +21,7 @@ def test_catalogue_create_group_mapping_and_responsive_navigation(browser_page,d
         page.set_viewport_size(dict(width=width,height=900))
         for path in ('/catalogue','/catalogue/1','/catalogue/1/edit','/catalogue/reconcile','/catalogue/listings/new','/catalogue/1/link?provider=amazon','/catalogue/1/link?provider=ebay','/stock','/stock?view=unmapped','/orders/new'):
             page.goto('http://localhost'+path)
-            assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'),(width,path)
+            assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'),(width,path,page.evaluate("Array.from(document.querySelectorAll('main *')).filter(e=>e.getBoundingClientRect().right>window.innerWidth).map(e=>[e.tagName,e.className,e.getBoundingClientRect().width]).slice(0,8)"))
     page.goto('http://localhost/catalogue/reconcile')
     form=page.locator(f'form[action="/catalogue/listings/{listing.id}/connect"]')
     form.locator('[name=variant_id]').select_option('1')
@@ -30,13 +30,16 @@ def test_catalogue_create_group_mapping_and_responsive_navigation(browser_page,d
     page.goto('http://localhost/catalogue/reconcile?mapping_status=confirmed')
     assert 'Confirmed: BASKET-OVAL' in page.locator('main').inner_text()
     page.set_viewport_size(dict(width=1280,height=900))
-    menu=page.locator('[data-products-menu]').first
+    assert page.locator('[data-products-nav]').first.inner_text()=='Products'
+    assert page.locator('nav[aria-label="Main"]').get_by_text('Amazon Products',exact=True).count()==0
+    page.goto('http://localhost/catalogue')
+    menu=page.locator('[data-product-settings]').first
     menu.locator('summary').click()
     assert menu.get_attribute('open') is not None
-    links=menu.locator('a')
-    assert links.nth(0).inner_text()=='Products' and links.nth(1).inner_text()=='Amazon Products'
+    assert menu.get_by_text('Manage Marketplace Links',exact=True).is_visible()
     page.keyboard.press('Escape')
     assert menu.get_attribute('open') is None
+
 
 
 def test_direct_ebay_link_unlink_and_stock_visibility(browser_page,db):
@@ -51,7 +54,7 @@ def test_direct_ebay_link_unlink_and_stock_visibility(browser_page,db):
     page.get_by_role('button',name='Confirm Link').click()
     page.get_by_role('heading',name='Marketplace Connections').wait_for()
     assert 'EBAY-DIFFERENT' in page.locator('main').inner_text()
-    page.locator('[name=show_in_stock][type=checkbox]').uncheck()
+    page.locator('#stock-visibility [name=show_in_stock][type=checkbox]').uncheck()
     page.get_by_role('button',name='Save',exact=True).click()
     page.goto('http://localhost/stock')
     assert 'DIRECT' not in page.locator('main').inner_text()
@@ -60,3 +63,46 @@ def test_direct_ebay_link_unlink_and_stock_visibility(browser_page,db):
     page.get_by_role('button',name='Unlink',exact=True).click()
     page.get_by_role('heading',name='Marketplace Connections').wait_for()
     assert 'EBAY-DIFFERENT' not in page.locator('main').inner_text()
+
+
+def test_searchable_amazon_selector_keyboard_and_gear_controls(browser_page,db):
+    from app.services import catalogue as c
+    from app.models import Sku
+    p=c.save_variant(db,dict(master_sku='BROWSER',name='Browser product',status='active',show_in_stock='yes'),None)
+    sku=Sku(seller_sku='FBA-BROWSER',asin='B012345678',listing_status='active',fulfillment_channel='FBA');db.add(sku);db.flush()
+    c.mirror_amazon(db,[dict(seller_sku=sku.seller_sku,asin=sku.asin)],'UK');db.commit()
+    page=browser_page
+    page.goto(f'http://localhost/catalogue/{p.id}/link?provider=amazon')
+    for width in (360,768,1280):
+        page.set_viewport_size(dict(width=width,height=900))
+        page.locator('[data-picker-open]').click()
+        page.locator('[data-picker-search]').fill('B012345678')
+        page.get_by_role('option').first.wait_for()
+        assert 'ASIN: B012345678' in page.get_by_role('option').first.inner_text()
+        assert 'Fulfilment: FBA' in page.get_by_role('option').first.inner_text()
+        assert 'configured-amazon' not in page.get_by_role('option').first.inner_text()
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+        page.keyboard.press('Escape')
+        assert not page.locator('[data-picker-panel]').is_visible()
+    page.locator('[data-picker-open]').click()
+    page.locator('[data-picker-search]').fill('absent-listing')
+    page.wait_for_function("document.querySelector('[data-picker-status]').textContent.startsWith('No unlinked')")
+    page.locator('[data-picker-search]').fill('FBA-BROWSER')
+    page.get_by_role('option').first.wait_for()
+    page.locator('[data-picker-search]').press('ArrowDown')
+    page.keyboard.press('Enter')
+    assert page.locator('[name=listing_id]').input_value()
+    page.get_by_role('button',name='Confirm Link').click()
+    page.get_by_role('heading',name='Marketplace Connections').wait_for()
+    page.goto('http://localhost/catalogue')
+    if os.environ.get('HOMIELY_UI_CAPTURE'):
+        page.screenshot(path=os.environ['HOMIELY_UI_CAPTURE'],full_page=True)
+    gear=page.locator('[data-product-settings] summary').first
+    gear.focus()
+    assert gear.locator('span').is_visible()
+    gear.press('Enter')
+    assert page.get_by_text('Manage Marketplace Links',exact=True).is_visible()
+    with page.expect_navigation(wait_until='load'):
+        page.locator('[data-product-settings] [name=show_in_stock][type=checkbox]').uncheck()
+    page.goto('http://localhost/stock')
+    assert 'BROWSER' not in page.locator('main').inner_text()

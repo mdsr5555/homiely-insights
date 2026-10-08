@@ -438,11 +438,11 @@ These calculations remain per source SKU and physical pool. Section 14 defines t
    - A note when the SKU shares a barcode (and so its stock) with another SKU.
    - At the bottom of the page, a short grey footnote marked with an asterisk, explaining in plain English how the forecast, confidence and status are worked out.
    - If nothing is ticked: a friendly message (linking to the Products tab for admins).
-4. **Products** (`/products`, super admins and admins only: the tab is hidden from inventory managers and the server refuses its pages and actions; they still open SKU pages from Stock cards, orders and shipments): every child SKU listed on Amazon UK (active and inactive), one row per SKU, no grouping. Each row: SKU row layout with a small **FBA / FBM** tag, ASIN and current UK available stock. By default only **FBA** SKUs are listed (SKUs whose channel isn't known yet count as FBA); a **Show FBM** tick box next to the other filters includes FBM SKUs too. For admins and super admins, the right of each row has:
+4. **Products** (`/catalogue`, one unified page; the Amazon listings view retains the following original functionality; old `/products` URLs redirect, super admins and admins only: the tab is hidden from inventory managers and the server refuses its pages and actions; they still open SKU pages from Stock cards, orders and shipments): every child SKU listed on Amazon UK (active and inactive), one row per SKU, no grouping. Each row: SKU row layout with a small **FBA / FBM** tag, ASIN and current UK available stock. By default only **FBA** SKUs are listed (SKUs whose channel isn't known yet count as FBA); a **Show FBM** tick box next to the other filters includes FBM SKUs too. For admins and super admins, the right of each row has:
    - a **"Show in Stock"** tick box that saves immediately (htmx, no save button; if saving fails, the box flips back and says so);
    - a small **archive icon** (tooltip "Archive"). It opens a confirmation window: "Archive [SKU]? It will be hidden from Products and Stock. You can restore it from Show archived." Confirming removes the row straight away.
 
-   At the top: a search box (SKU or title, filters as you type), **"Show only ticked"**, and **"Show archived"**, which lists only archived SKUs, each with a small **restore icon** (tooltip "Restore", no confirmation needed). There is no bulk selection. Click a SKU → SKU detail (its back link goes to Products, or to Stock for inventory managers).
+   At the top: a search box (SKU or title, filters as you type), **"Show only ticked"**, and **"Show archived"**, which lists only archived SKUs, each with a small **restore icon** (tooltip "Restore", no confirmation needed). There is no bulk selection. Click an Amazon SKU → SKU detail (back to the unified Products Amazon listing view, or Stock for inventory managers).
 5. **SKU detail**: image, key numbers (ASIN, FNSKU, **GTIN** / EAN / UPC (labelled by type), listing status, parent ASIN), an "Archived" badge if archived, a **Stock status** box (status dot and label, days left, runs out, order by, suggested order, the pipeline it's based on, and "check manually" when relevant), current stock, an **Open orders** section (POs with this SKU that are finding a supplier, in production or ready for shipment: PO number, status, units and expected ready date, linking to the order), SKUs sharing its barcode or ASIN, and the **Units sold** table (same as the Stock tab). There is no stock-history table. At the bottom, a **Forecast** section: a dropdown (7 days, 30 days, 3 months, 6 months, 1 year) and a **See forecast** button (htmx; without JavaScript the page reloads with the result). It shows:
    - the expected units for that period, with the confidence badge;
    - the **base rate**, the **same period last year** (units), **last year's daily average**, the **seasonal factor** and the final forecast;
@@ -585,8 +585,10 @@ external marketplace writes, automatic uncertain mappings or cross-channel stock
 
 ### Navigation, forms and roles
 
-One Products dropdown contains Products (/catalogue), then Amazon Products (/products).
-The original Amazon page and SKU URLs, imports, FBA/FBM filters, ASIN/FNSKU data and
+One Products navigation destination opens /catalogue. Master Products are the default;
+Amazon listings (including Unlinked, FBA/FBM and archived filters) are an in-page view at
+/catalogue?view=amazon. Old /products URLs redirect to that view preserving filters.
+The original Amazon listing functionality and SKU URLs, imports, FBA/FBM filters, ASIN/FNSKU data and
 API authentication remain. SKU details retain the original Amazon SKU where it differs.
 
 Add/Edit Product fields: name, unique uppercase Master SKU, GTIN/barcode, optional Product
@@ -597,17 +599,23 @@ barcodes retain leading zeros and require GTIN-8/12/13/14 check digits. Changing
 an existing barcode requires an audit reason, shown only when the barcode changes. Internal
 IDs and retained legacy family/packaging metadata are not exposed as product-form sections.
 
-Products list: name/image/Master SKU, group, Amazon/eBay linked status, visibility and
-compact View/Edit/Archive/Link actions. Search covers names, Master SKUs, barcodes and
-marketplace SKUs. Filter by optional group, status and marketplace connection; sort/page
-using existing Jinja/forms/menu components. Product details contain Product Information,
-Marketplace Connections and Stock Visibility; shipment/history details remain collapsed.
+Products list: compact name/image, Master SKU, GTIN, Amazon/eBay connection status and one
+gear per row. Optional groups remain filterable. Search covers names, Master SKUs, barcodes
+and marketplace SKUs. Filter by group, status and connection; sort/page using existing
+Jinja/forms/menu components. The gear exposes Edit Product, Manage Marketplace Links,
+Stock Visibility and Archive, with the Show in Stock toggle inside. Product details use the
+same gear with consistent icon size, hover/focus tooltip, keyboard focus and confirmations.
+Details contain Product Information, Marketplace Connections and Stock Visibility;
+shipment/history details remain collapsed. No duplicate navigation or product hierarchies.
 
-Existing products permission controls views (Super Admin, Admin, Read-only). edit_catalogue
-and manage_product_mappings remain Admin/Super Admin only. Stock, purchase orders and
-shipments retain their existing module permissions; Inventory Managers can use master
-product choices inside their existing workflows but still have no Products or Returns access.
-All mutation routes enforce backend roles as well as hiding UI actions.
+Amazon/eBay linking selectors use server-side escaped search across SKU, ASIN/Item ID,
+title and observed/source GTIN, with 50 results per page. Search is debounced and stale
+requests cancelled. A scrollable listbox supports keyboard arrows/Enter/Escape, Load more,
+loading/empty/error states and native-select fallback. Options show meaningful actual
+identifiers, FBA/FBM and marketplace; UNKNOWN regions and the configured-amazon internal
+account label are omitted. Actual account/variation data remain visible where relevant.
+The first 100 unlinked observations supply the no-JavaScript fallback; larger sets use
+search or existing reconciliation. These are local read APIs, not new Amazon requests.
 
 ### Database and compatibility contracts
 
@@ -652,17 +660,20 @@ ID, variation, site/region and seller account. Link/unlink occurs from product d
 without editing original marketplace SKUs. Confirmations, removals and conflict overrides
 are idempotent and audited. Removing a link never deletes its listing, stock or sales.
 
-Matching priority: confirmed mappings; exact SKU; Amazon FBA- prefix removal as a suggestion;
-validated GTIN; optional name/attribute suggestions. Every new mapping is explicitly
+Matching priority: confirmed mappings; exact validated GTIN; matching ASINs among confirmed
+listings in the same account and region; exact SKU; Amazon FBA- prefix removal; optional
+name/attribute suggestions. ASIN equality never proves interchangeability by itself. Every new mapping is explicitly
 confirmed, including apparent exact/prefix matches. Prefix matching never rewrites Amazon
 SKUs. Existing confirmed mappings survive sync. A shared legacy SKU cannot map to different
 products by region, and known shared Amazon FNSKU pools cannot acquire conflicting master
-identities. Historical pool conflicts are flagged for review and quantities counted once.
+identities. GTIN/source-ASIN mismatches, inconsistent target ASINs in the same account/region,
+ASINs linked to different products and attribute differences require review and an audited
+override reason. Hard SKU/pool conflicts remain blocked even with a reason. Historical pool conflicts are flagged for review and quantities counted once.
 
 Existing Amazon report/API retrieval is unchanged. The local catalogue mirror follows the
 committed original sync; failures do not undo that sync. Old merged rows keep region UNKNOWN
 and local account configured-amazon until actual regional observations arrive; these labels
-are not fabricated seller-account IDs. Existing manual CSV import stays transactional,
+are not fabricated seller-account IDs and are hidden from normal selector labels. Existing manual CSV import stays transactional,
 scoped, repeatable and cannot silently replace confirmed mappings. eBay has no live API;
 manual linking/CSV are implemented, credentialled sync remains future work.
 

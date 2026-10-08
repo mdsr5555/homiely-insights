@@ -310,20 +310,27 @@ English.
 
 ### Products
 
-Super admins and admins only: inventory managers don't see this tab (the server refuses it
-too). They still open a SKU's page from its Stock card, an order or a shipment.
+The default Products view is the Master Product list, with optional group filters and a
+settings gear for editing, marketplace links, Stock visibility and archive. Product readers
+can view; administrators manage products. Inventory managers have no Products access.
+They still open a SKU's page from its Stock card, an order or a shipment.
+
+Choose **Amazon listings** within Products for the existing Amazon-specific controls below.
 
 Every SKU listed on Amazon UK, active or inactive (inactive ones are greyed out and marked).
 One row per SKU: picture, SKU, Amazon title, an **FBA** (Amazon ships it) or **FBM** (you ship
 it) tag from the listings report, ASIN and UK available stock.
 
 - **Search** by SKU or title (the list updates as you type).
-- **Show only ticked**: just the SKUs on the Stock tab.
+- **Show only ticked**: the original watched Amazon SKU filter (kept for compatibility).
+- **Unlinked only**: listings awaiting a Master Product connection.
 - **Show archived**: just the archived SKUs.
 - **Show FBM**: by default only **FBA** SKUs are listed (the count says "FBA only"); tick this
   to include FBM ones too.
-- **Show in Stock** tick box: puts the SKU on the Stock tab (and the Overview). It saves
-  immediately.
+- **Listing settings gear**: contains marketplace links and the original archive/restore
+  controls. For mapped listings, **Show in Stock** updates the Master Product visibility.
+  For unlinked listings, **Show in Overview** controls the original watched-SKU setting;
+  link to a Master Product before including it in the normal Stock view.
 - **Archive icon** (box): asks "Archive [SKU]? It will be hidden from Products and Stock. You
   can restore it from Show archived." Archiving is for SKUs you no longer care about.
 - **Restore icon** (circular arrow, in Show archived): brings it back straight away, with its
@@ -1770,8 +1777,10 @@ again. To revoke it: the same GitHub page → the token → **Delete**.
 
 ## Master Product Catalogue
 
-Open **Products > Products** for the simple master list. **Amazon Products** remains the
-original Amazon page, including FBA/FBM filters, seller SKUs, ASINs and stock information.
+Open **Products** for the Master Product list. The **Amazon listings** view on the same
+page retains FBA/FBM filters, seller SKUs, ASINs, stock and archived listing controls.
+Unmapped listings are marked **Unlinked**; use **Unlinked only** to review them.
+Old Amazon Products URLs redirect to this view with their filters preserved.
 Each Master SKU is an independent product; Product Groups are optional labels only.
 
 **Add Product** asks for name, unique Master SKU, optional barcode, group, colour,
@@ -1781,19 +1790,25 @@ attributes. Supplied barcodes are validated and leading zeros preserved. Changin
 an existing barcode asks for an audit reason. Archive retains records; edit to restore.
 Old family/category/packaging metadata is preserved but removed from the normal interface.
 
-From the product, choose **Link Amazon**, select its existing Amazon SKU/ASIN and confirm.
+Open the row's **Product Settings** gear, then **Manage Marketplace Links**. Choose
+**Link Amazon**, search by SKU, ASIN, product name or GTIN and select an existing listing.
+Options show meaningful marketplace and FBA/FBM information, with loading/empty states,
+scrolling and **Load more**. Confirm the link after verifying product identity.
 Amazon seller SKUs can differ from the Master SKU. FBA- prefix matches are suggestions only.
 Choose **Link eBay**, enter the actual SKU, Item ID, variation if applicable, site and seller
 account, or select an imported listing. Multiple listings can connect to the same product.
 Unlink keeps the listing, inventory and history. Conflicting identifiers require an override
-reason; a listing or known Amazon physical pool cannot quietly map to different products.
+reason. ASIN equality alone does not prove identity: check seller SKU, account, region and
+fulfilment context. Source-ASIN and attribute differences are also flagged for review;
+a listing or known Amazon physical pool cannot quietly map to different products.
 
-**Show in Stock** is saved on the master product and can be changed from the list/details.
+**Show in Stock** is saved on the Master Product and managed in its settings gear or
+Stock Visibility section. The table keeps this control inside the gear to avoid clutter.
 Normal Stock uses Master SKUs and original Amazon quantities, counting shared barcode pools
 once per region. Private storage remains separate. Disabling visibility never stops sync or
-removes history. The Amazon Products checkbox changes the same visibility after mapping.
+removes history. The Amazon listing settings checkbox changes the same visibility after mapping.
 Unmapped quantities stay available from the **unmapped inventory** link on Stock; administrators
-can review and confirm their links via **Unmapped listings**. Mapping is always manual.
+can review and confirm their links via **Review links**. Mapping is always manual.
 
 Purchase orders and their inbound freight shipments can select products with no marketplace
 listing. Their internal operational references are shown as Master SKUs. Existing orders,
@@ -1809,7 +1824,7 @@ groups; watch flags initialise mapped-product visibility. Review actual links an
 following deployment. Existing UNKNOWN Amazon observations cannot reveal a historical region
 that the old sync merged; run the normal listings sync for known regional observations.
 
-Manual eBay CSV import remains available under Unmapped listings: UTF-8, 2 MB/1,000 rows;
+Manual eBay CSV import remains available under Review links: UTF-8, 2 MB/1,000 rows;
 required headers `provider,region,seller_account,marketplace_sku,listing_identifier`;
 optional `variation_identifier,title,observed_gtin,price,currency,listing_status,master_sku`.
 Invalid rows roll back the whole import; CSV cannot replace confirmed links. No marketplace

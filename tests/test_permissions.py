@@ -27,23 +27,23 @@ def test_inventory_manager_is_read_only(as_manager, db):
 
     # No Products tab for them, and the server refuses it.
     main_nav = nav.split('aria-label="Main"')[1].split("</nav>")[0]
-    assert 'href="/products"' not in main_nav and 'href="/stock"' in main_nav
+    assert 'href="/catalogue"' not in main_nav and 'href="/stock"' in main_nav
     assert as_manager.get("/products").status_code == 403
     assert as_manager.get("/products", params={"archived": "true"}).status_code == 403
 
     # SKU pages still open from Stock cards, orders and shipments (read-only), back to Stock.
     page = as_manager.get(f"/skus/{orange.id}")
-    assert page.status_code == 200 and 'href="/stock"' in page.text and "← Amazon Products" not in page.text
+    assert page.status_code == 200 and 'href="/stock"' in page.text and "← Products" not in page.text
 
 
 def test_products_tab_is_for_super_admins_and_admins(logged_in, as_admin, db):
     orange, *_ = seed(db)
     for client in (logged_in, as_admin):
         html = client.get("/stock").text
-        assert 'href="/products"' in html.split('aria-label="Main"')[1].split("</nav>")[0]
+        assert 'href="/catalogue"' in html.split('aria-label="Main"')[1].split("</nav>")[0]
         products = client.get("/products")
         assert products.status_code == 200 and "BPB-2P-O" in products.text and "show-in-overview" in products.text
-        assert "← Amazon Products" in client.get(f"/skus/{orange.id}").text
+        assert "← Products" in client.get(f"/skus/{orange.id}").text
 
 
 def test_inventory_manager_is_blocked_on_the_server(as_manager, db):

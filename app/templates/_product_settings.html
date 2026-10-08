@@ -1,0 +1,10 @@
+{% from "_icons.html" import icon %}
+<details data-menu class="relative shrink-0" data-product-settings>
+<summary aria-label="Product Settings for {{ p.master_sku }}" title="Product Settings" class="group relative list-none cursor-pointer w-9 h-9 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-800 focus-visible:ring-2 focus-visible:ring-emerald-600">{{ icon('settings','w-4 h-4') }}<span aria-hidden="true" class="hidden group-hover:block group-focus-visible:block absolute right-0 bottom-full mb-1 whitespace-nowrap rounded bg-slate-800 text-white px-2 py-1 text-xs">Product Settings</span></summary>
+<div class="absolute right-0 z-30 mt-1 w-56 rounded-xl border border-slate-200 bg-white shadow-lg p-1.5 text-sm">
+<a href="/catalogue/{{ p.id }}/edit" class="block rounded-lg px-3 py-2 hover:bg-slate-50">Edit Product</a>
+<a href="/catalogue/{{ p.id }}#marketplace-connections" class="block rounded-lg px-3 py-2 hover:bg-slate-50">Manage Marketplace Links</a>
+<a href="/catalogue/{{ p.id }}#stock-visibility" class="block rounded-lg px-3 py-2 hover:bg-slate-50">Stock Visibility</a>
+<form method="post" action="/catalogue/{{ p.id }}/visibility" class="border-t border-slate-100 px-3 py-3"><input type="hidden" name="form_token" value="{{ form_token() }}"><input type="hidden" name="show_in_stock" value="no"><label class="flex items-center justify-between gap-3"><span>Show in Stock</span><input type="checkbox" name="show_in_stock" value="yes" {{ 'checked' if p.show_in_stock }} class="h-4 w-4 accent-emerald-600" onchange="this.form.requestSubmit()"></label><noscript><button class="mt-2 underline">Save visibility</button></noscript></form>
+{% if p.status!='archived' %}<form method="post" action="/catalogue/{{ p.id }}/archive" onsubmit="return confirm('Archive this product? Existing records will be kept.')"><button class="w-full text-left rounded-lg px-3 py-2 text-red-700 hover:bg-red-50">Archive Product</button></form>{% endif %}
+</div></details>

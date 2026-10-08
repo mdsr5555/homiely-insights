@@ -1,7 +1,1 @@
-<details class="relative {{ 'flex-1 md:flex-none min-w-0' if not compact }}" data-menu data-products-menu>
-  <summary class="list-none cursor-pointer font-medium {{ 'px-2.5 py-2.5 rounded-lg hover:bg-slate-100' if compact else 'justify-center px-1 md:px-3 h-11 md:h-14 flex items-center border-b-[3px] text-[13px] md:text-sm whitespace-nowrap' }} {{ 'border-emerald-600 text-emerald-800 bg-emerald-50' if active else 'border-transparent text-slate-600 hover:bg-slate-50' }}">Products <span class="ml-1 text-[10px]" aria-hidden="true">&#9662;</span></summary>
-  <div class="{{ 'ml-2 border-l border-slate-100' if compact else 'absolute left-0 mt-1 w-44 max-w-[calc(100vw-2rem)] rounded-xl bg-white border border-slate-200 shadow-lg p-1.5 z-30' }}">
-    <a href="/catalogue" {{ 'aria-current=page' if not compact and path.startswith('/catalogue') }} class="block px-2.5 py-2.5 text-sm rounded-lg hover:bg-slate-100 {{ 'text-emerald-800 bg-emerald-50' if path.startswith('/catalogue') }}">Products</a>
-    <a href="/products" {{ 'aria-current=page' if not compact and (path=='/products' or path.startswith('/skus/')) }} class="block px-2.5 py-2.5 text-sm rounded-lg hover:bg-slate-100 {{ 'text-emerald-800 bg-emerald-50' if path=='/products' or path.startswith('/skus/') }}">Amazon Products</a>
-  </div>
-</details>
+<a href="/catalogue" {{ 'aria-current=page' if active and not compact }} data-products-nav class="{{ 'block px-2.5 py-2.5 rounded-lg' if compact else 'flex-1 md:flex-none min-w-0 justify-center px-1 md:px-3 h-11 md:h-14 flex items-center border-b-[3px] text-[13px] md:text-sm whitespace-nowrap' }} font-medium {{ 'border-emerald-600 text-emerald-800 bg-emerald-50' if active else 'border-transparent text-slate-600 hover:bg-slate-50' }}">Products</a>

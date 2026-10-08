@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Unified Products UI**: one Products navigation destination, a compact Master Product
+  list and retained Amazon listing view (FBA/FBM, unlinked, inventory and archive controls).
+  Existing Amazon Products URLs redirect with filters preserved. Row/detail actions use
+  one gear menu with Stock visibility and accessible hover/focus tooltip.
+- **Searchable marketplace selectors**: paginated SKU/ASIN/Item ID/name/GTIN search,
+  meaningful fulfilment/marketplace labels, keyboard selection and loading/empty states.
+  Unknown/internal account placeholders are omitted. Native fallback remains available.
+- **Mapping review**: validated GTIN suggestions precede ASIN-context and SKU suggestions;
+  identifier/attribute conflicts require an audited reason. Confirmed links and hard
+  inventory-pool protections remain. No stock calculation, Amazon API or schema changes.
+
 - **Simpler Master Products**: independent products, optional Product Groups, compact
   creation/editing and direct Amazon/eBay link/unlink actions replace family/category/
   variant interfaces. Barcode integrity and audit history remain; old metadata is retained.

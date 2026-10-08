@@ -37,13 +37,19 @@ def products_page(
     fbm: bool = False,
     db: Session = Depends(get_db),
 ):
+    params=dict(request.query_params);params['view']='amazon'
+    return RedirectResponse('/catalogue?'+urlencode(params),303)
+
+
+def amazon_listings_page(request,q,ticked,archived,fbm,unlinked,db):
     # FBA SKUs only, unless "Show FBM" is ticked.
     skus = listed_skus(db, search=q, only_ticked=ticked, archived=archived, include_fbm=fbm)
+    if unlinked:skus=[s for s in skus if s.master_variant_id is None]
     stock = stock_by_sku(latest_stock(db, [s.id for s in skus]))
     return templates.TemplateResponse(
         request,
         "products.html",
-        {"skus": skus, "stock": stock, "q": q, "ticked": ticked, "archived": archived, "fbm": fbm},
+        {"skus": skus, "stock": stock, "q": q, "ticked": ticked, "archived": archived, "fbm": fbm,"unlinked":unlinked},
     )
 
 

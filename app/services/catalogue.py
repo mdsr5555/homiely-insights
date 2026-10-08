@@ -6,7 +6,7 @@ import re
 from datetime import UTC, datetime
 from decimal import Decimal
 from urllib.parse import urlsplit
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from app.models import ProductVariant, ProductIdentifier, MarketplaceListing, ProductMappingHistory, ProductGroup, Sku
 from app.services.orders import _decimal, OrderError
 
@@ -195,6 +195,8 @@ def connect(db, listing, variant, user, reason="", expected=None):
     if sku:
         others=db.scalars(select(MarketplaceListing).where(MarketplaceListing.source_sku_id==sku.id,MarketplaceListing.id!=listing.id,MarketplaceListing.variant_id.is_not(None))).all()
         if any(other.variant_id!=variant.id for other in others):raise CatalogueError("This legacy SKU has a confirmed mapping to a different product. Resolve it first.")
+    warnings=mapping_warnings(db,listing,variant)
+    if warnings and not reason:raise CatalogueError(' '.join(warnings)+' Review the identifiers and enter an override reason to confirm.')
     before=listing_snapshot(listing)
     listing.variant=variant;listing.variant_id=variant.id;listing.mapping_status="confirmed"
     if sku:sku.master_variant_id=variant.id
@@ -230,16 +232,41 @@ def suggestions(db, listing):
     except CatalogueError:canonical=None
     if canonical:
         item=db.scalar(select(ProductIdentifier).where(ProductIdentifier.kind=="GTIN",ProductIdentifier.canonical==canonical,ProductIdentifier.namespace==""))
-        if item:add(item.variant,3,"Exact validated GTIN")
-    if listing.marketplace_sku:add(db.scalar(select(ProductVariant).where(ProductVariant.master_sku==listing.marketplace_sku.upper())),1,"Exact SKU")
+        if item:add(item.variant,1,"Exact validated GTIN")
+    if listing.provider=='amazon' and listing.listing_identifier:
+        related=db.scalars(select(MarketplaceListing).where(MarketplaceListing.provider=='amazon',MarketplaceListing.region==listing.region,MarketplaceListing.seller_account==listing.seller_account,MarketplaceListing.listing_identifier==listing.listing_identifier,MarketplaceListing.mapping_status=='confirmed')).all()
+        for related_listing in related:add(related_listing.variant,2,'ASIN matches a confirmed listing in this account/marketplace; check SKU, fulfilment and attributes')
+    if listing.marketplace_sku:add(db.scalar(select(ProductVariant).where(ProductVariant.master_sku==listing.marketplace_sku.upper())),3,"Exact SKU")
     if listing.provider=='amazon' and listing.marketplace_sku.upper().startswith('FBA-'):
-        add(db.scalar(select(ProductVariant).where(ProductVariant.master_sku==listing.marketplace_sku[4:].upper())),2,'SKU without FBA- prefix; confirm manually')
+        add(db.scalar(select(ProductVariant).where(ProductVariant.master_sku==listing.marketplace_sku[4:].upper())),4,'SKU without FBA- prefix; confirm manually')
     if listing.title:
         candidates=db.scalars(select(ProductVariant).where(func.lower(ProductVariant.name)==listing.title.lower())).all()
         for variant in candidates:
             if sku and any(getattr(sku,k) and getattr(variant,k) and getattr(sku,k).casefold()!=getattr(variant,k).casefold() for k in ("colour","size","material")):continue
-            add(variant,4,"Matching name/attributes; confirm manually")
+            add(variant,5,"Matching name/attributes; confirm manually")
     return sorted(ranked.values(),key=lambda x:(x[1],x[0].master_sku))[:10]
+
+
+def mapping_warnings(db,listing,product):
+    """Evidence requiring explicit review; ASIN alone never establishes identity."""
+    warnings=[]
+    sku=listing.source_sku
+    observed=listing.observed_gtin or (sku.gtin if sku else None)
+    if observed and product.gtin:
+        try:
+            if gtin(observed)[1]!=gtin(product.gtin)[1]:warnings.append('GTIN conflicts with this Master Product.')
+        except CatalogueError: warnings.append('The marketplace barcode is not a validated GTIN.')
+    if listing.provider=='amazon' and listing.listing_identifier:
+        if sku and sku.asin and sku.asin!=listing.listing_identifier:
+            warnings.append('ASIN differs from the source Amazon record.')
+        related=db.scalars(select(MarketplaceListing).where(MarketplaceListing.provider=='amazon',MarketplaceListing.region==listing.region,MarketplaceListing.seller_account==listing.seller_account,MarketplaceListing.mapping_status=='confirmed',MarketplaceListing.id!=listing.id,or_(MarketplaceListing.listing_identifier==listing.listing_identifier,MarketplaceListing.variant_id==product.id))).all()
+        if any(l.listing_identifier==listing.listing_identifier and l.variant_id!=product.id for l in related):
+            warnings.append('This ASIN is linked to another Master Product in this account and marketplace; check SKU and fulfilment context.')
+        if any(l.variant_id==product.id and l.listing_identifier and l.listing_identifier!=listing.listing_identifier for l in related):
+            warnings.append('ASIN differs from this product\'s existing connection in this account and marketplace.')
+    if sku and any(getattr(sku,k) and getattr(product,k) and getattr(sku,k).casefold()!=getattr(product,k).casefold() for k in ('colour','size','material')):
+        warnings.append('Product attributes differ from the marketplace record.')
+    return warnings
 
 
 def mirror_amazon(db, rows, region):

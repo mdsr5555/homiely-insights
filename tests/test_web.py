@@ -103,7 +103,7 @@ def test_nav_tabs_and_active_highlight(logged_in, db):
     assert '<a href="/" title="Overview" aria-current=page' in html  # name/logo -> Overview
     assert 'src="/logo' not in html  # no logo uploaded: the name "Homiely" shows instead
     assert ">Overview</a>" not in html  # no Overview tab
-    for tab in ["/stock", "/products", "/shipments", "/orders", "/settings", "/suppliers"]:
+    for tab in ["/stock", "/catalogue", "/shipments", "/orders", "/settings", "/suppliers"]:
         assert f'href="{tab}" aria-current=page' not in html
         page = logged_in.get(tab).text
         assert f'href="{tab}" aria-current=page' in page
@@ -141,7 +141,7 @@ def test_shipments_tab_and_production_moved_to_orders(logged_in, as_manager, db)
 def test_overview_with_nothing_ticked(logged_in, as_manager, db):
     seed(db)
     html = logged_in.get("/").text
-    assert "Nothing to show yet" in html and 'href="/products"' in html
+    assert "Nothing to show yet" in html and 'href="/catalogue"' in html
     assert "An administrator chooses" in as_manager.get("/").text
 
 
@@ -265,7 +265,7 @@ def test_stock_tab_with_nothing_ticked_is_friendly(logged_in, db):
     seed(db)
     html = logged_in.get("/stock").text
     assert "No products on your Stock tab yet" in html
-    assert 'href="/products"' in html
+    assert 'href="/catalogue"' in html
 
 
 def test_stock_card_shows_stock_forecast_and_sales(logged_in, db):

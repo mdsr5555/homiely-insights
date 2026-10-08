@@ -49,7 +49,10 @@ def page_query(db,q="",category="",status="",marketplace="",sort="updated",page=
 
 
 @router.get("")
-def catalogue_page(request:Request,q:str="",category:str="",status:str="",marketplace:str="",sort:str="updated",page:int=1,group:str="",db:Session=Depends(get_db)):
+def catalogue_page(request:Request,q:str="",category:str="",status:str="",marketplace:str="",sort:str="updated",page:int=1,group:str="",view:str="",ticked:bool=False,archived:bool=False,fbm:bool=False,unlinked:bool=False,db:Session=Depends(get_db)):
+    if view=='amazon':
+        from app.routes.products import amazon_listings_page
+        return amazon_listings_page(request,q,ticked,archived,fbm,unlinked,db)
     rows,count,page,pages=page_query(db,q[:200],category[:100],status,marketplace,sort,page,group)
     def url(number):return '/catalogue?'+urlencode(dict(q=q,group=group,status=status,marketplace=marketplace,sort=sort,page=number))
     return templates.TemplateResponse(request,"catalogue.html",dict(rows=rows,count=count,page=page,pages=pages,q=q,category=category,status=status,marketplace=marketplace,sort=sort,
@@ -67,12 +70,17 @@ def variants_json(request:Request,q:str="",page:int=1,db:Session=Depends(get_db)
 
 
 @router.get("/api/listings")
-def listings_json(provider:str="",mapping_status:str="",page:int=1,db:Session=Depends(get_db)):
+def listings_json(provider:str="",mapping_status:str="",page:int=1,q:str="",unlinked:bool=False,product_id:int|None=None,db:Session=Depends(get_db)):
     statement=select(MarketplaceListing)
     if provider:statement=statement.where(MarketplaceListing.provider==provider)
     if mapping_status:statement=statement.where(MarketplaceListing.mapping_status==mapping_status)
+    if unlinked:statement=statement.where(MarketplaceListing.variant_id.is_(None))
+    if q:
+        statement=statement.where(or_(*[column.icontains(q[:200],autoescape=True) for column in (MarketplaceListing.marketplace_sku,MarketplaceListing.listing_identifier,MarketplaceListing.title,MarketplaceListing.observed_gtin)],MarketplaceListing.source_sku.has(Sku.gtin.icontains(q[:200],autoescape=True))))
+    product=variant(db,product_id) if product_id else None
+    total=db.scalar(select(func.count()).select_from(statement.subquery()))
     rows=db.scalars(statement.order_by(MarketplaceListing.id).offset((max(1,page)-1)*50).limit(50)).all()
-    return JSONResponse(dict(listings=[{**service.listing_snapshot(l),"id":l.id,"price":str(l.price) if l.price is not None else None} for l in rows]))
+    return JSONResponse(dict(total=total,page=max(1,page),pages=max(1,(total+49)//50),listings=[{**service.listing_snapshot(l),"id":l.id,"warnings":service.mapping_warnings(db,l,product) if product else [],"fulfillment":l.fulfillment or (l.source_sku.fulfillment_channel if l.source_sku else None),"price":str(l.price) if l.price is not None else None} for l in rows]))
 
 
 def product_form(request,db,values,row=None,error=None,source=None):
@@ -223,7 +231,7 @@ async def visibility(variant_id:int,request:Request,db:Session=Depends(get_db),u
 def link_form(variant_id:int,request:Request,provider:str='amazon',db:Session=Depends(get_db),user=Depends(require('manage_product_mappings'))):
     row=variant(db,variant_id)
     if provider not in {'amazon','ebay'}:raise HTTPException(400,'Choose Amazon or eBay.')
-    available=db.scalars(select(MarketplaceListing).where(MarketplaceListing.provider==provider,MarketplaceListing.variant_id.is_(None)).order_by(MarketplaceListing.marketplace_sku)).all()
+    available=db.scalars(select(MarketplaceListing).where(MarketplaceListing.provider==provider,MarketplaceListing.variant_id.is_(None)).order_by(MarketplaceListing.marketplace_sku).limit(100)).all()
     return templates.TemplateResponse(request,'catalogue_link.html',dict(p=row,provider=provider,available=available,error=None,v={}))
 
 
@@ -247,7 +255,7 @@ async def link_product(variant_id:int,request:Request,db:Session=Depends(get_db)
         result=f'/catalogue/{row.id}';idempotency.done(db,values.get('form_token'),result);db.commit()
     except (service.CatalogueError,IntegrityError) as exc:
         db.rollback()
-        available=db.scalars(select(MarketplaceListing).where(MarketplaceListing.provider==provider,MarketplaceListing.variant_id.is_(None)).order_by(MarketplaceListing.marketplace_sku)).all()
+        available=db.scalars(select(MarketplaceListing).where(MarketplaceListing.provider==provider,MarketplaceListing.variant_id.is_(None)).order_by(MarketplaceListing.marketplace_sku).limit(100)).all()
         return templates.TemplateResponse(request,'catalogue_link.html',dict(p=row,provider=provider,available=available,error=str(exc) if isinstance(exc,service.CatalogueError) else 'This listing conflicts with an existing link.',v=values),status_code=400)
     return RedirectResponse(result,303)
 
