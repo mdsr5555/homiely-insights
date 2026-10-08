@@ -26,6 +26,7 @@ MIN_PASSWORD_LENGTH = 10
 
 # What each role may do. Pages check these on the server; templates hide the controls.
 PERMISSIONS = {
+    "returns": {"super_admin", "admin", "read_only"},
     "products": {"super_admin", "admin", "read_only"},  # the Products tab (SKU pages stay open to everyone)
     "edit_skus": {"super_admin", "admin"},  # tick "Show in Stock", archive/unarchive
     "settings": {"super_admin", "admin"},  # open Settings (logo, users, sync)

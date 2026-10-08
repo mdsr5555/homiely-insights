@@ -899,7 +899,7 @@ class Shipment(Base):
     to one or more destinations ("legs"): Amazon UK / FR warehouses or our storage unit."""
 
     __tablename__ = "shipments"
-    signed_agreement: Mapped["ShipmentSignedAgreement | None"] = relationship(cascade="all, delete-orphan", uselist=False)
+    attachments: Mapped[list["ShipmentAttachment"]] = relationship(cascade="all, delete-orphan", order_by="ShipmentAttachment.created_at, ShipmentAttachment.id")
     __table_args__ = (
         CheckConstraint(_in("status", tuple(SHIPMENT_STATUSES)), name="status_valid"),
         CheckConstraint(
@@ -1308,13 +1308,17 @@ class AgreementTerms(Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class ShipmentSignedAgreement(Base):
-    """Private uploaded document; upload does not certify signatures."""
-    __tablename__ = "shipment_signed_agreements"
-    shipment_id: Mapped[int] = mapped_column(ForeignKey("shipments.id", ondelete="CASCADE"), primary_key=True)
+class ShipmentAttachment(Base):
+    """Private shipment document using the shared uploads volume."""
+    __tablename__ = "shipment_attachments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shipment_id: Mapped[int] = mapped_column(ForeignKey("shipments.id", ondelete="CASCADE"))
+    document_type: Mapped[str | None] = mapped_column(String(60))
     filename: Mapped[str] = mapped_column(String(255))
     stored_name: Mapped[str] = mapped_column(String(100))
     content_type: Mapped[str] = mapped_column(String(50))
     size_bytes: Mapped[int] = mapped_column(Integer)
     uploaded_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    uploader: Mapped["User | None"] = relationship()

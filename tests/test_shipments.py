@@ -93,7 +93,12 @@ def shipment_form(order, units=None, destination="amazon_uk", legs=None, **field
     leg_keys = {k: fields.pop(k) for k in list(fields) if k in LEG_FIELDS or k in ("address", "cartons")}
     if legs is None:
         legs = [{"destination": destination, "units": units, **leg_keys}]
-    data = {"order_id": str(order.id), "dispatch_date": "2026-10-05"}
+    from sqlalchemy.orm import object_session
+    db = object_session(order)
+    forwarder = db.scalar(select(Supplier).where(Supplier.type == "forwarder"))
+    if forwarder is None:
+        forwarder = add_forwarder(db)
+    data = {"order_id": str(order.id), "dispatch_date": "2026-10-05", "forwarder_id": str(forwarder.id)}
     for i, leg in enumerate(legs):
         data.update(leg_fields(i, leg))
     data.update(fields)

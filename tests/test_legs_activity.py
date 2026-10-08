@@ -44,6 +44,7 @@ def fresh(db, model, id_):
 S, A, M, R = "super_admin", "admin", "inventory_manager", "read_only"
 # Read-only (R) only ever views: it's in the view permissions and nothing else.
 MATRIX = {
+    "returns": {S, A, R},
     "create_orders": {S, A, M},
     "work_orders": {S, A, M},  # Move to production, Submit, Mark ready, Mark completed, edit, attach
     "edit_shipments": {S, A, M},  # create, edit, change leg status, receive

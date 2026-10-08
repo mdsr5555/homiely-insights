@@ -8,7 +8,7 @@ shipment created, changed or received.
 """
 import re
 import secrets
-from datetime import date, datetime, timezone
+from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 
@@ -34,7 +34,7 @@ from app.models import (
     ShipmentLeg,
     ShipmentLine,
     ShipmentTracking,
-    ShipmentSignedAgreement,
+    ShipmentAttachment,
     Sku,
     Supplier,
     User,
@@ -44,7 +44,7 @@ from app.services.accounts import can
 from app.services.activity import changes, log, shipment_snapshot
 from app.services.addresses import address_problem, company_address
 from app.services.company import get_profile
-from app.services.orders import OrderError, _decimal, _int, plain_number, check_attachment, GENERATED_TYPES
+from app.services.orders import OrderError, _decimal, _int, plain_number
 from app.services.sales import local_today
 from app.services.shipments import (
     MANUAL_LEG_STATUSES,
@@ -338,6 +338,7 @@ def _form_page(
         "shipment_form.html",
         {
             "shipment": shipment,
+            "forwarder_required": shipment is None or shipment.forwarder_id is not None,
             "v": values,
             "order": order,
             "orders": _shippable_orders(db, order.id if order else None) if not shipment else [order],
@@ -429,6 +430,8 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
             raise ShipmentError("Choose an order that's ready for shipment (Mark ready for shipment on the order first) with units left to ship.")
     else:
         order = shipment.order
+    if not header["forwarder_id"] and (is_new or shipment.forwarder_id is not None):
+        raise ShipmentError("Please select a freight forwarder.")
     forwarder = None
     if header["forwarder_id"]:
         forwarder = db.get(Supplier, int(header["forwarder_id"])) if header["forwarder_id"].isdigit() else None
@@ -898,60 +901,94 @@ def download_freight_agreement(shipment_id: int, kind: str, request: Request,
     return RedirectResponse(f"/shipments/{shipment_id}#freight", status_code=303)
 
 
-def signed_agreement_path(record):
+def attachment_path(record):
     return Path(get_settings().upload_dir) / "shipments" / str(record.shipment_id) / record.stored_name
 
 
-@router.post("/{shipment_id}/signed-agreement")
-def upload_signed_agreement(shipment_id: int, request: Request,
-    document: UploadFile = File(...), replace_document: str = Form(""),
-    previous_file: str = Form(""), db: Session = Depends(get_db),
-    user: User = Depends(require("edit_shipments"))):
+@router.post("/{shipment_id}/attachments")
+def upload_attachments(shipment_id: int, request: Request,
+    attachments: list[UploadFile] = File([]), document_type: str = Form(""),
+    db: Session = Depends(get_db), user: User = Depends(require("edit_shipments"))):
+    from app.services.shipment_documents import check_document
     shipment = _get_shipment(db, shipment_id)
-    # Serialize replacements and reject stale confirmations of a different upload.
-    db.execute(select(Shipment.id).where(Shipment.id == shipment_id).with_for_update())
-    db.expire(shipment, ["signed_agreement"])
-    old = shipment.signed_agreement
-    if old and (replace_document != "yes" or previous_file != old.stored_name):
-        raise HTTPException(status_code=409, detail="Confirm replacing the current signed agreement. Reload the shipment first.")
-    data = document.file.read(10 * 1024 * 1024 + 1)
+    files = [f for f in attachments if f.filename]
+    if not files or len(files) > 10:
+        raise HTTPException(status_code=400, detail="Choose between 1 and 10 attachments.")
+    if len(document_type.strip()) > 60:
+        raise HTTPException(status_code=400, detail="The document type is too long.")
+    checked = []
     try:
-        kind = check_attachment(document.filename or "", data)
+        for upload in files:
+            data = upload.file.read(10 * 1024 * 1024 + 1)
+            extension, content_type = check_document(upload.filename, data)
+            checked.append((upload.filename, data, extension, content_type))
     except OrderError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    old_path = signed_agreement_path(old) if old else None
-    record = old or ShipmentSignedAgreement(shipment_id=shipment_id)
-    record.filename = (document.filename or "agreement").replace("\\", "/").rsplit("/", 1)[-1][:255]
-    record.stored_name = secrets.token_hex(16) + "." + kind
-    record.content_type = GENERATED_TYPES[kind]
-    record.size_bytes = len(data)
-    record.uploaded_by = user.id
-    record.created_at = datetime.now(timezone.utc)
-    path = signed_agreement_path(record)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    paths = []
     try:
-        path.write_bytes(data)
-        shipment.signed_agreement = record
-        log(shipment.order, "attachment", "Signed freight agreement document " + ("replaced" if old else "uploaded"), user, shipment=shipment)
+        for filename, data, extension, content_type in checked:
+            record = ShipmentAttachment(shipment_id=shipment_id,
+                filename=filename.replace("\\", "/").rsplit("/", 1)[-1][:255],
+                stored_name=secrets.token_hex(16) + "." + extension,
+                content_type=content_type, size_bytes=len(data), uploaded_by=user.id,
+                document_type=document_type.strip() or None)
+            path = attachment_path(record)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            paths.append(path)
+            path.write_bytes(data)
+            shipment.attachments.append(record)
+        log(shipment.order, "attachment", f"Uploaded {len(checked)} shipment attachment(s)", user, shipment=shipment)
         db.commit()
     except Exception:
         db.rollback()
-        path.unlink(missing_ok=True)
+        for path in paths:
+            path.unlink(missing_ok=True)
         raise
-    if old_path:
-        old_path.unlink(missing_ok=True)
-    flash(request, "Signed agreement document uploaded.")
-    return RedirectResponse(f"/shipments/{shipment_id}#freight", status_code=303)
+    flash(request, f"Uploaded {len(checked)} attachment(s).")
+    return RedirectResponse(f"/shipments/{shipment_id}#attachments", status_code=303)
+
+
+def _get_attachment(db, shipment_id, attachment_id):
+    _get_shipment(db, shipment_id)
+    record = db.get(ShipmentAttachment, attachment_id)
+    if record is None or record.shipment_id != shipment_id:
+        raise HTTPException(status_code=404, detail="Attachment not found")
+    return record
+
+
+@router.get("/{shipment_id}/attachments/{attachment_id}")
+def download_attachment(shipment_id: int, attachment_id: int, view: bool = False,
+    db: Session = Depends(get_db), user: User = Depends(current_user)):
+    record = _get_attachment(db, shipment_id, attachment_id)
+    path = attachment_path(record)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Attachment not found")
+    return FileResponse(path, media_type=record.content_type, filename=record.filename,
+        content_disposition_type="inline" if view and record.content_type in {"application/pdf", "image/jpeg", "image/png", "image/gif", "image/webp"} else "attachment",
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
+
+
+@router.post("/{shipment_id}/attachments/{attachment_id}/delete")
+def delete_attachment(shipment_id: int, attachment_id: int, request: Request,
+    db: Session = Depends(get_db), user: User = Depends(require("remove_attachments"))):
+    record = _get_attachment(db, shipment_id, attachment_id)
+    shipment = _get_shipment(db, shipment_id)
+    path = attachment_path(record)
+    log(shipment.order, "attachment", f"Removed shipment attachment {record.filename}", user, shipment=shipment)
+    db.delete(record)
+    db.commit()
+    path.unlink(missing_ok=True)
+    flash(request, "Attachment removed.")
+    return RedirectResponse(f"/shipments/{shipment_id}#attachments", status_code=303)
 
 
 @router.get("/{shipment_id}/signed-agreement")
-def download_signed_agreement(shipment_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def legacy_signed_agreement(shipment_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
     shipment = _get_shipment(db, shipment_id)
-    record = shipment.signed_agreement
-    if not record or not signed_agreement_path(record).is_file():
-        raise HTTPException(status_code=404, detail="Signed agreement not found")
-    return FileResponse(signed_agreement_path(record), media_type=record.content_type,
-        filename=record.filename, headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
+    record = next((a for a in shipment.attachments if a.document_type == "Signed freight agreement"), None)
+    if not record:
+        raise HTTPException(status_code=404, detail="Attachment not found")
+    return RedirectResponse(f"/shipments/{shipment_id}/attachments/{record.id}", status_code=307)
 
 
 @router.get("/{shipment_id}")
@@ -969,6 +1006,7 @@ def shipment_page(shipment_id: int, request: Request, db: Session = Depends(get_
             "tracking": {leg.id: [(t.number, tracking_url(leg.courier, t.number)) for t in leg.tracking] for leg in shipment.legs},
             "leg_statuses": {k: v for k, v in LEG_STATUSES.items() if k in MANUAL_LEG_STATUSES},
             "can_edit": can(user, "edit_shipments"),
+            "can_delete_attachment": can(user, "remove_attachments"),
             "can_cancel": can(user, "cancel_shipments"),
             "can_delete": can(user, "delete_shipments"),
             "timeline": sorted(shipment.activity, key=lambda a: (a.created_at is not None, a.created_at, a.id), reverse=True),

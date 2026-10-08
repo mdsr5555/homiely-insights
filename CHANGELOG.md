@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Inventory Manager permissions**: Returns navigation hidden and direct requests denied;
+  other roles and modules retain their permissions.
+- **Required shipment forwarder**: new shipments require a forwarder with an explicit
+  validation message; assigned forwarders cannot be cleared. Historical records without
+  one remain editable and accessible.
+- **General shipment attachments**: multiple private PDF, Word, Excel and image documents,
+  optional type, uploader/date, view/download and authorised deletion replace dedicated
+  signed uploads. Migration `0029` preserves signed documents and their storage paths;
+  freight agreement generation remains available. Types/content and 10 MB limits are checked.
+
 - **Shipment cost summary**: one live breakdown below all destination cards, with actual
   destination names and shared fees counted once. Details costs move below destinations;
   redundant top cards and the listing's aggregate ETA are removed, retaining destination ETAs.

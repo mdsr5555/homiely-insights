@@ -201,3 +201,31 @@ def test_consolidated_destination_summary_and_pickup_override(browser_page,db):
         page.set_viewport_size({'width':width,'height':900})
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
     assert page.locator('[data-freight-summary]').evaluate('(n) => n.nextElementSibling.querySelector("button").textContent.trim()')=='Create shipment'
+
+
+def test_shipment_documents_and_required_forwarder_responsive(browser_page,logged_in,db):
+    from .test_shipments import big_order
+    from .test_refined_forms import refined_form, save
+    page=browser_page;order,sku,_=big_order(db)
+    page.goto(f'http://localhost/shipments/new?order_id={order.id}')
+    forwarder=page.locator('[name=forwarder_id]')
+    assert forwarder.get_attribute('required') is not None
+    assert forwarder.evaluate('(n)=>n.checkValidity()') is False
+    assert forwarder.evaluate('(n)=>n.validationMessage')=='Please select a freight forwarder.'
+    sid=save(logged_in,refined_form(order,sku))
+    page.goto(f'http://localhost/shipments/{sid}')
+    assert page.locator('#attachments').count()==1
+    assert page.get_by_role('button',name='Upload Attachment',exact=True).count()==1
+    page.locator('[name=attachments]').set_input_files([
+        {'name':'signed-agreement.pdf','mimeType':'application/pdf','buffer':b'%PDF-1.4 signed'},
+        {'name':'invoice.pdf','mimeType':'application/pdf','buffer':b'%PDF-1.4 invoice'}])
+    page.get_by_role('button',name='Upload Attachment',exact=True).click()
+    page.wait_for_selector('#attachments li a:text-is("invoice.pdf")')
+    assert page.locator('#attachments li').count()==2
+    for width in [360,768,1280]:
+        page.set_viewport_size({'width':width,'height':900})
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+    assert page.get_by_role('button',name='Download PDF',exact=True).count()==1
+    page.on('dialog',lambda dialog:dialog.accept())
+    page.get_by_role('button',name='Delete invoice.pdf',exact=True).click()
+    page.wait_for_function('document.querySelectorAll("#attachments li").length===1')

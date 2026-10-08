@@ -1,16 +1,16 @@
-"""The Returns tab (every role): Amazon customer returns for UK and FR, with return rates,
+"""The Returns tab (admins and read-only users): Amazon customer returns for UK and FR, with return rates,
 the most returned SKUs, reasons, conditions and the list itself (services/returns.py)."""
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
-from app.auth import current_user
+from app.auth import require
 from app.config import get_settings
 from app.db import get_db
 from app.services import returns
 from app.services.sales import local_today
 from app.templating import templates
 
-router = APIRouter(dependencies=[Depends(current_user)])
+router = APIRouter(dependencies=[Depends(require("returns"))])
 
 
 @router.get("/returns")

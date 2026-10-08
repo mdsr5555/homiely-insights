@@ -59,16 +59,29 @@ The **Shipment Cost Summary** below all destination cards lists each destination
 pickup and platform fees once, and the live grand total. Shipment details show costs and the
 agreement below the destinations; the listing keeps destination ETAs without a duplicate ETA.
 
-Use **Download PDF** or **Download Word**, obtain signatures, then **Upload Signed Agreement**.
-PDF, JPG and PNG files up to 10 MB are stored privately against that shipment. Uploaded filename
-and date appear with **Signed Agreement Uploaded**; this does not certify signatures.
-Replacing a document requires confirmation. Downloads require login and the app's existing
-shipment viewing permissions (all active users can view shipments).
+Freight forwarders are required for new shipments and cannot be cleared on an existing
+shipment that already has one. Historical shipments without a forwarder remain viewable
+and editable; assign one when available.
+
+Use **Download PDF** or **Download Word** to generate the freight agreement. The single
+**Attachments** section accepts multiple shipment documents: signed agreements, quotations,
+invoices, packing lists, Bills of Lading and tracking documents. Choose files, optionally
+select a document type, then **Upload Attachment**. PDF, DOC/DOCX, XLS/XLSX, JPG, PNG, GIF and
+WebP are supported, up to 10 MB each and ten files per upload. File contents are checked;
+macro-enabled Office files are not supported. Files stay in the private uploads volume.
+Rows show filename, type, size, upload date and uploader, with view/download controls.
+Shipment editors upload; only Admins and Super Admins delete, following existing attachment
+permissions. Read-only users can view/download. Existing signed agreements are preserved.
+
+Inventory Managers do not have the Returns tab or direct access to its endpoint. Admins,
+Super Admins and read-only users retain access; other module permissions are unchanged.
 
 Migration `0026` adds optional freight/reference fields and the Other shipment destination.
 Migration `0027` adds nullable fee, weight-basis and per-carton tracking fields while preserving
 historical fees, tracking, notes, terms and statuses.
-Migration `0028` adds the private signed-agreement metadata table. Keep the existing uploads
+Migration `0028` adds the private signed-agreement metadata table. Migration `0029` converts
+it into multiple shipment attachments, preserving metadata and file paths. The previous
+metadata table is retained for rollback compatibility; the upgrade drops no tables or columns. Keep the existing uploads
 volume writable and included in backups. No new environment variables or dependencies are required. On the server, deploy and test
 **dev only** using the existing backup/build/migration workflow:
 

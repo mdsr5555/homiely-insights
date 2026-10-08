@@ -1,6 +1,6 @@
 import pytest
 from app.models import Shipment
-from app.routes.shipments import pickup_suggestion, signed_agreement_path
+from app.routes.shipments import pickup_suggestion
 from .test_shipments import big_order
 from .test_refined_forms import refined_form, save
 
@@ -29,32 +29,3 @@ def test_pickup_override_preserved_and_unknown_requires_choice(logged_in,db):
     assert 'value="yes" checked' in page
     missing=refined_form(order,sku);missing.pop('pickup_required')
     assert logged_in.post('/shipments/new',data=missing).status_code==400
-
-
-def test_signed_upload_validation_download_and_replacement(logged_in,client,db):
-    order,sku,_=big_order(db);sid=save(logged_in,refined_form(order,sku))
-    url=f'/shipments/{sid}/signed-agreement'
-    assert logged_in.get(url).status_code==404
-    for name,data in [('fake.pdf',b'not pdf'),('unsafe.exe',b'%PDF-1.4'),('large.pdf',b'%PDF-'+b'x'*(10*1024*1024))]:
-        assert logged_in.post(url,files={'document':(name,data,'application/pdf')}).status_code==400
-    response=logged_in.post(url,files={'document':('signed.pdf',b'%PDF-1.4 signed','application/pdf')})
-    assert response.status_code==200 and 'Signed Agreement Uploaded' in response.text
-    db.expire_all();s=db.get(Shipment,sid);record=s.signed_agreement
-    old_name=record.stored_name;old_path=signed_agreement_path(record)
-    assert old_path.is_file() and record.uploaded_by and record.created_at
-    download=logged_in.get(url)
-    assert download.content==b'%PDF-1.4 signed' and download.headers['cache-control']=='private, no-store'
-    from .conftest import new_client
-    assert new_client().get(url,follow_redirects=False).status_code==303
-    assert logged_in.get(f'/shipments/{sid+999}/signed-agreement').status_code==404
-    replacement={'document':('replacement.pdf',b'%PDF-1.4 replacement','application/pdf')}
-    assert logged_in.post(url,files=replacement).status_code==409
-    assert logged_in.post(url,files=replacement,data={'replace_document':'yes','previous_file':'stale'}).status_code==409
-    assert logged_in.post(url,files=replacement,data={'replace_document':'yes','previous_file':old_name}).status_code==200
-    assert not old_path.exists() and logged_in.get(url).content==b'%PDF-1.4 replacement'
-    assert logged_in.post(url,files=replacement,data={'replace_document':'yes','previous_file':old_name}).status_code==409
-    details=logged_in.get(f'/shipments/{sid}').text
-    assert 'Download PDF' in details and 'Download Word' in details and 'Download draft' not in details
-    assert details.index(f'id="leg-{s.legs[0].id}"')<details.index('id="freight"')
-    listing=logged_in.get('/shipments').text
-    assert '<dt class="sr-only">ETA</dt>' not in listing and 'ETA ' in listing

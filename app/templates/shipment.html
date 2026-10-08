@@ -178,21 +178,27 @@
     <form method="post" action="/shipments/{{ s.id }}/agreement/pdf"><button class="{{ button }} bg-emerald-600 text-white">Download PDF</button></form>
     <form method="post" action="/shipments/{{ s.id }}/agreement/docx"><button class="{{ button }} border border-slate-300">Download Word (.docx)</button></form>
   </div>{% endif %}
-  <div class="border-t border-slate-200 pt-3 grid gap-2 text-sm">
-    <h3 class="font-medium">Signed agreement document</h3>
-    {% set signed = s.signed_agreement %}
-    <p class="{{ 'text-emerald-800' if signed else 'text-slate-500' }}">{{ 'Signed Agreement Uploaded' if signed else 'Not Uploaded' }}</p>
-    {% if signed %}<p class="break-words"><a href="/shipments/{{ s.id }}/signed-agreement" class="text-emerald-800 underline">{{ signed.filename }}</a> <span class="text-slate-500">Uploaded {{ signed.created_at|shortdate }}</span></p>{% endif %}
-    {% if can_edit %}
-    <form method="post" enctype="multipart/form-data" action="/shipments/{{ s.id }}/signed-agreement" class="flex flex-wrap items-center gap-3" {% if signed %}onsubmit="return confirm('Replace the uploaded signed agreement?')"{% endif %}>
-      <input type="hidden" name="form_token" value="{{ form_token() }}">
-      {% if signed %}<input type="hidden" name="replace_document" value="yes"><input type="hidden" name="previous_file" value="{{ signed.stored_name }}">{% endif %}
-      <label class="min-w-0 max-w-full"><span class="sr-only">Signed agreement file</span><input type="file" name="document" accept=".pdf,.jpg,.jpeg,.png" required class="max-w-full text-sm"></label>
-      <button class="{{ button }} border border-slate-300">{{ 'Replace Signed Agreement' if signed else 'Upload Signed Agreement' }}</button>
-    </form>
-    <p class="text-xs text-slate-500">PDF, JPG or PNG; maximum 10 MB. Upload records that a signed document was provided; signatures are not verified.</p>
-    {% endif %}
-  </div>
+</section>
+<section id="attachments" class="rounded-xl bg-white border border-slate-200 p-4 mb-4 grid gap-3">
+  <h2 class="font-semibold flex items-center gap-2">{{ icon('paperclip', 'w-4 h-4') }} Attachments</h2>
+  {% if can_edit %}
+  <form method="post" enctype="multipart/form-data" action="/shipments/{{ s.id }}/attachments" class="flex flex-wrap gap-3 items-end">
+    <input type="hidden" name="form_token" value="{{ form_token() }}">
+    <label class="block min-w-0 max-w-full"><span class="text-xs text-slate-500 block mb-1">Choose documents</span><input type="file" name="attachments" multiple required accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.gif,.webp" class="text-sm max-w-full"></label>
+    <label class="block"><span class="text-xs text-slate-500 block mb-1">Document type (optional)</span><select name="document_type" class="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"><option value="">Not specified</option>{% for kind in ['Signed freight agreement','Freight quotation','Commercial invoice','Packing list','Bill of Lading','Tracking document','Other'] %}<option>{{ kind }}</option>{% endfor %}</select></label>
+    <button class="{{ button }} bg-emerald-600 text-white">Upload Attachment</button>
+  </form>
+  <p class="text-xs text-slate-500">PDF, Word, Excel or images; maximum 10 MB each, up to 10 files per upload.</p>
+  {% endif %}
+  <ul class="divide-y divide-slate-100">
+    {% for attachment in s.attachments %}
+    <li class="flex flex-wrap items-center gap-2 py-3 text-sm">
+      <div class="min-w-0 flex-1"><a href="/shipments/{{ s.id }}/attachments/{{ attachment.id }}?view=true" class="text-emerald-800 underline break-all">{{ attachment.filename }}</a><p class="text-xs text-slate-500 mt-1">{{ attachment.document_type or attachment.filename.rsplit('.', 1)[-1]|upper }} · {{ '%.1f'|format(attachment.size_bytes / 1024) }} KB · {{ attachment.created_at|shortdate }} · {{ attachment.uploader.name or attachment.uploader.email if attachment.uploader else 'Unknown uploader' }}</p></div>
+      <a href="/shipments/{{ s.id }}/attachments/{{ attachment.id }}" class="{{ button }} border border-slate-300">{{ icon('download', 'w-4 h-4') }}<span class="sr-only">Download {{ attachment.filename }}</span></a>
+      {% if can_delete_attachment %}<form method="post" action="/shipments/{{ s.id }}/attachments/{{ attachment.id }}/delete" onsubmit="return confirm('Delete this attachment?')"><input type="hidden" name="form_token" value="{{ form_token() }}"><button class="{{ button }} border border-red-200 text-red-700">{{ icon('trash', 'w-4 h-4') }}<span class="sr-only">Delete {{ attachment.filename }}</span></button></form>{% endif %}
+    </li>
+    {% else %}<li class="text-sm text-slate-500 py-2">No attachments yet.</li>{% endfor %}
+  </ul>
 </section>
 
 {{ activity_timeline(timeline, timeline_shown) }}

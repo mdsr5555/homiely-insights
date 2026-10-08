@@ -41,8 +41,8 @@
         {% if not shipment %}<a href="/shipments/new" class="ml-auto text-xs text-slate-500 underline">change</a>{% endif %}
       </div>
     </div>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Freight forwarder</span>
-      <select name="forwarder_id" class="{{ input }}">
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Freight forwarder{% if forwarder_required %} <span class="text-red-600">*</span>{% endif %}</span>
+      <select name="forwarder_id" {{ 'required' if forwarder_required }} oninvalid="this.setCustomValidity('Please select a freight forwarder.')" onchange="this.setCustomValidity('')" class="{{ input }}">
         <option value="">None / not yet</option>
         {% for f in forwarders %}<option value="{{ f.id }}" {{ 'selected' if f.id|string == v.forwarder_id }}>{{ f.name }}{{ ' (deactivated)' if not f.active }}</option>{% endfor %}
       </select></label>
