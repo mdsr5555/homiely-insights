@@ -61,20 +61,30 @@
     </div>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Dispatch date</span>
       {{ date_input("dispatch_date", v.dispatch_date, input, id="dispatch_date") }}</label>
-    <label class="block min-w-0 sm:col-span-2 lg:col-span-1"><span class="text-sm text-slate-600">Notes</span>
-      <textarea name="notes" rows="2" maxlength="5000" class="{{ input }}">{{ v.notes }}</textarea></label>
+
   </section>
 
+  <input type="hidden" name="refined_form" value="1">
+  <input type="hidden" name="platform_fee_base" value="{{ v.get('platform_fee_base') or 'freight' }}">
   <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 sm:grid-cols-2">
-    <h2 class="font-semibold sm:col-span-2">Freight costs and draft agreement</h2>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Collection / origin address</span><textarea name="origin_address" rows="3" maxlength="10000" class="{{ input }}">{{ v.get('origin_address', '') }}</textarea></label>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Agreed payment terms</span><textarea name="payment_terms" rows="3" maxlength="10000" class="{{ input }}">{{ v.get('payment_terms', '') }}</textarea></label>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Pickup fee required?</span><select name="pickup_required" data-pickup-choice class="{{ input }}"><option value="no" {{ 'selected' if not v.get('pickup_fee') or v.get('pickup_fee')|float == 0 }}>No</option><option value="yes" {{ 'selected' if v.get('pickup_fee') and v.get('pickup_fee')|float > 0 }}>Yes</option></select></label>
-    <label class="block min-w-0" data-pickup-field><span class="text-sm text-slate-600">Pickup fee (USD, once per shipment)</span><input name="pickup_fee" value="{{ v.get('pickup_fee') or '0' }}" type="number" min="0" step="0.01" class="{{ input }}"></label>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Platform fee</span><select name="platform_fee_type" class="{{ input }}">{% for value,label in {'none':'None','fixed':'Fixed USD','percent':'Percentage of freight + pickup'}.items() %}<option value="{{ value }}" {{ 'selected' if value == (v.get('platform_fee_type') or 'none') }}>{{ label }}</option>{% endfor %}</select></label>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Platform fee amount / percentage</span><input name="platform_fee_value" value="{{ v.get('platform_fee_value') or '0' }}" type="number" min="0" step="0.0001" class="{{ input }}"></label>
-    <label class="block min-w-0 sm:col-span-2"><span class="text-sm text-slate-600">Editable freight agreement terms (draft)</span><textarea name="freight_terms" rows="8" maxlength="10000" class="{{ input }}">{{ v.get('freight_terms') or default_freight_terms }}</textarea></label>
-    <p class="text-sm tabular-nums sm:col-span-2" data-freight-summary aria-live="polite"></p>
+    <h2 class="font-semibold sm:col-span-2">Freight costs and payment</h2>
+    <fieldset class="min-w-0"><legend class="text-sm text-slate-600">Pickup required?</legend>
+      <div class="mt-2 flex gap-5">{% for value,label in {'yes':'Yes','no':'No'}.items() %}<label class="inline-flex items-center gap-2 text-sm"><input type="radio" name="pickup_required" value="{{ value }}" {{ 'checked' if value == (v.get('pickup_required') or 'no') }} class="w-4 h-4 accent-emerald-600">{{ label }}</label>{% endfor %}</div>
+    </fieldset>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Agreed payment terms</span><select name="payment_choice" data-payment-choice class="{{ input }}">{% for value,label in payment_choices.items() %}<option value="{{ value }}" {{ 'selected' if value == payment_choice }}>{{ label }}</option>{% endfor %}</select></label>
+    <label class="block min-w-0" data-collection-field {{ 'hidden' if v.get('pickup_required') != 'yes' }}><span class="text-sm text-slate-600">Collection address <span class="text-red-600">*</span></span><textarea name="origin_address" rows="2" maxlength="10000" {{ 'required' if v.get('pickup_required') == 'yes' }} class="{{ input }}">{{ v.get('origin_address', '') }}</textarea></label>
+    <label class="block min-w-0" data-payment-other {{ 'hidden' if payment_choice != 'other' }}><span class="text-sm text-slate-600">Custom payment terms <span class="text-red-600">*</span></span><input name="payment_other" value="{{ v.get('_payment_other', v.get('payment_terms', '')) if payment_choice == 'other' else '' }}" maxlength="10000" {{ 'required' if payment_choice == 'other' }} class="{{ input }}"></label>
+    {% for key,label in {'pickup':'Pickup fee','platform':'Platform fee'}.items() %}
+    <label class="block min-w-0"><span class="text-sm text-slate-600">{{ label }}</span>
+      <span class="mt-1 flex rounded-lg border border-slate-300 overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500">
+        <input name="{{ key }}_fee_value" value="{{ v.get(key ~ '_fee_value') or '0' }}" type="number" min="0" step="0.0001" class="w-full min-w-0 px-3 py-2 text-base sm:text-sm border-0 tabular-nums">
+        <select name="{{ key }}_fee_type" aria-label="{{ label }} unit" class="w-20 shrink-0 px-2 text-base sm:text-sm bg-slate-50 border-0 border-l border-slate-300"><option value="fixed" {{ 'selected' if v.get(key ~ '_fee_type') != 'percent' }}>USD</option><option value="percent" {{ 'selected' if v.get(key ~ '_fee_type') == 'percent' }}>%</option></select>
+      </span><span class="block text-xs text-slate-500 mt-1" data-{{ key }}-amount></span>
+    </label>
+    {% endfor %}
+    <div class="sm:col-span-2 grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 rounded-lg p-3 text-sm tabular-nums" data-freight-summary aria-live="polite">
+      {% for key,label in {'subtotal':'Freight','pickup':'Pickup','platform':'Platform','total':'Grand total (USD)'}.items() %}<div><span class="block text-xs text-slate-500">{{ label }}</span><strong class="block mt-1 {{ 'text-emerald-800' if key == 'total' }}" data-summary-{{ key }}>—</strong></div>{% endfor %}
+    </div>
   </section>
 
   {# ---------------- Destinations ---------------- #}
@@ -167,7 +177,7 @@
       leg.querySelector("[data-leg-totals]").textContent =
         fmt(units, 0) + " units · " + fmt(t.cartons, 0) + " cartons · " + fmt(t.kg, 1) + " kg · " + fmt(t.cbm, 3) + " m³";
       const isAmazon = amazon.includes(leg.querySelector("[data-leg-destination]").value);
-      leg.querySelector("[data-amazon-only]").hidden = !isAmazon;
+      leg.querySelectorAll("[data-amazon-only]").forEach(field => { field.hidden = !isAmazon; });
       leg.querySelector("[data-leg-fba]").required = isAmazon;  // required for Amazon destinations
     });
     document.getElementById("shipment-totals").textContent =

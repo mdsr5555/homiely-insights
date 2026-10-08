@@ -76,7 +76,8 @@ SHIPMENT_DESTINATIONS = {**ORDER_DESTINATIONS, "other": "Other"}
 router = APIRouter(prefix="/shipments", dependencies=[Depends(current_user)])
 
 # No shipment-level ETA: each destination (leg) has its own, required.
-FREIGHT_HEADER = ("origin_address", "payment_terms", "freight_terms", "pickup_fee", "platform_fee_type", "platform_fee_value")
+FREIGHT_HEADER = ("pickup_fee_type", "pickup_fee_value", "platform_fee_base", "origin_address", "payment_terms", "freight_terms", "pickup_fee", "platform_fee_type", "platform_fee_value")
+PAYMENT_CHOICES = {"before_shipment": "Before Shipment", "against_bl": "Against Copy of Bill of Lading (B/L)", "on_delivery": "On Delivery"}
 FREIGHT_LEG = ("amazon_reference_id", "forwarder_id", "shipping_method", "volumetric_divisor", "agreed_chargeable_weight", "rate_per_kg")
 HEADER_FIELDS = ("order_id", "forwarder_id", "forwarder_ref", "transport_mode", "vessel", "voyage", "dispatch_date", "notes")
 MAX_LENGTHS = {"forwarder_ref": 100, "vessel": 200, "voyage": 100, "notes": 5000}
@@ -98,12 +99,16 @@ def _one(form: dict[str, list[str]], key: str) -> str:
 def read_post(form: dict[str, list[str]]) -> tuple[dict[str, str], list[dict]]:
     """Posted header values and legs (raw text, also used to show the form again)."""
     header = {name: _one(form, name) for name in HEADER_FIELDS}
+    header["_present"] = set(form)
+    header["_refined"] = _one(form, "refined_form")
+    header["_payment_choice"] = _one(form, "payment_choice")
+    header["_payment_other"] = _one(form, "payment_other")
     header.update({name: _one(form, name) for name in FREIGHT_HEADER if name in form})
     if "pickup_required" in form:
         header["pickup_required"] = _one(form, "pickup_required")
         if header["pickup_required"] not in {"yes", "no"}:
             header["pickup_required"] = "no"
-        if header["pickup_required"] == "no":
+        if header["pickup_required"] == "no" and header["_refined"] != "1":
             header["pickup_fee"] = "0"
     header["notes"] = (form.get("notes") or [""])[0]
     indexes = sorted(int(m.group(1)) for key in form if (m := LEG_KEY.match(key)))
@@ -130,6 +135,8 @@ def read_post(form: dict[str, list[str]]) -> tuple[dict[str, str], list[dict]]:
             "courier": _one(form, prefix + "courier"),
             "eta": _one(form, prefix + "eta"),
             "tracking": (form.get(prefix + "tracking") or [""])[0],
+            "tracking_present": prefix + "tracking" in form,
+            "weight_manual": _one(form, prefix + "weight_manual"),
             "units": units,
             "cartons": cartons,
             "freight": {name: _one(form, prefix + name) for name in FREIGHT_LEG if prefix + name in form},
@@ -246,6 +253,8 @@ def _legs_for(shipment: Shipment) -> list[dict]:
             "eta": dates.fmt(leg.eta), "tracking": "\n".join(t.number for t in leg.tracking),
             "units": {str(line.sku_id): str(line.units) for line in leg.lines},
             "cartons": _carton_rows(leg.cartons),
+            "weight_manual": "yes" if leg.agreed_chargeable_weight is not None else "no",
+            "chargeable_basis": leg.chargeable_basis or "carton",
             "freight": {name: str(getattr(leg, name)) if getattr(leg, name) is not None else "" for name in FREIGHT_LEG},
             "received": leg.status == "received", "leg": leg,
         }
@@ -259,6 +268,10 @@ def _values_for(shipment: Shipment) -> dict[str, str]:
 
     return {
         **{name: str(getattr(shipment, name) or "") for name in FREIGHT_HEADER},
+        "pickup_required": "yes" if shipment.pickup_required or (shipment.pickup_required is None and shipment.origin_address) else "no",
+        "pickup_fee_type": shipment.pickup_fee_type or "fixed",
+        "pickup_fee_value": str(shipment.pickup_fee_value if shipment.pickup_fee_value is not None else shipment.pickup_fee or 0),
+        "platform_fee_base": shipment.platform_fee_base or "freight_pickup",
         "order_id": str(shipment.order_id), "forwarder_id": text(shipment.forwarder_id),
         "forwarder_ref": shipment.forwarder_ref or "", "transport_mode": shipment.transport_mode or "",
         "vessel": shipment.vessel or "", "voyage": shipment.voyage or "",
@@ -306,6 +319,7 @@ def _form_page(
         for raw in legs:
             if raw.get("id") in received and "freight" in raw:
                 received[raw["id"]]["freight"].update(raw["freight"])
+                received[raw["id"]]["weight_manual"] = raw.get("weight_manual", "no")
         legs = [leg for leg in legs if leg.get("id") not in received] + list(received.values())
     return templates.TemplateResponse(
         request,
@@ -325,6 +339,8 @@ def _form_page(
             "modes": TRANSPORT_MODES,
             "shipping_methods": freight.METHODS,
             "default_freight_terms": freight_agreement.DEFAULT_TERMS,
+            "payment_choices": {"before_shipment": "Before Shipment", "against_bl": "Against Copy of Bill of Lading (B/L)", "on_delivery": "On Delivery", "other": "Other"},
+            "payment_choice": values.get("_payment_choice") or next((key for key, text in PAYMENT_CHOICES.items() if text == values.get("payment_terms")), "other" if values.get("payment_terms") else "before_shipment"),
             "couriers": COURIERS,
             "error": error,
         },
@@ -384,7 +400,7 @@ def _parse_leg(raw: dict, n: int, dispatch: date | None, sku_ids: set[int]) -> L
         fba_shipment_id=required_fba_id(raw["fba"], destination, label),
         courier=courier,
         eta=eta,
-        tracking=parse_tracking(raw["tracking"]),
+        tracking=parse_tracking(raw["tracking"]) if raw.get("tracking_present", True) else None,
         contents=contents,
         cartons=cartons,
         leg_id=int(raw["id"]) if raw["id"].isdigit() else None,
@@ -434,16 +450,42 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
             locked[line.sku_id] = locked.get(line.sku_id, 0) + line.units
     check_legs(order, legs, shipment.id, locked)
 
+    refined = header.get("_refined") == "1"
+    if refined:
+        pickup_required = header.get("pickup_required", "no") == "yes"
+        if pickup_required and not header.get("origin_address", "").strip():
+            raise ShipmentError("Enter the collection address when pickup is required.")
+        if not pickup_required:
+            header["origin_address"] = ""
+        choice = header.get("_payment_choice")
+        if choice == "other":
+            if not header.get("_payment_other", "").strip():
+                raise ShipmentError("Enter the custom payment terms.")
+            header["payment_terms"] = header["_payment_other"].strip()
+        elif choice in PAYMENT_CHOICES:
+            header["payment_terms"] = PAYMENT_CHOICES[choice]
+        else:
+            raise ShipmentError("Choose agreed payment terms.")
+    if not is_new and "notes" not in header.get("_present", ()):
+        header["notes"] = shipment.notes or ""
     header_costs = {}
     for name in FREIGHT_HEADER:
         if name not in header:
             continue
         value = header[name]
-        if name in {"pickup_fee", "platform_fee_value"}:
+        if name in {"pickup_fee", "pickup_fee_value", "platform_fee_value"}:
             number = _decimal(value, name.replace("_", " "))
-            if name == "platform_fee_value" and number is not None:
+            if name in {"platform_fee_value", "pickup_fee_value"} and number is not None:
                 number = number.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
             value = freight.money(number) if name == "pickup_fee" and number is not None else number
+        elif name == "pickup_fee_type":
+            value = value or "fixed"
+            if value not in {"fixed", "percent"}:
+                raise ShipmentError("Choose USD or % for the pickup fee.")
+        elif name == "platform_fee_base":
+            value = value or "freight"
+            if value not in {"freight", "freight_pickup"}:
+                raise ShipmentError("Choose a valid platform fee basis.")
         elif name == "platform_fee_type":
             value = value or "none"
             if value not in {"none", "fixed", "percent"}:
@@ -457,6 +499,8 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
     fee_value = header_costs.get("platform_fee_value", shipment.platform_fee_value)
     if fee_type == "percent" and fee_value is not None and fee_value > 100:
         raise ShipmentError("The platform fee percentage cannot exceed 100.")
+    if header_costs.get("pickup_fee_type") == "percent" and (header_costs.get("pickup_fee_value") or 0) > 100:
+        raise ShipmentError("The pickup fee percentage cannot exceed 100.")
     leg_costs = []
     existing = {str(leg.id): leg for leg in shipment.legs}
     for raw in raw_legs:
@@ -485,6 +529,23 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
                     raise ShipmentError("The Amazon reference ID is too long.")
                 value = value or None
             values[name] = value
+        if refined:
+            if raw.get("weight_manual") != "yes":
+                values["agreed_chargeable_weight"] = None
+            old_leg = existing.get(raw["id"])
+            if old_leg is None:
+                values["chargeable_basis"] = "total"
+            selected_method = values.get("shipping_method", old_leg.shipping_method if old_leg else None)
+            mode_for_leg = selected_method or mode
+            old_method = (old_leg.shipping_method or shipment.transport_mode) if old_leg else None
+            if mode_for_leg == "sea" and old_method != "sea":
+                values["volumetric_divisor"] = Decimal("6000")
+        old_leg = existing.get(raw["id"])
+        if old_leg and any(t.carton_number is not None for t in old_leg.tracking) and old_leg.status != "received":
+            old_sizes = [(c.cartons, c.length_cm, c.width_cm, c.height_cm) for c in old_leg.cartons]
+            parsed_leg = next((leg for leg in legs if leg.leg_id == old_leg.id), None)
+            if parsed_leg and old_sizes != [(c.cartons, c.length, c.width, c.height) for c in parsed_leg.cartons]:
+                raise ShipmentError("Remove the assigned carton tracking numbers before changing carton counts or sizes.")
         leg_costs.append((raw, values))
 
     # All good: write it.
@@ -515,6 +576,10 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
         if leg.destination not in AMAZON_DESTINATIONS:
             leg.amazon_reference_id = None
         leg.shipping_cost = freight.leg_cost(leg).cost
+    if refined:
+        shipment.pickup_required = pickup_required
+    if shipment.pickup_fee_value is not None:
+        shipment.pickup_fee = freight.summary(shipment)["pickup"]
     # The shipment's own ETA is its earliest destination's (used for sorting and the lists).
     shipment.eta = min((leg.eta for leg in shipment.legs if leg.eta), default=None)
     return order
@@ -609,7 +674,7 @@ def new_shipment_page(
 ):
     values = dict.fromkeys(HEADER_FIELDS, "")
     today = local_today()
-    values.update(order_id=order_id, dispatch_date=dates.fmt(today))
+    values.update(order_id=order_id, dispatch_date=dates.fmt(today), transport_mode="sea", pickup_required="no", platform_fee_base="freight")
     order = db.scalar(_order_query().where(PurchaseOrder.id == int(order_id))) if order_id.isdigit() else None
     return _form_page(request, db, None, values, default_legs(order, db) if order else [])
 
@@ -720,6 +785,82 @@ def edit_shipment(
 
 
 # ---------------------------------------------------------------- shipment page and actions
+
+
+def _carton_tracking_rows(leg, page):
+    size = 50
+    total = leg.total_cartons
+    pages = max(1, (total + size - 1) // size)
+    page = min(max(page, 1), pages)
+    start, end = (page - 1) * size + 1, min(page * size, total)
+    saved = {t.carton_number: t.number for t in leg.tracking if t.carton_number is not None}
+    rows, offset = [], 0
+    for group in leg.cartons:
+        for number in range(max(start, offset + 1), min(end, offset + group.cartons) + 1):
+            rows.append({"number": number, "group": group, "tracking": saved.get(number, "")})
+        offset += group.cartons
+    return rows, page, pages
+
+
+@router.get("/{shipment_id}/legs/{leg_id}/tracking")
+def carton_tracking_page(shipment_id: int, leg_id: int, request: Request, page: int = 1,
+    db: Session = Depends(get_db), user: User = Depends(current_user)):
+    shipment = _get_shipment(db, shipment_id)
+    leg = _get_leg(shipment, leg_id)
+    rows, page, pages = _carton_tracking_rows(leg, page)
+    return templates.TemplateResponse(request, "carton_tracking.html", {
+        "s": shipment, "leg": leg, "rows": rows, "page": page, "pages": pages,
+        "can_edit": can(user, "edit_shipments") and not shipment.cancelled,
+        "historical": [t.number for t in leg.tracking if t.carton_number is None],
+    })
+
+
+@router.post("/{shipment_id}/legs/{leg_id}/tracking")
+def save_carton_tracking(shipment_id: int, leg_id: int, request: Request,
+    form: dict = Depends(posted_form), db: Session = Depends(get_db),
+    user: User = Depends(require("edit_shipments"))):
+    shipment = _get_shipment(db, shipment_id)
+    leg = _get_leg(shipment, leg_id)
+    page = int(_one(form, "page")) if _one(form, "page").isdigit() else 1
+    back = RedirectResponse(f"/shipments/{shipment_id}/legs/{leg_id}/tracking?page={page}", status_code=303)
+    if shipment.cancelled:
+        flash(request, "Cancelled shipments can't be edited.", "error")
+        return back
+    checked = {}
+    try:
+        for key in form:
+            if not key.startswith("carton-"):
+                continue
+            index = key[7:]
+            if not index.isdigit() or not 1 <= int(index) <= leg.total_cartons:
+                raise ShipmentError("That carton isn't on this destination. Reload the page.")
+            numbers = parse_tracking(_one(form, key))
+            if len(numbers) > 1:
+                raise ShipmentError(f"Carton {index}: enter one tracking number.")
+            checked[int(index)] = numbers[0] if numbers else None
+    except ShipmentError as exc:
+        flash(request, str(exc), "error")
+        return back
+    saved = {t.carton_number: t for t in leg.tracking if t.carton_number is not None}
+    changed = 0
+    for index, number in checked.items():
+        old = saved.get(index)
+        if old and old.number == number or old is None and number is None:
+            continue
+        changed += 1
+        if old and number:
+            old.number = number
+        elif old:
+            leg.tracking.remove(old)
+        elif number:
+            leg.tracking.append(ShipmentTracking(carton_number=index, position=index - 1, number=number))
+    if changed:
+        log(shipment.order, "shipment", f"{shipment.shipment_number} {leg.destination_label}: tracking updated for {changed} carton(s)", user, shipment=shipment)
+        warning = _asana(shipment.order, asana.shipment_comment(shipment, user.name or user.email, created=False), user)
+        _done(request, "Carton tracking saved.", warning)
+    else:
+        flash(request, "Carton tracking is unchanged.")
+    return back
 
 
 @router.post("/{shipment_id}/agreement/{kind}")

@@ -249,7 +249,7 @@ class LegInput:
     fba_shipment_id: str | None = None
     courier: str | None = None
     eta: date | None = None
-    tracking: list[str] = field(default_factory=list)
+    tracking: list[str] | None = field(default_factory=list)
     contents: dict[int, int] = field(default_factory=dict)  # sku_id -> units
     cartons: list[CartonInput] = field(default_factory=list)
     leg_id: int | None = None  # an existing leg being edited
@@ -351,8 +351,9 @@ def apply_legs(shipment: Shipment, order: PurchaseOrder, legs: Sequence[LegInput
             )
             for i, c in enumerate(leg_input.cartons)
         )
-        leg.tracking.clear()
-        leg.tracking.extend(ShipmentTracking(position=i, number=n) for i, n in enumerate(leg_input.tracking))
+        if leg_input.tracking is not None:
+            leg.tracking.clear()
+            leg.tracking.extend(ShipmentTracking(position=i, number=n) for i, n in enumerate(leg_input.tracking))
         if leg.id is not None:
             keep.add(leg.id)
     for leg in list(shipment.legs):

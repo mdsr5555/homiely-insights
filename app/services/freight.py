@@ -32,6 +32,9 @@ def leg_cost(leg):
         volumetric += volume * c.cartons
         calculated += max(c.weight_kg, volume) * c.cartons
     chargeable = leg.agreed_chargeable_weight if leg.agreed_chargeable_weight is not None else calculated
+    if getattr(leg, "chargeable_basis", None) == "total":
+        calculated = max(gross, volumetric)
+        chargeable = leg.agreed_chargeable_weight if leg.agreed_chargeable_weight is not None else calculated
     cost = money(chargeable * leg.rate_per_kg) if leg.rate_per_kg is not None and (complete or leg.agreed_chargeable_weight is not None) else None
     return LegCost(gross, volumetric, calculated, chargeable, cost)
 
@@ -40,10 +43,14 @@ def summary(shipment):
     legs = [(leg, leg_cost(leg)) for leg in shipment.legs]
     complete = bool(legs) and all(cost.cost is not None for _, cost in legs)
     subtotal = sum((cost.cost or ZERO for _, cost in legs), ZERO)
-    pickup = shipment.pickup_fee or ZERO
-    base = subtotal + pickup
+    pickup_value = getattr(shipment, "pickup_fee_value", None)
+    if pickup_value is None:
+        pickup = shipment.pickup_fee or ZERO
+    else:
+        pickup = money(subtotal * pickup_value / 100) if shipment.pickup_fee_type == "percent" else money(pickup_value)
+    base = subtotal if getattr(shipment, "platform_fee_base", None) == "freight" else subtotal + pickup
     value = shipment.platform_fee_value or ZERO
     fee_type = shipment.platform_fee_type or "none"
     platform = money(base * value / 100) if fee_type == "percent" else money(value) if fee_type == "fixed" else ZERO
     return {"legs": legs, "complete": complete, "freight": subtotal, "pickup": pickup,
-            "base": base, "platform": platform, "total": base + platform if complete else None}
+            "base": base, "platform": platform, "total": subtotal + pickup + platform if complete else None}

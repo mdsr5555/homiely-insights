@@ -58,7 +58,7 @@ def test_multiple_destinations_shared_fees_and_editing(logged_in, db):
     from app.services.orders import supplier_used_anywhere
     assert supplier_used_anywhere(db,second_forwarder.id)
     assert '1802.50' in logged_in.get(f'/shipments/{s.id}').text
-    assert 'Custom agreed draft terms' in logged_in.get(f'/shipments/{s.id}/edit').text
+    assert 'name="freight_terms"' not in logged_in.get(f'/shipments/{s.id}/edit').text
     company(db)
     db.commit()
     doc = freight_agreement.build(s, db.get(CompanyProfile,1))

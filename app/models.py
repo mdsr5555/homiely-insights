@@ -922,6 +922,10 @@ class Shipment(Base):
     payment_terms: Mapped[str | None] = mapped_column(Text)
     freight_terms: Mapped[str | None] = mapped_column(Text)
     pickup_fee: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    pickup_required: Mapped[bool | None] = mapped_column(Boolean)
+    pickup_fee_type: Mapped[str | None] = mapped_column(String(10))
+    pickup_fee_value: Mapped[Decimal | None] = mapped_column(Numeric(14, 4))
+    platform_fee_base: Mapped[str | None] = mapped_column(String(20))
     platform_fee_type: Mapped[str | None] = mapped_column(String(10))
     platform_fee_value: Mapped[Decimal | None] = mapped_column(Numeric(14, 4))
     transport_mode: Mapped[str | None] = mapped_column(String(10))
@@ -1046,6 +1050,7 @@ class ShipmentLeg(Base):
     agreed_chargeable_weight: Mapped[Decimal | None] = mapped_column(Numeric(14, 3))
     rate_per_kg: Mapped[Decimal | None] = mapped_column(Numeric(14, 4))
     shipping_cost: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    chargeable_basis: Mapped[str | None] = mapped_column(String(12))
     forwarder: Mapped[Supplier | None] = relationship()
     # Amazon's own status for the FBA shipment (Fulfillment Inbound API), checked each sync.
     amazon_status: Mapped[str | None] = mapped_column(String(30))
@@ -1173,13 +1178,18 @@ class ShipmentTracking(Base):
     """One courier tracking number on a leg (a leg can have many)."""
 
     __tablename__ = "shipment_tracking"
-    __table_args__ = (Index("ix_shipment_tracking_number", "number"),)
+    __table_args__ = (
+        Index("ix_shipment_tracking_number", "number"),
+        UniqueConstraint("leg_id", "carton_number", name="uq_tracking_leg_carton"),
+        CheckConstraint("carton_number IS NULL OR carton_number > 0", name="tracking_carton_positive"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     shipment_id: Mapped[int | None] = mapped_column(ForeignKey("shipments.id", ondelete="CASCADE"))  # before legs
     leg_id: Mapped[int | None] = mapped_column(ForeignKey("shipment_legs.id", ondelete="CASCADE"))
     position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     number: Mapped[str] = mapped_column(String(60))
+    carton_number: Mapped[int | None] = mapped_column(Integer)  # null = historical leg-level tracking
 
 
 # ---------------------------------------------------------------- company profile

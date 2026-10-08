@@ -125,6 +125,10 @@ def order_form(supplier, sku_lines, **header):
         "line_sku": [str(s.id) for s, _, _ in sku_lines],
         "line_units": [str(u) for _, u, _ in sku_lines],
         "line_price": [str(p) for _, _, p in sku_lines],
+        "line_name": [s.title or "Test product" for s, _, _ in sku_lines],
+        "line_colour": [s.colour or "Natural" for s, _, _ in sku_lines],
+        "line_size": [s.size or "Standard" for s, _, _ in sku_lines],
+        "line_material": [s.material or "Felt" for s, _, _ in sku_lines],
     }
     data.update(header)
     return data
@@ -135,7 +139,8 @@ def make_order(db, supplier, sku, units, status="in_production", shipped=0, year
     order = PurchaseOrder(po_number=format_po_number(year, seq), year=year, seq=seq, supplier_id=supplier.id,
                           order_date=date(year, 10, 1), currency="USD", status=status,
                           expected_ready_date=date(local_today().year, 11, 15))
-    order.lines.append(PurchaseOrderLine(position=0, sku_id=sku.id, units=units, unit_price=2, shipped_units=shipped))
+    order.lines.append(PurchaseOrderLine(position=0, sku_id=sku.id, units=units, unit_price=2, shipped_units=shipped,
+        product_name=sku.title or "Test product", colour=sku.colour or "Natural", size=sku.size or "Standard", material=sku.material or "Felt"))
     db.add(order)
     db.commit()
     return order
@@ -224,6 +229,10 @@ def new_order_form(assignee, sku_lines, **fields):
         "assignee_id": str(assignee.id) if assignee else "",
         "line_sku": [str(s.id) for s, _ in sku_lines],
         "line_units": [str(u) for _, u in sku_lines],
+        "line_name": [s.title or "Test product" for s, _ in sku_lines],
+        "line_colour": [s.colour or "Natural" for s, _ in sku_lines],
+        "line_size": [s.size or "Standard" for s, _ in sku_lines],
+        "line_material": [s.material or "Felt" for s, _ in sku_lines],
     }
     data.update(fields)
     return data

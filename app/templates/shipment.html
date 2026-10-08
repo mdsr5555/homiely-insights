@@ -16,7 +16,7 @@
     {% if leg.amazon_reference_id %}<p>Amazon Reference ID: {{ leg.amazon_reference_id }}</p>{% endif %}
   </div>
   {% endfor %}
-  <p class="text-sm">Freight subtotal {{ '%.2f'|format(freight_summary.freight) }} · Pickup (once) {{ '%.2f'|format(freight_summary.pickup) }} · Platform {{ '%.2f'|format(freight_summary.platform) }}{% if s.platform_fee_type == 'percent' %} ({{ s.platform_fee_value }}% of freight + pickup){% endif %}</p>
+  <p class="text-sm">Freight subtotal {{ '%.2f'|format(freight_summary.freight) }} · Pickup (once) {{ '%.2f'|format(freight_summary.pickup) }} · Platform {{ '%.2f'|format(freight_summary.platform) }}{% if s.platform_fee_type == 'percent' %} ({{ s.platform_fee_value }}% of {{ 'freight' if s.platform_fee_base == 'freight' else 'freight + pickup' }}){% endif %}</p>
   <p class="font-semibold">{{ 'Grand total USD %.2f'|format(freight_summary.total) if freight_summary.complete else 'Grand total pending agreed rates for every destination' }}</p>
   <h3 class="font-medium">Freight Forwarder Agreement (Draft)</h3>
   <p class="text-sm text-slate-600">Editable proposal for review by the parties; not legally approved. Edit shipment to change the service and agreement terms.</p>
@@ -126,6 +126,8 @@
 
     <div>
       <h3 class="text-sm font-medium text-slate-600 mb-1">Cartons</h3>
+      {% set tracked = leg.tracking|selectattr('carton_number')|list|length %}
+      <p class="text-xs mb-2"><span class="text-emerald-700">{{ tracked }} tracked</span> · <span class="text-amber-700">{{ leg.total_cartons - tracked }} missing tracking</span> · <a href="/shipments/{{ s.id }}/legs/{{ leg.id }}/tracking" class="text-emerald-800 underline">{{ 'Add / edit carton tracking' if can_edit and not s.cancelled else 'View carton tracking' }}</a></p>
       {% if leg.cartons %}
       <table class="w-full text-sm tabular-nums">
         <thead><tr class="text-xs text-slate-500"><th class="text-left font-normal">Cartons</th><th class="text-left font-normal">Size (cm)</th><th class="text-right font-normal">kg each</th><th class="text-right font-normal">m³</th></tr></thead>

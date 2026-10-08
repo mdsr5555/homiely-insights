@@ -102,18 +102,67 @@ def test_shipment_cost_preview_mobile_and_reference_confirmation(browser_page, d
     page.goto(f'http://localhost/shipments/new?order_id={order.id}')
     leg = page.locator('[data-leg]').first
     leg.locator('[data-freight-rate]').fill('5.5')
-    assert 'Freight USD' in leg.locator('[data-freight-result]').inner_text()
+    assert 'USD' in leg.locator('[data-freight-result]').inner_text()
     leg.locator('[data-leg-reference]').fill('MANUAL-REFERENCE')
     page.on('dialog', lambda dialog: dialog.dismiss())
     leg.locator('[data-leg-fba]').fill('FBA15K2X9QZ1')
     leg.locator('[data-fba-lookup]').click()
     page.wait_for_function("document.querySelector('[data-fba-message]').textContent.includes('reference found')")
     assert leg.locator('[data-leg-reference]').input_value() == 'MANUAL-REFERENCE'
-    page.locator('[data-pickup-choice]').select_option('yes')
-    page.locator('[name=pickup_fee]').fill('100')
+    page.locator('[name=pickup_required][value=yes]').check()
+    assert page.locator('[name=origin_address]').is_visible()
+    page.locator('[name=pickup_fee_value]').fill('100')
     page.locator('[name=platform_fee_type]').select_option('percent')
     page.locator('[name=platform_fee_value]').fill('3')
-    assert 'percentage of freight + pickup' in page.locator('[data-freight-summary]').inner_text()
-    page.locator('[data-pickup-choice]').select_option('no')
-    assert page.locator('[name=pickup_fee]').input_value() == '0'
+    assert '% of total freight' in page.locator('[data-platform-amount]').inner_text()
+    page.locator('[name=pickup_required][value=no]').check()
+    assert page.locator('[name=origin_address]').is_hidden()
+    assert page.locator('[name=pickup_fee_value]').input_value() == '100'
     assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+
+
+def test_refined_weights_inheritance_and_attributes_desktop_mobile(browser_page, db):
+    from .test_shipments import big_order
+
+    page=browser_page
+    order,sku,_=big_order(db)
+    sku.material='Rattan';sku.colour='Natural';sku.size='Large';db.commit()
+    page.goto('http://localhost/orders/new')
+    page.locator('[data-picker-button]').first.click()
+    page.locator(f'[data-value="{sku.id}"]').first.click()
+    assert page.locator('[name=line_material]').input_value()=='Rattan'
+    assert page.locator('[name=line_name]').input_value()==sku.title
+    assert page.locator('[name=line_material]').get_attribute('required') is not None
+    for width in [360,1280]:
+        page.set_viewport_size({'width':width,'height':900})
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+    page.goto(f'http://localhost/shipments/new?order_id={order.id}')
+    assert page.locator('[name=transport_mode]').input_value()=='sea'
+    assert page.locator('[name=notes]').count()==0 and page.locator('[name=freight_terms]').count()==0
+    assert page.locator('[data-freight-divisor]').count()==0
+    leg=page.locator('[data-leg]').first
+    assert 'Sea' in leg.locator('[data-inherited-mode]').inner_text()
+    assert leg.locator('[data-freight-override]').input_value()=='48.000'
+    leg.locator('[data-carton=weight]').fill('40')
+    assert leg.locator('[data-freight-override]').input_value()=='120.000'
+    leg.locator('[data-freight-override]').fill('100')
+    leg.locator('[data-carton=weight]').fill('50')
+    assert leg.locator('[data-freight-override]').input_value()=='100'
+    leg.locator('[data-reset-weight]').click()
+    assert leg.locator('[data-freight-override]').input_value()=='150.000'
+    page.locator('[name=transport_mode]').select_option('air')
+    assert 'Air' in leg.locator('[data-inherited-mode]').inner_text()
+    leg.locator('[data-freight-method]').select_option('road')
+    page.locator('[name=transport_mode]').select_option('sea')
+    assert leg.locator('[data-freight-method]').input_value()=='road'
+    leg.locator('[data-leg-destination]').select_option('private_uk')
+    assert leg.locator('[data-leg-reference]').is_hidden()
+    page.locator('[name=payment_choice]').select_option('other')
+    assert page.locator('[name=payment_other]').is_visible()
+    for width in [360,1280]:
+        page.set_viewport_size({'width':width,'height':900})
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+    # Production header fields occupy the same row at desktop width.
+    page.goto(f'http://localhost/orders/{order.id}/edit')
+    boxes=page.locator('form[method=post] > section').first.locator(':scope > div, :scope > label').evaluate_all('(nodes) => nodes.map(n => Math.round(n.getBoundingClientRect().top))')
+    assert len(boxes)==4 and len(set(boxes))==1

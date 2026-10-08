@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Refined order forms**: four equal desktop production fields; mandatory product name,
+  colour, size and material, with editable catalogue prefills and server validation.
+- **Refined shipment creation**: Sea default and inherited destination methods; shared
+  forwarder, compact pickup radios/address, payment choices with required Other wording,
+  and USD/percentage fee controls. Both new percentage fees use freight only. Notes,
+  tracking, divisor and agreement service-terms inputs are removed from creation.
+- **Automatic freight weights**: carton group totals, destination max(total gross, total
+  volumetric), automatic agreed weight until manually overridden, reset control and live
+  costs. Sea uses 6000; historical calculations and overrides remain preserved.
+- **Tracking per carton**: add/edit after saving, tracked/missing indicators, pagination,
+  existing permissions and preserved historical tracking. Carton count/size changes require
+  removing assigned tracking first. Migration `0027` adds nullable fields and constraints;
+  existing fees, notes, terms, destination forwarders and statuses stay intact.
+- **Validation**: desktop/mobile browser checks, catalogue attributes, pickup/payment rules,
+  fees, tracking, weight overrides, historical data migration and agreement rendering.
+
 - **Independent agreement downloads**: separate Supplier Agreement PDF and Word buttons,
   rendered in memory without uploads-volume writes. Failures show actionable messages and
   log only exception types and call locations. A read-only diagnostic checks both renderers

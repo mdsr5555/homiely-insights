@@ -31,7 +31,8 @@ def build(shipment, company):
             ("Contact", f.contact_person or "To be agreed"), ("Email / phone", " / ".join(x for x in [f.email, f.phone] if x) or "To be agreed")]) for f in parties],
     ]), agreement.Section("Shipment and goods", blocks=[agreement.Block("Shipment", pairs=[
         ("Shipment / order", f"{shipment.shipment_number} / {shipment.order.po_number}"),
-        ("Origin / collection", shipment.origin_address or "To be agreed in writing before collection"),
+        ("Pickup required", "Yes" if shipment.pickup_required else "No" if shipment.pickup_required is False else "To be agreed"),
+        ("Origin / collection", shipment.origin_address or "No pickup address specified"),
         ("Dispatch date", str(shipment.dispatch_date or "To be agreed")),
         ("Reference", shipment.forwarder_ref or "To be advised"),
     ])])]
@@ -50,12 +51,13 @@ def build(shipment, company):
             agreement.Block("Weight and freight", pairs=[("Gross kg", f"{cost.gross:.3f}"), ("Volumetric kg", f"{cost.volumetric:.3f}"),
                 ("Divisor", str(leg.volumetric_divisor or 6000)), ("Calculated chargeable kg", f"{cost.calculated:.3f}"),
                 ("Agreed chargeable kg", f"{cost.chargeable:.3f}"),
-                ("Basis", "Manual agreed override" if leg.agreed_chargeable_weight is not None else "For each carton: greater of gross kg or L × W × H / divisor; multiply by carton count, then sum"),
+                ("Basis", "Manual agreed override" if leg.agreed_chargeable_weight is not None else "Greater of destination total gross and volumetric weight" if leg.chargeable_basis == "total" else "For each carton: greater of gross kg or L × W × H / divisor; multiply by carton count, then sum"),
                 ("Rate USD/kg", str(leg.rate_per_kg)), ("Freight USD", f"{cost.cost:.2f}")]),
         ]))
     sections.extend([agreement.Section("Charges and payment", blocks=[agreement.Block("USD summary", pairs=[
         ("Freight subtotal", f"{costs['freight']:.2f}"), ("Pickup fee (once per shipment)", f"{costs['pickup']:.2f}"),
-        ("Platform fee basis", f"Freight + pickup = USD {costs['base']:.2f}; {shipment.platform_fee_type or 'none'} {shipment.platform_fee_value or 0}"),
+        ("Pickup fee basis", f"{shipment.pickup_fee_value or shipment.pickup_fee or 0} {'% of freight' if shipment.pickup_fee_type == 'percent' else 'USD'}"),
+        ("Platform fee basis", f"{'Freight' if shipment.platform_fee_base == 'freight' else 'Freight + pickup'} = USD {costs['base']:.2f}; {shipment.platform_fee_type or 'none'} {shipment.platform_fee_value or 0}"),
         ("Platform fee", f"{costs['platform']:.2f}"), ("Grand total USD", f"{costs['total']:.2f}"),
         ("Payment terms", shipment.payment_terms or "To be agreed in writing before collection"),
     ])]), agreement.Section("Service terms (draft)", blocks=[agreement.Block("Proposed terms", bullets=(shipment.freight_terms or DEFAULT_TERMS).splitlines())]),

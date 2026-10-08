@@ -318,6 +318,8 @@ def production_problems(order: PurchaseOrder) -> list[str]:
         missing.append("an incoterm")
     if not order.lines or any(line.unit_price is None for line in order.lines):
         missing.append("a unit price on every line")
+    if any(not all((getattr(line, name) or "").strip() for name in ("product_name", "colour", "size", "material")) for line in order.lines):
+        missing.append("product name, colour, size and material on every line")
     if order.incoterm == "DDP":
         if not order.ddp_destinations:
             missing.append("its DDP delivery destinations")

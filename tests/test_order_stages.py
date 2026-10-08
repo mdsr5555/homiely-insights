@@ -113,7 +113,8 @@ def test_asana_failure_never_blocks_the_order_and_can_be_retried(logged_in, db, 
     orange, *_ = seed(db)
     asana_on.fail = {"POST /tasks"}
     response = logged_in.post("/orders/new", data={"assignee_id": str(owner(db).id), "line_sku": [str(orange.id)],
-                                                    "line_units": ["10"]})
+                                                    "line_units": ["10"], "line_name": [orange.title],
+                                                    "line_material": ["Felt"], "line_colour": ["Orange"], "line_size": ["Large"]})
     assert response.status_code == 200  # followed the redirect to the new order
     order = db.scalar(select(PurchaseOrder))
     assert order.status == "finding_supplier" and order.asana_task_url is None

@@ -205,11 +205,15 @@ class NewOrderForm:
         line_sku: list[str] = Form([]),
         line_units: list[str] = Form([]),
         line_target: list[str] = Form([]),
+        line_name: list[str] = Form([]),
+        line_material: list[str] = Form([]),
+        line_colour: list[str] = Form([]),
+        line_size: list[str] = Form([]),
     ):
         self.values = {"assignee_id": assignee_id, "target_date": target_date, "notes": notes}
         self.token = form_token
         # Each line: SKU, units and (optionally) the target unit price in USD.
-        self.lines = LineForm(sku=line_sku, units=line_units, target=line_target)
+        self.lines = LineForm(sku=line_sku, units=line_units, target=line_target, name=line_name, material=line_material, colour=line_colour, size=line_size)
 
     def line_rows(self) -> list[dict[str, str]]:
         count = max(len(self.lines.sku), len(self.lines.units), len(self.lines.target))
@@ -218,7 +222,7 @@ class NewOrderForm:
             return values[i] if i < len(values) else ""
 
         return [
-            {"sku": cell(self.lines.sku, i), "units": cell(self.lines.units, i), "target": cell(self.lines.target, i)}
+            {"sku": cell(self.lines.sku, i), "units": cell(self.lines.units, i), "target": cell(self.lines.target, i), **{name: cell(getattr(self.lines, name), i) for name in ("name", "material", "colour", "size")}}
             for i in range(count)
         ]
 
@@ -333,7 +337,7 @@ def _line_values(order: PurchaseOrder) -> list[dict[str, str]]:
             "fr": plain_number(line.split_amazon_fr), "private": plain_number(line.split_private_uk),
             "target": plain_number(line.target_unit_price),
             # The agreement's product details: the line's own, else pre-filled from the SKU.
-            "name": line.product_name or "",
+            "name": line.product_name or ((line.sku.title or "")[:200] if line.sku else ""),
             "material": line.material or (line.sku.material if line.sku else None) or "",
             "colour": line.colour or (line.sku.colour if line.sku else None) or "",
             "size": line.size or (line.sku.size if line.sku else None) or "",
@@ -401,6 +405,7 @@ def _details_page(
             "h": header,
             "lines": lines or [dict.fromkeys(LINE_FIELDS, "")],
             "skus": skus,
+            "sku_attributes": {s.id: {"name": (s.title or "")[:200], "material": s.material or "", "colour": s.colour or "", "size": s.size or ""} for s in skus},
             "sku_labels": {s.id: label_line(s) for s in skus},
             "label_header": LABEL_HEADER,
             # The supplier picker: the chosen one (even if deactivated since) and the tags to filter by.
@@ -427,6 +432,7 @@ def _new_page(
 ):
     """The short form: a new order, or changing one that's still finding a supplier."""
     sku_ids = {int(line["sku"]) for line in lines if line.get("sku", "").isdigit()}
+    skus = _orderable_skus(db, sku_ids)
     assignee_id = int(values["assignee_id"]) if values.get("assignee_id", "").isdigit() else None
     return templates.TemplateResponse(
         request,
@@ -435,12 +441,25 @@ def _new_page(
             "order": order,
             "v": values,
             "lines": lines or [{"sku": "", "units": "", "target": ""}],
-            "skus": _orderable_skus(db, sku_ids),
+            "skus": skus,
+            "sku_attributes": {s.id: {"name": (s.title or "")[:200], "material": s.material or "", "colour": s.colour or "", "size": s.size or ""} for s in skus},
             "users": _assignable_users(db, assignee_id),
             "error": error,
         },
         status_code=400 if error else 200,
     )
+
+
+def _required_product_details(db, lines):
+    skus = {s.id: s for s in db.scalars(select(Sku).where(Sku.id.in_({line.sku_id for line in lines})))}
+    for n, line in enumerate(lines, 1):
+        sku = skus[line.sku_id]
+        for name in ("product_name", "material", "colour", "size"):
+            fallback = (sku.title or "")[:200] if name == "product_name" else getattr(sku, name)
+            value = (getattr(line, name) or fallback or "").strip()
+            if not value:
+                raise OrderError(f"Line {n}: enter {name.replace('_', ' ')} before saving the order.")
+            setattr(line, name, value)
 
 
 def _save_new(db: Session, order: PurchaseOrder, form: NewOrderForm, user: User) -> None:
@@ -466,6 +485,7 @@ def _save_new(db: Session, order: PurchaseOrder, form: NewOrderForm, user: User)
             for name in vars(line):
                 if name not in ("sku_id", "units", "target_unit_price") and getattr(line, name) is None:
                     setattr(line, name, getattr(old, name))
+    _required_product_details(db, lines)
     order.assignee_id = assignee.id
     order.assignee = assignee
     order.target_date = target_date
@@ -528,14 +548,7 @@ def _save_details(
     targets = {line.sku_id: line.target_unit_price for line in order.lines}
     for line in lines:
         line.target_unit_price = targets.get(line.sku_id)
-    # The agreement's product details, pre-filled from the SKU where left blank.
-    skus_by_id = {s.id: s for s in db.scalars(select(Sku).where(Sku.id.in_({line.sku_id for line in lines})))}
-    for line in lines:
-        sku = skus_by_id.get(line.sku_id)
-        if sku is not None:
-            line.material = line.material or sku.material
-            line.colour = line.colour or sku.colour
-            line.size = line.size or sku.size
+    _required_product_details(db, lines)
     # Delivery details for the agreement (anyone who works on orders).
     exw_free = incoterm == "EXW" and free_delivery is True
     forwarder = None
@@ -818,7 +831,7 @@ def edit_order_page(
             "target_date": dates.fmt(order.target_date),
             "notes": order.notes or "",
         }
-        rows = [{"sku": str(x.sku_id), "units": str(x.units), "target": plain_number(x.target_unit_price)} for x in order.lines]
+        rows = _line_values(order)
         return _new_page(request, db, order, values, rows)
     if order.status not in EDITABLE_DETAIL_STATUSES:
         flash(request, f"{order.status_label} orders can't be edited.", "error")

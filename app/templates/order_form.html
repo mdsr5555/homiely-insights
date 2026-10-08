@@ -24,10 +24,10 @@
   <input type="hidden" name="form_token" value="{{ form_token() }}">
 
   {# ---------------- Header ---------------- #}
-  <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
+  <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
     <div class="min-w-0">
       <span class="text-sm text-slate-600">PO number</span>
-      <div class="mt-1 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2 font-mono text-sm text-slate-700" title="Given automatically, in order, per year">
+      <div class="mt-1 h-10 flex items-center rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 font-mono text-sm text-slate-700" title="Given automatically, in order, per year">
         {{ order.po_number }}
       </div>
     </div>
@@ -64,10 +64,6 @@
         <option value="">Choose…</option>
         {% for c in currencies %}<option value="{{ c }}" {{ 'selected' if c == h.currency }}>{{ c }} ({{ symbols[c] }})</option>{% endfor %}
       </select></label>
-    {# Worked out, not typed: deposit paid date + production lead time (below), or an estimate
-       from the order date until the deposit is paid. Updates as you type. #}
-    <div class="block min-w-0"><span class="text-sm text-slate-600">Expected ready date</span>
-      <div class="mt-1 min-h-10 flex items-center rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm tabular-nums" id="ready-preview" aria-live="polite">{{ ready_text(order) or '–' }}</div></div>
   </section>
 
   {# ---------------- Lines ---------------- #}
@@ -190,6 +186,11 @@
       <label class="block min-w-0"><span class="text-sm text-slate-600">Production lead time (days from the deposit)</span>
         <input id="lead_time_days" name="lead_time_days" value="{{ h.lead_time_days }}" type="number" min="1" max="365" step="1" inputmode="numeric" placeholder="e.g. 30" class="{{ input }}">
         <span class="block text-xs text-slate-500 mt-0.5">The expected ready date is the deposit paid date plus these days.</span></label>
+    {# Worked out, not typed: deposit paid date + production lead time (below), or an estimate
+       from the order date until the deposit is paid. Updates as you type. #}
+    <div class="block min-w-0"><span class="text-sm text-slate-600">Expected ready date</span>
+      <div class="mt-1 min-h-10 flex items-center rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm tabular-nums" id="ready-preview" aria-live="polite">{{ ready_text(order) or '–' }}</div></div>
+
       <label class="block min-w-0" id="domestic-field" {{ 'hidden' if not (h.incoterm == 'EXW' and h.free_delivery == 'yes') }}>
         <span class="text-sm text-slate-600">Domestic delivery time to forwarder (business days)</span>
         <input id="domestic_delivery_days" name="domestic_delivery_days" value="{{ h.domestic_delivery_days }}" maxlength="5" placeholder="e.g. 2-3" class="{{ input }}"></label>
@@ -234,6 +235,8 @@
 
 
 
+<script type="application/json" id="sku-attributes">{{ sku_attributes|tojson }}</script>
+<script src="/static/order_attributes.js" defer></script>
 <script>
 (function () {
   const form = document.getElementById("order-form");

@@ -12,34 +12,49 @@ Both contain the same existing clauses and details. Downloads are generated in m
 they no longer depend on writing new files to the uploads volume. Previous saved attachments
 remain available. If PDF fails, Word can still be downloaded separately.
 
-On a shipment, each destination can override the shipment's forwarder and shipping method.
+Product name, colour, size and material are required when creating or editing an order.
+The catalogue fills these where available; you can edit them and complete missing details.
+Move to production shows PO number, supplier, order date and currency in one desktop row.
+
+New shipments default to Sea. Each destination inherits the shared shipping method and
+forwarder; its method can be overridden. Historical destination forwarders remain preserved.
 Choose Air, Sea, Road, Rail or Other; an Other destination needs its full address and does not
 add stock to the Coventry storage ledger. Record carton counts, dimensions and gross kg per
-carton as usual. Volumetric kg per carton is L × W × H (cm) divided by the divisor (6000 by
-default). Chargeable kg is calculated separately for each carton type as the greater of gross
-and volumetric kg, multiplied by its carton count, then summed. An optional agreed chargeable
-weight overrides billing without removing the calculated comparison. The USD/kg rate gives
-each destination's freight charge, rounded to cents.
+carton. Sea uses divisor 6000 automatically. Each carton group shows gross and volumetric
+weight; destination chargeable kg is the greater of **total gross** and **total volumetric** kg.
+Agreed kg updates automatically until you enter an override; **Use calculated weight** resets
+it. The USD/kg rate gives the destination freight charge, rounded to cents.
 
-Pickup is charged **once per shipment**, including split shipments. Select No to clear it.
-Platform fees can be None, fixed USD, or a percentage of **freight plus pickup**. They never
-compound. For example, USD 1,650 freight + USD 100 pickup + 3% (USD 52.50) = USD 1,802.50.
-Missing rates on historical shipments leave the grand total pending; they are not guessed.
-Received destination contents stay locked, but their agreed costs can still be recorded.
+Pickup required defaults to **No**. Choose **Yes** to enter the required collection address.
+Pickup and platform fees each accept USD or a percentage; both percentages apply to **freight
+only**, once per shipment. For example, USD 550 freight + 10% pickup (USD 55) + 3% platform
+(USD 16.50) = USD 621.50. Existing shipments retain their original per-carton chargeable
+calculation and freight-plus-pickup platform basis. Missing historical rates leave totals
+pending. Received destination contents stay locked, but their agreed costs can be recorded.
+Payment terms offer Before Shipment, Against Copy of Bill of Lading, On Delivery or Other;
+Other requires custom wording.
+
+Tracking is entered after saving, using **Add/edit carton tracking** on each destination.
+Every carton shows Tracked or Tracking missing, with 50 cartons per page. Existing unassigned
+tracking numbers remain visible. Remove assigned tracking before changing carton counts or
+sizes; changing gross weight does not remove tracking. Creation has no tracking inputs.
 
 The **Amazon Reference ID** is separate from the FBA Shipment ID. Entering an FBA ID or
-clicking Look up asks Amazon for the available reference using plan identifiers cached by
+clicking Lookup asks Amazon for the available reference using plan identifiers cached by
 the normal Amazon sync. If Amazon does not return a reference, enter it manually or retry
 after the next sync. The form asks before replacing an entered reference with an API value.
 
 The **Freight Forwarder Agreement (Draft)** has separate PDF and Word downloads. Edit the
-shipment to change collection address, payment terms and proposed service terms. It includes
+shipment to change collection address, payment terms and costs. Previously saved service terms
+remain in the draft; the creation form has no service-terms editor. It includes
 all destination forwarders, goods, cartons, weight calculations, rates, fees and signatures.
 Buyer details and at least one forwarder must exist, and every destination needs an agreed
 rate. Unagreed service details are explicitly marked for agreement in writing. This is an
 editable proposal for the parties to review; it has not been legally approved.
 
 Migration `0026` adds optional freight/reference fields and the Other shipment destination.
+Migration `0027` adds nullable fee, weight-basis and per-carton tracking fields while preserving
+historical fees, tracking, notes, terms and statuses.
 No new environment variables or dependencies are required. On the server, deploy and test
 **dev only** using the existing backup/build/migration workflow:
 
@@ -54,7 +69,7 @@ docker compose exec web alembic current
 The document diagnostic renders dummy PDF/Word files in memory using the container's actual
 libraries and logo access. It prints library versions and safe success/failure details.
 After deployment, download both Supplier Agreement formats and both freight draft formats
-from real dev records. Verify a split shipment, the example total, an override, and manual
+from real dev records. Verify a split shipment, the USD 621.50 example, an override, carton tracking, and manual
 Amazon reference retention. The reported production Internal Server Error cannot be assigned
 a confirmed cause from that message alone; production rendering still requires verification
 in the production container after a separately approved release.
