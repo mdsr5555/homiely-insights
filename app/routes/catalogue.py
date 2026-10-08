@@ -29,7 +29,7 @@ def listing(db,id):
     return row
 
 
-def page_query(db,q="",category="",status="",marketplace="",sort="updated",page=1,group=""):
+def page_query(db,q="",category="",status="",marketplace="",sort="updated",page=1,group="",fulfillment=""):
     # category is a deprecated compatibility argument; products have optional groups.
     statement=select(ProductVariant)
     if q:
@@ -37,10 +37,20 @@ def page_query(db,q="",category="",status="",marketplace="",sort="updated",page=
             ProductVariant.listings.any(MarketplaceListing.marketplace_sku.icontains(q,autoescape=True)),ProductVariant.identifiers.any(or_(service.ProductIdentifier.value.icontains(q,autoescape=True),service.ProductIdentifier.canonical.icontains(q,autoescape=True)))))
     if group=="none":statement=statement.where(ProductVariant.group_id.is_(None))
     elif group.isdigit():statement=statement.where(ProductVariant.group_id==int(group))
-    if status:statement=statement.where(ProductVariant.status.in_(['inactive','draft']) if status=='inactive' else ProductVariant.status==status)
-    else:statement=statement.where(ProductVariant.status!='archived')
+    amazon=(MarketplaceListing.provider=='amazon')&(MarketplaceListing.mapping_status=='confirmed')
+    active=ProductVariant.listings.any(amazon&(MarketplaceListing.listing_status=='active'))
+    inactive=ProductVariant.listings.any(amazon)&~ProductVariant.listings.any(amazon&or_(MarketplaceListing.listing_status.is_(None),MarketplaceListing.listing_status!='inactive'))
+    if status=='archived':statement=statement.where(ProductVariant.status=='archived')
+    else:
+        statement=statement.where(ProductVariant.status!='archived')
+        if status=='active':statement=statement.where(active)
+        elif status=='inactive':statement=statement.where(inactive)
+        elif status=='not-listed':statement=statement.where(~ProductVariant.listings.any(amazon))
+        elif status=='not-available':statement=statement.where(ProductVariant.listings.any(amazon),~active,~inactive)
     if marketplace=='none':statement=statement.where(~ProductVariant.listings.any())
     elif marketplace:statement=statement.where(ProductVariant.listings.any(MarketplaceListing.provider==marketplace))
+    if fulfillment in {'FBA','FBM'}:
+        statement=statement.where(ProductVariant.listings.any((MarketplaceListing.provider=='amazon')&(MarketplaceListing.mapping_status=='confirmed')&or_(MarketplaceListing.fulfillment==fulfillment,MarketplaceListing.fulfillment.is_(None)&MarketplaceListing.source_sku.has(Sku.fulfillment_channel==fulfillment))))
     count=db.scalar(select(func.count()).select_from(statement.subquery()))
     pages=max(1,(count+24)//25);page=min(max(page,1),pages)
     ordering={'sku':ProductVariant.master_sku.asc(),'name':ProductVariant.name.asc(),'updated':ProductVariant.updated_at.desc()}.get(sort,ProductVariant.updated_at.desc())
@@ -49,15 +59,15 @@ def page_query(db,q="",category="",status="",marketplace="",sort="updated",page=
 
 
 @router.get("")
-def catalogue_page(request:Request,q:str="",category:str="",status:str="",marketplace:str="",sort:str="updated",page:int=1,group:str="",view:str="",ticked:bool=False,archived:bool=False,fbm:bool=False,unlinked:bool=False,db:Session=Depends(get_db)):
+def catalogue_page(request:Request,q:str="",category:str="",status:str="",marketplace:str="",sort:str="updated",page:int=1,group:str="",fulfillment:str="",view:str="",ticked:bool=False,archived:bool=False,fbm:bool=False,unlinked:bool=False,db:Session=Depends(get_db)):
     if view=='amazon':
         from app.routes.products import amazon_listings_page
         return amazon_listings_page(request,q,ticked,archived,fbm,unlinked,db)
-    rows,count,page,pages=page_query(db,q[:200],category[:100],status,marketplace,sort,page,group)
-    def url(number):return '/catalogue?'+urlencode(dict(q=q,group=group,status=status,marketplace=marketplace,sort=sort,page=number))
+    rows,count,page,pages=page_query(db,q[:200],category[:100],status,marketplace,sort,page,group,fulfillment)
+    def url(number):return '/catalogue?'+urlencode(dict(q=q,group=group,status=status,marketplace=marketplace,sort=sort,fulfillment=fulfillment,page=number))
     return templates.TemplateResponse(request,"catalogue.html",dict(rows=rows,count=count,page=page,pages=pages,q=q,category=category,status=status,marketplace=marketplace,sort=sort,
-        statuses=("active","inactive","archived"),groups=db.scalars(select(ProductGroup).order_by(ProductGroup.name)).all(),group=group,
-        previous=url(page-1),following=url(page+1)))
+        statuses=("active","inactive","not-listed","not-available","archived"),groups=db.scalars(select(ProductGroup).order_by(ProductGroup.name)).all(),group=group,
+        fulfillment=fulfillment,previous=url(page-1),following=url(page+1)))
 
 
 @router.get("/api/products")
@@ -115,7 +125,7 @@ def claim(db,values,user,purpose):
 
 @router.post("/new")
 async def create_product(request:Request,db:Session=Depends(get_db),user=Depends(require("edit_catalogue"))):
-    values=await values_from(request)
+    values=await values_from(request);values.pop('status',None)
     if (again:=claim(db,values,user,'catalogue:new')):return again
     source_id=values.get('source_id','');source=listing(db,int(source_id)) if source_id.isdigit() else None
     try:
@@ -137,20 +147,28 @@ async def create_product(request:Request,db:Session=Depends(get_db),user=Depends
 def reconciliation(request:Request,provider:str="",mapping_status:str="unmapped",q:str="",page:int=1,db:Session=Depends(get_db)):
     statement=select(MarketplaceListing).where(or_(MarketplaceListing.source_sku_id.is_(None),MarketplaceListing.source_sku.has(Sku.is_parent.is_(False))))
     if provider:statement=statement.where(MarketplaceListing.provider==provider)
-    if mapping_status:statement=statement.where(MarketplaceListing.mapping_status==mapping_status)
+    if mapping_status=='unmapped':statement=statement.where(MarketplaceListing.variant_id.is_(None))
+    elif mapping_status:statement=statement.where(MarketplaceListing.mapping_status==mapping_status)
     if q:statement=statement.where(or_(MarketplaceListing.marketplace_sku.icontains(q[:200],autoescape=True),MarketplaceListing.title.icontains(q[:200],autoescape=True),MarketplaceListing.listing_identifier.icontains(q[:200],autoescape=True)))
     count=db.scalar(select(func.count()).select_from(statement.subquery()));pages=max(1,(count+24)//25);page=min(max(page,1),pages)
     rows=db.scalars(statement.options(selectinload(MarketplaceListing.source_sku),selectinload(MarketplaceListing.variant)).order_by(MarketplaceListing.id).offset((page-1)*25).limit(25)).all()
     variants=db.scalars(select(ProductVariant).where(ProductVariant.status!='archived').order_by(ProductVariant.master_sku)).all()
     suggested={row.id:service.suggestions(db,row) for row in rows}
     duplicates={row.id:db.scalars(select(MarketplaceListing).where(MarketplaceListing.id!=row.id,MarketplaceListing.observed_gtin==row.observed_gtin)).all() if row.observed_gtin else [] for row in rows}
-    return templates.TemplateResponse(request,'catalogue_reconcile.html',dict(rows=rows,variants=variants,suggested=suggested,duplicates=duplicates,provider=provider,mapping_status=mapping_status,q=q,page=page,pages=pages,count=count,
+    from app.routes.stock import unmapped_skus
+    inventory_exceptions=unmapped_skus(db) if mapping_status in {'','unmapped'} and provider in {'','amazon'} else []
+    return templates.TemplateResponse(request,'catalogue_reconcile.html',dict(inventory_exceptions=inventory_exceptions,rows=rows,variants=variants,suggested=suggested,duplicates=duplicates,provider=provider,mapping_status=mapping_status,q=q,page=page,pages=pages,count=count,
         previous='/catalogue/reconcile?'+urlencode(dict(provider=provider,mapping_status=mapping_status,q=q,page=page-1)),following='/catalogue/reconcile?'+urlencode(dict(provider=provider,mapping_status=mapping_status,q=q,page=page+1))))
 
 
 @router.get("/listings/new")
-def new_listing(request:Request,db:Session=Depends(get_db),user=Depends(require("manage_product_mappings"))):
-    return templates.TemplateResponse(request,'catalogue_listing_form.html',dict(v={'provider':'ebay'},error=None))
+def new_listing(request:Request,source_sku_id:int|None=None,db:Session=Depends(get_db),user=Depends(require("manage_product_mappings"))):
+    values={'provider':'ebay'}
+    if source_sku_id:
+        sku=db.get(Sku,source_sku_id)
+        if not sku or sku.is_parent or sku.catalogue_only:raise HTTPException(404,'Inventory SKU not found')
+        values=dict(provider='amazon',region='UNKNOWN',seller_account=service.AMAZON_ACCOUNT,marketplace_sku=sku.seller_sku,listing_identifier=sku.asin or '',title=sku.title or '')
+    return templates.TemplateResponse(request,'catalogue_listing_form.html',dict(v=values,error=None))
 
 
 @router.post("/listings/new")
@@ -158,7 +176,11 @@ async def create_listing(request:Request,db:Session=Depends(get_db),user=Depends
     values=await values_from(request)
     if (again:=claim(db,values,user,'catalogue:listing')):return again
     try:
-        row=service.upsert_listing(db,values,user)
+        amazon=values.get('provider','').strip().lower()=='amazon'
+        if amazon:
+            source=db.scalar(select(Sku).where(Sku.seller_sku==values.get('marketplace_sku','').strip())) if values.get('seller_account','').strip()==service.AMAZON_ACCOUNT else None
+            values['listing_status']=source.listing_status if source else None
+        row=service.upsert_listing(db,values,user,observed=amazon)
         if row.provider=='amazon' and row.seller_account==service.AMAZON_ACCOUNT:
             sku=db.scalar(select(Sku).where(Sku.seller_sku==row.marketplace_sku))
             if sku and sku.is_parent:raise service.CatalogueError('Parents are not sellable listings.')
@@ -271,6 +293,7 @@ async def edit_product(variant_id:int,request:Request,db:Session=Depends(get_db)
     values=await values_from(request)
     if (again:=claim(db,values,user,f'catalogue:edit:{variant_id}')):return again
     row=variant(db,variant_id,True)
+    values['status']=row.status
     try:
         service.save_variant(db,values,user,row);idempotency.done(db,values.get('form_token'),f'/catalogue/{row.id}');db.commit()
     except (service.CatalogueError,IntegrityError) as exc:
@@ -297,3 +320,13 @@ def product_details(variant_id:int,request:Request,db:Session=Depends(get_db)):
     historical_listings=select(ProductMappingHistory.listing_id).where(ProductMappingHistory.variant_id==row.id,ProductMappingHistory.listing_id.is_not(None))
     history=db.scalars(select(ProductMappingHistory).where(or_(ProductMappingHistory.variant_id==row.id,ProductMappingHistory.listing_id.in_([l.id for l in row.listings]),ProductMappingHistory.listing_id.in_(historical_listings))).order_by(ProductMappingHistory.id.desc()).limit(100)).all()
     return templates.TemplateResponse(request,'catalogue_detail.html',dict(p=row,skus=skus,stock=stock,storage=storage_units(db,ids),shipments=shipments,history=history,attributes=json.loads(row.attributes)))
+
+
+@router.post('/{variant_id}/restore')
+def restore_product(variant_id:int,db:Session=Depends(get_db),user=Depends(require('edit_catalogue'))):
+    row=variant(db,variant_id,True)
+    if row.status=='archived':
+        before=service.snapshot(row);row.status='active';row.version+=1
+        service.ensure_order_sku(db,row)
+        service.audit(db,'product_restored',user,row,before=before,after=service.snapshot(row))
+    return RedirectResponse(f'/catalogue/{row.id}',303)

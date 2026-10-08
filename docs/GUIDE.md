@@ -315,7 +315,8 @@ settings gear for editing, marketplace links, Stock visibility and archive. Prod
 can view; administrators manage products. Inventory managers have no Products access.
 They still open a SKU's page from its Stock card, an order or a shipment.
 
-Choose **Amazon listings** within Products for the existing Amazon-specific controls below.
+Amazon listings remain in marketplace settings/linking. Old Amazon Products URLs retain
+the following legacy listing controls for compatibility; there is no separate listings tab.
 
 Every SKU listed on Amazon UK, active or inactive (inactive ones are greyed out and marked).
 One row per SKU: picture, SKU, Amazon title, an **FBA** (Amazon ships it) or **FBM** (you ship
@@ -1777,17 +1778,18 @@ again. To revoke it: the same GitHub page → the token → **Delete**.
 
 ## Master Product Catalogue
 
-Open **Products** for the Master Product list. The **Amazon listings** view on the same
-page retains FBA/FBM filters, seller SKUs, ASINs, stock and archived listing controls.
+Open **Products** for the Master Product list. The **Amazon Listings** tab has been removed. Use **All Products / FBA / FBM** to filter
+Master Products by verified Amazon connections. Products connected to both types appear
+in both filters; products with no Amazon connection remain in All Products.
 Unmapped listings are marked **Unlinked**; use **Unlinked only** to review them.
 Old Amazon Products URLs redirect to this view with their filters preserved.
 Each Master SKU is an independent product; Product Groups are optional labels only.
 
 **Add Product** asks for name, unique Master SKU, optional barcode, group, colour,
-weight/dimensions, image URL, Show in Stock and Active/Inactive status. Create a group in the
+weight/dimensions, image URL, Show in Stock. There is no manual product status control. Create a group in the
 same form or select an existing one; selecting a group does not share or overwrite product
 attributes. Supplied barcodes are validated and leading zeros preserved. Changing/removing
-an existing barcode asks for an audit reason. Archive retains records; edit to restore.
+an existing barcode asks for an audit reason. Archive retains records; use Restore Product in the settings gear to restore.
 Old family/category/packaging metadata is preserved but removed from the normal interface.
 
 Open the row's **Product Settings** gear, then **Manage Marketplace Links**. Choose
@@ -1833,3 +1835,27 @@ publishing remain future work. Administrators manage products/links; read-only u
 Inventory Manager access to other modules is unchanged and Returns remains restricted.
 
 The authoritative architecture is [PLAN.md section 14](../PLAN.md#14-master-product-catalogue-authoritative-architecture).
+
+
+### Products and Stock refinements
+
+Your saved product names, Master SKUs, GTINs, groups, visibility and confirmed connections
+are preserved. Status is derived from Amazon listing data: any active connection means
+Active (no badge); all inactive means Inactive; missing status means Not Available; no
+Amazon connection means Not Listed. Archive is a separate internal action.
+
+Review Links is for new, unlinked marketplace observations. When none exist it says
+**All marketplace listings are linked.** Unresolved actual inventory appears there too,
+including observations not yet present in a listings report. Inventory identity uses
+confirmed scoped seller-SKU links and known physical pools; it never guesses from FBA-
+prefixes or names. Stock warnings count genuine unresolved inventory SKUs, rather than
+all legacy unbridged listing/sales records.
+
+Click a Master SKU on Stock to open its product; inventory managers retain their existing
+read-only SKU access. Card quantities and forecasts remain unchanged. Find forecast,
+confidence and stock-status explanations in **Help & Guide** in your avatar/profile menu.
+This page contains application guidance, independently of legal terms/privacy policies.
+
+For a read-only deployment check, run `docker compose exec web python -m
+scripts.check_product_mapping` in the dev environment. It prints counts and a saved-data
+fingerprint, without listing product details. This refinement needs no database migration.

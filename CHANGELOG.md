@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Products/Stock refinements**: remove the Amazon Listings tab, add confirmed FBA/FBM
+  filtering, derive displayed status from Amazon, remove editable lifecycle status and
+  retain separate archive/restore. Manually maintained products and mappings are preserved.
+- **Consistent inventory reconciliation**: read-only scoped link/physical-pool resolution
+  fixes missing legacy-bridge warnings; only real unresolved inventory counts. Review Links
+  includes corresponding inventory exceptions. No guessed or automatically persisted links.
+- **Cleaner Stock and help**: Master SKUs link directly to products; redundant labels/links
+  and forecast footer removed. Help & Guide is available in the signed-in profile menu.
+  A read-only saved-data/count diagnostic supports deployment validation. No schema changes.
+
 - **Unified Products UI**: one Products navigation destination, a compact Master Product
   list and retained Amazon listing view (FBA/FBM, unlinked, inventory and archive controls).
   Existing Amazon Products URLs redirect with filters preserved. Row/detail actions use

@@ -123,6 +123,7 @@
               <div class="text-xs text-slate-500">{{ me.role_label }}</div>
               <div class="text-xs text-slate-500 truncate">{{ me.email }}</div>
             </div>
+            <a href="/help" class="flex items-center gap-2 px-2 py-2.5 rounded-lg hover:bg-slate-100">{{ icon('file-text', 'w-4 h-4', 'text-slate-500') }} Help &amp; Guide</a>
             {% if can(me, 'settings') %}
             <a href="/settings" {{ 'aria-current=page' if path.startswith('/settings') }}
                class="flex items-center gap-2 px-2 py-2.5 rounded-lg hover:bg-slate-100 {{ 'bg-emerald-50 text-emerald-800 font-medium' if path.startswith('/settings') }}">

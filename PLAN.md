@@ -578,7 +578,7 @@ This simplified architecture supersedes the first catalogue implementation and e
 statements that Stock is primarily a list of ticked Amazon seller SKUs.
 
 Implemented on dev: simple product CRUD/archive, optional groups, GTIN validation, master
-stock visibility, direct Amazon/eBay links, manual reconciliation, Amazon stock association,
+stock visibility, Amazon-derived display status, direct Amazon/eBay links, manual reconciliation, Amazon stock association,
 master-only purchase-order/inbound shipment selection, compatible identity snapshots, and a scoped Amazon/eBay customer-identity resolver.
 Verification covers migrations, old integrations, permissions and responsive forms. No
 external marketplace writes, automatic uncertain mappings or cross-channel stock publishing.
@@ -586,22 +586,22 @@ external marketplace writes, automatic uncertain mappings or cross-channel stock
 ### Navigation, forms and roles
 
 One Products navigation destination opens /catalogue. Master Products are the default;
-Amazon listings (including Unlinked, FBA/FBM and archived filters) are an in-page view at
-/catalogue?view=amazon. Old /products URLs redirect to that view preserving filters.
+There is no Amazon Listings tab. Marketplace linking/settings retain imported observations.
+Master Products has All Products/FBA/FBM filtering using confirmed Amazon connections; a
+product with both types appears in both filters. Legacy /products and view=amazon URLs
+remain compatible but are not separate navigation entries.
 The original Amazon listing functionality and SKU URLs, imports, FBA/FBM filters, ASIN/FNSKU data and
 API authentication remain. SKU details retain the original Amazon SKU where it differs.
 
 Add/Edit Product fields: name, unique uppercase Master SKU, GTIN/barcode, optional Product
-Group, optional colour, weight/unit, dimensions/unit, image URL, Show in Stock and Active/
-Inactive status. Archive is a separate non-destructive action; edit an archived product to
-restore it. Historical Draft values are displayed as Inactive. Barcode is optional; supplied
+Group, optional colour, weight/unit, dimensions/unit, image URL and Show in Stock. Listing status is not manually editable. Archive is a separate non-destructive action; use Restore Product in its settings to restore it. Historical lifecycle values remain preserved; listing display status comes from Amazon. Barcode is optional; supplied
 barcodes retain leading zeros and require GTIN-8/12/13/14 check digits. Changing/removing
 an existing barcode requires an audit reason, shown only when the barcode changes. Internal
 IDs and retained legacy family/packaging metadata are not exposed as product-form sections.
 
 Products list: compact name/image, Master SKU, GTIN, Amazon/eBay connection status and one
 gear per row. Optional groups remain filterable. Search covers names, Master SKUs, barcodes
-and marketplace SKUs. Filter by group, status and connection; sort/page using existing
+and marketplace SKUs. Filter by group, Amazon-derived status, fulfilment and connection; sort/page using existing
 Jinja/forms/menu components. The gear exposes Edit Product, Manage Marketplace Links,
 Stock Visibility and Archive, with the Show in Stock toggle inside. Product details use the
 same gear with consistent icon size, hover/focus tooltip, keyboard focus and confirmations.
@@ -742,3 +742,47 @@ Future only: eBay API/customer-order ingestion (currently only Amazon customer-s
 aggregates exist), binary image uploads, warehouse/location/reservation expansion and
 explicitly authorised external stock publishing. Product Group rename/delete UI and removal
 of deprecated physical family/identifier data are separate future changes, not prerequisites.
+
+
+### Current Stock reconciliation and guidance refinements
+
+All manually maintained product names, SKUs, GTINs, groups, visibility and confirmed links
+are preserved. These refinements require no migration and do not regenerate products.
+Internal lifecycle status remains stored for compatibility and archive/restore; public
+Amazon display status is derived from confirmed Amazon observations: any Active -> Active,
+all explicitly Inactive -> Inactive, mixed/unavailable -> Not Available, no Amazon links ->
+Not Listed. Stock availability never supplies listing status. Form POSTs preserve existing
+internal lifecycle status; archiving/restoring is a separate audited administrator action.
+
+Stock and Review Links use the same read-only inventory identity resolver. For each actual
+latest inventory SKU/marketplace it checks exact original Amazon seller SKU, the configured
+seller account and region (legacy UNKNOWN only if that region has no observation), then
+legacy bridge compatibility if no listing observations exist. Explicit unlinked or foreign
+regional/account observations cannot be silently superseded by a stale bridge. A verified
+unique FNSKU pool within a region can resolve inventory aliases without creating links.
+Neither SKU prefixes, product names nor ASIN equality establish inventory ownership.
+Ambiguous pools stay unresolved. Available/reserved/inbound/unfulfillable and existing
+pool deduplication and forecasting functions are unchanged; identities are resolved before
+presentation. The warning counts distinct unresolved SKUs with actual snapshots, not
+listing-only or customer-sales-only SKUs. Raw inventory is retained and refresh cannot
+rewrite confirmed mappings or manually maintained product metadata.
+
+Review Links defaults to unmapped marketplace observations, includes corresponding actual
+unresolved inventory records even without observations, and permits explicit local listing
+identity review followed by the existing audited link/create workflow. No products or
+mappings are automatically created. An empty, unfiltered review says "All marketplace
+listings are linked." Newly imported unlinked listings continue to appear there.
+
+Stock cards keep name/SKU, real quantities and existing forecasting information, without
+Master Product/group labels or a separate Product Details action. Product-authorised roles
+click Master SKU directly to /catalogue/{id}; inventory managers retain read-only SKU URLs
+under existing permissions. Forecast explanations move to /help (Help & Guide), available
+to all signed-in roles in the profile menu; the shared explanation remains available on
+SKU pages. Stock has a small help link rather than a repeated explanatory footer.
+
+Verification: before/after deployment, `docker compose exec web python -m
+scripts.check_product_mapping` prints read-only product/link counts, actual unmapped count
+and a deterministic saved-data fingerprint without exposing product names or credentials.
+The local workspace has no configured live database; tests cover saved-data preservation
+and the 44-alias missing-bridge scenario, while the deployed count must be checked on dev.
+Future guidance content and live eBay integration remain planned.

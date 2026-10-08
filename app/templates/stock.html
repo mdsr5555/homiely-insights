@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import sync_status, sku_heading, market, confidence_badge, status_dot, channel_sales_table %}
+{% from "_macros.html" import sync_status, sku_heading, market, confidence_badge, status_dot, channel_sales_table with context %}
 {% from "_icons.html" import icon %}
 {% block title %}Stock · Homiely Insights{% endblock %}
 {% block content %}
@@ -70,7 +70,7 @@
     <section class="min-w-0 rounded-xl bg-white border border-slate-200 p-3 sm:p-4 {{ 'opacity-70' if sku.listing_status == 'inactive' }}">
       <div class="flex items-start gap-2 mb-3">
         {% call sku_heading(sku) %}
-          {% if card.master %}Master Product{% else %}Unmapped | ASIN <span class="font-mono">{{ sku.asin or '–' }}</span>{% endif %}
+          {% if not card.master %}Unmapped | ASIN <span class="font-mono">{{ sku.asin or '–' }}</span>{% endif %}
           {% if sku.fnsku in shared %}
           · <span title="Same barcode (FNSKU), same stock">shares stock with {{ shared[sku.fnsku]|reject('equalto', sku.seller_sku)|join(', ') }}</span>
           {% endif %}
@@ -79,7 +79,7 @@
         <span class="mt-1">{{ status_dot(st, "w-3.5 h-3.5") }}</span>
       </div>
 
-      {% if card.master and can(me,'products') %}<a href="/catalogue/{{ card.master.id }}" class="inline-block text-xs text-emerald-800 underline mb-2">Product details</a>{% endif %}
+
       {% for code, s in card.stock.items() %}
       <h3 class="text-xs font-medium text-slate-500 mb-1.5">Amazon FBA{% if card.stock|length > 1 %} · {{ market(code) }}{% endif %}</h3>
       <div class="grid grid-cols-3 sm:grid-cols-4 gap-1.5 mb-3">
@@ -95,7 +95,7 @@
         {{ figure("Production", "On in-production and ready-for-shipment purchase orders, not yet on a shipment destination (or DDP delivery destination). Orders still finding a supplier don't count. Click to see the orders.", card.production|num, href=("/orders?master_product_id=" ~ card.master.id ~ "&open=1") if card.master else ("/orders?sku_id=" ~ sku.id ~ "&open=1")) }}
       </div>
       {% if card.pools %}<p class="text-xs text-slate-500 mb-3">{% for pool in card.pools %}Amazon {{ pool.marketplace }} FBA: <span class="font-mono break-all">{{ pool.fnsku or pool.seller_sku }}</span>{{ '; ' if not loop.last }}{% endfor %}</p>{% endif %}
-      <h3 class="text-xs font-medium text-slate-500 mb-1.5">Forecast ({{ forecast_days }} days)<a href="#forecast-note" class="text-slate-400 no-underline" title="How this is worked out">*</a></h3>
+      <h3 class="text-xs font-medium text-slate-500 mb-1.5">Forecast ({{ forecast_days }} days)<a href="/help#forecast" class="text-slate-400 no-underline" title="How this is worked out">*</a></h3>
       <div class="flex flex-wrap items-center gap-x-2 gap-y-1 mb-3">
         <span class="text-lg font-semibold tabular-nums">{{ card.forecast.units|num }}</span>
         <span class="text-sm text-slate-600">units expected to sell</span>
@@ -111,8 +111,5 @@
 {% if editor %}
 <p class="text-sm text-slate-500 mt-4"><a href="/catalogue" class="text-emerald-700 underline">Change Show in Stock</a></p>
 {% endif %}
-<div id="forecast-note" class="mt-6 text-xs text-slate-500 leading-relaxed">
-  <span class="font-medium">*</span> {% include "_forecast_note.html" %}
-</div>
 {% endif %}
 {% endblock %}

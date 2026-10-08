@@ -17,7 +17,7 @@
 <div class="grid grid-cols-[1fr_auto] gap-2">{{ field('weight','Weight (optional)',v,input,false,'number') }}<label><span class="text-sm text-slate-600">Unit</span><select name="weight_unit" class="{{ input }}">{% for u in units.weight_unit %}<option {{ 'selected' if u==(v.get('weight_unit') or 'kg') }}>{{ u }}</option>{% endfor %}</select></label></div>
 <div class="grid grid-cols-4 gap-2">{% for key in ['length','width','height'] %}{{ field(key,key|title,v,input,false,'number') }}{% endfor %}<label><span class="text-sm text-slate-600">Unit</span><select name="dimension_unit" class="{{ input }}">{% for u in units.dimension_unit %}<option {{ 'selected' if u==(v.get('dimension_unit') or 'cm') }}>{{ u }}</option>{% endfor %}</select></label></div>
 {{ field('images','Product Image URL (optional)',v,input,limit=2000) }}
-<label><span class="text-sm text-slate-600">Product Status</span><select name="status" class="{{ input }}">{% for value in statuses %}<option value="{{ value }}" {{ 'selected' if value==v.get('status','active') }}>{{ value|title }}</option>{% endfor %}</select></label>
+
 <label class="flex items-center gap-2"><input type="hidden" name="show_in_stock" value="no"><input type="checkbox" name="show_in_stock" value="yes" {{ 'checked' if v.get('show_in_stock',true) in [true,'yes','true','1','on'] }} class="h-5 w-5 accent-emerald-600"><span class="text-sm">Show in Stock</span></label>
 {% if product and product.gtin %}<div data-barcode-correction hidden>{{ field('correction_reason','Reason for barcode correction',v,input,limit=500) }}</div>{% endif %}
 {% if source %}{{ field('mapping_reason','Reason if listing barcode conflicts',v,input,limit=500) }}{% endif %}

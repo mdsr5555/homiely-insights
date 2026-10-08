@@ -54,7 +54,7 @@
 <div class="flex items-start gap-3 min-w-0 flex-1">
   {{ sku_image(sku, "w-12 h-12 sm:w-14 sm:h-14") }}
   <div class="min-w-0 flex-1">
-    <a href="/skus/{{ sku.id }}" class="font-semibold font-mono break-all hover:underline">{{ sku.seller_sku }}</a>
+    <a href="{{ sku.product_url if sku.product_url and can(me,'products') else ('/skus/' ~ sku.id) }}" class="font-semibold font-mono break-all hover:underline">{{ sku.seller_sku }}</a>
     {% if sku.listing_status == 'inactive' %}<span class="ml-1 align-middle inline-block rounded-full bg-slate-200 text-slate-600 text-[11px] px-2 py-0.5">Inactive</span>{% endif %}
     <p class="text-sm text-slate-500 truncate" title="{{ sku.title or '' }}">{{ sku.title or 'No title' }}</p>
     <div class="text-xs text-slate-500 mt-0.5">{{ caller() }}</div>

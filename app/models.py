@@ -1368,6 +1368,15 @@ class MasterProduct(Base):
 
 class ProductVariant(Base):
     __tablename__ = "product_variants"
+
+    @property
+    def amazon_status(self):
+        listings=[l for l in self.listings if l.provider=='amazon' and l.mapping_status=='confirmed']
+        if not listings:return 'Not Listed'
+        statuses=[(l.listing_status or '').lower() for l in listings]
+        if 'active' in statuses:return 'Active'
+        if all(status=='inactive' for status in statuses):return 'Inactive'
+        return 'Not Available'
     __table_args__ = (
         CheckConstraint("master_sku = upper(master_sku)", name="master_sku_uppercase"),
         CheckConstraint("pack_qty > 0", name="variant_pack_positive"),

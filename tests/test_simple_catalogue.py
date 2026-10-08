@@ -35,9 +35,9 @@ def test_independent_products_optional_groups_and_simple_form(logged_in,db):
     assert db.scalar(select(func.count(ProductGroup.id)))==1
     assert p.barcode=='036000291452' and p.barcode_canonical=='00036000291452'
     page=logged_in.get(f'/catalogue/{p.id}/edit').text
-    for field in ('master_sku','gtin','group_id','new_group','colour','weight','length','width','height','show_in_stock','status'):
+    for field in ('master_sku','gtin','group_id','new_group','colour','weight','length','width','height','show_in_stock'):
         assert f'name="{field}"' in page
-    for field in ('family_id','family_name','category','subcategory','pack_qty','attributes','material','packaging_weight'):
+    for field in ('status','family_id','family_name','category','subcategory','pack_qty','attributes','material','packaging_weight'):
         assert f'name="{field}"' not in page
     assert 'Internal ID' not in page and 'Variants and Identifiers' not in page
     assert 'MASTER' in logged_in.get(f'/catalogue?group={p.group_id}').text
@@ -45,7 +45,7 @@ def test_independent_products_optional_groups_and_simple_form(logged_in,db):
     data=dict(master_sku=p.master_sku,name=p.name,gtin=p.gtin,version=str(p.version),status='inactive',show_in_stock='no',group_id=str(p.group_id))
     assert logged_in.post(f'/catalogue/{p.id}/edit',data=data,follow_redirects=False).status_code==303
     db.expire_all();p=db.get(ProductVariant,p.id)
-    assert p.weight==1.5 and p.length==20 and p.status=='inactive' and not p.show_in_stock
+    assert p.weight==1.5 and p.length==20 and p.status=='active' and not p.show_in_stock
     assert other.status=='active'
 
 
@@ -227,5 +227,5 @@ def test_unmapped_customer_only_sku_is_available_for_review(logged_in,db):
     sale=SimpleNamespace(seller_sku='FBA-NOT-LISTED',asin='B012345678',day=date(2026,9,1),units=2,orders=1,revenue=10,currency='GBP')
     _store_sales('UK',date(2026,9,1),date(2026,9,2),[sale])
     assert 'FBA-NOT-LISTED' in logged_in.get('/catalogue/reconcile').text
-    assert 'FBA-NOT-LISTED' in logged_in.get('/stock?view=unmapped').text
+    assert 'FBA-NOT-LISTED' not in logged_in.get('/stock?view=unmapped').text
     assert db.scalar(select(DailySales)).master_variant_id is None

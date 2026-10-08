@@ -99,8 +99,10 @@ def legacy_stock_page(request: Request, q: str = "", sort: str = "low", db: Sess
 
 
 def unmapped_skus(db,search=''):
-    statement=select(Sku).where(Sku.master_variant_id.is_(None),Sku.catalogue_only.is_(False),Sku.is_parent.is_(False),
-        or_(Sku.listing_status.is_not(None),Sku.id.in_(select(InventorySnapshot.sku_id)),Sku.id.in_(select(DailySales.sku_id))))
+    from app.services.product_identity import inventory_identities
+    rows=latest_stock(db);identities=inventory_identities(db,rows)
+    ids={r.sku_id for r in rows if identities[(r.sku_id,r.marketplace)] is None}
+    statement=select(Sku).where(Sku.id.in_(ids),Sku.catalogue_only.is_(False),Sku.is_parent.is_(False))
     if search:statement=statement.where(or_(Sku.seller_sku.icontains(search,autoescape=True),Sku.title.icontains(search,autoescape=True)))
     return list(db.scalars(statement.order_by(Sku.seller_sku)))
 
@@ -121,19 +123,21 @@ def stock_page(request:Request,q:str='',sort:str='low',view:str='',db:Session=De
     # Every physical Amazon pool is selected once before grouping, even if old mappings
     # contain conflicts. Separate regions remain separate and no stock is invented.
     all_pool_rows=latest_stock(db)
-    owners={s.id:s.master_variant_id for s in db.scalars(select(Sku).where(Sku.master_variant_id.is_not(None)))}
-    pools=defaultdict(list);conflicts=set();pool_products=defaultdict(set)
+    from app.services.product_identity import inventory_identities
+    owners=inventory_identities(db,all_pool_rows)
+    pools=defaultdict(list);pool_products=defaultdict(set)
     for row in all_pool_rows:
-        if owners.get(row.sku_id):pool_products[(row.fnsku or row.seller_sku,row.marketplace)].add(owners[row.sku_id])
-    conflicts={key for key,owners_ in pool_products.items() if len(owners_)>1}
+        owner=owners[(row.sku_id,row.marketplace)]
+        if owner:pool_products[(row.fnsku or row.seller_sku,row.marketplace)].add(owner)
+        # Confirmed listing-only relationships must also supply sales/forecasts, without
+        # modifying the persistent legacy bridge or counting a source twice.
+        if owner in product_ids and row.sku_id not in [s.id for s in by_product[owner]]:
+            source=db.get(Sku,row.sku_id);by_product[owner].append(source)
+            if row.sku_id not in ids:ids.append(row.sku_id)
+    conflicts={key for key,values in pool_products.items() if len(values)>1}
     for row in dedupe_pools(all_pool_rows):
-        owner=owners.get(row.sku_id)
+        owner=owners[(row.sku_id,row.marketplace)]
         if owner:pools[owner].append(row)
-        else:
-            # A mapped alias can identify a shared physical pool reported under an
-            # unmapped seller SKU. Choosing it does not create a new mapping.
-            matches=pool_products.get((row.fnsku or row.seller_sku,row.marketplace),set())
-            if len(matches)==1:pools[next(iter(matches))].append(row)
     rates=sales_rates(db,ids,today);predicted=forecasts(db,ids,today,STOCK_TAB_FORECAST_DAYS)
     production=production_units(db,ids);storage=storage_units(db,ids);transit=transit_units(db,ids)
     channel_sales=sales_by_channel(db,ids,today);cards=[];master_sales={}
@@ -149,7 +153,7 @@ def stock_page(request:Request,q:str='',sort:str='low',view:str='',db:Session=De
         status=stock_status(pipeline_units(base.available,base.reserved,base.inbound,**totals),rate,today)
         proxy=SimpleNamespace(id=representative.id if representative else 0,seller_sku=p.master_sku,title=p.name,
             image_url=p.image_urls[0] if p.image_urls else (representative.image_url if representative else None),
-            listing_status=p.status,asin=representative.asin if representative else None,fnsku=representative.fnsku if representative else None)
+            listing_status=p.amazon_status.lower(),product_url=f'/catalogue/{p.id}',asin=representative.asin if representative else None,fnsku=representative.fnsku if representative else None)
         # Existing per-SKU forecasts and sales are summed, not re-trained or overwritten.
         totals_by_channel={channel:{period:sum(channel_sales[id_][channel][period] for id_ in source_ids) for period in next(iter(channel_sales.values()))[channel]} for channel in next(iter(channel_sales.values()))} if source_ids else {channel:dict.fromkeys(PERIODS,0) for channel in CHANNELS}
         master_sales[proxy.id]=totals_by_channel
