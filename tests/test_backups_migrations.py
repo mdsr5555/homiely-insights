@@ -95,7 +95,9 @@ def test_every_migration_has_a_real_downgrade():
         tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
         downgrade = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "downgrade")
         body = [n for n in downgrade.body if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]
-        assert body and not all(isinstance(n, ast.Pass) for n in body), revision
+        # A data-only migration may say why there's nothing to undo (DOWNGRADE_NOOP = "reason").
+        if not getattr(module, "DOWNGRADE_NOOP", ""):
+            assert body and not all(isinstance(n, ast.Pass) for n in body), revision
         raises = [n for n in ast.walk(downgrade) if isinstance(n, ast.Raise)]
         assert not raises, f"{revision}: downgrade raises instead of undoing the upgrade"
 

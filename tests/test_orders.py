@@ -460,7 +460,7 @@ def test_orders_list_search_and_filters(logged_in, db):
 
     html = logged_in.get("/orders").text
     assert html.index("PO-2026-002") < html.index("PO-2026-001")  # newest first
-    assert "$200.00" in html and f"Ready 15/11/{local_today().year}" in html and "In production" in html
+    assert "$200.00" in html and f"Ready ≈ 15/11/{local_today().year}" in html and "In production" in html
     options = html.split('name="status"')[1].split("</select>")[0]
     assert [label for label in ["Finding supplier", "In production", "Ready for shipment", "Shipped", "Completed", "Cancelled", "Draft"]
             if f">{label}</option>" in options] == ["Finding supplier", "In production", "Ready for shipment", "Completed", "Cancelled"]
@@ -507,7 +507,7 @@ def test_production_shows_on_stock_cards_and_counts_in_the_pipeline(logged_in, d
     assert "Based on 1,334 units" in page  # 1,234 at Amazon + 100 in production (not the 500 planned)
     open_orders = page.split('id="open-orders"')[1].split("</section>")[0]
     assert f'href="/orders/{order.id}"' in open_orders and "100 units" in open_orders
-    assert "In production" in open_orders and f"Ready 15/11/{local_today().year}" in open_orders
+    assert "In production" in open_orders and f"Ready ≈ 15/11/{local_today().year}" in open_orders
     assert f'href="/orders/{planned.id}"' in open_orders and "Planned (finding supplier)" in open_orders
 
     linked = logged_in.get("/orders", params={"sku_id": orange.id, "open": "true"}).text
@@ -526,7 +526,7 @@ def test_inventory_managers_run_any_order_but_not_its_money_or_deletes(as_manage
     html = as_manager.get("/orders").text
     assert "PO-2026-001" in html and 'href="/orders/new"' in html  # anyone can start an order
     page = as_manager.get(f"/orders/{in_production.id}").text
-    assert "Mark ready for shipment" in page and f"/orders/{in_production.id}/edit" in page and "Attach</button>" in page
+    assert "Mark ready for shipment" in page and f"/orders/{in_production.id}/edit" in page and " Upload</button>" in page
     assert "Cancel order" not in page and "status-dialog" not in page and "delete-dialog" not in page
     assert "Move to production" in as_manager.get(f"/orders/{others.id}").text  # any order, not only theirs
 

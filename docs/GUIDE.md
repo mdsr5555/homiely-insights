@@ -285,8 +285,10 @@ open the order.
 - the **supplier**: tap it, then type part of the name or company, or pick a tag at the top
   right to see only those suppliers (each shows its company, city / country and tags; only
   active goods suppliers are listed). New suppliers are added from the Suppliers menu.
-- the **order date** (today), **currency** (USD unless you change it) and **expected ready
-  date** (type the date the supplier gives you). Every price shows its currency symbol inside
+- the **order date** (today), **currency** (USD unless you change it) and calculated **expected ready
+  date**. This is the deposit paid date plus production lead time. Until the deposit is paid,
+  it shows approximately the order date plus lead time, marked as estimated. Entering the deposit
+  date updates the preview immediately; saving updates the order, SKU pages and Asana. Every price shows its currency symbol inside
   the box;
 - the **lines**: SKU, units and **unit price** for each, plus optional carton details and the
   **planned split** between Amazon UK, Amazon FR and Private UK (it can't add up to more than
@@ -304,9 +306,9 @@ open the order.
   and the balance can't be paid before the deposit. Also: a **sample cost** (blank means N/A;
   otherwise added to the order total like the fees) and when the **balance is due** (before
   shipment, against a copy of the B/L, or on delivery);
-- **production lead time** in days from the deposit (filled in from the expected ready date
-  minus the order date; change it if the supplier said otherwise) and, optionally, the
-  **domestic delivery time** to the forwarder in business days (e.g. 2-3);
+- **production lead time** in days from the deposit (enter the supplier's agreed number of days).
+  The optional **domestic delivery time to forwarder** in business days (e.g. 2-3) appears only
+  for EXW with free delivery Yes. Choosing No or another incoterm clears it;
 - **delivery terms**: the **incoterm** (required):
   - **EXW**: we collect from the supplier and arrange freight. Also asks whether the supplier
     delivers free to our freight forwarder in China; if so, choose **our freight forwarder in
@@ -371,6 +373,8 @@ admins can still change them, inventory managers see them read-only (and can't a
 SKUs, since a new SKU would need a price). Everything else (units, split, cartons, dates,
 notes, DDP delivery destinations) anyone can change. A delivery destination that's been
 received can't change.
+
+**Attachments**: drag PDF, JPG or PNG files into the drop zone, or press **Choose files** (up to 10 MB each). Check the selected names and sizes, remove unwanted files with ×, then press **Upload**. A progress bar shows the transfer. Uploaded rows show file type, name, size, uploaded by/date, and a download icon. Admins and super admins also see the delete icon. Validation errors keep your selection for correction and retry.
 
 **Cancel order** (admins and super admins) works on orders finding a supplier or in production
 with no shipments.
@@ -446,8 +450,8 @@ panel:
 1. **The checklist** shows everything the agreement needs, with a **Fix** link to where each
    one is filled in: the supplier's business registration number, address and authorised
    representative (on the supplier's form); the **company profile** (Settings); the product
-   name, colour, size and material of every line; unit prices; carton details (units per
-   carton, size, gross weight); the deposit; the production lead time; and for FOB the port
+   name, colour, size and material of every line; unit prices;
+   the deposit; the production lead time; and for FOB the port
    of loading. **Generate** stays off until all are done. Warnings (a registration number
    that isn't a Chinese USCC's 18 characters, a SKU without a known barcode) are shown but
    don't block.
@@ -493,6 +497,10 @@ aren't on a shipment yet appear in the **Production** box on the Stock card (tap
 those orders) and count towards days left and the stock status. Once units are on a shipment
 they count as **Transit** instead.
 
+Carton details are optional on orders and never block the agreement. Missing details say: "Carton quantity, dimensions and gross weight to be confirmed by the Supplier in writing before shipment." Shipments still require complete carton details. The maximum side of 60 cm and heavy-package labels above 15 kg remain.
+
+Shipping wording covers EXW collection, EXW with free delivery to the nominated forwarder in China, and FOB at the named port. Shipping responsibilities repeats the same wording. Balance due controls the payment sentence (Before shipment by default, Against copy of B/L, or On delivery); Balance paid on is the actual date. Migration 0025 saves a new shipping terms version, retaining other clauses and historical versions.
+
 ### Suppliers (account menu; every role can view)
 
 Your initials (top right) → **Suppliers**. One list of **goods suppliers** (who make the
@@ -505,7 +513,7 @@ Supplier Agreement the **business registration number** (in China the USCC: the 
 it isn't 18 characters, but still saves), the **authorised representative** who signs, and
 their **designation**. Goods
 suppliers no longer have a default currency or production days: new orders start in USD and
-you type the expected ready date on the order.
+you enter production lead time on the order; the expected ready date is calculated.
 
 Everyone can view the list; everyone but **Read-only** accounts can add and edit suppliers.
 Admins and super admins can **deactivate** one: it

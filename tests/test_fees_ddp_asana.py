@@ -46,7 +46,7 @@ def test_fees_add_to_the_order_total_deposit_and_balance(logged_in, db):
     submit = f"/orders/{order.id}/submit"
     html = logged_in.get(submit).text
     assert 'name="labelling_fee" value="0"' in html and 'name="platform_fee" value="0"' in html
-    assert "Rarely used" in html and "Platform fee (e.g. Alibaba)" in html
+    assert "Rarely used" not in html and "Platform fee (e.g. Alibaba)" in html
 
     for fields, message in [
         ({"labelling_fee": "-1"}, "Labelling fee can't be negative."),
@@ -275,6 +275,21 @@ def calls(fake, key):
     return [data for k, data, _ in fake.calls if k == key]
 
 
+def test_deposit_date_change_sends_calculated_ready_date_to_asana(logged_in, db, asana_on):
+    orange, *_ = seed(db)
+    supplier = add_supplier(db)
+    order = start_order(logged_in, db, [(orange, 100)])
+    data = order_form(supplier, [(orange, 100, "2.5")], lead_time_days="30")
+    assert logged_in.post(f"/orders/{order.id}/submit", data=data, follow_redirects=False).status_code == 303
+    asana_on.calls.clear()
+    data["deposit_paid_date"] = "10/10/2026"
+    assert logged_in.post(f"/orders/{order.id}/edit", data=data, follow_redirects=False).status_code == 303
+    comments = calls(asana_on, "POST /tasks/task99/stories")
+    assert len(comments) == 1
+    assert "Expected ready: 09/11/2026" in comments[0]["text"]
+    assert "estimated" not in comments[0]["text"]
+
+
 def test_one_asana_task_follows_the_order_to_completion(logged_in, db, asana_on):
     orange, *_ = seed(db)
     supplier = add_supplier(db)
@@ -287,7 +302,7 @@ def test_one_asana_task_follows_the_order_to_completion(logged_in, db, asana_on)
     # Submitted: a comment with the details; the task stays open and moves to In production.
     asana_on.calls.clear()
     logged_in.post(f"/orders/{order.id}/submit", data=order_form(
-        supplier, [(orange, 100, "2.5")], expected_ready_date="2026-12-01", labelling_fee="10"))
+        supplier, [(orange, 100, "2.5")], lead_time_days="57", labelling_fee="10"))
     [comment] = asana_on.comments()
     for text in ["PO-2026-001 submitted and now in production (by Olivia Owner).", "Supplier: Ningbo Bags",
                  "Incoterm: FOB", "- BPB-2P-O × 100 at $2.5 = $250.00", "Labelling fee: $10.00",

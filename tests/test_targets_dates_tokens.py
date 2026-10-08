@@ -196,11 +196,9 @@ def test_dates_show_as_dd_mm_yyyy_and_follow_the_rules(logged_in, db):
     order = start_order(logged_in, db, [(orange, 10)])
     submit = f"/orders/{order.id}/submit"
     html = logged_in.get(submit).text
-    assert html.count('placeholder="DD/MM/YYYY"') >= 4 and html.count("data-date-open tabindex") >= 4  # typed, or picked
+    assert html.count('placeholder="DD/MM/YYYY"') >= 3 and html.count("data-date-open tabindex") >= 3
+    assert 'name="expected_ready_date"' not in html
     for fields, message in [
-        ({"order_date": "05/10/2026", "expected_ready_date": "04/10/2026"},
-         "The expected ready date can't be before the order date (05/10/2026)."),
-        ({"order_date": "01/01/2020", "expected_ready_date": "02/01/2020"}, "can't be before the order was created"),
         ({"order_date": "05/10/2026", "deposit_paid_date": "04/10/2026"}, "The deposit paid date can't be before the order date."),
         ({"order_date": "5 October"}, "The order date must be a date like 25/12/2026 (DD/MM/YYYY)."),
     ]:
@@ -208,10 +206,10 @@ def test_dates_show_as_dd_mm_yyyy_and_follow_the_rules(logged_in, db):
         assert response.status_code == 400 and message in unescape(response.text), message
     created = dates.fmt(fresh(db, order.id).created_at)
     response = logged_in.post(submit, data=order_form(supplier, [(orange, 10, "1")], order_date=created,
-                                                       expected_ready_date="01/12/2099"), follow_redirects=False)
+                                                       lead_time_days="30"), follow_redirects=False)
     assert response.status_code == 303, unescape(response.text)
     page = logged_in.get(f"/orders/{order.id}").text
-    assert "01/12/2099" in page and created in page
+    assert dates.fmt(fresh(db, order.id).expected_ready_date) in page and created in page
 
 
 def test_dispatch_not_before_the_order_was_ready(logged_in, db):

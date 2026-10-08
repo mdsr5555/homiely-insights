@@ -551,6 +551,8 @@ class PurchaseOrder(Base):
     # received (a JSON list of {"sku", "not_shipped", "not_received"}).
     shortfall: Mapped[str | None] = mapped_column(Text)
     shortfall_reason: Mapped[str | None] = mapped_column(Text)
+    # Worked out on saving, never typed: deposit paid date + lead_time_days (or, until the
+    # deposit is paid, order date + lead time, shown as an estimate). services/orders.ready_date
     expected_ready_date: Mapped[dt.date | None] = mapped_column(Date)
     notes: Mapped[str | None] = mapped_column(Text)
     packaging_notes: Mapped[str | None] = mapped_column(Text)
@@ -610,6 +612,11 @@ class PurchaseOrder(Base):
     @property
     def remaining_units(self) -> int:
         return sum(line.remaining_units for line in self.lines)
+
+    @property
+    def ready_is_estimate(self) -> bool:
+        """The expected ready date counts from the order date: the deposit isn't paid yet."""
+        return self.expected_ready_date is not None and self.deposit_paid_date is None
 
     @property
     def goods_total(self) -> Decimal:
@@ -876,6 +883,8 @@ class PurchaseOrderAttachment(Base):
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+    uploader: Mapped["User | None"] = relationship()
 
 
 # ---------------------------------------------------------------- shipments

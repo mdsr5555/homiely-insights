@@ -121,3 +121,14 @@ templates.env.filters["filesize"] = _filesize
 templates.env.globals["environment"] = _environment
 # Tag chips in their colour, anywhere: {{ tag_chip(t.colour) }}
 templates.env.globals["tag_chip"] = chip_class
+
+
+def _ready_text(order) -> str:
+    """"01/12/2026", or "≈ 01/12/2026 (estimated, deposit not yet paid)", or ""."""
+    if order is None or order.expected_ready_date is None:
+        return ""
+    text = _shortdate(order.expected_ready_date)
+    return f"≈ {text} (estimated, deposit not yet paid)" if order.ready_is_estimate else text
+
+
+templates.env.globals["ready_text"] = _ready_text

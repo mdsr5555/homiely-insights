@@ -130,7 +130,7 @@
   <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Assigned to</dt><dd class="font-medium truncate">{{ (order.assignee.name or order.assignee.email) if order.assignee else '–' }}</dd></div>
   {% else %}
   <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Order date</dt><dd class="font-medium">{{ order.order_date|shortdate }}</dd></div>
-  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Expected ready</dt><dd class="font-medium">{{ order.expected_ready_date|shortdate if order.expected_ready_date else '–' }}</dd></div>
+  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Expected ready</dt><dd class="font-medium" data-ready>{{ ready_text(order) or '–' }}</dd></div>
   <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Units</dt><dd class="font-semibold tabular-nums">{{ order.total_units|num }}</dd></div>
   <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Order total</dt><dd class="font-semibold tabular-nums">{{ money(order.total_value, c) }}</dd></div>
   <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Currency</dt><dd class="font-medium">{{ c or '–' }}</dd></div>
@@ -366,33 +366,129 @@
 {% endif %}
 
 <section id="attachments" class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
-  <h2 class="text-lg font-semibold mb-3">Attachments</h2>
+  <h2 class="flex items-center gap-2 text-lg font-semibold mb-3">{{ icon('paperclip', 'w-5 h-5', 'text-slate-500') }} Attachments</h2>
+  {% if can_work %}
+  {# Drop files on the box or choose them; they're listed (with ×) before Upload. Without
+     JavaScript it's a normal file field and button. #}
+  <form method="post" action="/orders/{{ order.id }}/attachments" enctype="multipart/form-data" id="upload-form" class="grid gap-2">
+    <input type="hidden" name="form_token" value="{{ form_token() }}">
+    <label id="drop-zone" class="flex flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center text-sm text-slate-600 cursor-pointer hover:border-emerald-400 hover:bg-emerald-50/50">
+      <span class="text-slate-400">{{ icon('upload', 'w-6 h-6') }}</span>
+      <span>Drag files here or <span class="font-medium text-emerald-700 underline">Choose files</span></span>
+      <span class="text-xs text-slate-500">PDF, JPG, PNG; max 10 MB each</span>
+      <input type="file" name="attachments" id="upload-input" multiple required accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" class="sr-only">
+    </label>
+    <ul id="upload-list" class="grid gap-1 text-sm" hidden></ul>
+    <p id="upload-problem" class="text-sm text-red-700" aria-live="polite"></p>
+    <div class="flex flex-wrap items-center gap-3">
+      <button id="upload-button" class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 text-white font-medium px-4 py-2 text-sm hover:bg-emerald-700 disabled:opacity-50">{{ icon('upload', 'w-4 h-4') }} Upload</button>
+      <div id="upload-progress" class="flex-1 min-w-[8rem] hidden" aria-live="polite">
+        <div class="h-2 rounded-full bg-slate-100 overflow-hidden"><div id="upload-bar" class="h-full w-0 rounded-full bg-emerald-500 transition-all"></div></div>
+        <span id="upload-percent" class="text-xs text-slate-500 tabular-nums">0%</span>
+      </div>
+    </div>
+  </form>
+  <script>
+  (function () {
+    const form = document.getElementById("upload-form");
+    const input = document.getElementById("upload-input");
+    const zone = document.getElementById("drop-zone");
+    const list = document.getElementById("upload-list");
+    const problem = document.getElementById("upload-problem");
+    const button = document.getElementById("upload-button");
+    const progress = document.getElementById("upload-progress");
+    const bar = document.getElementById("upload-bar");
+    const percent = document.getElementById("upload-percent");
+    const MAX = 10 * 1024 * 1024, TYPES = /\.(pdf|jpe?g|png)$/i;
+    let files = [];
+    const size = (n) => n < 1024 * 1024 ? Math.ceil(n / 1024) + " KB" : (n / 1024 / 1024).toFixed(1) + " MB";
+    function sync() {  // the chosen files back into the input, and the list
+      const dt = new DataTransfer();
+      files.forEach((f) => dt.items.add(f));
+      input.files = dt.files;
+      list.innerHTML = "";
+      files.forEach((f, i) => {
+        const li = document.createElement("li");
+        li.className = "flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-1.5";
+        const name = document.createElement("span"); name.className = "min-w-0 flex-1 truncate"; name.textContent = f.name;
+        const kb = document.createElement("span"); kb.className = "text-xs text-slate-500 tabular-nums"; kb.textContent = size(f.size);
+        const x = document.createElement("button"); x.type = "button"; x.textContent = "×";
+        x.className = "w-7 h-7 !min-h-0 rounded-full text-slate-500 hover:bg-red-50 hover:text-red-700"; x.setAttribute("aria-label", "Remove " + f.name);
+        x.addEventListener("click", () => { files.splice(i, 1); sync(); });
+        li.append(name, kb, x);
+        list.append(li);
+      });
+      list.hidden = !files.length;
+    }
+    function add(chosen) {
+      problem.textContent = "";
+      const bad = [];
+      Array.from(chosen).forEach((f) => {
+        if (!TYPES.test(f.name)) bad.push(f.name + " isn't a PDF, JPG or PNG");
+        else if (f.size > MAX) bad.push(f.name + " is over 10 MB");
+        else if (!files.some((g) => g.name === f.name && g.size === f.size)) files.push(f);
+      });
+      problem.textContent = bad.join("; ");
+      sync();
+    }
+    input.addEventListener("change", () => add(input.files));
+    ["dragenter", "dragover"].forEach((e) => zone.addEventListener(e, (ev) => { ev.preventDefault(); zone.classList.add("border-emerald-500"); }));
+    ["dragleave", "drop"].forEach((e) => zone.addEventListener(e, (ev) => { ev.preventDefault(); zone.classList.remove("border-emerald-500"); }));
+    zone.addEventListener("drop", (ev) => add(ev.dataTransfer.files));
+    form.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      if (!files.length) { problem.textContent = "Choose a file first."; return; }
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", form.action);
+      xhr.setRequestHeader("X-Requested-With", "XMLHttpRequest");
+      xhr.timeout = 120000;
+      xhr.upload.addEventListener("progress", (e) => {
+        if (!e.lengthComputable) return;
+        const p = Math.round(100 * e.loaded / e.total);
+        bar.style.width = p + "%"; percent.textContent = p + "%";
+      });
+      function failed(message) {
+        problem.textContent = message; button.disabled = false;
+        progress.classList.add("hidden");
+      }
+      xhr.addEventListener("load", () => {
+        let result;
+        try { result = JSON.parse(xhr.responseText); } catch (_) {}
+        if (xhr.status >= 200 && xhr.status < 300 && result && result.uploaded) {
+          window.location.hash = "attachments"; window.location.reload();
+        } else failed((result && result.error) || "The upload didn't go through. Check your login and try again.");
+      });
+      xhr.addEventListener("error", () => failed("The upload didn't go through. Try again."));
+      xhr.addEventListener("timeout", () => failed("The upload timed out. Try again."));
+      button.disabled = true;
+      bar.style.width = "0%"; percent.textContent = "0%";
+      progress.classList.remove("hidden");
+      xhr.send(new FormData(form));
+    });
+  })();
+  </script>
+  {% endif %}
   {% if order.attachments %}
-  <ul class="divide-y divide-slate-100 mb-3">
+  <ul class="rounded-lg border border-slate-200 divide-y divide-slate-100 mt-3" data-attachment-list>
     {% for a in order.attachments %}
-    <li class="flex items-center gap-3 py-2">
-      <span class="text-slate-400">{{ icon('file', 'w-5 h-5') }}</span>
-      <a href="/orders/{{ order.id }}/attachments/{{ a.id }}" target="_blank" rel="noopener" class="min-w-0 flex-1 truncate text-emerald-800 underline">{{ a.filename }}</a>
-      <span class="text-xs text-slate-500 whitespace-nowrap">{{ (a.size_bytes / 1024)|round(0, 'ceil')|int|num }} KB</span>
+    {% set is_image = a.content_type.startswith('image/') %}
+    <li class="flex items-center gap-3 px-3 py-2 text-sm" data-attachment>
+      <span class="w-9 h-9 shrink-0 rounded-lg flex items-center justify-center {{ 'bg-sky-50 text-sky-700' if is_image else 'bg-red-50 text-red-700' if a.content_type == 'application/pdf' else 'bg-blue-50 text-blue-700' }}" aria-hidden="true">{{ icon('image' if is_image else 'file-text', 'w-4 h-4') }}</span>
+      <div class="min-w-0 flex-1">
+        <a href="/orders/{{ order.id }}/attachments/{{ a.id }}" target="_blank" rel="noopener" class="block truncate font-medium text-slate-800 hover:underline">{{ a.filename }}</a>
+        <div class="text-xs text-slate-500 truncate">{{ a.size_bytes|filesize }}{% if a.uploader %} · {{ a.uploader.name or a.uploader.email }}{% endif %}{% if a.created_at %} · {{ a.created_at|localtime }}{% endif %}</div>
+      </div>
+      <a href="/orders/{{ order.id }}/attachments/{{ a.id }}" download="{{ a.filename }}" class="p-2 rounded-lg text-slate-500 hover:bg-slate-100" title="Download {{ a.filename }}" aria-label="Download {{ a.filename }}">{{ icon('download', 'w-4 h-4') }}</a>
       {% if can_remove_attachments %}
       <form method="post" action="/orders/{{ order.id }}/attachments/{{ a.id }}/delete" onsubmit='return confirm({{ ("Remove " ~ a.filename ~ "?")|tojson }})'>
-        <button class="p-1.5 rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700" title="Remove {{ a.filename }}" aria-label="Remove {{ a.filename }}">{{ icon('trash', 'w-4 h-4') }}</button>
+        <button class="p-2 rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700" title="Remove {{ a.filename }}" aria-label="Remove {{ a.filename }}">{{ icon('trash', 'w-4 h-4') }}</button>
       </form>
       {% endif %}
     </li>
     {% endfor %}
   </ul>
   {% else %}
-  <p class="text-sm text-slate-500 mb-3">No files attached.</p>
-  {% endif %}
-  {% if can_work %}
-  <form method="post" action="/orders/{{ order.id }}/attachments" enctype="multipart/form-data" class="flex flex-col sm:flex-row sm:items-center gap-2">
-    <input type="hidden" name="form_token" value="{{ form_token() }}">
-    <input type="file" name="attachments" multiple required accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
-           class="w-full sm:w-auto min-w-0 max-w-full text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-4 file:py-2 file:text-sm hover:file:bg-slate-200">
-    <button class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50 sm:ml-auto">{{ icon('paperclip', 'w-4 h-4') }} Attach</button>
-  </form>
-  <p class="text-xs text-slate-500 mt-1">PDF, JPG or PNG, up to 10 MB each.</p>
+  <p class="text-sm text-slate-500 mt-3">No files yet.</p>
   {% endif %}
 </section>
 

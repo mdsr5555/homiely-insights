@@ -176,7 +176,7 @@ def submitted_comment(order: PurchaseOrder, by: str) -> str:
         percent = f" ({order.platform_fee.normalize():f}% of the goods)" if order.platform_fee_type == "percent" else ""
         rows.append(f"Platform fee: {_money(order, order.platform_fee_amount)}{percent}")
     rows.append(f"Total: {_money(order, order.total_value)} ({order.currency})")
-    rows.append(f"Expected ready: {_date(order.expected_ready_date)}")
+    rows.append(f"Expected ready: {_date(order.expected_ready_date)}" + (" (estimated, deposit not yet paid)" if order.ready_is_estimate else ""))
     rows.append(f"Order: {_link(order)}")
     return "\n".join(rows)
 

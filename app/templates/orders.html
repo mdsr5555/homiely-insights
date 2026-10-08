@@ -74,7 +74,7 @@
           <dl class="flex flex-wrap gap-x-4 gap-y-1 text-sm">
             <div><dt class="sr-only">Units</dt><dd><strong class="tabular-nums">{{ order.total_units|num }}</strong> units</dd></div>
             {% if order.currency %}<div><dt class="sr-only">Value</dt><dd class="tabular-nums">{{ money(order.total_value, order.currency) }}</dd></div>{% endif %}
-            {% if order.status != 'finding_supplier' %}<div><dt class="sr-only">Expected ready</dt><dd class="text-slate-600">Ready {{ order.expected_ready_date|shortdate if order.expected_ready_date else 'date not set' }}</dd></div>{% endif %}
+            {% if order.status != 'finding_supplier' %}<div><dt class="sr-only">Expected ready</dt><dd class="text-slate-600">Ready {{ ('≈ ' if order.ready_is_estimate) ~ (order.expected_ready_date|shortdate) if order.expected_ready_date else 'date not set' }}</dd></div>{% endif %}
           </dl>
         </div>
       </a>

@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Expected ready date is calculated**: deposit paid date + production lead time; before payment,
+  an approximate date from the order date is marked estimated. Live preview on the production/edit
+  form, updated dates on order and SKU pages, the agreement and Asana. Migration `0024` fills missing
+  lead times from existing dates without changing those dates.
+- **Domestic delivery** appears and is saved only for EXW with free delivery to the forwarder Yes.
+  Payments keep the Balance due dropdown (default Before shipment), with fewer helper lines.
+- **Attachments**: paperclip heading, drag/choose drop zone, removable selected files, Upload button
+  and progress, metadata rows and download/delete icons. Failed uploads keep selected files and show
+  the server's validation error; deletion permissions remain unchanged.
+- **Agreement cartons are optional**: missing details are to be confirmed by the Supplier in writing
+  before shipment; the 60 cm maximum and heavy-package labels above 15 kg remain. Shipments still need
+  complete carton details, prefilled where available.
+- **Shipping wording** covers EXW collection, EXW free delivery to the nominated forwarder, and FOB.
+  Shipping responsibilities uses the same wording. Migration `0025` creates a new saved terms version
+  with these shipping clauses, preserving other clauses and historical versions. Payment wording uses
+  the agreed Balance due rule; Balance paid on remains the actual date.
+
 - **Supplier Agreement** for EXW and FOB orders replaces the old purchase agreement: modelled
   on the reference agreement (same sections and style), made entirely from the app's data so
   nothing is typed by hand. Parties (supplier record, company profile, and for EXW with free

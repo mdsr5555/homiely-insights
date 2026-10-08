@@ -90,14 +90,14 @@ def test_bread_basket_agreement_comes_from_the_data(db):
         "USD 2.60", "USD 5.20", "USD 1,560.00", "USD 780.00", "Order total", "USD 2,340.00", "Sample cost", "N/A",
         PAYMENT, "All amounts are in USD.",
         # manufacturing and delivery
-        "8 days from receipt of the deposit.", "EXW (Incoterms 2020).",
-        "Local delivery to the Buyer's freight forwarder in China is included in the price.",
-        "2-3 business days to the freight forwarder",
+        "8 days from receipt of the deposit.", "EXW (Incoterms® 2020) – Zhengzhou, China",
+        "with the Supplier delivering the goods free of charge",
+        "within 2-3 business days of the goods being ready",
         # packaging and labelling
         "Each unit is packed in one OPP bag.", "52 × 52 × 52", "No side of a carton shall be longer than 60 cm.",
         '"Heavy Package" label to five sides', BARCODE_SINGLE, BARCODE_SET,
         # terms: only the EXW shipping clause; governing law
-        "The goods are sold EXW (Incoterms 2020)", "governed by the laws of England and Wales",
+        "the Buyer is responsible for export, freight, insurance and import", "governed by the laws of England and Wales",
         "replace them at its own cost or refund their price", "must be in writing and signed by both Parties",
         # signatures and footer
         "Sam Owner", "Director", "Jet Gu", "Sales Manager", "Signature / Stamp",
@@ -162,13 +162,13 @@ def test_the_checklist_blocks_an_incomplete_order(logged_in, db):
     db.commit()
     checks = {c.label: c for c in agreement.checklist(order, db.get(CompanyProfile, 1))}
     for label in ("Supplier: business registration number", "Every line: product name, colour, size and material",
-                  "Every line: carton details", "Deposit"):
+                  "Deposit"):
         assert not checks[label].ok, label
     assert "BPB-2P-O: material" in checks["Every line: product name, colour, size and material"].detail
     with pytest.raises(agreement.AgreementError, match="Not ready"):
         agreement.build(order, db.get(CompanyProfile, 1), agreement.default_terms())
     page = unescape(logged_in.get(f"/orders/{order.id}").text)
-    assert "4 things to fill in before the agreement can be made" in page and "data-generate-agreement" not in page
+    assert "3 things to fill in before the agreement can be made" in page and "data-generate-agreement" not in page
     assert f'href="/suppliers/{order.supplier_id}/edit"' in page  # where to fix it
     logged_in.post(f"/orders/{order.id}/agreement")
     db.expire_all()
@@ -197,7 +197,7 @@ def test_fob_uses_the_port_and_its_own_clause(db):
     order.port_of_loading = "Ningbo"
     db.commit()
     html = unescape(agreement.html(agreement.build(order, db.get(CompanyProfile, 1), agreement.default_terms())))
-    assert "FOB Ningbo (Incoterms 2020)." in html and "The goods are sold FOB" in html
+    assert "FOB (Incoterms® 2020) – Ningbo, China." in html and "handles export clearance" in html
     assert "The goods are sold EXW" not in html and "Freight forwarder" not in html
 
 
@@ -280,3 +280,47 @@ def test_catalog_material():
     info = amazon.parse_catalog_item({"asin": "B0X", "attributes": {"material": [{"value": "Rattan", "marketplace_id": uk}]}}, "UK")
     assert info.material == "Rattan"
     assert amazon.parse_catalog_item({"asin": "B0Y"}, "UK").material is None
+
+
+@pytest.mark.parametrize("free,port", [(False, None), (True, None), (False, "Ningbo")])
+def test_shipping_terms_match_responsibilities(db, free, port):
+    order = bread_baskets(db, incoterm="FOB" if port else "EXW", free_delivery_to_forwarder=free,
+                          port_of_loading=port)
+    doc = agreement.build(order, db.get(CompanyProfile, 1), agreement.default_terms())
+    shipping = doc.sections[3].blocks[1].bullets
+    responsibilities = next(b.bullets for b in doc.sections[5].blocks if b.title == "Shipping responsibilities")
+    assert shipping == responsibilities
+    wording = " ".join(shipping)
+    if port:
+        assert "FOB (Incoterms® 2020) – Ningbo, China." in wording
+        assert "handles export clearance" in wording and "business days" not in wording
+    elif free:
+        assert "free of charge" in wording and "to be advised by the Buyer in writing" in wording
+        assert "within 2-3 business days" in wording
+    else:
+        assert "EXW (Incoterms® 2020) – Zhengzhou, China." in wording
+        assert "collection, export, freight, insurance and import" in wording
+        assert "business days" not in wording and "free of charge" not in wording
+
+
+@pytest.mark.parametrize("terms,wording", list(agreement.BALANCE_WORDING.items()))
+def test_percentage_deposit_balance_rule(db, terms, wording):
+    order = bread_baskets(db, balance_terms=terms)
+    doc = agreement.build(order, db.get(CompanyProfile, 1), agreement.default_terms())
+    assert f"balance (USD 1,170.00) payable {wording}." in unescape(agreement.html(doc))
+    assert f"balance (USD 1,170.00) payable {wording}." in docx_text(agreement.docx(doc))
+
+
+@pytest.mark.parametrize("missing", [1, 2])
+def test_cartons_optional_for_agreement_required_for_shipment(db, missing):
+    from app.services.shipments import ShipmentError, check_cartons
+
+    order = bread_baskets(db)
+    for line in order.lines[:missing]:
+        line.units_per_carton = None
+    assert agreement.ready(agreement.checklist(order, db.get(CompanyProfile, 1)))
+    doc = agreement.build(order, db.get(CompanyProfile, 1), agreement.default_terms())
+    assert agreement.CARTONS_TO_CONFIRM in unescape(agreement.html(doc))
+    assert agreement.CARTONS_TO_CONFIRM in docx_text(agreement.docx(doc))
+    with pytest.raises(ShipmentError, match="add its cartons"):
+        check_cartons([], "Private UK")

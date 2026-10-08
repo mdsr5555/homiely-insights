@@ -8,7 +8,7 @@ import secrets
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -206,6 +206,15 @@ def parse_lines(form: LineForm, allowed_sku_ids: set[int], require_price: bool =
     if not lines:
         raise OrderError("Add at least one line (a SKU, units and a unit price).")
     return lines
+
+
+def ready_date(order_date: date | None, deposit_paid: date | None, lead_days: int | None) -> date | None:
+    """The expected ready date: the deposit paid date plus the production lead time, or, while
+    the deposit isn't paid, an estimate from the order date. None without a lead time."""
+    if not lead_days:
+        return None
+    start = deposit_paid or order_date
+    return start + timedelta(days=lead_days) if start else None
 
 
 def check_deposit(deposit_type: str, value: Decimal | None, total: Decimal) -> None:

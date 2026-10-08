@@ -64,8 +64,10 @@
         <option value="">Choose…</option>
         {% for c in currencies %}<option value="{{ c }}" {{ 'selected' if c == h.currency }}>{{ c }} ({{ symbols[c] }})</option>{% endfor %}
       </select></label>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Expected ready date</span>
-      {{ date_input("expected_ready_date", h.expected_ready_date, input, id="expected_ready_date") }}</label>
+    {# Worked out, not typed: deposit paid date + production lead time (below), or an estimate
+       from the order date until the deposit is paid. Updates as you type. #}
+    <div class="block min-w-0"><span class="text-sm text-slate-600">Expected ready date</span>
+      <div class="mt-1 min-h-10 flex items-center rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm tabular-nums" id="ready-preview" aria-live="polite">{{ ready_text(order) or '–' }}</div></div>
   </section>
 
   {# ---------------- Lines ---------------- #}
@@ -109,12 +111,11 @@
       <span class="relative mt-1 block"><span data-currency-symbol class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-sm text-slate-500">$</span>
         <input id="sample_cost" name="sample_cost" value="{{ h.sample_cost }}" type="number" min="0" step="0.01" inputmode="decimal" data-fee placeholder="N/A"
                class="{{ input }} !mt-0 pl-7"></span>
-      <span class="block text-xs text-slate-500 mt-0.5">Leave blank for N/A. Added to the order total.</span></label>
+      </label>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Balance due</span>
       <select name="balance_terms" class="{{ input }}">
         {% for value, label in balance_terms.items() %}<option value="{{ value }}" {{ 'selected' if h.balance_terms == value }}>{{ label }}</option>{% endfor %}
       </select></label>
-    <p class="sm:col-span-2 -mt-1 text-xs text-slate-500">Rarely used: leave the fees at 0 unless the supplier charges for labelling or the platform adds a fee. In the order currency; added to the order total.</p>
     <div class="sm:col-span-2 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm tabular-nums grid gap-0.5">
       <div class="flex justify-between gap-2"><span>Goods</span><span id="breakdown-goods">–</span></div>
       <div class="flex justify-between gap-2" id="breakdown-labelling-row"><span>Labelling fee</span><span id="breakdown-labelling">–</span></div>
@@ -187,11 +188,11 @@
     </label>
     <div class="grid gap-3 sm:grid-cols-2">
       <label class="block min-w-0"><span class="text-sm text-slate-600">Production lead time (days from the deposit)</span>
-        <input name="lead_time_days" value="{{ h.lead_time_days }}" type="number" min="1" max="365" step="1" inputmode="numeric" class="{{ input }}">
-        <span class="block text-xs text-slate-500 mt-0.5">Filled in from the expected ready date; change it if the supplier said otherwise.</span></label>
-      <label class="block min-w-0"><span class="text-sm text-slate-600">Domestic delivery to the forwarder (business days)</span>
-        <input name="domestic_delivery_days" value="{{ h.domestic_delivery_days }}" maxlength="5" placeholder="e.g. 2-3" class="{{ input }}">
-        <span class="block text-xs text-slate-500 mt-0.5">Optional.</span></label>
+        <input id="lead_time_days" name="lead_time_days" value="{{ h.lead_time_days }}" type="number" min="1" max="365" step="1" inputmode="numeric" placeholder="e.g. 30" class="{{ input }}">
+        <span class="block text-xs text-slate-500 mt-0.5">The expected ready date is the deposit paid date plus these days.</span></label>
+      <label class="block min-w-0" id="domestic-field" {{ 'hidden' if not (h.incoterm == 'EXW' and h.free_delivery == 'yes') }}>
+        <span class="text-sm text-slate-600">Domestic delivery time to forwarder (business days)</span>
+        <input id="domestic_delivery_days" name="domestic_delivery_days" value="{{ h.domestic_delivery_days }}" maxlength="5" placeholder="e.g. 2-3" class="{{ input }}"></label>
     </div>
     {# DDP: where the supplier delivers. Its own fieldset, so inventory managers can still change
        it when the commercial terms are locked; disabled (not checked or sent) unless DDP. #}
@@ -295,25 +296,34 @@
 
 
   // Dates are DD/MM/YYYY. Checked here as you type and again on the server: payments and the
-  // expected ready date not before the order date; the balance not before the deposit.
+  // Payment dates: the balance cannot be before the deposit.
   const depositPaid = document.getElementById("deposit_paid_date");
   const balancePaid = document.getElementById("balance_paid_date");
-  const readyDate = document.getElementById("expected_ready_date");
-  const createdOn = {{ (order.created_at|ukdate if order.created_at else '')|tojson }};
+  // The expected ready date: deposit paid date (else, as an estimate, the order date) + lead time.
+  const leadTime = document.getElementById("lead_time_days");
+  const readyPreview = document.getElementById("ready-preview");
+  function showReady() {
+    const days = parseInt(leadTime.value, 10);
+    const paid = isoOf(depositPaid.value), ordered = isoOf(orderDate.value);
+    const start = paid || ordered;
+    if (!days || days < 1 || !start) { readyPreview.textContent = "–"; return; }
+    const d = new Date(start + "T12:00:00Z");
+    d.setUTCDate(d.getUTCDate() + days);
+    const text = [d.getUTCDate(), d.getUTCMonth() + 1].map((n) => String(n).padStart(2, "0")).join("/") + "/" + d.getUTCFullYear();
+    readyPreview.textContent = paid ? text : "≈ " + text + " (estimated, deposit not yet paid)";
+  }
   function isoOf(text) {  // "25/12/2026" -> "2026-12-25" (sortable), or "" if it isn't a date
     const m = /^\s*(\d{1,2})\/(\d{1,2})\/(\d{4})\s*$/.exec(text || "");
     return m ? m[3] + "-" + m[2].padStart(2, "0") + "-" + m[1].padStart(2, "0") : "";
   }
   function checkDates() {
     const order = isoOf(orderDate.value), deposit = isoOf(depositPaid.value), balance = isoOf(balancePaid.value);
-    const ready = isoOf(readyDate.value), created = isoOf(createdOn);
     depositPaid.setCustomValidity(deposit && order && deposit < order ? "The deposit paid date can't be before the order date." : "");
     balancePaid.setCustomValidity(balance && ((order && balance < order) || (deposit && balance < deposit))
       ? "The balance paid date can't be before the order date or the deposit paid date." : "");
-    readyDate.setCustomValidity(ready && ((order && ready < order) || (created && ready < created))
-      ? "The expected ready date can't be before the order date (or the day the order was created)." : "");
+    showReady();
   }
-  [orderDate, depositPaid, balancePaid, readyDate].forEach((el) => el.addEventListener("input", checkDates));
+  [orderDate, depositPaid, balancePaid, leadTime].forEach((el) => el.addEventListener("input", checkDates));
   checkDates();
   currency.addEventListener("change", recalc);
 
@@ -338,7 +348,12 @@
     const picked = form.querySelector("[data-incoterm]:checked");
     document.getElementById("free-delivery").hidden = !picked || picked.value !== "EXW";
     const free = form.querySelector('input[name="free_delivery"]:checked');
-    document.getElementById("forwarder-field").hidden = !(picked && picked.value === "EXW" && free && free.value === "yes");
+    const exwFree = !!(picked && picked.value === "EXW" && free && free.value === "yes");
+    document.getElementById("forwarder-field").hidden = !exwFree;
+    // Domestic delivery to the forwarder: only then (and cleared otherwise, so it isn't saved).
+    const domestic = document.getElementById("domestic-field");
+    domestic.hidden = !exwFree;
+    if (!exwFree) document.getElementById("domestic_delivery_days").value = "";
     document.getElementById("port-field").hidden = !picked || picked.value !== "FOB";
     const isDdp = !!picked && picked.value === "DDP";
     ddpBox.hidden = !isDdp;

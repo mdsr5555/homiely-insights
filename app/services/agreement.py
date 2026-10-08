@@ -16,6 +16,7 @@ import base64
 import io
 import json
 import math
+import re
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -44,18 +45,23 @@ TERMS = {
         "No price adjustment is effective unless approved in writing by both Parties.\n"
         "Any discount, rebate or special pricing agreed between the Parties shall be recorded in writing and forms part of this Agreement."
     )),
-    "shipping_exw": ("Shipping responsibilities (EXW)", (
-        "The goods are sold EXW (Incoterms 2020). The Buyer arranges and pays for transport from the agreed place of delivery, "
-        "and for import duties.\n"
-        "Where local delivery to the Buyer's freight forwarder in China is included, the Supplier delivers the goods there at "
-        "its own cost and risk.\n"
-        "The Supplier shall provide all the documents needed for export."
+    # The three shipping clauses: the one for the order's case is both the agreement's
+    # "Shipping terms" and its "Shipping responsibilities" clause, so the two always match.
+    # {place}: the supplier's city and country; {port}: the port of loading and country;
+    # {forwarder}: the forwarder's name and address (or "to be advised by the Buyer in
+    # writing"); {within}: " within 2-3 business days of the goods being ready" (or nothing).
+    "shipping_exw": ("Shipping (EXW, no free delivery)", (
+        "EXW (Incoterms® 2020) – {place}. The goods are made available at the Supplier's premises; the Buyer arranges "
+        "and pays for collection, export, freight, insurance and import."
     )),
-    "shipping_fob": ("Shipping responsibilities (FOB)", (
-        "The goods are sold FOB (Incoterms 2020) at the named port of loading. The Supplier delivers the goods on board the vessel "
-        "nominated by the Buyer, cleared for export, and bears all costs and risks until then.\n"
-        "The Buyer arranges and pays for sea freight, insurance and import duties from the port of loading.\n"
-        "The Supplier shall provide all the documents needed for export."
+    "shipping_exw_delivered": ("Shipping (EXW, free delivery to our forwarder)", (
+        "EXW (Incoterms® 2020) – {place}, with the Supplier delivering the goods free of charge to the Buyer's nominated "
+        "freight forwarder in China ({forwarder}){within}. From delivery to the forwarder, the Buyer is responsible for "
+        "export, freight, insurance and import."
+    )),
+    "shipping_fob": ("Shipping (FOB)", (
+        "FOB (Incoterms® 2020) – {port}. The Supplier delivers the goods on board the vessel nominated by the Buyer and "
+        "handles export clearance; the Buyer is responsible for freight, insurance and import from that point."
     )),
     "quality": ("Quality control and inspection", (
         "The goods must meet the agreed specifications, including material, size, colour and finish.\n"
@@ -88,6 +94,22 @@ BALANCE_WORDING = {
 SECTIONS = ("Parties", "Product details", "Pricing and payment", "Manufacturing and delivery",
             "Packaging and labelling", "General terms and conditions", "Signatures")
 TO_BE_ADVISED = "To be advised by the Buyer in writing"
+CARTONS_TO_CONFIRM = ("Carton quantity, dimensions and gross weight to be confirmed by the Supplier in writing before "
+                      "shipment.")
+
+
+PLACEHOLDERS = ("place", "port", "forwarder", "within")
+
+
+def fill(text: str, values: dict[str, str]) -> str:
+    """Put the order's details into a clause: {place}, {port}, {forwarder}, {within}."""
+    return re.sub(r"\{(\w+)\}", lambda m: values.get(m.group(1), m.group(0)), text)
+
+
+def shipping_key(order: PurchaseOrder) -> str:
+    if order.incoterm == "FOB":
+        return "shipping_fob"
+    return "shipping_exw_delivered" if order.free_delivery_to_forwarder else "shipping_exw"
 
 
 class AgreementError(ValueError):
@@ -130,6 +152,10 @@ def save_terms(db: Session, clauses: dict[str, str], who: str) -> Terms:
             raise AgreementError(f"{title}: please write something (each clause appears in every agreement).")
         if len(text) > 5000:
             raise AgreementError(f"{title}: too long (5,000 characters at most).")
+        unknown = sorted({name for name in re.findall(r"\{(\w+)\}", text)} - set(PLACEHOLDERS))
+        if unknown:
+            raise AgreementError(f"{title}: unknown {', '.join('{' + u + '}' for u in unknown)} "
+                                 f"(you can use {', '.join('{' + p + '}' for p in PLACEHOLDERS)}).")
         cleaned[key] = text
     version = (db.scalar(select(func.max(AgreementTerms.version))) or 0) + 1
     db.add(AgreementTerms(version=version, clauses=json.dumps(cleaned), created_by=who))
@@ -216,8 +242,6 @@ def checklist(order: PurchaseOrder, company: CompanyProfile | None) -> list[Chec
     checks.append(Check("Every line: product name, colour, size and material", not gaps, "; ".join(gaps), edit))
     unpriced = [line.sku.seller_sku for line in order.lines if line.unit_price is None]
     checks.append(Check("Every line: unit price", not unpriced, ", ".join(unpriced), edit))
-    cartons = [f"{line.sku.seller_sku}: {', '.join(carton_gaps(line))}" for line in order.lines if carton_gaps(line)]
-    checks.append(Check("Every line: carton details", not cartons, "; ".join(cartons), edit))
     checks.append(Check("Deposit", order.deposit_value is not None, "", edit))
     checks.append(Check("Production lead time", bool(order.lead_time_days), "", edit))
     if order.incoterm == "FOB":
@@ -400,42 +424,53 @@ def build(order: PurchaseOrder, company: CompanyProfile | None, terms: Terms) ->
     # ---- manufacturing and delivery
     lead = [f"{order.lead_time_days} days from receipt of the deposit."]
     if order.expected_ready_date:
-        lead.append(f"Expected ready date: {long_date(order.expected_ready_date)}.")
-    if order.incoterm == "FOB":
-        shipping = [f"FOB {order.port_of_loading.strip()} (Incoterms 2020)."]
-        address = [f"On board the vessel nominated by the Buyer at {order.port_of_loading.strip()}."]
-        domestic_to = "to the port of loading"
-    elif exw_free:
-        shipping = ["EXW (Incoterms 2020).", "Local delivery to the Buyer's freight forwarder in China is included in the price."]
-        if forwarder is not None and _join(forwarder.address, forwarder.city, forwarder.country):
-            address = [f"The freight forwarder's address: {_join(forwarder.address, forwarder.city, forwarder.country)}."]
-        else:
-            address = [f"{TO_BE_ADVISED} (the Buyer's freight forwarder in China)."]
-        domestic_to = "to the freight forwarder"
+        lead.append(f"Expected ready date: {long_date(order.expected_ready_date)}"
+                    + (" (estimated, as the deposit isn't paid yet)." if order.ready_is_estimate else "."))
+    place = _join(supplier.city, "China")
+    if exw_free and forwarder is not None:
+        where = _join(forwarder.address, forwarder.city, forwarder.country)
+        forwarder_text = f"{forwarder.company or forwarder.name}, {where}" if where else (forwarder.company or forwarder.name)
     else:
-        shipping = ["EXW (Incoterms 2020), at the Supplier's premises.",
-                    "Local delivery is not included: the Buyer arranges collection."]
-        address = ["Collection from the Supplier's address above."]
-        domestic_to = ""
-    blocks = [Block("Production lead time", bullets=lead), Block("Shipping terms", bullets=shipping)]
-    if order.domestic_delivery_days and domestic_to:
-        blocks.append(Block("Domestic delivery time", bullets=[
-            f"{order.domestic_delivery_days} business days {domestic_to}, once the goods are ready."]))
-    blocks.append(Block("Delivery address", bullets=address))
-    manufacturing = Section("Manufacturing and delivery", blocks=blocks)
+        forwarder_text = "to be advised by the Buyer in writing"
+    values = {
+        "place": place,
+        "port": _join(order.port_of_loading, "China"),
+        "forwarder": forwarder_text,
+        "within": f" within {order.domestic_delivery_days} business days of the goods being ready"
+                  if exw_free and order.domestic_delivery_days else "",
+    }
+    shipping = [fill(b, values) for b in terms.bullets(shipping_key(order))]
+    if order.incoterm == "FOB":
+        address = [f"On board the vessel nominated by the Buyer at {values['port']}."]
+    elif exw_free:
+        address = [f"The Buyer's freight forwarder in China: {forwarder_text}."]
+    else:
+        address = [f"Collection from the Supplier's premises: {_join(supplier.address, place)}."]
+    manufacturing = Section("Manufacturing and delivery", blocks=[
+        Block("Production lead time", bullets=lead), Block("Shipping terms", bullets=shipping),
+        Block("Delivery address", bullets=address),
+    ])
 
     # ---- packaging and labelling
     notes = [line.strip() for line in (order.packaging_notes or "").splitlines() if line.strip()]
+    # Carton details are optional on the order: lines without them are confirmed by the
+    # Supplier in writing before shipment.
+    with_cartons = [line for line in lines if not carton_gaps(line)]
     carton_table = Table(
         ["SKU", "Units per carton", "Carton size (cm)", "Gross weight (kg)", "Cartons"],
         [[line.sku.seller_sku, f"{line.units_per_carton:,}",
           f"{_cm(line.carton_length_cm)} × {_cm(line.carton_width_cm)} × {_cm(line.carton_height_cm)}",
-          plain_number(line.carton_weight_kg), _cartons(line)] for line in lines],
+          plain_number(line.carton_weight_kg), _cartons(line)] for line in with_cartons],
         widths=[20, 18, 26, 18, 18],
-    )
+    ) if with_cartons else None
+    to_confirm = []
+    if len(with_cartons) < len(lines):
+        missing = [line.sku.seller_sku for line in lines if carton_gaps(line)]
+        prefix = "" if not with_cartons else f"{', '.join(missing)}: "
+        to_confirm = [f"{prefix}{CARTONS_TO_CONFIRM}"]
     packaging = Section("Packaging and labelling", blocks=[
         Block("Packaging", bullets=notes or ["Export-grade cartons, packed to prevent movement and damage."]),
-        Block("Cartons", table=carton_table, bullets=terms.bullets("carton_rules")),
+        Block("Cartons", table=carton_table, bullets=to_confirm + terms.bullets("carton_rules")),
         Block("Labelling", bullets=["The Buyer's barcode labels are affixed to every sellable unit:"]
               + [barcode_line(line) for line in lines]),
     ])
@@ -443,9 +478,10 @@ def build(order: PurchaseOrder, company: CompanyProfile | None, terms: Terms) ->
     # ---- general terms (only the shipping clause for this incoterm)
     general = Section("General terms and conditions")
     for key in GENERAL_TERMS:
-        if key == "shipping":
-            key = f"shipping_{order.incoterm.lower()}"
-        general.blocks.append(Block(TERMS[key][0].replace(f" ({order.incoterm})", ""), bullets=terms.bullets(key)))
+        if key == "shipping":  # the same words as the Shipping terms above
+            general.blocks.append(Block("Shipping responsibilities", bullets=shipping))
+            continue
+        general.blocks.append(Block(TERMS[key][0], bullets=terms.bullets(key)))
 
     signatories = [
         Signatory("Buyer", company.legal_name, company.signatory_name, company.signatory_title),

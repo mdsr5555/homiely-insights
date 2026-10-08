@@ -22,7 +22,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 
@@ -75,6 +75,7 @@ from app.services.orders import (
     parse_lines,
     plain_number,
     production_problems,
+    ready_date,
     ready_problems,
     save_attachment,
     set_status,
@@ -98,7 +99,7 @@ router = APIRouter(prefix="/orders", dependencies=[Depends(current_user)])
 
 HEADER_FIELDS = (
     "supplier_id", "order_date", "currency", "deposit_type", "deposit_value",
-    "deposit_paid_date", "balance_paid_date", "expected_ready_date", "notes", "packaging_notes",
+    "deposit_paid_date", "balance_paid_date", "notes", "packaging_notes",
     "label_notes", "incoterm", "free_delivery", "customisation", "labelling_fee", "platform_fee",
     "platform_fee_type", "forwarder_id", "port_of_loading", "lead_time_days", "domestic_delivery_days",
     "balance_terms", "sample_cost",
@@ -128,7 +129,6 @@ class OrderForm:
         deposit_value: str = Form(""),
         deposit_paid_date: str = Form(""),
         balance_paid_date: str = Form(""),
-        expected_ready_date: str = Form(""),
         notes: str = Form(""),
         packaging_notes: str = Form(""),
         label_notes: str = Form(""),
@@ -167,7 +167,7 @@ class OrderForm:
             "supplier_id": supplier_id, "order_date": order_date, "currency": currency,
             "deposit_type": deposit_type, "deposit_value": deposit_value,
             "deposit_paid_date": deposit_paid_date, "balance_paid_date": balance_paid_date,
-            "expected_ready_date": expected_ready_date, "notes": notes, "packaging_notes": packaging_notes,
+            "notes": notes, "packaging_notes": packaging_notes,
             "label_notes": label_notes, "incoterm": incoterm, "free_delivery": free_delivery,
             "customisation": customisation, "labelling_fee": labelling_fee, "platform_fee": platform_fee,
             "platform_fee_type": platform_fee_type, "forwarder_id": forwarder_id, "port_of_loading": port_of_loading,
@@ -292,7 +292,6 @@ def _header_values(db: Session, order: PurchaseOrder) -> dict[str, str]:
         "deposit_value": plain_number(order.deposit_value),
         "deposit_paid_date": dates.fmt(order.deposit_paid_date),
         "balance_paid_date": dates.fmt(order.balance_paid_date),
-        "expected_ready_date": dates.fmt(order.expected_ready_date),
         "notes": order.notes or "",
         # Pre-filled until someone writes their own (the form keeps label notes in step with the lines).
         "packaging_notes": order.packaging_notes or PACKAGING_NOTES,
@@ -358,18 +357,6 @@ def check_shipped_units(order: PurchaseOrder, lines) -> None:
                 f"{names.get(sku_id, 'A SKU')}: {shipped:,} units are already on shipments, "
                 "so the order can't have fewer."
             )
-
-
-def check_ready_date(order: PurchaseOrder, order_date: date, ready: date | None) -> None:
-    """The expected ready date can't be before the order date, or before the order was created."""
-    if ready is None:
-        return
-    if ready < order_date:
-        raise OrderError(f"The expected ready date can't be before the order date ({dates.fmt(order_date)}).")
-    if order.created_at and ready < dates.local_date(order.created_at):
-        raise OrderError(
-            f"The expected ready date can't be before the order was created ({dates.fmt(order.created_at)})."
-        )
 
 
 def _details_page(
@@ -563,7 +550,8 @@ def _save_details(
     lead_time = _int(h["lead_time_days"], "Production lead time", minimum=1)
     if lead_time is not None and lead_time > 365:
         raise OrderError("Production lead time: at most 365 days.")
-    domestic = h["domestic_delivery_days"].replace(" ", "").replace("–", "-")
+    # Only for EXW with free delivery to the forwarder; otherwise cleared.
+    domestic = h["domestic_delivery_days"].replace(" ", "").replace("–", "-") if exw_free else ""
     if domestic and not re.fullmatch(r"\d{1,2}(-\d{1,2})?", domestic):
         raise OrderError("Domestic delivery time: business days, e.g. 3 or 2-3.")
     order_date = _date(h["order_date"], "order date", required=True)
@@ -574,8 +562,8 @@ def _save_details(
     total = goods + labelling_fee + platform_amount + (sample_cost or Decimal("0"))
     check_deposit(deposit_type, deposit_value, total)
     check_payment_dates(order_date, deposit_paid, balance_paid)
-    ready = _date(h["expected_ready_date"], "expected ready date")
-    check_ready_date(order, order_date, ready)
+    # Worked out, never typed: deposit paid date (or, until then, the order date) + lead time.
+    ready = ready_date(order_date, deposit_paid, lead_time)
     for name, label in (("customisation", "Customisation"), ("notes", "Notes"),
                         ("packaging_notes", "Packaging notes"), ("label_notes", "Label notes")):
         if len(h[name]) > MAX_TEXT:
@@ -869,7 +857,13 @@ def edit_order(
         )
     _log_changes(db, order, before, user)
     _attach(order, files, user)
-    warning = _asana(order, None, user) if order.is_ddp else None  # keeps the task's Deliveries up to date
+    comment = None
+    if (before["Expected ready date"] != order.expected_ready_date
+            or before["Deposit paid date"] != order.deposit_paid_date):
+        comment = (f"Expected ready: {dates.fmt(order.expected_ready_date) or 'not set'}"
+                   + (" (estimated, deposit not yet paid)" if order.ready_is_estimate else "")
+                   + f" (updated by {_who(user)}).")
+    warning = _asana(order, comment, user) if comment or order.is_ddp else None
     _done(request, f"Saved {order.po_number}.", warning)
     idempotency.done(db, form.token, f"/orders/{order.id}")
     return RedirectResponse(f"/orders/{order.id}", status_code=303)
@@ -1342,11 +1336,16 @@ def add_attachments(
         if not checked:
             raise OrderError("Choose a file to attach.")
     except OrderError as exc:
+        if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+            db.rollback()
+            return JSONResponse({"error": str(exc)}, status_code=400)
         flash(request, str(exc), "error")
     else:
         _attach(order, checked, user)
         flash(request, f"Attached {len(checked)} file{'s' if len(checked) != 1 else ''}.")
         idempotency.done(db, form_token, f"/orders/{order.id}#attachments")
+        if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+            return JSONResponse({"uploaded": len(checked)})
     return RedirectResponse(f"/orders/{order.id}#attachments", status_code=303)
 
 
