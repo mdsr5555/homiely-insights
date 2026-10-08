@@ -35,12 +35,13 @@ def test_an_order_completes_only_when_every_unit_is_shipped_and_received(logged_
         "SH-2026-001 → Amazon UK not yet received",
     ]
     page = unescape(logged_in.get(f"/orders/{order.id}").text)
-    assert 'id="completion-problems"' in page and "BPB-2P-O: 40 units not on any shipment" in page
-    assert f'href="/shipments/new?order_id={order.id}"' in page and f'href="/shipments/{uk}#leg-' in page
-    assert "disabled data-keep-disabled" in page  # Mark as completed waits
+    assert 'id="completion-problems"' not in page
+    assert f'href="/shipments/new?order_id={order.id}"' in page
+    assert "disabled data-keep-disabled" not in page
     assert "Complete with shortfall" in page  # super admin
 
     page = unescape(logged_in.post(f"/orders/{order.id}/complete").text)
+    assert 'id="completion-problems"' in page
     assert "PO-2026-001 can't be completed yet: BPB-2P-O: 40 units not on any shipment;" in page
     assert fresh(db, order.id).status == "ready_for_shipment"
     # Change status to Completed follows the same rule.

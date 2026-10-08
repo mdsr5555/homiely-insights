@@ -180,12 +180,22 @@ def shipment_snapshot(shipment: Shipment) -> dict[str, object]:
         "Dispatch date": shipment.dispatch_date,
         "ETA": shipment.eta,
         "Notes": shipment.notes,
+        "Origin": shipment.origin_address,
+        "Freight payment terms": shipment.payment_terms,
+        "Draft freight terms": shipment.freight_terms,
+        "Pickup fee USD": shipment.pickup_fee,
+        "Platform fee type": shipment.platform_fee_type,
+        "Platform fee value": shipment.platform_fee_value,
     }
     for n, leg in enumerate(shipment.legs, 1):
         name = f"Leg {n} ({leg.destination_label})"
         snap[name] = f"{leg.total_units:,} units"
         snap[f"{name} address"] = leg.address
         snap[f"{name} FBA shipment ID"] = leg.fba_shipment_id
+        snap[f"{name} Amazon reference ID"] = leg.amazon_reference_id
+        for field in ("forwarder_id", "shipping_method", "volumetric_divisor", "agreed_chargeable_weight", "rate_per_kg", "shipping_cost"):
+            snap[f"{name} {field.replace('_', ' ')}"] = getattr(leg, field)
+        snap[f"{name} carton sizes"] = "; ".join(f"{c.cartons} x {c.length_cm}/{c.width_cm}/{c.height_cm} cm, {c.weight_kg} kg" for c in leg.cartons)
         snap[f"{name} courier"] = COURIERS.get(leg.courier) if leg.courier else None
         snap[f"{name} ETA"] = leg.eta
         snap[f"{name} cartons"] = leg.total_cartons or None

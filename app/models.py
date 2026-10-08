@@ -918,6 +918,12 @@ class Shipment(Base):
     order_id: Mapped[int] = mapped_column(ForeignKey("purchase_orders.id"))
     forwarder_id: Mapped[int | None] = mapped_column(ForeignKey("suppliers.id"))
     forwarder_ref: Mapped[str | None] = mapped_column(String(100))
+    origin_address: Mapped[str | None] = mapped_column(Text)
+    payment_terms: Mapped[str | None] = mapped_column(Text)
+    freight_terms: Mapped[str | None] = mapped_column(Text)
+    pickup_fee: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    platform_fee_type: Mapped[str | None] = mapped_column(String(10))
+    platform_fee_value: Mapped[Decimal | None] = mapped_column(Numeric(14, 4))
     transport_mode: Mapped[str | None] = mapped_column(String(10))
     vessel: Mapped[str | None] = mapped_column(String(200))
     voyage: Mapped[str | None] = mapped_column(String(100))
@@ -1021,7 +1027,7 @@ class ShipmentLeg(Base):
     __tablename__ = "shipment_legs"
     __table_args__ = (
         CheckConstraint(_in("status", tuple(LEG_STATUSES)), name="leg_status_valid"),
-        CheckConstraint(_in("destination", tuple(SHIPMENT_DESTINATIONS)), name="leg_destination_valid"),
+        CheckConstraint(_in("destination", (*SHIPMENT_DESTINATIONS, "other")), name="leg_destination_valid"),
         CheckConstraint(f"courier IS NULL OR {_in('courier', tuple(COURIERS))}", name="leg_courier_valid"),
         Index("ix_shipment_legs_shipment", "shipment_id"),
     )
@@ -1033,6 +1039,14 @@ class ShipmentLeg(Base):
     address: Mapped[str | None] = mapped_column(Text)  # full warehouse address with postcode
     fc_code: Mapped[str | None] = mapped_column(String(10))  # Amazon fulfilment centre, e.g. BHX4
     fba_shipment_id: Mapped[str | None] = mapped_column(String(20))
+    amazon_reference_id: Mapped[str | None] = mapped_column(String(1024))
+    forwarder_id: Mapped[int | None] = mapped_column(ForeignKey("suppliers.id"))
+    shipping_method: Mapped[str | None] = mapped_column(String(10))
+    volumetric_divisor: Mapped[Decimal | None] = mapped_column(Numeric(14, 3))
+    agreed_chargeable_weight: Mapped[Decimal | None] = mapped_column(Numeric(14, 3))
+    rate_per_kg: Mapped[Decimal | None] = mapped_column(Numeric(14, 4))
+    shipping_cost: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    forwarder: Mapped[Supplier | None] = relationship()
     # Amazon's own status for the FBA shipment (Fulfillment Inbound API), checked each sync.
     amazon_status: Mapped[str | None] = mapped_column(String(30))
     amazon_checked_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
@@ -1054,7 +1068,7 @@ class ShipmentLeg(Base):
 
     @property
     def destination_label(self) -> str:
-        return SHIPMENT_DESTINATIONS.get(self.destination, self.destination)
+        return SHIPMENT_DESTINATIONS.get(self.destination, "Other" if self.destination == "other" else self.destination)
 
     @property
     def status_label(self) -> str:
@@ -1228,6 +1242,8 @@ class AmazonInboundShipment(Base):
     units_shipped: Mapped[int | None] = mapped_column(Integer)
     units_received: Mapped[int | None] = mapped_column(Integer)
     plan_id: Mapped[str | None] = mapped_column(String(80))  # 2024-03-20 inbound plan
+    api_shipment_id: Mapped[str | None] = mapped_column(String(80))
+    amazon_reference_id: Mapped[str | None] = mapped_column(String(1024))
     source: Mapped[str] = mapped_column(String(12))  # "2024-03-20" or "v0"
     updated_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))  # Amazon's last change
     checked_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))

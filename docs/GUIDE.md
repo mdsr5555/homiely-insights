@@ -1,5 +1,64 @@
 # Homiely Insights: owner's guide
 
+## Order and shipment updates
+
+Orders can select inactive Amazon listings and internal SKUs that are not listed on Amazon.
+Parents and archived SKUs remain excluded from new selections; existing order lines remain
+editable. Mark ready leads to Create shipment. The completion warning appears only after
+trying to complete an order, and completion still requires allocated, received units.
+
+Supplier Agreements have separate **Download PDF** and **Download Word (.docx)** buttons.
+Both contain the same existing clauses and details. Downloads are generated in memory;
+they no longer depend on writing new files to the uploads volume. Previous saved attachments
+remain available. If PDF fails, Word can still be downloaded separately.
+
+On a shipment, each destination can override the shipment's forwarder and shipping method.
+Choose Air, Sea, Road, Rail or Other; an Other destination needs its full address and does not
+add stock to the Coventry storage ledger. Record carton counts, dimensions and gross kg per
+carton as usual. Volumetric kg per carton is L × W × H (cm) divided by the divisor (6000 by
+default). Chargeable kg is calculated separately for each carton type as the greater of gross
+and volumetric kg, multiplied by its carton count, then summed. An optional agreed chargeable
+weight overrides billing without removing the calculated comparison. The USD/kg rate gives
+each destination's freight charge, rounded to cents.
+
+Pickup is charged **once per shipment**, including split shipments. Select No to clear it.
+Platform fees can be None, fixed USD, or a percentage of **freight plus pickup**. They never
+compound. For example, USD 1,650 freight + USD 100 pickup + 3% (USD 52.50) = USD 1,802.50.
+Missing rates on historical shipments leave the grand total pending; they are not guessed.
+Received destination contents stay locked, but their agreed costs can still be recorded.
+
+The **Amazon Reference ID** is separate from the FBA Shipment ID. Entering an FBA ID or
+clicking Look up asks Amazon for the available reference using plan identifiers cached by
+the normal Amazon sync. If Amazon does not return a reference, enter it manually or retry
+after the next sync. The form asks before replacing an entered reference with an API value.
+
+The **Freight Forwarder Agreement (Draft)** has separate PDF and Word downloads. Edit the
+shipment to change collection address, payment terms and proposed service terms. It includes
+all destination forwarders, goods, cartons, weight calculations, rates, fees and signatures.
+Buyer details and at least one forwarder must exist, and every destination needs an agreed
+rate. Unagreed service details are explicitly marked for agreement in writing. This is an
+editable proposal for the parties to review; it has not been legally approved.
+
+Migration `0026` adds optional freight/reference fields and the Other shipment destination.
+No new environment variables or dependencies are required. On the server, deploy and test
+**dev only** using the existing backup/build/migration workflow:
+
+```bash
+/opt/homiely-dev/scripts/deploy.sh dev
+/opt/homiely-dev/scripts/test.sh dev
+cd /opt/homiely-dev
+docker compose exec web python -m scripts.check_documents
+docker compose exec web alembic current
+```
+
+The document diagnostic renders dummy PDF/Word files in memory using the container's actual
+libraries and logo access. It prints library versions and safe success/failure details.
+After deployment, download both Supplier Agreement formats and both freight draft formats
+from real dev records. Verify a split shipment, the example total, an override, and manual
+Amazon reference retention. The reported production Internal Server Error cannot be assigned
+a confirmed cause from that message alone; production rendering still requires verification
+in the production container after a separately approved release.
+
 This guide explains what the app does, how it works, and how to look after it. It's written
 for someone who isn't a developer. Every command is given in full, so you can copy and paste it.
 
@@ -356,7 +415,7 @@ suggests **Mark as completed**.
 
 **4. Mark as completed** (on a Ready for shipment order). Only when every unit is accounted for:
 every SKU's ordered units on shipments (DDP: on delivery destinations), and every one of those
-received. Until then the button is greyed out and the order page lists what's missing, each
+received. If you try to complete it earlier, the order page lists what's missing, each
 with a link to fix it, e.g. "BPB-2P-R: 100 units not on any shipment · Create shipment" or
 "SH-2026-003 → Amazon UK not yet received · Open shipment". Change status to Completed follows
 the same rule.
@@ -456,10 +515,9 @@ panel:
    that isn't a Chinese USCC's 18 characters, a SKU without a known barcode) are shown but
    don't block.
 2. **Preview** opens the agreement as a page, to read through.
-3. **Generate agreement (PDF and Word)** makes both: the **PDF** to sign and the **Word** file
-   for a small one-off change. Each is kept in the order's **attachments** with the date and
-   time in its name (e.g. "Supplier Agreement PO-2026-004 2026-10-09 1432.pdf"), and the
-   activity log records it. Generate again after a change: the older versions stay.
+3. **Download PDF** makes the signing copy; **Download Word (.docx)** makes an editable copy
+   independently. Both use the same order details and clauses. Each download is recorded in
+   the activity log. Download again after changing the order; previous saved attachments stay.
 
 What's in it, in the same order as the reference agreement: the title, agreement number (the
 PO number), effective date (the order date) and contents; the **Parties** (the supplier from

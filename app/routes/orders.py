@@ -48,7 +48,7 @@ from app.models import (
     is_backwards,
 )
 from app.routes.shipments import posted_form
-from app.services import agreement, asana, dates, ddp, idempotency
+from app.services import agreement, asana, dates, ddp, documents, idempotency
 from app.services.accounts import can
 from app.services.activity import log, order_changes, order_snapshot
 from app.services.addresses import company_address
@@ -92,7 +92,6 @@ from app.services.shipments import (
     reverse_order_storage,
     shipped_by_sku,
 )
-from app.services.skus import listed_skus
 from app.templating import flash, templates
 
 router = APIRouter(prefix="/orders", dependencies=[Depends(current_user)])
@@ -228,8 +227,8 @@ class NewOrderForm:
 
 
 def _orderable_skus(db: Session, include_ids: set[int] = frozenset()) -> list[Sku]:
-    """Active, non-archived listed SKUs, plus any already on the order (so editing still works)."""
-    skus = {s.id: s for s in listed_skus(db) if s.listing_status == "active"}
+    """Internal child SKUs, independent of Amazon listing status, plus existing lines."""
+    skus = {s.id: s for s in db.scalars(select(Sku).where(Sku.is_parent.is_(False), Sku.archived.is_(False)))}
     missing = include_ids - skus.keys()
     if missing:
         skus.update({s.id: s for s in db.scalars(select(Sku).where(Sku.id.in_(missing)))})
@@ -948,6 +947,7 @@ def order_page(order_id: int, request: Request, db: Session = Depends(get_db), u
             "can_override": can(user, "override_status"),
             # Mark as completed: only when every unit is on a shipment / destination, all received.
             "completion_problems": completion_problems(order) if order.status == "ready_for_shipment" else [],
+            "show_completion_problems": request.query_params.get("completion_check") == "1",
             "can_shortfall": can(user, "complete_with_shortfall") and order.status == "ready_for_shipment",
             "min_reason": MIN_REASON,
             "shortfall_text": describe(order.shortfall_items, order.is_ddp) if order.shortfall else "",
@@ -972,7 +972,7 @@ def _action(request: Request, db: Session, order_id: int, action: str, user: Use
         problems = completion_problems(order)
         if problems:
             flash(request, f"{order.po_number} can't be completed yet: " + "; ".join(p.text for p in problems) + ".", "error")
-            return RedirectResponse(f"/orders/{order.id}", status_code=303)
+            return RedirectResponse(f"/orders/{order.id}?completion_check=1", status_code=303)
     try:
         move(order, action, user)
     except OrderError as exc:
@@ -1101,7 +1101,7 @@ def _forward_checks(request: Request, order: PurchaseOrder, old: str, new: str) 
             if problems:
                 flash(request, f"{order.po_number} can't be completed yet: " + "; ".join(p.text for p in problems)
                                + ". Fix them, use Complete with shortfall, or Override for testing.", "error")
-                return RedirectResponse(f"/orders/{order.id}", status_code=303)
+                return RedirectResponse(f"/orders/{order.id}?completion_check=1", status_code=303)
     return None
 
 
@@ -1246,9 +1246,14 @@ def agreement_panel(order_id: int):
 
 
 @router.get("/{order_id}/agreement/preview")
-def preview_agreement(order_id: int, db: Session = Depends(get_db)):
+def preview_agreement(order_id: int, request: Request, db: Session = Depends(get_db)):
     """The agreement as a web page, to read through before generating it."""
-    return HTMLResponse(agreement.html(_agreement_doc(db, _get_order(db, order_id))))
+    doc = _agreement_doc(db, _get_order(db, order_id))
+    try:
+        return HTMLResponse(agreement.html(doc))
+    except Exception as exc:
+        flash(request, documents.failure(exc, "preview", str(order_id)), "error")
+        return RedirectResponse(f"/orders/{order_id}#agreement", status_code=303)
 
 
 @router.post("/{order_id}/agreement")
@@ -1266,12 +1271,39 @@ def generate_agreement(
         return back
     stamp = datetime.now(UTC).astimezone(ZoneInfo(get_settings().timezone)).strftime("%Y-%m-%d %H%M")
     stem = agreement.file_stem(doc, stamp)
-    store_file(order, f"{stem}.pdf", agreement.pdf(doc), "pdf", user)
-    store_file(order, f"{stem}.docx", agreement.docx(doc), "docx", user)
+    try:
+        pdf_content, word_content = agreement.pdf(doc), agreement.docx(doc)
+        store_file(order, f"{stem}.pdf", pdf_content, "pdf", user)
+        store_file(order, f"{stem}.docx", word_content, "docx", user)
+    except Exception as exc:
+        db.rollback()
+        flash(request, documents.failure(exc, "pdf", str(order_id)), "error")
+        return back
     log(order, "attachment", f"Supplier Agreement generated (standard terms version {doc.terms_version}): "
                              f"{stem}.pdf and {stem}.docx", user)
     flash(request, f"Made the Supplier Agreement: {stem} (PDF and Word), in the attachments below.")
     return back
+
+
+@router.post("/{order_id}/agreement/{kind}")
+def download_agreement(
+    order_id: int, kind: str, request: Request, db: Session = Depends(get_db),
+    user: User = Depends(require("work_orders")),
+):
+    if kind not in {"pdf", "docx"}:
+        raise HTTPException(status_code=404)
+    order = _get_order(db, order_id)
+    try:
+        doc = _agreement_doc(db, order)
+        content = agreement.pdf(doc) if kind == "pdf" else agreement.docx(doc)
+    except HTTPException as exc:
+        flash(request, f"The agreement wasn't made: {exc.detail}", "error")
+    except Exception as exc:
+        flash(request, documents.failure(exc, kind, str(order_id)), "error")
+    else:
+        log(order, "attachment", f"Supplier Agreement downloaded ({kind}; standard terms version {doc.terms_version})", user)
+        return documents.download(content, f"Supplier Agreement {order.po_number}.{kind}", kind)
+    return RedirectResponse(f"/orders/{order_id}#agreement", status_code=303)
 
 
 @router.post("/{order_id}/delete")

@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from app.models import (
     AMAZON_DESTINATIONS,
     LEG_STATUSES,
-    SHIPMENT_DESTINATIONS,
+    SHIPMENT_DESTINATIONS as ORDER_DESTINATIONS,
     SHIPMENT_STATUSES,
     TRANSIT_STATUSES,
     DdpDestination,
@@ -34,6 +34,7 @@ from app.models import (
 )
 from app.services.activity import log
 
+SHIPMENT_DESTINATIONS = {**ORDER_DESTINATIONS, "other": "Other"}
 DEFAULT_TRANSIT_DAYS = 60  # ETA = dispatch date + this, unless changed
 # Orders you can ship from (as long as they still have unshipped units). Not DDP orders.
 SHIPPABLE_ORDER_STATUSES = ("ready_for_shipment",)

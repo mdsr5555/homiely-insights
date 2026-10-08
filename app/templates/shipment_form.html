@@ -65,13 +65,25 @@
       <textarea name="notes" rows="2" maxlength="5000" class="{{ input }}">{{ v.notes }}</textarea></label>
   </section>
 
+  <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 sm:grid-cols-2">
+    <h2 class="font-semibold sm:col-span-2">Freight costs and draft agreement</h2>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Collection / origin address</span><textarea name="origin_address" rows="3" maxlength="10000" class="{{ input }}">{{ v.get('origin_address', '') }}</textarea></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Agreed payment terms</span><textarea name="payment_terms" rows="3" maxlength="10000" class="{{ input }}">{{ v.get('payment_terms', '') }}</textarea></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Pickup fee required?</span><select name="pickup_required" data-pickup-choice class="{{ input }}"><option value="no" {{ 'selected' if not v.get('pickup_fee') or v.get('pickup_fee')|float == 0 }}>No</option><option value="yes" {{ 'selected' if v.get('pickup_fee') and v.get('pickup_fee')|float > 0 }}>Yes</option></select></label>
+    <label class="block min-w-0" data-pickup-field><span class="text-sm text-slate-600">Pickup fee (USD, once per shipment)</span><input name="pickup_fee" value="{{ v.get('pickup_fee') or '0' }}" type="number" min="0" step="0.01" class="{{ input }}"></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Platform fee</span><select name="platform_fee_type" class="{{ input }}">{% for value,label in {'none':'None','fixed':'Fixed USD','percent':'Percentage of freight + pickup'}.items() %}<option value="{{ value }}" {{ 'selected' if value == (v.get('platform_fee_type') or 'none') }}>{{ label }}</option>{% endfor %}</select></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Platform fee amount / percentage</span><input name="platform_fee_value" value="{{ v.get('platform_fee_value') or '0' }}" type="number" min="0" step="0.0001" class="{{ input }}"></label>
+    <label class="block min-w-0 sm:col-span-2"><span class="text-sm text-slate-600">Editable freight agreement terms (draft)</span><textarea name="freight_terms" rows="8" maxlength="10000" class="{{ input }}">{{ v.get('freight_terms') or default_freight_terms }}</textarea></label>
+    <p class="text-sm tabular-nums sm:col-span-2" data-freight-summary aria-live="polite"></p>
+  </section>
+
   {# ---------------- Destinations ---------------- #}
   <div id="legs" class="grid gap-4">
     {% for leg in legs %}
-    {% if leg.get('received') %}{{ received_leg(leg) }}{% else %}{{ leg_card(leg, sku_rows, destinations, amazon_destinations, couriers, input) }}{% endif %}
+    {% if leg.get('received') %}{{ received_leg(leg, forwarders, input) }}{% else %}{{ leg_card(leg, sku_rows, destinations, amazon_destinations, couriers, input, forwarders) }}{% endif %}
     {% endfor %}
   </div>
-  <template id="leg-template">{{ leg_card({'index': '__i__', 'id': '', 'destination': 'amazon_uk', 'address': '', 'fc_code': '', 'fba': '', 'courier': '', 'eta': default_leg_eta, 'tracking': '', 'units': {}, 'cartons': [{'count': '', 'length': '', 'width': '', 'height': '', 'weight': ''}]}, sku_rows, destinations, amazon_destinations, couriers, input) }}</template>
+  <template id="leg-template">{{ leg_card({'index': '__i__', 'id': '', 'destination': 'amazon_uk', 'address': '', 'fc_code': '', 'fba': '', 'courier': '', 'eta': default_leg_eta, 'tracking': '', 'units': {}, 'cartons': [{'count': '', 'length': '', 'width': '', 'height': '', 'weight': ''}]}, sku_rows, destinations, amazon_destinations, couriers, input, forwarders) }}</template>
   <template id="carton-template">{{ carton_row('__i__', {'count': '', 'length': '', 'width': '', 'height': '', 'weight': ''}) }}</template>
 
   <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-2">
@@ -95,6 +107,7 @@
   </div>
 </form>
 
+<script src="/static/freight.js" defer></script>
 <script>
 (function () {
   const form = document.getElementById("shipment-form");
@@ -197,27 +210,45 @@
       if (legsBox.querySelectorAll("[data-leg]").length + legsBox.querySelectorAll("[data-received-leg]").length > 1) leg.remove();
       refresh();
     });
+    leg.querySelector("[data-leg-fba]").addEventListener("change", () => { if (leg.querySelector("[data-leg-fba]").value.trim()) leg.querySelector("[data-fba-lookup]").click(); });
     leg.querySelector("[data-fba-lookup]").addEventListener("click", async () => {
+      const lookup = leg.querySelector("[data-fba-lookup]");
+      if (lookup.disabled) return;
+      lookup.disabled = true;
       const message = leg.querySelector("[data-fba-message]");
       const fba = leg.querySelector("[data-leg-fba]").value.trim();
+      const destination = leg.querySelector("[data-leg-destination]").value;
       message.textContent = "Asking Amazon…";
       try {
-        const params = new URLSearchParams({ fba_id: fba, destination: leg.querySelector("[data-leg-destination]").value });
+        const params = new URLSearchParams({ fba_id: fba, destination });
         const response = await fetch("/shipments/fba-lookup?" + params, { headers: { Accept: "application/json" } });
         const data = await response.json();
+        if (leg.querySelector("[data-leg-fba]").value.trim().toUpperCase() !== fba.toUpperCase() || leg.querySelector("[data-leg-destination]").value !== destination) {
+          message.textContent = "The shipment ID or destination changed. Look up again to refresh its details.";
+          return;
+        }
         if (!response.ok) throw new Error(data.error || "Couldn't look it up.");
+        const ref = leg.querySelector("[data-leg-reference]");
+        if (data.amazon_reference_id && (!ref.value.trim() || ref.value.trim() === data.amazon_reference_id || confirm("Replace the entered Amazon Reference ID with the value returned by Amazon?"))) ref.value = data.amazon_reference_id;
         if (data.fc_code) leg.querySelector("[data-leg-fc]").value = data.fc_code;
         const address = leg.querySelector("[data-leg-address]");
         if (data.address && !address.value.trim()) address.value = data.address;
-        message.textContent = "Amazon: " + (data.status || "found") + (data.fc_code ? ", going to " + data.fc_code : "") +
+        message.textContent = (data.reference_message || "Amazon reference found. ") + " Amazon: " + (data.status || "found") + (data.fc_code ? ", going to " + data.fc_code : "") +
           (data.address ? ". Address filled in from an earlier shipment to " + data.fc_code + "." : ". Enter the warehouse address (Amazon doesn't give it).");
       } catch (err) {
         message.textContent = err.message;
+      } finally {
+        lookup.disabled = false;
       }
     });
   }
 
   legsBox.querySelectorAll("[data-leg]").forEach(wire);
+  legsBox.querySelectorAll("[data-leg]").forEach(leg => {
+    if (leg.querySelector("[data-leg-fba]").value.trim() && !leg.querySelector("[data-leg-reference]").value.trim()) {
+      leg.querySelector("[data-fba-lookup]").click();
+    }
+  });
   legsBox.addEventListener("click", (e) => {
     const remove = e.target.closest("[data-remove-carton]");
     if (remove) { remove.closest("[data-carton-row]").remove(); refresh(); }

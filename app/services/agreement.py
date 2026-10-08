@@ -10,7 +10,7 @@ responsibilities for the incoterm, quality, defects, disputes, amendments, gover
 carton rules) live in Settings → Agreement terms, version-stamped; until one is saved, the
 defaults below.
 
-DDP orders get their own template later; freight forwarder agreements too.
+DDP orders get their own template later. Freight agreements reuse these output renderers.
 """
 import base64
 import io
@@ -300,6 +300,7 @@ class Agreement:
     signatories: list[Signatory]
     currency: str
     figures: dict  # the reconciled totals (for checks and tests)
+    title: str = TITLE
 
 
 def quantity_text(line: PurchaseOrderLine) -> str:
@@ -509,8 +510,8 @@ def _logo_data_uri() -> str | None:
 def html(doc: Agreement) -> str:
     from app.templating import templates  # avoid an import loop
 
-    return templates.env.get_template("supplier_agreement.html").render(doc=doc, title=TITLE, logo=_logo_data_uri(),
-                                                                      contents=SECTIONS)
+    return templates.env.get_template("supplier_agreement.html").render(doc=doc, title=doc.title, logo=_logo_data_uri(),
+                                                                      contents=[section.title for section in doc.sections])
 
 
 def pdf(doc: Agreement) -> bytes:
@@ -563,7 +564,7 @@ def docx(doc: Agreement) -> bytes:
         section.header.paragraphs[0].add_run().add_picture(str(logo), height=Cm(1.2))
     footer = section.footer.paragraphs[0]
     footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    footer.add_run(f"{doc.number} · {TITLE} · Page ")
+    footer.add_run(f"{doc.number} · {doc.title} · Page ")
     field_run(footer, "PAGE")
     footer.add_run(" of ")
     field_run(footer, "NUMPAGES")
@@ -599,12 +600,12 @@ def docx(doc: Agreement) -> bytes:
         document.add_paragraph()
         return table
 
-    title = document.add_paragraph(TITLE, style="Title")
+    title = document.add_paragraph(doc.title, style="Title")
     title.alignment = WD_ALIGN_PARAGRAPH.CENTER
     meta = document.add_paragraph(f"Agreement No. {doc.number} · Effective date {doc.effective_date}")
     meta.alignment = WD_ALIGN_PARAGRAPH.CENTER
     document.add_paragraph("Contents", style="Heading 2")
-    for n, name in enumerate(SECTIONS, 1):
+    for n, name in enumerate([section.title for section in doc.sections], 1):
         document.add_paragraph(f"{n}. {name}")
     for n, sec in enumerate(doc.sections, 1):
         document.add_paragraph(f"{n}. {sec.title}", style="Heading 1")
@@ -622,13 +623,19 @@ def docx(doc: Agreement) -> bytes:
             for bullet in block.bullets:
                 document.add_paragraph(bullet, style="List Bullet")
     # Signatures
-    rows = [["", doc.signatories[0].party, doc.signatories[1].party],
-            ["Company", doc.signatories[0].company, doc.signatories[1].company],
-            ["Authorised representative", doc.signatories[0].name, doc.signatories[1].name],
-            ["Designation", doc.signatories[0].title, doc.signatories[1].title],
-            ["Signature / Stamp", "\n\n", "\n\n"],
-            ["Date", "", ""]]
-    add_table(None, rows, widths=[26, 37, 37])
+    rows = [["", *[s.party for s in doc.signatories]],
+            ["Company", *[s.company for s in doc.signatories]],
+            ["Authorised representative", *[s.name for s in doc.signatories]],
+            ["Designation", *[s.title for s in doc.signatories]],
+            ["Signature / Stamp", *["\n\n" for s in doc.signatories]],
+            ["Date", *["" for s in doc.signatories]]]
+    if len(doc.signatories) == 2:
+        add_table(None, rows, widths=[26, 37, 37])
+    else:
+        for signatory in doc.signatories:
+            add_table(None, [["", signatory.party], ["Company", signatory.company],
+                ["Authorised representative", signatory.name], ["Designation", signatory.title],
+                ["Signature / Stamp", "\n\n"], ["Date", ""]], widths=[32, 68])
     end = document.add_paragraph(f"End of Agreement · standard terms version {doc.terms_version}")
     end.alignment = WD_ALIGN_PARAGRAPH.CENTER
     out = io.BytesIO()

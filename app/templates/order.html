@@ -37,7 +37,7 @@
     {% if can_work and order.status == 'ready_for_shipment' %}
     <form method="post" action="/orders/{{ order.id }}/complete" onsubmit="return confirm('Mark {{ order.po_number }} as completed?')">
       {# Only when every unit is on a shipment (DDP: a delivery destination) and all are received. #}
-      <button {{ 'disabled data-keep-disabled' if completion_problems }} {% if completion_problems %}title="Not yet: see what's missing below"{% endif %}
+      <button
               class="{{ button }} border border-emerald-300 text-emerald-800 hover:bg-emerald-50 disabled:opacity-50 disabled:cursor-not-allowed">Mark as completed</button>
     </form>
     {% if can_shortfall and completion_problems %}
@@ -94,7 +94,7 @@
 </div>
 {% endif %}
 
-{% if completion_problems and can_work %}
+{% if completion_problems and can_work and show_completion_problems %}
 <div class="mb-4 rounded-lg px-4 py-3 text-sm bg-amber-50 text-amber-900 border border-amber-200" id="completion-problems">
   <p class="font-medium">Can't be completed yet: every unit must be on {{ 'a delivery destination' if order.is_ddp else 'a shipment' }}, and all of them received.</p>
   <ul class="mt-1 grid gap-0.5">
@@ -349,8 +349,11 @@
   <div class="flex flex-wrap items-center gap-2">
     <a href="/orders/{{ order.id }}/agreement/preview" target="_blank" rel="noopener" class="{{ button }} border border-slate-300 hover:bg-slate-50">Preview</a>
     {% if can_work %}
-    <form method="post" action="/orders/{{ order.id }}/agreement">
-      <button class="{{ button }} bg-emerald-600 text-white font-medium hover:bg-emerald-700" data-generate-agreement>{{ icon('file', 'w-4 h-4') }} Generate agreement (PDF and Word)</button>
+    <form method="post" action="/orders/{{ order.id }}/agreement/pdf">
+      <button class="{{ button }} bg-emerald-600 text-white font-medium hover:bg-emerald-700" data-generate-agreement>{{ icon('file', 'w-4 h-4') }} Download PDF</button>
+    </form>
+    <form method="post" action="/orders/{{ order.id }}/agreement/docx">
+      <button class="{{ button }} border border-slate-300 hover:bg-slate-50" data-generate-agreement>{{ icon('file', 'w-4 h-4') }} Download Word (.docx)</button>
     </form>
     {% endif %}
   </div>

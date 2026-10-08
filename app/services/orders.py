@@ -27,6 +27,7 @@ from app.models import (
     PurchaseOrderAttachment,
     PurchaseOrderLine,
     Shipment,
+    ShipmentLeg,
     User,
     is_backwards,
     order_status_label,
@@ -364,7 +365,13 @@ def supplier_used_anywhere(session: Session, supplier_id: int) -> bool:
     used_by_shipment = session.scalar(
         select(func.count()).select_from(Shipment).where(Shipment.forwarder_id == supplier_id)
     )
-    return supplier_in_use(session, supplier_id) or bool(used_by_shipment)
+    used_by_leg = session.scalar(
+        select(func.count()).select_from(ShipmentLeg).where(ShipmentLeg.forwarder_id == supplier_id)
+    )
+    used_as_order_forwarder = session.scalar(
+        select(func.count()).select_from(PurchaseOrder).where(PurchaseOrder.forwarder_id == supplier_id)
+    )
+    return supplier_in_use(session, supplier_id) or bool(used_by_shipment or used_by_leg or used_as_order_forwarder)
 
 
 # ---------------------------------------------------------------- production (Stock tab)

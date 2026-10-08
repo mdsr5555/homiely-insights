@@ -8,6 +8,7 @@ shipment created, changed or received.
 """
 import re
 from datetime import date
+from decimal import Decimal, ROUND_HALF_UP
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -20,7 +21,7 @@ from app.models import (
     AMAZON_DESTINATIONS,
     COURIERS,
     LEG_STATUSES,
-    SHIPMENT_DESTINATIONS,
+    SHIPMENT_DESTINATIONS as ORDER_DESTINATIONS,
     SHIPMENT_STATUSES,
     TRANSIT_STATUSES,
     TRANSPORT_MODES,
@@ -34,7 +35,7 @@ from app.models import (
     Supplier,
     User,
 )
-from app.services import amazon, asana, dates, idempotency
+from app.services import agreement, amazon, amazon_reference, asana, dates, documents, freight, freight_agreement, idempotency
 from app.services.accounts import can
 from app.services.activity import changes, log, shipment_snapshot
 from app.services.addresses import address_problem, company_address
@@ -71,9 +72,12 @@ from app.services.shipments import (
 )
 from app.templating import flash, templates
 
+SHIPMENT_DESTINATIONS = {**ORDER_DESTINATIONS, "other": "Other"}
 router = APIRouter(prefix="/shipments", dependencies=[Depends(current_user)])
 
 # No shipment-level ETA: each destination (leg) has its own, required.
+FREIGHT_HEADER = ("origin_address", "payment_terms", "freight_terms", "pickup_fee", "platform_fee_type", "platform_fee_value")
+FREIGHT_LEG = ("amazon_reference_id", "forwarder_id", "shipping_method", "volumetric_divisor", "agreed_chargeable_weight", "rate_per_kg")
 HEADER_FIELDS = ("order_id", "forwarder_id", "forwarder_ref", "transport_mode", "vessel", "voyage", "dispatch_date", "notes")
 MAX_LENGTHS = {"forwarder_ref": 100, "vessel": 200, "voyage": 100, "notes": 5000}
 LEG_KEY = re.compile(r"^leg-(\d+)-destination$")
@@ -94,6 +98,13 @@ def _one(form: dict[str, list[str]], key: str) -> str:
 def read_post(form: dict[str, list[str]]) -> tuple[dict[str, str], list[dict]]:
     """Posted header values and legs (raw text, also used to show the form again)."""
     header = {name: _one(form, name) for name in HEADER_FIELDS}
+    header.update({name: _one(form, name) for name in FREIGHT_HEADER if name in form})
+    if "pickup_required" in form:
+        header["pickup_required"] = _one(form, "pickup_required")
+        if header["pickup_required"] not in {"yes", "no"}:
+            header["pickup_required"] = "no"
+        if header["pickup_required"] == "no":
+            header["pickup_fee"] = "0"
     header["notes"] = (form.get("notes") or [""])[0]
     indexes = sorted(int(m.group(1)) for key in form if (m := LEG_KEY.match(key)))
     legs = []
@@ -121,6 +132,7 @@ def read_post(form: dict[str, list[str]]) -> tuple[dict[str, str], list[dict]]:
             "tracking": (form.get(prefix + "tracking") or [""])[0],
             "units": units,
             "cartons": cartons,
+            "freight": {name: _one(form, prefix + name) for name in FREIGHT_LEG if prefix + name in form},
         })
     return header, legs
 
@@ -147,11 +159,11 @@ def _shippable_orders(db: Session, include_id: int | None = None) -> list[Purcha
     return [o for o in orders if o.id == include_id or (not o.is_ddp and sum(remaining_by_sku(o).values()) > 0)]
 
 
-def _forwarders(db: Session, include_id: int | None = None) -> list[Supplier]:
+def _forwarders(db: Session, include_id: int | None = None, include_ids: set[int] = frozenset()) -> list[Supplier]:
     return list(
         db.scalars(
             select(Supplier)
-            .where(Supplier.type == "forwarder", or_(Supplier.active.is_(True), Supplier.id == (include_id or -1)))
+            .where(Supplier.type == "forwarder", or_(Supplier.active.is_(True), Supplier.id.in_({include_id or -1, *include_ids})))
             .order_by(Supplier.name)
         )
     )
@@ -234,6 +246,7 @@ def _legs_for(shipment: Shipment) -> list[dict]:
             "eta": dates.fmt(leg.eta), "tracking": "\n".join(t.number for t in leg.tracking),
             "units": {str(line.sku_id): str(line.units) for line in leg.lines},
             "cartons": _carton_rows(leg.cartons),
+            "freight": {name: str(getattr(leg, name)) if getattr(leg, name) is not None else "" for name in FREIGHT_LEG},
             "received": leg.status == "received", "leg": leg,
         }
         for i, leg in enumerate(shipment.legs)
@@ -245,6 +258,7 @@ def _values_for(shipment: Shipment) -> dict[str, str]:
         return plain_number(value) if value is not None else ""
 
     return {
+        **{name: str(getattr(shipment, name) or "") for name in FREIGHT_HEADER},
         "order_id": str(shipment.order_id), "forwarder_id": text(shipment.forwarder_id),
         "forwarder_ref": shipment.forwarder_ref or "", "transport_mode": shipment.transport_mode or "",
         "vessel": shipment.vessel or "", "voyage": shipment.voyage or "",
@@ -289,6 +303,9 @@ def _form_page(
     forwarder_id = int(values["forwarder_id"]) if values.get("forwarder_id", "").isdigit() else None
     if shipment:  # received legs are shown but can't change
         received = {leg["id"]: leg for leg in _legs_for(shipment) if leg["received"]}
+        for raw in legs:
+            if raw.get("id") in received and "freight" in raw:
+                received[raw["id"]]["freight"].update(raw["freight"])
         legs = [leg for leg in legs if leg.get("id") not in received] + list(received.values())
     return templates.TemplateResponse(
         request,
@@ -298,7 +315,7 @@ def _form_page(
             "v": values,
             "order": order,
             "orders": _shippable_orders(db, order.id if order else None) if not shipment else [order],
-            "forwarders": _forwarders(db, forwarder_id),
+            "forwarders": _forwarders(db, forwarder_id, {leg.forwarder_id for leg in shipment.legs if leg.forwarder_id} if shipment else set()),
             "legs": legs,
             "sku_rows": _sku_rows(order, shipment),
             "default_leg_eta": dates.fmt(default_eta(local_today())),
@@ -306,6 +323,8 @@ def _form_page(
             "destinations": SHIPMENT_DESTINATIONS,
             "amazon_destinations": AMAZON_DESTINATIONS,
             "modes": TRANSPORT_MODES,
+            "shipping_methods": freight.METHODS,
+            "default_freight_terms": freight_agreement.DEFAULT_TERMS,
             "couriers": COURIERS,
             "error": error,
         },
@@ -316,10 +335,12 @@ def _form_page(
 def _parse_leg(raw: dict, n: int, dispatch: date | None, sku_ids: set[int]) -> LegInput:
     destination = raw["destination"]
     if destination not in SHIPMENT_DESTINATIONS:
-        raise ShipmentError(f"Destination {n}: choose Amazon UK, Amazon FR or Private UK.")
+        raise ShipmentError(f"Destination {n}: choose Amazon UK, Amazon FR, Private UK or Other.")
     label = f"Destination {n} ({SHIPMENT_DESTINATIONS[destination]})"
     address = raw["address"] or None
     # Private UK needs our address; Amazon warehouses can be filled in once known.
+    if destination == "other" and not address:
+        raise ShipmentError(f"{label}: enter the delivery address.")
     if destination == "private_uk" or address:
         problem = address_problem(address, destination)
         if problem:
@@ -350,6 +371,11 @@ def _parse_leg(raw: dict, n: int, dispatch: date | None, sku_ids: set[int]) -> L
             height=_decimal(row["height"], f"{label}: carton height", maximum=10**6),
             weight_kg=_decimal(row["weight"], f"{label}: carton weight", maximum=10**5),
         ))
+        for name in ("length", "width", "height", "weight_kg"):
+            value = getattr(cartons[-1], name)
+            places = Decimal("0.01" if name == "weight_kg" else "0.1")
+            if value is not None and value != value.quantize(places):
+                raise ShipmentError(f"{label}: use one decimal place for dimensions and two for carton weight.")
     fc_code = (raw["fc_code"] or "")[:10] or None
     return LegInput(
         destination=destination,
@@ -408,6 +434,59 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
             locked[line.sku_id] = locked.get(line.sku_id, 0) + line.units
     check_legs(order, legs, shipment.id, locked)
 
+    header_costs = {}
+    for name in FREIGHT_HEADER:
+        if name not in header:
+            continue
+        value = header[name]
+        if name in {"pickup_fee", "platform_fee_value"}:
+            number = _decimal(value, name.replace("_", " "))
+            if name == "platform_fee_value" and number is not None:
+                number = number.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+            value = freight.money(number) if name == "pickup_fee" and number is not None else number
+        elif name == "platform_fee_type":
+            value = value or "none"
+            if value not in {"none", "fixed", "percent"}:
+                raise ShipmentError("Choose a platform fee type.")
+        else:
+            if len(value) > 10000:
+                raise ShipmentError("The freight agreement text is too long.")
+            value = value or None
+        header_costs[name] = value
+    fee_type = header_costs.get("platform_fee_type", shipment.platform_fee_type)
+    fee_value = header_costs.get("platform_fee_value", shipment.platform_fee_value)
+    if fee_type == "percent" and fee_value is not None and fee_value > 100:
+        raise ShipmentError("The platform fee percentage cannot exceed 100.")
+    leg_costs = []
+    existing = {str(leg.id): leg for leg in shipment.legs}
+    for raw in raw_legs:
+        values = {}
+        for name, value in raw.get("freight", {}).items():
+            if name in {"rate_per_kg", "agreed_chargeable_weight", "volumetric_divisor"}:
+                value = _decimal(value, name.replace("_", " "))
+                if name == "volumetric_divisor" and value == 0:
+                    raise ShipmentError("The volumetric divisor must be above zero.")
+                if value is not None:
+                    value = value.quantize(Decimal("0.0001" if name == "rate_per_kg" else "0.001"), rounding=ROUND_HALF_UP)
+                    if name == "volumetric_divisor" and value == 0:
+                        raise ShipmentError("The volumetric divisor must be at least 0.001.")
+            elif name == "shipping_method":
+                value = value or None
+                if value and value not in freight.METHODS:
+                    raise ShipmentError("Choose a shipping method.")
+            elif name == "forwarder_id":
+                candidate = db.get(Supplier, int(value)) if value.isdigit() else None
+                old = existing.get(raw["id"])
+                if value and (candidate is None or candidate.type != "forwarder" or (not candidate.active and (not old or old.forwarder_id != candidate.id))):
+                    raise ShipmentError("Choose an active freight forwarder for the destination.")
+                value = candidate.id if candidate else None
+            else:
+                if len(value) > 1024:
+                    raise ShipmentError("The Amazon reference ID is too long.")
+                value = value or None
+            values[name] = value
+        leg_costs.append((raw, values))
+
     # All good: write it.
     if is_new:
         shipment.year = (dispatch or local_today()).year
@@ -424,6 +503,18 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
     shipment.dispatch_date = dispatch
     shipment.notes = header["notes"].strip() or None
     apply_legs(shipment, order, legs)
+    for name, value in header_costs.items():
+        setattr(shipment, name, value)
+    unreceived = iter(sorted((leg for leg in shipment.legs if leg.status != "received"), key=lambda leg: leg.position))
+    for raw, values in leg_costs:
+        leg = existing.get(raw["id"])
+        if leg is None or leg.status != "received":
+            leg = next(unreceived)
+        for name, value in values.items():
+            setattr(leg, name, value)
+        if leg.destination not in AMAZON_DESTINATIONS:
+            leg.amazon_reference_id = None
+        leg.shipping_cost = freight.leg_cost(leg).cost
     # The shipment's own ETA is its earliest destination's (used for sorting and the lists).
     shipment.eta = min((leg.eta for leg in shipment.legs if leg.eta), default=None)
     return order
@@ -570,7 +661,14 @@ def fba_lookup(fba_id: str = "", destination: str = "amazon_uk", db: Session = D
     if found is None:
         return JSONResponse({"error": f"Amazon doesn't know {fba_id} in {marketplace}."}, status_code=404)
     address = known_address(db, found.fc_code) if found.fc_code else None
-    return {"fba_id": fba_id, "fc_code": found.fc_code, "status": found.status, "address": address}
+    try:
+        reference = amazon_reference.lookup(db, fba_id, marketplace)
+        reference_message = "" if reference else "Amazon reference unavailable. Enter it manually, or retry after the next Amazon sync."
+    except Exception:
+        reference = None
+        reference_message = "Amazon reference lookup failed. Your entered reference is retained; you can retry or enter it manually."
+    return {"fba_id": fba_id, "fc_code": found.fc_code, "status": found.status, "address": address,
+            "amazon_reference_id": reference, "reference_message": reference_message}
 
 
 @router.get("/{shipment_id}/edit")
@@ -624,6 +722,25 @@ def edit_shipment(
 # ---------------------------------------------------------------- shipment page and actions
 
 
+@router.post("/{shipment_id}/agreement/{kind}")
+def download_freight_agreement(shipment_id: int, kind: str, request: Request,
+    db: Session = Depends(get_db), user: User = Depends(require("edit_shipments"))):
+    if kind not in {"pdf", "docx"}:
+        raise HTTPException(status_code=404)
+    shipment = _get_shipment(db, shipment_id)
+    try:
+        doc = freight_agreement.build(shipment, get_profile(db))
+        content = agreement.pdf(doc) if kind == "pdf" else agreement.docx(doc)
+    except agreement.AgreementError as exc:
+        flash(request, str(exc), "error")
+    except Exception as exc:
+        flash(request, documents.failure(exc, kind, str(shipment_id)), "error")
+    else:
+        log(shipment.order, "attachment", f"Draft Freight Forwarder Agreement downloaded ({kind})", user, shipment=shipment)
+        return documents.download(content, f"Freight Forwarder Agreement Draft {shipment.shipment_number}.{kind}", kind)
+    return RedirectResponse(f"/shipments/{shipment_id}#freight", status_code=303)
+
+
 @router.get("/{shipment_id}")
 def shipment_page(shipment_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)):
     shipment = _get_shipment(db, shipment_id)
@@ -633,6 +750,7 @@ def shipment_page(shipment_id: int, request: Request, db: Session = Depends(get_
         "shipment.html",
         {
             "s": shipment,
+            "freight_summary": freight.summary(shipment),
             "arrival": arrival_note(shipment.eta, today),
             "leg_arrivals": {leg.id: arrival_note(leg.eta, today) for leg in shipment.legs},
             "tracking": {leg.id: [(t.number, tracking_url(leg.courier, t.number)) for t in leg.tracking] for leg in shipment.legs},

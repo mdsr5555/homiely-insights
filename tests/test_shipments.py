@@ -269,7 +269,7 @@ def test_shipment_form_checks(logged_in, db):
         ({"fba_shipment_id": "12345"}, "should start with FBA, like FBA15K2X9QZ1"),
         ({"fba_shipment_id": ""}, "Destination 1 (Amazon UK): enter the FBA shipment ID"),
         ({"tracking": "ok123 <script>"}, "doesn't look like a tracking number"),
-        ({"destination": "mars"}, "Destination 1: choose Amazon UK, Amazon FR or Private UK."),
+        ({"destination": "mars"}, "Destination 1: choose Amazon UK, Amazon FR, Private UK or Other."),
         ({"courier": "pigeon"}, "Destination 1 (Amazon UK): choose a courier."),
         ({"destination": "private_uk", "address": "Somewhere nice"}, "The Private UK address needs a UK postcode."),
         ({"destination": "private_uk", "address": " "}, "Enter the full delivery address for Private UK."),

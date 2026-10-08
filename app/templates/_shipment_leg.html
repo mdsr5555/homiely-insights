@@ -20,7 +20,9 @@
 </div>
 {% endmacro %}
 
-{% macro leg_card(leg, sku_rows, destinations, amazon_destinations, couriers, input) %}
+{% from "_freight_fields.html" import fields %}
+
+{% macro leg_card(leg, sku_rows, destinations, amazon_destinations, couriers, input, forwarders=[]) %}
 {% set i = leg.index %}
 {% set amazon = leg.destination in amazon_destinations %}
 <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3" data-leg data-index="{{ i }}">
@@ -43,7 +45,7 @@
         <input name="leg-{{ i }}-fba" value="{{ leg.fba }}" maxlength="20" placeholder="e.g. FBA15K2X9QZ1" autocomplete="off" data-leg-fba
                pattern="[Ff][Bb][Aa][0-9A-Za-z]{5,17}" title="Starts with FBA, like FBA15K2X9QZ1 (from Seller Central)" {{ 'required' if amazon }}
                class="{{ input }} font-mono uppercase"></label>
-      <button type="button" data-fba-lookup class="rounded-lg border border-slate-300 px-3 text-sm hover:bg-slate-50" title="Ask Amazon for the FC code (and fill in an address used before for it)">Look up</button>
+      <button type="button" data-fba-lookup class="rounded-lg border border-slate-300 px-3 text-sm hover:bg-slate-50" title="Refresh the FC code and Amazon Reference ID">Look up / retry</button>
       <label class="block min-w-0"><span class="text-sm text-slate-600">FC code</span>
         <input name="leg-{{ i }}-fc_code" value="{{ leg.fc_code }}" maxlength="10" placeholder="e.g. BHX4" autocomplete="off" data-leg-fc class="{{ input }} font-mono uppercase"></label>
       <p class="col-span-2 text-xs text-slate-500" data-fba-message>Required for Amazon: from Seller Central, it starts with FBA. Look up fills in the FC code (and an address used before for it).</p>
@@ -90,15 +92,17 @@
       <p class="ml-auto text-sm tabular-nums" data-leg-totals></p>
     </div>
   </div>
+{{ fields(i, leg.get("freight", {}), forwarders, input) }}
 </section>
 {% endmacro %}
 
 {# A leg that has been received: shown, but its contents can't change any more. #}
-{% macro received_leg(leg) %}
+{% macro received_leg(leg, forwarders=[], input="") %}
 {% set l = leg.leg %}
-<section class="rounded-xl bg-slate-50 border border-slate-200 p-4 text-sm" data-received-leg>
+<section class="rounded-xl bg-slate-50 border border-slate-200 p-4 text-sm" data-received-leg data-cartons='{{ leg.cartons|tojson }}'>
   <input type="hidden" name="leg-{{ leg.index }}-id" value="{{ leg.id }}">
   <input type="hidden" name="leg-{{ leg.index }}-destination" value="{{ leg.destination }}">
   <p><strong class="font-semibold">{{ l.destination_label }}</strong> · received {{ l.total_units|num }} units shipped. Received destinations can't be changed.</p>
+{{ fields(leg.index, leg.get("freight", {}), forwarders, input) }}
 </section>
 {% endmacro %}

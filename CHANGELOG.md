@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **Independent agreement downloads**: separate Supplier Agreement PDF and Word buttons,
+  rendered in memory without uploads-volume writes. Failures show actionable messages and
+  log only exception types and call locations. A read-only diagnostic checks both renderers
+  inside the deployed container; the reported production error still needs deployment verification.
+- **Order fixes**: inactive and unlisted internal child SKUs can be ordered without changing
+  inventory filters. Completion warnings appear after attempted completion; Mark ready leads
+  to Create shipment and actual completion still enforces allocation and receipt checks.
+- **Shipment freight**: destination forwarders and Air/Sea/Road/Rail/Other methods, per-carton
+  volumetric and chargeable weights (default divisor 6000), agreed overrides, USD/kg rates and
+  persisted freight charges. Pickup is charged once; platform fees are None, fixed USD or a
+  percentage of freight plus pickup. Other destinations do not add Storage.
+- **Amazon Reference ID**: stored separately from the FBA Shipment ID; refresh uses Amazon's
+  2024 API and cached plan identifiers. Missing identifiers/API failures allow manual entry
+  and retry. The form confirms replacement of entered values.
+- **Freight Forwarder Agreement (Draft)**: editable shipment-specific service/payment terms,
+  independent PDF and Word downloads, destination goods/cartons/weights/rates, shared fees
+  once, and signatures for all forwarders. Migration `0026` adds nullable fields and Other
+  destinations without inventing historical charges or changing existing statuses.
+
 - **Expected ready date is calculated**: deposit paid date + production lead time; before payment,
   an approximate date from the order date is marked estimated. Live preview on the production/edit
   form, updated dates on order and SKU pages, the agreement and Asana. Migration `0024` fills missing

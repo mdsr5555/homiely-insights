@@ -88,3 +88,32 @@ def test_ready_preview_and_conditional_delivery(browser_page, db):
     page.locator('input[name="free_delivery"][value="yes"]').check()
     assert page.locator("#domestic-field").is_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+def test_shipment_cost_preview_mobile_and_reference_confirmation(browser_page, db, monkeypatch):
+    from .test_shipments import big_order
+    from app.services import amazon, amazon_reference
+    from types import SimpleNamespace
+
+    order, _, _ = big_order(db)
+    monkeypatch.setattr(amazon, 'fetch_inbound_details', lambda ids, _: {ids[0]: SimpleNamespace(fc_code='BHX4', status='WORKING')})
+    monkeypatch.setattr(amazon_reference, 'lookup', lambda *_: 'API-REFERENCE')
+    page = browser_page
+    page.goto(f'http://localhost/shipments/new?order_id={order.id}')
+    leg = page.locator('[data-leg]').first
+    leg.locator('[data-freight-rate]').fill('5.5')
+    assert 'Freight USD' in leg.locator('[data-freight-result]').inner_text()
+    leg.locator('[data-leg-reference]').fill('MANUAL-REFERENCE')
+    page.on('dialog', lambda dialog: dialog.dismiss())
+    leg.locator('[data-leg-fba]').fill('FBA15K2X9QZ1')
+    leg.locator('[data-fba-lookup]').click()
+    page.wait_for_function("document.querySelector('[data-fba-message]').textContent.includes('reference found')")
+    assert leg.locator('[data-leg-reference]').input_value() == 'MANUAL-REFERENCE'
+    page.locator('[data-pickup-choice]').select_option('yes')
+    page.locator('[name=pickup_fee]').fill('100')
+    page.locator('[name=platform_fee_type]').select_option('percent')
+    page.locator('[name=platform_fee_value]').fill('3')
+    assert 'percentage of freight + pickup' in page.locator('[data-freight-summary]').inner_text()
+    page.locator('[data-pickup-choice]').select_option('no')
+    assert page.locator('[name=pickup_fee]').input_value() == '0'
+    assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')

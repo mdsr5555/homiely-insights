@@ -84,6 +84,7 @@
 {% endfor %}
 
 {# Signatures: the last section ("Signatures"), its table. #}
+{% if doc.signatories|length == 2 %}
 <table class="signatures block">
   <tr><th></th><th>{{ doc.signatories[0].party }}</th><th>{{ doc.signatories[1].party }}</th></tr>
   <tr><td class="key">Company</td><td>{{ doc.signatories[0].company }}</td><td>{{ doc.signatories[1].company }}</td></tr>
@@ -92,6 +93,18 @@
   <tr><td class="key stamp">Signature / Stamp</td><td class="stamp"></td><td class="stamp"></td></tr>
   <tr><td class="key">Date</td><td></td><td></td></tr>
 </table>
+{% else %}
+{% for s in doc.signatories %}
+<table class="signatures block">
+  <tr><th></th><th>{{ s.party }}</th></tr>
+  <tr><td class="key">Company</td><td>{{ s.company }}</td></tr>
+  <tr><td class="key">Authorised representative</td><td>{{ s.name }}</td></tr>
+  <tr><td class="key">Designation</td><td>{{ s.title }}</td></tr>
+  <tr><td class="key stamp">Signature / Stamp</td><td class="stamp"></td></tr>
+  <tr><td class="key">Date</td><td></td></tr>
+</table>
+{% endfor %}
+{% endif %}
 <p class="end">End of Agreement</p>
 <p class="version">Standard terms version {{ doc.terms_version }}</p>
 </body>

@@ -247,7 +247,7 @@ def po(n):
 def test_new_order_starts_finding_a_supplier(logged_in, db):
     orange, orange_fr, red, *_ = seed(db)
     html = logged_in.get("/orders/new").text
-    assert 'data-value="%d"' % orange.id in html and 'data-value="%d"' % red.id not in html  # active SKUs only
+    assert 'data-value="%d"' % orange.id in html and 'data-value="%d"' % red.id in html  # internal SKUs include inactive listings
     assert "Olivia Owner (you)" in html and 'name="line_target"' in html and 'name="target_unit_price"' not in html
     assert 'placeholder="DD/MM/YYYY"' in html  # the target date is typed UK-style
     assert 'name="line_price"' not in html and 'name="supplier_id"' not in html  # prices come later

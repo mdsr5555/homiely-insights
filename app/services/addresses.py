@@ -16,6 +16,8 @@ def address_problem(text: str | None, destination: str) -> str | None:
         return f"Enter the full delivery address for {label}."
     if len(text) > MAX_ADDRESS:
         return f"The {label} address is too long."
+    if destination == "other":
+        return None  # Other may be outside the UK/France; do not require a UK postcode.
     pattern = FR_POSTCODE if destination == "amazon_fr" else UK_POSTCODE
     if not pattern.search(text):
         kind = "French postcode (5 digits)" if destination == "amazon_fr" else "UK postcode"

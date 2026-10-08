@@ -5,6 +5,26 @@
 {% block content %}
 {% set note, overdue = arrival %}
 {% set button = "inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm" %}
+<section id="freight" class="rounded-xl bg-white border border-slate-200 p-4 mb-4 grid gap-3">
+  <h2 class="font-semibold">Freight costs (USD)</h2>
+  {% for leg, cost in freight_summary.legs %}
+  <div class="text-sm break-words">
+    <strong>{{ leg.destination_label }}</strong> · {{ (leg.forwarder or s.forwarder).name if (leg.forwarder or s.forwarder) else 'Forwarder not yet selected' }}
+    · {{ leg.shipping_method or s.transport_label or 'Method not yet agreed' }}
+    <p>Gross {{ '%.3f'|format(cost.gross) }} kg · Volumetric {{ '%.3f'|format(cost.volumetric) }} kg · Calculated chargeable {{ '%.3f'|format(cost.calculated) }} kg · Agreed {{ '%.3f'|format(cost.chargeable) }} kg {{ '(manual override)' if leg.agreed_chargeable_weight is not none }}</p>
+    <p>Rate {{ leg.rate_per_kg if leg.rate_per_kg is not none else 'not agreed' }} USD/kg · Freight {{ '%.2f'|format(cost.cost) if cost.cost is not none else 'not yet agreed' }}</p>
+    {% if leg.amazon_reference_id %}<p>Amazon Reference ID: {{ leg.amazon_reference_id }}</p>{% endif %}
+  </div>
+  {% endfor %}
+  <p class="text-sm">Freight subtotal {{ '%.2f'|format(freight_summary.freight) }} · Pickup (once) {{ '%.2f'|format(freight_summary.pickup) }} · Platform {{ '%.2f'|format(freight_summary.platform) }}{% if s.platform_fee_type == 'percent' %} ({{ s.platform_fee_value }}% of freight + pickup){% endif %}</p>
+  <p class="font-semibold">{{ 'Grand total USD %.2f'|format(freight_summary.total) if freight_summary.complete else 'Grand total pending agreed rates for every destination' }}</p>
+  <h3 class="font-medium">Freight Forwarder Agreement (Draft)</h3>
+  <p class="text-sm text-slate-600">Editable proposal for review by the parties; not legally approved. Edit shipment to change the service and agreement terms.</p>
+  {% if can_edit %}<div class="flex flex-wrap gap-2">
+    <form method="post" action="/shipments/{{ s.id }}/agreement/pdf"><button class="{{ button }} bg-emerald-600 text-white">Download draft PDF</button></form>
+    <form method="post" action="/shipments/{{ s.id }}/agreement/docx"><button class="{{ button }} border border-slate-300">Download draft Word (.docx)</button></form>
+  </div>{% endif %}
+</section>
 <a href="/shipments" class="text-sm text-slate-500 hover:underline">← Shipments</a>
 
 <div class="flex flex-wrap items-center gap-x-3 gap-y-2 mt-2 mb-1">

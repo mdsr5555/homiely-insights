@@ -398,7 +398,9 @@ def test_fba_lookup_fills_the_fc_code_and_a_known_address(logged_in, db, monkeyp
 
     monkeypatch.setattr(amazon, "fetch_inbound_details", fetch)
     found = logged_in.get("/shipments/fba-lookup", params={"fba_id": FBA_ID.lower(), "destination": "amazon_uk"}).json()
-    assert found == {"fba_id": FBA_ID, "fc_code": "BHX4", "status": "WORKING", "address": AMAZON_UK}
+    assert found == {"fba_id": FBA_ID, "fc_code": "BHX4", "status": "WORKING", "address": AMAZON_UK,
+                     "amazon_reference_id": None,
+                     "reference_message": "Amazon reference unavailable. Enter it manually, or retry after the next Amazon sync."}
     response = logged_in.get("/shipments/fba-lookup", params={"fba_id": FBA_ID, "destination": "amazon_fr"})
     assert response.status_code == 404 and "doesn't know" in response.json()["error"]
     assert logged_in.get("/shipments/fba-lookup", params={"fba_id": "nope!"}).status_code == 400

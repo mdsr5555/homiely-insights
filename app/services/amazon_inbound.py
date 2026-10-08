@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.models import AmazonInboundShipment, DdpDestination, PurchaseOrder, Shipment, ShipmentLeg
@@ -66,6 +66,8 @@ class FbaShipment:
     units_shipped: int | None = None
     units_received: int | None = None
     plan_id: str | None = None
+    api_shipment_id: str | None = None
+    amazon_reference_id: str | None = None
     source: str = "2024-03-20"
     updated_at: datetime | None = None
 
@@ -134,6 +136,8 @@ def parse_shipment_2024(payload: dict[str, Any], marketplace: str, plan: dict[st
         tracking_kind=kind,
         has_tracking=has,
         plan_id=(plan or {}).get("inboundPlanId"),
+        api_shipment_id=payload.get("shipmentId"),
+        amazon_reference_id=payload.get("amazonReferenceId"),
         source="2024-03-20",
         updated_at=_time((plan or {}).get("lastUpdatedAt")),
     )
@@ -263,8 +267,17 @@ def store(session: Session, marketplace: str, shipments: Sequence[FbaShipment], 
             fba_id=s.fba_id, marketplace=marketplace, name=(s.name or "")[:300] or None, fc_code=s.fc_code,
             status=s.status, tracking_kind=s.tracking_kind, has_tracking=s.has_tracking,
             units_shipped=s.units_shipped, units_received=s.units_received, plan_id=s.plan_id,
+            api_shipment_id=s.api_shipment_id, amazon_reference_id=s.amazon_reference_id,
             source=s.source, updated_at=s.updated_at, checked_at=now,
         ))
+        if s.amazon_reference_id:
+            # Fill blanks only. A manual or previously saved reference is never replaced.
+            destination = {"UK": "amazon_uk", "FR": "amazon_fr"}.get(marketplace)
+            session.execute(update(ShipmentLeg).where(
+                ShipmentLeg.fba_shipment_id == s.fba_id,
+                ShipmentLeg.destination == destination,
+                or_(ShipmentLeg.amazon_reference_id.is_(None), ShipmentLeg.amazon_reference_id == ""),
+            ).values(amazon_reference_id=s.amazon_reference_id))
     return len(seen)
 
 
@@ -328,6 +341,7 @@ def fetch_2024(marketplace: str, sleep: Callable[[float], None] = time.sleep) ->
             payload = _payload(_get(api, f"{V2024}/inboundPlans/{plan['inboundPlanId']}/shipments/{summary['shipmentId']}"))
             shipment = parse_shipment_2024(payload, marketplace, plan)
             if shipment:
+                shipment.api_shipment_id = shipment.api_shipment_id or summary["shipmentId"]
                 found.append(shipment)
             sleep(0.5)
     return found
