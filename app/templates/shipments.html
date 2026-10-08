@@ -77,8 +77,6 @@
           <dl class="flex flex-wrap gap-x-4 gap-y-1 text-sm">
             <div><dt class="sr-only">Units</dt><dd><strong class="tabular-nums">{{ s.total_units|num }}</strong> units</dd></div>
             {% if s.total_cartons %}<div><dt class="sr-only">Cartons</dt><dd class="tabular-nums">{{ s.total_cartons|num }} carton{{ 's' if s.total_cartons != 1 }}</dd></div>{% endif %}
-            {% set first, last = s.eta_range %}
-            <div><dt class="sr-only">ETA</dt><dd class="text-slate-600 tabular-nums">ETA {% if not first %}not set{% elif first == last %}{{ first|shortdate }}{% else %}{{ first|shortdate }} – {{ last|shortdate }}{% endif %}</dd></div>
           </dl>
         </div>
         {% if s.legs %}

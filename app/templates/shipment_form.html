@@ -69,7 +69,8 @@
   <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 sm:grid-cols-2">
     <h2 class="font-semibold sm:col-span-2">Freight costs and payment</h2>
     <fieldset class="min-w-0"><legend class="text-sm text-slate-600">Pickup required?</legend>
-      <div class="mt-2 flex gap-5">{% for value,label in {'yes':'Yes','no':'No'}.items() %}<label class="inline-flex items-center gap-2 text-sm"><input type="radio" name="pickup_required" value="{{ value }}" {{ 'checked' if value == (v.get('pickup_required') or 'no') }} class="w-4 h-4 accent-emerald-600">{{ label }}</label>{% endfor %}</div>
+      <div class="mt-2 flex gap-5">{% for value,label in {'yes':'Yes','no':'No'}.items() %}<label class="inline-flex items-center gap-2 text-sm"><input type="radio" name="pickup_required" required value="{{ value }}" {{ 'checked' if value == v.get('pickup_required') }} class="w-4 h-4 accent-emerald-600">{{ label }}</label>{% endfor %}</div>
+      {% if pickup_suggestion %}<p class="text-xs text-slate-500 mt-1">Suggested based on supplier delivery terms. You can change this.</p>{% elif not shipment %}<p class="text-xs text-slate-500 mt-1">Supplier delivery terms are unclear; choose whether collection is needed.</p>{% endif %}
     </fieldset>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Agreed payment terms</span><select name="payment_choice" data-payment-choice class="{{ input }}">{% for value,label in payment_choices.items() %}<option value="{{ value }}" {{ 'selected' if value == payment_choice }}>{{ label }}</option>{% endfor %}</select></label>
     <label class="block min-w-0" data-collection-field {{ 'hidden' if v.get('pickup_required') != 'yes' }}><span class="text-sm text-slate-600">Collection address <span class="text-red-600">*</span></span><textarea name="origin_address" rows="2" maxlength="10000" {{ 'required' if v.get('pickup_required') == 'yes' }} class="{{ input }}">{{ v.get('origin_address', '') }}</textarea></label>
@@ -82,9 +83,7 @@
       </span><span class="block text-xs text-slate-500 mt-1" data-{{ key }}-amount></span>
     </label>
     {% endfor %}
-    <div class="sm:col-span-2 grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 rounded-lg p-3 text-sm tabular-nums" data-freight-summary aria-live="polite">
-      {% for key,label in {'subtotal':'Freight','pickup':'Pickup','platform':'Platform','total':'Grand total (USD)'}.items() %}<div><span class="block text-xs text-slate-500">{{ label }}</span><strong class="block mt-1 {{ 'text-emerald-800' if key == 'total' }}" data-summary-{{ key }}>—</strong></div>{% endfor %}
-    </div>
+
   </section>
 
   {# ---------------- Destinations ---------------- #}
@@ -109,6 +108,16 @@
       </li>
       {% endfor %}
     </ul>
+  </section>
+
+  <section class="rounded-xl bg-white border border-slate-200 p-4" aria-live="polite" data-freight-summary>
+    <h2 class="font-semibold mb-3">Shipment Cost Summary</h2>
+    <dl class="text-sm tabular-nums grid gap-2">
+      <div data-summary-destinations class="grid gap-2"></div>
+      <div class="flex justify-between gap-3"><dt>Pickup Fee</dt><dd data-summary-pickup>USD 0.00</dd></div>
+      <div class="flex justify-between gap-3"><dt>Platform Fee</dt><dd data-summary-platform>USD 0.00</dd></div>
+      <div class="flex justify-between gap-3 border-t border-slate-200 pt-3 mt-1 font-semibold text-lg text-emerald-800"><dt>Grand Total (USD)</dt><dd data-summary-total>Rates pending</dd></div>
+    </dl>
   </section>
 
   <div class="flex flex-wrap items-center gap-3">

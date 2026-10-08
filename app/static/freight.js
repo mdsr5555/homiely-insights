@@ -7,6 +7,8 @@
   const money = x => 'USD ' + x.toFixed(2);
   function refresh() {
     let subtotal = 0, complete = true;
+    const destinations = form.querySelector('[data-summary-destinations]');
+    destinations.replaceChildren();
     const mode = form.elements.transport_mode;
     const modeLabel = mode.options[mode.selectedIndex]?.text || 'Sea';
     form.querySelectorAll('[data-freight-fields]').forEach(fields => {
@@ -40,6 +42,12 @@
       const chargeable = manual.value === 'yes' ? number(override) : calculated;
       const cost = rate.value.trim() ? round(chargeable * number(rate)) : null;
       if (cost === null) complete = false; else subtotal += cost;
+      const destination = scope.querySelector('[data-leg-destination]');
+      const label = destination ? destination.options[destination.selectedIndex].text : scope.dataset.destinationLabel;
+      const row = document.createElement('div'); row.className = 'flex justify-between gap-3';
+      const name = document.createElement('dt'); name.className = 'min-w-0 break-words'; name.textContent = label + ' - Freight';
+      const amount = document.createElement('dd'); amount.className = 'shrink-0'; amount.textContent = cost === null ? 'Rate pending' : money(cost);
+      row.append(name, amount); destinations.append(row);
       fields.querySelector('[data-gross-weight]').textContent = gross.toFixed(3) + ' kg';
       fields.querySelector('[data-volume-weight]').textContent = volumetric.toFixed(3) + ' kg';
       fields.querySelector('[data-calculated-weight]').textContent = calculated.toFixed(3) + ' kg';
@@ -65,7 +73,7 @@
     const platform = platformType === 'percent' ? round(base * platformValue / 100) : round(platformValue);
     form.querySelector('[data-pickup-amount]').textContent = money(pickup) + (pickupPercent ? ' · % of total freight' : ' · once per shipment');
     form.querySelector('[data-platform-amount]').textContent = money(platform) + (platformType === 'percent' ? (legacyBase ? ' · saved basis: freight + pickup' : ' · % of total freight') : '');
-    for (const [key,value] of Object.entries({subtotal,pickup,platform})) form.querySelector(`[data-summary-${key}]`).textContent = money(value);
+    for (const [key,value] of Object.entries({pickup,platform})) form.querySelector(`[data-summary-${key}]`).textContent = money(value);
     form.querySelector('[data-summary-total]').textContent = complete ? money(subtotal + pickup + platform) : 'Rates pending';
   }
   form.addEventListener('input', event => {

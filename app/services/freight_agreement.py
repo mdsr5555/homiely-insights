@@ -1,4 +1,4 @@
-"""Editable shipment-specific draft, rendered through the existing agreement design."""
+"""Shipment-specific freight agreement, rendered through the existing agreement design."""
 from app.services import agreement, freight
 from app.services.addresses import company_address
 
@@ -19,10 +19,10 @@ def build(shipment, company):
         if forwarder and forwarder not in parties:
             parties.append(forwarder)
     if not company or not company.legal_name or not parties:
-        raise agreement.AgreementError("Add the company profile and a freight forwarder before making the draft.")
+        raise agreement.AgreementError("Add the company profile and a freight forwarder before making the agreement.")
     if not costs["complete"]:
-        raise agreement.AgreementError("Enter an agreed USD/kg rate for every destination before making the draft.")
-    sections = [agreement.Section("Draft and parties", "DRAFT — editable proposal for review and agreement by all parties. This document has not been legally approved.", [
+        raise agreement.AgreementError("Enter an agreed USD/kg rate for every destination before making the agreement.")
+    sections = [agreement.Section("Parties", "Service and costs for this shipment. This document has not been legally approved.", [
         agreement.Block("Buyer", pairs=[("Company", company.legal_name), ("Address", company_address(company)),
             ("Company number", company.company_number or "To be advised"), ("VAT number", company.vat_number or "To be advised"),
             ("Contact", company.signatory_name or "To be agreed"),
@@ -60,9 +60,9 @@ def build(shipment, company):
         ("Platform fee basis", f"{'Freight' if shipment.platform_fee_base == 'freight' else 'Freight + pickup'} = USD {costs['base']:.2f}; {shipment.platform_fee_type or 'none'} {shipment.platform_fee_value or 0}"),
         ("Platform fee", f"{costs['platform']:.2f}"), ("Grand total USD", f"{costs['total']:.2f}"),
         ("Payment terms", shipment.payment_terms or "To be agreed in writing before collection"),
-    ])]), agreement.Section("Service terms (draft)", blocks=[agreement.Block("Proposed terms", bullets=(shipment.freight_terms or DEFAULT_TERMS).splitlines())]),
+    ])]), agreement.Section("Service terms", blocks=[agreement.Block("Service terms", bullets=(shipment.freight_terms or DEFAULT_TERMS).splitlines())]),
         agreement.Section("Signatures", "Review all outstanding items and agree the terms in writing before signing.")])
     signatories = [agreement.Signatory("Buyer", company.legal_name, company.signatory_name or "", company.signatory_title or "")]
     signatories.extend(agreement.Signatory("Forwarder", f.company or f.name, f.representative_name or f.contact_person or "", f.representative_title or "") for f in parties)
     return agreement.Agreement(shipment.shipment_number, str(shipment.dispatch_date or "To be agreed"), 0,
-        sections, signatories, "USD", costs, title="Freight Forwarder Agreement (Draft)")
+        sections, signatories, "USD", costs, title="Freight Forwarder Agreement")

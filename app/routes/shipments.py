@@ -7,16 +7,19 @@ destination needs its FBA shipment ID to be saved. The order's Asana task hears 
 shipment created, changed or received.
 """
 import re
-from datetime import date
+import secrets
+from datetime import date, datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
+from pathlib import Path
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from sqlalchemy import case, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.auth import current_user, require
 from app.db import get_db
+from app.config import get_settings
 from app.models import (
     AMAZON_DESTINATIONS,
     COURIERS,
@@ -31,6 +34,7 @@ from app.models import (
     ShipmentLeg,
     ShipmentLine,
     ShipmentTracking,
+    ShipmentSignedAgreement,
     Sku,
     Supplier,
     User,
@@ -40,7 +44,7 @@ from app.services.accounts import can
 from app.services.activity import changes, log, shipment_snapshot
 from app.services.addresses import address_problem, company_address
 from app.services.company import get_profile
-from app.services.orders import OrderError, _decimal, _int, plain_number
+from app.services.orders import OrderError, _decimal, _int, plain_number, check_attachment, GENERATED_TYPES
 from app.services.sales import local_today
 from app.services.shipments import (
     MANUAL_LEG_STATUSES,
@@ -106,7 +110,7 @@ def read_post(form: dict[str, list[str]]) -> tuple[dict[str, str], list[dict]]:
     header.update({name: _one(form, name) for name in FREIGHT_HEADER if name in form})
     if "pickup_required" in form:
         header["pickup_required"] = _one(form, "pickup_required")
-        if header["pickup_required"] not in {"yes", "no"}:
+        if header["pickup_required"] not in {"yes", "no"} and header["_refined"] != "1":
             header["pickup_required"] = "no"
         if header["pickup_required"] == "no" and header["_refined"] != "1":
             header["pickup_fee"] = "0"
@@ -300,6 +304,14 @@ def _sku_rows(order: PurchaseOrder | None, shipment: Shipment | None) -> list[di
     return rows
 
 
+def pickup_suggestion(order):
+    if order and order.incoterm == "EXW" and order.free_delivery_to_forwarder is not None:
+        return "no" if order.free_delivery_to_forwarder else "yes"
+    if order and order.incoterm == "FOB":
+        return "no"
+    return ""
+
+
 def _form_page(
     request: Request,
     db: Session,
@@ -339,6 +351,7 @@ def _form_page(
             "modes": TRANSPORT_MODES,
             "shipping_methods": freight.METHODS,
             "default_freight_terms": freight_agreement.DEFAULT_TERMS,
+            "pickup_suggestion": pickup_suggestion(order) if not shipment else "",
             "payment_choices": {"before_shipment": "Before Shipment", "against_bl": "Against Copy of Bill of Lading (B/L)", "on_delivery": "On Delivery", "other": "Other"},
             "payment_choice": values.get("_payment_choice") or next((key for key, text in PAYMENT_CHOICES.items() if text == values.get("payment_terms")), "other" if values.get("payment_terms") else "before_shipment"),
             "couriers": COURIERS,
@@ -452,7 +465,9 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
 
     refined = header.get("_refined") == "1"
     if refined:
-        pickup_required = header.get("pickup_required", "no") == "yes"
+        if header.get("pickup_required") not in {"yes", "no"}:
+            raise ShipmentError("Choose whether pickup is required.")
+        pickup_required = header["pickup_required"] == "yes"
         if pickup_required and not header.get("origin_address", "").strip():
             raise ShipmentError("Enter the collection address when pickup is required.")
         if not pickup_required:
@@ -674,8 +689,9 @@ def new_shipment_page(
 ):
     values = dict.fromkeys(HEADER_FIELDS, "")
     today = local_today()
-    values.update(order_id=order_id, dispatch_date=dates.fmt(today), transport_mode="sea", pickup_required="no", platform_fee_base="freight")
+    values.update(order_id=order_id, dispatch_date=dates.fmt(today), transport_mode="sea", pickup_required="", platform_fee_base="freight")
     order = db.scalar(_order_query().where(PurchaseOrder.id == int(order_id))) if order_id.isdigit() else None
+    values["pickup_required"] = pickup_suggestion(order)
     return _form_page(request, db, None, values, default_legs(order, db) if order else [])
 
 
@@ -877,9 +893,65 @@ def download_freight_agreement(shipment_id: int, kind: str, request: Request,
     except Exception as exc:
         flash(request, documents.failure(exc, kind, str(shipment_id)), "error")
     else:
-        log(shipment.order, "attachment", f"Draft Freight Forwarder Agreement downloaded ({kind})", user, shipment=shipment)
-        return documents.download(content, f"Freight Forwarder Agreement Draft {shipment.shipment_number}.{kind}", kind)
+        log(shipment.order, "attachment", f"Freight Forwarder Agreement downloaded ({kind})", user, shipment=shipment)
+        return documents.download(content, f"Freight Forwarder Agreement {shipment.shipment_number}.{kind}", kind)
     return RedirectResponse(f"/shipments/{shipment_id}#freight", status_code=303)
+
+
+def signed_agreement_path(record):
+    return Path(get_settings().upload_dir) / "shipments" / str(record.shipment_id) / record.stored_name
+
+
+@router.post("/{shipment_id}/signed-agreement")
+def upload_signed_agreement(shipment_id: int, request: Request,
+    document: UploadFile = File(...), replace_document: str = Form(""),
+    previous_file: str = Form(""), db: Session = Depends(get_db),
+    user: User = Depends(require("edit_shipments"))):
+    shipment = _get_shipment(db, shipment_id)
+    # Serialize replacements and reject stale confirmations of a different upload.
+    db.execute(select(Shipment.id).where(Shipment.id == shipment_id).with_for_update())
+    db.expire(shipment, ["signed_agreement"])
+    old = shipment.signed_agreement
+    if old and (replace_document != "yes" or previous_file != old.stored_name):
+        raise HTTPException(status_code=409, detail="Confirm replacing the current signed agreement. Reload the shipment first.")
+    data = document.file.read(10 * 1024 * 1024 + 1)
+    try:
+        kind = check_attachment(document.filename or "", data)
+    except OrderError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    old_path = signed_agreement_path(old) if old else None
+    record = old or ShipmentSignedAgreement(shipment_id=shipment_id)
+    record.filename = (document.filename or "agreement").replace("\\", "/").rsplit("/", 1)[-1][:255]
+    record.stored_name = secrets.token_hex(16) + "." + kind
+    record.content_type = GENERATED_TYPES[kind]
+    record.size_bytes = len(data)
+    record.uploaded_by = user.id
+    record.created_at = datetime.now(timezone.utc)
+    path = signed_agreement_path(record)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        path.write_bytes(data)
+        shipment.signed_agreement = record
+        log(shipment.order, "attachment", "Signed freight agreement document " + ("replaced" if old else "uploaded"), user, shipment=shipment)
+        db.commit()
+    except Exception:
+        db.rollback()
+        path.unlink(missing_ok=True)
+        raise
+    if old_path:
+        old_path.unlink(missing_ok=True)
+    flash(request, "Signed agreement document uploaded.")
+    return RedirectResponse(f"/shipments/{shipment_id}#freight", status_code=303)
+
+
+@router.get("/{shipment_id}/signed-agreement")
+def download_signed_agreement(shipment_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    shipment = _get_shipment(db, shipment_id)
+    record = shipment.signed_agreement
+    if not record or not signed_agreement_path(record).is_file():
+        raise HTTPException(status_code=404, detail="Signed agreement not found")
+    return FileResponse(signed_agreement_path(record), media_type=record.content_type,
+        filename=record.filename, headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
 
 
 @router.get("/{shipment_id}")

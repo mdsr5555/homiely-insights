@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Shipment cost summary**: one live breakdown below all destination cards, with actual
+  destination names and shared fees counted once. Details costs move below destinations;
+  redundant top cards and the listing's aggregate ETA are removed, retaining destination ETAs.
+- **Pickup suggestions**: structured EXW/free-delivery and FOB order terms suggest collection
+  requirements; unclear terms require a choice, users can override, and edits retain their choice.
+- **Freight agreements**: Download PDF/Word and document titles no longer say Draft. Private
+  signed-document uploads (PDF/JPG/PNG, 10 MB) show filename/date and upload status; confirmed
+  replacement rejects stale forms. Migration `0028` adds metadata without changing historical
+  shipments. Existing authenticated shipment viewing/editing permissions apply.
+
 - **Refined order forms**: four equal desktop production fields; mandatory product name,
   colour, size and material, with editable catalogue prefills and server validation.
 - **Refined shipment creation**: Sea default and inherited destination methods; shared

@@ -369,7 +369,7 @@ def test_each_destination_has_its_own_eta(logged_in, db):
     assert [leg.eta for leg in shipment.legs] == [date(2026, 12, 1), date(2026, 12, 20)]
     assert shipment.eta == date(2026, 12, 1) and shipment.eta_range == (date(2026, 12, 1), date(2026, 12, 20))
     html = logged_in.get("/shipments").text
-    assert "01/12/2026 – 20/12/2026" in html and "ETA 20/12/2026" in html
+    assert "ETA 01/12/2026" in html and "ETA 20/12/2026" in html
 
 
 def test_new_shipments_prefill_what_is_left(logged_in, db):

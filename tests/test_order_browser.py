@@ -166,3 +166,38 @@ def test_refined_weights_inheritance_and_attributes_desktop_mobile(browser_page,
     page.goto(f'http://localhost/orders/{order.id}/edit')
     boxes=page.locator('form[method=post] > section').first.locator(':scope > div, :scope > label').evaluate_all('(nodes) => nodes.map(n => Math.round(n.getBoundingClientRect().top))')
     assert len(boxes)==4 and len(set(boxes))==1
+
+
+def test_consolidated_destination_summary_and_pickup_override(browser_page,db):
+    from .test_shipments import big_order
+    order,_,_=big_order(db)
+    order.incoterm='EXW';order.free_delivery_to_forwarder=False;db.commit()
+    page=browser_page;page.goto(f'http://localhost/shipments/new?order_id={order.id}')
+    assert page.locator('[name=pickup_required][value=yes]').is_checked()
+    page.locator('[name=pickup_required][value=no]').check()
+    while page.locator('[data-leg]').count()>1:
+        page.locator('[data-leg]').last.locator('[data-remove-leg]').click()
+    first=page.locator('[data-leg]').first
+    first.locator('[data-freight-rate]').fill('2')
+    page.locator('#add-leg').click()
+    second=page.locator('[data-leg]').nth(1)
+    second.locator('[data-leg-destination]').select_option('private_uk')
+    for key,value in {'count':'2','length':'60','width':'40','height':'50','weight':'10'}.items():
+        second.locator(f'[data-carton={key}]').fill(value)
+    second.locator('[data-freight-rate]').fill('3')
+    page.locator('[name=pickup_fee_value]').fill('10')
+    page.locator('[name=pickup_fee_type]').select_option('percent')
+    page.locator('[name=platform_fee_value]').fill('5')
+    page.locator('[name=platform_fee_type]').select_option('percent')
+    rows=page.locator('[data-summary-destinations] > div')
+    assert rows.count()==2 and 'Amazon UK' in rows.nth(0).inner_text() and 'Private UK' in rows.nth(1).inner_text()
+    assert page.locator('[data-summary-total]').inner_text()=='USD 248.40'
+    first.locator('[data-freight-override]').fill('50')
+    assert page.locator('[data-summary-total]').inner_text()=='USD 253.00'
+    second.locator('[data-remove-leg]').click()
+    assert rows.count()==1 and page.locator('[data-summary-total]').inner_text()=='USD 115.00'
+    assert page.locator('[name=pickup_required][value=no]').is_checked()
+    for width in [360,768,1280]:
+        page.set_viewport_size({'width':width,'height':900})
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+    assert page.locator('[data-freight-summary]').evaluate('(n) => n.nextElementSibling.querySelector("button").textContent.trim()')=='Create shipment'

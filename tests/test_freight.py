@@ -64,7 +64,8 @@ def test_multiple_destinations_shared_fees_and_editing(logged_in, db):
     doc = freight_agreement.build(s, db.get(CompanyProfile,1))
     assert len(doc.signatories)==3
     text = '\n'.join(p.text for p in Document(io.BytesIO(agreement.docx(doc))).paragraphs)
-    assert 'Freight Forwarder Agreement (Draft)' in text and 'Custom agreed draft terms' in text
+    assert 'Freight Forwarder Agreement' in text and 'Custom agreed draft terms' in text
+    assert 'DRAFT' not in text and 'Freight Forwarder Agreement (Draft)' not in text
     html = agreement.html(doc)
     assert '1802.50' in html and 'AMZ-REF-123' in html and 'not been legally approved' in html
     assert 'Second Freight' in html

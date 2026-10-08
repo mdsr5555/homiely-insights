@@ -5,26 +5,7 @@
 {% block content %}
 {% set note, overdue = arrival %}
 {% set button = "inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm" %}
-<section id="freight" class="rounded-xl bg-white border border-slate-200 p-4 mb-4 grid gap-3">
-  <h2 class="font-semibold">Freight costs (USD)</h2>
-  {% for leg, cost in freight_summary.legs %}
-  <div class="text-sm break-words">
-    <strong>{{ leg.destination_label }}</strong> · {{ (leg.forwarder or s.forwarder).name if (leg.forwarder or s.forwarder) else 'Forwarder not yet selected' }}
-    · {{ leg.shipping_method or s.transport_label or 'Method not yet agreed' }}
-    <p>Gross {{ '%.3f'|format(cost.gross) }} kg · Volumetric {{ '%.3f'|format(cost.volumetric) }} kg · Calculated chargeable {{ '%.3f'|format(cost.calculated) }} kg · Agreed {{ '%.3f'|format(cost.chargeable) }} kg {{ '(manual override)' if leg.agreed_chargeable_weight is not none }}</p>
-    <p>Rate {{ leg.rate_per_kg if leg.rate_per_kg is not none else 'not agreed' }} USD/kg · Freight {{ '%.2f'|format(cost.cost) if cost.cost is not none else 'not yet agreed' }}</p>
-    {% if leg.amazon_reference_id %}<p>Amazon Reference ID: {{ leg.amazon_reference_id }}</p>{% endif %}
-  </div>
-  {% endfor %}
-  <p class="text-sm">Freight subtotal {{ '%.2f'|format(freight_summary.freight) }} · Pickup (once) {{ '%.2f'|format(freight_summary.pickup) }} · Platform {{ '%.2f'|format(freight_summary.platform) }}{% if s.platform_fee_type == 'percent' %} ({{ s.platform_fee_value }}% of {{ 'freight' if s.platform_fee_base == 'freight' else 'freight + pickup' }}){% endif %}</p>
-  <p class="font-semibold">{{ 'Grand total USD %.2f'|format(freight_summary.total) if freight_summary.complete else 'Grand total pending agreed rates for every destination' }}</p>
-  <h3 class="font-medium">Freight Forwarder Agreement (Draft)</h3>
-  <p class="text-sm text-slate-600">Editable proposal for review by the parties; not legally approved. Edit shipment to change the service and agreement terms.</p>
-  {% if can_edit %}<div class="flex flex-wrap gap-2">
-    <form method="post" action="/shipments/{{ s.id }}/agreement/pdf"><button class="{{ button }} bg-emerald-600 text-white">Download draft PDF</button></form>
-    <form method="post" action="/shipments/{{ s.id }}/agreement/docx"><button class="{{ button }} border border-slate-300">Download draft Word (.docx)</button></form>
-  </div>{% endif %}
-</section>
+
 <a href="/shipments" class="text-sm text-slate-500 hover:underline">← Shipments</a>
 
 <div class="flex flex-wrap items-center gap-x-3 gap-y-2 mt-2 mb-1">
@@ -51,18 +32,12 @@
   · {% for leg in s.legs %}<span class="rounded-full bg-slate-100 px-2 py-0.5 text-xs">{{ leg.destination_label }}</span> {% endfor %}
 </p>
 
-<dl class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-4 text-sm">
-  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Dispatched</dt><dd class="font-medium">{{ s.dispatch_date|shortdate if s.dispatch_date else '–' }}</dd></div>
-  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3">{% set first, last = s.eta_range %}<dt class="text-xs text-slate-500">ETA (per destination below)</dt><dd class="font-medium tabular-nums {{ 'text-red-700' if s.in_transit and overdue }}">{% if not first %}–{% elif first == last %}{{ first|shortdate }}{% else %}{{ first|shortdate }} – {{ last|shortdate }}{% endif %}</dd></div>
-  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Units</dt><dd class="font-semibold tabular-nums">{{ s.total_units|num }}</dd></div>
-  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Cartons</dt><dd class="font-medium tabular-nums">{{ s.total_cartons|num }}</dd></div>
-  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Total weight</dt><dd class="font-medium tabular-nums">{{ s.total_weight|plain or '0' }} kg</dd></div>
-  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Volume</dt><dd class="font-medium tabular-nums">{{ s.total_cbm|plain or '0' }} m³</dd></div>
-</dl>
+
 
 <section class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
   <h2 class="text-lg font-semibold mb-2">Transport</h2>
   <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+    <dt class="text-slate-500">Dispatched</dt><dd>{{ s.dispatch_date|shortdate if s.dispatch_date else "Not dispatched" }}</dd>
     <dt class="text-slate-500">Forwarder</dt><dd>{{ s.forwarder.name if s.forwarder else '–' }}{% if s.forwarder_ref %} · <span class="font-mono">{{ s.forwarder_ref }}</span>{% endif %}</dd>
     <dt class="text-slate-500">Mode</dt><dd>{{ s.transport_label or '–' }}</dd>
     <dt class="text-slate-500">Vessel / voyage</dt><dd>{{ [s.vessel, s.voyage]|select|join(' / ') or '–' }}</dd>
@@ -183,6 +158,42 @@
   {% endif %}
 </section>
 {% endfor %}
+
+<section id="freight" class="rounded-xl bg-white border border-slate-200 p-4 mb-4 grid gap-3">
+  <h2 class="font-semibold">Freight costs (USD)</h2>
+  {% for leg, cost in freight_summary.legs %}
+  <div class="text-sm break-words">
+    <strong>{{ leg.destination_label }}</strong> · {{ (leg.forwarder or s.forwarder).name if (leg.forwarder or s.forwarder) else 'Forwarder not yet selected' }}
+    · {{ leg.shipping_method or s.transport_label or 'Method not yet agreed' }}
+    <p>Gross {{ '%.3f'|format(cost.gross) }} kg · Volumetric {{ '%.3f'|format(cost.volumetric) }} kg · Calculated chargeable {{ '%.3f'|format(cost.calculated) }} kg · Agreed {{ '%.3f'|format(cost.chargeable) }} kg {{ '(manual override)' if leg.agreed_chargeable_weight is not none }}</p>
+    <p>Rate {{ leg.rate_per_kg if leg.rate_per_kg is not none else 'not agreed' }} USD/kg · Freight {{ '%.2f'|format(cost.cost) if cost.cost is not none else 'not yet agreed' }}</p>
+    {% if leg.amazon_reference_id %}<p>Amazon Reference ID: {{ leg.amazon_reference_id }}</p>{% endif %}
+  </div>
+  {% endfor %}
+  <p class="text-sm">Freight subtotal {{ '%.2f'|format(freight_summary.freight) }} · Pickup (once) {{ '%.2f'|format(freight_summary.pickup) }} · Platform {{ '%.2f'|format(freight_summary.platform) }}{% if s.platform_fee_type == 'percent' %} ({{ s.platform_fee_value }}% of {{ 'freight' if s.platform_fee_base == 'freight' else 'freight + pickup' }}){% endif %}</p>
+  <p class="font-semibold">{{ 'Grand total USD %.2f'|format(freight_summary.total) if freight_summary.complete else 'Grand total pending agreed rates for every destination' }}</p>
+  <h3 class="font-medium">Freight Forwarder Agreement</h3>
+  <p class="text-sm text-slate-600">Generated from the saved shipment, agreed costs and service terms.</p>
+  {% if can_edit %}<div class="flex flex-wrap gap-2">
+    <form method="post" action="/shipments/{{ s.id }}/agreement/pdf"><button class="{{ button }} bg-emerald-600 text-white">Download PDF</button></form>
+    <form method="post" action="/shipments/{{ s.id }}/agreement/docx"><button class="{{ button }} border border-slate-300">Download Word (.docx)</button></form>
+  </div>{% endif %}
+  <div class="border-t border-slate-200 pt-3 grid gap-2 text-sm">
+    <h3 class="font-medium">Signed agreement document</h3>
+    {% set signed = s.signed_agreement %}
+    <p class="{{ 'text-emerald-800' if signed else 'text-slate-500' }}">{{ 'Signed Agreement Uploaded' if signed else 'Not Uploaded' }}</p>
+    {% if signed %}<p class="break-words"><a href="/shipments/{{ s.id }}/signed-agreement" class="text-emerald-800 underline">{{ signed.filename }}</a> <span class="text-slate-500">Uploaded {{ signed.created_at|shortdate }}</span></p>{% endif %}
+    {% if can_edit %}
+    <form method="post" enctype="multipart/form-data" action="/shipments/{{ s.id }}/signed-agreement" class="flex flex-wrap items-center gap-3" {% if signed %}onsubmit="return confirm('Replace the uploaded signed agreement?')"{% endif %}>
+      <input type="hidden" name="form_token" value="{{ form_token() }}">
+      {% if signed %}<input type="hidden" name="replace_document" value="yes"><input type="hidden" name="previous_file" value="{{ signed.stored_name }}">{% endif %}
+      <label class="min-w-0 max-w-full"><span class="sr-only">Signed agreement file</span><input type="file" name="document" accept=".pdf,.jpg,.jpeg,.png" required class="max-w-full text-sm"></label>
+      <button class="{{ button }} border border-slate-300">{{ 'Replace Signed Agreement' if signed else 'Upload Signed Agreement' }}</button>
+    </form>
+    <p class="text-xs text-slate-500">PDF, JPG or PNG; maximum 10 MB. Upload records that a signed document was provided; signatures are not verified.</p>
+    {% endif %}
+  </div>
+</section>
 
 {{ activity_timeline(timeline, timeline_shown) }}
 

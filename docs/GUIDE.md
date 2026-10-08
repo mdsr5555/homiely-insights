@@ -25,7 +25,10 @@ weight; destination chargeable kg is the greater of **total gross** and **total 
 Agreed kg updates automatically until you enter an override; **Use calculated weight** resets
 it. The USD/kg rate gives the destination freight charge, rounded to cents.
 
-Pickup required defaults to **No**. Choose **Yes** to enter the required collection address.
+Pickup required is suggested from the linked order: EXW free delivery or FOB suggests **No**;
+EXW without free delivery suggests **Yes**. Unclear terms leave the choice blank. You can
+override the suggestion, and editing retains your selection. **Yes** requires a collection
+address and does not add a fee automatically.
 Pickup and platform fees each accept USD or a percentage; both percentages apply to **freight
 only**, once per shipment. For example, USD 550 freight + 10% pickup (USD 55) + 3% platform
 (USD 16.50) = USD 621.50. Existing shipments retain their original per-carton chargeable
@@ -44,18 +47,29 @@ clicking Lookup asks Amazon for the available reference using plan identifiers c
 the normal Amazon sync. If Amazon does not return a reference, enter it manually or retry
 after the next sync. The form asks before replacing an entered reference with an API value.
 
-The **Freight Forwarder Agreement (Draft)** has separate PDF and Word downloads. Edit the
+The **Freight Forwarder Agreement** has separate PDF and Word downloads. Edit the
 shipment to change collection address, payment terms and costs. Previously saved service terms
 remain in the draft; the creation form has no service-terms editor. It includes
 all destination forwarders, goods, cartons, weight calculations, rates, fees and signatures.
 Buyer details and at least one forwarder must exist, and every destination needs an agreed
 rate. Unagreed service details are explicitly marked for agreement in writing. This is an
-editable proposal for the parties to review; it has not been legally approved.
+document for the parties to review and sign.
+
+The **Shipment Cost Summary** below all destination cards lists each destination's freight,
+pickup and platform fees once, and the live grand total. Shipment details show costs and the
+agreement below the destinations; the listing keeps destination ETAs without a duplicate ETA.
+
+Use **Download PDF** or **Download Word**, obtain signatures, then **Upload Signed Agreement**.
+PDF, JPG and PNG files up to 10 MB are stored privately against that shipment. Uploaded filename
+and date appear with **Signed Agreement Uploaded**; this does not certify signatures.
+Replacing a document requires confirmation. Downloads require login and the app's existing
+shipment viewing permissions (all active users can view shipments).
 
 Migration `0026` adds optional freight/reference fields and the Other shipment destination.
 Migration `0027` adds nullable fee, weight-basis and per-carton tracking fields while preserving
 historical fees, tracking, notes, terms and statuses.
-No new environment variables or dependencies are required. On the server, deploy and test
+Migration `0028` adds the private signed-agreement metadata table. Keep the existing uploads
+volume writable and included in backups. No new environment variables or dependencies are required. On the server, deploy and test
 **dev only** using the existing backup/build/migration workflow:
 
 ```bash
