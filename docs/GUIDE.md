@@ -1764,3 +1764,54 @@ python3 /opt/homiely-insights/scripts/ci_status.py "$(git -C /opt/homiely-insigh
 The last line should say `CI check: CI passed on …`. If the token has expired or is wrong,
 deploys stop with "GitHub refused the token": make a new one and run the two middle lines
 again. To revoke it: the same GitHub page → the token → **Delete**.
+
+## Master Product Catalogue
+
+Open **Products → Products** for the master catalogue. **Products → Amazon Products**
+opens the existing Amazon page at `/products`; its FBA/FBM filters, SKU pages and stock
+controls work as before. Administrators and super administrators can create/edit/archive
+products and manage mappings. Read-only users can view products and reconciliation;
+Inventory Managers retain their existing module access, including no Products or Returns.
+
+Create one product per sellable physical variant, with a unique Master SKU. Select an
+existing family to share brand/category/description or create a new family. Enter a valid
+GTIN preserving leading zeros, or an explicit missing/exemption reason. Correcting or
+removing an existing GTIN requires a reason recorded in Activity History. Measurements
+have explicit units; images are HTTP/HTTPS URLs, not uploaded binary files. Shared family
+information is edited from a product's details. Archive retains listings, stock and history;
+edit the status to restore a product before adding new mappings.
+
+Use **Marketplace reconciliation** to review unmapped listings. Suggestions never create
+mappings automatically. Choose a master product and **Confirm mapping**, or create a
+product from the listing. Conflicting GTINs and mapping changes require an override/change
+reason. Disconnecting a mapping does not delete its listing. Reject suggestions with a
+reason to remove them from automatic suggestions; a manual selection can restore a mapping.
+
+Migration `0030` copies existing sellable Amazon child listings as unmapped. Their region
+is `UNKNOWN` because the old import merged regions. The existing Amazon listing sync adds
+regional observations under the local account label `configured-amazon`; this is not an
+Amazon seller account ID. Historical and regional entries can both be explicitly mapped.
+Confirmed mappings remain authoritative when Amazon metadata changes. Multiple regional
+listings for the same legacy SKU must agree on its master identity.
+
+For eBay, use **Add local listing** with provider `ebay`, site/region, seller account, numeric
+Item ID and the variation identifier or variation SKU. Each sellable variation maps
+separately even when Item IDs are shared. Entering the same scoped identity updates its
+local metadata. No marketplace changes are sent and no eBay API credentials are needed.
+
+CSV import accepts UTF-8 files, at most 2 MB and 1,000 rows. Required headers:
+`provider,region,seller_account,marketplace_sku,listing_identifier`. Optional headers:
+`variation_identifier,title,observed_gtin,price,currency,listing_status,master_sku`.
+Price requires a three-letter currency. A `master_sku` explicitly maps that row; it cannot
+replace an existing confirmed mapping. Any invalid row rolls back the entire import.
+Amazon CSV imports continue through the existing Amazon sync.
+
+Inventory details show physical Amazon pools separately, deduplicating shared FNSKUs only
+within the same region, plus Homiely storage per legacy SKU. eBay/FBM listing quantities
+are not invented stock. Existing orders and shipments continue selecting legacy SKUs;
+new shipment lines capture their confirmed master variant, and editing a line preserves
+that captured reference. Master-only ordering/shipping, warehouse reservations, eBay API
+sync and cross-marketplace stock publishing are future enhancements.
+
+The full architecture, migration rules and future contracts are in
+[PLAN.md section 14](../PLAN.md#14-master-product-catalogue-authoritative-architecture).

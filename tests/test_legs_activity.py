@@ -61,6 +61,8 @@ MATRIX = {
     "cancel_shipments": {S, A},
     "deactivate_suppliers": {S, A},
     "products": {S, A, R},  # the Products tab; SKU pages stay open to all
+    "edit_catalogue": {S, A},
+    "manage_product_mappings": {S, A},
     "edit_skus": {S, A},  # tick "Show in Stock", archive
     "settings": {S, A},  # read-only accounts never see Settings
     "manage_users": {S, A},

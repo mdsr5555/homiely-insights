@@ -300,6 +300,15 @@ def _sync_listings() -> int:
     with session_scope() as session:
         _upsert_skus(session, rows, ("asin", "title", "listing_status", "fulfillment_channel"))
     refresh_catalog(only_unchecked=False)
+    # The existing Amazon transaction is committed first. Catalogue mirroring never
+    # alters marketplace listings and cannot roll back or fail the legacy sync.
+    try:
+        from app.services.catalogue import mirror_amazon
+        with session_scope() as session:
+            for marketplace, listings in zip(get_settings().marketplaces, per_marketplace):
+                mirror_amazon(session, listings, marketplace)
+    except Exception as exc:
+        log.warning("Master catalogue mirror skipped (%s)", type(exc).__name__)
     return len(rows)
 
 

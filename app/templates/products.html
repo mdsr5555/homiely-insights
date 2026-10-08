@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 {% from "_macros.html" import sku_heading %}
-{% block title %}Products · Homiely Insights{% endblock %}
+{% block title %}Amazon Products · Homiely Insights{% endblock %}
 {% block content %}
 {% set editor = can(me, 'edit_skus') %}
-<h1 class="text-2xl font-semibold mb-1">Products</h1>
+<h1 class="text-2xl font-semibold mb-1">Amazon Products</h1>
 <p class="text-sm text-slate-500 mb-4">
   {% if archived %}Archived SKUs: hidden from Products and Stock until you restore them.
   {% elif editor %}Every SKU listed on Amazon. Tick <strong>Show in Stock</strong> to put a SKU on the Stock tab; it saves straight away.

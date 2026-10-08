@@ -333,6 +333,7 @@ def apply_legs(shipment: Shipment, order: PurchaseOrder, legs: Sequence[LegInput
         leg.fba_shipment_id = leg_input.fba_shipment_id
         leg.courier = leg_input.courier
         leg.eta = leg_input.eta or shipment.eta
+        identities = {line.sku_id: line.master_variant_id for line in leg.lines}
         leg.lines.clear()
         line_position = 0
         seen: set[int] = set()
@@ -342,7 +343,8 @@ def apply_legs(shipment: Shipment, order: PurchaseOrder, legs: Sequence[LegInput
             seen.add(sku_id)
             units = leg_input.contents.get(sku_id, 0)
             if units:
-                leg.lines.append(ShipmentLine(position=line_position, sku_id=sku_id, units=units, shipment=shipment))
+                master_id = identities.get(sku_id, next((line.sku.master_variant_id for line in order.lines if line.sku_id == sku_id), None))
+                leg.lines.append(ShipmentLine(position=line_position, sku_id=sku_id, units=units, shipment=shipment, master_variant_id=master_id))
                 line_position += 1
         leg.cartons.clear()
         leg.cartons.extend(

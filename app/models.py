@@ -61,6 +61,7 @@ class Sku(Base):
     __tablename__ = "skus"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    master_variant_id: Mapped[int | None] = mapped_column(ForeignKey("product_variants.id"), index=True)
     product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"))
     seller_sku: Mapped[str] = mapped_column(String(100), unique=True)
     asin: Mapped[str | None] = mapped_column(String(20))
@@ -1159,6 +1160,7 @@ class ShipmentLine(Base):
     shipment_id: Mapped[int] = mapped_column(ForeignKey("shipments.id", ondelete="CASCADE"))
     leg_id: Mapped[int | None] = mapped_column(ForeignKey("shipment_legs.id", ondelete="CASCADE"))
     position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    master_variant_id: Mapped[int | None] = mapped_column(ForeignKey("product_variants.id"), index=True)
     sku_id: Mapped[int] = mapped_column(ForeignKey("skus.id"))
     units: Mapped[int] = mapped_column(Integer)
     received_units: Mapped[int | None] = mapped_column(Integer)  # set when the leg is received
@@ -1322,3 +1324,127 @@ class ShipmentAttachment(Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     uploader: Mapped["User | None"] = relationship()
+
+
+# Marketplace-independent catalogue. Existing Product/Sku inventory records are retained.
+class MasterProduct(Base):
+    __tablename__ = "master_products"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    brand: Mapped[str | None] = mapped_column(String(100))
+    category: Mapped[str | None] = mapped_column(String(100), index=True)
+    subcategory: Mapped[str | None] = mapped_column(String(100))
+    description: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    variants: Mapped[list["ProductVariant"]] = relationship(back_populates="family")
+
+
+class ProductVariant(Base):
+    __tablename__ = "product_variants"
+    __table_args__ = (
+        CheckConstraint("master_sku = upper(master_sku)", name="master_sku_uppercase"),
+        CheckConstraint("pack_qty > 0", name="variant_pack_positive"),
+        CheckConstraint("status IN ('active','inactive','archived','draft')", name="variant_status_valid"),
+        CheckConstraint("weight_unit IN ('g','kg','lb','oz')", name="variant_weight_unit"),
+        CheckConstraint("dimension_unit IN ('mm','cm','m','in')", name="variant_dimension_unit"),
+        CheckConstraint("packaging_weight_unit IN ('g','kg','lb','oz')", name="packaging_weight_unit"),
+        CheckConstraint("packaging_dimension_unit IN ('mm','cm','m','in')", name="packaging_dimension_unit"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    family_id: Mapped[int] = mapped_column(ForeignKey("master_products.id"), index=True)
+    master_sku: Mapped[str] = mapped_column(String(100), unique=True)
+    name: Mapped[str] = mapped_column(String(200))
+    colour: Mapped[str | None] = mapped_column(String(100))
+    size: Mapped[str | None] = mapped_column(String(100))
+    material: Mapped[str | None] = mapped_column(String(200))
+    pack_qty: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    status: Mapped[str] = mapped_column(String(10), default="draft", server_default="draft", index=True)
+    weight: Mapped[Decimal | None] = mapped_column(Numeric(14,4))
+    weight_unit: Mapped[str] = mapped_column(String(4), default="kg", server_default="kg")
+    length: Mapped[Decimal | None] = mapped_column(Numeric(14,4))
+    width: Mapped[Decimal | None] = mapped_column(Numeric(14,4))
+    height: Mapped[Decimal | None] = mapped_column(Numeric(14,4))
+    dimension_unit: Mapped[str] = mapped_column(String(4), default="cm", server_default="cm")
+    packaging_weight: Mapped[Decimal | None] = mapped_column(Numeric(14,4))
+    packaging_weight_unit: Mapped[str] = mapped_column(String(4), default="kg", server_default="kg")
+    packaging_length: Mapped[Decimal | None] = mapped_column(Numeric(14,4))
+    packaging_width: Mapped[Decimal | None] = mapped_column(Numeric(14,4))
+    packaging_height: Mapped[Decimal | None] = mapped_column(Numeric(14,4))
+    packaging_dimension_unit: Mapped[str] = mapped_column(String(4), default="cm", server_default="cm")
+    identifier_reason: Mapped[str | None] = mapped_column(String(500))
+    images: Mapped[str] = mapped_column(Text, default="[]", server_default="[]")
+    attributes: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    family: Mapped[MasterProduct] = relationship(back_populates="variants")
+    identifiers: Mapped[list["ProductIdentifier"]] = relationship(back_populates="variant", cascade="all, delete-orphan")
+    listings: Mapped[list["MarketplaceListing"]] = relationship(back_populates="variant")
+
+    @property
+    def gtin(self):
+        return next((i.value for i in self.identifiers if i.kind == "GTIN"), "")
+
+    @property
+    def image_urls(self):
+        return json.loads(self.images)
+
+
+class ProductIdentifier(Base):
+    __tablename__ = "product_identifiers"
+    __table_args__ = (
+        UniqueConstraint("kind","namespace","canonical", name="uq_identifier_identity"),
+        UniqueConstraint("variant_id","kind","namespace", name="uq_variant_identifier_kind"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    variant_id: Mapped[int] = mapped_column(ForeignKey("product_variants.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(20), default="GTIN")
+    namespace: Mapped[str] = mapped_column(String(100), default="", server_default="")
+    value: Mapped[str] = mapped_column(String(100))
+    canonical: Mapped[str] = mapped_column(String(100))
+    variant: Mapped[ProductVariant] = relationship(back_populates="identifiers")
+
+
+class MarketplaceListing(Base):
+    __tablename__ = "marketplace_listings"
+    __table_args__ = (
+        UniqueConstraint("provider","region","seller_account","listing_key", name="uq_marketplace_listing_identity"),
+        CheckConstraint("mapping_status IN ('unmapped','confirmed','rejected')", name="mapping_status_valid"),
+        CheckConstraint("(mapping_status='confirmed' AND variant_id IS NOT NULL) OR (mapping_status!='confirmed' AND variant_id IS NULL)", name="mapping_consistent"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    variant_id: Mapped[int | None] = mapped_column(ForeignKey("product_variants.id"), index=True)
+    source_sku_id: Mapped[int | None] = mapped_column(ForeignKey("skus.id", ondelete="SET NULL"), index=True)
+    provider: Mapped[str] = mapped_column(String(30))
+    region: Mapped[str] = mapped_column(String(30))
+    seller_account: Mapped[str] = mapped_column(String(100))
+    listing_key: Mapped[str] = mapped_column(String(250))
+    marketplace_sku: Mapped[str] = mapped_column(String(100))
+    listing_identifier: Mapped[str | None] = mapped_column(String(100))
+    variation_identifier: Mapped[str] = mapped_column(String(100), default="", server_default="")
+    parent_identifier: Mapped[str | None] = mapped_column(String(100))
+    title: Mapped[str | None] = mapped_column(String(500))
+    price: Mapped[Decimal | None] = mapped_column(Numeric(14,4))
+    currency: Mapped[str | None] = mapped_column(String(3))
+    listing_status: Mapped[str | None] = mapped_column(String(30))
+    fulfillment: Mapped[str | None] = mapped_column(String(10))
+    observed_gtin: Mapped[str | None] = mapped_column(String(20))
+    last_synced_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    mapping_status: Mapped[str] = mapped_column(String(10), default="unmapped", server_default="unmapped", index=True)
+    variant: Mapped[ProductVariant | None] = relationship(back_populates="listings")
+    source_sku: Mapped[Sku | None] = relationship(foreign_keys=[source_sku_id])
+
+
+class ProductMappingHistory(Base):
+    __tablename__ = "product_mapping_history"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    variant_id: Mapped[int | None] = mapped_column(ForeignKey("product_variants.id"), index=True)
+    listing_id: Mapped[int | None] = mapped_column(ForeignKey("marketplace_listings.id"), index=True)
+    action: Mapped[str] = mapped_column(String(40))
+    previous: Mapped[str] = mapped_column(Text, default="{}")
+    current: Mapped[str] = mapped_column(Text, default="{}")
+    reason: Mapped[str | None] = mapped_column(String(500))
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    user_name: Mapped[str] = mapped_column(String(320))
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

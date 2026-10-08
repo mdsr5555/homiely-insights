@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Products | Homiely Insights{% endblock %}
+{% block content %}
+{% set input="w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white" %}
+<div class="flex flex-wrap justify-between items-center gap-3 mb-4"><div><h1 class="text-2xl font-semibold">Products</h1><p class="text-sm text-slate-500 mt-1">Homiely's master catalogue, across all marketplaces.</p></div><div class="flex flex-wrap gap-2"><a href="/catalogue/reconcile" class="border border-slate-300 rounded-lg px-3 py-2 text-sm">Marketplace reconciliation</a>{% if can(me,'edit_catalogue') %}<a href="/catalogue/new" class="rounded-lg bg-emerald-600 text-white px-4 py-2 text-sm font-medium">Create Product</a>{% endif %}</div></div>
+<form method="get" class="grid gap-2 sm:grid-cols-2 lg:grid-cols-6 mb-4">
+<label class="min-w-0 lg:col-span-2"><span class="sr-only">Search products</span><input name="q" value="{{ q }}" placeholder="Search name, Master SKU or GTIN" class="{{ input }}"></label>
+<label><span class="sr-only">Category</span><select name="category" class="{{ input }}"><option value="">All categories</option>{% for c in categories %}<option {{ 'selected' if c==category }}>{{ c }}</option>{% endfor %}</select></label>
+<label><span class="sr-only">Status</span><select name="status" class="{{ input }}"><option value="">All statuses</option>{% for s in statuses %}<option value="{{ s }}" {{ 'selected' if s==status }}>{{ s|title }}</option>{% endfor %}</select></label>
+<label><span class="sr-only">Marketplace</span><select name="marketplace" class="{{ input }}"><option value="">All connections</option>{% for value,label in [('amazon','Amazon'),('ebay','eBay'),('none','Not connected')] %}<option value="{{ value }}" {{ 'selected' if value==marketplace }}>{{ label }}</option>{% endfor %}</select></label>
+<div class="flex gap-2"><select name="sort" aria-label="Sort products" class="{{ input }}">{% for value,label in [('updated','Recently updated'),('sku','Master SKU'),('name','Name')] %}<option value="{{ value }}" {{ 'selected' if value==sort }}>{{ label }}</option>{% endfor %}</select><button class="rounded-lg bg-slate-100 px-3 text-sm">Apply</button></div>
+</form>
+<p class="text-xs text-slate-500 mb-2">{{ count }} product variant{{ 's' if count!=1 }}</p>
+<ul class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100">
+{% for p in rows %}<li class="p-3 sm:p-4 flex gap-3 items-start">
+{% if p.image_urls %}<img src="{{ p.image_urls[0] }}" alt="" loading="lazy" class="w-14 h-14 rounded-lg object-contain bg-slate-50 shrink-0">{% else %}<div class="w-14 h-14 bg-slate-100 rounded-lg shrink-0" aria-label="No image"></div>{% endif %}
+<div class="min-w-0 flex-1"><a href="/catalogue/{{ p.id }}" class="font-medium text-emerald-900 break-words">{{ p.name }}</a><p class="text-sm font-mono break-all mt-1">{{ p.master_sku }}</p><p class="text-xs text-slate-500 mt-1 break-words">{{ p.colour or '' }} {{ p.size or '' }} | {{ p.pack_qty }} pack | GTIN {{ p.gtin or 'Not provided' }} | {{ p.family.category or 'Uncategorised' }}</p><div class="flex flex-wrap gap-2 text-xs mt-2"><span class="rounded bg-slate-100 px-2 py-1">{{ p.status|title }}</span>{% set providers=p.listings|map(attribute='provider')|list %}<span class="{{ 'text-emerald-700' if 'amazon' in providers else 'text-slate-400' }}">Amazon {{ 'connected' if 'amazon' in providers else 'not connected' }}</span><span class="{{ 'text-emerald-700' if 'ebay' in providers else 'text-slate-400' }}">eBay {{ 'connected' if 'ebay' in providers else 'not connected' }}</span><span class="text-slate-400">Updated {{ p.updated_at|shortdate }}</span></div></div>
+{% if can(me,'edit_catalogue') %}<a href="/catalogue/{{ p.id }}/edit" class="text-sm text-emerald-700 underline shrink-0">Edit</a>{% endif %}</li>{% else %}<li class="p-5 text-sm text-slate-500">No products match. Create a product or review marketplace listings to get started.</li>{% endfor %}
+</ul>
+{% if pages>1 %}<nav class="flex gap-4 text-sm mt-4" aria-label="Product pages">{% if page>1 %}<a href="{{ previous }}" class="underline text-emerald-800">Previous</a>{% endif %}<span>Page {{ page }} of {{ pages }}</span>{% if page<pages %}<a href="{{ following }}" class="underline text-emerald-800">Next</a>{% endif %}</nav>{% endif %}
+{% endblock %}

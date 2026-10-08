@@ -128,7 +128,9 @@ ENABLED_MARKETPLACES=UK
 
 ## 6. Data model
 
-**No product grouping.** The app works with **one SKU at a time**: no products, variants, renaming or merging.
+**Legacy inventory identity:** existing workflows continue to use Amazon/internal `skus`.
+The marketplace-independent catalogue in section 14 adds families and sellable variants;
+its identity rules supersede the former no-grouping policy without changing legacy stock maths.
 
 **products**: id, name, slug, sku_prefix, source_asin, merged_into_id, lead_time_days, safety_days, target_cover_days, active, notes
 - **Unused since v0.2.** The table and columns are kept in the database (not dropped) in case grouping comes back later. Nothing reads or writes them, and `skus.product_id` is no longer set.
@@ -562,3 +564,171 @@ Compose services per environment: `db` (Postgres 16, `127.0.0.1:${DB_PORT}`), `w
 - Every page must fit a 360px-wide phone with no horizontal scrolling (section 9).
 - Write tests for `services/forecast.py` and the storage ledger maths.
 - Ask before deleting files, changing the database schema of a released version, or doing anything on the server.
+
+
+## 14. Master Product Catalogue (authoritative architecture)
+
+### Objective and rollout
+
+One sellable physical variant = one immutable internal variant ID = one unique Homiely
+Master SKU = multiple independently scoped marketplace listings. A family is descriptive,
+never a stocked item. This section supersedes older statements that Products means only
+Amazon or that there is no product grouping. Existing Amazon records and workflows remain.
+
+Implementation status: phases 1-6 are implemented on dev: discovery/design, additive
+database foundation, Products navigation/CRUD, Amazon reconciliation, manual eBay mapping
+and CSV import, and compatible inventory/shipment references. Phase 7 verification and
+documentation are completed by the acceptance record below. No external listing writes, automatic product merges or stock publishing.
+
+### Navigation and permissions
+
+One expandable Products navigation item: **Products** (/catalogue) first and **Amazon
+Products** (/products) second. /products and /skus/{id}, Show in Stock, FBA/FBM filters and
+archive actions remain backward compatible. The existing products permission (Super Admin,
+Admin, Read-only) controls viewing both catalogue and Amazon pages. New catalogue edit and
+mapping permissions are Admin/Super Admin only; read-only requests cannot mutate records.
+Inventory Managers retain their existing Products and Returns restrictions and all their
+other module permissions. Frontend and backend enforce the same permission matrix.
+
+### Entities and identifiers
+
+- master_products: immutable integer family ID; shared name, brand, category, subcategory,
+  description; created/updated timestamps. No FK to legacy products, which remain untouched.
+- product_variants: immutable integer ID, family FK, unique uppercase Master SKU, editable
+  variant name, colour/size/material, pack quantity, status (draft/active/inactive/archived),
+  product and packaging weight/dimensions with explicit units, JSON additional attributes,
+  image URLs and missing/exempt GTIN reason, created/updated timestamps and edit version.
+- product_identifiers: variant FK, identifier kind/namespace, original string and canonical
+  value; unique (kind, namespace, canonical). GTIN uses an empty global namespace, validated
+  8/12/13/14 digits and GS1 modulo-10 check digit; original leading zeros are preserved and
+  canonical 14-digit padding prevents UPC/EAN representations assigning the same GTIN twice.
+  Validation does not prove GS1 ownership. No generated/fake identifiers. A correction or
+  removal needs a reason and an audit record. Other identifier kinds can use issuer namespaces.
+- marketplace_listings: immutable ID, nullable variant FK, provider, region, seller account,
+  marketplace SKU, listing ID (ASIN or Item ID), parent/variation IDs, title, price/currency,
+  status, fulfilment, observed GTIN, last sync, mapping state and optional legacy SKU FK.
+  Unique (provider, region, seller account, listing_key); Amazon key = seller SKU, eBay key =
+  Item ID + variation ID (or variation SKU). Shared ASINs and eBay Item IDs are not unique alone.
+- product_mapping_history: append-only product and mapping events; variant/listing FKs,
+  action, JSON old/new values, reason, actor ID/name and timestamp. User name survives deletion.
+- skus.master_variant_id: nullable compatibility bridge populated only by confirmed mappings.
+  A legacy SKU cannot simultaneously map to different variants in different regions.
+- shipment_lines.master_variant_id: nullable identity snapshot for new lines; original sku_id
+  remains mandatory. Existing lines are not rewritten when a mapping changes.
+
+Use SQLAlchemy/Alembic, foreign keys, database uniqueness/check constraints and transaction
+validation. Archive rather than delete variants, listings or history. Family grouping is
+chosen explicitly; an Amazon parent ASIN is not automatically a family or sellable variant.
+
+### Amazon and eBay mapping
+
+No eBay API exists in this repository. eBay mapping is manual plus bounded CSV import; it
+uses site/region, a user-supplied seller account, Item ID, variation ID/SKU, price/currency and
+status. CSV operations are atomic, duplicate identities idempotent, and cannot remap a
+confirmed listing silently. Future adapters call the same local listing upsert service.
+
+Amazon SP-API credentials, SKU imports, inventory/sales sync and catalogue refresh continue
+unchanged. A read-only local mirror records actual region reports after the existing SKU
+transaction commits, preserving confirmed variant mappings. Failures in mirroring do not
+undo or block the legacy Amazon sync. Only the configured Amazon connection is represented;
+its local seller-account key is not an Amazon seller ID and contains no credentials.
+
+Historical merged SKU data cannot establish a listing's region. Initial legacy listing
+records therefore say UNKNOWN region and use the configured local account key. Actual
+regional reports establish observed regional records; historical unknown-region records
+remain distinguishable. They must never be presented as verified region-specific listings.
+
+### Reconciliation and audit
+
+Review unmapped/rejected/confirmed listings with search, provider/status filters and pages.
+Suggestions rank: existing confirmed SKU bridge, exact valid canonical GTIN, exact Master
+SKU/seller SKU, then matching name and variant attributes. These are suggestions, not writes.
+Ambiguous candidates and conflicting observed identifiers require human review. Admins can
+confirm/reassign with a reason, reject suggestions, disconnect without deleting a listing,
+or create a new master variant from a non-parent Amazon listing. A GTIN mismatch needs an
+explicit override reason. Repeating an identical mapping is a no-op with no duplicate audit.
+Rejected suggestions stay rejected until an administrator explicitly links or restores them.
+
+### Inventory, shipments and future stock architecture
+
+Master detail views show linked legacy inventory and shipments. Amazon stock remains separate
+by (FNSKU or SKU, marketplace); shared FNSKU rows are deduplicated within that physical pool.
+Homiely storage uses its existing per-SKU ledger; it is shown separately and never added to
+FBA or confused with FBM. FBM listing presence alone is not evidence of stock. No eBay stock
+is invented. New shipment lines retain the confirmed master ID at creation alongside sku_id.
+Editing quantities must not rewrite an existing line's historical master identity. Old
+shipments and inventory remain operable without a catalogue mapping.
+
+Future warehouse/fulfilment locations, variant stock positions (available/reserved/incoming/
+damaged), movements and stock publishing require a separate release. They must identify an
+actual location and physical stock pool, avoid duplicate marketplace stock, and use auditable
+reservations/movements before any cross-marketplace updates. Direct catalogue selection for
+orders/shipments without a legacy SKU is also future work; this release provides the bridge.
+
+### HTTP and service architecture
+
+Server-rendered Jinja/htmx, existing Tailwind/icons/menu controls; no SPA or new framework.
+/catalogue provides list/search/category/status/marketplace filters, safe fixed sorting and
+pagination; /catalogue/new and /catalogue/{id}/edit manage one sellable variant and its family;
+/catalogue/{id} includes overview, identifiers/variants, listings, inventory, shipments and
+activity. Archive is a POST action. /catalogue/reconcile reviews listing mappings; POST
+listing/connect, disconnect, reject and create-from-listing actions enforce permissions.
+Manual listing forms and CSV import share validation and scoped identity constraints.
+GET /catalogue/api/variants (q/page, 25 variants per page) and
+GET /catalogue/api/listings (provider/mapping_status/page, 50 per page) expose identities
+for future internal integrations;
+mutations reuse the same services, role checks and existing one-time form tokens.
+
+### Migration, verification and rebuild requirements
+
+Migration 0030 is additive: five new catalogue tables and nullable indexed SKU/shipment-line
+references. Initial legacy Amazon listings copy existing child SKU metadata without claiming
+unknown regions, creating variants, overwriting seller SKUs or matching automatically.
+Downgrade removes only the new foundation and nullable bridge columns; original Amazon,
+orders, shipments and stock survive. Test upgrade/downgrade/upgrade on PostgreSQL in CI,
+plus historical-data preservation and constraints. Rebuild from this section and ORM/service
+contracts; no marketplace-specific identifier is a primary key.
+
+Acceptance: unique Master SKU and canonical GTIN, check digits/exemption reasons, family
+variants, Amazon/eBay scoped mappings and shared Item/ASIN handling, multi-marketplace
+connections, audited/idempotent conflicts and overrides, archiving without history deletion,
+permission enforcement including Returns, untouched legacy imports/stock/shipments, responsive
+navigation/forms at 360px/tablet/desktop, documented actual status and CI tests/build/security.
+
+Future: eBay API authentication/sync, additional marketplace adapters, external identifier
+ownership verification, image binary uploads, direct master-only ordering/shipping, warehouse
+positions/reservations and carefully authorised stock publishing. No live eBay integration,
+marketplace writes or cross-channel inventory automation are part of this release.
+
+### Release acceptance record
+
+Implemented services: app/services/catalogue.py validates variants/GTINs and scoped listings,
+imports CSV atomically, supplies suggestions, and records explicit mapping changes.
+app/routes/catalogue.py owns protected form and read-only JSON endpoints. Mutation paths:
+POST /catalogue/new, /catalogue/{id}/edit, /catalogue/{id}/archive,
+/catalogue/families/{id}/edit, /catalogue/listings/new, /catalogue/listings/import and
+/catalogue/listings/{id}/{connect|disconnect|reject}. Creating from a listing uses
+GET /catalogue/new?source_id={listing_id} followed by the ordinary create POST.
+
+Tests cover Master SKU/canonical GTIN uniqueness, leading zeros/check digits, controlled
+GTIN correction/removal, exemption reasons and malformed measurements/images/attributes;
+shared families, listing region/account/variation scoping, manual conflicts/overrides,
+idempotency, confirmed mapping authority, rejected suggestions, transactional CSV failures,
+permissions, list filters/pagination, archive retention, shipment identity snapshots and
+Amazon mirror failure isolation. Historical SQLite migration upgrade/downgrade preserves
+original rows; CI tests all migrations up/down/up on PostgreSQL 16. Chrome checks creation,
+manual mapping, dropdown collapse and layout at 360/768/1280px. The full regression suite,
+Docker build and security checks must pass for the exact dev commit before deployment.
+
+GTIN check digits and canonical 14-digit padding follow GS1 references:
+[check digit calculation](https://www.gs1.org/services/how-calculate-check-digit-manually)
+and [item number representation](https://www.gs1.org/edi-xml/technical-user-guide/Item_Numbers).
+Validation establishes format, not ownership or GS1 licensing.
+
+Manual rollout: apply migration 0030 using the standard dev deploy script, review historical
+UNKNOWN Amazon observations, run the existing listings sync for known regions when desired,
+then explicitly create/link master variants. Import eBay rows with the actual region/account
+and per-variation identifiers. Catalogue images use existing remote URLs; no image binary
+upload is introduced. Listing price is optional/local metadata until a provider adapter
+supplies it. Missing listings are not automatically deleted or archived by this mirror;
+last-synced timestamps identify stale observations. No data backfill guesses a variant.

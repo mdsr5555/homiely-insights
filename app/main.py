@@ -18,6 +18,7 @@ from app.routes import (
     orders,
     overview,
     products,
+    catalogue,
     returns,
     settings,
     shipments,
@@ -58,6 +59,7 @@ app.include_router(logo.router)
 app.include_router(overview.router)
 app.include_router(stock.router)
 app.include_router(products.router)
+app.include_router(catalogue.router)
 app.include_router(coming_soon.router)
 app.include_router(skus.router)
 app.include_router(settings.router)

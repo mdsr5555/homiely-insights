@@ -33,7 +33,7 @@ def test_inventory_manager_is_read_only(as_manager, db):
 
     # SKU pages still open from Stock cards, orders and shipments (read-only), back to Stock.
     page = as_manager.get(f"/skus/{orange.id}")
-    assert page.status_code == 200 and 'href="/stock"' in page.text and "← Products" not in page.text
+    assert page.status_code == 200 and 'href="/stock"' in page.text and "← Amazon Products" not in page.text
 
 
 def test_products_tab_is_for_super_admins_and_admins(logged_in, as_admin, db):
@@ -43,7 +43,7 @@ def test_products_tab_is_for_super_admins_and_admins(logged_in, as_admin, db):
         assert 'href="/products"' in html.split('aria-label="Main"')[1].split("</nav>")[0]
         products = client.get("/products")
         assert products.status_code == 200 and "BPB-2P-O" in products.text and "show-in-overview" in products.text
-        assert "← Products" in client.get(f"/skus/{orange.id}").text
+        assert "← Amazon Products" in client.get(f"/skus/{orange.id}").text
 
 
 def test_inventory_manager_is_blocked_on_the_server(as_manager, db):

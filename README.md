@@ -4,7 +4,8 @@ Private stock, sales and forecast dashboard for Homiely's Amazon listings (UK fo
 
 **New here? Start with the [owner's guide](docs/GUIDE.md)**: what the app does, how it
 works, every tab, users and roles, where things live, and a step-by-step runbook.
-See [PLAN.md](PLAN.md) for the full technical plan and [CHANGELOG.md](CHANGELOG.md) for what
+See [PLAN.md](PLAN.md) for the full technical plan, including the authoritative
+[Master Product Catalogue architecture](PLAN.md#14-master-product-catalogue-authoritative-architecture), and [CHANGELOG.md](CHANGELOG.md) for what
 changed in each version.
 
 Everything runs in Docker: database, web app, background worker and Caddy (HTTPS).

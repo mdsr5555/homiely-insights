@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Master Product Catalogue**: Products dropdown opens the central catalogue or the
+  existing Amazon Products page. Families, sellable variants, unique Master SKUs,
+  validated GTINs/exemptions, measurements, image URLs and additional attributes;
+  searchable/filterable/paginated listing, product editing and non-destructive archiving.
+- **Marketplace reconciliation**: scoped Amazon/eBay listing identities, explicit mapping,
+  conflict reasons, suggested matches, rejection and before/after audit history. Existing
+  Amazon sync feeds a separate local mirror without external writes or overwriting mappings;
+  eBay supports manual entry and transactional CSV import, with no live API claimed.
+- **Catalogue migration `0030`**: five new tables, nullable SKU and shipment-line master
+  references, historical child Amazon listings copied as unmapped with UNKNOWN regions.
+  Existing inventory pools and references stay intact; new shipment lines capture confirmed
+  identity and preserve it on edit. PLAN.md section 14 is the architectural source of truth.
+
 - **Inventory Manager permissions**: Returns navigation hidden and direct requests denied;
   other roles and modules retain their permissions.
 - **Required shipment forwarder**: new shipments require a forwarder with an explicit
