@@ -162,7 +162,7 @@
       <div class="flex items-start gap-3">
         {{ sku_image(line.sku, "w-12 h-12") }}
         <div class="min-w-0 flex-1">
-          <a href="/skus/{{ line.sku.id }}" class="font-mono font-semibold hover:underline break-all">{{ line.sku.seller_sku }}</a>
+          <a href="/skus/{{ line.sku.id }}" class="font-mono font-semibold hover:underline break-all">{{ line.display_sku }}</a>
           <p class="text-sm text-slate-500 truncate">{{ line.sku.title or '' }}</p>
           {# Columns by stage: finding a supplier = units and target; in production adds the
              price and line total; ready for shipment and later add shipped and remaining. #}
@@ -220,7 +220,7 @@
       <p class="whitespace-pre-line break-words text-slate-700">{{ d.address or '–' }}</p>
       {% if d.is_amazon %}<p>FBA shipment: {% if d.fba_shipment_id %}<span class="font-mono">{{ d.fba_shipment_id }}</span>{% if d.fc_code %} · {{ d.fc_code }}{% endif %}{% if d.amazon_status %} · Amazon: <strong class="font-medium">{{ d.amazon_status|replace('_', ' ')|lower|capitalize }}</strong>{% endif %}{% else %}<span class="text-amber-800">missing: add it with Edit</span>{% endif %}</p>{% endif %}
       <ul class="text-slate-700">
-        {% for line in d.lines %}<li><span class="font-mono">{{ line.sku.seller_sku }}</span> × {{ line.units|num }}{% if d.received %} · received {{ (line.received_units or 0)|num }}{% if (line.received_units or 0) < line.units %} <span class="text-red-700 font-medium">({{ (line.units - (line.received_units or 0))|num }} short)</span>{% endif %}{% endif %}</li>{% endfor %}
+        {% for line in d.lines %}<li><span class="font-mono">{{ line.display_sku }}</span> × {{ line.units|num }}{% if d.received %} · received {{ (line.received_units or 0)|num }}{% if (line.received_units or 0) < line.units %} <span class="text-red-700 font-medium">({{ (line.units - (line.received_units or 0))|num }} short)</span>{% endif %}{% endif %}</li>{% endfor %}
       </ul>
       {% if can_receive_ddp and not d.received and d.lines %}
       <form method="post" action="/orders/{{ order.id }}/deliveries/{{ d.id }}/receive" class="mt-1 grid gap-2 rounded-lg bg-slate-50 p-2"
@@ -228,7 +228,7 @@
         <input type="hidden" name="form_token" value="{{ form_token() }}">
         <span class="text-xs text-slate-600">Units that arrived</span>
         {% for line in d.lines %}
-        <label class="flex items-center gap-2"><span class="font-mono text-xs flex-1 truncate">{{ line.sku.seller_sku }}</span>
+        <label class="flex items-center gap-2"><span class="font-mono text-xs flex-1 truncate">{{ line.display_sku }}</span>
           <input type="hidden" name="line_id" value="{{ line.id }}">
           <input name="received" value="{{ line.units }}" type="number" min="0" step="1" inputmode="numeric" required class="w-24 rounded-lg border border-slate-300 px-2 py-1 text-base sm:text-sm tabular-nums bg-white"></label>
         {% endfor %}

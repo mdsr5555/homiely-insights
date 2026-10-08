@@ -27,8 +27,9 @@ def test_archived_skus_are_hidden_from_products_and_stock(logged_in, db):
     assert f'href="/skus/{orange.id}"' not in products
     assert f'href="/skus/{orange_fr.id}"' in products
 
-    stock = logged_in.get("/stock").text
-    assert f'href="/skus/{orange.id}"' not in stock  # gone from Stock, though still ticked
+    stock = logged_in.get("/stock?view=unmapped").text
+    # Unmapped observations remain available for review, even when archived.
+    assert f'href="/skus/{orange.id}"' in stock
     assert f'href="/skus/{orange_fr.id}"' in stock
 
 
@@ -50,7 +51,7 @@ def test_show_archived_filter_and_unarchive(logged_in, db):
     )
     assert response.headers["location"] == "/products?archived=true"
     assert not _archived(db, orange)
-    assert f'href="/skus/{orange.id}"' in logged_in.get("/stock").text  # back, still ticked
+    assert f'href="/skus/{orange.id}"' in logged_in.get("/stock?view=unmapped").text
 
 
 def test_parents_cannot_be_archived(logged_in, db):

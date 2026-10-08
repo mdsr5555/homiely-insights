@@ -117,7 +117,7 @@ def order_snapshot(order: PurchaseOrder) -> dict[str, object]:
         snap[f"{name} address"] = d.address
         snap[f"{name} FBA shipment ID"] = d.fba_shipment_id
         for line in d.lines:
-            snap[f"{name} {line.sku.seller_sku if line.sku else line.sku_id}"] = line.units
+            snap[f"{name} {getattr(line.sku,"display_sku",line.sku.seller_sku) if line.sku else line.sku_id}"] = line.units
     snap["DDP dispatch date"] = order.ddp_dispatch_date
     snap["DDP ETA"] = order.ddp_eta
     lines = _line_snapshot(order)
@@ -141,7 +141,7 @@ def _line_snapshot(order: PurchaseOrder) -> dict[str, object]:
     price and planned split as separate keys."""
     snap: dict[str, object] = {}
     for line in order.lines:
-        sku = line.sku.seller_sku if line.sku else f"SKU {line.sku_id}"
+        sku = getattr(line.sku,"display_sku",line.sku.seller_sku) if line.sku else f"SKU {line.sku_id}"
         snap[f"Line {sku}"] = f"{line.units:,} units"
         keys = _line_keys(sku)
         units_key, price_key, target_key = keys[:3]
@@ -205,7 +205,7 @@ def shipment_snapshot(shipment: Shipment) -> dict[str, object]:
         snap[f"{name} cartons"] = leg.total_cartons or None
         snap[f"{name} tracking"] = ", ".join(t.number for t in leg.tracking) or None
         for line in leg.lines:
-            snap[f"{name} {line.sku.seller_sku if line.sku else line.sku_id}"] = line.units
+            snap[f"{name} {getattr(line.sku,"display_sku",line.sku.seller_sku) if line.sku else line.sku_id}"] = line.units
     return snap
 
 

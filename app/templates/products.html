@@ -50,7 +50,7 @@
           {% else %}
           · no FBA stock
           {% endfor %}
-          {% if not editor and sku.show_in_overview and not archived %}
+          {% if not editor and (sku.master_product.show_in_stock if sku.master_product else sku.show_in_overview) and not archived %}
           · <span class="text-emerald-700">on Stock tab</span>
           {% endif %}
         {% endcall %}
@@ -61,7 +61,7 @@
         {% if not archived %}
         <label class="flex flex-col sm:flex-row items-center gap-0.5 sm:gap-1.5 text-[11px] sm:text-xs text-slate-600 cursor-pointer select-none">
           <input type="checkbox" name="show" value="true" class="h-6 w-6 accent-emerald-600 sm:order-2"
-                 {{ 'checked' if sku.show_in_overview }}
+                 {{ 'checked' if (sku.master_product.show_in_stock if sku.master_product else sku.show_in_overview) }}
                  hx-post="/skus/{{ sku.id }}/show-in-overview" hx-trigger="change" hx-swap="none"
                  hx-on::after-request="if (!event.detail.successful) { this.checked = !this.checked; alert('Could not save. Please refresh the page and try again.'); }">
           <span class="text-center leading-tight sm:order-1">Show in<br class="sm:hidden"> Stock</span>

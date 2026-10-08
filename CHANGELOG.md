@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Simpler Master Products**: independent products, optional Product Groups, compact
+  creation/editing and direct Amazon/eBay link/unlink actions replace family/category/
+  variant interfaces. Barcode integrity and audit history remain; old metadata is retained.
+- **Master stock visibility and identity**: Show in Stock belongs to the master product;
+  Stock displays Master SKUs with original Amazon quantities and deduplicated physical pools.
+  Unmapped inventory remains available for review. Existing Amazon retrieval is unchanged.
+- **Master-only orders and shipments**: stable local references reuse existing workflows,
+  capture product identity and preserve historic SKU references. Amazon customer-sales
+  refreshes retain captured product identity and original marketplace SKU fields.
+- **Migration 0031**: adds groups/barcodes/visibility, optional legacy family relationship,
+  operational references and PO/sales product snapshots, with safe retained-data rollback.
+  PLAN.md section 14 documents the simplified architecture and remaining manual mapping.
+
 - **Master Product Catalogue**: Products dropdown opens the central catalogue or the
   existing Amazon Products page. Families, sellable variants, unique Master SKUs,
   validated GTINs/exemptions, measurements, image URLs and additional attributes;

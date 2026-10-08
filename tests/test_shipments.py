@@ -419,7 +419,7 @@ def test_receiving_adds_private_uk_units_to_storage_and_suggests_completing(logg
     assert fresh(db, PurchaseOrder, order.id).status == "ready_for_shipment"
 
     # Stock card: Storage 38, Transit 0 (the Amazon shipment is in Amazon's Inbound, not here).
-    html = logged_in.get("/stock").text
+    html = logged_in.get("/stock?view=unmapped").text
     assert re.search(r'leading-tight">Storage</div>\s*<div class="[^"]*">38</div>', html)
     assert ">0</div>" in html.split(f'href="/shipments?sku_id={orange.id}&amp;open=1"')[1].split("</a>")[0]
 

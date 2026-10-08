@@ -341,6 +341,7 @@ def _store_sales(
         skus = _upsert_skus(
             session, [{"seller_sku": s.seller_sku, "asin": s.asin} for s in sales], (), fill_only=("asin",)
         )
+        previous_identities={(row.sku_id,row.date):row.master_variant_id for row in session.scalars(select(DailySales).where(DailySales.channel=='amazon',DailySales.marketplace==marketplace,DailySales.date>=first_day,DailySales.date<end_day))}
         session.execute(
             delete(DailySales).where(
                 DailySales.channel == "amazon",
@@ -355,6 +356,7 @@ def _store_sales(
                 session.add(
                     DailySales(
                         sku_id=skus[s.seller_sku].id,
+                        master_variant_id=previous_identities.get((skus[s.seller_sku].id,s.day),skus[s.seller_sku].master_variant_id),
                         channel="amazon",
                         marketplace=marketplace,
                         date=s.day,
@@ -365,6 +367,23 @@ def _store_sales(
                     )
                 )
                 rows += 1
+    # Customer-only SKUs can be reviewed even before a listings/inventory report arrives.
+    # This local observation follows the committed sales import and cannot undo it.
+    try:
+        from app.services import catalogue
+        from app.models import MarketplaceListing
+        with session_scope() as session:
+            for sale in {s.seller_sku:s for s in sales if first_day<=s.day<end_day}.values():
+                existing=session.scalar(select(MarketplaceListing.id).where(MarketplaceListing.provider=='amazon',MarketplaceListing.region==marketplace,
+                    MarketplaceListing.seller_account==catalogue.AMAZON_ACCOUNT,MarketplaceListing.listing_key==sale.seller_sku))
+                if existing:continue
+                sku=session.scalar(select(Sku).where(Sku.seller_sku==sale.seller_sku))
+                if sku is None or sku.is_parent or sku.catalogue_only:continue
+                listing=catalogue.upsert_listing(session,dict(provider='amazon',region=marketplace,seller_account=catalogue.AMAZON_ACCOUNT,
+                    marketplace_sku=sale.seller_sku,listing_identifier=sale.asin,title=(sku.title or '')[:500]),observed=True)
+                listing.source_sku_id=sku.id
+    except Exception as exc:
+        log.warning('Customer SKU catalogue observation skipped (%s)',type(exc).__name__)
     return rows
 
 

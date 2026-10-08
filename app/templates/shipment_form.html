@@ -103,7 +103,7 @@
     <ul class="text-sm grid gap-1" id="allocation">
       {% for row in sku_rows %}
       <li data-allocation="{{ row.sku.id }}" data-remaining="{{ row.remaining }}" class="flex flex-wrap gap-x-2">
-        <span class="font-mono">{{ row.sku.seller_sku }}</span>
+        <span class="font-mono">{{ row.sku.display_sku }}</span>
         <span class="tabular-nums" data-allocation-text>{{ row.remaining|num }} left to ship</span>
       </li>
       {% endfor %}

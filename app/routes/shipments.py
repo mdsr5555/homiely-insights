@@ -36,6 +36,7 @@ from app.models import (
     ShipmentTracking,
     ShipmentAttachment,
     Sku,
+    ProductVariant,
     Supplier,
     User,
 )
@@ -625,6 +626,7 @@ def shipments_page(
     destination: str = "",
     status: str = "",
     sku_id: int | None = None,
+    master_product_id: int | None = None,
     open: bool = False,
     db: Session = Depends(get_db),
 ):
@@ -645,7 +647,7 @@ def shipments_page(
             or_(
                 Shipment.shipment_number.icontains(like, autoescape=True),
                 Shipment.order.has(PurchaseOrder.po_number.icontains(like, autoescape=True)),
-                Shipment.legs.any(ShipmentLeg.lines.any(ShipmentLine.sku.has(Sku.seller_sku.icontains(like, autoescape=True)))),
+                Shipment.legs.any(ShipmentLeg.lines.any(ShipmentLine.sku.has(or_(Sku.seller_sku.icontains(like, autoescape=True),Sku.master_product.has(ProductVariant.master_sku.icontains(like,autoescape=True)))))),
                 Shipment.legs.any(ShipmentLeg.tracking.any(ShipmentTracking.number.icontains(like, autoescape=True))),
                 Shipment.legs.any(ShipmentLeg.fba_shipment_id.icontains(like, autoescape=True)),
             )
@@ -657,6 +659,8 @@ def shipments_page(
     sku = db.get(Sku, sku_id) if sku_id else None
     if sku:
         stmt = stmt.where(Shipment.legs.any(ShipmentLeg.lines.any(ShipmentLine.sku_id == sku.id)))
+    if master_product_id is not None:
+        stmt=stmt.where(Shipment.legs.any(ShipmentLeg.lines.any(or_(ShipmentLine.master_variant_id==master_product_id,ShipmentLine.master_variant_id.is_(None)&ShipmentLine.sku.has(Sku.master_variant_id==master_product_id)))))
     if open:
         stmt = stmt.where(
             Shipment.status != "cancelled", Shipment.legs.any(ShipmentLeg.status.in_(TRANSIT_STATUSES))

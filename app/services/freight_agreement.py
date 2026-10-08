@@ -45,7 +45,7 @@ def build(shipment, company):
                 ("ETA", str(leg.eta or "To be agreed")), ("FBA shipment ID", leg.fba_shipment_id or "N/A"),
                 ("Amazon reference ID", leg.amazon_reference_id or "Not available / to be advised"),
                 ("Tracking", ", ".join(t.number for t in leg.tracking) or "To be provided")],
-                table=agreement.Table(["SKU / description", "Units"], [[f"{line.sku.seller_sku} / {line.sku.title or ''}", str(line.units)] for line in leg.lines])),
+                table=agreement.Table(["SKU / description", "Units"], [[f"{line.display_sku} / {line.sku.title or ''}", str(line.units)] for line in leg.lines])),
             agreement.Block("Packaging", table=agreement.Table(["Cartons", "L × W × H (cm)", "kg / carton"],
                 [[str(c.cartons), f"{c.length_cm} × {c.width_cm} × {c.height_cm}", str(c.weight_kg)] for c in leg.cartons])),
             agreement.Block("Weight and freight", pairs=[("Gross kg", f"{cost.gross:.3f}"), ("Volumetric kg", f"{cost.volumetric:.3f}"),

@@ -35,8 +35,9 @@
 {# The SKU's Amazon image in a square, or a placeholder if there's none (or it fails). #}
 {% macro sku_image(sku, size) -%}
 <div class="{{ size }} shrink-0 rounded-lg bg-white border border-slate-200 flex items-center justify-center overflow-hidden text-slate-300">
-  {% if sku.image_url %}
-  <img src="{{ sku.image_url }}" alt="" loading="lazy" referrerpolicy="no-referrer" class="w-full h-full object-contain"
+  {% set image=sku.master_product.image_urls[0] if sku.catalogue_only and sku.master_product.image_urls else sku.image_url %}
+  {% if image %}
+  <img src="{{ image }}" alt="" loading="lazy" referrerpolicy="no-referrer" class="w-full h-full object-contain"
        onerror="this.replaceWith(this.nextElementSibling.content.cloneNode(true))">
   <template>{{ placeholder_icon() }}</template>
   {% else %}{{ placeholder_icon() }}{% endif %}
@@ -122,7 +123,7 @@
           class="w-full min-w-0 rounded-lg border border-slate-300 px-2 py-2 text-sm bg-white">
     {% if all_label %}<option value="all" {{ 'selected' if selected == 'all' }}>{{ all_label }}</option>
     {% else %}<option value="">{{ placeholder }}</option>{% endif %}
-    {% for sku in skus %}<option value="{{ sku.id }}" {{ 'selected' if sku.id|string == selected }}>{{ sku.seller_sku }}</option>{% endfor %}
+    {% for sku in skus %}<option value="{{ sku.id }}" {{ 'selected' if sku.id|string == selected }}>{{ sku.display_sku }}</option>{% endfor %}
   </select>
   <button type="button" data-picker-button hidden aria-haspopup="listbox" aria-expanded="false"
           class="w-full min-w-0 flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm text-left hover:border-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500">
@@ -149,7 +150,7 @@
       </li>
       {% endif %}
       {% for sku in skus %}
-      <li role="option" data-value="{{ sku.id }}" data-search="{{ (sku.seller_sku ~ ' ' ~ (sku.title or ''))|lower }}"
+      <li role="option" data-value="{{ sku.id }}" data-search="{{ (sku.display_sku ~ ' ' ~ (sku.display_name or ''))|lower }}"
           aria-selected="{{ 'true' if sku.id|string == selected else 'false' }}"
           class="flex items-center gap-2 px-2 py-2 rounded-lg cursor-pointer aria-selected:bg-emerald-50 data-[active]:bg-slate-100">
         <span data-picker-display class="min-w-0 flex-1 flex items-center gap-2">{{ _picker_sku(sku) }}</span>
@@ -164,8 +165,9 @@
 {% macro _picker_sku(sku) -%}
 {{ sku_image(sku, "w-8 h-8") }}
 <span class="min-w-0 flex-1">
-  <span class="block text-sm font-mono font-medium truncate">{{ sku.seller_sku }}</span>
-  <span class="block text-xs text-slate-500 truncate">{{ sku.title or '' }}</span>
+  <span class="block text-sm font-mono font-medium truncate">{{ sku.display_sku }}</span>
+  <span class="block text-xs text-slate-500 truncate">{{ sku.display_name or '' }}</span>
+  {% if not sku.master_variant_id %}<span class="block text-xs text-amber-700">Unmapped marketplace product</span>{% endif %}
 </span>
 {%- endmacro %}
 

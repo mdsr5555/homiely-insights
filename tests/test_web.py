@@ -264,7 +264,7 @@ def add_sales(db, sku, per_day, days):
 def test_stock_tab_with_nothing_ticked_is_friendly(logged_in, db):
     seed(db)
     html = logged_in.get("/stock").text
-    assert "No SKUs on your Stock tab yet" in html
+    assert "No products on your Stock tab yet" in html
     assert 'href="/products"' in html
 
 
@@ -273,9 +273,9 @@ def test_stock_card_shows_stock_forecast_and_sales(logged_in, db):
     add_sales(db, orange, per_day=3, days=100)
     tick(db, orange)
 
-    html = logged_in.get("/stock").text
+    html = logged_in.get("/stock?view=unmapped").text
     assert f'href="/skus/{orange.id}"' in html and "Grow Bags Orange 2 Pack" in html
-    assert "BPB-2P-R" not in html  # not ticked
+    assert "BPB-2P-R" in html  # all unmapped inventory remains available for review
     labels = re.findall(r'uppercase text-slate-500 leading-tight">([^<]+)<', html)
     assert labels[:7] == ["Avail", "Resv", "Inbound", "Unfulf.", "Storage", "Transit", "Production"]
     assert "In prod." not in html and "Units sold in last" not in html
@@ -301,25 +301,25 @@ def test_stock_card_shows_stock_forecast_and_sales(logged_in, db):
 
 def test_stock_search_and_sort(logged_in, db):
     orange, red = _overview_seed(db)  # red: 7 days left, 29 sold in 30 days; orange: 411 days, 87
-    low = logged_in.get("/stock").text
+    low = logged_in.get("/stock?view=unmapped").text
     assert low.index(f'href="/skus/{red.id}"') < low.index(f'href="/skus/{orange.id}"')
     assert 'aria-label="Order now"' in low
-    best = logged_in.get("/stock", params={"sort": "best"}).text
+    best = logged_in.get("/stock", params={"view":"unmapped", "sort": "best"}).text
     assert best.index(f'href="/skus/{orange.id}"') < best.index(f'href="/skus/{red.id}"')
     assert '<option value="best" selected>' in best
 
-    found = logged_in.get("/stock", params={"q": "red 2"}).text
+    found = logged_in.get("/stock", params={"view":"unmapped", "q": "red 2"}).text
     assert f'href="/skus/{red.id}"' in found and f'href="/skus/{orange.id}"' not in found
-    nothing = logged_in.get("/stock", params={"q": "zzz"}).text
+    nothing = logged_in.get("/stock", params={"view":"unmapped", "q": "zzz"}).text
     assert "No SKUs match" in nothing and "No SKUs on your Stock tab yet" not in nothing
-    assert logged_in.get("/stock", params={"sort": "nonsense"}).status_code == 200
+    assert logged_in.get("/stock", params={"view":"unmapped", "sort": "nonsense"}).status_code == 200
 
 
 def test_stock_card_flags_low_confidence(logged_in, db):
     orange, *_ = seed(db)
     add_sales(db, orange, per_day=1, days=10)
     tick(db, orange)
-    assert "Low confidence" in logged_in.get("/stock").text
+    assert "Low confidence" in logged_in.get("/stock?view=unmapped").text
 
 
 # ---------------------------------------------------------------- sku page
@@ -437,7 +437,7 @@ def test_images_with_placeholder_fallback(logged_in, db):
     orange, orange_fr, *_ = seed(db)
     orange.image_url = "https://m.media-amazon.com/images/I/orange._SL500_.jpg"
     tick(db, orange, orange_fr)
-    for path in ["/products", "/stock", f"/skus/{orange.id}"]:
+    for path in ["/products", "/stock?view=unmapped", f"/skus/{orange.id}"]:
         html = logged_in.get(path).text
         assert 'src="https://m.media-amazon.com/images/I/orange._SL500_.jpg"' in html, path
     assert "<rect" in logged_in.get("/products").text  # placeholder for orange_fr
@@ -576,7 +576,7 @@ def test_units_sold_table_shows_other_channels_in_grey(logged_in, db):
     db.add(DailySales(sku_id=orange.id, channel="tiktok", marketplace="UK", date=local_today(),
                       units=5, orders=5, revenue=0, currency="GBP"))
     db.commit()
-    html = logged_in.get("/stock").text
+    html = logged_in.get("/stock?view=unmapped").text
     table = html.split("Units sold per sales channel")[1].split("</table>")[0]
     assert re.search(r'text-slate-400">\s*<th scope="row" class="[^"]*font-normal">eBay', table)
     tiktok = table.split(">TikTok Shop</th>")[1].split("</tr>")[0]

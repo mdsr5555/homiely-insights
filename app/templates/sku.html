@@ -1,13 +1,14 @@
 {% extends "base.html" %}
 {% from "_macros.html" import stock_table, sku_image, status_dot, channel_sales_table, order_status_badge, shipment_status_badge %}
-{% block title %}{{ sku.seller_sku }} · Homiely Insights{% endblock %}
+{% block title %}{{ sku.display_sku }} · Homiely Insights{% endblock %}
 {% block content %}
+{% if sku.master_variant_id and not sku.catalogue_only %}<p class="text-xs text-slate-500 mb-2">Original Amazon SKU: <span class="font-mono">{{ sku.seller_sku }}</span></p>{% endif %}
 {% if can(me, 'products') %}<a href="/products" class="text-sm text-slate-500 hover:underline">← Amazon Products</a>{% if sku.master_variant_id %}<a href="/catalogue/{{ sku.master_variant_id }}" class="ml-3 text-sm text-emerald-800 underline">Master Product</a>{% endif %}{% else %}<a href="/stock" class="text-sm text-slate-500 hover:underline">← Stock</a>{% endif %}
 
 <div class="flex items-start gap-4 mt-2">
   {{ sku_image(sku, "w-20 h-20 sm:w-28 sm:h-28") }}
   <div class="min-w-0">
-    <h1 class="text-2xl font-semibold font-mono break-all">{{ sku.seller_sku }}</h1>
+    <h1 class="text-2xl font-semibold font-mono break-all">{{ sku.display_sku }}</h1>
     {% if sku.archived %}<span class="inline-block mt-1 rounded-full bg-slate-200 text-slate-700 text-xs px-2 py-0.5">Archived</span>{% endif %}
     {% if sku.title %}<p class="text-slate-600 mt-1">{{ sku.title }}</p>{% endif %}
   </div>
@@ -112,7 +113,7 @@
 <section id="sku-returns" class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
   <div class="flex flex-wrap items-baseline justify-between gap-2 mb-1">
     <h2 class="text-sm font-medium text-slate-500">Returns</h2>
-    <a href="/returns?sku={{ sku.seller_sku|urlencode }}&amp;days=365" class="text-xs text-emerald-800 underline">All its returns</a>
+    <a href="/returns?sku={{ sku.display_sku|urlencode }}&amp;days=365" class="text-xs text-emerald-800 underline">All its returns</a>
   </div>
   <p class="text-sm">
     Last {{ returns.days }} days: <strong class="tabular-nums">{{ returns.returned|num }}</strong> returned

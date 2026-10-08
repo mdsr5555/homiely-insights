@@ -19,7 +19,7 @@ def test_inventory_manager_is_read_only(as_manager, db):
     orange, *_ = seed(db)
     tick(db, orange)
 
-    nav = as_manager.get("/stock").text
+    nav = as_manager.get("/stock?view=unmapped").text
     assert "Mia Manager" in nav and "Inventory manager" in nav
     assert 'href="/settings"' not in nav  # no Settings tab
     assert "BPB-2P-O" in nav  # can see the Stock tab

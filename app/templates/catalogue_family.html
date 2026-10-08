@@ -1,9 +1,0 @@
-{% extends "base.html" %}
-{% from "_catalogue_fields.html" import field,area %}
-{% block title %}Edit product family | Homiely Insights{% endblock %}
-{% block content %}
-{% set input="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm" %}
-<h1 class="text-2xl font-semibold mb-2">Edit product family</h1><p class="text-sm text-slate-500 mb-4">Shared information applies to every variant in {{ family.name }}.</p>
-{% if error %}<p class="text-sm text-red-800 mb-3" role="alert">{{ error }}</p>{% endif %}
-<form method="post" class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 sm:grid-cols-2"><input type="hidden" name="form_token" value="{{ form_token() }}">{{ field('family_name','Family name',v,input,true) }}{{ field('brand','Brand',v,input,limit=100) }}{{ field('category','Category',v,input,limit=100) }}{{ field('subcategory','Subcategory',v,input,limit=100) }}<div class="sm:col-span-2">{{ area('description','Description',v,input) }}</div><div><button class="rounded-lg bg-emerald-600 px-4 py-2 text-white">Save family</button></div></form>
-{% endblock %}

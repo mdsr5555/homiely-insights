@@ -43,6 +43,7 @@ from app.models import (
     PurchaseOrderAttachment,
     PurchaseOrderLine,
     Sku,
+    ProductVariant,
     Supplier,
     User,
     is_backwards,
@@ -231,12 +232,14 @@ class NewOrderForm:
 
 
 def _orderable_skus(db: Session, include_ids: set[int] = frozenset()) -> list[Sku]:
-    """Internal child SKUs, independent of Amazon listing status, plus existing lines."""
-    skus = {s.id: s for s in db.scalars(select(Sku).where(Sku.is_parent.is_(False), Sku.archived.is_(False)))}
-    missing = include_ids - skus.keys()
-    if missing:
-        skus.update({s.id: s for s in db.scalars(select(Sku).where(Sku.id.in_(missing)))})
-    return sorted(skus.values(), key=lambda s: s.seller_sku)
+    """Master products plus unmapped legacy exceptions; historical lines remain editable."""
+    skus = {s.id:s for s in db.scalars(select(Sku).where(Sku.is_parent.is_(False),Sku.archived.is_(False)))}
+    # Linked Amazon SKUs remain available on existing lines; new selections use the
+    # product's stable local SKU rather than multiplying choices for its marketplace links.
+    chosen={id_:s for id_,s in skus.items() if s.catalogue_only or s.master_variant_id is None or id_ in include_ids}
+    missing=include_ids-chosen.keys()
+    if missing:chosen.update({s.id:s for s in db.scalars(select(Sku).where(Sku.id.in_(missing)))})
+    return sorted(chosen.values(),key=lambda s:s.display_sku)
 
 
 def _assignable_users(db: Session, include_id: int | None = None) -> list[User]:
@@ -353,7 +356,7 @@ def check_shipped_units(order: PurchaseOrder, lines) -> None:
     new_units: dict[int, int] = {}
     for line in lines:
         new_units[line.sku_id] = new_units.get(line.sku_id, 0) + line.units
-    names = {line.sku_id: line.sku.seller_sku for line in order.lines}
+    names = {line.sku_id: line.display_sku for line in order.lines}
     for sku_id, shipped in shipped_by_sku(order).items():
         if new_units.get(sku_id, 0) < shipped:
             raise OrderError(
@@ -490,7 +493,7 @@ def _save_new(db: Session, order: PurchaseOrder, form: NewOrderForm, user: User)
     order.assignee = assignee
     order.target_date = target_date
     order.notes = v["notes"].strip() or None
-    apply_lines(order, lines)
+    apply_lines(order, lines, db)
 
 
 def _save_details(
@@ -591,7 +594,7 @@ def _save_details(
         ordered: dict[int, int] = {}
         for line in lines:
             ordered[line.sku_id] = ordered.get(line.sku_id, 0) + line.units
-        names = {s.id: s.seller_sku for s in db.scalars(select(Sku).where(Sku.id.in_(sku_ids)))}
+        names = {s.id: s.display_sku for s in db.scalars(select(Sku).where(Sku.id.in_(sku_ids)))}
         ddp.check_destinations(ordered, names, destinations, ddp.received_units_by_sku(order))
     elif any(d.received for d in order.ddp_destinations):
         raise OrderError("Some delivery destinations have been received, so the incoterm can't change from DDP.")
@@ -627,7 +630,7 @@ def _save_details(
     order.port_of_loading = port or None
     order.lead_time_days = lead_time
     order.domestic_delivery_days = domestic or None
-    apply_lines(order, lines)
+    apply_lines(order, lines, db)
     if destinations is not None:
         ddp.apply_destinations(order, destinations)
     else:
@@ -651,6 +654,7 @@ def orders_page(
     status: str = "",
     supplier: str = "",
     sku_id: int | None = None,
+    master_product_id: int | None = None,
     open: bool = False,
     db: Session = Depends(get_db),
 ):
@@ -668,7 +672,7 @@ def orders_page(
         stmt = stmt.where(
             or_(
                 PurchaseOrder.po_number.icontains(like, autoescape=True),
-                PurchaseOrder.lines.any(PurchaseOrderLine.sku.has(Sku.seller_sku.icontains(like, autoescape=True))),
+                PurchaseOrder.lines.any(PurchaseOrderLine.sku.has(or_(Sku.seller_sku.icontains(like, autoescape=True),Sku.master_product.has(ProductVariant.master_sku.icontains(like,autoescape=True))))),
             )
         )
     if status in ORDER_STATUSES:
@@ -678,6 +682,8 @@ def orders_page(
     sku = db.get(Sku, sku_id) if sku_id else None
     if sku:
         stmt = stmt.where(PurchaseOrder.lines.any(PurchaseOrderLine.sku_id == sku.id))
+    if master_product_id is not None:
+        stmt=stmt.where(PurchaseOrder.lines.any(or_(PurchaseOrderLine.master_variant_id==master_product_id,PurchaseOrderLine.master_variant_id.is_(None)&PurchaseOrderLine.sku.has(Sku.master_variant_id==master_product_id))))
     if open:
         stmt = stmt.where(PurchaseOrder.status.in_(PRODUCTION_STATUSES))
     return templates.TemplateResponse(
@@ -737,7 +743,7 @@ def create_order(
     order.created_by = user.id
     # Logged before the first flush: the status column's default would otherwise make
     # set_status think nothing changed.
-    skus = ", ".join(f"{db.get(Sku, line.sku_id).seller_sku} × {line.units:,}" for line in order.lines)
+    skus = ", ".join(f"{db.get(Sku, line.sku_id).display_sku} × {line.units:,}" for line in order.lines)
     assignee = db.get(User, order.assignee_id)
     log(order, "created", f"Order created: {skus}; {assignee.name or assignee.email} to find the supplier", user)
     set_status(db, order, "finding_supplier", user)

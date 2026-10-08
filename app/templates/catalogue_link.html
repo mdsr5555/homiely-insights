@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% from "_catalogue_fields.html" import field %}
+{% block title %}Link {{ provider|title }} | Products{% if provider=='ebay' %}<script>(()=>{const select=document.querySelector('select[name=listing_id]');if(!select)return;const form=select.form;const fields=['marketplace_sku','item_id','variation_identifier','region','seller_account'];const refresh=()=>fields.forEach(name=>{form.elements[name].disabled=!!select.value;});select.addEventListener('change',refresh);refresh();})();</script>{% endif %}
+{% endblock %}
+{% block content %}
+{% set input="mt-1 w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white" %}
+<a href="/catalogue/{{ p.id }}" class="text-sm text-emerald-800 underline">{{ p.master_sku }}</a><h1 class="text-2xl font-semibold mt-2 mb-4">Link {{ 'Amazon' if provider=='amazon' else 'eBay' }}</h1>
+{% if error %}<p role="alert" class="p-3 rounded-lg bg-red-50 text-red-800 mb-4">{{ error }} Nothing was saved.</p>{% endif %}
+<form method="post" class="rounded-xl bg-white border border-slate-200 p-4 grid gap-4 sm:grid-cols-2">
+<input type="hidden" name="form_token" value="{{ form_token() }}"><input type="hidden" name="provider" value="{{ provider }}">
+{% if available %}<label class="sm:col-span-2"><span class="text-sm text-slate-600">{{ 'Amazon listing' if provider=='amazon' else 'Existing eBay listing (optional)' }}</span><select name="listing_id" {{ 'required' if provider=='amazon' }} class="{{ input }}"><option value="">{{ 'Select an Amazon listing' if provider=='amazon' else 'Enter a new eBay listing below' }}</option>{% for l in available %}<option value="{{ l.id }}" {{ 'selected' if v.get('listing_id')==l.id|string }}>{{ l.marketplace_sku or l.listing_identifier }} | {{ l.listing_identifier or 'ASIN unavailable' }} | {{ l.region }} | {{ l.seller_account }}</option>{% endfor %}</select></label>{% elif provider=='amazon' %}<p class="text-sm text-slate-500 sm:col-span-2">No unlinked Amazon listings are available. Refresh Amazon Products using the existing sync, or review existing links.</p>{% endif %}
+{% if provider=='ebay' %}{{ field('marketplace_sku','eBay SKU',v,input,limit=100) }}{{ field('item_id','eBay Item ID',v,input,true,limit=20) }}{{ field('variation_identifier','Variation identifier (if applicable)',v,input,limit=100) }}{{ field('region','Marketplace / site',v,input,true,limit=30) }}{{ field('seller_account','Seller account',v,input,true,limit=100) }}{% endif %}
+{{ field('reason','Reason if barcodes conflict',v,input,limit=500) }}
+<div class="sm:col-span-2 flex gap-3">{% if provider=='ebay' or available %}<button class="rounded-lg bg-emerald-600 text-white px-4 py-2">Confirm Link</button>{% endif %}<a href="/catalogue/{{ p.id }}" class="rounded-lg border border-slate-300 px-4 py-2">Cancel</a></div>
+</form><p class="text-xs text-slate-500 mt-3">The original marketplace SKU is kept. No changes are sent to {{ 'Amazon' if provider=='amazon' else 'eBay' }}.</p>
+{% if provider=='ebay' %}<script>(()=>{const select=document.querySelector('select[name=listing_id]');if(!select)return;const form=select.form;const fields=['marketplace_sku','item_id','variation_identifier','region','seller_account'];const refresh=()=>fields.forEach(name=>{form.elements[name].disabled=!!select.value;});select.addEventListener('change',refresh);refresh();})();</script>{% endif %}
+{% endblock %}

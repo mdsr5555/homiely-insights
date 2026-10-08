@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 from app.auth import require
 from app.db import get_db
-from app.models import MasterProduct, ProductVariant, MarketplaceListing, ProductMappingHistory, ShipmentLine, Shipment, Sku
+from app.models import MasterProduct, ProductGroup, ProductVariant, MarketplaceListing, ProductMappingHistory, ShipmentLine, Shipment, Sku
 from app.services import catalogue as service, idempotency
 from app.services.stock import latest_stock, dedupe_pools
 from app.services.shipments import storage_units
@@ -29,36 +29,41 @@ def listing(db,id):
     return row
 
 
-def page_query(db,q="",category="",status="",marketplace="",sort="updated",page=1):
-    statement=select(ProductVariant).join(MasterProduct)
+def page_query(db,q="",category="",status="",marketplace="",sort="updated",page=1,group=""):
+    # category is a deprecated compatibility argument; products have optional groups.
+    statement=select(ProductVariant)
     if q:
         statement=statement.where(or_(ProductVariant.master_sku.icontains(q,autoescape=True),ProductVariant.name.icontains(q,autoescape=True),
-            MasterProduct.name.icontains(q,autoescape=True),ProductVariant.identifiers.any(or_(service.ProductIdentifier.value.icontains(q,autoescape=True),service.ProductIdentifier.canonical.icontains(q,autoescape=True)))))
-    if category:statement=statement.where(MasterProduct.category==category)
-    if status:statement=statement.where(ProductVariant.status==status)
+            ProductVariant.listings.any(MarketplaceListing.marketplace_sku.icontains(q,autoescape=True)),ProductVariant.identifiers.any(or_(service.ProductIdentifier.value.icontains(q,autoescape=True),service.ProductIdentifier.canonical.icontains(q,autoescape=True)))))
+    if group=="none":statement=statement.where(ProductVariant.group_id.is_(None))
+    elif group.isdigit():statement=statement.where(ProductVariant.group_id==int(group))
+    if status:statement=statement.where(ProductVariant.status.in_(['inactive','draft']) if status=='inactive' else ProductVariant.status==status)
+    else:statement=statement.where(ProductVariant.status!='archived')
     if marketplace=='none':statement=statement.where(~ProductVariant.listings.any())
     elif marketplace:statement=statement.where(ProductVariant.listings.any(MarketplaceListing.provider==marketplace))
     count=db.scalar(select(func.count()).select_from(statement.subquery()))
     pages=max(1,(count+24)//25);page=min(max(page,1),pages)
     ordering={'sku':ProductVariant.master_sku.asc(),'name':ProductVariant.name.asc(),'updated':ProductVariant.updated_at.desc()}.get(sort,ProductVariant.updated_at.desc())
-    rows=db.scalars(statement.options(selectinload(ProductVariant.family),selectinload(ProductVariant.identifiers),selectinload(ProductVariant.listings)).order_by(ordering,ProductVariant.id).offset((page-1)*25).limit(25)).all()
+    rows=db.scalars(statement.options(selectinload(ProductVariant.group),selectinload(ProductVariant.identifiers),selectinload(ProductVariant.listings)).order_by(ordering,ProductVariant.id).offset((page-1)*25).limit(25)).all()
     return rows,count,page,pages
 
 
 @router.get("")
-def catalogue_page(request:Request,q:str="",category:str="",status:str="",marketplace:str="",sort:str="updated",page:int=1,db:Session=Depends(get_db)):
-    rows,count,page,pages=page_query(db,q[:200],category[:100],status,marketplace,sort,page)
-    def url(number):return '/catalogue?'+urlencode(dict(q=q,category=category,status=status,marketplace=marketplace,sort=sort,page=number))
+def catalogue_page(request:Request,q:str="",category:str="",status:str="",marketplace:str="",sort:str="updated",page:int=1,group:str="",db:Session=Depends(get_db)):
+    rows,count,page,pages=page_query(db,q[:200],category[:100],status,marketplace,sort,page,group)
+    def url(number):return '/catalogue?'+urlencode(dict(q=q,group=group,status=status,marketplace=marketplace,sort=sort,page=number))
     return templates.TemplateResponse(request,"catalogue.html",dict(rows=rows,count=count,page=page,pages=pages,q=q,category=category,status=status,marketplace=marketplace,sort=sort,
-        statuses=service.STATUSES,categories=db.scalars(select(MasterProduct.category).where(MasterProduct.category.is_not(None)).distinct().order_by(MasterProduct.category)).all(),
+        statuses=("active","inactive","archived"),groups=db.scalars(select(ProductGroup).order_by(ProductGroup.name)).all(),group=group,
         previous=url(page-1),following=url(page+1)))
 
 
+@router.get("/api/products")
 @router.get("/api/variants")
-def variants_json(q:str="",page:int=1,db:Session=Depends(get_db)):
+def variants_json(request:Request,q:str="",page:int=1,db:Session=Depends(get_db)):
     rows,count,page,pages=page_query(db,q[:200],page=page)
-    return JSONResponse(dict(total=count,page=page,pages=pages,variants=[dict(id=v.id,master_sku=v.master_sku,name=v.name,gtin=v.gtin,status=v.status,family_id=v.family_id,
-        listings=[dict(id=l.id,provider=l.provider,region=l.region,seller_account=l.seller_account,sku=l.marketplace_sku,listing_id=l.listing_identifier,variation_id=l.variation_identifier) for l in v.listings]) for v in rows]))
+    records=[dict(id=v.id,master_sku=v.master_sku,name=v.name,gtin=v.gtin,status=v.status,group_id=v.group_id,show_in_stock=v.show_in_stock,
+        listings=[dict(id=l.id,provider=l.provider,region=l.region,seller_account=l.seller_account,sku=l.marketplace_sku,listing_id=l.listing_identifier,variation_id=l.variation_identifier) for l in v.listings]) for v in rows]
+    return JSONResponse(dict(total=count,page=page,pages=pages,**{('variants' if request.url.path.endswith('/variants') else 'products'):records}))
 
 
 @router.get("/api/listings")
@@ -72,21 +77,21 @@ def listings_json(provider:str="",mapping_status:str="",page:int=1,db:Session=De
 
 def product_form(request,db,values,row=None,error=None,source=None):
     return templates.TemplateResponse(request,"catalogue_form.html",dict(v=values,product=row,error=error,source=source,
-        families=db.scalars(select(MasterProduct).order_by(MasterProduct.name,MasterProduct.id)).all(),statuses=service.STATUSES,measures=service.MEASURES,units=service.UNITS),status_code=400 if error else 200)
+        groups=db.scalars(select(ProductGroup).order_by(ProductGroup.name)).all(),statuses=("active","inactive"),measures=("weight","length","width","height"),units={k:v for k,v in service.UNITS.items() if not k.startswith("packaging") }),status_code=400 if error else 200)
 
 
 @router.get("/new")
 def new_product(request:Request,source_id:int|None=None,db:Session=Depends(get_db),user=Depends(require("edit_catalogue"))):
-    values=dict(status='draft',pack_qty='1',attributes='{}',brand='Homiely',identifier_reason='')
+    values=dict(status='active',show_in_stock=True)
     source=listing(db,source_id) if source_id else None
     if source:
         if source.variant_id:return RedirectResponse(f'/catalogue/{source.variant_id}',303)
         sku=source.source_sku
         if sku and sku.is_parent:raise HTTPException(400,"Parents are not sellable products")
-        values.update(name=source.title or source.marketplace_sku,master_sku=source.marketplace_sku,family_name=source.title or source.marketplace_sku,
+        values.update(name=source.title or source.marketplace_sku,master_sku=source.marketplace_sku[4:] if source.provider=="amazon" and source.marketplace_sku.startswith("FBA-") else source.marketplace_sku,
             images=sku.image_url or '' if sku else '',colour=sku.colour or '' if sku else '',size=sku.size or '' if sku else '',material=sku.material or '' if sku else '',pack_qty=sku.pack_qty if sku else 1)
         try:values['gtin']=service.gtin(source.observed_gtin or (sku.gtin if sku else ''))[0]
-        except service.CatalogueError:values['identifier_reason']='Marketplace identifier missing or invalid; confirm before use'
+        except service.CatalogueError:values['gtin']=''
     return product_form(request,db,values,source=source)
 
 
@@ -176,47 +181,80 @@ async def mapping_action(listing_id:int,action:str,request:Request,db:Session=De
     values=await values_from(request)
     if (again:=claim(db,values,user,f'catalogue:{listing_id}:{action}')):return again
     row=listing(db,listing_id)
+    return_id=values.get('return_product','')
+    result=f'/catalogue/{return_id}' if return_id.isdigit() else '/catalogue/reconcile?mapping_status='
     try:
         if action=='connect':
             target=values.get('variant_id','')
             if not target.isdigit():raise service.CatalogueError('Choose a master product.')
             service.connect(db,row,variant(db,int(target),True),user,values.get('reason',''),expected=values.get('previous_variant'))
         else:service.disconnect(db,row,user,values.get('reason',''),rejected=action=='reject',expected=values.get('previous_variant'))
-        idempotency.done(db,values.get('form_token'),'/catalogue/reconcile?mapping_status=');db.commit()
+        idempotency.done(db,values.get('form_token'),result);db.commit()
     except (service.CatalogueError,IntegrityError) as exc:
         db.rollback();flash(request,str(exc) if isinstance(exc,service.CatalogueError) else 'Mapping conflicts with an existing record. Reload to review.','error')
     else:flash(request,'Mapping saved.')
-    return RedirectResponse('/catalogue/reconcile?mapping_status=',303)
+    return RedirectResponse(result,303)
 
 
-@router.get("/families/{family_id}/edit")
-def family_form(family_id:int,request:Request,db:Session=Depends(get_db),user=Depends(require("edit_catalogue"))):
-    family=db.get(MasterProduct,family_id)
-    if not family:raise HTTPException(404)
-    return templates.TemplateResponse(request,'catalogue_family.html',dict(family=family,v={**{k:getattr(family,k) or '' for k in ('brand','category','subcategory','description')},'family_name':family.name},error=None))
-
-
-@router.post("/families/{family_id}/edit")
-async def edit_family(family_id:int,request:Request,db:Session=Depends(get_db),user=Depends(require("edit_catalogue"))):
-    family=db.scalar(select(MasterProduct).where(MasterProduct.id==family_id).with_for_update())
-    if not family:raise HTTPException(404)
-    values=await values_from(request)
-    if (again:=claim(db,values,user,f'catalogue:family:{family_id}')):return again
-    try:
-        checked=service.family_values(values);before={k:getattr(family,k) for k in checked}
-        for key,value in checked.items():setattr(family,key,value)
-        if before!=checked:
-            for row in db.scalars(select(ProductVariant).where(ProductVariant.family_id==family_id).with_for_update()):
-                row.version+=1;service.audit(db,'family_edited',user,row,before=before,after=checked)
-        idempotency.done(db,values.get('form_token'),'/catalogue');db.commit()
-    except service.CatalogueError as exc:
-        db.rollback();return templates.TemplateResponse(request,'catalogue_family.html',dict(family=family,v=values,error=str(exc)),status_code=400)
+@router.get('/families/{family_id}/edit')
+def retired_family_form(family_id:int,user=Depends(require('edit_catalogue'))):
     return RedirectResponse('/catalogue',303)
+
+
+@router.post('/families/{family_id}/edit')
+def retired_family_edit(family_id:int,user=Depends(require('edit_catalogue'))):
+    raise HTTPException(410,'Family editing has been replaced by optional Product Groups.')
+
+
+@router.post('/{variant_id}/visibility')
+async def visibility(variant_id:int,request:Request,db:Session=Depends(get_db),user=Depends(require('edit_catalogue'))):
+    values=await values_from(request);row=variant(db,variant_id,True)
+    if (again:=claim(db,values,user,f'catalogue:visibility:{variant_id}')):return again
+    enabled=values.get('show_in_stock')=='yes'
+    if row.show_in_stock!=enabled:
+        before=service.snapshot(row);row.show_in_stock=enabled;row.version+=1
+        service.audit(db,'stock_visibility_changed',user,row,before=before,after=service.snapshot(row))
+    result=f'/catalogue/{row.id}'
+    idempotency.done(db,values.get('form_token'),result)
+    return RedirectResponse(result,303)
+
+
+@router.get('/{variant_id}/link')
+def link_form(variant_id:int,request:Request,provider:str='amazon',db:Session=Depends(get_db),user=Depends(require('manage_product_mappings'))):
+    row=variant(db,variant_id)
+    if provider not in {'amazon','ebay'}:raise HTTPException(400,'Choose Amazon or eBay.')
+    available=db.scalars(select(MarketplaceListing).where(MarketplaceListing.provider==provider,MarketplaceListing.variant_id.is_(None)).order_by(MarketplaceListing.marketplace_sku)).all()
+    return templates.TemplateResponse(request,'catalogue_link.html',dict(p=row,provider=provider,available=available,error=None,v={}))
+
+
+@router.post('/{variant_id}/link')
+async def link_product(variant_id:int,request:Request,db:Session=Depends(get_db),user=Depends(require('manage_product_mappings'))):
+    values=await values_from(request);provider=values.get('provider','amazon');row=variant(db,variant_id)
+    if provider not in {'amazon','ebay'}:raise HTTPException(400,'Choose Amazon or eBay.')
+    if (again:=claim(db,values,user,f'catalogue:link:{variant_id}')):return again
+    try:
+        selected=values.get('listing_id','')
+        if selected.isdigit():
+            source=listing(db,int(selected))
+            if source.provider!=provider:raise service.CatalogueError('Choose a listing from the selected marketplace.')
+            if source.variant_id not in {None,row.id}:raise service.CatalogueError('This listing is already linked to another product. Review it in reconciliation.')
+        elif provider=='ebay':
+            source=service.upsert_listing(db,{**values,'listing_identifier':values.get('item_id','')},user)
+            if source.variant_id not in {None,row.id}:raise service.CatalogueError('This listing is already linked to another product.')
+        else:raise service.CatalogueError('Please select an Amazon listing.')
+        row=variant(db,variant_id,True)
+        service.connect(db,source,row,user,values.get('reason',''))
+        result=f'/catalogue/{row.id}';idempotency.done(db,values.get('form_token'),result);db.commit()
+    except (service.CatalogueError,IntegrityError) as exc:
+        db.rollback()
+        available=db.scalars(select(MarketplaceListing).where(MarketplaceListing.provider==provider,MarketplaceListing.variant_id.is_(None)).order_by(MarketplaceListing.marketplace_sku)).all()
+        return templates.TemplateResponse(request,'catalogue_link.html',dict(p=row,provider=provider,available=available,error=str(exc) if isinstance(exc,service.CatalogueError) else 'This listing conflicts with an existing link.',v=values),status_code=400)
+    return RedirectResponse(result,303)
 
 
 @router.get("/{variant_id}/edit")
 def edit_product_form(variant_id:int,request:Request,db:Session=Depends(get_db),user=Depends(require("edit_catalogue"))):
-    row=variant(db,variant_id);values=service.snapshot(row);values.update(version=row.version,images='\n'.join(row.image_urls))
+    row=variant(db,variant_id);values=service.snapshot(row);values.update(version=row.version,images=row.image_urls[0] if row.image_urls else '',status='inactive' if row.status=='draft' else row.status)
     return product_form(request,db,values,row)
 
 
@@ -236,7 +274,7 @@ async def edit_product(variant_id:int,request:Request,db:Session=Depends(get_db)
 def archive(variant_id:int,request:Request,db:Session=Depends(get_db),user=Depends(require("edit_catalogue"))):
     row=variant(db,variant_id,True)
     if row.status!='archived':
-        before=service.snapshot(row);row.status='archived';row.version+=1;service.audit(db,'product_archived',user,row,before=before,after=service.snapshot(row))
+        before=service.snapshot(row);row.status='archived';row.version+=1;service.ensure_order_sku(db,row);service.audit(db,'product_archived',user,row,before=before,after=service.snapshot(row))
     return RedirectResponse(f'/catalogue/{row.id}',303)
 
 

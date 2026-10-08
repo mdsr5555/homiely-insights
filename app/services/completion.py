@@ -25,7 +25,7 @@ class Problem:
 
 
 def _names(order: PurchaseOrder) -> dict[int, str]:
-    return {line.sku_id: line.sku.seller_sku if line.sku else f"SKU {line.sku_id}" for line in order.lines}
+    return {line.sku_id: line.display_sku if line.sku else f"SKU {line.sku_id}" for line in order.lines}
 
 
 def completion_problems(order: PurchaseOrder) -> list[Problem]:

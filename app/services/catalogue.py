@@ -7,10 +7,10 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from urllib.parse import urlsplit
 from sqlalchemy import func, select
-from app.models import MasterProduct, ProductVariant, ProductIdentifier, MarketplaceListing, ProductMappingHistory, Sku
+from app.models import ProductVariant, ProductIdentifier, MarketplaceListing, ProductMappingHistory, ProductGroup, Sku
 from app.services.orders import _decimal, OrderError
 
-STATUSES = ("draft", "active", "inactive", "archived")
+STATUSES = ("active", "inactive", "archived")
 AMAZON_ACCOUNT = "configured-amazon"
 MEASURES = ("weight", "length", "width", "height", "packaging_weight", "packaging_length", "packaging_width", "packaging_height")
 UNITS = {"weight_unit":("g","kg","lb","oz"), "dimension_unit":("mm","cm","m","in"),
@@ -45,14 +45,8 @@ def audit(db, action, user=None, variant=None, listing=None, before=None, after=
 
 
 def snapshot(variant):
-    keys=("master_sku","name","family_id","colour","size","material","pack_qty","status","identifier_reason","images","attributes",*MEASURES,*UNITS)
+    keys=("master_sku","name","family_id","colour","size","material","pack_qty","status","identifier_reason","images","attributes","group_id","show_in_stock",*MEASURES,*UNITS)
     return {**{k:getattr(variant,k) for k in keys},"gtin":variant.gtin}
-
-
-def family_values(values):
-    return {"name":text(values,"family_name",200,True),"brand":text(values,"brand",100) or None,
-        "category":text(values,"category",100) or None,"subcategory":text(values,"subcategory",100) or None,
-        "description":text(values,"description",20000) or None}
 
 
 def save_variant(db, values, user, variant=None):
@@ -66,47 +60,56 @@ def save_variant(db, values, user, variant=None):
     if conflict and (not variant or conflict.id!=variant.id):
         raise CatalogueError("That Master SKU is already assigned.")
     name=text(values,"name",200,True)
-    status=text(values,"status",10) or "draft"
+    status=text(values,"status",10) or "active"
     if status not in STATUSES:raise CatalogueError("Choose a valid product status.")
-    pack=text(values,"pack_qty",9) or "1"
+    pack=text(values,"pack_qty",9) or str(variant.pack_qty if variant else 1)
     if not pack.isdigit() or not 1<=int(pack)<=1000000:raise CatalogueError("Pack quantity must be between 1 and 1,000,000.")
     identifier=text(values,"gtin",20)
     original,canonical=gtin(identifier) if identifier else ("","")
-    reason=text(values,"identifier_reason",500)
+    reason=text(values,"identifier_reason",500) or (variant.identifier_reason if variant else None) or "Barcode not provided"
     correction=text(values,"correction_reason",500)
-    if not identifier and not reason:raise CatalogueError("Enter the exemption or missing-GTIN reason.")
     if variant and variant.gtin!=original and variant.gtin and not correction:
         raise CatalogueError("Explain the GTIN correction or removal for the audit history.")
     if canonical:
         duplicate=db.scalar(select(ProductIdentifier).where(ProductIdentifier.kind=="GTIN",ProductIdentifier.namespace=="",ProductIdentifier.canonical==canonical))
-        if duplicate and (not variant or duplicate.variant_id!=variant.id):raise CatalogueError("That GTIN is already assigned to another variant.")
+        if duplicate and (not variant or duplicate.variant_id!=variant.id):raise CatalogueError("That GTIN is already assigned to another product.")
     numeric={}
     try:
-        for key in MEASURES:numeric[key]=_decimal(str(values.get(key) or ""),key.replace('_',' '))
+        for key in MEASURES:
+            raw=values.get(key) if key in values else getattr(variant,key,None)
+            numeric[key]=_decimal(str(raw) if raw is not None else '',key.replace('_',' '))
     except OrderError as exc:raise CatalogueError(str(exc)) from exc
-    units={key:text(values,key,4) or allowed[1] for key,allowed in UNITS.items()}
+    units={key:text(values,key,4) or (getattr(variant,key,None) if variant else None) or allowed[1] for key,allowed in UNITS.items()}
     if any(units[key] not in allowed for key,allowed in UNITS.items()):raise CatalogueError("Choose valid weight and dimension units.")
     images=[line.strip() for line in str(values.get("images") or "").splitlines() if line.strip()]
+    if variant and ("images" not in values or (variant.image_urls and images==variant.image_urls[:1])):images=variant.image_urls
     if len(images)>20:raise CatalogueError("Use at most 20 product images.")
     for image in images:
         try: url=urlsplit(image)
         except ValueError as exc: raise CatalogueError("Images must use valid http/https URLs.") from exc
         if len(image)>2000 or url.scheme not in {"http","https"} or not url.hostname or url.username or url.password:
             raise CatalogueError("Images must use valid http/https URLs without credentials.")
-    try:attributes=json.loads(values.get("attributes") or "{}", parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
+    try:attributes=json.loads(values.get("attributes") or (variant.attributes if variant else "{}"), parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
     except (ValueError,TypeError) as exc:raise CatalogueError("Additional attributes must be a JSON object.") from exc
     if not isinstance(attributes,dict) or len(json.dumps(attributes))>20000:raise CatalogueError("Additional attributes must be a JSON object up to 20,000 characters.")
-    family_id=text(values,"family_id",20)
-    family=db.get(MasterProduct,int(family_id)) if family_id.isdigit() else None
-    if family_id and family is None:raise CatalogueError("Choose an existing product family.")
-    new_family=family_values(values) if family is None else None
-    details={key:text(values,key,200 if key=="material" else 100) or None for key in ("colour","size","material")}
-    # All validation precedes mutations; the route commits or rolls the entire operation back.
-    if family is None:
-        family=MasterProduct(**new_family);db.add(family);db.flush()
+    family=variant.family if variant else None
+    details={key:(text(values,key,200 if key=='material' else 100) or None) if key in values else getattr(variant,key,None) for key in ('colour','size','material')}
+    group_id=text(values,'group_id',20)
+    group=db.get(ProductGroup,int(group_id)) if group_id.isdigit() else None
+    if variant and 'group_id' not in values and 'new_group' not in values:
+        group=variant.group
+    if group_id and group is None:raise CatalogueError('Choose a valid Product Group.')
+    new_group=text(values,'new_group',100)
+    if group_id and new_group:raise CatalogueError('Select a group or create one, not both.')
+    if len(new_group.casefold())>100:raise CatalogueError('Product Group name is too long after normalisation.')
+    if new_group:
+        group=db.scalar(select(ProductGroup).where(ProductGroup.normalised_name==new_group.casefold()))
+        if group is None:group=ProductGroup(name=new_group,normalised_name=new_group.casefold());db.add(group);db.flush()
     if variant is None:
         variant=ProductVariant();db.add(variant)
     variant.family=family
+    variant.group=group;variant.show_in_stock=str(values.get("show_in_stock",variant.show_in_stock if before else True)).lower() in {"true","yes","1","on"}
+    variant.barcode=original or None;variant.barcode_canonical=canonical or None
     variant.master_sku=code;variant.name=name;variant.status=status;variant.pack_qty=int(pack)
     variant.identifier_reason=reason or None;variant.images=json.dumps(images);variant.attributes=json.dumps(attributes)
     for key,value in {**numeric,**units,**details}.items():setattr(variant,key,value)
@@ -119,6 +122,7 @@ def save_variant(db, values, user, variant=None):
     db.flush()
     after=snapshot(variant)
     if before!=after:audit(db,"product_edited" if before else "product_created",user,variant,before=before,after=after,reason=correction)
+    ensure_order_sku(db,variant)
     return variant
 
 
@@ -174,17 +178,23 @@ def connect(db, listing, variant, user, reason="", expected=None):
     if listing.variant_id==variant.id and listing.mapping_status=="confirmed":return False
     if variant.status=="archived":raise CatalogueError("Restore the archived product before adding a mapping.")
     sku=listing.source_sku
-    if sku: db.scalar(select(Sku).where(Sku.id==sku.id).with_for_update())
+    if sku:
+        pool=select(Sku).where(Sku.fnsku==sku.fnsku) if sku.fnsku else select(Sku).where(Sku.id==sku.id)
+        list(db.scalars(pool.order_by(Sku.id).with_for_update()))
+    if sku and sku.catalogue_only:raise CatalogueError("A local product reference is not a marketplace listing.")
     if sku and sku.is_parent:raise CatalogueError("Amazon parents are not sellable products.")
     if listing.variant_id is not None and not reason:raise CatalogueError("Explain the mapping change.")
     observed=listing.observed_gtin or (sku.gtin if sku else None)
     if observed and variant.gtin:
         try:conflict=gtin(observed)[1]!=gtin(variant.gtin)[1]
         except CatalogueError:conflict=False
-        if conflict and not reason:raise CatalogueError("The listing GTIN conflicts with this variant. Confirm an override reason.")
+        if conflict and not reason:raise CatalogueError("The listing GTIN conflicts with this product. Confirm an override reason.")
+    if sku and sku.fnsku:
+        conflicting=db.scalar(select(Sku.id).where(Sku.fnsku==sku.fnsku,Sku.is_parent.is_(False),Sku.master_variant_id.is_not(None),Sku.master_variant_id!=variant.id,Sku.id!=sku.id))
+        if conflicting:raise CatalogueError('This Amazon stock pool is linked to another Master SKU. Resolve that mapping first.')
     if sku:
         others=db.scalars(select(MarketplaceListing).where(MarketplaceListing.source_sku_id==sku.id,MarketplaceListing.id!=listing.id,MarketplaceListing.variant_id.is_not(None))).all()
-        if any(other.variant_id!=variant.id for other in others):raise CatalogueError("This legacy SKU has a confirmed mapping to a different variant. Resolve it first.")
+        if any(other.variant_id!=variant.id for other in others):raise CatalogueError("This legacy SKU has a confirmed mapping to a different product. Resolve it first.")
     before=listing_snapshot(listing)
     listing.variant=variant;listing.variant_id=variant.id;listing.mapping_status="confirmed"
     if sku:sku.master_variant_id=variant.id
@@ -220,13 +230,15 @@ def suggestions(db, listing):
     except CatalogueError:canonical=None
     if canonical:
         item=db.scalar(select(ProductIdentifier).where(ProductIdentifier.kind=="GTIN",ProductIdentifier.canonical==canonical,ProductIdentifier.namespace==""))
-        if item:add(item.variant,1,"Exact validated GTIN")
-    if listing.marketplace_sku:add(db.scalar(select(ProductVariant).where(ProductVariant.master_sku==listing.marketplace_sku.upper())),2,"Exact SKU")
+        if item:add(item.variant,3,"Exact validated GTIN")
+    if listing.marketplace_sku:add(db.scalar(select(ProductVariant).where(ProductVariant.master_sku==listing.marketplace_sku.upper())),1,"Exact SKU")
+    if listing.provider=='amazon' and listing.marketplace_sku.upper().startswith('FBA-'):
+        add(db.scalar(select(ProductVariant).where(ProductVariant.master_sku==listing.marketplace_sku[4:].upper())),2,'SKU without FBA- prefix; confirm manually')
     if listing.title:
         candidates=db.scalars(select(ProductVariant).where(func.lower(ProductVariant.name)==listing.title.lower())).all()
         for variant in candidates:
             if sku and any(getattr(sku,k) and getattr(variant,k) and getattr(sku,k).casefold()!=getattr(variant,k).casefold() for k in ("colour","size","material")):continue
-            add(variant,3,"Matching name/attributes; confirm manually")
+            add(variant,4,"Matching name/attributes; confirm manually")
     return sorted(ranked.values(),key=lambda x:(x[1],x[0].master_sku))[:10]
 
 
@@ -265,3 +277,39 @@ def import_listings(db, data, user):
                 connect(db,listing,variant,user)
         except CatalogueError as exc:raise CatalogueError(f"CSV row {n}: {exc}") from exc
     return len(rows)
+
+
+def ensure_order_sku(db,product):
+    """One local operational reference reuses existing order/stock-movement machinery.
+
+    It is not an Amazon/eBay listing and never enters marketplace sync or mappings.
+    """
+    from uuid import uuid4
+    db.flush()
+    db.scalar(select(ProductVariant).where(ProductVariant.id==product.id).with_for_update())
+    sku=db.scalar(select(Sku).where(Sku.catalogue_only.is_(True),Sku.master_variant_id==product.id))
+    if sku is None:
+        sku=Sku(seller_sku=f'~homiely:{product.id}:{uuid4().hex}',catalogue_only=True,master_variant_id=product.id)
+        db.add(sku)
+    sku.title=product.name;sku.colour=product.colour;sku.gtin=product.gtin or None
+    sku.image_url=product.image_urls[0] if product.image_urls and len(product.image_urls[0])<=500 else None
+    sku.size=product.size;sku.material=product.material;sku.pack_qty=product.pack_qty
+    sku.archived=product.status=='archived';sku.active=product.status=='active'
+    return sku
+
+
+def resolve_marketplace_product(db,provider,region,seller_account,marketplace_sku='',listing_identifier='',variation_identifier=''):
+    """Resolve a customer-order identity through confirmed scoped links, with no writes.
+
+    eBay Item ID plus variation/SKU disambiguates multi-variation listings. An unknown or
+    conflicting match returns None for review rather than creating an inbound purchase order.
+    """
+    if not marketplace_sku and not listing_identifier:return None
+    statement=select(MarketplaceListing.variant_id).where(MarketplaceListing.provider==provider.lower(),
+        MarketplaceListing.region==region.upper(),MarketplaceListing.seller_account==seller_account,
+        MarketplaceListing.mapping_status=='confirmed')
+    if marketplace_sku:statement=statement.where(MarketplaceListing.marketplace_sku==marketplace_sku)
+    if provider.lower()!='amazon' and listing_identifier:statement=statement.where(MarketplaceListing.listing_identifier==listing_identifier)
+    if variation_identifier:statement=statement.where(MarketplaceListing.variation_identifier==variation_identifier)
+    matches=list(db.scalars(statement.distinct().limit(2)))
+    return db.get(ProductVariant,matches[0]) if len(matches)==1 else None

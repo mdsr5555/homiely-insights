@@ -200,12 +200,12 @@ def receive_destination(
     for line in d.lines:
         units = received.get(line.id)
         if units is None:
-            raise OrderError(f"Enter the units received for {line.sku.seller_sku}.")
+            raise OrderError(f"Enter the units received for {line.sku.display_sku}.")
         if units < 0 or units > 10_000_000:
-            raise OrderError(f"{line.sku.seller_sku}: enter a number of units from 0 up.")
+            raise OrderError(f"{line.sku.display_sku}: enter a number of units from 0 up.")
         line.received_units = units
         if units < line.units:
-            shortfalls.append(f"{line.sku.seller_sku}: {line.units - units:,} short")
+            shortfalls.append(f"{line.sku.display_sku}: {line.units - units:,} short")
         if d.destination == "private_uk" and units > 0:
             session.add(StorageMovement(
                 sku_id=line.sku_id, type="received", quantity=units, order_id=order.id,

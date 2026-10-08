@@ -28,6 +28,7 @@ from app.models import (
     PurchaseOrderLine,
     Shipment,
     ShipmentLeg,
+    Sku,
     User,
     is_backwards,
     order_status_label,
@@ -240,8 +241,11 @@ def check_payment_dates(order_date: date, deposit_paid: date | None, balance_pai
 # ---------------------------------------------------------------- saving
 
 
-def apply_lines(order: PurchaseOrder, lines: Sequence[LineInput]) -> None:
+def apply_lines(order: PurchaseOrder, lines: Sequence[LineInput], db: Session | None = None) -> None:
     """Replace the order's lines. Shipped units on existing lines for the same SKU are kept."""
+    from sqlalchemy.orm import object_session
+    db = db or object_session(order)
+    identities = {old.sku_id: old.master_variant_id for old in order.lines}
     shipped = defaultdict(int)
     for old in order.lines:
         shipped[old.sku_id] += old.shipped_units or 0
@@ -250,6 +254,7 @@ def apply_lines(order: PurchaseOrder, lines: Sequence[LineInput]) -> None:
         order.lines.append(
             PurchaseOrderLine(
                 position=position,
+                master_variant_id=identities.get(line.sku_id, db.get(Sku,line.sku_id).master_variant_id if db else None),
                 shipped_units=min(shipped.pop(line.sku_id, 0), line.units),
                 **vars(line),
             )

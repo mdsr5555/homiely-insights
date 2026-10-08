@@ -272,8 +272,11 @@ The Action needed, Top movers and Best sellers lists show a small picture of eac
 
 ### Stock
 
-One card for each SKU that has been ticked **Show in Stock** on the Products tab (archived
-SKUs never appear here). At the top, one compact row:
+One card for each Master Product with **Show in Stock = Yes**, excluding archived products.
+Linked Amazon listings supply the actual inventory figures; regions and physical pools remain
+distinct. **Review unmapped inventory** keeps unlinked Amazon observations accessible, including
+archived listings with inventory, without adding them to the normal Master Product view.
+At the top, one compact row:
 - a **search box** with a magnifier (SKU or title);
 - a **sort** pill: **Low stock first** (fewest days left) or **Best selling first** (most units sold in the last 30 days).
 
@@ -1767,51 +1770,51 @@ again. To revoke it: the same GitHub page → the token → **Delete**.
 
 ## Master Product Catalogue
 
-Open **Products → Products** for the master catalogue. **Products → Amazon Products**
-opens the existing Amazon page at `/products`; its FBA/FBM filters, SKU pages and stock
-controls work as before. Administrators and super administrators can create/edit/archive
-products and manage mappings. Read-only users can view products and reconciliation;
-Inventory Managers retain their existing module access, including no Products or Returns.
+Open **Products > Products** for the simple master list. **Amazon Products** remains the
+original Amazon page, including FBA/FBM filters, seller SKUs, ASINs and stock information.
+Each Master SKU is an independent product; Product Groups are optional labels only.
 
-Create one product per sellable physical variant, with a unique Master SKU. Select an
-existing family to share brand/category/description or create a new family. Enter a valid
-GTIN preserving leading zeros, or an explicit missing/exemption reason. Correcting or
-removing an existing GTIN requires a reason recorded in Activity History. Measurements
-have explicit units; images are HTTP/HTTPS URLs, not uploaded binary files. Shared family
-information is edited from a product's details. Archive retains listings, stock and history;
-edit the status to restore a product before adding new mappings.
+**Add Product** asks for name, unique Master SKU, optional barcode, group, colour,
+weight/dimensions, image URL, Show in Stock and Active/Inactive status. Create a group in the
+same form or select an existing one; selecting a group does not share or overwrite product
+attributes. Supplied barcodes are validated and leading zeros preserved. Changing/removing
+an existing barcode asks for an audit reason. Archive retains records; edit to restore.
+Old family/category/packaging metadata is preserved but removed from the normal interface.
 
-Use **Marketplace reconciliation** to review unmapped listings. Suggestions never create
-mappings automatically. Choose a master product and **Confirm mapping**, or create a
-product from the listing. Conflicting GTINs and mapping changes require an override/change
-reason. Disconnecting a mapping does not delete its listing. Reject suggestions with a
-reason to remove them from automatic suggestions; a manual selection can restore a mapping.
+From the product, choose **Link Amazon**, select its existing Amazon SKU/ASIN and confirm.
+Amazon seller SKUs can differ from the Master SKU. FBA- prefix matches are suggestions only.
+Choose **Link eBay**, enter the actual SKU, Item ID, variation if applicable, site and seller
+account, or select an imported listing. Multiple listings can connect to the same product.
+Unlink keeps the listing, inventory and history. Conflicting identifiers require an override
+reason; a listing or known Amazon physical pool cannot quietly map to different products.
 
-Migration `0030` copies existing sellable Amazon child listings as unmapped. Their region
-is `UNKNOWN` because the old import merged regions. The existing Amazon listing sync adds
-regional observations under the local account label `configured-amazon`; this is not an
-Amazon seller account ID. Historical and regional entries can both be explicitly mapped.
-Confirmed mappings remain authoritative when Amazon metadata changes. Multiple regional
-listings for the same legacy SKU must agree on its master identity.
+**Show in Stock** is saved on the master product and can be changed from the list/details.
+Normal Stock uses Master SKUs and original Amazon quantities, counting shared barcode pools
+once per region. Private storage remains separate. Disabling visibility never stops sync or
+removes history. The Amazon Products checkbox changes the same visibility after mapping.
+Unmapped quantities stay available from the **unmapped inventory** link on Stock; administrators
+can review and confirm their links via **Unmapped listings**. Mapping is always manual.
 
-For eBay, use **Add local listing** with provider `ebay`, site/region, seller account, numeric
-Item ID and the variation identifier or variation SKU. Each sellable variation maps
-separately even when Item IDs are shared. Entering the same scoped identity updates its
-local metadata. No marketplace changes are sent and no eBay API credentials are needed.
+Purchase orders and their inbound freight shipments can select products with no marketplace
+listing. Their internal operational references are shown as Master SKUs. Existing orders,
+shipments and original marketplace SKU fields are retained; new product identity snapshots
+survive edits and mapping changes. Material/colour/size, commercial terms and carton checks
+remain on the existing order/shipment forms. These are supplier orders, not customer orders.
+Amazon customer-sales aggregates also capture the mapped product while retaining original
+SKU/date/channel information; the application has no live eBay customer-order ingestion.
 
-CSV import accepts UTF-8 files, at most 2 MB and 1,000 rows. Required headers:
-`provider,region,seller_account,marketplace_sku,listing_identifier`. Optional headers:
-`variation_identifier,title,observed_gtin,price,currency,listing_status,master_sku`.
-Price requires a three-letter currency. A `master_sku` explicitly maps that row; it cannot
-replace an existing confirmed mapping. Any invalid row rolls back the entire import.
-Amazon CSV imports continue through the existing Amazon sync.
+Migration **0031** preserves prior catalogue data, introduces groups and master visibility,
+and creates compatible operational references. Historical family names become optional
+groups; watch flags initialise mapped-product visibility. Review actual links and visibility
+following deployment. Existing UNKNOWN Amazon observations cannot reveal a historical region
+that the old sync merged; run the normal listings sync for known regional observations.
 
-Inventory details show physical Amazon pools separately, deduplicating shared FNSKUs only
-within the same region, plus Homiely storage per legacy SKU. eBay/FBM listing quantities
-are not invented stock. Existing orders and shipments continue selecting legacy SKUs;
-new shipment lines capture their confirmed master variant, and editing a line preserves
-that captured reference. Master-only ordering/shipping, warehouse reservations, eBay API
-sync and cross-marketplace stock publishing are future enhancements.
+Manual eBay CSV import remains available under Unmapped listings: UTF-8, 2 MB/1,000 rows;
+required headers `provider,region,seller_account,marketplace_sku,listing_identifier`;
+optional `variation_identifier,title,observed_gtin,price,currency,listing_status,master_sku`.
+Invalid rows roll back the whole import; CSV cannot replace confirmed links. No marketplace
+writes or new API credentials are introduced. eBay API sync, image binary uploads and stock
+publishing remain future work. Administrators manage products/links; read-only users view;
+Inventory Manager access to other modules is unchanged and Returns remains restricted.
 
-The full architecture, migration rules and future contracts are in
-[PLAN.md section 14](../PLAN.md#14-master-product-catalogue-authoritative-architecture).
+The authoritative architecture is [PLAN.md section 14](../PLAN.md#14-master-product-catalogue-authoritative-architecture).

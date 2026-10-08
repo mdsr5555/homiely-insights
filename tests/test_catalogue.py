@@ -33,16 +33,17 @@ def test_invalid_gtin(barcode):
     with pytest.raises(c.CatalogueError):c.gtin(barcode)
 
 
-def test_unique_identity_family_and_audited_identifier_correction(db):
-    one=c.save_variant(db,values('lower-1',gtin='036000291452'),None)
+def test_unique_identity_group_and_audited_identifier_correction(db):
+    one=c.save_variant(db,values('lower-1',gtin='036000291452',new_group='Baskets'),None)
     assert one.master_sku=='LOWER-1' and one.gtin=='036000291452'
     with pytest.raises(c.CatalogueError,match='already assigned'):
         c.save_variant(db,values('second',gtin='00036000291452'),None)
     with pytest.raises(c.CatalogueError,match='already assigned'):
         c.save_variant(db,values('LOWER-1'),None)
-    two=c.save_variant(db,values('SECOND',family_id=str(one.family_id)),None)
-    assert two.family_id==one.family_id and two.id!=one.id
-    edited=values('RENAMED',family_id=str(one.family_id),version=str(one.version),gtin='4006381333931')
+    two=c.save_variant(db,values('SECOND',group_id=str(one.group_id)),None)
+    assert two.group_id==one.group_id and one.group_id is not None and two.id!=one.id
+    assert one.family_id is None and two.family_id is None
+    edited=values('RENAMED',group_id=str(one.group_id),version=str(one.version),gtin='4006381333931')
     with pytest.raises(c.CatalogueError,match='correction'):c.save_variant(db,edited,None,one)
     edited['correction_reason']='Corrected supplier barcode'
     ident=one.id;c.save_variant(db,edited,None,one);db.commit()
@@ -51,7 +52,7 @@ def test_unique_identity_family_and_audited_identifier_correction(db):
     with pytest.raises(c.CatalogueError,match='changed'):c.save_variant(db,edited,None,one)
 
 
-@pytest.mark.parametrize('extra', [dict(identifier_reason=''),dict(weight='-1'),dict(weight='NaN'),dict(weight_unit='ton'),dict(images='https://[bad'),dict(images='javascript:alert(1)'),dict(attributes='{"x":NaN}'),dict(attributes='[]'),dict(pack_qty='0')])
+@pytest.mark.parametrize('extra', [dict(weight='-1'),dict(weight='NaN'),dict(weight_unit='ton'),dict(images='https://[bad'),dict(images='javascript:alert(1)'),dict(attributes='{"x":NaN}'),dict(attributes='[]'),dict(pack_qty='0')])
 def test_invalid_product_fields(db,extra):
     data=values();data.update(extra)
     with pytest.raises(c.CatalogueError):c.save_variant(db,data,None)
@@ -91,7 +92,7 @@ def test_gtin_conflict_and_legacy_sku_bridge_consistency(db):
     with pytest.raises(c.CatalogueError,match='conflicts'):c.connect(db,a,v,None)
     c.connect(db,a,v,None,'Confirmed identical product despite report error')
     assert sku.master_variant_id==v.id
-    with pytest.raises(c.CatalogueError,match='different variant'):c.connect(db,b,other,None)
+    with pytest.raises(c.CatalogueError,match='different product'):c.connect(db,b,other,None)
     c.connect(db,b,v,None);db.flush()
     c.disconnect(db,a,None,'Remove duplicate')
     assert sku.master_variant_id==v.id
@@ -151,7 +152,7 @@ def test_catalogue_pages_create_search_filter_archive_and_legacy_urls(logged_in,
     assert 'Amazon Products' in logged_in.get('/products').text
     assert logged_in.post(url+'/archive',follow_redirects=False).status_code==303
     assert 'Archived' in logged_in.get('/catalogue?status=archived').text
-    assert db.scalar(select(func.count(Sku.id)))==5
+    assert db.scalar(select(func.count(Sku.id)).where(Sku.catalogue_only.is_(False)))==5
 
 
 def test_catalogue_roles_and_atomic_csv(logged_in,as_manager,db):
@@ -214,7 +215,7 @@ def test_additive_migration_preserves_old_records_and_downgrades():
 
 def test_pagination_filters_multi_marketplace_and_database_uniqueness(logged_in,db):
     from sqlalchemy.exc import IntegrityError
-    for n in range(26):c.save_variant(db,values(f'M-{n:02}',category='Kitchen'),None)
+    for n in range(26):c.save_variant(db,values(f'M-{n:02}',new_group='Kitchen'),None)
     v=db.scalar(select(ProductVariant).where(ProductVariant.master_sku=='M-00'))
     a=local(db,provider='amazon');e=local(db)
     c.connect(db,a,v,None);c.connect(db,e,v,None);db.commit()
@@ -222,7 +223,7 @@ def test_pagination_filters_multi_marketplace_and_database_uniqueness(logged_in,
     assert len(logged_in.get('/catalogue/api/variants?page=2').json()['variants'])==1
     assert 'M-00' in logged_in.get('/catalogue?marketplace=ebay').text
     assert 'M-00' not in logged_in.get('/catalogue?marketplace=none').text
-    assert 'No products match' in logged_in.get('/catalogue?category=Absent').text
+    assert 'No products match' in logged_in.get('/catalogue?group=999').text
     assert len(logged_in.get('/catalogue/api/listings?mapping_status=confirmed').json()['listings'])==2
     duplicate=ProductVariant(family_id=v.family_id,master_sku=v.master_sku,name='Duplicate',identifier_reason='Missing')
     with pytest.raises(IntegrityError):

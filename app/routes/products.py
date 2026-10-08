@@ -62,7 +62,13 @@ def set_show_in_overview(
     user: User = Depends(require("edit_skus")),
 ):
     """Saves the "Show in Stock" tick box straight away (htmx). Unticked sends nothing."""
-    _get_child_sku(db, sku_id).show_in_overview = show
+    sku=_get_child_sku(db,sku_id)
+    sku.show_in_overview=show
+    if sku.master_product and sku.master_product.show_in_stock!=show:
+        from app.services import catalogue
+        before=catalogue.snapshot(sku.master_product)
+        sku.master_product.show_in_stock=show;sku.master_product.version+=1
+        catalogue.audit(db,'stock_visibility_changed',user,sku.master_product,before=before,after=catalogue.snapshot(sku.master_product))
     return Response(status_code=204)
 
 

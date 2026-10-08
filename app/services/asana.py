@@ -105,7 +105,7 @@ def _date(value) -> str:
 
 
 def _sku_list(order: PurchaseOrder) -> str:
-    return ", ".join(f"{line.sku.seller_sku} × {line.units:,}" for line in order.lines)
+    return ", ".join(f"{line.display_sku} × {line.units:,}" for line in order.lines)
 
 
 def task_name(order: PurchaseOrder) -> str:
@@ -116,7 +116,7 @@ def task_name(order: PurchaseOrder) -> str:
 def task_notes(order: PurchaseOrder, link: str) -> str:
     lines = [f"Find a supplier for {order.po_number}.", "", "SKUs:"]
     for line in order.lines:
-        text = f"- {line.sku.seller_sku} × {line.units:,}" + (f" ({line.sku.title})" if line.sku.title else "")
+        text = f"- {line.display_sku} × {line.units:,}" + (f" ({line.sku.title})" if line.sku.title else "")
         if line.target_unit_price is not None:
             text += f", target unit price ${line.target_unit_price.normalize():f}"
         lines.append(text)
@@ -132,7 +132,7 @@ def task_notes(order: PurchaseOrder, link: str) -> str:
 
 
 def _units(lines) -> str:
-    return ", ".join(f"{line.sku.seller_sku} × {line.units:,}" for line in lines) or "no units"
+    return ", ".join(f"{getattr(line, 'display_sku', line.sku.display_sku)} × {line.units:,}" for line in lines) or "no units"
 
 
 def shipments_section(order: PurchaseOrder) -> str:
@@ -166,7 +166,7 @@ def submitted_comment(order: PurchaseOrder, by: str) -> str:
     rows.append(f"Incoterm: {order.incoterm or '–'}")
     rows.append("Lines:")
     for line in order.lines:
-        text = f"- {line.sku.seller_sku} × {line.units:,} at {_price(order, line.unit_price)} = {_money(order, line.line_total)}"
+        text = f"- {line.display_sku} × {line.units:,} at {_price(order, line.unit_price)} = {_money(order, line.line_total)}"
         if line.target_unit_price is not None:
             text += f" (target ${line.target_unit_price.normalize():f})"
         rows.append(text)

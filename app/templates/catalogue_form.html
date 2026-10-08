@@ -1,38 +1,27 @@
 {% extends "base.html" %}
-{% from "_catalogue_fields.html" import field,area %}
-{% block title %}{{ 'Edit product' if product else 'Create product' }} | Homiely Insights{% endblock %}
+{% from "_catalogue_fields.html" import field %}
+{% block title %}{{ 'Edit Product' if product else 'Add Product' }} | Homiely{% endblock %}
 {% block content %}
 {% set input="mt-1 w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white" %}
-<a href="/catalogue" class="text-sm text-emerald-800 underline">Products</a><h1 class="text-2xl font-semibold mt-2 mb-4">{{ 'Edit product' if product else 'Create product' }}</h1>
-{% if error %}<p role="alert" class="p-3 mb-4 rounded-lg border border-red-200 bg-red-50 text-red-800 text-sm">{{ error }} Nothing was saved.</p>{% endif %}
-{% if source %}<p class="text-sm text-slate-600 mb-4">Creating from {{ source.provider|title }} listing {{ source.marketplace_sku or source.listing_identifier }}. Confirm the variant, identifiers and family before saving.</p>{% endif %}
-<form method="post" class="grid gap-4" id="catalogue-form">
+<a href="/catalogue" class="text-sm text-emerald-800 underline">Products</a>
+<h1 class="text-2xl font-semibold mt-2 mb-4">{{ 'Edit Product' if product else 'Add Product' }}</h1>
+{% if error %}<p role="alert" class="p-3 mb-4 rounded-lg bg-red-50 text-red-800">{{ error }} Nothing was saved.</p>{% endif %}
+{% if source %}<p class="text-sm text-slate-500 mb-4">Confirm this product before linking {{ source.marketplace_sku or source.listing_identifier }}.</p>{% endif %}
+<form method="post" id="catalogue-form" class="rounded-xl border border-slate-200 bg-white p-4 grid gap-4 sm:grid-cols-2">
 <input type="hidden" name="form_token" value="{{ form_token() }}"><input type="hidden" name="version" value="{{ v.get('version','') }}">{% if source %}<input type="hidden" name="source_id" value="{{ source.id }}">{% endif %}
-<section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-<h2 class="font-semibold sm:col-span-2 lg:col-span-3">Product Overview{% if product %}<span class="text-xs text-slate-400 ml-2">Internal ID {{ product.id }}</span>{% endif %}</h2>
-{{ field('master_sku','Master SKU',v,input,true,limit=100) }}{{ field('name','Product name',v,input,true) }}
-<label><span class="text-sm text-slate-600">Status</span><select name="status" class="{{ input }}">{% for s in statuses %}<option value="{{ s }}" {{ 'selected' if s==v.get('status','draft') }}>{{ s|title }}</option>{% endfor %}</select></label>
-{{ field('colour','Colour',v,input,limit=100) }}{{ field('size','Size',v,input,limit=100) }}{{ field('material','Material',v,input) }}{{ field('pack_qty','Pack quantity',v,input,true,'number') }}
-</section>
-<section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 sm:grid-cols-2">
-<h2 class="font-semibold sm:col-span-2">Family and shared information</h2>
-<label class="sm:col-span-2"><span class="text-sm text-slate-600">Product family</span><select name="family_id" class="{{ input }}"><option value="">Create a new family</option>{% for f in families %}<option value="{{ f.id }}" {{ 'selected' if f.id|string==v.get('family_id','')|string }}>{{ f.name }} ({{ f.id }})</option>{% endfor %}</select></label>
-<div class="grid gap-3 sm:grid-cols-2 sm:col-span-2" data-new-family>
-{{ field('family_name','New family name',v,input,true) }}{{ field('brand','Brand',v,input,limit=100) }}{{ field('category','Category',v,input,limit=100) }}{{ field('subcategory','Subcategory',v,input,limit=100) }}<div class="sm:col-span-2">{{ area('description','Shared description',v,input) }}</div>
-</div><p class="text-xs text-slate-500 sm:col-span-2">An existing family shares its brand, category and description. Edit shared details from the product page.</p>
-</section>
-<section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 sm:grid-cols-2">
-<h2 class="font-semibold sm:col-span-2">Identifiers</h2>{{ field('gtin','GTIN (EAN / UPC / GTIN-14)',v,input,limit=20) }}{{ field('identifier_reason','Missing identifier or exemption reason',v,input,limit=500) }}
-{% if product %}{{ field('correction_reason','Reason for GTIN correction/removal',v,input,limit=500) }}{% endif %}{% if source %}{{ field('mapping_reason','Mapping override reason (if identifiers conflict)',v,input,limit=500) }}{% endif %}
-<p class="text-xs text-slate-500 sm:col-span-2">Preserve leading zeros. A valid GTIN or an explicit missing/exemption reason is required. Identifiers are not generated.</p>
-</section>
-<section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-<h2 class="font-semibold sm:col-span-2 lg:col-span-4">Product and packaging measurements</h2>
-{% for key in measures %}{{ field(key,key.replace('_',' ')|title,v,input,false,'number') }}{% endfor %}
-{% for key,choices in units.items() %}<label><span class="text-sm text-slate-600">{{ key.replace('_',' ')|title }}</span><select name="{{ key }}" class="{{ input }}">{% for unit in choices %}<option {{ 'selected' if unit==(v.get(key) or choices[1]) }}>{{ unit }}</option>{% endfor %}</select></label>{% endfor %}
-</section>
-<section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 sm:grid-cols-2">{{ area('images','Image URLs (one per line)',v,input) }}{{ area('attributes','Additional category attributes (JSON)',v,input) }}</section>
-<div class="flex gap-3"><button class="rounded-lg bg-emerald-600 px-5 py-2.5 text-white font-medium">Save Product</button><a href="/catalogue" class="rounded-lg border border-slate-300 px-4 py-2.5">Cancel</a></div>
+{{ field('name','Product Name',v,input,true) }}{{ field('master_sku','Homiely Master SKU',v,input,true,limit=100) }}
+{{ field('gtin','GTIN / Barcode',v,input,limit=20) }}
+<label><span class="text-sm text-slate-600">Product Group</span><select name="group_id" class="{{ input }}"><option value="">No group</option>{% for g in groups %}<option value="{{ g.id }}" {{ 'selected' if g.id|string==v.get('group_id','')|string }}>{{ g.name }}</option>{% endfor %}</select></label>
+<div data-new-group>{{ field('new_group','New Product Group (optional)',v,input,limit=100) }}</div>
+{{ field('colour','Colour (optional)',v,input,limit=100) }}
+<div class="grid grid-cols-[1fr_auto] gap-2">{{ field('weight','Weight (optional)',v,input,false,'number') }}<label><span class="text-sm text-slate-600">Unit</span><select name="weight_unit" class="{{ input }}">{% for u in units.weight_unit %}<option {{ 'selected' if u==(v.get('weight_unit') or 'kg') }}>{{ u }}</option>{% endfor %}</select></label></div>
+<div class="grid grid-cols-4 gap-2">{% for key in ['length','width','height'] %}{{ field(key,key|title,v,input,false,'number') }}{% endfor %}<label><span class="text-sm text-slate-600">Unit</span><select name="dimension_unit" class="{{ input }}">{% for u in units.dimension_unit %}<option {{ 'selected' if u==(v.get('dimension_unit') or 'cm') }}>{{ u }}</option>{% endfor %}</select></label></div>
+{{ field('images','Product Image URL (optional)',v,input,limit=2000) }}
+<label><span class="text-sm text-slate-600">Product Status</span><select name="status" class="{{ input }}">{% for value in statuses %}<option value="{{ value }}" {{ 'selected' if value==v.get('status','active') }}>{{ value|title }}</option>{% endfor %}</select></label>
+<label class="flex items-center gap-2"><input type="hidden" name="show_in_stock" value="no"><input type="checkbox" name="show_in_stock" value="yes" {{ 'checked' if v.get('show_in_stock',true) in [true,'yes','true','1','on'] }} class="h-5 w-5 accent-emerald-600"><span class="text-sm">Show in Stock</span></label>
+{% if product and product.gtin %}<div data-barcode-correction hidden>{{ field('correction_reason','Reason for barcode correction',v,input,limit=500) }}</div>{% endif %}
+{% if source %}{{ field('mapping_reason','Reason if listing barcode conflicts',v,input,limit=500) }}{% endif %}
+<div class="sm:col-span-2 flex gap-3"><button class="rounded-lg bg-emerald-600 px-5 py-2.5 text-white">Save Product</button><a href="/catalogue" class="rounded-lg border border-slate-300 px-4 py-2.5">Cancel</a></div>
 </form>
-<script>(()=>{const form=document.getElementById('catalogue-form');const select=form.elements.family_id;const fields=form.querySelector('[data-new-family]');function refresh(){const fresh=!select.value;fields.hidden=!fresh;fields.querySelectorAll('input,textarea').forEach(n=>{n.disabled=!fresh;});}select.addEventListener('change',refresh);refresh();})();</script>
+<script>(()=>{const f=document.getElementById('catalogue-form');const group=f.elements.group_id;const newGroup=f.querySelector('[data-new-group]');function refresh(){newGroup.hidden=!!group.value;f.elements.new_group.disabled=!!group.value;}group.addEventListener('change',refresh);refresh();const correction=f.querySelector('[data-barcode-correction]');if(correction){const original={{ (product.gtin if product else '')|tojson }};const change=()=>{correction.hidden=f.elements.gtin.value.trim()===original;};f.elements.gtin.addEventListener('input',change);change();}})();</script>
 {% endblock %}

@@ -72,8 +72,8 @@
       <li class="flex items-center gap-3 py-1.5" data-content-row data-sku="{{ sku_id }}"
           {% for dest, units in row.defaults.items() %}data-default-{{ dest }}="{{ units }}" {% endfor %}>
         {{ sku_image(row.sku, "w-8 h-8") }}
-        <span class="min-w-0 flex-1 font-mono text-sm truncate">{{ row.sku.seller_sku }}</span>
-        <label class="w-24 shrink-0"><span class="sr-only">Units of {{ row.sku.seller_sku }}</span>
+        <span class="min-w-0 flex-1 font-mono text-sm truncate">{{ row.sku.display_sku }}</span>
+        <label class="w-24 shrink-0"><span class="sr-only">Units of {{ row.sku.display_sku }}</span>
           <input name="leg-{{ i }}-units-{{ sku_id }}" value="{{ leg.units.get(sku_id, '') }}" type="number" min="0" step="1" inputmode="numeric" data-leg-units
                  class="w-full rounded-lg border border-slate-300 px-2 text-right tabular-nums text-base sm:text-sm bg-white">
           <span data-units-hint class="block text-right text-[11px] text-slate-500 tabular-nums"></span></label>

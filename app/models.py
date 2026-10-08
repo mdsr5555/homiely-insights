@@ -18,6 +18,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -59,9 +60,12 @@ class Product(Base):
 
 class Sku(Base):
     __tablename__ = "skus"
+    __table_args__ = (Index("uq_local_master_sku","master_variant_id",unique=True,sqlite_where=text("catalogue_only=true"),postgresql_where=text("catalogue_only=true")),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     master_variant_id: Mapped[int | None] = mapped_column(ForeignKey("product_variants.id"), index=True)
+    catalogue_only: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    master_product: Mapped["ProductVariant | None"] = relationship(foreign_keys=[master_variant_id])
     product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"))
     seller_sku: Mapped[str] = mapped_column(String(100), unique=True)
     asin: Mapped[str | None] = mapped_column(String(20))
@@ -98,6 +102,16 @@ class Sku(Base):
     archived: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
     product: Mapped[Product | None] = relationship(back_populates="skus")
+
+    @property
+    def display_sku(self):
+        return self.master_product.master_sku if self.master_product else self.seller_sku
+
+    @property
+    def display_name(self):
+        return self.master_product.name if self.master_product else self.title
+
+
 
 
 class ForecastSettings(Base):
@@ -153,6 +167,7 @@ class DailySales(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     sku_id: Mapped[int] = mapped_column(ForeignKey("skus.id"))
+    master_variant_id: Mapped[int | None] = mapped_column(ForeignKey("product_variants.id"), index=True)
     # Where the sale happened. Only Amazon is synced so far; eBay and TikTok Shop come later.
     channel: Mapped[str] = mapped_column(String(10), default="amazon", server_default="amazon")
     marketplace: Mapped[str] = mapped_column(String(2))
@@ -683,6 +698,7 @@ class PurchaseOrderLine(Base):
     order_id: Mapped[int] = mapped_column(ForeignKey("purchase_orders.id", ondelete="CASCADE"))
     position: Mapped[int] = mapped_column(Integer, default=0)
     sku_id: Mapped[int] = mapped_column(ForeignKey("skus.id"))
+    master_variant_id: Mapped[int | None] = mapped_column(ForeignKey("product_variants.id"), index=True)
     units: Mapped[int] = mapped_column(Integer)
     unit_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))  # set when moving to production
     units_per_carton: Mapped[int | None] = mapped_column(Integer)
@@ -707,6 +723,11 @@ class PurchaseOrderLine(Base):
 
     order: Mapped[PurchaseOrder] = relationship(back_populates="lines")
     sku: Mapped[Sku] = relationship()
+    master_product: Mapped["ProductVariant | None"] = relationship(foreign_keys=[master_variant_id])
+
+    @property
+    def display_sku(self):
+        return self.master_product.master_sku if self.master_product else self.sku.display_sku
 
     @property
     def line_total(self) -> Decimal:
@@ -1168,6 +1189,11 @@ class ShipmentLine(Base):
     shipment: Mapped[Shipment] = relationship()
     leg: Mapped[ShipmentLeg | None] = relationship(back_populates="lines")
     sku: Mapped[Sku] = relationship()
+    master_product: Mapped["ProductVariant | None"] = relationship(foreign_keys=[master_variant_id])
+
+    @property
+    def display_sku(self):
+        return self.master_product.master_sku if self.master_product else self.sku.display_sku
 
     @property
     def shortfall(self) -> int:
@@ -1352,7 +1378,12 @@ class ProductVariant(Base):
         CheckConstraint("packaging_dimension_unit IN ('mm','cm','m','in')", name="packaging_dimension_unit"),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
-    family_id: Mapped[int] = mapped_column(ForeignKey("master_products.id"), index=True)
+    family_id: Mapped[int | None] = mapped_column(ForeignKey("master_products.id"), index=True)
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("product_groups.id"), index=True)
+    group: Mapped["ProductGroup | None"] = relationship()
+    barcode: Mapped[str | None] = mapped_column(String(20))
+    barcode_canonical: Mapped[str | None] = mapped_column(String(14), unique=True)
+    show_in_stock: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     master_sku: Mapped[str] = mapped_column(String(100), unique=True)
     name: Mapped[str] = mapped_column(String(200))
     colour: Mapped[str | None] = mapped_column(String(100))
@@ -1378,13 +1409,13 @@ class ProductVariant(Base):
     version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
-    family: Mapped[MasterProduct] = relationship(back_populates="variants")
+    family: Mapped[MasterProduct | None] = relationship(back_populates="variants")
     identifiers: Mapped[list["ProductIdentifier"]] = relationship(back_populates="variant", cascade="all, delete-orphan")
     listings: Mapped[list["MarketplaceListing"]] = relationship(back_populates="variant")
 
     @property
     def gtin(self):
-        return next((i.value for i in self.identifiers if i.kind == "GTIN"), "")
+        return self.barcode or next((i.value for i in self.identifiers if i.kind == "GTIN"), "")
 
     @property
     def image_urls(self):
@@ -1448,3 +1479,11 @@ class ProductMappingHistory(Base):
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     user_name: Mapped[str] = mapped_column(String(320))
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ProductGroup(Base):
+    """An optional organisational label; no shared product attributes or hierarchy."""
+    __tablename__ = "product_groups"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    normalised_name: Mapped[str] = mapped_column(String(100), unique=True)

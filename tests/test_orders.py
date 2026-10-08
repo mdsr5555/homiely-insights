@@ -508,7 +508,7 @@ def test_production_shows_on_stock_cards_and_counts_in_the_pipeline(logged_in, d
     order = make_order(db, supplier, orange, 100, status="in_production")
     planned = start_order(logged_in, db, [(orange, 500)])  # finding a supplier: not counted
 
-    html = logged_in.get("/stock").text
+    html = logged_in.get("/stock?view=unmapped").text
     box = html.split(f'href="/orders?sku_id={orange.id}&amp;open=1"')[1].split("</a>")[0]
     assert ">100</div>" in box
 

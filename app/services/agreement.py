@@ -238,15 +238,15 @@ def checklist(order: PurchaseOrder, company: CompanyProfile | None) -> list[Chec
                         "", supplier_edit))
     missing_company = missing_labels(company or CompanyProfile())
     checks.append(Check("Company profile (the Buyer)", not missing_company, ", ".join(missing_company), "/settings#company"))
-    gaps = [f"{line.sku.seller_sku}: {', '.join(line_gaps(line))}" for line in order.lines if line_gaps(line)]
+    gaps = [f"{line.display_sku}: {', '.join(line_gaps(line))}" for line in order.lines if line_gaps(line)]
     checks.append(Check("Every line: product name, colour, size and material", not gaps, "; ".join(gaps), edit))
-    unpriced = [line.sku.seller_sku for line in order.lines if line.unit_price is None]
+    unpriced = [line.display_sku for line in order.lines if line.unit_price is None]
     checks.append(Check("Every line: unit price", not unpriced, ", ".join(unpriced), edit))
     checks.append(Check("Deposit", order.deposit_value is not None, "", edit))
     checks.append(Check("Production lead time", bool(order.lead_time_days), "", edit))
     if order.incoterm == "FOB":
         checks.append(Check("Port of loading (FOB)", bool((order.port_of_loading or "").strip()), "", edit))
-    no_barcode = [line.sku.seller_sku for line in order.lines if not barcode_for(line.sku)]
+    no_barcode = [line.display_sku for line in order.lines if not barcode_for(line.sku)]
     if no_barcode:
         checks.append(Check("Barcodes (FNSKU or GTIN)", False, f"none known for {', '.join(no_barcode)}", None, warning=True))
     return checks
@@ -316,7 +316,7 @@ def barcode_line(line: PurchaseOrderLine) -> str:
     code = barcode_for(line.sku)
     pack = line.sku.pack_qty or 1
     what = f"{line.units:,} sets of {_line_name(line)} (one label per set)" if pack > 1 else f"{line.units:,} units of {_line_name(line)}"
-    which = f"the {line.sku.seller_sku} barcode ({code})" if code else f"the {line.sku.seller_sku} barcode (supplied by the Buyer)"
+    which = f"the {line.display_sku} barcode ({code})" if code else f"the {line.display_sku} barcode (supplied by the Buyer)"
     return f"Affix {which} to each of the {what}."
 
 
@@ -397,7 +397,7 @@ def build(order: PurchaseOrder, company: CompanyProfile | None, terms: Terms) ->
     # ---- product details
     product_table = Table(
         ["SKU", "Product", "Colour", "Size", "Material", "Quantity"],
-        [[line.sku.seller_sku, _line_name(line), line.colour, line.size, line.material, quantity_text(line)] for line in lines],
+        [[line.display_sku, _line_name(line), line.colour, line.size, line.material, quantity_text(line)] for line in lines],
         widths=[16, 24, 14, 14, 14, 18],
     )
     product_blocks = [Block("Products", table=product_table)]
@@ -406,7 +406,7 @@ def build(order: PurchaseOrder, company: CompanyProfile | None, terms: Terms) ->
     products = Section("Product details", blocks=product_blocks)
 
     # ---- pricing and payment
-    price_rows = [[line.sku.seller_sku, _line_name(line), f"{line.units:,}", unit_money(currency, line.unit_price),
+    price_rows = [[line.display_sku, _line_name(line), f"{line.units:,}", unit_money(currency, line.unit_price),
                    money(currency, total_)] for line, total_ in zip(lines, line_totals)]
     if labelling > 0:
         price_rows.append(["", "Labelling fee", "", "", money(currency, labelling)])
@@ -459,14 +459,14 @@ def build(order: PurchaseOrder, company: CompanyProfile | None, terms: Terms) ->
     with_cartons = [line for line in lines if not carton_gaps(line)]
     carton_table = Table(
         ["SKU", "Units per carton", "Carton size (cm)", "Gross weight (kg)", "Cartons"],
-        [[line.sku.seller_sku, f"{line.units_per_carton:,}",
+        [[line.display_sku, f"{line.units_per_carton:,}",
           f"{_cm(line.carton_length_cm)} × {_cm(line.carton_width_cm)} × {_cm(line.carton_height_cm)}",
           plain_number(line.carton_weight_kg), _cartons(line)] for line in with_cartons],
         widths=[20, 18, 26, 18, 18],
     ) if with_cartons else None
     to_confirm = []
     if len(with_cartons) < len(lines):
-        missing = [line.sku.seller_sku for line in lines if carton_gaps(line)]
+        missing = [line.display_sku for line in lines if carton_gaps(line)]
         prefix = "" if not with_cartons else f"{', '.join(missing)}: "
         to_confirm = [f"{prefix}{CARTONS_TO_CONFIRM}"]
     packaging = Section("Packaging and labelling", blocks=[
