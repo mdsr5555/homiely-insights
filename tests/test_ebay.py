@@ -57,7 +57,22 @@ def test_trading_failure_reports_only_call_and_numeric_codes(db,configured,monke
         ebay.Client(db,a).trading(call)
     assert call in str(exc.value) and 'error codes: 931' in str(exc.value)
     for private in ('secret-token','private seller','private-value'):
-        assert private not in str(exc.value) and private not in caplog.text
+        assert private not in str(exc.value)
+
+def test_trading_diagnostics_capture_requested_fields_only(db,configured,monkeypatch,caplog):
+    a=account(db)
+    body='''<GetUserResponse xmlns="urn:ebay:apis:eBLBaseComponents"><Ack>Failure</Ack>
+      <CorrelationID>request-123</CorrelationID><Errors><ErrorCode>518</ErrorCode>
+      <ShortMessage>Call usage limit has been reached.</ShortMessage>
+      <LongMessage>Check GetAPIAccessRules for this call. access-secret</LongMessage><SeverityCode>Error</SeverityCode></Errors>
+      <User><Email>private@example.com</Email></User><Token>unrelated-secret</Token></GetUserResponse>'''
+    monkeypatch.setattr(ebay.Client,'request',lambda *args,**kwargs:SimpleNamespace(text=body,content=body.encode()))
+    with pytest.raises(ebay.EbayError):ebay.Client(db,a).trading('GetUser')
+    record=next(r for r in caplog.records if r.getMessage().startswith('eBay Trading error response:'))
+    data=json.loads(record.getMessage().split(': ',1)[1])
+    assert data==dict(Call='GetUser',CorrelationID='request-123',Errors=[dict(ErrorCode='518',
+        ShortMessage='Call usage limit has been reached.',LongMessage='Check GetAPIAccessRules for this call. [REDACTED]',SeverityCode='Error')])
+    assert 'private@example.com' not in caplog.text and 'unrelated-secret' not in caplog.text and 'access-secret' not in caplog.text
 
 def test_trading_failure_without_codes_has_safe_fallback(db,configured,monkeypatch):
     a=account(db)

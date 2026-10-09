@@ -172,7 +172,15 @@ Amazon FBA identity labels while retaining region distinctions, quantities and s
 If authorisation returns a Trading API failure, report only the call name and numeric error
 codes shown by Homiely. The connection first checks seller identity with GetUser; listing
 imports use GetMyeBaySelling. Do not share callback URLs, OAuth codes, tokens or API bodies.
-Diagnostics intentionally omit response messages and seller details.
+Requested Trading error diagnostics are logged server-side as JSON with ErrorCode,
+ShortMessage, LongMessage, SeverityCode for every error, and CorrelationID when provided.
+Browser messages retain only numeric codes; unrelated response and token fields are omitted.
+Known OAuth tokens and the client secret are redacted if echoed in an error message.
+After reproducing a failure, read them with:
+
+```bash
+docker compose logs --since 10m web | grep -F 'eBay Trading error response:'
+```
 
 Authorise a real seller, verify its listing variation identifiers and initial history coverage,
 then compare all five periods to seller exports, including cancellations and refunds. Check

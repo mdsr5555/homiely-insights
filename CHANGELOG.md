@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Capture requested eBay Trading error fields in server-side JSON diagnostics:
+  ErrorCode, ShortMessage, LongMessage, SeverityCode and optional CorrelationID.
+  Browser errors remain compact; unrelated XML response fields are excluded.
+
 - eBay Trading failures now identify the failing call and numeric API error codes.
   Seller identity errors are no longer mislabelled as listing failures; raw response
   messages, tokens and seller details are excluded from diagnostics.

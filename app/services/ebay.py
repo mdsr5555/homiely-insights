@@ -136,13 +136,28 @@ class Client:
         if '<!DOCTYPE' in response.text or '<!ENTITY' in response.text:raise EbayError('Invalid eBay response.')
         root=ET.fromstring(response.content)
         if root.findtext('e:Ack',namespaces=NS) not in ('Success','Warning'):
-            # Numeric codes are useful diagnostics; messages/response bodies may contain
-            # seller information, tokens or request values and must not be displayed/logged.
+            # Requested diagnostic fields are retained in server logs. They are never
+            # rendered in the browser; omit unrelated response/request/token fields.
+            diagnostics=dict(CorrelationID=root.findtext('e:CorrelationID',namespaces=NS),
+                Errors=[{field:error.findtext('e:'+field,namespaces=NS)
+                         for field in ('ErrorCode','ShortMessage','LongMessage','SeverityCode')}
+                        for error in root.findall('e:Errors',NS)])
             codes=[node.text for node in root.findall('e:Errors/e:ErrorCode',NS)
                    if node.text and re.fullmatch(r'[0-9]{1,12}',node.text)][:5]
             safe_call=call if re.fullmatch(r'[A-Za-z]{1,64}',call) else 'Trading API'
             detail=', '.join(codes) if codes else 'not supplied'
             log.warning('eBay %s failed; error codes: %s',safe_call,detail)
+            # API messages can echo inputs: redact known credentials if that happens.
+            tokens=unseal(self.account.tokens)
+            sensitive=[tokens.get('access_token'),tokens.get('refresh_token'),
+                       configuration(self.db).ebay_client_secret.get_secret_value()]
+            for error in diagnostics['Errors']:
+                for field,value in error.items():
+                    if isinstance(value,str):
+                        for secret in sensitive:
+                            if secret:value=value.replace(secret,'[REDACTED]')
+                        error[field]=value
+            log.warning('eBay Trading error response: %s',json.dumps(dict(Call=safe_call,**diagnostics),ensure_ascii=True))
             raise EbayError(f'eBay {safe_call} failed (error codes: {detail}). Check the developer keyset and account permissions, then retry.')
         return root
 
