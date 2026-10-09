@@ -86,7 +86,7 @@ def test_fees_are_locked_for_inventory_managers_after_submission(logged_in, as_m
     supplier = add_supplier(db)
     order = make_order(db, supplier, orange, 100)  # in production
     html = as_manager.get(f"/orders/{order.id}/edit").text
-    payments = html.split("<h2 class=\"sm:col-span-2 text-lg font-semibold\">Payments</h2>")[0].rsplit("<fieldset", 1)[1]
+    payments = html.split(">Payments</h2>")[0].rsplit("<fieldset", 1)[1]
     assert payments.lstrip().startswith("disabled")  # the Payments box (with the fees) is read-only
     as_manager.post(f"/orders/{order.id}/edit", data=order_form(supplier, [(orange, 100, "2")], labelling_fee="99"))
     assert fresh(db, order.id).labelling_fee == 0

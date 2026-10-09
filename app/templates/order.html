@@ -368,6 +368,7 @@
 </section>
 {% endif %}
 
+{% if order.status in ["in_production", "ready_for_shipment", "completed"] or (order.status == "cancelled" and order.order_date) %}
 <section id="attachments" class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
   <h2 class="flex items-center gap-2 text-lg font-semibold mb-3">{{ icon('paperclip', 'w-5 h-5', 'text-slate-500') }} Attachments</h2>
   {% if can_work %}
@@ -495,6 +496,7 @@
   {% endif %}
 </section>
 
+{% endif %}
 {# ---------------- Activity ---------------- #}
 {{ activity_timeline(timeline, timeline_shown, show_shipment=true) }}
 

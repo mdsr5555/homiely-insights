@@ -140,6 +140,9 @@ def stock_page(request:Request,q:str='',sort:str='low',view:str='',db:Session=De
     rates=sales_rates(db,ids,today);predicted=forecasts(db,ids,today,STOCK_TAB_FORECAST_DAYS)
     production=production_units(db,ids);storage=storage_units(db,ids);transit=transit_units(db,ids)
     channel_sales=sales_by_channel(db,ids,today);cards=[];master_sales={}
+    from app.services import ebay
+    from datetime import datetime, UTC
+    ebay_sales,ebay_warning=ebay.sales(db,product_ids,datetime.now(UTC).date(),PERIODS)
     for p in products:
         sources=by_product[p.id];source_ids=[s.id for s in sources]
         representative=next((s for s in sources if not s.catalogue_only),sources[0] if sources else None)
@@ -155,9 +158,10 @@ def stock_page(request:Request,q:str='',sort:str='low',view:str='',db:Session=De
             listing_status=p.amazon_status.lower(),product_url=f'/catalogue/{p.id}',asin=representative.asin if representative else None,fnsku=representative.fnsku if representative else None)
         # Existing per-SKU forecasts and sales are summed, not re-trained or overwritten.
         totals_by_channel={channel:{period:sum(channel_sales[id_][channel][period] for id_ in source_ids) for period in next(iter(channel_sales.values()))[channel]} for channel in next(iter(channel_sales.values()))} if source_ids else {channel:dict.fromkeys(PERIODS,0) for channel in CHANNELS}
-        master_sales[proxy.id]=totals_by_channel
-        cards.append(dict(sku=proxy,master=p,stock={primary:base,**{m:v for m,v in stock.items() if m!=primary and not v.is_empty}},status=status,rate=rate,forecast=prediction,pools=pools[p.id],**totals))
-    if sort=='best':cards.sort(key=lambda card:(-sum(v[BEST_SELLING_DAYS] for v in master_sales[card['sku'].id].values()),card['sku'].seller_sku))
+        totals_by_channel["ebay"]=ebay_sales[p.id]
+        master_sales[p.id]=totals_by_channel
+        cards.append(dict(sku=proxy,channel_sales=totals_by_channel,master=p,stock={primary:base,**{m:v for m,v in stock.items() if m!=primary and not v.is_empty}},status=status,rate=rate,forecast=prediction,pools=pools[p.id],**totals))
+    if sort=='best':cards.sort(key=lambda card:(-sum((v[BEST_SELLING_DAYS] or 0) for v in master_sales[card['master'].id].values()),card['sku'].seller_sku))
     else:cards.sort(key=lambda card:(card['status'].days_left is None,card['status'].days_left or 0,card['sku'].seller_sku))
     return templates.TemplateResponse(request,'stock.html',dict(cards=cards,sales_by_channel=master_sales,forecast_days=STOCK_TAB_FORECAST_DAYS,
-        shared={},sync=last_sync(db),q=q,sort=sort,sorts=SORTS,any_ticked=bool(products) or bool(q),exceptions=False,unmapped_count=len(unmapped_skus(db)),pool_conflicts=len(conflicts)))
+        shared={},ebay_warning=ebay_warning,sync=last_sync(db),q=q,sort=sort,sorts=SORTS,any_ticked=bool(products) or bool(q),exceptions=False,unmapped_count=len(unmapped_skus(db)),pool_conflicts=len(conflicts)))

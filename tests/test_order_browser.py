@@ -132,7 +132,9 @@ def test_refined_weights_inheritance_and_attributes_desktop_mobile(browser_page,
     page.locator(f'[data-value="{sku.id}"]').first.click()
     assert page.locator('[name=line_material]').input_value()=='Rattan'
     assert page.locator('[name=line_name]').input_value()==sku.title
-    assert page.locator('[name=line_material]').get_attribute('required') is not None
+    assert page.locator('[name=line_material]').get_attribute('required') is None
+    page.goto(f'http://localhost/orders/{order.id}/edit')
+    assert page.locator('[name=line_material]').evaluate_all('(fields)=>fields.every(field=>field.required)')
     for width in [360,1280]:
         page.set_viewport_size({'width':width,'height':900})
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')

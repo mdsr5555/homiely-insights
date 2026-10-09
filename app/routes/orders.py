@@ -340,10 +340,10 @@ def _line_values(order: PurchaseOrder) -> list[dict[str, str]]:
             "fr": plain_number(line.split_amazon_fr), "private": plain_number(line.split_private_uk),
             "target": plain_number(line.target_unit_price),
             # The agreement's product details: the line's own, else pre-filled from the SKU.
-            "name": line.product_name or ((line.sku.title or "")[:200] if line.sku else ""),
-            "material": line.material or (line.sku.material if line.sku else None) or "",
-            "colour": line.colour or (line.sku.colour if line.sku else None) or "",
-            "size": line.size or (line.sku.size if line.sku else None) or "",
+            "name": line.product_name or (_sku_specs(line.sku)["name"] if line.sku else ""),
+            "material": line.material or (_sku_specs(line.sku)["material"] if line.sku else ""),
+            "colour": line.colour or (_sku_specs(line.sku)["colour"] if line.sku else ""),
+            "size": line.size or (_sku_specs(line.sku)["size"] if line.sku else ""),
         }
         for line in order.lines
     ]
@@ -408,7 +408,7 @@ def _details_page(
             "h": header,
             "lines": lines or [dict.fromkeys(LINE_FIELDS, "")],
             "skus": skus,
-            "sku_attributes": {s.id: {"name": (s.title or "")[:200], "material": s.material or "", "colour": s.colour or "", "size": s.size or ""} for s in skus},
+            "sku_attributes": {s.id: _sku_specs(s) for s in skus},
             "sku_labels": {s.id: label_line(s) for s in skus},
             "label_header": LABEL_HEADER,
             # The supplier picker: the chosen one (even if deactivated since) and the tags to filter by.
@@ -445,7 +445,7 @@ def _new_page(
             "v": values,
             "lines": lines or [{"sku": "", "units": "", "target": ""}],
             "skus": skus,
-            "sku_attributes": {s.id: {"name": (s.title or "")[:200], "material": s.material or "", "colour": s.colour or "", "size": s.size or ""} for s in skus},
+            "sku_attributes": {s.id: _sku_specs(s) for s in skus},
             "users": _assignable_users(db, assignee_id),
             "error": error,
         },
@@ -453,16 +453,23 @@ def _new_page(
     )
 
 
-def _required_product_details(db, lines):
+def _sku_specs(sku):
+    master=sku.master_product
+    return {name: ((getattr(master, 'name' if name=='name' else name, None) if master else None)
+                   or ((sku.title or '')[:200] if name=='name' else getattr(sku,name)) or '')
+            for name in ('name','material','colour','size')}
+
+
+def _required_product_details(db, lines, required=True):
     skus = {s.id: s for s in db.scalars(select(Sku).where(Sku.id.in_({line.sku_id for line in lines})))}
     for n, line in enumerate(lines, 1):
         sku = skus[line.sku_id]
         for name in ("product_name", "material", "colour", "size"):
-            fallback = (sku.title or "")[:200] if name == "product_name" else getattr(sku, name)
+            fallback = _sku_specs(sku)['name' if name=='product_name' else name]
             value = (getattr(line, name) or fallback or "").strip()
-            if not value:
-                raise OrderError(f"Line {n}: enter {name.replace('_', ' ')} before saving the order.")
-            setattr(line, name, value)
+            if not value and required:
+                raise OrderError(f"Line {n}: enter {name.replace('_', ' ')} before moving to Production.")
+            setattr(line, name, value or None)
 
 
 def _save_new(db: Session, order: PurchaseOrder, form: NewOrderForm, user: User) -> None:
@@ -488,7 +495,7 @@ def _save_new(db: Session, order: PurchaseOrder, form: NewOrderForm, user: User)
             for name in vars(line):
                 if name not in ("sku_id", "units", "target_unit_price") and getattr(line, name) is None:
                     setattr(line, name, getattr(old, name))
-    _required_product_details(db, lines)
+    _required_product_details(db, lines, required=False)
     order.assignee_id = assignee.id
     order.assignee = assignee
     order.target_date = target_date
@@ -511,7 +518,7 @@ def _save_details(
     if commercial:
         supplier = db.get(Supplier, int(h["supplier_id"])) if h["supplier_id"].isdigit() else None
         if supplier is None or supplier.type != "goods":
-            raise OrderError("Choose a supplier.")
+            raise OrderError("Supplier is required before moving this order to Production.")
         if not supplier.active and supplier.id != order.supplier_id:
             raise OrderError(f"{supplier.name} is deactivated; choose an active supplier.")
         currency = h["currency"]

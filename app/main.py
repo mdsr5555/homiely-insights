@@ -1,5 +1,6 @@
 """FastAPI app: middleware, routes and the health check."""
 from pathlib import Path
+import logging
 
 from fastapi import FastAPI, Request
 from fastapi.exception_handlers import http_exception_handler
@@ -20,6 +21,7 @@ from app.routes import (
     products,
     catalogue,
     help,
+    ebay,
     returns,
     settings,
     shipments,
@@ -36,6 +38,14 @@ if len(_session_secret) < 32:
     raise RuntimeError("SESSION_SECRET must be set to at least 32 random characters (see README)")
 
 app = FastAPI(title="Homiely Insights", docs_url=None, redoc_url=None, openapi_url=None)
+
+class OAuthAccessLogFilter(logging.Filter):
+    def filter(self, record):
+        if isinstance(record.args, tuple) and len(record.args)==5 and '/ebay/callback' in str(record.args[2]):
+            values=list(record.args);values[2]=str(values[2]).split('?')[0];record.args=tuple(values)
+        return True
+
+logging.getLogger('uvicorn.access').addFilter(OAuthAccessLogFilter())
 app.add_middleware(
     SessionMiddleware,
     secret_key=_session_secret,
@@ -62,6 +72,7 @@ app.include_router(stock.router)
 app.include_router(products.router)
 app.include_router(catalogue.router)
 app.include_router(help.router)
+app.include_router(ebay.router)
 app.include_router(coming_soon.router)
 app.include_router(skus.router)
 app.include_router(settings.router)
@@ -73,6 +84,11 @@ app.include_router(orders.router)
 app.include_router(suppliers.router)
 app.include_router(tags.router)
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
+
+@app.exception_handler(Exception)
+async def server_error(request: Request, exc: Exception):
+    logging.getLogger(__name__).error('Unhandled server error on %s (%s)',request.url.path,type(exc).__name__,exc_info=True)
+    return templates.TemplateResponse(request,'server_error.html',{},status_code=500)
 
 
 @app.get("/health")

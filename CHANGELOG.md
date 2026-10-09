@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Automatic Products search/filters; compact shipment and order fees; product specifications
+  optional during planning and required/prefilled at production; planning attachments hidden;
+  required supplier marker, field-specific browser validation and safe server error fallback.
+- Separate UK eBay reporting integration (migration 0032): encrypted OAuth, Products tab,
+  explicit audited mappings, durable sync queue, historical/incremental order imports and
+  net-sales reporting across all five Stock periods. Ambiguous refund quantities require
+  reconciliation; incomplete or unmapped sales show Unavailable. No physical stock deductions.
+  See docs/EBAY.md for credentials, developer setup, API limitations and live acceptance.
+
+
 - **Empty inventory aliases**: zero-quantity historical snapshots no longer trigger Stock
   unmapped warnings or inventory exceptions. Reserved, inbound and unfulfillable quantities
   still require review; zero-stock unlinked live listings remain in Review Links. Historical

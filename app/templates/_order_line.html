@@ -8,15 +8,15 @@
      never pushes the price box out of line (on phones the SKU takes its own row). #}
   <div class="grid grid-cols-6 sm:grid-cols-12 gap-x-2 gap-y-2 items-start pb-4">
     <div class="col-span-6 sm:col-span-5 min-w-0">
-      <span class="block h-4 leading-4 text-xs text-slate-500" aria-hidden="true">SKU</span>
+      <span class="block h-4 leading-4 text-xs text-slate-500" aria-hidden="true">SKU <span class="text-red-600" aria-hidden="true">*</span></span>
       {% if locked %}{# Submitted, read-only for this user: the SKU stays (its price is agreed). #}
       {% for s in skus if s.id|string == l.sku|string %}<div class="mt-0.5 rounded-lg border border-slate-200 bg-slate-50 px-2 h-10 flex items-center font-mono text-sm truncate" data-locked-sku>{{ s.display_sku }}</div>{% endfor %}
       <input type="hidden" name="line_sku" value="{{ l.sku }}">
       {% else %}<div class="mt-0.5">{{ sku_picker("line_sku", skus, l.sku, "SKU") }}</div>{% endif %}
     </div>
-    <label class="col-span-2 sm:col-span-2 block min-w-0"><span class="block h-4 leading-4 text-xs text-slate-500">Units</span>
+    <label class="col-span-2 sm:col-span-2 block min-w-0"><span class="block h-4 leading-4 text-xs text-slate-500">Units <span class="text-red-600" aria-hidden="true">*</span></span>
       <input name="line_units" value="{{ l.units }}" type="number" min="1" step="1" inputmode="numeric" data-units class="{{ small }}"></label>
-    <label class="relative col-span-2 sm:col-span-2 block min-w-0"><span class="block h-4 leading-4 text-xs text-slate-500">Unit price</span>
+    <label class="relative col-span-2 sm:col-span-2 block min-w-0"><span class="block h-4 leading-4 text-xs text-slate-500">Unit price <span class="text-red-600" aria-hidden="true">*</span></span>
       <span class="relative mt-0.5 block"><span data-currency-symbol class="pointer-events-none absolute inset-y-0 left-2 flex items-center text-sm text-slate-500">$</span>
       <input name="line_price" value="{{ l.price }}" type="number" min="0" step="0.0001" inputmode="decimal" data-price {{ 'readonly' if locked }} class="{{ small }} !mt-0 pl-6 read-only:bg-slate-50"></span>
       <input type="hidden" name="line_target" value="{{ l.target }}">
@@ -32,13 +32,13 @@
   {# For the Supplier Agreement: a short product name (not the Amazon title), material, colour
      and size, pre-filled from the SKU where Amazon knows them; editable. #}
   <div class="grid grid-cols-2 sm:grid-cols-4 gap-2" data-agreement-details>
-    <label class="block min-w-0 col-span-2 sm:col-span-1"><span class="text-xs text-slate-500">Product name</span>
+    <label class="block min-w-0 col-span-2 sm:col-span-1"><span class="text-xs text-slate-500">Product name <span class="text-red-600" aria-hidden="true">*</span></span>
       <input name="line_name" value="{{ l.name }}" required maxlength="200" placeholder="e.g. 10&quot; Oval Bread Basket" class="{{ small }}"></label>
-    <label class="block min-w-0"><span class="text-xs text-slate-500">Material</span>
+    <label class="block min-w-0"><span class="text-xs text-slate-500">Material <span class="text-red-600" aria-hidden="true">*</span></span>
       <input required name="line_material" value="{{ l.material }}" maxlength="200" placeholder="e.g. Rattan" class="{{ small }}"></label>
-    <label class="block min-w-0"><span class="text-xs text-slate-500">Colour</span>
+    <label class="block min-w-0"><span class="text-xs text-slate-500">Colour <span class="text-red-600" aria-hidden="true">*</span></span>
       <input required name="line_colour" value="{{ l.colour }}" maxlength="100" class="{{ small }}"></label>
-    <label class="block min-w-0"><span class="text-xs text-slate-500">Size</span>
+    <label class="block min-w-0"><span class="text-xs text-slate-500">Size <span class="text-red-600" aria-hidden="true">*</span></span>
       <input required name="line_size" value="{{ l.size }}" maxlength="100" placeholder="e.g. 26 × 15 × 9 cm" class="{{ small }}"></label>
   </div>
   <details class="mt-2 group" {{ 'open' if l.per_carton or l.length or l.width or l.height or l.weight or l.uk or l.fr or l.private }}>

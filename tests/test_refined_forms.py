@@ -25,22 +25,31 @@ def save(client,data):
     return int(response.headers['location'].rsplit('/',1)[1])
 
 
-def test_required_attributes_validated_and_catalogue_prefilled(logged_in,db):
+def test_specs_optional_during_planning_and_required_in_production(logged_in,db):
+    from .test_orders import add_supplier, order_form
     sku,*_=seed(db)
     data=new_order_form(owner(db),[(sku,10)])
-    data['line_material']=['']
-    response=logged_in.post('/orders/new',data=data)
-    assert response.status_code==400 and 'enter material before saving' in response.text
-    assert db.query(PurchaseOrder).count()==0
-    sku.material='Rattan';sku.colour='Brown';sku.size='Large';db.commit()
     for key in ['line_name','line_material','line_colour','line_size']:
         data.pop(key,None)
     response=logged_in.post('/orders/new',data=data,follow_redirects=False)
     assert response.status_code==303
     order=db.get(PurchaseOrder,int(response.headers['location'].rsplit('/',1)[1]))
-    assert (order.lines[0].product_name,order.lines[0].material,order.lines[0].colour,order.lines[0].size)==(sku.title,'Rattan','Brown','Large')
-    page=logged_in.get(f'/orders/{order.id}/edit').text
+    assert order.lines[0].material is None
+    assert 'id="attachments"' not in logged_in.get(f'/orders/{order.id}').text
+    supplier=add_supplier(db)
+    data=order_form(supplier,[(sku,10,2)])
+    data['line_material']=['']
+    response=logged_in.post(f'/orders/{order.id}/submit',data=data)
+    assert response.status_code==400 and 'material before moving to Production' in response.text
+    sku.material='Rattan';sku.colour='Brown';sku.size='Large';db.commit()
+    page=logged_in.get(f'/orders/{order.id}/submit').text
     assert 'value="Rattan"' in page and 'value="Large"' in page
+    for key in ['line_name','line_material','line_colour','line_size']:
+        data.pop(key,None)
+    response=logged_in.post(f'/orders/{order.id}/submit',data=data,follow_redirects=False)
+    assert response.status_code==303
+    db.expire_all();assert db.get(PurchaseOrder,order.id).lines[0].material=='Rattan'
+    assert 'id="attachments"' in logged_in.get(f'/orders/{order.id}').text
 
 
 def test_pickup_validation_custom_terms_and_percentages(logged_in,db):
@@ -49,7 +58,7 @@ def test_pickup_validation_custom_terms_and_percentages(logged_in,db):
     data=refined_form(order,sku,pickup_required='yes',pickup_fee_type='percent',pickup_fee_value='10',
         platform_fee_type='percent',platform_fee_value='3',forwarder_id=str(forwarder.id))
     response=logged_in.post('/shipments/new',data=data)
-    assert response.status_code==400 and 'Enter the collection address' in response.text
+    assert response.status_code==400 and 'Collection Address is required' in response.text
     data['origin_address']='Supplier warehouse, Ningbo, China'
     data['payment_choice']='other'
     response=logged_in.post('/shipments/new',data=data)

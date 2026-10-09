@@ -1393,6 +1393,7 @@ class ProductVariant(Base):
     barcode: Mapped[str | None] = mapped_column(String(20))
     barcode_canonical: Mapped[str | None] = mapped_column(String(14), unique=True)
     show_in_stock: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    ebay_mappings: Mapped[list["EbayMapping"]] = relationship("EbayMapping", back_populates="product")
     master_sku: Mapped[str] = mapped_column(String(100), unique=True)
     name: Mapped[str] = mapped_column(String(200))
     colour: Mapped[str | None] = mapped_column(String(100))
@@ -1496,3 +1497,6 @@ class ProductGroup(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(100))
     normalised_name: Mapped[str] = mapped_column(String(100), unique=True)
+
+# Register independent channel models with the shared metadata.
+from app import ebay_models  # noqa: E402,F401

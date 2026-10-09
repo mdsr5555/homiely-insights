@@ -1,0 +1,304 @@
+"""Read-only eBay APIs, encrypted OAuth credentials and idempotent sales imports."""
+import hashlib
+import json
+import logging
+import time
+from datetime import UTC, datetime, timedelta
+from urllib.parse import urlencode
+from xml.etree import ElementTree as ET
+import requests
+from cryptography.fernet import Fernet
+from sqlalchemy import select
+from app.config import get_settings
+from app.ebay_models import EbayAccount, EbayListing, EbayVariation, EbayMapping, EbayOrder, EbayOrderLine, EbaySyncRun
+
+log = logging.getLogger(__name__)
+SCOPES = 'https://api.ebay.com/oauth/api_scope https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly'
+NS = {'e':'urn:ebay:apis:eBLBaseComponents'}
+
+class EbayError(ValueError):
+    pass
+
+class EbayAuthorizationError(EbayError):
+    pass
+
+def utc(value):
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+def parse_date(value):
+    return utc(datetime.fromisoformat(value.replace('Z','+00:00')))
+
+def cipher():
+    try:
+        return Fernet(get_settings().ebay_token_key.get_secret_value().encode())
+    except (ValueError, TypeError):
+        raise EbayError('Configure a valid EBAY_TOKEN_KEY before connecting eBay.') from None
+
+def seal(data):
+    return cipher().encrypt(json.dumps(data).encode()).decode()
+
+def unseal(value):
+    try:
+        return json.loads(cipher().decrypt(value.encode()))
+    except Exception:
+        raise EbayError('eBay credentials cannot be decrypted. Check the token key or reconnect.') from None
+
+def host(environment):
+    return 'api.ebay.com' if environment=='production' else 'api.sandbox.ebay.com'
+
+def authorization_url(state):
+    settings=get_settings()
+    if not settings.ebay_configured:
+        raise EbayError('Configure eBay developer credentials, RuName and encryption key first.')
+    cipher()
+    auth='auth.ebay.com' if settings.ebay_environment=='production' else 'auth.sandbox.ebay.com'
+    return 'https://'+auth+'/oauth2/authorize?'+urlencode(dict(client_id=settings.ebay_client_id.get_secret_value(),redirect_uri=settings.ebay_redirect_uri,response_type='code',scope=SCOPES,state=state))
+
+def token_grant(environment, data):
+    settings=get_settings()
+    for attempt in range(3):
+        try:
+            response=requests.post('https://'+host(environment)+'/identity/v1/oauth2/token',
+                auth=(settings.ebay_client_id.get_secret_value(),settings.ebay_client_secret.get_secret_value()),data=data,timeout=30)
+        except requests.RequestException:
+            if attempt==2:raise EbayError('eBay is temporarily unavailable. Please retry.') from None
+            time.sleep(2**attempt);continue
+        if response.status_code==200:return response.json()
+        if response.status_code in (429,500,502,503,504):
+            if attempt==2:raise EbayError('eBay is temporarily unavailable or rate limited. Please retry later.')
+            time.sleep(2**attempt);continue
+        raise EbayAuthorizationError('eBay authorisation failed. Check configuration or reconnect the seller account.')
+
+def access_token(db, account):
+    tokens=unseal(account.tokens)
+    if utc(account.token_expires)<=datetime.now(UTC)+timedelta(minutes=5):
+        try:
+            fresh=token_grant(account.environment,dict(grant_type='refresh_token',refresh_token=tokens['refresh_token'],scope=SCOPES))
+        except EbayAuthorizationError:
+            account.status='reconnect_required';db.commit();raise
+        tokens.update(fresh);account.tokens=seal(tokens)
+        account.token_expires=datetime.now(UTC)+timedelta(seconds=int(fresh['expires_in']))
+        db.commit()
+    return tokens['access_token']
+
+class Client:
+    def __init__(self, db, account):
+        self.db,self.account=db,account
+        if account.environment!=get_settings().ebay_environment:
+            raise EbayError('This account belongs to a different eBay environment. Select the matching environment or reconnect.')
+
+    def request(self, method, path, **kwargs):
+        # Paths are local constants; pagination never follows an API-supplied URL.
+        for attempt in range(4):
+            token=access_token(self.db,self.account)
+            headers=kwargs.pop('headers',{}) if attempt==0 else extra
+            extra=headers
+            if 'X-EBAY-API-IAF-TOKEN' in headers:
+                headers['X-EBAY-API-IAF-TOKEN']=token
+            try:
+                response=requests.request(method,'https://'+host(self.account.environment)+path,
+                    headers={**headers,'Authorization':'Bearer '+token},timeout=45,**kwargs)
+            except requests.RequestException:
+                if attempt==3:raise EbayError('eBay connection failed. Please retry.') from None
+                time.sleep(2**attempt);continue
+            if response.status_code==401 and attempt==0:
+                self.account.token_expires=datetime.now(UTC);continue
+            if response.status_code in (429,500,502,503,504):
+                if attempt<3:
+                    try:delay=min(60,max(1,int(response.headers.get('Retry-After',2**attempt))))
+                    except ValueError:delay=2**attempt
+                    time.sleep(delay);continue
+            if response.status_code in (401,403):
+                self.account.status='reconnect_required';self.db.commit()
+                raise EbayError('eBay authorisation expired or lacks permission. Reconnect the account.')
+            if not 200<=response.status_code<300:
+                raise EbayError(f'eBay request failed (HTTP {response.status_code}). Retry or check account permissions.')
+            return response
+        raise EbayError('eBay is temporarily unavailable or rate limited. Please retry later.')
+
+    def trading(self, call, body=''):
+        response=self.request('POST','/ws/api.dll',headers={'X-EBAY-API-CALL-NAME':call,'X-EBAY-API-SITEID':'3','X-EBAY-API-COMPATIBILITY-LEVEL':'1487','Content-Type':'text/xml','X-EBAY-API-IAF-TOKEN':access_token(self.db,self.account)},
+            data=f'<{call}Request xmlns="urn:ebay:apis:eBLBaseComponents"><DetailLevel>ReturnAll</DetailLevel>{body}</{call}Request>')
+        # Reject declarations; no external entities/DTDs are processed.
+        if '<!DOCTYPE' in response.text or '<!ENTITY' in response.text:raise EbayError('Invalid eBay response.')
+        root=ET.fromstring(response.content)
+        if root.findtext('e:Ack',namespaces=NS) not in ('Success','Warning'):
+            raise EbayError('eBay listing request failed. Check account permissions and retry.')
+        return root
+
+    def listings(self):
+        page=1
+        while True:
+            root=self.trading('GetMyeBaySelling',f'<HideVariations>false</HideVariations><ActiveList><Include>true</Include><Pagination><EntriesPerPage>200</EntriesPerPage><PageNumber>{page}</PageNumber></Pagination></ActiveList>')
+            for item in root.findall('e:ActiveList/e:ItemArray/e:Item',NS):
+                text=lambda path:item.findtext(path,default='',namespaces=NS)
+                variations=[]
+                for variation in item.findall('e:Variations/e:Variation',NS):
+                    attrs={n.findtext('e:Name',namespaces=NS):[v.text for v in n.findall('e:Value',NS)] for n in variation.findall('e:VariationSpecifics/e:NameValueList',NS)}
+                    variations.append(dict(sku=variation.findtext('e:SKU',namespaces=NS),attributes=attrs))
+                site=text('e:Site')
+                if site and site!='UK':continue
+                yield dict(item_id=text('e:ItemID'),sku=text('e:SKU') or None,title=text('e:Title'),status='active',variations=variations)
+            pages=int(root.findtext('e:ActiveList/e:PaginationResult/e:TotalNumberOfPages',default='1',namespaces=NS))
+            if page>=pages:break
+            page+=1
+
+    def orders(self, start, end, modified=False):
+        offset=0
+        while True:
+            key='lastmodifieddate' if modified else 'creationdate'
+            fmt=lambda value:utc(value).isoformat(timespec='milliseconds').replace('+00:00','Z')
+            data=self.request('GET','/sell/fulfillment/v1/order',params={'filter':f'{key}:[{fmt(start)}..{fmt(end)}]','limit':200,'offset':offset}).json()
+            if offset==0 and int(data.get('total',0))>10000:
+                if (end-start).total_seconds()<=1:raise EbayError('Too many eBay orders in one second. Contact eBay support.')
+                midpoint=start+(end-start)/2
+                yield from self.orders(start,midpoint,modified)
+                yield from self.orders(midpoint,end,modified)
+                return
+            yield from data.get('orders',[])
+            offset+=len(data.get('orders',[]))
+            if not data.get('next'):break
+            if not data.get('orders') or offset>=10000:raise EbayError('eBay pagination limit reached. Import a smaller date window.')
+
+def upsert_listing(db, account, item, synced=True):
+    row=db.scalar(select(EbayListing).where(EbayListing.account_id==account.id,EbayListing.item_id==item['item_id']))
+    if row is None:
+        row=EbayListing(account_id=account.id,item_id=item['item_id']);db.add(row);db.flush()
+    for key in ('sku','title','status','marketplace'):
+        if key in item:setattr(row,key,item[key])
+    if synced:row.synced_at=datetime.now(UTC)
+    variations=[]
+    for value in item.get('variations') or [dict(sku=item.get('sku'),attributes={})]:
+        attrs=value.get('attributes') or {}
+        # A provided SKU is unique within this item, not within the master catalogue.
+        # Keep identity stable when eBay changes descriptive attributes.
+        key={'sku':value['sku']} if value.get('sku') else {'attributes':attrs}
+        identity=hashlib.sha256(json.dumps(key,sort_keys=True).encode()).hexdigest()
+        variation=db.scalar(select(EbayVariation).where(EbayVariation.listing_id==row.id,EbayVariation.identity==identity))
+        legacy_id=attrs.get('eBay variation ID')
+        if variation and legacy_id and variation.legacy_variation_id and variation.legacy_variation_id!=str(legacy_id):
+            identity=hashlib.sha256(json.dumps({'sku':value.get('sku'), 'legacy_variation_id':str(legacy_id)},sort_keys=True).encode()).hexdigest()
+            variation=db.scalar(select(EbayVariation).where(EbayVariation.listing_id==row.id,EbayVariation.identity==identity))
+        if variation is None:
+            variation=EbayVariation(listing_id=row.id,identity=identity,sku=value.get('sku'),attributes=json.dumps(attrs,sort_keys=True));db.add(variation);db.flush()
+            db.add(EbayMapping(variation_id=variation.id))
+        if attrs.get('eBay variation ID'):variation.legacy_variation_id=str(attrs['eBay variation ID'])
+        if synced:variation.attributes=json.dumps(attrs,sort_keys=True)
+        variation.active=True;variations.append(variation)
+    return row,variations
+
+def import_order(db, account, data):
+    order=db.scalar(select(EbayOrder).where(EbayOrder.account_id==account.id,EbayOrder.order_id==data['orderId']))
+    if order is None:
+        order=EbayOrder(account_id=account.id,order_id=data['orderId']);db.add(order)
+    order.order_date=parse_date(data['creationDate'])
+    order.status=data.get('orderPaymentStatus','UNKNOWN')
+    order.cancellation_status=data.get('cancelStatus',{}).get('cancelState','NONE_REQUESTED')
+    order.updated_at=parse_date(data.get('lastModifiedDate',data['creationDate']));db.flush()
+    fully_cancelled=order.cancellation_status=='CANCELED'
+    fully_refunded=order.status=='FULLY_REFUNDED'
+    if not data.get('lineItems') and not (fully_cancelled or fully_refunded):
+        raise EbayError('eBay returned an order without line items. Retry before using sales totals.')
+    for data_line in data.get('lineItems',[]):
+        line=db.scalar(select(EbayOrderLine).where(EbayOrderLine.order_id==order.id,EbayOrderLine.line_id==data_line['lineItemId']))
+        if line is None:
+            quantity=int(data_line['quantity'])
+            line=EbayOrderLine(order_id=order.id,line_id=data_line['lineItemId'],quantity=quantity,net=quantity,cancelled=0,refunded=0);db.add(line)
+        item_id=data_line.get('legacyItemId')
+        variation=None
+        if item_id:
+            listing=db.scalar(select(EbayListing).where(EbayListing.account_id==account.id,EbayListing.item_id==item_id))
+            if listing:
+                matches=[v for v in listing.variations if (data_line.get('sku') and v.sku==data_line['sku'] and (not data_line.get('legacyVariationId') or not v.legacy_variation_id or v.legacy_variation_id==data_line['legacyVariationId'])) or (data_line.get('legacyVariationId') and v.legacy_variation_id==data_line['legacyVariationId']) or (not data_line.get('legacyVariationId') and not data_line.get('sku') and json.loads(v.attributes)=={})]
+                if len(matches)==1:variation=matches[0]
+            if variation is None:
+                attrs={'eBay variation ID':data_line['legacyVariationId']} if data_line.get('legacyVariationId') else {}
+                _,variations=upsert_listing(db,account,dict(item_id=item_id,title=data_line.get('title','') if listing is None else listing.title,marketplace=data_line.get('listingMarketplaceId','EBAY_GB'),variations=[dict(sku=data_line.get('sku'),attributes=attrs)]),synced=False)
+                variation=variations[0]
+        line.variation_id=variation.id if variation else None
+        if variation and data_line.get('legacyVariationId'):variation.legacy_variation_id=data_line['legacyVariationId']
+        line.marketplace=data_line.get('listingMarketplaceId','EBAY_GB')
+        signature=hashlib.sha256(json.dumps([data_line['quantity'],order.status,order.cancellation_status,data_line.get('refunds'),data.get('paymentSummary',{}).get('refunds')],sort_keys=True).encode()).hexdigest()
+        reconciled=line.reconciled_signature==signature and signature is not None
+        previous=(line.cancelled,line.refunded,line.net)
+        line.evidence_signature=signature
+        line.quantity=int(data_line['quantity'])
+        line.cancelled=line.quantity if fully_cancelled else 0
+        line.refunded=line.quantity-line.cancelled if fully_refunded else 0
+        line.net=max(0,line.quantity-line.cancelled-line.refunded)
+        # API refunds provide money, not reliable item quantities. Never divide money by price.
+        line.ambiguous=not (fully_cancelled or fully_refunded) and bool(data_line.get('refunds') or data.get('paymentSummary',{}).get('refunds') or order.status=='PARTIALLY_REFUNDED' or order.cancellation_status not in ('NONE_REQUESTED','CANCEL_REJECTED','CANCEL_CLOSED'))
+        if reconciled and not (fully_cancelled or fully_refunded):
+            line.cancelled,line.refunded,line.net=previous;line.ambiguous=False
+        line.synced_at=datetime.now(UTC)
+    seen={value['lineItemId'] for value in data.get('lineItems',[])}
+    for previous in db.scalars(select(EbayOrderLine).where(EbayOrderLine.order_id==order.id)):
+        if previous.line_id in seen:continue
+        if fully_cancelled or fully_refunded:
+            previous.cancelled=previous.quantity if fully_cancelled else 0
+            previous.refunded=previous.quantity-previous.cancelled
+            previous.net=0;previous.ambiguous=False
+        else:previous.ambiguous=True
+    db.flush()
+
+def sync(db, run, client=None):
+    account=db.get(EbayAccount,run.account_id)
+    now=datetime.now(UTC);run.status='running';db.commit()
+    try:
+        client=client or Client(db,account)
+        if run.kind=='listings':
+            seen=set()
+            for item in client.listings():
+                row,_=upsert_listing(db,account,item);seen.add(row.id);run.records+=1
+            for row in db.scalars(select(EbayListing).where(EbayListing.account_id==account.id,EbayListing.status=='active')):
+                if row.id not in seen:row.status='inactive'
+            account.listings_synced_at=now
+        else:
+            earliest=now.replace(year=now.year-2) if not (now.month==2 and now.day==29) else now.replace(year=now.year-2,day=28)
+            earliest+=timedelta(minutes=5)  # remain inside the API retention limit as time advances
+            # Coverage only advances across completely imported contiguous creation windows.
+            start=utc(account.coverage_end) if account.coverage_end else earliest
+            if run.kind=='backfill':start=earliest
+            while start<now:
+                end=min(start+timedelta(days=1),now)
+                for order in client.orders(start,end):import_order(db,account,order);run.records+=1
+                if account.coverage_start is None:account.coverage_start=start
+                account.coverage_start=min(utc(account.coverage_start),start)
+                account.coverage_end=end;run.checkpoint=end.isoformat();db.commit();start=end
+            # Modification windows catch late changes to older orders without moving sales dates.
+            start=max(earliest,utc(account.sales_synced_at)-timedelta(days=1)) if account.sales_synced_at else earliest
+            while start<now:
+                end=min(start+timedelta(days=30),now)
+                for order in client.orders(start,end,modified=True):import_order(db,account,order);run.records+=1
+                db.commit();start=end
+            account.sales_synced_at=now
+        run.status='success';account.status='connected';run.finished_at=datetime.now(UTC);db.commit()
+    except Exception as exc:
+        db.rollback();run=db.get(EbaySyncRun,run.id);run.status='failed';run.finished_at=datetime.now(UTC)
+        run.error=str(exc) if isinstance(exc,EbayError) else 'Unexpected sync error. Check server logs and retry.'
+        # Never log request headers, OAuth codes, bodies, tokens or buyer details.
+        log.error('eBay sync %s failed (%s)',run.id,type(exc).__name__,exc_info=not isinstance(exc,EbayError));db.commit()
+        return False
+    return True
+
+def sales(db, product_ids, today, periods):
+    result={p:{days:None for days in periods} for p in product_ids}
+    accounts=list(db.scalars(select(EbayAccount).where(EbayAccount.environment==get_settings().ebay_environment)))
+    if not accounts:return result, 'eBay not synced. Connect an account and import sales.'
+    linked_products=set(db.scalars(select(EbayMapping.product_id).join(EbayVariation).join(EbayListing).where(EbayListing.account_id.in_([a.id for a in accounts]),EbayMapping.product_id.in_(product_ids))))
+    boundary=datetime.combine(today+timedelta(days=1),datetime.min.time(),tzinfo=UTC)
+    rows=list(db.execute(select(EbayOrderLine,EbayOrder.order_date,EbayMapping.product_id).join(EbayOrder).outerjoin(EbayMapping,EbayMapping.variation_id==EbayOrderLine.variation_id).where(EbayOrderLine.marketplace=='EBAY_GB',EbayOrder.account_id.in_([a.id for a in accounts]),EbayOrder.order_date>=boundary-timedelta(days=max(periods)),EbayOrder.order_date<boundary)))
+    warnings=set()
+    for days in periods:
+        start=boundary-timedelta(days=days)
+        # Current day can be partial up to the latest successful sync, stated in the UI.
+        complete=all(a.status=='connected' and a.coverage_start and utc(a.coverage_start)<=start and a.sales_synced_at and a.coverage_end and utc(a.coverage_end)>=boundary-timedelta(days=1) for a in accounts)
+        unknown=any(not product and (line.net>0 or line.ambiguous) for line,day,product in rows if utc(day)>=start)
+        if not complete:warnings.add('Some eBay periods are not fully synced; current-day totals are through the last successful sync.')
+        if unknown:warnings.add('Unmapped eBay sales need product mapping; totals are unavailable until resolved.')
+        for product in product_ids:
+            relevant=[line for line,day,p in rows if p==product and utc(day)>=start]
+            if complete and not unknown and product in linked_products and not any(line.ambiguous for line in relevant):result[product][days]=sum(line.net for line in relevant)
+            elif product not in linked_products:warnings.add('Products without confirmed eBay mappings show Unavailable.')
+            elif any(line.ambiguous for line in relevant):warnings.add('Refund or cancellation quantities require reconciliation; affected totals are unavailable.')
+    return result,' '.join(sorted(warnings))

@@ -35,7 +35,7 @@
        right of the list. The list comes from the server as you type (/orders/supplier-options),
        so hundreds of suppliers stay quick. New suppliers are added from the Suppliers menu. #}
     <div class="min-w-0 relative" data-supplier-picker>
-      <span class="text-sm text-slate-600" id="supplier-label">Supplier</span>
+      <span class="text-sm text-slate-600" id="supplier-label">Supplier <span class="text-red-600" aria-hidden="true">*</span></span>
       <input type="hidden" name="supplier_id" id="supplier_id" value="{{ h.supplier_id }}" {{ 'disabled' if locked }}>
       <button type="button" id="supplier-button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="supplier-label supplier-current"
               {{ 'disabled' if locked }}
@@ -83,15 +83,15 @@
   </section>
 
   {# ---------------- Payments ---------------- #}
-  <fieldset {{ 'disabled' if locked }} class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 sm:grid-cols-2 min-w-0">
-    <h2 class="sm:col-span-2 text-lg font-semibold">Payments</h2>
+  <fieldset {{ 'disabled' if locked }} class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4 min-w-0">
+    <h2 class="sm:col-span-2 lg:col-span-4 text-lg font-semibold">Payments</h2>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Labelling fee</span>
-      <span class="relative mt-1 block"><span data-currency-symbol class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-sm text-slate-500">$</span>
+      <span class="relative mt-1 block max-w-48"><span data-currency-symbol class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-sm text-slate-500">$</span>
         <input id="labelling_fee" name="labelling_fee" value="{{ h.labelling_fee or '0' }}" type="number" min="0" step="0.01" inputmode="decimal" data-fee
                class="{{ input }} !mt-0 pl-7"></span></label>
     <div class="min-w-0">
       <span class="text-sm text-slate-600">Platform fee (e.g. Alibaba)</span>
-      <div class="mt-1 flex gap-2">
+      <div class="mt-1 flex gap-2 max-w-64">
         <span class="relative flex-1 min-w-0">
           <span data-platform-unit class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-sm text-slate-500">{{ '%' if h.platform_fee_type == 'percent' else symbols.get(h.currency, '$') }}</span>
           <input id="platform_fee" name="platform_fee" value="{{ h.platform_fee or '0' }}" type="number" min="0" step="0.01" inputmode="decimal" data-fee
@@ -104,7 +104,7 @@
       <span class="block text-xs text-slate-500 mt-0.5">% of the goods total, or a fixed amount: <strong id="platform-amount" class="tabular-nums">–</strong></span>
     </div>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Sample cost</span>
-      <span class="relative mt-1 block"><span data-currency-symbol class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-sm text-slate-500">$</span>
+      <span class="relative mt-1 block max-w-48"><span data-currency-symbol class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-sm text-slate-500">$</span>
         <input id="sample_cost" name="sample_cost" value="{{ h.sample_cost }}" type="number" min="0" step="0.01" inputmode="decimal" data-fee placeholder="N/A"
                class="{{ input }} !mt-0 pl-7"></span>
       </label>
@@ -112,7 +112,7 @@
       <select name="balance_terms" class="{{ input }}">
         {% for value, label in balance_terms.items() %}<option value="{{ value }}" {{ 'selected' if h.balance_terms == value }}>{{ label }}</option>{% endfor %}
       </select></label>
-    <div class="sm:col-span-2 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm tabular-nums grid gap-0.5">
+    <div class="sm:col-span-2 lg:col-span-4 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm tabular-nums grid gap-0.5">
       <div class="flex justify-between gap-2"><span>Goods</span><span id="breakdown-goods">–</span></div>
       <div class="flex justify-between gap-2" id="breakdown-labelling-row"><span>Labelling fee</span><span id="breakdown-labelling">–</span></div>
       <div class="flex justify-between gap-2" id="breakdown-platform-row"><span>Platform fee</span><span id="breakdown-platform">–</span></div>
@@ -121,7 +121,7 @@
     </div>
     <div class="min-w-0">
       <span class="text-sm text-slate-600">Deposit</span>
-      <div class="mt-1 flex gap-2">
+      <div class="mt-1 flex gap-2 max-w-64">
         <span class="relative flex-1 min-w-0">
           <span data-deposit-unit class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-sm text-slate-500">{{ '%' if h.deposit_type != 'amount' else symbols.get(h.currency, '$') }}</span>
           <input id="deposit_value" name="deposit_value" value="{{ h.deposit_value }}" type="number" min="0" step="0.01" inputmode="decimal"

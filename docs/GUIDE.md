@@ -1868,3 +1868,11 @@ accessible on SKU detail pages, but do not require inventory allocation. Live un
 marketplace listings still appear in Review Links even with zero stock. Name prefixes and
 ASIN equality never automatically hide positive stock or confirm mappings. The read-only
 mapping diagnostic uses the same nonempty-inventory criterion.
+
+
+### eBay sales reporting and compact forms
+
+See [eBay setup, mapping, reporting accuracy and live acceptance](EBAY.md). Products filters
+apply automatically. Initial orders can omit final specifications; production requires them.
+Planning hides attachments without deleting records. eBay reporting uses separate integration
+tables and never deducts physical stock.

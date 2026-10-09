@@ -363,7 +363,7 @@ def test_submit_needs_supplier_currency_and_prices(logged_in, db):
         (order_form(supplier, [(orange, 10, "")]), "Line 1: enter the unit price."),
         (order_form(supplier, [(orange, 10, "1")], currency=""), "Choose a currency."),
         (order_form(supplier, [(orange, 10, "1")], order_date=""), "Please enter the order date (DD/MM/YYYY)."),
-        (order_form(supplier, [(orange, 10, "1")], supplier_id=""), "Choose a supplier."),
+        (order_form(supplier, [(orange, 10, "1")], supplier_id=""), "Supplier is required before moving this order to Production."),
         (order_form(inactive, [(orange, 10, "1")]), "deactivated"),
         (order_form(supplier, [(orange, 10, "1")], line_uk=["11"]), "Line 1: The planned split (11) is more than the line's 10 units."),
     ]:

@@ -20,6 +20,7 @@
     summary::-webkit-details-marker { display: none; }
     /* The hidden attribute always wins, even on elements with a display class like "flex". */
     [hidden] { display: none !important; }
+    [aria-invalid="true"] { border-color: #dc2626 !important; outline-color: #dc2626; }
     /* Chart box: plain CSS (not Tailwind classes, which the Tailwind script generates a
        moment after load) so Chart.js always measures the real height. */
     /* One height for every single-line field, the SKU picker and buttons (40px), so
@@ -286,5 +287,6 @@
   });
 })();
 </script>
+<script src="/static/forms.js" defer></script>
 </body>
 </html>

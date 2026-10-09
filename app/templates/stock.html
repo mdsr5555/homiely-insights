@@ -59,7 +59,9 @@
   <noscript><button class="h-10 rounded-full border border-slate-300 px-4 text-sm">Apply</button></noscript>
 </form>
 
+<label class="block text-sm text-slate-600 mb-3">Sales period <select data-sales-period class="rounded-lg border border-slate-300 bg-white px-3 py-2 ml-2">{% for days,label in PERIOD_SHORT.items() %}<option value="{{ days }}" {{ "selected" if days==30 }}>{{ label|upper }}</option>{% endfor %}</select></label>
 <div id="stock-cards">
+{% if ebay_warning %}<p class="text-xs text-amber-800 mb-3">{{ ebay_warning }}</p>{% endif %}
   {% if not cards %}
   <p class="rounded-xl bg-white border border-slate-200 p-6 text-center text-slate-500">No SKUs match. <a href="/stock" class="text-emerald-700 underline">Clear the search</a></p>
   {% endif %}
@@ -81,7 +83,7 @@
 
 
       {% for code, s in card.stock.items() %}
-      <h3 class="text-xs font-medium text-slate-500 mb-1.5">Amazon FBA{% if card.stock|length > 1 %} · {{ market(code) }}{% endif %}</h3>
+      {% if card.stock|length > 1 %}<h3 class="text-xs font-medium text-slate-500 mb-1.5">{{ market(code) }}</h3>{% endif %}
       <div class="grid grid-cols-3 sm:grid-cols-4 gap-1.5 mb-3">
         {{ figure("Avail", "Available", s.available|num, strong=true) }}
         {{ figure("Resv", "Reserved", s.reserved|num) }}
@@ -94,7 +96,6 @@
         {{ figure("Transit", "On their way to our storage unit (Private UK shipment destinations and DDP deliveries), not yet received. Amazon-bound units are in Inbound instead. Click to see the shipments.", card.transit|num, href=("/shipments?master_product_id=" ~ card.master.id ~ "&open=1") if card.master else ("/shipments?sku_id=" ~ sku.id ~ "&open=1")) }}
         {{ figure("Production", "On in-production and ready-for-shipment purchase orders, not yet on a shipment destination (or DDP delivery destination). Orders still finding a supplier don't count. Click to see the orders.", card.production|num, href=("/orders?master_product_id=" ~ card.master.id ~ "&open=1") if card.master else ("/orders?sku_id=" ~ sku.id ~ "&open=1")) }}
       </div>
-      {% if card.pools %}<p class="text-xs text-slate-500 mb-3">{% for pool in card.pools %}Amazon {{ pool.marketplace }} FBA: <span class="font-mono break-all">{{ pool.fnsku or pool.seller_sku }}</span>{{ '; ' if not loop.last }}{% endfor %}</p>{% endif %}
       <h3 class="text-xs font-medium text-slate-500 mb-1.5">Forecast ({{ forecast_days }} days)<a href="/help#forecast" class="text-slate-400 no-underline" title="How this is worked out">*</a></h3>
       <div class="flex flex-wrap items-center gap-x-2 gap-y-1 mb-3">
         <span class="text-lg font-semibold tabular-nums">{{ card.forecast.units|num }}</span>
@@ -103,7 +104,7 @@
       </div>
 
       <h3 class="text-xs font-medium text-slate-500 mb-1">Units sold</h3>
-      {{ channel_sales_table(sales_by_channel[sku.id]) }}
+      {{ channel_sales_table(card.channel_sales if card.channel_sales is defined else sales_by_channel[sku.id]) }}
     </section>
     {% endfor %}
   </div>

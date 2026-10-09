@@ -5,10 +5,10 @@
 {% macro new_line(l, skus) %}
 <div class="rounded-lg border border-slate-200 p-3 grid grid-cols-6 sm:grid-cols-12 gap-2 items-end" data-line>
   <div class="col-span-6 sm:col-span-6 min-w-0">
-    <span class="text-xs text-slate-500" aria-hidden="true">SKU</span>
+    <span class="text-xs text-slate-500" aria-hidden="true">SKU <span class="text-red-600" aria-hidden="true">*</span></span>
     <div class="mt-0.5">{{ sku_picker("line_sku", skus, l.sku, "SKU") }}</div>
   </div>
-  <label class="col-span-2 sm:col-span-2 block min-w-0"><span class="text-xs text-slate-500">Units</span>
+  <label class="col-span-2 sm:col-span-2 block min-w-0"><span class="text-xs text-slate-500">Units <span class="text-red-600" aria-hidden="true">*</span></span>
     <input name="line_units" value="{{ l.units }}" type="number" min="1" step="1" inputmode="numeric" data-units
            class="mt-0.5 w-full min-w-0 rounded-lg border border-slate-300 px-2 py-1.5 text-base sm:text-sm bg-white tabular-nums"></label>
   <label class="col-span-3 sm:col-span-3 block min-w-0"><span class="text-xs text-slate-500">Target unit price (USD)</span>
@@ -20,7 +20,7 @@
   </div>
   <div class="col-span-6 sm:col-span-12 grid grid-cols-2 sm:grid-cols-4 gap-2" data-agreement-details>
     {% for name,label in {'name':'Product name','colour':'Colour','size':'Size','material':'Material'}.items() %}
-    <label class="block min-w-0"><span class="text-xs text-slate-500">{{ label }}</span><input required name="line_{{ name }}" value="{{ l.get(name, '') }}" maxlength="{{ 200 if name in ['name','material'] else 100 }}" class="mt-0.5 w-full min-w-0 rounded-lg border border-slate-300 px-2 py-1.5 text-base sm:text-sm bg-white"></label>
+    <label class="block min-w-0"><span class="text-xs text-slate-500">{{ label }}</span><input name="line_{{ name }}" value="{{ l.get(name, '') }}" maxlength="{{ 200 if name in ['name','material'] else 100 }}" class="mt-0.5 w-full min-w-0 rounded-lg border border-slate-300 px-2 py-1.5 text-base sm:text-sm bg-white"></label>
     {% endfor %}
   </div>
 </div>

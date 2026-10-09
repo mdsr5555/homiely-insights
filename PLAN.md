@@ -795,3 +795,12 @@ accessible on SKU detail pages, but do not require inventory allocation. Live un
 marketplace listings still appear in Review Links even with zero stock. Name prefixes and
 ASIN equality never automatically hide positive stock or confirm mappings. The read-only
 mapping diagnostic uses the same nonempty-inventory criterion.
+
+
+## 15. UI improvements and separate eBay reporting
+
+Implementation and configuration are documented in [docs/EBAY.md](docs/EBAY.md).
+Migration 0032 adds independent eBay account/listing/variation/mapping/order/line/sync tables.
+OAuth, encrypted credentials, manual mapping, backfill, incremental reconciliation and Stock
+reporting are implemented. Local tests use mock APIs; live developer setup and seller
+authorisation remain required. Part A reuses existing form workflows and calculations.

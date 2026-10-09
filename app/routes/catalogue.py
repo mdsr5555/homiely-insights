@@ -47,14 +47,15 @@ def page_query(db,q="",category="",status="",marketplace="",sort="updated",page=
         elif status=='inactive':statement=statement.where(inactive)
         elif status=='not-listed':statement=statement.where(~ProductVariant.listings.any(amazon))
         elif status=='not-available':statement=statement.where(ProductVariant.listings.any(amazon),~active,~inactive)
-    if marketplace=='none':statement=statement.where(~ProductVariant.listings.any())
+    if marketplace=='none':statement=statement.where(~ProductVariant.listings.any(),~ProductVariant.ebay_mappings.any())
+    elif marketplace=='ebay':statement=statement.where(or_(ProductVariant.listings.any(MarketplaceListing.provider=='ebay'),ProductVariant.ebay_mappings.any()))
     elif marketplace:statement=statement.where(ProductVariant.listings.any(MarketplaceListing.provider==marketplace))
     if fulfillment in {'FBA','FBM'}:
         statement=statement.where(ProductVariant.listings.any((MarketplaceListing.provider=='amazon')&(MarketplaceListing.mapping_status=='confirmed')&or_(MarketplaceListing.fulfillment==fulfillment,MarketplaceListing.fulfillment.is_(None)&MarketplaceListing.source_sku.has(Sku.fulfillment_channel==fulfillment))))
     count=db.scalar(select(func.count()).select_from(statement.subquery()))
     pages=max(1,(count+24)//25);page=min(max(page,1),pages)
     ordering={'sku':ProductVariant.master_sku.asc(),'name':ProductVariant.name.asc(),'updated':ProductVariant.updated_at.desc()}.get(sort,ProductVariant.updated_at.desc())
-    rows=db.scalars(statement.options(selectinload(ProductVariant.group),selectinload(ProductVariant.identifiers),selectinload(ProductVariant.listings)).order_by(ordering,ProductVariant.id).offset((page-1)*25).limit(25)).all()
+    rows=db.scalars(statement.options(selectinload(ProductVariant.ebay_mappings),selectinload(ProductVariant.group),selectinload(ProductVariant.identifiers),selectinload(ProductVariant.listings)).order_by(ordering,ProductVariant.id).offset((page-1)*25).limit(25)).all()
     return rows,count,page,pages
 
 

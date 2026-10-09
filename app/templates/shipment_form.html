@@ -68,21 +68,23 @@
   <input type="hidden" name="platform_fee_base" value="{{ v.get('platform_fee_base') or 'freight' }}">
   <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 sm:grid-cols-2">
     <h2 class="font-semibold sm:col-span-2">Freight costs and payment</h2>
-    <fieldset class="min-w-0"><legend class="text-sm text-slate-600">Pickup required?</legend>
+    <fieldset class="min-w-0"><legend class="text-sm text-slate-600">Pickup required? <span class="text-red-600" aria-hidden="true">*</span></legend>
       <div class="mt-2 flex gap-5">{% for value,label in {'yes':'Yes','no':'No'}.items() %}<label class="inline-flex items-center gap-2 text-sm"><input type="radio" name="pickup_required" required value="{{ value }}" {{ 'checked' if value == v.get('pickup_required') }} class="w-4 h-4 accent-emerald-600">{{ label }}</label>{% endfor %}</div>
       {% if pickup_suggestion %}<p class="text-xs text-slate-500 mt-1">Suggested based on supplier delivery terms. You can change this.</p>{% elif not shipment %}<p class="text-xs text-slate-500 mt-1">Supplier delivery terms are unclear; choose whether collection is needed.</p>{% endif %}
     </fieldset>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Agreed payment terms</span><select name="payment_choice" data-payment-choice class="{{ input }}">{% for value,label in payment_choices.items() %}<option value="{{ value }}" {{ 'selected' if value == payment_choice }}>{{ label }}</option>{% endfor %}</select></label>
-    <label class="block min-w-0" data-collection-field {{ 'hidden' if v.get('pickup_required') != 'yes' }}><span class="text-sm text-slate-600">Collection address <span class="text-red-600">*</span></span><textarea name="origin_address" rows="2" maxlength="10000" {{ 'required' if v.get('pickup_required') == 'yes' }} class="{{ input }}">{{ v.get('origin_address', '') }}</textarea></label>
+    <label class="block min-w-0" data-collection-field {{ 'hidden' if v.get('pickup_required') != 'yes' }}><span class="text-sm text-slate-600">Collection address <span class="text-red-600">*</span></span><textarea name="origin_address" rows="1" style="height:2.5rem;min-height:2.5rem" maxlength="10000" {{ 'required' if v.get('pickup_required') == 'yes' }} class="{{ input }}">{{ v.get('origin_address', '') }}</textarea></label>
     <label class="block min-w-0" data-payment-other {{ 'hidden' if payment_choice != 'other' }}><span class="text-sm text-slate-600">Custom payment terms <span class="text-red-600">*</span></span><input name="payment_other" value="{{ v.get('_payment_other', v.get('payment_terms', '')) if payment_choice == 'other' else '' }}" maxlength="10000" {{ 'required' if payment_choice == 'other' }} class="{{ input }}"></label>
+    <div class="sm:col-span-2 grid gap-3 sm:grid-cols-2">
     {% for key,label in {'pickup':'Pickup fee','platform':'Platform fee'}.items() %}
     <label class="block min-w-0"><span class="text-sm text-slate-600">{{ label }}</span>
-      <span class="mt-1 flex rounded-lg border border-slate-300 overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500">
+      <span class="mt-1 flex max-w-64 rounded-lg border border-slate-300 overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500">
         <input name="{{ key }}_fee_value" value="{{ v.get(key ~ '_fee_value') or '0' }}" type="number" min="0" step="0.0001" class="w-full min-w-0 px-3 py-2 text-base sm:text-sm border-0 tabular-nums">
         <select name="{{ key }}_fee_type" aria-label="{{ label }} unit" class="w-20 shrink-0 px-2 text-base sm:text-sm bg-slate-50 border-0 border-l border-slate-300"><option value="fixed" {{ 'selected' if v.get(key ~ '_fee_type') != 'percent' }}>USD</option><option value="percent" {{ 'selected' if v.get(key ~ '_fee_type') == 'percent' }}>%</option></select>
       </span><span class="block text-xs text-slate-500 mt-1" data-{{ key }}-amount></span>
     </label>
     {% endfor %}
+    </div>
 
   </section>
 

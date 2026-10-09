@@ -67,6 +67,25 @@ class Settings(BaseSettings):
     # The Amazon syncs on a schedule (worker). Default: on in production only. A one-off
     # sync works anywhere: python -m worker.main --once
     sync_enabled: bool | None = None
+    # Separate, opt-in eBay reporting integration. Dev defaults to sandbox.
+    ebay_client_id: SecretStr = SecretStr("")
+    ebay_client_secret: SecretStr = SecretStr("")
+    ebay_redirect_uri: str = ""  # eBay RuName, not the callback URL
+    ebay_token_key: SecretStr = SecretStr("")  # dedicated Fernet encryption key
+    ebay_environment: str = "sandbox"
+    ebay_sync_enabled: bool = False
+
+    @field_validator("ebay_environment")
+    @classmethod
+    def _ebay_environment(cls, value: str) -> str:
+        if value not in ("sandbox", "production"):
+            raise ValueError("EBAY_ENVIRONMENT must be sandbox or production")
+        return value
+
+    @property
+    def ebay_configured(self) -> bool:
+        return bool(self.ebay_client_id.get_secret_value() and self.ebay_client_secret.get_secret_value()
+                    and self.ebay_redirect_uri and self.ebay_token_key.get_secret_value())
     # Where the server's backups of this environment are mounted (read-only), for
     # Settings → Backups.
     backup_dir: str = "/backups"

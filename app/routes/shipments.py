@@ -473,7 +473,7 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
             raise ShipmentError("Choose whether pickup is required.")
         pickup_required = header["pickup_required"] == "yes"
         if pickup_required and not header.get("origin_address", "").strip():
-            raise ShipmentError("Enter the collection address when pickup is required.")
+            raise ShipmentError("Collection Address is required when pickup is selected.")
         if not pickup_required:
             header["origin_address"] = ""
         choice = header.get("_payment_choice")

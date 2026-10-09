@@ -54,9 +54,12 @@ def main(argv: list[str]) -> int:
     # One job at a time, so two syncs never add the same new SKU at once.
     scheduler = BlockingScheduler(
         timezone=tz,
-        executors={"default": ThreadPoolExecutor(1)},
+        executors={"default": ThreadPoolExecutor(1), "ebay": ThreadPoolExecutor(1)},
         job_defaults={"coalesce": True, "max_instances": 1, "misfire_grace_time": 3600},
     )
+    from worker import ebay_jobs
+    scheduler.add_job(ebay_jobs.process_queue, "interval", seconds=30, id="ebay_queue",executor="ebay")
+    scheduler.add_job(ebay_jobs.schedule_syncs, "interval", hours=2, id="ebay_schedule",executor="ebay")
     if add_jobs(scheduler, settings, datetime.now(tz)):
         log.info("Worker started (%s, marketplaces: %s)", settings.app_env, ", ".join(settings.marketplaces))
     else:
