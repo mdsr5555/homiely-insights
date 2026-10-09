@@ -2,6 +2,7 @@
 import hashlib
 import json
 import logging
+import re
 import time
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
@@ -135,7 +136,14 @@ class Client:
         if '<!DOCTYPE' in response.text or '<!ENTITY' in response.text:raise EbayError('Invalid eBay response.')
         root=ET.fromstring(response.content)
         if root.findtext('e:Ack',namespaces=NS) not in ('Success','Warning'):
-            raise EbayError('eBay listing request failed. Check account permissions and retry.')
+            # Numeric codes are useful diagnostics; messages/response bodies may contain
+            # seller information, tokens or request values and must not be displayed/logged.
+            codes=[node.text for node in root.findall('e:Errors/e:ErrorCode',NS)
+                   if node.text and re.fullmatch(r'[0-9]{1,12}',node.text)][:5]
+            safe_call=call if re.fullmatch(r'[A-Za-z]{1,64}',call) else 'Trading API'
+            detail=', '.join(codes) if codes else 'not supplied'
+            log.warning('eBay %s failed; error codes: %s',safe_call,detail)
+            raise EbayError(f'eBay {safe_call} failed (error codes: {detail}). Check the developer keyset and account permissions, then retry.')
         return root
 
     def listings(self):

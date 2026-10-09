@@ -169,6 +169,11 @@ Amazon FBA identity labels while retaining region distinctions, quantities and s
 
 ## Live acceptance still required
 
+If authorisation returns a Trading API failure, report only the call name and numeric error
+codes shown by Homiely. The connection first checks seller identity with GetUser; listing
+imports use GetMyeBaySelling. Do not share callback URLs, OAuth codes, tokens or API bodies.
+Diagnostics intentionally omit response messages and seller details.
+
 Authorise a real seller, verify its listing variation identifiers and initial history coverage,
 then compare all five periods to seller exports, including cancellations and refunds. Check
 refresh/revocation and production API quotas with that account. No local credentials or

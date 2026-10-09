@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- eBay Trading failures now identify the failing call and numeric API error codes.
+  Seller identity errors are no longer mislabelled as listing failures; raw response
+  messages, tokens and seller details are excluded from diagnostics.
+
 - Correct order planning to omit specification inputs; retain production requirements.
   Use combined amount/unit payment controls, persist percentage labelling fees, and validate
   deposits (including explicit zero) and lead time with specific messages. Fix Incoterm and

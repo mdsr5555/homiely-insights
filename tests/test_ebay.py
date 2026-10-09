@@ -46,6 +46,26 @@ def test_credentials_encrypted_and_refresh_retained(db,configured,monkeypatch):
     assert ebay.unseal(a.tokens)['refresh_token']=='refresh-secret'
     assert calls[0]['grant_type']=='refresh_token'
 
+@pytest.mark.parametrize('call', ['GetUser','GetMyeBaySelling'])
+def test_trading_failure_reports_only_call_and_numeric_codes(db,configured,monkeypatch,caplog,call):
+    a=account(db)
+    body='''<Response xmlns="urn:ebay:apis:eBLBaseComponents"><Ack>Failure</Ack>
+        <Errors><ErrorCode>931</ErrorCode><LongMessage>secret-token and private seller details</LongMessage></Errors>
+        <Errors><ErrorCode>private-value</ErrorCode></Errors></Response>'''
+    monkeypatch.setattr(ebay.Client,'request',lambda *args,**kwargs:SimpleNamespace(text=body,content=body.encode()))
+    with pytest.raises(ebay.EbayError) as exc:
+        ebay.Client(db,a).trading(call)
+    assert call in str(exc.value) and 'error codes: 931' in str(exc.value)
+    for private in ('secret-token','private seller','private-value'):
+        assert private not in str(exc.value) and private not in caplog.text
+
+def test_trading_failure_without_codes_has_safe_fallback(db,configured,monkeypatch):
+    a=account(db)
+    body='<Response xmlns="urn:ebay:apis:eBLBaseComponents"><Ack>Failure</Ack></Response>'
+    monkeypatch.setattr(ebay.Client,'request',lambda *args,**kwargs:SimpleNamespace(text=body,content=body.encode()))
+    with pytest.raises(ebay.EbayError,match='GetUser failed .*not supplied'):
+        ebay.Client(db,a).trading('GetUser')
+
 def test_revoked_refresh_requires_reconnect(db,configured,monkeypatch):
     a=account(db);a.token_expires=datetime.now(UTC)
     monkeypatch.setattr(ebay,'token_grant',lambda *args,**kwargs: (_ for _ in ()).throw(ebay.EbayAuthorizationError('Reconnect.')))
