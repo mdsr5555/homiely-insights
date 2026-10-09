@@ -305,13 +305,13 @@ def test_unexpected_server_error_has_safe_fallback(client,monkeypatch):
     assert response.status_code==500 and 'Something went wrong' in response.text
     assert 'internal sensitive diagnostic' not in response.text and 'Traceback' not in response.text
 
-def test_refresh_temporary_failure_retries_without_revoking_account(db,configured,monkeypatch):
+def test_refresh_temporary_failure_stops_without_revoking_account(db,configured,monkeypatch):
     a=account(db);a.token_expires=datetime.now(UTC)
     calls=[]
     def post(*args,**kwargs):calls.append(kwargs);return SimpleNamespace(status_code=503)
     monkeypatch.setattr(ebay.requests,'post',post);monkeypatch.setattr(ebay.time,'sleep',lambda _:None)
     with pytest.raises(ebay.EbayError,match='temporarily unavailable'):ebay.access_token(db,a)
-    assert len(calls)==3 and a.status=='connected'
+    assert len(calls)==1 and a.status=='connected'
 
 def test_non_uk_order_quantities_retained_but_not_in_uk_reporting(db,configured):
     a=account(db);p=product(db);map_listing(db,a,p);cover(a)

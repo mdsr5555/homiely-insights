@@ -32,7 +32,7 @@ reconnection before API use; encrypted historical data is not deleted.
 Disconnect clears local seller tokens and pending jobs while retaining historical records.
 Seller authorisation can also be revoked in eBay account settings.
 
-Create an eBay developer keyset for the intended environment. Configure its OAuth RuName
+Use your existing eBay Production developer keyset; a new keyset is not required. Configure its OAuth RuName
 with the HTTPS accepted URL `https://<this-environment-host>/ebay/callback`, and a declined
 URL returning to `/ebay`. Complete eBay's production keyset activation and marketplace account deletion notification
 requirements using an appropriately configured endpoint. This integration persists eBay data,
@@ -62,8 +62,11 @@ a key only when missing and never prints it. Back up `.env` privately alongside 
 backups. OAuth state is random, signed-session bound, expires after ten minutes and is
 consumed server-side. Callback codes are removed from access logs.
 
-Requested scopes: `https://api.ebay.com/oauth/api_scope` (Trading read calls) and
-`https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly` (orders).
+Requested scopes: `https://api.ebay.com/oauth/api_scope` (existing legacy listing reads),
+`https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly` (REST orders), and
+`https://api.ebay.com/oauth/api_scope/sell.inventory.readonly` (REST Inventory/Offers reads).
+Reconnect with the **same existing keyset** to authorise the additional read-only scope.
+Refreshing an older token uses its original scopes and does not silently expand consent.
 See [official OAuth guidance](https://developer.ebay.com/develop/guides/sell/authorization).
 
 After deployment, an administrator opens Products → eBay Products → Connect eBay account.
@@ -210,20 +213,22 @@ The earlier order/UI release passed its regression checks. For this connection c
 see the current task report for actual local and CI results. Live acceptance remains pending
 until these commands are executed with a valid keyset and an authorised seller.
 
-## New Production keyset: test on dev first
+## Existing Production keyset: test on dev first
 
 Production **eBay API** credentials can be tested in the **dev application**. Keep
 `APP_ENV=dev`, existing Compose project/database settings and Amazon/Asana settings unchanged.
 Do not create a keyset to evade an eBay restriction; resolve developer/account restrictions
 with eBay. Activation, API permissions, consent and call quotas are separate requirements.
 
-In eBay Developer Portal, choose the Production keyset and OAuth-enabled RuName. Set:
+In eBay Developer Portal, choose your existing Production keyset and OAuth-enabled RuName.
+Do not delete or replace the keyset. Configure a dev RuName under the same keyset if needed;
+leave the production RuName and callbacks intact. Set:
 
 - Accepted URL: `https://dev.inventory.homiely.com/ebay/callback`
 - Declined URL: `https://dev.inventory.homiely.com/ebay`
 - Privacy URL: an existing public, accurate privacy policy (do not use a nonexistent route).
-- Scopes: the base scope and `sell.fulfillment.readonly` listed above.
-- Marketplace account deletion notifications: configure real handling before activation.
+- Scopes: base, `sell.fulfillment.readonly` and `sell.inventory.readonly` listed above.
+- Keep the existing keyset activation/account-deletion handling; address missing requirements only if eBay reports them.
 
 On your server (commands below affect **dev only**):
 
@@ -280,11 +285,11 @@ Build/check/migrate/start **dev**, then check application authentication separat
 scripts/test.sh dev
 scripts/deploy.sh dev
 docker compose up -d --force-recreate web worker
-docker compose run --rm -T --no-deps web python -m scripts.ebay_diagnostics
+docker compose run --rm -T --no-deps web python -m scripts.ebay_diagnostics --checks A
 ```
 
-The last command tests **A** and reports **B-F pending** without a seller connection; exit 2
-means incomplete acceptance, not successful seller authorisation. Its OAuth HTTP status,
+The last command tests **A only** and exits 0 if application authentication succeeds.
+This does not prove seller authorisation; the remaining checks must still be completed. Its OAuth HTTP status,
 endpoint category and safe error codes identify keyset authentication problems without
 printing tokens or raw API messages. It does not run large imports or enqueue jobs.
 
@@ -295,7 +300,7 @@ successful seller REST read. Use the local **Connection number** shown on that p
 
 ```bash
 # Replace 1 with the actual connection number. No seller token is pasted.
-docker compose run --rm -T --no-deps web python -m scripts.ebay_diagnostics --account-id 1
+docker compose run --rm -T --no-deps web python -m scripts.ebay_diagnostics --account-id 1 --checks B C D E F
 ```
 
 The JSON output independently reports:
@@ -303,7 +308,11 @@ The JSON output independently reports:
 - **A:** application client-credentials grant (never sufficient to prove seller access).
 - **B:** encrypted seller OAuth credentials exist for the selected connection.
 - **C:** one-order REST seller verification.
-- **D:** one active-listing Trading read with page size 1, not GetUser.
+- **D:** REST getInventoryItems (limit 1), followed by getOffers (limit 1) for the returned
+  SKU if available. At most two requests; no Trading call. Output distinguishes API access
+  from an actual published listing sample. An empty Inventory response can coexist with
+  legacy listings; it is not proof the seller has no products. Missing read-only consent
+  leaves D pending without making an unauthorised request.
 - **E:** two order pages (limit 2, offsets 0/2), a seven-day date filter, and a one-day
   historical probe 729 days ago (limit 1). Empty pages are legitimate and do not prove that
   every historical order is available. Archived/unavailable orders may be absent.
@@ -311,8 +320,20 @@ The JSON output independently reports:
   ephemeral database only. No server sales/mappings are written. If no recent orders exist,
   F stays pending; compare a known seller order later. Confirm actual product links in the UI.
 
-No retries follow authentication/quota failures; subsequent seller probes stop after 401,
-403, 429 or Trading 518. Other network/transient requests are bounded. Exit 0 requires all
+Diagnostics use one attempt per API request, including token refresh. OAuth code exchanges
+and callback verification also make one attempt, avoiding retries of single-use codes after
+an ambiguous timeout. Authentication/quota failures stop subsequent probes immediately.
+Existing worker listing reads still report Trading 518 and stop without retries.
+You can independently run one relevant probe without repeating successful checks:
+
+```bash
+docker compose run --rm -T --no-deps web python -m scripts.ebay_diagnostics --account-id 1 --checks D
+docker compose run --rm -T --no-deps web python -m scripts.ebay_diagnostics --account-id 1 --checks E F
+```
+
+The latter probes REST orders without making a listing API request, useful when listing
+permissions differ. F requires E for its small input sample. Do not rerun a failing quota
+probe until the reported API quota resets or eBay resolves the restriction. Exit 0 requires all
 A-F to pass, 1 indicates a failure, 2 means pending/insufficient seller data. A rotated or
 revoked refresh token requires fresh seller consent. Token refresh during diagnostics uses
 a detached account copy and does not alter saved server tokens. There is no application-token
@@ -380,7 +401,7 @@ scripts/deploy.sh prod vX.Y.Z
 # Force recreation ensures both services read the updated .env.
 docker compose up -d --force-recreate web worker
 curl --fail https://inventory.homiely.com/health
-docker compose run --rm -T --no-deps web python -m scripts.ebay_diagnostics
+docker compose run --rm -T --no-deps web python -m scripts.ebay_diagnostics --checks A
 ```
 
 Complete production seller consent from the app, reconnecting the same existing seller
@@ -414,7 +435,7 @@ scripts/restore.sh prod YYYY-MM-DD_HHMMSS --i-understand-prod
 Restore the matching `.env` encryption key with its database backup. Keep backup paths and
 credentials private. See the deployment guide for backup integrity and restore confirmation.
 
-## Local validation for this change
+## Previous connection-change validation
 
 Full Windows regression run: 642 passed, 3 skipped, 2 POSIX-only checks deselected,
 including optional real-browser checks. A final focused run after credential-isolation
@@ -424,3 +445,27 @@ Bandit high-severity/medium-confidence checks passed. Linux CI additionally vali
 all standard tests, PostgreSQL migration upgrade/downgrade/upgrade, dependency/secret
 scanning and the Docker image build. Live A-F API probes have **not** been run: no real
 keyset or seller credentials are available locally. They remain required server acceptance.
+
+## Existing-keyset REST follow-up
+
+No new keyset or database migration is required for this follow-up. Reuse your existing
+Production App ID, Cert ID and RuName; leave production configuration/services untouched.
+Migration 0034 from the preceding change remains required. Default live diagnostics now
+make only REST calls, with individually selectable checks and bounded read-only samples.
+The existing full legacy listing importer is preserved because Inventory API coverage is
+limited to Inventory-model items/offers. No marketplace listing migration is performed.
+OAuth consent includes the additional inventory read-only scope; old refresh grants retain
+their originally authorised scopes. Secrets and raw API/buyer payloads are never diagnostic
+output. Live API results still require valid credentials on your server; no local .env or
+seller credentials are available here. Use the dev procedure above, then request production
+release approval only after live checks pass. Production deployment/rollback steps above
+remain approval-controlled and must use the future approved release tag, not the dev branch.
+
+Follow-up local validation: the full Windows regression suite passed 650 tests, with
+3 skipped and 2 POSIX-only checks deferred to Linux CI, including browser verification.
+The final focused eBay run passed 68 tests after adding unpublished-offer handling.
+Ruff F-rule lint, Mypy checking untyped bodies in the three changed source modules,
+Python compilation and Bandit high-severity checks passed. Docker/PostgreSQL/security
+build checks are run by CI. Live application authentication, seller consent, Inventory/
+Offers retrieval and Fulfillment order retrieval remain pending server execution with
+your existing credentials. No live API pass or connected seller is claimed locally.

@@ -15,8 +15,12 @@ from app.ebay_models import EbayAccount, EbayListing, EbayVariation, EbayMapping
 from pydantic import SecretStr
 
 log = logging.getLogger(__name__)
-SCOPES = 'https://api.ebay.com/oauth/api_scope https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly'
+INVENTORY_SCOPE = 'https://api.ebay.com/oauth/api_scope/sell.inventory.readonly'
+SCOPES = 'https://api.ebay.com/oauth/api_scope https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly '+INVENTORY_SCOPE
 NS = {'e':'urn:ebay:apis:eBLBaseComponents'}
+OAUTH_ERROR_CODES = {'invalid_request','invalid_client','invalid_grant','unauthorized_client',
+    'unsupported_grant_type','invalid_scope','access_denied','server_error','temporarily_unavailable',
+    'invalid_token','insufficient_scope','invalid_redirect_uri','redirect_uri_mismatch','quota'}
 
 class EbayError(ValueError):
     def __init__(self, message, *, status=None, codes=None, category=None):
@@ -79,24 +83,27 @@ def response_error(response, category):
     try:
         body=response.json()
         raw=[body.get('error')]+[e.get('errorId') for e in body.get('errors',[]) if isinstance(e,dict)]
-        codes=[str(value) for value in raw if value is not None and re.fullmatch(r'[A-Za-z0-9_\-]{1,64}',str(value))]
+        codes=[str(value) for value in raw if str(value) in OAUTH_ERROR_CODES or re.fullmatch(r'[0-9]{1,12}',str(value))]
     except (ValueError, AttributeError, TypeError):
         codes=[]
     if response.status_code==429:message='eBay quota exceeded. Check API usage and retry after the limit resets.'
-    elif response.status_code in (401,403):message='eBay authorisation expired or lacks permission. Reconnect the account and check scopes.'
+    elif response.status_code in (401,403) and category!='OAuth':message='eBay authorisation expired or lacks permission. Reconnect the account and check scopes.'
+    elif 'invalid_client' in codes:message='eBay application authentication failed. Check the existing keyset Client ID and Client Secret match the selected environment.'
+    elif 'invalid_scope' in codes:message='eBay OAuth scope is not authorised. Reconnect the seller with the required read-only scopes.'
+    elif 'invalid_grant' in codes:message='eBay OAuth grant is invalid or revoked. Check RuName and start seller authorisation again.'
     elif category=='OAuth':message='eBay authorisation failed. Check the Client ID, Client Secret and RuName, or reconnect a revoked seller token.'
     else:message=f'eBay {category} request failed (HTTP {response.status_code}). Check account permissions.'
     error=EbayAuthorizationError if response.status_code in (400,401,403) and category=='OAuth' else EbayError
     return error(message,status=response.status_code,codes=codes,category=category)
 
-def token_grant(environment, data, db=None):
+def token_grant(environment, data, db=None, attempts=1):
     settings=configuration(db)
-    for attempt in range(3):
+    for attempt in range(attempts):
         try:
             response=requests.post('https://'+host(environment)+'/identity/v1/oauth2/token',
                 auth=(settings.ebay_client_id.get_secret_value(),settings.ebay_client_secret.get_secret_value()),data=data,timeout=30)
         except requests.RequestException:
-            if attempt==2:raise EbayError('eBay is temporarily unavailable. Please retry.') from None
+            if attempt==attempts-1:raise EbayError('eBay network or timeout failure. Start authorisation again if connecting.') from None
             time.sleep(2**attempt);continue
         if response.status_code==200:
             try:
@@ -108,7 +115,7 @@ def token_grant(environment, data, db=None):
                 raise EbayError('Invalid eBay OAuth token response. Start authorisation again.') from None
         if response.status_code==429:raise response_error(response,'OAuth')
         if response.status_code in (500,502,503,504):
-            if attempt==2:raise EbayError('eBay is temporarily unavailable or rate limited. Please retry later.')
+            if attempt==attempts-1:raise EbayError('eBay is temporarily unavailable. Please retry later.',status=response.status_code,category='OAuth')
             time.sleep(2**attempt);continue
         raise response_error(response,'OAuth')
 
@@ -118,7 +125,8 @@ def access_token(db, account):
     tokens=unseal(account.tokens)
     if utc(account.token_expires)<=datetime.now(UTC)+timedelta(minutes=5):
         try:
-            fresh=token_grant(account.environment,dict(grant_type='refresh_token',refresh_token=tokens['refresh_token'],scope=SCOPES),db=db)
+            # Refresh cannot broaden scopes beyond the original seller consent.
+            fresh=token_grant(account.environment,dict(grant_type='refresh_token',refresh_token=tokens['refresh_token'],scope=account.scopes or SCOPES),db=db)
         except EbayAuthorizationError:
             account.status='reconnect_required';db.commit();raise
         tokens.update(fresh);account.tokens=seal(tokens)
@@ -142,6 +150,24 @@ class Client:
         if not isinstance(data,dict) or not isinstance(data.get('orders',[]),list):
             raise EbayError('Invalid eBay seller verification response.')
         return data
+
+    def listing_probe(self):
+        """At most two REST reads; never migrates or changes marketplace listings."""
+        data=self.request('GET','/sell/inventory/v1/inventory_item',params={'limit':1,'offset':0}).json()
+        items=data.get('inventoryItems',[]) if isinstance(data,dict) else None
+        if not isinstance(items,list):raise EbayError('Invalid eBay Inventory response.')
+        if not items:
+            return dict(items=0,offers=0,listings=0,sample_available=False,
+                reason='REST Inventory access verified, but no Inventory-model items returned. Legacy listings may still exist.')
+        sku=items[0].get('sku') if isinstance(items[0],dict) else None
+        if not isinstance(sku,str) or not sku:raise EbayError('eBay Inventory item has no SKU.')
+        data=self.request('GET','/sell/inventory/v1/offer',params={'sku':sku,'limit':1,'offset':0}).json()
+        offers=data.get('offers',[]) if isinstance(data,dict) else None
+        if not isinstance(offers,list):raise EbayError('Invalid eBay Offers response.')
+        published=sum(bool(offer['listing'].get('listingId')) for offer in offers
+            if isinstance(offer,dict) and isinstance(offer.get('listing'),dict))
+        return dict(items=len(items),offers=len(offers),listings=published,sample_available=bool(published),
+            reason='Only Inventory-model listings are covered; existing legacy imports and mappings are preserved.')
 
     def request(self, method, path, **kwargs):
         # Paths are local constants; pagination never follows an API-supplied URL.
@@ -192,7 +218,13 @@ class Client:
             # API messages can echo inputs: redact known credentials if that happens.
             tokens=unseal(self.account.tokens)
             sensitive=[tokens.get('access_token'),tokens.get('refresh_token'),
-                       configuration(self.db).ebay_client_secret.get_secret_value()]
+                       configuration(self.db).ebay_client_secret.get_secret_value(),
+                       configuration(self.db).ebay_client_id.get_secret_value()]
+            correlation=diagnostics['CorrelationID']
+            if isinstance(correlation,str):
+                for secret in sensitive:
+                    if secret:correlation=correlation.replace(secret,'[REDACTED]')
+                diagnostics['CorrelationID']=correlation
             for error in errors:
                 for field,value in error.items():
                     if isinstance(value,str):

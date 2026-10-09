@@ -25,27 +25,33 @@ def result(test, success, category, status=None, codes=None, **counts):
                 error_codes=codes or [], **counts)
 
 
-def run(source, account_id=0):
+def run(source, account_id=0, checks='ABCDEF'):
     config=ebay.configuration(source)
     if not config.ebay_configured:
         raise ebay.EbayError('Configure the backend eBay keyset and encryption key first.')
     results=[]
     # No retry: this independent client-credentials test never counts as seller OAuth.
-    try:
-        response=requests.post('https://'+ebay.host(config.ebay_environment)+'/identity/v1/oauth2/token',
-            auth=(config.ebay_client_id.get_secret_value(),config.ebay_client_secret.get_secret_value()),
-            data={'grant_type':'client_credentials','scope':'https://api.ebay.com/oauth/api_scope'},timeout=30)
-        if response.status_code!=200:raise ebay.response_error(response,'OAuth')
-        if not response.json().get('access_token'):raise ebay.EbayError('Application token missing.')
-        results.append(result('A',True,'Application OAuth',200))
-    except (ebay.EbayError,requests.RequestException,ValueError) as exc:
-        results.append(result('A',False,'Application OAuth',getattr(exc,'status',None),getattr(exc,'codes',None),
-            reason='Network/timeout failure' if isinstance(exc,requests.RequestException) else 'Check keyset authentication and API usage.'))
+    if 'A' in checks:
+        try:
+            response=requests.post('https://'+ebay.host(config.ebay_environment)+'/identity/v1/oauth2/token',
+                auth=(config.ebay_client_id.get_secret_value(),config.ebay_client_secret.get_secret_value()),
+                data={'grant_type':'client_credentials','scope':'https://api.ebay.com/oauth/api_scope'},timeout=30)
+            if response.status_code!=200:raise ebay.response_error(response,'OAuth')
+            if not response.json().get('access_token'):raise ebay.EbayError('Application token missing.')
+            results.append(result('A',True,'Application OAuth',200))
+        except (ebay.EbayError,requests.RequestException,ValueError) as exc:
+            results.append(result('A',False,'Application OAuth',getattr(exc,'status',None),getattr(exc,'codes',None),
+                reason=str(exc) if isinstance(exc,ebay.EbayError) else 'Network/timeout failure or invalid API response.'))
+            if getattr(exc,'status',None) in (400,401,403,429):
+                for name in 'BCDEF':
+                    if name in checks:results.append(result(name,None,'Seller API',reason='Stopped after application authentication or quota failure.'))
+                return results
+    if not any(name in checks for name in 'BCDEF'):return results
     stored=source.get(EbayAccount,account_id) if account_id else None
     if stored is None or not stored.tokens:
         results.append(result('B',None,'Seller OAuth',reason='Complete OAuth in the app, then provide its connection ID.'))
         for name in 'CDEF':results.append(result(name,None,'Seller API',reason='Seller OAuth required.'))
-        return results
+        return [row for row in results if row['test'] in checks]
     # Detached copy: refresh and failures never update the server account or its tokens.
     memory=create_engine('sqlite://')
     Base.metadata.create_all(memory)
@@ -60,10 +66,11 @@ def run(source, account_id=0):
         except ebay.EbayError as exc:
             results.append(result('B',False,'Seller OAuth',getattr(exc,'status',None),getattr(exc,'codes',None)))
             for name in 'CDEF':results.append(result(name,None,'Seller API',reason='Reconnect the seller account.'))
-            return results
+            return [row for row in results if row['test'] in checks]
         quota=False
         orders=[]
         for name in 'CDE':
+            if name not in checks:continue
             if quota:
                 results.append(result(name,None,'Seller API',reason='Stopped after authentication or quota failure.'))
                 continue
@@ -72,9 +79,11 @@ def run(source, account_id=0):
                     client.verify_seller()
                     results.append(result(name,True,'REST Fulfillment seller verification',200))
                 elif name=='D':
-                    root=client.trading('GetMyeBaySelling','<HideVariations>false</HideVariations><ActiveList><Include>true</Include><Pagination><EntriesPerPage>1</EntriesPerPage><PageNumber>1</PageNumber></Pagination></ActiveList>')
-                    results.append(result(name,True,'Trading active listings (read-only)',200,
-                        listings=len(root.findall('e:ActiveList/e:ItemArray/e:Item',ebay.NS))))
+                    if ebay.INVENTORY_SCOPE not in (stored.scopes or '').split():
+                        results.append(result(name,None,'REST Inventory/Offers',reason='Reconnect using the same existing keyset to grant sell.inventory.readonly.'))
+                        continue
+                    sample=client.listing_probe()
+                    results.append(result(name,True,'REST Inventory/Offers (read-only)',200,**sample))
                 else:
                     now=datetime.now(UTC)
                     fmt=lambda value:value.isoformat(timespec='milliseconds').replace('+00:00','Z')
@@ -93,32 +102,37 @@ def run(source, account_id=0):
             except (ebay.EbayError,ValueError,KeyError,TypeError) as exc:
                 codes=getattr(exc,'codes',[])
                 quota=getattr(exc,'status',None) in (401,403,429) or '518' in codes
-                results.append(result(name,False,'Trading listings' if name=='D' else 'REST Fulfillment',getattr(exc,'status',None),codes))
-        if any(row['test']=='E' and row['success'] for row in results) and orders:
-            # Exercise the real import model only in an ephemeral in-memory database.
-            account.scopes=ebay.SCOPES;scratch.add(account);scratch.flush()
-            try:
-                for order in orders:ebay.import_order(scratch,account,order)
-                scratch.flush()
-                lines=list(scratch.scalars(select(EbayOrderLine)))
-                results.append(result('F',True,'Ephemeral sales model',lines=len(lines),
-                    units=sum(line.quantity for line in lines),reason='Dates and quantities parsed; no server writes. Product mappings still require confirmation.'))
-            except (ValueError,KeyError,TypeError):
-                results.append(result('F',False,'Ephemeral sales model',reason='Unexpected order schema; no server data changed.'))
-        else:
-            results.append(result('F',None,'Sales model',reason='No recent orders returned, or order probe failed; quantity mapping remains unverified.'))
+                results.append(result(name,False,'REST Inventory/Offers' if name=='D' else 'REST Fulfillment',getattr(exc,'status',None),codes,
+                    reason=str(exc) if isinstance(exc,ebay.EbayError) else 'Unexpected API response schema.'))
+        if 'F' in checks:
+            if any(row['test']=='E' and row['success'] for row in results) and orders:
+                # Exercise the real import model only in an ephemeral in-memory database.
+                account.scopes=ebay.SCOPES;scratch.add(account);scratch.flush()
+                try:
+                    for order in orders:ebay.import_order(scratch,account,order)
+                    scratch.flush()
+                    lines=list(scratch.scalars(select(EbayOrderLine)))
+                    results.append(result('F',True,'Ephemeral sales model',lines=len(lines),
+                        units=sum(line.quantity for line in lines),reason='Dates and quantities parsed; no server writes. Product mappings still require confirmation.'))
+                except (ValueError,KeyError,TypeError):
+                    results.append(result('F',False,'Ephemeral sales model',reason='Unexpected order schema; no server data changed.'))
+            else:
+                results.append(result('F',None,'Sales model',reason='No recent orders returned, or order probe failed; quantity mapping remains unverified.'))
     memory.dispose()
-    return results
+    return [row for row in results if row['test'] in checks]
 
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--account-id',type=int,default=0)
+    parser.add_argument('--checks',nargs='+',choices=list('ABCDEF'),default=list('ABCDEF'),
+        help='Run only selected probes, e.g. --checks A or --checks E F. F requires E.')
     args=parser.parse_args()
+    if 'F' in args.checks and 'E' not in args.checks:parser.error('F needs E to retrieve a bounded order sample.')
     # Existing Trading diagnostics contain full API messages: suppress them in this CLI.
     logging.getLogger('app.services.ebay').setLevel(logging.CRITICAL)
     try:
-        with Session(get_engine()) as source:rows=run(source,args.account_id)
+        with Session(get_engine()) as source:rows=run(source,args.account_id,args.checks)
     except (ebay.EbayError,ValueError,SQLAlchemyError):
         print(json.dumps({'success':False,'reason':'Check backend eBay configuration and encryption key.'}))
         return 1

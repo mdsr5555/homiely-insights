@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Reuse the existing eBay Production keyset with REST-only read-only connectivity probes:
+  Inventory/Offers listings and Fulfillment orders. Add sell.inventory.readonly consent,
+  retain old token scopes during refresh, and allow individually selected diagnostic checks.
+  OAuth grants and callback verification make one attempt; authentication/quota failures
+  stop immediately. Legacy listing imports, mappings, sales and other channels are preserved.
+  No additional migration; existing migration 0034 remains required. Live tests need server
+  credentials; no production configuration changes or restarts were performed.
+
 - Verify seller OAuth using a one-order REST Fulfillment read, removing mandatory Trading
   GetUser and its 518 quota blocker. Server keysets override saved UI credentials;
   EBAY_RUNAME is distinct from an optional HTTPS EBAY_REDIRECT_URI callback. Configuration

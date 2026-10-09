@@ -824,3 +824,13 @@ exercise application OAuth, seller credentials/access, one-item listings, small 
 order pages/historical window and ephemeral sales parsing. Existing listing API and sales
 model remain intact. Live acceptance needs server credentials; production is not deployed
 and requires explicit approval. Setup/test/release/rollback instructions: docs/EBAY.md.
+
+### Existing eBay Production keyset: REST diagnostic follow-up
+
+Reuse the existing keyset (no replacement required). REST-only connectivity probes now
+cover Inventory/Offers and Fulfillment, with selectable A-F checks to avoid repeated calls.
+Seller consent includes inventory read-only; old refresh tokens retain original scopes.
+OAuth code exchange and callback verification use one attempt. Existing legacy listing
+imports, mappings, sales and Amazon/TikTok behavior are preserved. No additional migration;
+0034 remains required. Live API tests await secure server credentials; no production .env,
+services, main branch or marketplace listings are changed. Instructions: docs/EBAY.md.

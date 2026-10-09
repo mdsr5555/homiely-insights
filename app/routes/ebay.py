@@ -139,7 +139,7 @@ def callback(request:Request,code:str='',state:str='',error:str='',db:Session=De
         tokens=service.token_grant(expected['environment'],dict(grant_type='authorization_code',code=code,redirect_uri=config.ebay_oauth_runame),db=db)
         if not tokens.get('access_token') or not tokens.get('refresh_token'):raise service.EbayError('eBay did not return seller OAuth credentials. Start authorisation again.')
         temp=EbayAccount(environment=expected['environment'],tokens=service.seal(tokens),token_expires=datetime.now(UTC)+timedelta(seconds=int(tokens['expires_in'])))
-        service.Client(db,temp).verify_seller()
+        service.Client(db,temp,attempts=1).verify_seller()
         account=db.get(EbayAccount,expected['account_id']) if expected['account_id'] else None
         if expected['account_id'] and account is None:raise service.EbayError('The selected connection no longer exists.')
         if account is None:account=EbayAccount();db.add(account)

@@ -1889,5 +1889,12 @@ verifies seller access with REST Fulfillment (limit 1); Trading GetUser is not r
 Reconnect the selected existing connection as the same seller to retain its history; a
 new connection has no fabricated seller identity. Migration 0034 preserves existing data
 and permits absent identity. See [exact secure dev probes and approval-gated production
-preparation/rollback](EBAY.md#new-production-keyset-test-on-dev-first). Live tests remain
+preparation/rollback](EBAY.md#existing-production-keyset-test-on-dev-first). Live tests remain
 pending without real seller credentials; application authentication alone is insufficient.
+
+The eBay REST diagnostics reuse the existing Production keyset. Request base, fulfillment
+read-only and inventory read-only scopes; reauthorise the same seller once for the additional
+Inventory scope. Select individual checks with `--checks A`, `--checks D`, or `--checks E F`
+to avoid repeating probes. Listings use REST Inventory/Offers in diagnostics; an empty
+Inventory response does not mean legacy listings are absent. Existing import mappings and
+history remain intact. OAuth grants and connection verification use a single attempt.
