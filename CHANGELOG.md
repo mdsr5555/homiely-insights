@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Correct order planning to omit specification inputs; retain production requirements.
+  Use combined amount/unit payment controls, persist percentage labelling fees, and validate
+  deposits (including explicit zero) and lead time with specific messages. Fix Incoterm and
+  attachment required markers. Restore all five Stock sales columns and channel status rows.
+- Administrator eBay setup wizard: HTTPS-only encrypted developer configuration, masked
+  editing, official OAuth continuation and reconnect/disconnect preserving history. Migration
+  0033 adds encrypted configuration and an amount-defaulted order labelling fee mode.
+  Server-only encryption key and live seller authorisation remain required; see docs/EBAY.md.
+
 - Automatic Products search/filters; compact shipment and order fees; product specifications
   optional during planning and required/prefilled at production; planning attachments hidden;
   required supplier marker, field-specific browser validation and safe server error fallback.

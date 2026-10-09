@@ -211,7 +211,7 @@ def test_order_activity_logs_who_changed_what(logged_in, db):
     supplier = add_supplier(db)
     order = make_order(db, supplier, orange, 100)
     data = order_form(supplier, [(orange, 120, "2.5"), (orange_fr, 10, "3")], currency="CNY", order_date="2026-10-01",
-                      expected_ready_date="2026-11-15", deposit_value="", notes="Thicker fabric")
+                      expected_ready_date="2026-11-15", deposit_value="0", notes="Thicker fabric")
     response = logged_in.post(f"/orders/{order.id}/edit", data=data, follow_redirects=False)
     assert response.status_code == 303, unescape(response.text)
     logged_in.post(f"/orders/{order.id}/attachments", files=[("attachments", ("label.png", PNG, "image/png"))])

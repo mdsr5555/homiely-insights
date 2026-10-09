@@ -22,6 +22,7 @@ document.querySelectorAll('[data-auto-filters]').forEach(form => {
 });
 document.querySelectorAll('form[method="post"]').forEach(form => {
   form.querySelectorAll('input[required],select[required],textarea[required]').forEach(field => {
+    if (['radio','checkbox','file','hidden'].includes(field.type)) return;
     const title=field.closest('label')?.querySelector('span');
     if (title && !title.textContent.includes('*')) { const star=document.createElement('span');star.className='text-red-600';star.setAttribute('aria-hidden','true');star.textContent=' *';title.append(star); }
   });
@@ -33,7 +34,7 @@ document.querySelectorAll('form[method="post"]').forEach(form => {
     if (!note) { note = document.createElement('p'); note.dataset.fieldError = ''; note.className = 'text-xs text-red-700 mt-1'; note.setAttribute('role','alert'); field.parentElement.append(note); }
     const line = field.closest('[data-line], [data-leg]');
     const index = line ? [...form.querySelectorAll(line.matches('[data-line]') ? '[data-line]' : '[data-leg]')].indexOf(line) + 1 : 0;
-    note.textContent = (index ? (line.matches('[data-line]') ? 'Product line ' : 'Destination ') + index + ': ' : '') + (field.validity.valueMissing ? label(field) + ' is required.' : field.validationMessage);
+    note.textContent = (index ? (line.matches('[data-line]') ? 'Product line ' : 'Destination ') + index + ': ' : '') + (field.validity.valueMissing ? (field.dataset.requiredMessage || label(field) + ' is required.') : field.validationMessage);
   }, true);
   form.addEventListener('input', event => { if (event.target.validity?.valid) { event.target.removeAttribute('aria-invalid'); event.target.parentElement.querySelector('[data-field-error]')?.remove(); } });
   const supplier = form.querySelector('[name="supplier_id"]');
@@ -58,14 +59,6 @@ document.querySelectorAll('form[method="post"]').forEach(form => {
     else if (/supplier/i.test(message)) form.querySelector('#supplier-button')?.focus();
   }
 });
-function salesPeriod() {
-  const selector=document.querySelector('[data-sales-period]');
-  if (!selector) return;
-  document.querySelectorAll('[data-sales-days]').forEach(cell => { cell.hidden=cell.dataset.salesDays!==selector.value; });
-}
-document.addEventListener('change',event => { if(event.target.matches('[data-sales-period]')) salesPeriod(); });
-document.addEventListener('htmx:afterSwap',salesPeriod);
-salesPeriod();
 document.querySelectorAll('[data-inline-submit]').forEach(form => {
   form.addEventListener('submit',async event => {
     event.preventDefault();

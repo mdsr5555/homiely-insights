@@ -12,7 +12,8 @@ Both contain the same existing clauses and details. Downloads are generated in m
 they no longer depend on writing new files to the uploads volume. Previous saved attachments
 remain available. If PDF fails, Word can still be downloaded separately.
 
-Product name, colour, size and material are required when creating or editing an order.
+Initial order planning does not show Product name, colour, size or material inputs.
+These are required when moving to Production or editing production specifications.
 The catalogue fills these where available; you can edit them and complete missing details.
 Move to production shows PO number, supplier, order date and currency in one desktop row.
 
@@ -300,8 +301,10 @@ Each card shows:
 - **Forecast (90 days)**: units expected to sell in the next 90 days, allowing for the season,
   with a **High / Medium / Low confidence** badge (explained below).
 - **Units sold**: a small table with a row per sales channel (Amazon, eBay, TikTok Shop)
-  and columns 7d · 30d · 3m · 6m · 1y (today included). eBay and TikTok Shop show 0 in grey
-  until they're connected. All channels together drive the forecast and status.
+  and all five columns 7D · 30D · 3M · 6M · 1Y visible together (today included).
+  Unconnected channels show **Not configured yet**; connected eBay accounts awaiting their
+  first sales import show **Not synced yet**. Incomplete or ambiguous eBay periods show a
+  dash, not zero. Amazon calculations and forecasts retain their existing rules.
 
 There are deliberately no totals across SKUs, because adding up different products doesn't
 mean anything useful. Hover over (or press and hold) any small label to see its full name.
@@ -1818,7 +1821,7 @@ shipments and original marketplace SKU fields are retained; new product identity
 survive edits and mapping changes. Material/colour/size, commercial terms and carton checks
 remain on the existing order/shipment forms. These are supplier orders, not customer orders.
 Amazon customer-sales aggregates also capture the mapped product while retaining original
-SKU/date/channel information; the application has no live eBay customer-order ingestion.
+SKU/date/channel information; separate eBay API ingestion is now implemented (see EBAY.md), with live seller authorisation still required.
 
 Migration **0031** preserves prior catalogue data, introduces groups and master visibility,
 and creates compatible operational references. Historical family names become optional
@@ -1829,8 +1832,8 @@ that the old sync merged; run the normal listings sync for known regional observ
 Manual eBay CSV import remains available under Review links: UTF-8, 2 MB/1,000 rows;
 required headers `provider,region,seller_account,marketplace_sku,listing_identifier`;
 optional `variation_identifier,title,observed_gtin,price,currency,listing_status,master_sku`.
-Invalid rows roll back the whole import; CSV cannot replace confirmed links. No marketplace
-writes or new API credentials are introduced. eBay API sync, image binary uploads and stock
+Invalid rows roll back the whole import; CSV cannot replace confirmed links. These legacy manual tools do not write to marketplaces. Separate eBay API sync and secure
+developer setup are now available under eBay Products; image binary uploads and stock
 publishing remain future work. Administrators manage products/links; read-only users view;
 Inventory Manager access to other modules is unchanged and Returns remains restricted.
 

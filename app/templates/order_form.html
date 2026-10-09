@@ -86,25 +86,19 @@
   <fieldset {{ 'disabled' if locked }} class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4 min-w-0">
     <h2 class="sm:col-span-2 lg:col-span-4 text-lg font-semibold">Payments</h2>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Labelling fee</span>
-      <span class="relative mt-1 block max-w-48"><span data-currency-symbol class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-sm text-slate-500">$</span>
-        <input id="labelling_fee" name="labelling_fee" value="{{ h.labelling_fee or '0' }}" type="number" min="0" step="0.01" inputmode="decimal" data-fee
-               class="{{ input }} !mt-0 pl-7"></span></label>
-    <div class="min-w-0">
-      <span class="text-sm text-slate-600">Platform fee (e.g. Alibaba)</span>
-      <div class="mt-1 flex gap-2 max-w-64">
-        <span class="relative flex-1 min-w-0">
-          <span data-platform-unit class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-sm text-slate-500">{{ '%' if h.platform_fee_type == 'percent' else symbols.get(h.currency, '$') }}</span>
-          <input id="platform_fee" name="platform_fee" value="{{ h.platform_fee or '0' }}" type="number" min="0" step="0.01" inputmode="decimal" data-fee
-                 class="{{ input }} !mt-0 pl-7" aria-label="Platform fee"></span>
-        <select id="platform_fee_type" name="platform_fee_type" class="{{ input }} !mt-0 !w-auto" aria-label="Platform fee as">
-          <option value="amount" {{ 'selected' if h.platform_fee_type != 'percent' }}>{{ symbols.get(h.currency, '$') }}</option>
-          <option value="percent" {{ 'selected' if h.platform_fee_type == 'percent' }}>%</option>
-        </select>
-      </div>
-      <span class="block text-xs text-slate-500 mt-0.5">% of the goods total, or a fixed amount: <strong id="platform-amount" class="tabular-nums">–</strong></span>
-    </div>
+      <span class="mt-1 flex rounded-lg border border-slate-300 overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500">
+        <input id="labelling_fee" name="labelling_fee" value="{{ h.labelling_fee }}" type="number" min="0" step="0.01" inputmode="decimal" data-fee aria-label="Labelling fee" class="w-full min-w-0 px-3 py-2 text-base sm:text-sm border-0 tabular-nums">
+        <select id="labelling_fee_type" name="labelling_fee_type" aria-label="Labelling fee as" class="w-20 shrink-0 px-2 text-base sm:text-sm bg-slate-50 border-0 border-l border-slate-300"><option value="amount" {{ 'selected' if h.labelling_fee_type != 'percent' }}>USD</option><option value="percent" {{ 'selected' if h.labelling_fee_type == 'percent' }}>%</option></select>
+      </span>
+    </label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Platform fee</span>
+      <span class="mt-1 flex rounded-lg border border-slate-300 overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500">
+        <input id="platform_fee" name="platform_fee" value="{{ h.platform_fee }}" type="number" min="0" step="0.01" inputmode="decimal" data-fee aria-label="Platform fee" class="w-full min-w-0 px-3 py-2 text-base sm:text-sm border-0 tabular-nums">
+        <select id="platform_fee_type" name="platform_fee_type" aria-label="Platform fee as" class="w-20 shrink-0 px-2 text-base sm:text-sm bg-slate-50 border-0 border-l border-slate-300"><option value="amount" {{ 'selected' if h.platform_fee_type != 'percent' }}>USD</option><option value="percent" {{ 'selected' if h.platform_fee_type == 'percent' }}>%</option></select>
+      </span>
+    </label>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Sample cost</span>
-      <span class="relative mt-1 block max-w-48"><span data-currency-symbol class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-sm text-slate-500">$</span>
+      <span class="relative mt-1 block"><span data-currency-symbol class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-sm text-slate-500">$</span>
         <input id="sample_cost" name="sample_cost" value="{{ h.sample_cost }}" type="number" min="0" step="0.01" inputmode="decimal" data-fee placeholder="N/A"
                class="{{ input }} !mt-0 pl-7"></span>
       </label>
@@ -119,21 +113,12 @@
       <div class="flex justify-between gap-2" id="breakdown-sample-row"><span>Sample cost</span><span id="breakdown-sample">–</span></div>
       <div class="flex justify-between gap-2 font-semibold border-t border-slate-200 pt-0.5"><span>Order total</span><span id="total-value">–</span></div>
     </div>
-    <div class="min-w-0">
-      <span class="text-sm text-slate-600">Deposit</span>
-      <div class="mt-1 flex gap-2 max-w-64">
-        <span class="relative flex-1 min-w-0">
-          <span data-deposit-unit class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-sm text-slate-500">{{ '%' if h.deposit_type != 'amount' else symbols.get(h.currency, '$') }}</span>
-          <input id="deposit_value" name="deposit_value" value="{{ h.deposit_value }}" type="number" min="0" step="0.01" inputmode="decimal"
-                 class="{{ input }} !mt-0 pl-7" aria-label="Deposit">
-        </span>
-        <select id="deposit_type" name="deposit_type" class="{{ input }} !mt-0 !w-auto" aria-label="Deposit as">
-          <option value="percent" {{ 'selected' if h.deposit_type != 'amount' }}>%</option>
-          <option value="amount" {{ 'selected' if h.deposit_type == 'amount' }}>Amount</option>
-        </select>
-      </div>
-      <span class="block text-xs text-slate-500 mt-0.5">Deposit: <strong id="deposit-amount" class="tabular-nums">–</strong></span>
-    </div>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Deposit <span class="text-red-600" aria-hidden="true">*</span></span>
+      <span class="mt-1 flex rounded-lg border border-slate-300 overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500">
+        <input id="deposit_value" name="deposit_value" data-required-message="Deposit amount or percentage is required before generating the Supplier Agreement." value="{{ h.deposit_value }}" type="number" min="0" step="0.01" inputmode="decimal" required aria-label="Deposit" class="w-full min-w-0 px-3 py-2 text-base sm:text-sm border-0 tabular-nums">
+        <select id="deposit_type" name="deposit_type" aria-label="Deposit as" class="w-20 shrink-0 px-2 text-base sm:text-sm bg-slate-50 border-0 border-l border-slate-300"><option value="amount" {{ 'selected' if h.deposit_type != 'percent' }}>USD</option><option value="percent" {{ 'selected' if h.deposit_type == 'percent' }}>%</option></select>
+      </span><span class="block text-xs text-slate-500 mt-1">Deposit: <strong id="deposit-amount"></strong></span>
+    </label>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Deposit paid on</span>
       {{ date_input("deposit_paid_date", h.deposit_paid_date, input, id="deposit_paid_date") }}</label>
     <div class="min-w-0">
@@ -183,8 +168,8 @@
       <input name="port_of_loading" value="{{ h.port_of_loading }}" maxlength="100" placeholder="e.g. Ningbo" class="{{ input }}">
     </label>
     <div class="grid gap-3 sm:grid-cols-2">
-      <label class="block min-w-0"><span class="text-sm text-slate-600">Production lead time (days from the deposit)</span>
-        <input id="lead_time_days" name="lead_time_days" value="{{ h.lead_time_days }}" type="number" min="1" max="365" step="1" inputmode="numeric" placeholder="e.g. 30" class="{{ input }}">
+      <label class="block min-w-0"><span class="text-sm text-slate-600">Production lead time (days from the deposit) <span class="text-red-600" aria-hidden="true">*</span></span>
+        <input id="lead_time_days" name="lead_time_days" value="{{ h.lead_time_days }}" data-required-message="Production lead time is required." required aria-label="Production lead time" type="number" min="1" max="365" step="1" inputmode="numeric" placeholder="e.g. 30" class="{{ input }}">
         <span class="block text-xs text-slate-500 mt-0.5">The expected ready date is the deposit paid date plus these days.</span></label>
     {# Worked out, not typed: deposit paid date + production lead time (below), or an estimate
        from the order date until the deposit is paid. Updates as you type. #}
@@ -274,12 +259,13 @@
     });
     document.getElementById("total-units").textContent = units.toLocaleString("en-GB");
     // The order total (and so the deposit and balance) includes the fees.
-    const labelling = num(document.getElementById("labelling_fee"));
+    const labellingValue = num(document.getElementById("labelling_fee"));
+    const labelling = document.getElementById("labelling_fee_type").value === "percent" ? total * labellingValue / 100 : labellingValue;
     // The platform fee: a fixed amount, or a % of the goods total.
     const platformValue = num(document.getElementById("platform_fee"));
     const platformPercent = document.getElementById("platform_fee_type").value === "percent";
     const platform = platformPercent ? Math.round(total * Math.min(platformValue, 100)) / 100 : platformValue;
-    document.getElementById("platform-amount").textContent = money(platform);
+
     document.getElementById("goods-value").textContent = money(total);
     document.getElementById("breakdown-goods").textContent = money(total);
     document.getElementById("breakdown-labelling").textContent = money(labelling);
@@ -334,11 +320,9 @@
   function symbolsUpdate() {
     const symbol = symbols[currency.value] || "";
     form.querySelectorAll("[data-currency-symbol]").forEach((s) => { s.textContent = symbol; });
-    const unit = form.querySelector("[data-deposit-unit]");
-    if (unit) unit.textContent = document.getElementById("deposit_type").value === "percent" ? "%" : symbol;
-    const feeType = document.getElementById("platform_fee_type");
-    feeType.options[0].textContent = symbol || "$";
-    form.querySelector("[data-platform-unit]").textContent = feeType.value === "percent" ? "%" : symbol;
+    ['labelling_fee_type','platform_fee_type','deposit_type'].forEach(id => {
+      document.getElementById(id).querySelector('[value=amount]').textContent = currency.value || 'USD';
+    });
   }
   form.addEventListener("change", symbolsUpdate);
   document.getElementById("add-line").addEventListener("click", () => setTimeout(symbolsUpdate));

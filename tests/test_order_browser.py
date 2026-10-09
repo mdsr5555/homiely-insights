@@ -40,6 +40,7 @@ def test_upload_selection_removal_validation_and_progress(browser_page, db):
     order = bread_baskets(db)
     page = browser_page
     page.goto(f"http://localhost/orders/{order.id}")
+    assert page.locator('#drop-zone .text-red-600').count()==0
     page.locator("#upload-input").set_input_files([
         {"name": "label.png", "mimeType": "image/png", "buffer": PNG},
         {"name": "other.png", "mimeType": "image/png", "buffer": PNG},
@@ -130,9 +131,8 @@ def test_refined_weights_inheritance_and_attributes_desktop_mobile(browser_page,
     page.goto('http://localhost/orders/new')
     page.locator('[data-picker-button]').first.click()
     page.locator(f'[data-value="{sku.id}"]').first.click()
-    assert page.locator('[name=line_material]').input_value()=='Rattan'
-    assert page.locator('[name=line_name]').input_value()==sku.title
-    assert page.locator('[name=line_material]').get_attribute('required') is None
+    for name in ['name','material','colour','size']:
+        assert page.locator(f'[name=line_{name}]').count()==0
     page.goto(f'http://localhost/orders/{order.id}/edit')
     assert page.locator('[name=line_material]').evaluate_all('(fields)=>fields.every(field=>field.required)')
     for width in [360,1280]:

@@ -242,7 +242,8 @@ def checklist(order: PurchaseOrder, company: CompanyProfile | None) -> list[Chec
     checks.append(Check("Every line: product name, colour, size and material", not gaps, "; ".join(gaps), edit))
     unpriced = [line.display_sku for line in order.lines if line.unit_price is None]
     checks.append(Check("Every line: unit price", not unpriced, ", ".join(unpriced), edit))
-    checks.append(Check("Deposit", order.deposit_value is not None, "", edit))
+    checks.append(Check("Deposit", order.deposit_value is not None,
+                        "Deposit amount or percentage is required before generating the Supplier Agreement." if order.deposit_value is None else "", edit))
     checks.append(Check("Production lead time", bool(order.lead_time_days), "", edit))
     if order.incoterm == "FOB":
         checks.append(Check("Port of loading (FOB)", bool((order.port_of_loading or "").strip()), "", edit))
@@ -351,6 +352,8 @@ def build(order: PurchaseOrder, company: CompanyProfile | None, terms: Terms) ->
         raise AgreementError("DDP agreement template coming soon: this one is for EXW and FOB orders.")
     checks = checklist(order, company)
     if not ready(checks):
+        if order.deposit_value is None:
+            raise AgreementError("Deposit amount or percentage is required before generating the Supplier Agreement.")
         missing = [c.label for c in checks if not (c.ok or c.warning)]
         raise AgreementError("Not ready: " + "; ".join(missing) + ".")
     company = company or CompanyProfile()
@@ -362,7 +365,7 @@ def build(order: PurchaseOrder, company: CompanyProfile | None, terms: Terms) ->
     # ---- figures, once, from the data, and checked
     line_totals = [line.line_total for line in lines]
     goods = sum(line_totals, Decimal("0"))
-    labelling, platform, sample = order.labelling_fee or Decimal("0"), order.platform_fee_amount, order.sample_cost
+    labelling, platform, sample = order.labelling_fee_amount, order.platform_fee_amount, order.sample_cost
     total = goods + labelling + platform + (sample or Decimal("0"))
     deposit, balance = order.deposit_amount, order.balance_amount
     if goods != order.goods_total or total != order.total_value:

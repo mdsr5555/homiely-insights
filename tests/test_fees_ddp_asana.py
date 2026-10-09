@@ -46,7 +46,7 @@ def test_fees_add_to_the_order_total_deposit_and_balance(logged_in, db):
     submit = f"/orders/{order.id}/submit"
     html = logged_in.get(submit).text
     assert 'name="labelling_fee" value="0"' in html and 'name="platform_fee" value="0"' in html
-    assert "Rarely used" not in html and "Platform fee (e.g. Alibaba)" in html
+    assert "Rarely used" not in html and "Platform fee" in html
 
     for fields, message in [
         ({"labelling_fee": "-1"}, "Labelling fee can't be negative."),

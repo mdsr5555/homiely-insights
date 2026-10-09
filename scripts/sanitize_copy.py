@@ -16,7 +16,7 @@ from sqlalchemy import func, select, update
 from app.config import get_settings
 from app.db import session_scope
 from app.models import PurchaseOrder, User
-from app.ebay_models import EbayAccount, EbaySyncRun
+from app.ebay_models import EbayAccount, EbaySyncRun, EbayConfiguration
 
 
 def sanitize() -> str:
@@ -33,6 +33,7 @@ def sanitize() -> str:
         )
         # Copied integration data remains available, but production credentials/jobs do not.
         session.execute(update(EbayAccount).values(tokens='',status='reconnect_required'))
+        session.query(EbayConfiguration).delete()
         session.execute(update(EbaySyncRun).where(EbaySyncRun.status.in_(['queued','running'])).values(status='failed',error='Environment copy: reconnect before syncing.'))
     return f"{settings.app_env}: {users} account(s) mail-blocked; {linked} order(s) unlinked from Asana."
 

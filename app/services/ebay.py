@@ -10,7 +10,8 @@ import requests
 from cryptography.fernet import Fernet
 from sqlalchemy import select
 from app.config import get_settings
-from app.ebay_models import EbayAccount, EbayListing, EbayVariation, EbayMapping, EbayOrder, EbayOrderLine, EbaySyncRun
+from app.ebay_models import EbayAccount, EbayListing, EbayVariation, EbayMapping, EbayOrder, EbayOrderLine, EbaySyncRun, EbayConfiguration
+from pydantic import SecretStr
 
 log = logging.getLogger(__name__)
 SCOPES = 'https://api.ebay.com/oauth/api_scope https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly'
@@ -46,16 +47,25 @@ def unseal(value):
 def host(environment):
     return 'api.ebay.com' if environment=='production' else 'api.sandbox.ebay.com'
 
-def authorization_url(state):
+def configuration(db=None):
     settings=get_settings()
-    if not settings.ebay_configured:
-        raise EbayError('Configure eBay developer credentials, RuName and encryption key first.')
+    row=db.get(EbayConfiguration,1) if db is not None else None
+    if row:
+        data=unseal(row.credentials)
+        return settings.model_copy(update=dict(ebay_client_id=SecretStr(data['client_id']),
+            ebay_client_secret=SecretStr(data['client_secret']),ebay_redirect_uri=data['runame'],ebay_environment=data['environment']))
+    return settings
+
+def authorization_url(state, db=None):
+    settings=configuration(db)
     cipher()
+    for value,label in [(settings.ebay_client_id.get_secret_value(),'eBay Client ID'),(settings.ebay_client_secret.get_secret_value(),'eBay Client Secret'),(settings.ebay_redirect_uri,'eBay RuName')]:
+        if not value.strip():raise EbayError(label+' is required. Open eBay connection setup.')
     auth='auth.ebay.com' if settings.ebay_environment=='production' else 'auth.sandbox.ebay.com'
     return 'https://'+auth+'/oauth2/authorize?'+urlencode(dict(client_id=settings.ebay_client_id.get_secret_value(),redirect_uri=settings.ebay_redirect_uri,response_type='code',scope=SCOPES,state=state))
 
-def token_grant(environment, data):
-    settings=get_settings()
+def token_grant(environment, data, db=None):
+    settings=configuration(db)
     for attempt in range(3):
         try:
             response=requests.post('https://'+host(environment)+'/identity/v1/oauth2/token',
@@ -70,10 +80,12 @@ def token_grant(environment, data):
         raise EbayAuthorizationError('eBay authorisation failed. Check configuration or reconnect the seller account.')
 
 def access_token(db, account):
+    if account.status in ('disconnected','reconnect_required'):
+        raise EbayError('Reconnect the eBay account before syncing.')
     tokens=unseal(account.tokens)
     if utc(account.token_expires)<=datetime.now(UTC)+timedelta(minutes=5):
         try:
-            fresh=token_grant(account.environment,dict(grant_type='refresh_token',refresh_token=tokens['refresh_token'],scope=SCOPES))
+            fresh=token_grant(account.environment,dict(grant_type='refresh_token',refresh_token=tokens['refresh_token'],scope=SCOPES),db=db)
         except EbayAuthorizationError:
             account.status='reconnect_required';db.commit();raise
         tokens.update(fresh);account.tokens=seal(tokens)
@@ -84,7 +96,7 @@ def access_token(db, account):
 class Client:
     def __init__(self, db, account):
         self.db,self.account=db,account
-        if account.environment!=get_settings().ebay_environment:
+        if account.environment!=configuration(db).ebay_environment:
             raise EbayError('This account belongs to a different eBay environment. Select the matching environment or reconnect.')
 
     def request(self, method, path, **kwargs):
@@ -283,7 +295,9 @@ def sync(db, run, client=None):
 
 def sales(db, product_ids, today, periods):
     result={p:{days:None for days in periods} for p in product_ids}
-    accounts=list(db.scalars(select(EbayAccount).where(EbayAccount.environment==get_settings().ebay_environment)))
+    try:environment=configuration(db).ebay_environment
+    except EbayError:return result,'eBay secure configuration needs attention. Ask an administrator to open eBay setup.'
+    accounts=list(db.scalars(select(EbayAccount).where(EbayAccount.environment==environment)))
     if not accounts:return result, 'eBay not synced. Connect an account and import sales.'
     linked_products=set(db.scalars(select(EbayMapping.product_id).join(EbayVariation).join(EbayListing).where(EbayListing.account_id.in_([a.id for a in accounts]),EbayMapping.product_id.in_(product_ids))))
     boundary=datetime.combine(today+timedelta(days=1),datetime.min.time(),tzinfo=UTC)
@@ -302,3 +316,9 @@ def sales(db, product_ids, today, periods):
             elif product not in linked_products:warnings.add('Products without confirmed eBay mappings show Unavailable.')
             elif any(line.ambiguous for line in relevant):warnings.add('Refund or cancellation quantities require reconciliation; affected totals are unavailable.')
     return result,' '.join(sorted(warnings))
+
+def reporting_status(db):
+    try:environment=configuration(db).ebay_environment
+    except EbayError:return 'Not synced yet'
+    accounts=list(db.scalars(select(EbayAccount).where(EbayAccount.environment==environment,EbayAccount.status=='connected')))
+    return 'Not configured yet' if not accounts else ('Not synced yet' if any(not a.sales_synced_at for a in accounts) else '')

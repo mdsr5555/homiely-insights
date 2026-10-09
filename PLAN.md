@@ -804,3 +804,11 @@ Migration 0032 adds independent eBay account/listing/variation/mapping/order/lin
 OAuth, encrypted credentials, manual mapping, backfill, incremental reconciliation and Stock
 reporting are implemented. Local tests use mock APIs; live developer setup and seller
 authorisation remain required. Part A reuses existing form workflows and calculations.
+
+Corrections: planning omits specification inputs entirely; production retains required final
+snapshots. Payment amount/unit controls reuse shipment styling, with a persisted labelling
+fee mode and valid zero deposits. Required stars belong on field/group labels, not radios or
+uploads. Stock again shows all five existing periods simultaneously, with separate channel
+states. Administrator eBay setup now stores encrypted developer credentials (migration 0033)
+and continues to official seller OAuth. The encryption key stays server-managed; no live
+TikTok integration or physical inventory deduction is introduced.

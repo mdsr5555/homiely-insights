@@ -5,6 +5,22 @@ mocked official responses and isolated databases. No live connection has been cl
 
 ## Setup
 
+Administrators now open **Products > eBay Products > Connect eBay account / Setup**.
+The two-step wizard saves the developer configuration, then starts official seller OAuth.
+Client ID, Client Secret and RuName can be entered there over HTTPS; stored values are
+masked, and blank fields keep the saved values. The configuration is encrypted in the
+database and shared by the web process and worker; it overrides the equivalent environment
+variables. Changing it requires seller reconnection. No password, seller token or encryption
+key is requested in the browser. Configuration requires the existing administrator mapping
+permission, an authenticated HTTPS session and a single-use setup nonce.
+
+The server administrator must still configure a valid **EBAY_TOKEN_KEY** for both web and
+worker. Without it, the wizard disables credential entry and explains the server setup.
+The key never appears in a browser response. Keep separate keys per deployed environment.
+`EBAY_SYNC_ENABLED` remains a server-managed opt-in for scheduled synchronisation.
+Disconnect clears local seller tokens and pending jobs while retaining listings, mappings,
+orders and sales history. Seller authorisation can also be revoked in eBay account settings.
+
 Create an eBay developer keyset for the intended environment. Configure its OAuth RuName
 with the HTTPS accepted URL `https://<this-environment-host>/ebay/callback`, and a declined
 URL returning to `/ebay`. Complete eBay's production keyset activation and marketplace account deletion notification
@@ -85,13 +101,43 @@ units with a written evidence/reason; no quantity is inferred from prices or ref
 Repeated evidence preserves that confirmation; changed refund/cancellation evidence reopens
 reconciliation. Ambiguous cancellation states are handled in the same conservative way.
 
-Stock uses the existing 7/30/90/180/365-day reporting windows, displayed as 7D/30D/3M/6M/1Y,
-with one selector defaulting to 30D for all channel columns. eBay uses original order dates
+Stock uses the existing 7/30/90/180/365-day reporting windows, displayed simultaneously as
+7D/30D/3M/6M/1Y in separate Amazon, eBay and TikTok Shop rows. eBay uses original order dates
 and UTC boundaries, aggregates confirmed mapped identities, and keeps channel values separate.
 Current-day totals are through the last successful sync. Missing/stale coverage, unlinked master products, unmapped
 positive sales or ambiguous quantities show Unavailable instead of misleading zeros.
 Sandbox and production sales are isolated; only the configured environment and UK marketplace
 contribute. Amazon sales/forecast calculations and physical stock remain unchanged.
+Unconnected marketplaces show one five-column **Not configured yet** cell. Connected
+accounts without a successful sales import show **Not synced yet**. Incomplete eBay periods
+show a dash with an explanatory tooltip; verified zero sales still show zero. TikTok Shop
+has no live integration or synthetic sales. Existing persistent DailySales channel keys and
+master/listing relationships support future channel reporting without changing Amazon tables.
+
+## Order corrections and migration 0033
+
+Initial planning forms omit all four specification inputs. Production retains required,
+prefilled, editable product name, colour, size and material; existing snapshots are retained.
+Order labelling fee, platform fee and deposit now use the shipment combined amount/unit
+control, with a right-hand USD/% selector and no duplicated symbols. Labelling and platform
+percentage fees use the goods total; fixed fees, deposit and balance calculations retain
+their existing rules. Non-USD orders display their selected currency for fixed amounts.
+Deposit mode/value are saved independently, including an explicit zero. Missing deposit
+entries receive the specific agreement message, and missing lead time receives its own error.
+Incoterm uses one required marker on its legend, and upload controls have no required star.
+
+Migration **0033** adds `ebay_configuration` (encrypted credentials, update timestamp) and
+`purchase_orders.labelling_fee_type`, defaulting existing orders to `amount`. No historical
+deposit, specification, attachment or sales values are rewritten. Downgrading drops developer
+configuration and the new fee mode; review percentage orders before rolling back. Environment
+copy sanitisation also removes copied developer configuration. Existing migration 0032 remains
+required. Server deployment applies migrations before starting the updated application.
+
+Correction files: order line/form templates and routes, models, agreement/Asana/activity
+services; shared forms script and sales macro; Stock route/template; eBay models/service,
+routes, product/setup templates and worker jobs; copy sanitisation; migration 0033; regression
+tests, GUIDE.md, PLAN.md and CHANGELOG.md. Live credentials and seller authorisation remain
+external acceptance steps.
 
 ## Database and files
 
@@ -138,12 +184,8 @@ scripts/deploy.sh dev
 scripts/test.sh dev
 ```
 
-Validation before review: the full Windows suite passed 604 tests (including browser checks),
-with three intentional skips and two POSIX-only tests deselected. The latest OAuth nonce
-replay and eBay coverage checks passed in the focused eBay suite. Linux CI separately
-checks tests, PostgreSQL migration upgrade/downgrade and image/security checks.
-
-Final focused verification: 31 eBay and browser checks passed after the required-field
-markers, safe error fallback and immutable seller identity safeguards.
-The final eBay-only run passed 25 tests, including transient token-refresh retries and
-UK marketplace isolation.
+Correction verification: 164 affected regression and browser checks passed, including
+order/agreement persistence and all five sales columns. Nine dedicated correction tests
+also passed after server-side setup nonce replay protection was added. Python modules compile
+successfully. CI verifies the final full regression suite, PostgreSQL upgrade/downgrade,
+security and the production image before review. Live seller acceptance remains pending.

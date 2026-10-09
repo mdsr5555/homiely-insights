@@ -29,6 +29,12 @@ from app.templating import templates
 
 router = APIRouter(dependencies=[Depends(current_user)])
 
+def channel_states(db):
+    from app.services.ebay import reporting_status
+    amazon_synced=db.scalar(select(DailySales.id).where(DailySales.channel=='amazon').limit(1))
+    return dict(amazon='' if amazon_synced or last_sync(db,'sync_sales')['success'] else 'Not synced yet',
+                ebay=reporting_status(db),tiktok='Not configured yet')
+
 SORTS = {"low": "Low stock first", "best": "Best selling first"}
 BEST_SELLING_DAYS = 30
 
@@ -86,6 +92,7 @@ def legacy_stock_page(request: Request, q: str = "", sort: str = "low", db: Sess
         {
             "cards": cards,
             "sales_by_channel": sales_by_channel(db, ids, today),
+            "channel_states": channel_states(db),
             "forecast_days": STOCK_TAB_FORECAST_DAYS,
             "shared": shared_fnskus(db),
             "sync": last_sync(db),
@@ -164,4 +171,4 @@ def stock_page(request:Request,q:str='',sort:str='low',view:str='',db:Session=De
     if sort=='best':cards.sort(key=lambda card:(-sum((v[BEST_SELLING_DAYS] or 0) for v in master_sales[card['master'].id].values()),card['sku'].seller_sku))
     else:cards.sort(key=lambda card:(card['status'].days_left is None,card['status'].days_left or 0,card['sku'].seller_sku))
     return templates.TemplateResponse(request,'stock.html',dict(cards=cards,sales_by_channel=master_sales,forecast_days=STOCK_TAB_FORECAST_DAYS,
-        shared={},ebay_warning=ebay_warning,sync=last_sync(db),q=q,sort=sort,sorts=SORTS,any_ticked=bool(products) or bool(q),exceptions=False,unmapped_count=len(unmapped_skus(db)),pool_conflicts=len(conflicts)))
+        shared={},channel_states=channel_states(db),ebay_warning=ebay_warning,sync=last_sync(db),q=q,sort=sort,sorts=SORTS,any_ticked=bool(products) or bool(q),exceptions=False,unmapped_count=len(unmapped_skus(db)),pool_conflicts=len(conflicts)))

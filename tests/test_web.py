@@ -580,8 +580,9 @@ def test_units_sold_table_shows_other_channels_in_grey(logged_in, db):
     table = html.split("Units sold per sales channel")[1].split("</table>")[0]
     assert re.search(r'text-slate-400">\s*<th scope="row" class="[^"]*font-normal">eBay', table)
     tiktok = table.split(">TikTok Shop</th>")[1].split("</tr>")[0]
-    assert tiktok.count(">5</td>") == 5  # sold today, so in every period
-    assert "text-slate-400" not in table.split("TikTok Shop")[0].split("eBay")[1]  # TikTok has sales: not grey
+    assert 'colspan="5"' in tiktok and 'Not configured yet' in tiktok
+    assert db.scalar(select(DailySales.units).where(DailySales.channel=='tiktok'))==5
+
 
 
 def test_trend_bar_for_daily_line_for_weekly(logged_in, db):

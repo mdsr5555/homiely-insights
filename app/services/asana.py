@@ -171,7 +171,7 @@ def submitted_comment(order: PurchaseOrder, by: str) -> str:
             text += f" (target ${line.target_unit_price.normalize():f})"
         rows.append(text)
     if order.labelling_fee:
-        rows.append(f"Labelling fee: {_money(order, order.labelling_fee)}")
+        rows.append(f"Labelling fee: {_money(order, order.labelling_fee_amount)}")
     if order.platform_fee_amount:
         percent = f" ({order.platform_fee.normalize():f}% of the goods)" if order.platform_fee_type == "percent" else ""
         rows.append(f"Platform fee: {_money(order, order.platform_fee_amount)}{percent}")

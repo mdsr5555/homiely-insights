@@ -26,11 +26,14 @@ def test_auto_search_filters_focus_and_responsive_ebay(browser_page,db):
             page.goto('http://localhost'+path)
             assert page.evaluate('document.documentElement.scrollWidth<=window.innerWidth'),(width,path)
     page.goto('http://localhost/stock')
-    assert page.locator('[data-sales-period]').input_value()=='30'
-    assert page.locator('[data-sales-days="7"]').first.is_hidden()
-    page.locator('[data-sales-period]').select_option('7')
-    assert page.locator('[data-sales-days="7"]').first.is_visible()
-    assert page.locator('[data-sales-days="30"]').first.is_hidden()
+    assert page.locator('[data-sales-period]').count()==0
+    for days in (7,30,90,180,365):
+        assert page.locator(f'th[data-sales-days="{days}"]').first.is_visible()
+    assert page.get_by_text('Not configured yet',exact=True).count()>=2
+    page.goto('http://localhost/ebay/setup')
+    assert page.locator('[name=client_secret]').get_attribute('type')=='password'
+    assert page.locator('[name=ebay_token_key]').count()==0
+
 
 def test_shipment_fees_collection_and_order_payment_layout(browser_page,db):
     from .test_shipments import big_order,add_forwarder
@@ -50,6 +53,13 @@ def test_shipment_fees_collection_and_order_payment_layout(browser_page,db):
         assert page.evaluate('document.documentElement.scrollWidth<=window.innerWidth')
         page.goto(f'http://localhost/orders/{order.id}/edit')
         assert page.locator('#supplier-label .text-red-600').inner_text()=='*'
+        assert page.locator('[name=incoterm]').count()==3
+        assert page.locator('[name=incoterm]').evaluate_all('(fields)=>fields.every(field=>!field.closest("label").querySelector(".text-red-600"))')
+        assert page.locator('#deposit_value').get_attribute('required') is not None
+        assert page.locator('#lead_time_days').get_attribute('required') is not None
+        for key in ('labelling_fee','platform_fee','deposit_value'):
+            assert page.locator('#'+key).evaluate('(field)=>field.parentElement.querySelectorAll("select").length===1')
+        assert page.locator('[data-deposit-unit],[data-platform-unit]').count()==0
         if width==1280:
             top=page.locator('#labelling_fee').bounding_box()['y']
             assert abs(page.locator('[name=balance_terms]').bounding_box()['y']-top)<3

@@ -40,7 +40,7 @@ def test_credentials_encrypted_and_refresh_retained(db,configured,monkeypatch):
     assert 'access-secret' not in a.tokens and 'refresh-secret' not in a.tokens
     a.token_expires=datetime.now(UTC)-timedelta(minutes=1)
     calls=[]
-    def grant(env,data):calls.append(data);return dict(access_token='new-access',expires_in=7200)
+    def grant(env,data,**kwargs):calls.append(data);return dict(access_token='new-access',expires_in=7200)
     monkeypatch.setattr(ebay,'token_grant',grant)
     assert ebay.access_token(db,a)=='new-access'
     assert ebay.unseal(a.tokens)['refresh_token']=='refresh-secret'
@@ -48,7 +48,7 @@ def test_credentials_encrypted_and_refresh_retained(db,configured,monkeypatch):
 
 def test_revoked_refresh_requires_reconnect(db,configured,monkeypatch):
     a=account(db);a.token_expires=datetime.now(UTC)
-    monkeypatch.setattr(ebay,'token_grant',lambda *args: (_ for _ in ()).throw(ebay.EbayAuthorizationError('Reconnect.')))
+    monkeypatch.setattr(ebay,'token_grant',lambda *args,**kwargs: (_ for _ in ()).throw(ebay.EbayAuthorizationError('Reconnect.')))
     with pytest.raises(ebay.EbayError):ebay.access_token(db,a)
     assert a.status=='reconnect_required'
 
@@ -167,8 +167,8 @@ def test_permissions_connection_state_and_durable_queue(db,configured,logged_in,
     from urllib.parse import urlparse,parse_qs
     state=parse_qs(urlparse(response.headers['location']).query)['state'][0]
     old_cookie=logged_in.cookies.get('homiely_session')
-    monkeypatch.setattr(ebay,'token_grant',lambda *args:dict(access_token='access-secret',refresh_token='refresh-secret',expires_in=7200))
-    monkeypatch.setattr(ebay.Client,'trading',lambda *args:ebay.ET.fromstring('<GetUserResponse xmlns="urn:ebay:apis:eBLBaseComponents"><User><UserID>seller</UserID><EIASToken>stable-id</EIASToken></User></GetUserResponse>'))
+    monkeypatch.setattr(ebay,'token_grant',lambda *args,**kwargs:dict(access_token='access-secret',refresh_token='refresh-secret',expires_in=7200))
+    monkeypatch.setattr(ebay.Client,'trading',lambda *args,**kwargs:ebay.ET.fromstring('<GetUserResponse xmlns="urn:ebay:apis:eBLBaseComponents"><User><UserID>seller</UserID><EIASToken>stable-id</EIASToken></User></GetUserResponse>'))
     assert logged_in.get('/ebay/callback',params=dict(state=state,code='secret-code'),follow_redirects=False).status_code==303
     assert logged_in.get('/ebay/callback',params=dict(state=state,code='secret-code')).status_code==400
     assert logged_in.get('/ebay/callback',params=dict(state=state,code='another-code'),headers={'Cookie':'homiely_session='+old_cookie}).status_code==400
@@ -177,7 +177,7 @@ def test_permissions_connection_state_and_durable_queue(db,configured,logged_in,
     assert db.scalar(select(func.count()).select_from(EbaySyncRun))==1
     response=logged_in.post('/ebay/connect',follow_redirects=False)
     state=parse_qs(urlparse(response.headers['location']).query)['state'][0]
-    monkeypatch.setattr(ebay.Client,'trading',lambda *args:ebay.ET.fromstring('<GetUserResponse xmlns="urn:ebay:apis:eBLBaseComponents"><User><UserID>renamed-seller</UserID><EIASToken>stable-id</EIASToken></User></GetUserResponse>'))
+    monkeypatch.setattr(ebay.Client,'trading',lambda *args,**kwargs:ebay.ET.fromstring('<GetUserResponse xmlns="urn:ebay:apis:eBLBaseComponents"><User><UserID>renamed-seller</UserID><EIASToken>stable-id</EIASToken></User></GetUserResponse>'))
     assert logged_in.get('/ebay/callback',params=dict(state=state,code='new-code'),follow_redirects=False).status_code==303
     db.expire_all();assert db.scalar(select(func.count()).select_from(EbayAccount))==1
     assert db.get(EbayAccount,a.id).seller_name=='renamed-seller'

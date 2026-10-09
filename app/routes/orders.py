@@ -102,7 +102,7 @@ HEADER_FIELDS = (
     "deposit_paid_date", "balance_paid_date", "notes", "packaging_notes",
     "label_notes", "incoterm", "free_delivery", "customisation", "labelling_fee", "platform_fee",
     "platform_fee_type", "forwarder_id", "port_of_loading", "lead_time_days", "domestic_delivery_days",
-    "balance_terms", "sample_cost",
+    "balance_terms", "sample_cost", "labelling_fee_type",
 )
 LINE_FIELDS = (
     "sku", "units", "price", "per_carton", "length", "width", "height", "weight", "uk", "fr", "private", "target",
@@ -136,6 +136,7 @@ class OrderForm:
         free_delivery: str = Form(""),
         customisation: str = Form(""),
         labelling_fee: str = Form(""),
+        labelling_fee_type: str = Form("amount"),
         platform_fee: str = Form(""),
         platform_fee_type: str = Form("amount"),
         forwarder_id: str = Form(""),
@@ -169,7 +170,7 @@ class OrderForm:
             "deposit_paid_date": deposit_paid_date, "balance_paid_date": balance_paid_date,
             "notes": notes, "packaging_notes": packaging_notes,
             "label_notes": label_notes, "incoterm": incoterm, "free_delivery": free_delivery,
-            "customisation": customisation, "labelling_fee": labelling_fee, "platform_fee": platform_fee,
+            "customisation": customisation, "labelling_fee": labelling_fee, "labelling_fee_type": labelling_fee_type, "platform_fee": platform_fee,
             "platform_fee_type": platform_fee_type, "forwarder_id": forwarder_id, "port_of_loading": port_of_loading,
             "lead_time_days": lead_time_days, "domestic_delivery_days": domestic_delivery_days,
             "balance_terms": balance_terms, "sample_cost": sample_cost,
@@ -306,6 +307,7 @@ def _header_values(db: Session, order: PurchaseOrder) -> dict[str, str]:
         "free_delivery": {True: "yes", False: "no"}.get(order.free_delivery_to_forwarder, ""),
         "customisation": order.customisation or "",
         "labelling_fee": plain_number(order.labelling_fee) or "0",
+        "labelling_fee_type": order.labelling_fee_type or "amount",
         "platform_fee": plain_number(order.platform_fee) or "0",
         "platform_fee_type": order.platform_fee_type or "amount",
         "forwarder_id": text(order.forwarder_id),
@@ -534,6 +536,9 @@ def _save_details(
         deposit_paid = _date(h["deposit_paid_date"], "deposit paid date")
         balance_paid = _date(h["balance_paid_date"], "balance paid date")
         labelling_fee = _decimal(h["labelling_fee"], "Labelling fee") or Decimal("0")
+        labelling_fee_type = "percent" if h["labelling_fee_type"] == "percent" else "amount"
+        if labelling_fee_type == "percent" and labelling_fee > 100:
+            raise OrderError("Labelling fee cannot exceed 100% of the goods.")
         platform_fee = _decimal(h["platform_fee"], "Platform fee") or Decimal("0")
         platform_fee_type = "percent" if h["platform_fee_type"] == "percent" else "amount"
         if platform_fee_type == "percent" and platform_fee > 100:
@@ -547,6 +552,7 @@ def _save_details(
         deposit_paid, balance_paid = order.deposit_paid_date, order.balance_paid_date
         labelling_fee, platform_fee = order.labelling_fee or Decimal("0"), order.platform_fee or Decimal("0")
         platform_fee_type = order.platform_fee_type or "amount"
+        labelling_fee_type = order.labelling_fee_type or "amount"
         balance_terms, sample_cost = order.balance_terms or "before_shipment", order.sample_cost
         lines = parse_lines(form.lines, allowed, require_price=False)
         prices = {line.sku_id: line.unit_price for line in order.lines}
@@ -570,7 +576,9 @@ def _save_details(
     if len(port) > 100:
         raise OrderError("Port of loading: too long.")
     lead_time = _int(h["lead_time_days"], "Production lead time", minimum=1)
-    if lead_time is not None and lead_time > 365:
+    if lead_time is None:
+        raise OrderError("Production lead time is required.")
+    if lead_time > 365:
         raise OrderError("Production lead time: at most 365 days.")
     # Only for EXW with free delivery to the forwarder; otherwise cleared.
     domestic = h["domestic_delivery_days"].replace(" ", "").replace("–", "-") if exw_free else ""
@@ -581,7 +589,10 @@ def _save_details(
     # The order total includes the fees, so the deposit and balance do too.
     goods = sum((line.units * line.unit_price for line in lines), start=Decimal("0"))
     platform_amount = (goods * platform_fee / 100).quantize(Decimal("0.01")) if platform_fee_type == "percent" else platform_fee
-    total = goods + labelling_fee + platform_amount + (sample_cost or Decimal("0"))
+    labelling_amount = (goods * labelling_fee / 100).quantize(Decimal("0.01")) if labelling_fee_type == "percent" else labelling_fee
+    total = goods + labelling_amount + platform_amount + (sample_cost or Decimal("0"))
+    if commercial and deposit_value is None:
+        raise OrderError("Deposit amount or percentage is required before generating the Supplier Agreement.")
     check_deposit(deposit_type, deposit_value, total)
     check_payment_dates(order_date, deposit_paid, balance_paid)
     # Worked out, never typed: deposit paid date (or, until then, the order date) + lead time.
@@ -628,6 +639,7 @@ def _save_details(
     order.free_delivery_to_forwarder = free_delivery
     order.customisation = h["customisation"].strip() or None
     order.labelling_fee = labelling_fee
+    order.labelling_fee_type = labelling_fee_type
     order.platform_fee = platform_fee
     order.platform_fee_type = platform_fee_type
     order.balance_terms = balance_terms

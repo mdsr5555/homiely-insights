@@ -165,7 +165,7 @@ def test_the_checklist_blocks_an_incomplete_order(logged_in, db):
                   "Deposit"):
         assert not checks[label].ok, label
     assert "BPB-2P-O: material" in checks["Every line: product name, colour, size and material"].detail
-    with pytest.raises(agreement.AgreementError, match="Not ready"):
+    with pytest.raises(agreement.AgreementError, match="Deposit amount or percentage is required"):
         agreement.build(order, db.get(CompanyProfile, 1), agreement.default_terms())
     page = unescape(logged_in.get(f"/orders/{order.id}").text)
     assert "3 things to fill in before the agreement can be made" in page and "data-generate-agreement" not in page

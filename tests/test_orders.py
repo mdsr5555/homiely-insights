@@ -122,6 +122,7 @@ def order_form(supplier, sku_lines, **header):
     data = {
         "supplier_id": str(supplier.id), "order_date": "2026-10-05", "currency": "USD", "incoterm": "FOB",
         "deposit_type": "percent", "deposit_value": "30",
+        "lead_time_days": "30",
         "line_sku": [str(s.id) for s, _, _ in sku_lines],
         "line_units": [str(u) for _, u, _ in sku_lines],
         "line_price": [str(p) for _, _, p in sku_lines],
@@ -339,7 +340,7 @@ def test_move_to_production(logged_in, db):
     assert order.status == "in_production" and order.supplier_id == supplier.id and order.currency == "USD"
     assert order.total_units == 140 and order.total_value == Decimal("370")
     assert order.deposit_amount == Decimal("111") and order.balance_amount == Decimal("259")
-    assert order.expected_ready_date is None  # entered on the order (no supplier production days any more)
+    assert order.expected_ready_date == date(2026, 11, 4)  # calculated from the order date plus the required 30-day lead time
     assert order.currency == "USD"  # USD unless changed, whatever the supplier used to default to
     assert [h.to_status for h in order.history] == ["finding_supplier", "in_production"]
     assert [a.filename for a in order.attachments] == ["proforma.pdf"]

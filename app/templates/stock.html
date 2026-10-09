@@ -59,7 +59,7 @@
   <noscript><button class="h-10 rounded-full border border-slate-300 px-4 text-sm">Apply</button></noscript>
 </form>
 
-<label class="block text-sm text-slate-600 mb-3">Sales period <select data-sales-period class="rounded-lg border border-slate-300 bg-white px-3 py-2 ml-2">{% for days,label in PERIOD_SHORT.items() %}<option value="{{ days }}" {{ "selected" if days==30 }}>{{ label|upper }}</option>{% endfor %}</select></label>
+
 <div id="stock-cards">
 {% if ebay_warning %}<p class="text-xs text-amber-800 mb-3">{{ ebay_warning }}</p>{% endif %}
   {% if not cards %}
@@ -104,7 +104,7 @@
       </div>
 
       <h3 class="text-xs font-medium text-slate-500 mb-1">Units sold</h3>
-      {{ channel_sales_table(card.channel_sales if card.channel_sales is defined else sales_by_channel[sku.id]) }}
+      {{ channel_sales_table(card.channel_sales if card.channel_sales is defined else sales_by_channel[sku.id], channel_states) }}
     </section>
     {% endfor %}
   </div>

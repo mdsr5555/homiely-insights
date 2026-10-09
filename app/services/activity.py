@@ -108,6 +108,7 @@ def order_snapshot(order: PurchaseOrder) -> dict[str, object]:
     snap["Balance due"] = BALANCE_TERMS.get(order.balance_terms) if order.balance_terms else None
     snap["Sample cost"] = order.sample_cost
     snap["Labelling fee"] = order.labelling_fee
+    snap["Labelling fee mode"] = order.labelling_fee_type
     snap["Platform fee"] = (
         f"{show(order.platform_fee)}%" if order.platform_fee_type == "percent" else order.platform_fee
     )

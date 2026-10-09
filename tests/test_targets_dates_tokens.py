@@ -230,7 +230,7 @@ def test_platform_fee_as_a_percent_of_the_goods(logged_in, db):
     order = start_order(logged_in, db, [(orange, 100)])
     submit = f"/orders/{order.id}/submit"
     html = logged_in.get(submit).text
-    assert 'name="platform_fee_type"' in html and 'id="platform-amount"' in html
+    assert 'name="platform_fee_type"' in html and 'id="breakdown-platform"' in html
     response = logged_in.post(submit, data=order_form(supplier, [(orange, 100, "2.50")], platform_fee="101",
                                                        platform_fee_type="percent"))
     assert "The platform fee can't be more than 100% of the goods." in unescape(response.text)

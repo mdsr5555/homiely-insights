@@ -279,7 +279,7 @@ def test_usd_is_the_default_currency_and_prices_show_their_symbol(logged_in, db)
     order = start_order(logged_in, db, [(orange, 10)])
     html = logged_in.get(f"/orders/{order.id}/submit").text
     assert '<option value="USD" selected' in html  # still editable
-    assert "data-currency-symbol" in html and "data-deposit-unit" in html and "symbolsUpdate" in html
+    assert "data-currency-symbol" in html and 'name="deposit_type"' in html and "data-deposit-unit" not in html and "symbolsUpdate" in html
     add_supplier(db)
     logged_in.post(f"/orders/{order.id}/submit", data=order_form(
         db.scalar(select(Supplier)), [(orange, 10, "1.5")], currency="CNY"))

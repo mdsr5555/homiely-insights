@@ -553,6 +553,7 @@ class PurchaseOrder(Base):
     balance_paid_date: Mapped[dt.date | None] = mapped_column(Date)
     # Extra charges on top of the goods, in the order currency (rarely used). The order
     # total, and so the deposit and balance, include them.
+    labelling_fee_type: Mapped[str] = mapped_column(String(10), default='amount', server_default='amount')
     labelling_fee: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), server_default="0")
     # The platform fee is a fixed amount or a % of the goods total (platform_fee_type).
     platform_fee: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), server_default="0")
@@ -639,6 +640,11 @@ class PurchaseOrder(Base):
         return sum((line.line_total for line in self.lines), Decimal("0"))
 
     @property
+    def labelling_fee_amount(self) -> Decimal:
+        value = self.labelling_fee or Decimal("0")
+        return (self.goods_total * value / 100).quantize(Decimal("0.01")) if self.labelling_fee_type == "percent" else value
+
+    @property
     def platform_fee_amount(self) -> Decimal:
         """The platform fee in money: the amount, or its % of the goods total."""
         value = self.platform_fee or Decimal("0")
@@ -649,7 +655,7 @@ class PurchaseOrder(Base):
     @property
     def fees_total(self) -> Decimal:
         """Labelling and platform fees, and the sample cost (if there is one)."""
-        return (self.labelling_fee or Decimal("0")) + self.platform_fee_amount + (self.sample_cost or Decimal("0"))
+        return self.labelling_fee_amount + self.platform_fee_amount + (self.sample_cost or Decimal("0"))
 
     @property
     def total_value(self) -> Decimal:

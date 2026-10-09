@@ -7,6 +7,12 @@ from app.models import Base
 def now():
     return datetime.now(UTC)
 
+class EbayConfiguration(Base):
+    __tablename__ = 'ebay_configuration'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    credentials: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
 class EbayAccount(Base):
     __tablename__ = 'ebay_accounts'
     id: Mapped[int] = mapped_column(primary_key=True)

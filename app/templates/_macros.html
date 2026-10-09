@@ -77,14 +77,14 @@
 
 {# Units sold per channel and period: rows Amazon / eBay / TikTok Shop, columns 7d … 1y.
    A channel with no sales at all (not connected yet) is shown in grey. Fits 360px. #}
-{% macro channel_sales_table(by_channel) -%}
+{% macro channel_sales_table(by_channel, states=none) -%}
 <table class="w-full table-fixed text-xs tabular-nums">
   <caption class="sr-only">Units sold per sales channel</caption>
   <thead>
     <tr class="text-slate-500">
       <th scope="col" class="w-[30%] text-left font-normal py-1"><span class="sr-only">Channel</span></th>
       {% for days, short in PERIOD_SHORT.items() %}
-      <th scope="col" data-sales-days="{{ days }}" class="text-right font-normal py-1" title="Last {{ PERIOD_LABELS[days] }}">{{ short }}</th>
+      <th scope="col" data-sales-days="{{ days }}" class="text-right font-normal py-1" title="Last {{ PERIOD_LABELS[days] }}">{{ short|upper }}</th>
       {% endfor %}
     </tr>
   </thead>
@@ -94,7 +94,9 @@
     {% set idle = row.values()|select("number")|sum == 0 and channel != 'amazon' %}
     <tr class="border-t border-slate-100 {{ 'text-slate-400' if idle }}">
       <th scope="row" class="text-left py-1.5 truncate {{ 'font-normal' if idle else 'font-medium' }}">{{ label }}</th>
-      {% for days in PERIOD_SHORT %}<td data-sales-days="{{ days }}" class="text-right py-1.5 truncate" title="{{ 'Not synced or incomplete' if row[days] is none else 'Net units sold' }}">{{ row[days]|num if row[days] is not none else 'Unavailable' }}</td>{% endfor %}
+      {% set state = states.get(channel, '') if states else ('Not configured yet' if channel=='tiktok' else '') %}
+      {% if state %}<td colspan="5" class="py-1.5 text-center text-slate-500">{{ state }}</td>
+      {% else %}{% for days in PERIOD_SHORT %}<td data-sales-days="{{ days }}" class="text-right py-1.5" title="{{ 'Not synced or incomplete' if row[days] is none else 'Net units sold' }}">{{ row[days]|num if row[days] is not none else '—' }}</td>{% endfor %}{% endif %}
     </tr>
     {% endfor %}
   </tbody>

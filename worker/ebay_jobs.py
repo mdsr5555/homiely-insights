@@ -4,7 +4,7 @@ from sqlalchemy import select, update
 from app.config import get_settings
 from app.db import session_scope
 from app.ebay_models import EbayAccount, EbaySyncRun
-from app.services.ebay import sync
+from app.services.ebay import sync, configuration
 
 def process_queue():
     with session_scope() as db:
@@ -17,9 +17,11 @@ def process_queue():
         db.commit();sync(db,run)
 
 def schedule_syncs():
-    if not get_settings().ebay_sync_enabled or not get_settings().ebay_configured:return
+    if not get_settings().ebay_sync_enabled:return
     with session_scope() as db:
-        for account in db.scalars(select(EbayAccount).where(EbayAccount.status=='connected',EbayAccount.environment==get_settings().ebay_environment).with_for_update()):
+        config=configuration(db)
+        if not config.ebay_configured:return
+        for account in db.scalars(select(EbayAccount).where(EbayAccount.status=='connected',EbayAccount.environment==config.ebay_environment).with_for_update()):
             if db.scalar(select(EbaySyncRun.id).where(EbaySyncRun.account_id==account.id,EbaySyncRun.status.in_(['queued','running']))):continue
             if not account.listings_synced_at or account.listings_synced_at.replace(tzinfo=UTC)<datetime.now(UTC)-timedelta(days=1):kind='listings'
             else:kind='sales'
