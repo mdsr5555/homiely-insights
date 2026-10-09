@@ -1,7 +1,7 @@
 """Settings read from environment variables (see .env.example)."""
 from functools import lru_cache
 
-from pydantic import SecretStr, field_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.models import MARKETPLACES
@@ -24,7 +24,7 @@ ENVIRONMENTS = ("dev", "staging", "prod")
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     database_url: str
     # Required: dev, staging or prod (see ENVIRONMENTS). Each copy has its own .env.
@@ -70,10 +70,32 @@ class Settings(BaseSettings):
     # Separate, opt-in eBay reporting integration. Dev defaults to sandbox.
     ebay_client_id: SecretStr = SecretStr("")
     ebay_client_secret: SecretStr = SecretStr("")
-    ebay_redirect_uri: str = ""  # eBay RuName, not the callback URL
+    ebay_runame: str = ""
+    ebay_redirect_uri: str = ""  # HTTPS callback URL; legacy RuName still accepted
     ebay_token_key: SecretStr = SecretStr("")  # dedicated Fernet encryption key
     ebay_environment: str = "sandbox"
     ebay_sync_enabled: bool = False
+
+    @property
+    def ebay_oauth_runame(self) -> str:
+        return self.ebay_runame or (self.ebay_redirect_uri if '://' not in self.ebay_redirect_uri else '')
+
+    @model_validator(mode='after')
+    def _ebay_credentials(self):
+        values=(self.ebay_client_id.get_secret_value(), self.ebay_client_secret.get_secret_value(), self.ebay_oauth_runame)
+        if any(values) and not all(values):
+            raise ValueError('Set EBAY_CLIENT_ID, EBAY_CLIENT_SECRET and EBAY_RUNAME together.')
+        if '://' in self.ebay_runame:
+            raise ValueError('EBAY_RUNAME must be the eBay redirect URL name, not a URL.')
+        if '://' in self.ebay_redirect_uri and not self.ebay_redirect_uri.startswith('https://'):
+            raise ValueError('EBAY_REDIRECT_URI must be an HTTPS callback URL.')
+        if all(values):
+            from cryptography.fernet import Fernet
+            try:
+                Fernet(self.ebay_token_key.get_secret_value().encode())
+            except (ValueError, TypeError):
+                raise ValueError('Set a valid EBAY_TOKEN_KEY for encrypted eBay storage.') from None
+        return self
 
     @field_validator("ebay_environment")
     @classmethod
@@ -85,7 +107,7 @@ class Settings(BaseSettings):
     @property
     def ebay_configured(self) -> bool:
         return bool(self.ebay_client_id.get_secret_value() and self.ebay_client_secret.get_secret_value()
-                    and self.ebay_redirect_uri and self.ebay_token_key.get_secret_value())
+                    and self.ebay_oauth_runame and self.ebay_token_key.get_secret_value())
     # Where the server's backups of this environment are mounted (read-only), for
     # Settings → Backups.
     backup_dir: str = "/backups"
@@ -169,4 +191,4 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    return Settings()  # type: ignore[call-arg]  # BaseSettings reads required values from the environment.

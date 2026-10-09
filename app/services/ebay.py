@@ -19,7 +19,9 @@ SCOPES = 'https://api.ebay.com/oauth/api_scope https://api.ebay.com/oauth/api_sc
 NS = {'e':'urn:ebay:apis:eBLBaseComponents'}
 
 class EbayError(ValueError):
-    pass
+    def __init__(self, message, *, status=None, codes=None, category=None):
+        super().__init__(message)
+        self.status, self.codes, self.category = status, codes or [], category
 
 class EbayAuthorizationError(EbayError):
     pass
@@ -50,20 +52,42 @@ def host(environment):
 
 def configuration(db=None):
     settings=get_settings()
+    # A server keyset is authoritative, including when old encrypted UI settings exist.
+    if settings.ebay_client_id.get_secret_value():
+        return settings
     row=db.get(EbayConfiguration,1) if db is not None else None
     if row:
         data=unseal(row.credentials)
         return settings.model_copy(update=dict(ebay_client_id=SecretStr(data['client_id']),
-            ebay_client_secret=SecretStr(data['client_secret']),ebay_redirect_uri=data['runame'],ebay_environment=data['environment']))
+            ebay_client_secret=SecretStr(data['client_secret']),ebay_runame=data['runame'],ebay_environment=data['environment']))
     return settings
 
 def authorization_url(state, db=None):
     settings=configuration(db)
     cipher()
-    for value,label in [(settings.ebay_client_id.get_secret_value(),'eBay Client ID'),(settings.ebay_client_secret.get_secret_value(),'eBay Client Secret'),(settings.ebay_redirect_uri,'eBay RuName')]:
+    for value,label in [(settings.ebay_client_id.get_secret_value(),'eBay Client ID'),(settings.ebay_client_secret.get_secret_value(),'eBay Client Secret'),(settings.ebay_oauth_runame,'eBay RuName')]:
         if not value.strip():raise EbayError(label+' is required. Open eBay connection setup.')
     auth='auth.ebay.com' if settings.ebay_environment=='production' else 'auth.sandbox.ebay.com'
-    return 'https://'+auth+'/oauth2/authorize?'+urlencode(dict(client_id=settings.ebay_client_id.get_secret_value(),redirect_uri=settings.ebay_redirect_uri,response_type='code',scope=SCOPES,state=state))
+    return 'https://'+auth+'/oauth2/authorize?'+urlencode(dict(client_id=settings.ebay_client_id.get_secret_value(),redirect_uri=settings.ebay_oauth_runame,response_type='code',scope=SCOPES,state=state))
+
+def key_hash(config):
+    return hashlib.sha256(json.dumps([config.ebay_environment,config.ebay_client_id.get_secret_value(),
+        config.ebay_client_secret.get_secret_value(),config.ebay_oauth_runame]).encode()).hexdigest()
+
+def response_error(response, category):
+    # Error codes only: API messages can echo credentials, buyer data or request inputs.
+    try:
+        body=response.json()
+        raw=[body.get('error')]+[e.get('errorId') for e in body.get('errors',[]) if isinstance(e,dict)]
+        codes=[str(value) for value in raw if value is not None and re.fullmatch(r'[A-Za-z0-9_\-]{1,64}',str(value))]
+    except (ValueError, AttributeError, TypeError):
+        codes=[]
+    if response.status_code==429:message='eBay quota exceeded. Check API usage and retry after the limit resets.'
+    elif response.status_code in (401,403):message='eBay authorisation expired or lacks permission. Reconnect the account and check scopes.'
+    elif category=='OAuth':message='eBay authorisation failed. Check the Client ID, Client Secret and RuName, or reconnect a revoked seller token.'
+    else:message=f'eBay {category} request failed (HTTP {response.status_code}). Check account permissions.'
+    error=EbayAuthorizationError if response.status_code in (400,401,403) and category=='OAuth' else EbayError
+    return error(message,status=response.status_code,codes=codes,category=category)
 
 def token_grant(environment, data, db=None):
     settings=configuration(db)
@@ -74,11 +98,19 @@ def token_grant(environment, data, db=None):
         except requests.RequestException:
             if attempt==2:raise EbayError('eBay is temporarily unavailable. Please retry.') from None
             time.sleep(2**attempt);continue
-        if response.status_code==200:return response.json()
-        if response.status_code in (429,500,502,503,504):
+        if response.status_code==200:
+            try:
+                tokens=response.json()
+                if not tokens.get('access_token') or int(tokens.get('expires_in',0))<=0:
+                    raise ValueError()
+                return tokens
+            except (ValueError, AttributeError, TypeError):
+                raise EbayError('Invalid eBay OAuth token response. Start authorisation again.') from None
+        if response.status_code==429:raise response_error(response,'OAuth')
+        if response.status_code in (500,502,503,504):
             if attempt==2:raise EbayError('eBay is temporarily unavailable or rate limited. Please retry later.')
             time.sleep(2**attempt);continue
-        raise EbayAuthorizationError('eBay authorisation failed. Check configuration or reconnect the seller account.')
+        raise response_error(response,'OAuth')
 
 def access_token(db, account):
     if account.status in ('disconnected','reconnect_required'):
@@ -95,37 +127,46 @@ def access_token(db, account):
     return tokens['access_token']
 
 class Client:
-    def __init__(self, db, account):
+    def __init__(self, db, account, attempts=4):
         self.db,self.account=db,account
+        self.attempts=attempts
         if account.environment!=configuration(db).ebay_environment:
             raise EbayError('This account belongs to a different eBay environment. Select the matching environment or reconnect.')
+        if account.developer_key_hash and account.developer_key_hash!=key_hash(configuration(db)):
+            raise EbayError('Developer keyset changed. Reconnect this eBay account before syncing.')
+
+    def verify_seller(self):
+        try:data=self.request('GET','/sell/fulfillment/v1/order',params={'limit':1,'offset':0}).json()
+        except requests.exceptions.JSONDecodeError:
+            raise EbayError('Invalid eBay seller verification response.') from None
+        if not isinstance(data,dict) or not isinstance(data.get('orders',[]),list):
+            raise EbayError('Invalid eBay seller verification response.')
+        return data
 
     def request(self, method, path, **kwargs):
         # Paths are local constants; pagination never follows an API-supplied URL.
-        for attempt in range(4):
+        headers=kwargs.pop('headers',{})
+        for attempt in range(self.attempts):
             token=access_token(self.db,self.account)
-            headers=kwargs.pop('headers',{}) if attempt==0 else extra
-            extra=headers
             if 'X-EBAY-API-IAF-TOKEN' in headers:
                 headers['X-EBAY-API-IAF-TOKEN']=token
             try:
                 response=requests.request(method,'https://'+host(self.account.environment)+path,
                     headers={**headers,'Authorization':'Bearer '+token},timeout=45,**kwargs)
             except requests.RequestException:
-                if attempt==3:raise EbayError('eBay connection failed. Please retry.') from None
+                if attempt==self.attempts-1:raise EbayError('eBay network or timeout failure. Please retry.') from None
                 time.sleep(2**attempt);continue
-            if response.status_code==401 and attempt==0:
-                self.account.token_expires=datetime.now(UTC);continue
-            if response.status_code in (429,500,502,503,504):
-                if attempt<3:
+            if response.status_code==429:raise response_error(response,'Seller API')
+            if response.status_code in (500,502,503,504):
+                if attempt<self.attempts-1:
                     try:delay=min(60,max(1,int(response.headers.get('Retry-After',2**attempt))))
                     except ValueError:delay=2**attempt
                     time.sleep(delay);continue
             if response.status_code in (401,403):
                 self.account.status='reconnect_required';self.db.commit()
-                raise EbayError('eBay authorisation expired or lacks permission. Reconnect the account.')
+                raise response_error(response,'Seller API')
             if not 200<=response.status_code<300:
-                raise EbayError(f'eBay request failed (HTTP {response.status_code}). Retry or check account permissions.')
+                raise response_error(response,'Seller API')
             return response
         raise EbayError('eBay is temporarily unavailable or rate limited. Please retry later.')
 
@@ -134,14 +175,15 @@ class Client:
             data=f'<{call}Request xmlns="urn:ebay:apis:eBLBaseComponents"><DetailLevel>ReturnAll</DetailLevel>{body}</{call}Request>')
         # Reject declarations; no external entities/DTDs are processed.
         if '<!DOCTYPE' in response.text or '<!ENTITY' in response.text:raise EbayError('Invalid eBay response.')
-        root=ET.fromstring(response.content)
+        try:root=ET.fromstring(response.content)
+        except ET.ParseError:raise EbayError('Invalid eBay Trading response.') from None
         if root.findtext('e:Ack',namespaces=NS) not in ('Success','Warning'):
             # Requested diagnostic fields are retained in server logs. They are never
             # rendered in the browser; omit unrelated response/request/token fields.
-            diagnostics=dict(CorrelationID=root.findtext('e:CorrelationID',namespaces=NS),
-                Errors=[{field:error.findtext('e:'+field,namespaces=NS)
+            errors=[{field:error.findtext('e:'+field,namespaces=NS)
                          for field in ('ErrorCode','ShortMessage','LongMessage','SeverityCode')}
-                        for error in root.findall('e:Errors',NS)])
+                        for error in root.findall('e:Errors',NS)]
+            diagnostics=dict(CorrelationID=root.findtext('e:CorrelationID',namespaces=NS),Errors=errors)
             codes=[node.text for node in root.findall('e:Errors/e:ErrorCode',NS)
                    if node.text and re.fullmatch(r'[0-9]{1,12}',node.text)][:5]
             safe_call=call if re.fullmatch(r'[A-Za-z]{1,64}',call) else 'Trading API'
@@ -151,14 +193,15 @@ class Client:
             tokens=unseal(self.account.tokens)
             sensitive=[tokens.get('access_token'),tokens.get('refresh_token'),
                        configuration(self.db).ebay_client_secret.get_secret_value()]
-            for error in diagnostics['Errors']:
+            for error in errors:
                 for field,value in error.items():
                     if isinstance(value,str):
                         for secret in sensitive:
                             if secret:value=value.replace(secret,'[REDACTED]')
                         error[field]=value
             log.warning('eBay Trading error response: %s',json.dumps(dict(Call=safe_call,**diagnostics),ensure_ascii=True))
-            raise EbayError(f'eBay {safe_call} failed (error codes: {detail}). Check the developer keyset and account permissions, then retry.')
+            message=(f'eBay {safe_call} quota exceeded (error codes: {detail}). Check API usage; retry after the limit resets.' if '518' in codes else f'eBay {safe_call} failed (error codes: {detail}). Check the developer keyset and account permissions, then retry.')
+            raise EbayError(message,status=response.status_code,codes=codes,category=safe_call)
         return root
 
     def listings(self):
@@ -207,8 +250,8 @@ def upsert_listing(db, account, item, synced=True):
         attrs=value.get('attributes') or {}
         # A provided SKU is unique within this item, not within the master catalogue.
         # Keep identity stable when eBay changes descriptive attributes.
-        key={'sku':value['sku']} if value.get('sku') else {'attributes':attrs}
-        identity=hashlib.sha256(json.dumps(key,sort_keys=True).encode()).hexdigest()
+        variation_key={'sku':value['sku']} if value.get('sku') else {'attributes':attrs}
+        identity=hashlib.sha256(json.dumps(variation_key,sort_keys=True).encode()).hexdigest()
         variation=db.scalar(select(EbayVariation).where(EbayVariation.listing_id==row.id,EbayVariation.identity==identity))
         legacy_id=attrs.get('eBay variation ID')
         if variation and legacy_id and variation.legacy_variation_id and variation.legacy_variation_id!=str(legacy_id):

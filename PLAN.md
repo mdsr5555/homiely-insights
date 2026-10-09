@@ -812,3 +812,15 @@ uploads. Stock again shows all five existing periods simultaneously, with separa
 states. Administrator eBay setup now stores encrypted developer credentials (migration 0033)
 and continues to official seller OAuth. The encryption key stays server-managed; no live
 TikTok integration or physical inventory deduction is introduced.
+
+### eBay connection correction: new Production keysets
+
+Implemented on dev: server-first developer configuration, explicit EBAY_RUNAME/callback
+separation, startup validation, single-request REST Fulfillment seller verification without
+GetUser, keyset-bound OAuth state and explicit same-seller reconnect preserving history.
+Migration 0034 permits nullable identity and stores keyset fingerprints. No invented seller
+ID or identity-only API request. Auth/quota failures stop immediately. Bounded A-F CLI probes
+exercise application OAuth, seller credentials/access, one-item listings, small filtered
+order pages/historical window and ephemeral sales parsing. Existing listing API and sales
+model remain intact. Live acceptance needs server credentials; production is not deployed
+and requires explicit approval. Setup/test/release/rollback instructions: docs/EBAY.md.

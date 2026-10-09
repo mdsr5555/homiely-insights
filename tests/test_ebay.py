@@ -7,14 +7,14 @@ from pydantic import SecretStr
 import pytest
 from sqlalchemy import select, func
 from app.config import get_settings
-from app.ebay_models import EbayAccount, EbayListing, EbayVariation, EbayMapping, EbayOrder, EbayOrderLine, EbaySyncRun
+from app.ebay_models import EbayAccount, EbayVariation, EbayMapping, EbayOrder, EbayOrderLine, EbaySyncRun
 from app.models import InventorySnapshot, DailySales, ProductMappingHistory
 from app.services import ebay, catalogue
 
 @pytest.fixture
 def configured(monkeypatch):
     settings=get_settings()
-    for key,value in dict(ebay_client_id=SecretStr('test-client'),ebay_client_secret=SecretStr('test-secret'),ebay_redirect_uri='test-RuName',ebay_token_key=SecretStr(Fernet.generate_key().decode()),ebay_environment='sandbox').items():monkeypatch.setattr(settings,key,value)
+    for key,value in dict(ebay_client_id=SecretStr('test-client'),ebay_client_secret=SecretStr('test-secret'),ebay_runame='',ebay_redirect_uri='test-RuName',ebay_token_key=SecretStr(Fernet.generate_key().decode()),ebay_environment='sandbox').items():monkeypatch.setattr(settings,key,value)
     return settings
 
 def account(db):
@@ -52,7 +52,7 @@ def test_trading_failure_reports_only_call_and_numeric_codes(db,configured,monke
     body='''<Response xmlns="urn:ebay:apis:eBLBaseComponents"><Ack>Failure</Ack>
         <Errors><ErrorCode>931</ErrorCode><LongMessage>secret-token and private seller details</LongMessage></Errors>
         <Errors><ErrorCode>private-value</ErrorCode></Errors></Response>'''
-    monkeypatch.setattr(ebay.Client,'request',lambda *args,**kwargs:SimpleNamespace(text=body,content=body.encode()))
+    monkeypatch.setattr(ebay.Client,'request',lambda *args,**kwargs:SimpleNamespace(status_code=200,text=body,content=body.encode()))
     with pytest.raises(ebay.EbayError) as exc:
         ebay.Client(db,a).trading(call)
     assert call in str(exc.value) and 'error codes: 931' in str(exc.value)
@@ -66,7 +66,7 @@ def test_trading_diagnostics_capture_requested_fields_only(db,configured,monkeyp
       <ShortMessage>Call usage limit has been reached.</ShortMessage>
       <LongMessage>Check GetAPIAccessRules for this call. access-secret</LongMessage><SeverityCode>Error</SeverityCode></Errors>
       <User><Email>private@example.com</Email></User><Token>unrelated-secret</Token></GetUserResponse>'''
-    monkeypatch.setattr(ebay.Client,'request',lambda *args,**kwargs:SimpleNamespace(text=body,content=body.encode()))
+    monkeypatch.setattr(ebay.Client,'request',lambda *args,**kwargs:SimpleNamespace(status_code=200,text=body,content=body.encode()))
     with pytest.raises(ebay.EbayError):ebay.Client(db,a).trading('GetUser')
     record=next(r for r in caplog.records if r.getMessage().startswith('eBay Trading error response:'))
     data=json.loads(record.getMessage().split(': ',1)[1])
@@ -77,7 +77,7 @@ def test_trading_diagnostics_capture_requested_fields_only(db,configured,monkeyp
 def test_trading_failure_without_codes_has_safe_fallback(db,configured,monkeypatch):
     a=account(db)
     body='<Response xmlns="urn:ebay:apis:eBLBaseComponents"><Ack>Failure</Ack></Response>'
-    monkeypatch.setattr(ebay.Client,'request',lambda *args,**kwargs:SimpleNamespace(text=body,content=body.encode()))
+    monkeypatch.setattr(ebay.Client,'request',lambda *args,**kwargs:SimpleNamespace(status_code=200,text=body,content=body.encode()))
     with pytest.raises(ebay.EbayError,match='GetUser failed .*not supplied'):
         ebay.Client(db,a).trading('GetUser')
 
@@ -170,11 +170,11 @@ def test_backfill_incremental_failure_checkpoint_and_replay(db,configured):
     assert not ebay.sync(db,run,Fail())
     assert run.status=='failed' and a.sales_synced_at==old
 
-def test_listing_api_pagination_variations_and_retry(db,configured,monkeypatch):
+def test_listing_api_pagination_variations_and_transient_retry(db,configured,monkeypatch):
     a=account(db);client=ebay.Client(db,a);responses=[]
     def request(method,url,**kwargs):
         responses.append(kwargs)
-        if len(responses)==1:return SimpleNamespace(status_code=429,headers={'Retry-After':'0'})
+        if len(responses)==1:return SimpleNamespace(status_code=503,headers={'Retry-After':'0'})
         page=1 if len(responses)==2 else 2
         xml=f'<GetMyeBaySellingResponse xmlns="urn:ebay:apis:eBLBaseComponents"><Ack>Success</Ack><ActiveList><PaginationResult><TotalNumberOfPages>2</TotalNumberOfPages></PaginationResult><ItemArray><Item><ItemID>{page}</ItemID><Title>Item</Title><Variations><Variation><SKU>BLUE</SKU><VariationSpecifics><NameValueList><Name>Colour</Name><Value>Blue</Value></NameValueList></VariationSpecifics></Variation></Variations></Item></ItemArray></ActiveList></GetMyeBaySellingResponse>'
         return SimpleNamespace(status_code=200,text=xml,content=xml.encode())
@@ -203,21 +203,20 @@ def test_permissions_connection_state_and_durable_queue(db,configured,logged_in,
     state=parse_qs(urlparse(response.headers['location']).query)['state'][0]
     old_cookie=logged_in.cookies.get('homiely_session')
     monkeypatch.setattr(ebay,'token_grant',lambda *args,**kwargs:dict(access_token='access-secret',refresh_token='refresh-secret',expires_in=7200))
-    monkeypatch.setattr(ebay.Client,'trading',lambda *args,**kwargs:ebay.ET.fromstring('<GetUserResponse xmlns="urn:ebay:apis:eBLBaseComponents"><User><UserID>seller</UserID><EIASToken>stable-id</EIASToken></User></GetUserResponse>'))
+    monkeypatch.setattr(ebay.Client,'verify_seller',lambda self:dict(orders=[]))
     assert logged_in.get('/ebay/callback',params=dict(state=state,code='secret-code'),follow_redirects=False).status_code==303
     assert logged_in.get('/ebay/callback',params=dict(state=state,code='secret-code')).status_code==400
     assert logged_in.get('/ebay/callback',params=dict(state=state,code='another-code'),headers={'Cookie':'homiely_session='+old_cookie}).status_code==400
     a=db.scalar(select(EbayAccount));assert 'access-secret' not in logged_in.get('/ebay').text
     for _ in range(2):assert logged_in.post(f'/ebay/{a.id}/sync',data=dict(kind='sales',form_token='same-token'),follow_redirects=False).status_code==303
     assert db.scalar(select(func.count()).select_from(EbaySyncRun))==1
-    response=logged_in.post('/ebay/connect',follow_redirects=False)
+    response=logged_in.post('/ebay/connect',data=dict(account_id=a.id,same_seller='true'),follow_redirects=False)
     state=parse_qs(urlparse(response.headers['location']).query)['state'][0]
-    monkeypatch.setattr(ebay.Client,'trading',lambda *args,**kwargs:ebay.ET.fromstring('<GetUserResponse xmlns="urn:ebay:apis:eBLBaseComponents"><User><UserID>renamed-seller</UserID><EIASToken>stable-id</EIASToken></User></GetUserResponse>'))
     assert logged_in.get('/ebay/callback',params=dict(state=state,code='new-code'),follow_redirects=False).status_code==303
     db.expire_all();assert db.scalar(select(func.count()).select_from(EbayAccount))==1
-    assert db.get(EbayAccount,a.id).seller_name=='renamed-seller'
+    assert db.get(EbayAccount,a.id).seller_id is None
     page=logged_in.get('/ebay').text
-    assert 'renamed-seller' in page and 'stable-id' not in page
+    assert 'seller identity not provided' in page and 'Connected' in page
 
 def test_stock_master_without_amazon_source_has_distinct_ebay_sales(db,configured,logged_in):
     a=account(db);p=product(db,'ONE');other=product(db,'TWO');map_listing(db,a,p);map_listing(db,a,other,item='456',sku='OTHER');cover(a);ebay.import_order(db,a,order_data());db.commit()

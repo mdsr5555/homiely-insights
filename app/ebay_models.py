@@ -1,8 +1,11 @@
 """eBay integration data is independent of Amazon and physical inventory."""
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, CheckConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models import Base
+if TYPE_CHECKING:
+    from app.models import ProductVariant
 
 def now():
     return datetime.now(UTC)
@@ -16,7 +19,8 @@ class EbayConfiguration(Base):
 class EbayAccount(Base):
     __tablename__ = 'ebay_accounts'
     id: Mapped[int] = mapped_column(primary_key=True)
-    seller_id: Mapped[str] = mapped_column(String(512), unique=True)
+    seller_id: Mapped[str | None] = mapped_column(String(512), unique=True)
+    developer_key_hash: Mapped[str | None] = mapped_column(String(64))
     seller_name: Mapped[str | None] = mapped_column(String(200))
     marketplace: Mapped[str] = mapped_column(String(30), default='EBAY_GB')
     environment: Mapped[str] = mapped_column(String(20), default='sandbox')

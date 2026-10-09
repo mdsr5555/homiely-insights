@@ -8,10 +8,10 @@
     <h2 class="font-semibold">1. Developer application</h2>
     <p class="text-sm text-slate-500 mt-2">Get your App ID, Cert ID and OAuth RuName from <a href="https://developer.ebay.com/my/keys" target="_blank" rel="noopener noreferrer" class="underline">eBay Developer Portal application keys</a>. Choose the same environment as your keyset. Set its accepted callback to this application's HTTPS address followed by /ebay/callback.</p>
     {% if not encryption_ready %}<p role="alert" class="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Secure eBay storage is not configured on this server. Ask the server administrator to configure the eBay encryption key using <a class="underline" href="/help#ebay">the setup guide</a>. You cannot enter or retrieve that key here.</p>{% endif %}
-    <form method="post" action="/ebay/setup" autocomplete="off" class="mt-4 grid gap-3">
+    {% if server_configured %}<p class="mt-3 text-sm text-emerald-800">Developer configuration is managed through the server environment. Saved UI credentials are not used.</p>{% endif %}<form method="post" action="/ebay/setup" autocomplete="off" class="mt-4 grid gap-3">
       <input type="hidden" name="nonce" value="{{ nonce }}">
       {% if request.url.scheme!='https' %}<p role="alert" class="text-sm text-amber-900">Open this page using the application's secure HTTPS address before entering credentials.</p>{% endif %}
-      <fieldset class="grid gap-3" {{ 'disabled' if not encryption_ready or request.url.scheme!='https' }}>
+      <fieldset class="grid gap-3" {{ 'disabled' if server_configured or not encryption_ready or request.url.scheme!='https' }}>
       {% for name,label,saved in [('client_id','eBay Client ID / App ID',saved_client),('client_secret','eBay Client Secret / Cert ID',saved_secret),('runame','eBay RuName',saved_runame)] %}
         <label class="block min-w-0"><span class="text-sm text-slate-600">{{ label }}</span><input name="{{ name }}" type="{{ 'password' if name=='client_secret' else 'text' }}" {{ 'required' if not saved }} maxlength="2000" autocomplete="{{ 'new-password' if name=='client_secret' else 'off' }}" placeholder="{{ 'Saved securely (leave blank to keep)' if saved else label }}" class="mt-1 w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm"></label>
       {% endfor %}
@@ -24,7 +24,7 @@
   <section class="rounded-xl border border-slate-200 bg-white p-4">
     <h2 class="font-semibold">2. Authorise seller account</h2>
     <p class="text-sm text-slate-500 mt-2">Sign in on eBay and grant access. After connection, import products, confirm their Homiely mappings and import available sales history.</p>
-    <form method="post" action="/ebay/connect" class="mt-3"><button {{ 'disabled' if not (configured and encryption_ready) }} class="rounded-lg bg-emerald-600 text-white px-3 py-2 text-sm disabled:opacity-50">Continue to eBay</button></form>
+    {% if accounts %}<p class="text-sm mt-2">Reconnect an existing connection on <a class="underline" href="/ebay">eBay Products</a> to preserve its mappings and history. Seller identity is not fetched during authorisation; sign in to the original seller account.</p>{% endif %}<form method="post" action="/ebay/connect" class="mt-3">{% if accounts %}<label class="block text-sm mb-2"><input type="checkbox" name="new_seller" value="true" required> This is a different seller; create a separate connection. Connecting the same seller twice can double-count sales.</label>{% endif %}<button {{ 'disabled' if not (configured and encryption_ready) }} class="rounded-lg bg-emerald-600 text-white px-3 py-2 text-sm disabled:opacity-50">Continue to eBay</button></form>
   </section>
 </div>
 {% endblock %}

@@ -1879,3 +1879,15 @@ See [eBay setup, mapping, reporting accuracy and live acceptance](EBAY.md). Prod
 apply automatically. Initial orders can omit final specifications; production requires them.
 Planning hides attachments without deleting records. eBay reporting uses separate integration
 tables and never deducts physical stock.
+
+### eBay REST connection and server keysets
+
+Server `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET` and `EBAY_RUNAME` override stored UI developer
+settings. `EBAY_REDIRECT_URI` can hold the actual HTTPS callback URL and is distinct from
+the RuName. Preserve `EBAY_TOKEN_KEY`. Connect starts OAuth directly when configured and
+verifies seller access with REST Fulfillment (limit 1); Trading GetUser is not required.
+Reconnect the selected existing connection as the same seller to retain its history; a
+new connection has no fabricated seller identity. Migration 0034 preserves existing data
+and permits absent identity. See [exact secure dev probes and approval-gated production
+preparation/rollback](EBAY.md#new-production-keyset-test-on-dev-first). Live tests remain
+pending without real seller credentials; application authentication alone is insufficient.

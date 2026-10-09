@@ -2,6 +2,7 @@
 import os
 import pytest
 from .test_order_browser import browser_page
+from .test_ebay import configured as configured
 pytestmark=pytest.mark.skipif(os.environ.get('BROWSER_TESTS')!='1',reason='optional browser checks')
 
 def test_auto_search_filters_focus_and_responsive_ebay(browser_page,db):
@@ -63,4 +64,20 @@ def test_shipment_fees_collection_and_order_payment_layout(browser_page,db):
         if width==1280:
             top=page.locator('#labelling_fee').bounding_box()['y']
             assert abs(page.locator('[name=balance_terms]').bounding_box()['y']-top)<3
+        assert page.evaluate('document.documentElement.scrollWidth<=window.innerWidth')
+
+
+def test_ebay_connection_status_and_same_seller_confirmation(browser_page,db,configured):
+    from .test_ebay import account
+    a=account(db);a.status='reconnect_required';db.commit()
+    page=browser_page
+    for width in (360,768,1280):
+        page.set_viewport_size(dict(width=width,height=900))
+        page.goto('http://localhost/ebay')
+        assert 'Token Expired / Reconnect Required' in page.locator('main').inner_text()
+        assert f'Connection {a.id}' in page.locator('main').inner_text()
+        form=page.locator(f'form[action="/ebay/connect"]:has(input[value="{a.id}"])')
+        assert form.locator('[name=same_seller]').get_attribute('required') is not None
+        assert page.get_by_role('button',name='Import Listings',exact=True).count()==0
+        assert 'access-secret' not in page.content() and 'refresh-secret' not in page.content()
         assert page.evaluate('document.documentElement.scrollWidth<=window.innerWidth')

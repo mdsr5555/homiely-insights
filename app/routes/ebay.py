@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.auth import require
 from app.config import get_settings
 from app.db import get_db
-from app.ebay_models import EbayAccount, EbayListing, EbayVariation, EbayMapping, EbaySyncRun, EbayOrderLine, EbayOrder, EbayConfiguration
+from app.ebay_models import EbayAccount, EbayListing, EbayVariation, EbayMapping, EbaySyncRun, EbayOrderLine, EbayConfiguration
 from app.models import ProductVariant
 from app.services import ebay as service, catalogue, idempotency
 from app.templating import templates, flash
@@ -28,10 +28,14 @@ def setup(request:Request,db:Session=Depends(get_db),user=Depends(manage)):
         nonce=request.session['ebay_setup_nonce'],encryption_ready=ready,
         ebay_environment=config.ebay_environment,configured=config.ebay_configured,
         saved_client=bool(config.ebay_client_id.get_secret_value()),
-        saved_secret=bool(config.ebay_client_secret.get_secret_value()),saved_runame=bool(config.ebay_redirect_uri)))
+        saved_secret=bool(config.ebay_client_secret.get_secret_value()),saved_runame=bool(config.ebay_oauth_runame),
+        server_configured=bool(get_settings().ebay_client_id.get_secret_value()),
+        accounts=list(db.scalars(select(EbayAccount)))))
 
 @router.post('/setup')
 def save_setup(request:Request,client_id:str=Form(''),client_secret:str=Form(''),runame:str=Form(''),environment:str=Form('sandbox'),nonce:str=Form(''),db:Session=Depends(get_db),user=Depends(manage)):
+    if get_settings().ebay_client_id.get_secret_value():
+        raise HTTPException(400,'Developer credentials are managed through the server environment.')
     if request.url.scheme!='https':raise HTTPException(400,'Use the secure HTTPS application address to save eBay configuration.')
     expected=request.session.pop('ebay_setup_nonce','')
     if not expected or not secrets.compare_digest(expected,nonce):raise HTTPException(400,'Setup expired. Open eBay setup again.')
@@ -42,12 +46,12 @@ def save_setup(request:Request,client_id:str=Form(''),client_secret:str=Form('')
         service.cipher();old=service.configuration(db)
         data=dict(client_id=client_id.strip() or old.ebay_client_id.get_secret_value(),
             client_secret=client_secret.strip() or old.ebay_client_secret.get_secret_value(),
-            runame=runame.strip() or old.ebay_redirect_uri,environment=environment)
+            runame=runame.strip() or old.ebay_oauth_runame,environment=environment)
         for key,label in [('client_id','eBay Client ID'),('client_secret','eBay Client Secret'),('runame','eBay RuName')]:
             if not data[key]:raise service.EbayError(label+' is required.')
             if len(data[key])>2000:raise service.EbayError(label+' is too long.')
         if environment not in ('sandbox','production'):raise service.EbayError('Choose Production or Sandbox.')
-        changed=(data['client_id']!=old.ebay_client_id.get_secret_value() or data['client_secret']!=old.ebay_client_secret.get_secret_value() or data['environment']!=old.ebay_environment or data['runame']!=old.ebay_redirect_uri)
+        changed=(data['client_id']!=old.ebay_client_id.get_secret_value() or data['client_secret']!=old.ebay_client_secret.get_secret_value() or data['environment']!=old.ebay_environment or data['runame']!=old.ebay_oauth_runame)
         row=db.get(EbayConfiguration,1)
         if row is None:row=EbayConfiguration(id=1);db.add(row)
         row.credentials=service.seal(data);row.updated_at=datetime.now(UTC)
@@ -85,11 +89,13 @@ def page(request:Request,q:str='',linked:str='',status:str='',page:int=1,db:Sess
     if linked=='yes':statement=statement.where(EbayMapping.product_id.is_not(None))
     elif linked=='no':statement=statement.where(EbayMapping.product_id.is_(None))
     if status:statement=statement.where(EbayListing.status==status)
-    count=db.scalar(select(func.count()).select_from(statement.subquery()))
+    count=db.scalar(select(func.count()).select_from(statement.subquery())) or 0
     pages=max(1,(count+24)//25);page=min(max(page,1),pages)
     rows=list(db.scalars(statement.options(selectinload(EbayVariation.listing),selectinload(EbayVariation.mapping).selectinload(EbayMapping.product)).order_by(EbayListing.item_id,EbayVariation.id).offset((page-1)*25).limit(25)))
     return templates.TemplateResponse(request,'ebay.html',dict(rows=rows,count=count,page=page,pages=pages,q=q,linked=linked,status=status,
         accounts=list(db.scalars(select(EbayAccount))),configured=configured,
+        connection_error=bool(request.session.get('ebay_connection_error')),
+        key_hash=service.key_hash(service.configuration(db)) if configured else None,
         runs=list(db.scalars(select(EbaySyncRun).order_by(EbaySyncRun.id.desc()).limit(10))),
         mapped=db.scalar(select(func.count()).select_from(EbayMapping).where(EbayMapping.product_id.is_not(None))),
         unmapped=db.scalar(select(func.count()).select_from(EbayMapping).where(EbayMapping.product_id.is_(None))),
@@ -97,12 +103,23 @@ def page(request:Request,q:str='',linked:str='',status:str='',page:int=1,db:Sess
         products=list(db.scalars(select(ProductVariant).where(ProductVariant.status!='archived').order_by(ProductVariant.master_sku)))))
 
 @router.post('/connect')
-def connect(request:Request,db:Session=Depends(get_db),user=Depends(manage)):
+def connect(request:Request,account_id:int=Form(0),same_seller:bool=Form(False),new_seller:bool=Form(False),db:Session=Depends(get_db),user=Depends(manage)):
+    config=service.configuration(db)
+    if '://' in config.ebay_redirect_uri and config.ebay_redirect_uri!=str(request.base_url).rstrip('/')+'/ebay/callback':
+        flash(request,'OAuth callback mismatch. Configure EBAY_REDIRECT_URI for this HTTPS application address.')
+        return RedirectResponse('/ebay',303)
+    if account_id:
+        account=db.get(EbayAccount,account_id)
+        if account is None:raise HTTPException(404)
+        if not same_seller:raise HTTPException(400,'Confirm you will authorise the same seller to preserve its history.')
+        if account.environment!=config.ebay_environment:raise HTTPException(400,'Reconnect using the original account environment.')
+    elif db.scalar(select(EbayAccount.id).limit(1)) and not new_seller:
+        raise HTTPException(400,'Select an existing connection to reconnect, or explicitly choose a different seller.')
     state=secrets.token_urlsafe(32)
     try:url=service.authorization_url(state,db)
     except service.EbayError as exc:
         flash(request,str(exc));return RedirectResponse('/ebay',303)
-    request.session['ebay_oauth']={'state':state,'expires':(datetime.now(UTC)+timedelta(minutes=10)).timestamp(),'user':user.id,'environment':service.configuration(db).ebay_environment}
+    request.session['ebay_oauth']={'state':state,'expires':(datetime.now(UTC)+timedelta(minutes=10)).timestamp(),'user':user.id,'environment':config.ebay_environment,'account_id':account_id,'key_hash':service.key_hash(config)}
     return RedirectResponse(url,303)
 
 @router.get('/callback')
@@ -118,22 +135,21 @@ def callback(request:Request,code:str='',state:str='',error:str='',db:Session=De
     idempotency.done(db,expected['state'],'/ebay');db.commit()
     try:
         config=service.configuration(db)
-        if expected['environment']!=config.ebay_environment:raise service.EbayError('eBay configuration changed. Start authorisation again.')
-        tokens=service.token_grant(expected['environment'],dict(grant_type='authorization_code',code=code,redirect_uri=config.ebay_redirect_uri),db=db)
+        if expected['environment']!=config.ebay_environment or expected.get('key_hash')!=service.key_hash(config):raise service.EbayError('eBay configuration changed. Start authorisation again.')
+        tokens=service.token_grant(expected['environment'],dict(grant_type='authorization_code',code=code,redirect_uri=config.ebay_oauth_runame),db=db)
+        if not tokens.get('access_token') or not tokens.get('refresh_token'):raise service.EbayError('eBay did not return seller OAuth credentials. Start authorisation again.')
         temp=EbayAccount(environment=expected['environment'],tokens=service.seal(tokens),token_expires=datetime.now(UTC)+timedelta(seconds=int(tokens['expires_in'])))
-        profile=service.Client(db,temp).trading('GetUser')
-        identity=profile.findtext('e:User/e:EIASToken',namespaces=service.NS)
-        seller_name=profile.findtext('e:User/e:UserID',namespaces=service.NS)
-        if not identity:raise service.EbayError('eBay did not provide its stable seller identifier. Please retry the connection.')
-        seller_key=expected['environment']+':'+identity
-        account=db.scalar(select(EbayAccount).where(EbayAccount.seller_id==seller_key))
-        if account is None:account=EbayAccount(seller_id=seller_key);db.add(account)
-        account.seller_name=seller_name
+        service.Client(db,temp).verify_seller()
+        account=db.get(EbayAccount,expected['account_id']) if expected['account_id'] else None
+        if expected['account_id'] and account is None:raise service.EbayError('The selected connection no longer exists.')
+        if account is None:account=EbayAccount();db.add(account)
+        account.developer_key_hash=expected['key_hash']
         account.tokens=temp.tokens;account.token_expires=temp.token_expires;account.environment=temp.environment;account.status='connected';account.scopes=service.SCOPES
         db.flush();catalogue.audit(db,'ebay_connected',user,None,None,{},dict(account_id=account.id),None)
         flash(request,'eBay account connected. Import listings and sales to start reporting.')
+        request.session.pop('ebay_connection_error',None)
     except service.EbayError as exc:
-        db.rollback();flash(request,str(exc))
+        db.rollback();request.session['ebay_connection_error']=True;flash(request,str(exc))
     return RedirectResponse('/ebay',303)
 
 @router.post('/{account_id}/sync')
@@ -142,6 +158,8 @@ def queue(request:Request,account_id:int,kind:str=Form(''),form_token:str=Form('
     if account is None:raise HTTPException(404)
     if kind not in ('listings','sales','backfill'):raise HTTPException(400,'Choose listings, sales or backfill.')
     if account.status!='connected':raise HTTPException(400,'Reconnect the eBay account first.')
+    if account.developer_key_hash and account.developer_key_hash!=service.key_hash(service.configuration(db)):
+        raise HTTPException(400,'Developer keyset changed. Reconnect this eBay account before syncing.')
     if result:=idempotency.claim(db,form_token,user,'ebay_sync'):return RedirectResponse(result,303)
     existing=db.scalar(select(EbaySyncRun).where(EbaySyncRun.account_id==account_id,EbaySyncRun.status.in_(['queued','running'])))
     if existing:flash(request,'An eBay sync is already queued or running.')

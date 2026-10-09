@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Verify seller OAuth using a one-order REST Fulfillment read, removing mandatory Trading
+  GetUser and its 518 quota blocker. Server keysets override saved UI credentials;
+  EBAY_RUNAME is distinct from an optional HTTPS EBAY_REDIRECT_URI callback. Configuration
+  validates at startup. Explicit reconnection preserves mappings/history without guessing
+  seller identity; migration 0034 allows absent identity and records a keyset fingerprint.
+  Add bounded A–F read-only diagnostics, safe error codes and no auth/quota retry loops.
+  New keysets require seller consent again. Production deployment and live API acceptance
+  remain pending; exact dev tests, production preparation and rollback are in docs/EBAY.md.
+
 - Capture requested eBay Trading error fields in server-side JSON diagnostics:
   ErrorCode, ShortMessage, LongMessage, SeverityCode and optional CorrelationID.
   Browser errors remain compact; unrelated XML response fields are excluded.

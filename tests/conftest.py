@@ -21,6 +21,11 @@ os.environ["APP_BASE_URL"] = "https://inventory.example.com"
 os.environ["ASANA_PAT"] = ""
 os.environ["ASANA_WORKSPACE_GID"] = ""
 os.environ["ASANA_PROJECT_GID"] = ""
+# Server test commands must not consume a real eBay keyset from .env either.
+for _ebay_key in ("EBAY_CLIENT_ID", "EBAY_CLIENT_SECRET", "EBAY_RUNAME", "EBAY_REDIRECT_URI", "EBAY_TOKEN_KEY"):
+    os.environ[_ebay_key] = ""
+os.environ["EBAY_ENVIRONMENT"] = "sandbox"
+os.environ["EBAY_SYNC_ENABLED"] = "false"
 # Tests behave like production (the dev / staging differences have their own tests), with
 # no email redirect and their own empty backups folder.
 os.environ["APP_ENV"] = "prod"
