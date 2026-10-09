@@ -8,6 +8,12 @@ from app.models import MarketplaceListing, Sku
 from app.services.catalogue import AMAZON_ACCOUNT
 
 
+def unresolved_inventory_ids(db,rows):
+    """Only reported quantities need allocation; empty historical snapshots are retained."""
+    owners=inventory_identities(db,rows)
+    return {row.sku_id for row in rows if not row.levels.is_empty and owners[(row.sku_id,row.marketplace)] is None}
+
+
 def inventory_identities(db, rows):
     skus={s.id:s for s in db.scalars(select(Sku).where(Sku.catalogue_only.is_(False),Sku.is_parent.is_(False)))}
     links=defaultdict(list);observed_skus=set()

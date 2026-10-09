@@ -106,3 +106,33 @@ def test_local_amazon_listing_cannot_invent_active_status(logged_in,db):
     response=logged_in.post('/catalogue/listings/new',data=dict(provider='amazon',region='UK',seller_account=c.AMAZON_ACCOUNT,marketplace_sku=sku.seller_sku,listing_identifier=sku.asin,listing_status='active'),follow_redirects=False)
     assert response.status_code==303
     row=db.scalar(select(MarketplaceListing));assert row.listing_status=='inactive'
+
+
+def test_empty_inventory_only_alias_does_not_warn_and_nonzero_fields_still_do(logged_in,db):
+    from datetime import timedelta
+    from app.routes.stock import unmapped_skus
+    empty=Sku(seller_sku='Stickered.MSKU.1740599298459',asin='B0DXM68B7W',fnsku='X00280F22F')
+    db.add(empty);db.flush();original=snapshot(empty,'UK');db.add(original);db.commit()
+    assert unmapped_skus(db)==[]
+    assert 'unmapped inventory SKU(s)' not in logged_in.get('/stock').text
+    assert 'Stickered.MSKU.1740599298459' not in logged_in.get('/catalogue/reconcile').text
+    assert logged_in.get(f'/skus/{empty.id}').status_code==200
+    for field in ('fulfillable','fc_processing','pending_customer_orders','inbound_working','inbound_shipped','inbound_receiving','unfulfillable'):
+        report=snapshot(empty,'UK');report.captured_at=original.captured_at+timedelta(days=1)
+        setattr(report,field,2);db.add(report);db.commit()
+        assert [s.id for s in unmapped_skus(db)]==[empty.id],field
+        assert '1 unmapped inventory SKU(s)' in logged_in.get('/stock').text
+        assert empty.seller_sku in logged_in.get('/catalogue/reconcile').text
+        db.delete(report);db.commit()
+    assert unmapped_skus(db)==[]
+    db.expire_all();assert db.get(InventorySnapshot,original.id) is not None
+    assert db.get(Sku,empty.id).master_variant_id is None
+
+
+def test_zero_stock_live_unlinked_listing_remains_in_review_links(logged_in,db):
+    from app.routes.stock import unmapped_skus
+    sku=Sku(seller_sku='FBA-NEW-ZERO',asin='B012345678',listing_status='active')
+    db.add(sku);db.flush();db.add(snapshot(sku,'UK'));db.commit()
+    observation(db,sku)
+    assert unmapped_skus(db)==[]
+    assert 'FBA-NEW-ZERO' in logged_in.get('/catalogue/reconcile').text

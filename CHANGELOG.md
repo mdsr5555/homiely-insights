@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Empty inventory aliases**: zero-quantity historical snapshots no longer trigger Stock
+  unmapped warnings or inventory exceptions. Reserved, inbound and unfulfillable quantities
+  still require review; zero-stock unlinked live listings remain in Review Links. Historical
+  records and confirmed mappings are preserved; diagnostic counts use the same criterion.
+
 - **Products/Stock refinements**: remove the Amazon Listings tab, add confirmed FBA/FBM
   filtering, derive displayed status from Amazon, remove editable lifecycle status and
   retain separate archive/restore. Manually maintained products and mappings are preserved.

@@ -99,9 +99,8 @@ def legacy_stock_page(request: Request, q: str = "", sort: str = "low", db: Sess
 
 
 def unmapped_skus(db,search=''):
-    from app.services.product_identity import inventory_identities
-    rows=latest_stock(db);identities=inventory_identities(db,rows)
-    ids={r.sku_id for r in rows if identities[(r.sku_id,r.marketplace)] is None}
+    from app.services.product_identity import unresolved_inventory_ids
+    ids=unresolved_inventory_ids(db,latest_stock(db))
     statement=select(Sku).where(Sku.id.in_(ids),Sku.catalogue_only.is_(False),Sku.is_parent.is_(False))
     if search:statement=statement.where(or_(Sku.seller_sku.icontains(search,autoescape=True),Sku.title.icontains(search,autoescape=True)))
     return list(db.scalars(statement.order_by(Sku.seller_sku)))

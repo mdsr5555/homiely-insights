@@ -1859,3 +1859,12 @@ This page contains application guidance, independently of legal terms/privacy po
 For a read-only deployment check, run `docker compose exec web python -m
 scripts.check_product_mapping` in the dev environment. It prints counts and a saved-data
 fingerprint, without listing product details. This refinement needs no database migration.
+
+
+Unmapped inventory warnings and inventory exceptions require nonzero available, reserved,
+inbound or unfulfillable quantities in at least one enabled marketplace. Empty historical
+snapshots (including Stickered.MSKU aliases absent from listings reports) remain stored and
+accessible on SKU detail pages, but do not require inventory allocation. Live unlinked
+marketplace listings still appear in Review Links even with zero stock. Name prefixes and
+ASIN equality never automatically hide positive stock or confirm mappings. The read-only
+mapping diagnostic uses the same nonempty-inventory criterion.

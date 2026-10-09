@@ -786,3 +786,12 @@ and a deterministic saved-data fingerprint without exposing product names or cre
 The local workspace has no configured live database; tests cover saved-data preservation
 and the 44-alias missing-bridge scenario, while the deployed count must be checked on dev.
 Future guidance content and live eBay integration remain planned.
+
+
+Unmapped inventory warnings and inventory exceptions require nonzero available, reserved,
+inbound or unfulfillable quantities in at least one enabled marketplace. Empty historical
+snapshots (including Stickered.MSKU aliases absent from listings reports) remain stored and
+accessible on SKU detail pages, but do not require inventory allocation. Live unlinked
+marketplace listings still appear in Review Links even with zero stock. Name prefixes and
+ASIN equality never automatically hide positive stock or confirm mappings. The read-only
+mapping diagnostic uses the same nonempty-inventory criterion.
