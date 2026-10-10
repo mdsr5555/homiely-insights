@@ -150,6 +150,7 @@ def current_terms(db: Session) -> Terms:
     saved = json.loads(latest.clauses or "{}")
     # A version saved before a clause existed uses that clause's standard wording.
     clauses = {key: saved.get(key, text) for key, (_, text) in ALL_TERMS.items()}
+    clauses.update({key: freight_terms.upgrade(clauses[key]) for key in freight_terms.TERMS})
     return Terms(latest.version, clauses, latest.created_by, latest.created_at)
 
 

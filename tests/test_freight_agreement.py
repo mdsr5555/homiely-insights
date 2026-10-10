@@ -74,7 +74,7 @@ def test_agreement_follows_the_reference_and_reconciles(logged_in, db):
     # Sections and sub-headings in the reference's order.
     assert [section.title for section in doc.sections] == list(freight_agreement.SECTIONS)
     assert [b.title for b in doc.sections[1].blocks] == [
-        "Collection of Goods", "Cost", "Goods:", "Cartons", "Charges: As described below", "Shipping Method",
+        "Collection of Goods", "", "Cost", "Goods:", "Cartons", "Charges: As described below", "Shipping Method",
         "Delivery Addresses", "Payment Terms:", "Export Customs Clearance", "Import Customs Clearance", "Final Delivery"]
     assert [b.title for b in doc.sections[2].blocks] == [
         "All-Inclusive Freight Quote", "Payment Terms", "Price Guarantee & No Post-Collection Price Changes"]
@@ -82,10 +82,11 @@ def test_agreement_follows_the_reference_and_reconciles(logged_in, db):
     assert doc.title == "Freight Forwarding Service Agreement" and doc.subtitle == "China to the UK and France"
     assert doc.number == s.shipment_number
 
-    # Parties: where it's collected, the Customer (company profile), the forwarder (supplier record).
+    # Two parties: the Customer (Company profile) and the Freight Forwarder (its supplier record).
     parties = {b.title: dict(b.pairs) for b in doc.sections[0].blocks if b.pairs}
-    assert list(parties) == ["Supplier:", "Customer:", "Freight Forwarder:"]
-    assert parties["Supplier:"]["Address"] == "Warehouse 101, Building B5, Jingge Technology Park, Shenzhen"
+    assert list(parties) == ["Customer:", "Freight Forwarder:"]
+    collection = dict(doc.sections[1].blocks[1].pairs)
+    assert collection == {"Pickup / collection address": "Warehouse 101, Building B5, Jingge Technology Park, Shenzhen"}
     assert parties["Customer:"]["Business Name"] == "Shopping Centre Limited (trading as Homiely)"
     assert parties["Customer:"]["Business Registration Number"] == "15760287"
     assert parties["Freight Forwarder:"]["Business Name"] == "Changsha Tranbay Supply Chain Co., Ltd."
@@ -122,7 +123,8 @@ def test_agreement_follows_the_reference_and_reconciles(logged_in, db):
     # The clauses (placeholders filled), and the same words in the Word file and the PDF's HTML.
     text = doc_text(agreement.docx(doc))
     html = agreement.html(doc)
-    for phrase in ["from China to the UK and France", "Collection of goods from the Supplier at the address stated above",
+    for phrase in ["from China to the UK and France", "Collection of goods from the Supplier at the collection address stated below",
+                   "between the Freight Forwarder and the Customer",
                    "in accordance with the payment terms stated in this Agreement", "Heavy Package",
                    "arrived in the destination country", "IN WITNESS WHEREOF", "Simon Bush", "Before Shipment",
                    "Collectively referred to as the"]:
@@ -169,23 +171,32 @@ def test_one_forwarder_per_agreement(logged_in, db):
     assert not check.ok and "Second Freight" in check.detail
 
 
-def test_old_forwarder_party_when_the_supplier_delivers_to_one(logged_in, db):
+def test_two_parties_only_and_no_pickup_fee_without_pickup(logged_in, db):
     s = complete_shipment(logged_in, db, pickup_required="no")
-    old = Supplier(type="forwarder", name="Canyon Cui", address="Warehouse 101, Building B5", city="Shenzhen", country="China",
-                   phone="+86 17665227836")
-    db.add(old)
-    db.flush()
-    s.order.incoterm, s.order.free_delivery_to_forwarder, s.order.forwarder_id = "EXW", True, old.id
-    db.commit()
-    db.expire_all()
-    s = db.get(Shipment, s.id)
     doc = freight_agreement.build(s, db.get(CompanyProfile, 1))
-    titles = [b.title for b in doc.sections[0].blocks if b.pairs]
-    assert titles == ["Old Freight Forwarder:", "Customer:", "New Freight Forwarder:"]
-    assert dict(doc.sections[0].blocks[0].pairs)["Address"] == "Warehouse 101, Building B5, Shenzhen, China"
-    text = doc_text(agreement.docx(doc))
-    assert "between the New Freight Forwarder and the Customer" in text
-    assert "Collection of goods from the Old Freight Forwarder" in text
+    text = doc_text(agreement.docx(doc)) + agreement.html(doc)
+    for gone in ("Old Freight Forwarder", "New Freight Forwarder", "old freight forwarder", "new freight forwarder"):
+        assert gone not in text
+    for _, clause in freight_terms.TERMS.values():
+        assert "Old Freight" not in clause and "New Freight" not in clause
+    assert [x.party for x in doc.signatories] == ["Customer", "Freight Forwarder"]
+    charges = next(b for b in doc.sections[1].blocks if b.title.startswith("Charges")).table
+    assert [row[0] for row in charges.rows][-1] == "Platform fee"  # no pickup, no pickup fee row
+    assert doc.figures["pickup"] == 0 and doc.figures["total"] == doc.figures["freight"] + doc.figures["platform"]
+    assert dict(doc.sections[1].blocks[1].pairs)["Pickup / collection address"] == freight_agreement.NO_PICKUP
+
+
+def test_saved_clauses_with_old_placeholders_still_read_well(logged_in, db):
+    import json
+    from app.models import AgreementTerms
+    s = complete_shipment(logged_in, db)
+    clauses = dict(agreement.default_terms().clauses)
+    clauses["ff_collection"] = "Collection of goods from {collection_party} at the address stated above."
+    db.add(AgreementTerms(version=1, clauses=json.dumps(clauses), created_by="Earlier version"))
+    db.commit()
+    terms = agreement.current_terms(db)
+    assert terms.clauses["ff_collection"] == "Collection of goods from the Supplier at the address stated above."
+    assert "{" not in doc_text(agreement.docx(freight_agreement.build(s, db.get(CompanyProfile, 1), terms)))
 
 
 def test_clauses_are_edited_in_settings(logged_in, db):

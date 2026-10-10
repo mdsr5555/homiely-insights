@@ -3,17 +3,17 @@
 the same order, filled from the app's data.
 
 Like the Supplier Agreement (services/agreement.py), everything comes from the data once:
-`build()` works out the parties (the shipment's forwarder, the Company profile, and where the
-goods are collected from), the goods, cartons, weights, CBM, charges, dates and addresses,
-checks the totals reconcile, and both outputs (PDF and Word) are drawn from that one result.
-The standard clauses live in Settings → Agreement terms (services/freight_terms.py), version-
-stamped with the Supplier Agreement's. `checklist()` lists what's missing; generating is
-blocked until it's complete.
+`build()` works out the two parties (the Customer: the Company profile; the Freight Forwarder:
+the shipment's forwarder and its supplier record), the goods, cartons, weights, CBM, charges,
+dates and addresses, checks the totals reconcile, and both outputs (PDF and Word) are drawn
+from that one result. The standard clauses live in Templates → Freight Forwarder Agreement
+(services/freight_terms.py), version-stamped with the Supplier Agreement's. `checklist()`
+lists what's missing; generating is blocked until it's complete.
 """
 from decimal import Decimal
 
 from app.models import CompanyProfile, Shipment, Supplier
-from app.services import agreement, freight
+from app.services import agreement, freight, freight_terms
 from app.services.agreement import AgreementError, Block, Check, Section, Signatory, Table, long_date, money, unit_money
 from app.services.company import missing_labels
 from app.services.orders import plain_number
@@ -40,20 +40,12 @@ def _contact(party) -> str:
     return " · ".join(x for x in [getattr(party, "contact_person", None), party.phone, party.email] if x) if party else ""
 
 
-def collection(shipment: Shipment) -> tuple[str, Supplier | None, str]:
-    """Where the forwarder collects the goods: (block title, party, how clauses name it).
-    The order's China forwarder when the supplier delivers to it (EXW with free delivery),
-    otherwise the supplier."""
-    order = shipment.order
-    if order.incoterm == "EXW" and order.free_delivery_to_forwarder and order.forwarder is not None:
-        return "Old Freight Forwarder", order.forwarder, "the Old Freight Forwarder"
-    return "Supplier", order.supplier, "the Supplier"
+NO_PICKUP = "Not required: the Supplier delivers the goods to the Freight Forwarder."
 
 
-def collection_address(shipment: Shipment, party: Supplier | None) -> str:
-    if shipment.pickup_required and (shipment.origin_address or "").strip():
-        return _one_line(shipment.origin_address)
-    return _join(party.address, party.city, party.country) if party else ""
+def collection_address(shipment: Shipment) -> str:
+    """The pickup / collection address, only when pickup is required."""
+    return _one_line(shipment.origin_address) if shipment.pickup_required else ""
 
 
 def route(shipment: Shipment) -> str:
@@ -92,15 +84,8 @@ def checklist(shipment: Shipment, company: CompanyProfile | None) -> list[Check]
                         f"also {', '.join(others)}: make one agreement per forwarder" if others else "", edit))
     missing_company = missing_labels(company or CompanyProfile())
     checks.append(Check("Company profile (the Customer)", not missing_company, ", ".join(missing_company), "/settings#company"))
-    title, party, _ = collection(shipment)
-    party_edit = f"/suppliers/{party.id}/edit" if party else f"/orders/{shipment.order_id}/edit"
-    checks.append(Check(f"{title}: business name", party is not None, "", party_edit))
-    if party is not None and not _contact(party):
-        checks.append(Check(f"{title}: phone or email", False, "shown as \"Not provided\"", party_edit, warning=True))
     if shipment.pickup_required:
-        checks.append(Check("Collection address", bool((shipment.origin_address or "").strip()), "", edit))
-    else:
-        checks.append(Check(f"{title}: address", bool(collection_address(shipment, party)), "", party_edit))
+        checks.append(Check("Pickup / collection address", bool(collection_address(shipment)), "", edit))
     checks.append(Check("Transport mode", shipment.transport_mode in MODES, "", edit))
     checks.append(Check("Dispatch date", shipment.dispatch_date is not None, "", edit))
     if not (shipment.vessel or "").strip():
@@ -163,12 +148,10 @@ def build(shipment: Shipment, company: CompanyProfile | None, terms: agreement.T
     effective = effective or local_today()
     forwarder: Supplier = shipment.forwarder
     company = company or CompanyProfile()
-    old_title, party, party_name = collection(shipment)
-    forwarder_party = "New Freight Forwarder" if old_title == "Old Freight Forwarder" else "Freight Forwarder"
-    values = {"route": route(shipment), "collection_party": party_name, "forwarder_party": forwarder_party}
+    values = {"route": route(shipment)}
 
     def clause(key: str) -> list[str]:
-        return [agreement.fill(line, values) for line in terms.bullets(key)]
+        return [agreement.fill(freight_terms.upgrade(line), values) for line in terms.bullets(key)]
 
     # ---- figures, once, from the data, and checked
     costs = freight.summary(shipment)
@@ -190,10 +173,6 @@ def build(shipment: Shipment, company: CompanyProfile | None, terms: agreement.T
                "cartons": cartons, "gross_kg": gross, "cbm": cbm, "units": units}
 
     # ---- 1. parties
-    party_rows = [("Business Name", (party.company or party.name) if party else NOT_PROVIDED),
-                  ("Address", collection_address(shipment, party) or NOT_PROVIDED),
-                  ("Business Registration Number", (party.registration_number or "").strip() or NOT_PROVIDED if party else NOT_PROVIDED),
-                  ("Contact", _contact(party) or NOT_PROVIDED)]
     customer_name = company.legal_name + (f" (trading as {company.trading_name})" if company.trading_name else "")
     customer_rows = [("Business Name", customer_name),
                      ("Address", _join(company.address, company.city, company.postcode, company.country)),
@@ -204,8 +183,8 @@ def build(shipment: Shipment, company: CompanyProfile | None, terms: agreement.T
                       ("Business Registration Number", (forwarder.registration_number or "").strip() or NOT_PROVIDED),
                       ("Contact", _contact(forwarder))]
     parties = Section(SECTIONS[0], " ".join(clause("ff_parties")), [
-        Block(old_title + ":", pairs=party_rows), Block("Customer:", pairs=customer_rows),
-        Block(forwarder_party + ":", pairs=forwarder_rows),
+        Block("Customer:", pairs=customer_rows),
+        Block("Freight Forwarder:", pairs=forwarder_rows),
         Block("", intro=["Collectively referred to as the \"Parties.\""]),
     ])
 
@@ -236,7 +215,9 @@ def build(shipment: Shipment, company: CompanyProfile | None, terms: agreement.T
                       if shipment.platform_fee_type == "percent" else "Platform fee")
     pickup_label = (f"Pickup fee ({plain_number(shipment.pickup_fee_value)}% of freight)"
                     if shipment.pickup_fee_type == "percent" else "Pickup fee")
-    charge_rows += [[platform_label, "", "", money("USD", costs["platform"])], [pickup_label, "", "", money("USD", costs["pickup"])]]
+    charge_rows.append([platform_label, "", "", money("USD", costs["platform"])])
+    if shipment.pickup_required:  # no pickup: no pickup fee
+        charge_rows.append([pickup_label, "", "", money("USD", costs["pickup"])])
     charges = Block("Charges: As described below", table=Table(["Delivery To", "Rate/kg", "Weight (kg)", "Total"], charge_rows,
                     total=["Grand Total", "", "", money("USD", total)], widths=[40, 18, 18, 24]),
                     bullets=["Weight is the agreed chargeable weight for each destination."])
@@ -254,6 +235,7 @@ def build(shipment: Shipment, company: CompanyProfile | None, terms: agreement.T
         addresses.append(f"{leg.total_cartons:,} cartons = {leg.destination_label}{f' ({ids})' if ids else ''}: {_one_line(leg.address)}")
     scope = Section(SECTIONS[1], " ".join(clause("ff_scope")), [
         Block("Collection of Goods", bullets=clause("ff_collection")),
+        Block("", pairs=[("Pickup / collection address", collection_address(shipment) or NO_PICKUP)]),
         Block("Cost", intro=clause("ff_cost")),
         goods,
         carton_block,

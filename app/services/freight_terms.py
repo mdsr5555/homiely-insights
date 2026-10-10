@@ -2,28 +2,37 @@
 (docs/reference/freight-forwarder-agreement-example.docx). They're edited in Settings →
 Agreement terms and saved with the Supplier Agreement clauses as one versioned set.
 
+The agreement is between two parties: the Customer (the Company profile) and the Freight
+Forwarder (the shipment's forwarder and its supplier record).
+
 One point per line. A line starting with "- " is a sub-point of the line above it.
-Placeholders, filled from the shipment:
-  {route}            "China to the UK and France" (from the destinations)
-  {collection_party} "the Supplier", or "the Old Freight Forwarder" when the goods are
-                     collected from the forwarder the supplier delivered them to
-  {forwarder_party}  "New Freight Forwarder" (with an old one) or "Freight Forwarder"
+Placeholder, filled from the shipment:
+  {route}  "China to the UK and France" (from the destinations)
 """
 
-PLACEHOLDERS = ("route", "collection_party", "forwarder_party")
+PLACEHOLDERS = ("route",)
+# Placeholders from an earlier version of these clauses, replaced by their fixed wording
+# wherever saved text still has them.
+LEGACY = {"{collection_party}": "the Supplier", "{forwarder_party}": "Freight Forwarder"}
+
+
+def upgrade(text: str) -> str:
+    for old, new in LEGACY.items():
+        text = text.replace(old, new)
+    return text
 
 # key -> (title shown in Settings, default text)
 TERMS = {
     "ff_parties": ("Parties (opening sentence)", (
         "This Freight Forwarding Service Agreement (the \"Agreement\") is made and entered into as of the Effective Date "
-        "stated above, by and between the {forwarder_party} and the Customer."
+        "stated above, by and between the Freight Forwarder and the Customer."
     )),
     "ff_scope": ("Scope of services (opening sentence)", (
         "The Freight Forwarder agrees to provide the following logistics and freight forwarding services on behalf of the "
         "Customer for the shipment of goods from {route}."
     )),
     "ff_collection": ("Collection of goods", (
-        "Collection of goods from {collection_party} at the address stated above.\n"
+        "Collection of goods from the Supplier at the collection address stated below.\n"
         "Coordination with the Customer to arrange timely pickup following confirmation that the goods are ready for collection."
     )),
     "ff_cost": ("Cost (opening sentences)", (
@@ -66,7 +75,7 @@ TERMS = {
     )),
     "ff_price_guarantee": ("Price guarantee and no post-collection price changes", (
         "Once the Freight Forwarder has accepted this Agreement, confirmed the quotation, received any agreed payment (whether "
-        "full or partial), or collected the Customer's goods from {collection_party}, the Freight Forwarder acknowledges that "
+        "full or partial), or collected the Customer's goods from the Supplier, the Freight Forwarder acknowledges that "
         "the freight charges and all related fees become final, fixed, and irrevocable.\n"
         "The Freight Forwarder shall not demand, impose, or request any increase in freight rates, pickup charges, handling "
         "fees, fuel surcharges, warehouse fees, documentation fees, or any other additional charges unless:\n"
@@ -91,7 +100,7 @@ TERMS = {
     )),
     "ff_incoterms": ("Incoterms", (
         "The shipping term agreed between the Freight Forwarder and the Customer is as per this Agreement. The Freight "
-        "Forwarder's responsibility begins upon collection of goods from {collection_party}'s premises in China, and ends "
+        "Forwarder's responsibility begins upon collection of goods from the Supplier's premises in China, and ends "
         "upon successful delivery to the Customer's delivery addresses."
     )),
     "ff_transit": ("Estimated transit times", (
