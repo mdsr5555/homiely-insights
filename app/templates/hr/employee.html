@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+{% from "hr/_hr.html" import hr_nav, secret, gbp with context %}
+{% from "_dates.html" import date_input %}
+{% block title %}{{ e.display_name }} · HR Management{% endblock %}
+{% block content %}
+{% set input = "block w-full min-w-0 h-10 rounded-lg border border-slate-300 bg-white px-3 text-base sm:text-sm" %}
+{% set card = "rounded-xl bg-white border border-slate-200 p-4 sm:p-5" %}
+{{ hr_nav('employees') }}
+<a href="/hr/employees{{ '?status=leaver' if e.status == 'leaver' }}" class="text-sm text-slate-500 hover:underline">← Employees</a>
+<div class="flex flex-wrap items-center gap-3 mt-2 mb-4">
+  <div class="min-w-0">
+    <h2 class="text-xl font-semibold">{{ e.display_name }}{% if e.preferred_name %} <span class="text-sm font-normal text-slate-500">({{ e.full_name }})</span>{% endif %}</h2>
+    <p class="text-sm text-slate-500"><span class="font-mono">{{ e.employee_number }}</span> · {{ e.job_title or 'No job title' }}{{ ' · ' ~ e.department if e.department }}
+      · <span class="{{ 'text-emerald-700' if e.status == 'active' else 'text-slate-600' }}">{{ 'Active' if e.status == 'active' else 'Leaver' }}</span></p>
+  </div>
+  <span class="ml-auto flex flex-wrap gap-2">
+    {% if can(me, 'hr_edit') %}<a href="/hr/employees/{{ e.id }}/edit" class="rounded-lg border border-slate-300 px-3 h-9 inline-flex items-center text-sm hover:bg-slate-50">Edit</a>{% endif %}
+    {% if can(me, 'hr_letters') %}<a href="/hr/employees/{{ e.id }}/letters/new" class="rounded-lg border border-slate-300 px-3 h-9 inline-flex items-center text-sm hover:bg-slate-50">Generate letter</a>{% endif %}
+  </span>
+</div>
+
+{% macro show(name) -%}
+{%- set value = e[name] if name != 'date_of_birth' else none -%}
+{%- if name in sensitive -%}{{ secret(e, name, masked[name]) }}
+{%- elif value is none or value == '' -%}<span class="text-slate-400">–</span>
+{%- elif name in labels -%}{{ labels[name].get(value, value) }}
+{%- elif name == 'line_manager_id' -%}{% if e.line_manager %}<a href="/hr/employees/{{ e.line_manager.id }}" class="text-emerald-800 underline">{{ e.line_manager.display_name }}</a>{% endif %}
+{%- elif name == 'user_id' -%}{{ e.user.name or e.user.email if e.user }}
+{%- elif value.strftime is defined -%}{{ value.strftime('%d/%m/%Y') }}
+{%- elif name in ('annual_salary', 'hourly_rate') -%}{{ gbp(value) }}
+{%- else -%}<span class="whitespace-pre-line">{{ value }}</span>{%- endif -%}
+{%- endmacro %}
+
+<div class="grid gap-4 lg:grid-cols-2 mb-4">
+  {% for section, names in field_sections.items() %}
+  <section class="{{ card }}" data-section="{{ section }}">
+    <h3 class="text-sm font-semibold mb-3">{{ section }}</h3>
+    <dl class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 text-sm">
+      {% for name in names %}
+      <div class="min-w-0"><dt class="text-xs text-slate-500">{{ fields[name][0] }}</dt><dd class="break-words">{{ show(name) }}</dd></div>
+      {% endfor %}
+    </dl>
+  </section>
+  {% endfor %}
+</div>
+
+<section id="documents" class="{{ card }} mb-4">
+  <h3 class="text-sm font-semibold mb-3">Documents <span class="font-normal text-xs text-slate-500">(stored encrypted)</span></h3>
+  {% if e.documents %}
+  <ul class="divide-y divide-slate-100 text-sm mb-3">
+    {% for d in e.documents %}
+    <li class="py-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+      <a href="/hr/employees/{{ e.id }}/documents/{{ d.id }}" target="_blank" rel="noopener" class="text-emerald-800 underline">{{ d.title }}</a>
+      <span class="text-xs text-slate-500">{{ document_types.get(d.kind, d.kind) }}{{ ' · ' ~ d.document_date.strftime('%d/%m/%Y') if d.document_date }} · {{ (d.size / 1024)|round(0)|int }} KB</span>
+      {% if can(me, 'hr_edit') %}<form method="post" action="/hr/employees/{{ e.id }}/documents/{{ d.id }}/delete" class="ml-auto" onsubmit="return confirm('Delete this document?')"><button class="text-xs text-red-700 underline">Delete</button></form>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="text-sm text-slate-500 mb-3">No documents yet.</p>{% endif %}
+  {% if can(me, 'hr_edit') %}
+  <form method="post" action="/hr/employees/{{ e.id }}/documents" enctype="multipart/form-data" class="grid gap-3 sm:grid-cols-4 items-end">
+    <label class="block"><span class="block text-xs text-slate-600 mb-1">Type</span><select name="kind" class="{{ input }}">{% for value, text in document_types.items() %}<option value="{{ value }}">{{ text }}</option>{% endfor %}</select></label>
+    <label class="block"><span class="block text-xs text-slate-600 mb-1">Title</span><input name="title" maxlength="200" class="{{ input }}" placeholder="e.g. Contract of employment"></label>
+    <label class="block"><span class="block text-xs text-slate-600 mb-1">Date</span>{{ date_input('document_date', '', input) }}</label>
+    <label class="block"><span class="block text-xs text-slate-600 mb-1">File (PDF, JPG, PNG, 10 MB)</span><input type="file" name="document" required accept=".pdf,.jpg,.jpeg,.png" class="text-sm max-w-full"></label>
+    <div class="sm:col-span-4"><button class="rounded-lg border border-slate-300 px-3 h-9 text-sm hover:bg-slate-50">Upload</button></div>
+  </form>
+  {% endif %}
+</section>
+
+{% if can(me, 'hr_payroll') %}
+<section class="{{ card }} mb-4" data-employee-payslips>
+  <h3 class="text-sm font-semibold mb-3">Payslips</h3>
+  {% if payslips %}
+  <ul class="divide-y divide-slate-100 text-sm">
+    {% for p in payslips %}
+    <li class="py-2 flex flex-wrap items-center gap-x-3"><a href="/hr/payslips/{{ p.id }}" class="text-emerald-800 underline">{{ p.pay_run.label }}{{ ' (adjustment)' if p.kind == 'adjustment' }}</a>
+      <span class="text-xs text-slate-500">paid {{ p.pay_run.payment_date.strftime('%d/%m/%Y') }} · {{ 'Locked' if p.locked else 'Draft' }}{% if p.net is not none %} · net {{ gbp(p.net) }}{% endif %}{% if p.emailed_at %} · emailed {{ p.emailed_at|localtime }}{% endif %}</span></li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="text-sm text-slate-500">No payslips yet.</p>{% endif %}
+</section>
+{% endif %}
+
+<section id="letters" class="{{ card }} mb-4" data-employee-letters>
+  <h3 class="text-sm font-semibold mb-3">Letters issued</h3>
+  {% if letters %}
+  <ul class="divide-y divide-slate-100 text-sm">
+    {% for l in letters %}
+    <li class="py-2 flex flex-wrap items-center gap-x-3 gap-y-1"><span class="font-mono text-xs">{{ l.reference }}</span>
+      <span>{{ templates.get(l.template_key, ('Letter',))[0] }}{{ ' (with salary)' if l.include_salary }}</span>
+      <span class="text-xs text-slate-500">{{ l.issued_at|localtime }} · {{ l.issued_by }}{{ ' · for ' ~ l.purpose if l.purpose }}</span>
+      {% if can(me, 'hr_letters') %}<span class="ml-auto flex gap-3"><a href="/hr/letters/{{ l.id }}/pdf" target="_blank" class="text-emerald-800 underline">PDF</a><a href="/hr/letters/{{ l.id }}/docx" class="text-emerald-800 underline">Word</a></span>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="text-sm text-slate-500">No letters issued yet.</p>{% endif %}
+</section>
+
+{% if can(me, 'hr_edit') %}
+<section class="{{ card }} mb-4" id="archive">
+  {% if e.status == 'active' %}
+  <h3 class="text-sm font-semibold mb-1">Archive as a leaver</h3>
+  <p class="text-xs text-slate-500 mb-3">Leavers are archived, never deleted straight away: their records stay for the payroll retention period.</p>
+  <form method="post" action="/hr/employees/{{ e.id }}/archive" class="grid gap-3 sm:grid-cols-3 items-end">
+    <label class="block"><span class="block text-xs text-slate-600 mb-1">End date</span>{{ date_input('end_date', e.end_date.strftime('%d/%m/%Y') if e.end_date else '', input) }}</label>
+    <label class="block sm:col-span-2"><span class="block text-xs text-slate-600 mb-1">Leaving reason</span><input name="reason" maxlength="1000" class="{{ input }}" value="{{ e.leaving_reason or '' }}"></label>
+    <div><button class="rounded-lg border border-slate-300 px-3 h-9 text-sm hover:bg-slate-50">Archive as leaver</button></div>
+  </form>
+  {% else %}
+  <h3 class="text-sm font-semibold mb-1">Leaver</h3>
+  <p class="text-sm text-slate-600 mb-3">Archived {{ e.archived_at|localtime if e.archived_at else '' }}{{ ', end date ' ~ e.end_date.strftime('%d/%m/%Y') if e.end_date }}.</p>
+  <form method="post" action="/hr/employees/{{ e.id }}/restore"><button class="rounded-lg border border-slate-300 px-3 h-9 text-sm hover:bg-slate-50">Make active again</button></form>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if can(me, 'hr_delete') and e.status == 'leaver' %}
+<section class="rounded-xl bg-white border border-red-200 p-4 sm:p-5 mb-4" id="delete" data-delete-panel>
+  <h3 class="text-sm font-semibold text-red-800 mb-1">Delete permanently</h3>
+  {% if deletable_from and not can_delete_now %}
+  <p class="text-sm text-slate-700" data-deletable-from>Payroll records must be kept for 3 years after the end of the tax year of the last payslip. {{ e.display_name }} can be deleted from <strong>{{ deletable_from.strftime('%d/%m/%Y') }}</strong>.</p>
+  {% else %}
+  <p class="text-sm text-slate-700 mb-3">This removes the employee, their documents, payslips and letters for good. It can't be undone. Type <strong>{{ e.full_name }}</strong> to confirm.</p>
+  <form method="post" action="/hr/employees/{{ e.id }}/delete" class="flex flex-wrap gap-2">
+    <input name="typed_name" required autocomplete="off" class="{{ input }} sm:w-72" aria-label="Type the employee's full name">
+    <button class="rounded-lg bg-red-700 text-white px-4 h-10 text-sm hover:bg-red-800">Delete permanently</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+
+<section class="{{ card }}" data-activity>
+  <h3 class="text-sm font-semibold mb-3">Activity log</h3>
+  <ol class="text-sm divide-y divide-slate-100">
+    {% for entry in log %}
+    <li class="py-1.5 grid sm:grid-cols-[11rem_9rem_1fr] gap-x-3"><span class="text-xs text-slate-500 tabular-nums">{{ entry.at|localtime }}</span>
+      <span class="text-xs">{{ entry.user_name }}</span><span class="break-words">{{ entry.detail or entry.action }}</span></li>
+    {% endfor %}
+  </ol>
+</section>
+
+<script>
+document.querySelectorAll('[data-reveal]').forEach((button) => button.addEventListener('click', async () => {
+  const box = button.closest('[data-secret]');
+  const response = await fetch(button.dataset.reveal, { method: 'POST', headers: { Accept: 'application/json' } });
+  if (!response.ok) { button.textContent = 'Not allowed'; return; }
+  box.querySelector('[data-secret-value]').textContent = (await response.json()).value;
+  button.remove();
+}));
+</script>
+{% endblock %}

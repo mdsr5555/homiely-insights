@@ -14,6 +14,7 @@ from app.auth import require
 from app.db import get_db
 from app.models import User
 from app.services import agreement, documents, freight_terms, template_samples
+from app.services.accounts import can
 from app.services.company import get_profile
 from app.templating import flash, templates
 
@@ -41,9 +42,16 @@ def _kind(kind: str):
 @router.get("")
 def templates_page(request: Request, db: Session = Depends(get_db)):
     terms = agreement.current_terms(db)
+    hr_letters = None
+    if can(request.state.user, "hr_letters"):  # the HR module's letter templates (app/hr/letters.py)
+        from app.hr import letters
+
+        hr_letters = [(key, letters.current(db, key), letters.history(db, key)) for key in letters.TEMPLATES]
     return templates.TemplateResponse(request, "templates.html", {
         "terms": terms,
         "kinds": [(kind, name, titles, NOTES[kind], agreement.history(db, titles)) for kind, (name, titles, _) in KINDS.items()],
+        "hr_letters": hr_letters, "hr_placeholders": "{name} {first_name} {job_title} {department} {start_date} {end_date} "
+        "{contract_type} {hours_per_week} {salary} {company} {purpose_sentence} {leaving_reason} {employee_number}",
     })
 
 

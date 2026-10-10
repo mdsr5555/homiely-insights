@@ -59,4 +59,27 @@
   </details>
 </section>
 {% endfor %}
+
+{% if hr_letters %}
+<section id="hr-letters" class="mb-10 scroll-mt-20" data-template="hr-letters">
+  <h2 class="text-lg font-semibold mb-1">HR letters</h2>
+  <p class="text-sm text-slate-500 mb-3">Employer letters issued from an employee's HR record, on letterhead and signed by the Company profile's authorised signatory. One paragraph per line. You can use: {{ hr_placeholders }}. The salary sentence is added when "Include salary" is ticked (always, for a salary confirmation). Super admins only.</p>
+  {% for key, t, versions in hr_letters %}
+  <form id="letter-{{ key }}" method="post" action="/hr/letter-templates/{{ key }}" class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 mb-4 scroll-mt-20" data-letter-template="{{ key }}">
+    <div class="flex flex-wrap items-baseline gap-x-3"><h3 class="font-semibold">{{ t.title }}</h3>
+      <span class="text-sm text-slate-500">Now: {{ 'version ' ~ t.version if t.version else 'the standard wording' }}</span></div>
+    <label class="block"><span class="text-sm font-medium text-slate-700">Letter</span>
+      <textarea name="body" rows="{{ [t.body.splitlines()|length + 1, 4]|max }}" maxlength="5000" required class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">{{ t.body }}</textarea></label>
+    <label class="block"><span class="text-sm font-medium text-slate-700">Salary sentence</span>
+      <textarea name="salary_sentence" rows="2" maxlength="5000" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">{{ t.salary_sentence }}</textarea></label>
+    <div class="flex flex-wrap gap-3">
+      <button class="rounded-lg bg-emerald-600 text-white font-medium px-5 h-10 hover:bg-emerald-700">Save as a new version</button>
+      <button formaction="/hr/letter-templates/{{ key }}/preview" formtarget="_blank" class="rounded-lg border border-slate-300 px-4 h-10 text-sm hover:bg-slate-50">Preview (sample PDF)</button>
+    </div>
+    {% if versions %}<details class="text-sm"><summary class="cursor-pointer text-emerald-800">Version history ({{ versions|length }})</summary>
+      <ul class="mt-2 grid gap-1">{% for v in versions %}<li>Version {{ v.version }} · {{ v.created_by or 'Unknown' }} · {{ v.created_at|localtime }}</li>{% endfor %}</ul></details>{% endif %}
+  </form>
+  {% endfor %}
+</section>
+{% endif %}
 {% endblock %}

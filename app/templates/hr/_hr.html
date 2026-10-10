@@ -1,0 +1,31 @@
+{# HR Management: the section's own sub-navigation and small helpers. #}
+{% macro hr_nav(current) -%}
+<div class="flex flex-wrap items-baseline gap-x-3 gap-y-1 mb-1">
+  <h1 class="text-2xl font-semibold">HR Management</h1>
+  <span class="text-xs rounded-full bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5">Confidential · every view is logged</span>
+</div>
+<nav aria-label="HR" class="-mx-4 px-4 sm:mx-0 sm:px-0 overflow-x-auto mb-5 border-b border-slate-200">
+  <div class="flex gap-1 min-w-max text-sm">
+    {% for href, label, key, permission in [('/hr', 'Home', 'home', 'hr_view'), ('/hr/employees', 'Employees', 'employees', 'hr_view'), ('/hr/payroll', 'Payroll', 'payroll', 'hr_payroll'), ('/templates#hr-letters', 'Letter templates', 'templates', 'hr_letters'), ('/hr/access-log', 'Access log', 'log', 'hr_view')] %}
+    {% if can(me, permission) %}
+    <a href="{{ href }}" {{ 'aria-current=page' if key == current }}
+       class="px-3 py-2.5 border-b-2 whitespace-nowrap {{ 'border-emerald-600 text-emerald-800 font-medium' if key == current else 'border-transparent text-slate-600 hover:text-slate-900' }}">{{ label }}</a>
+    {% endif %}
+    {% endfor %}
+  </div>
+</nav>
+{%- endmacro %}
+
+{% macro gbp(value) -%}
+{%- if value is none -%}–{%- else -%}{{ '−' if value < 0 }}£{{ '{:,.2f}'.format(value|abs) }}{%- endif -%}
+{%- endmacro %}
+
+{# A masked sensitive value with a Reveal button (POST, logged) for people allowed to. #}
+{% macro secret(employee, field, masked_value) -%}
+{% if masked_value %}
+<span class="inline-flex items-center gap-2" data-secret="{{ field }}">
+  <span class="font-mono" data-secret-value>{{ masked_value }}</span>
+  {% if can(me, 'hr_reveal') %}<button type="button" data-reveal="/hr/employees/{{ employee.id }}/reveal/{{ field }}" class="text-xs text-emerald-800 underline">Reveal</button>{% endif %}
+</span>
+{% else %}<span class="text-slate-400">–</span>{% endif %}
+{%- endmacro %}

@@ -1,0 +1,7 @@
+Hi {{ name }},
+
+Your payslip for {{ period }} from {{ company }} is attached as a PDF.
+{% if protected %}
+It's password-protected. You've been given the password separately; we never send it by email.
+{% endif %}
+If anything on it looks wrong, please reply or speak to us.

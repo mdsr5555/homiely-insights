@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% from "hr/_hr.html" import hr_nav with context %}
+{% block title %}HR Management · Homiely Insights{% endblock %}
+{% block content %}
+{{ hr_nav('home') }}
+<section class="grid gap-3 sm:grid-cols-3 mb-5">
+  <a href="/hr/employees" class="rounded-xl bg-white border border-slate-200 p-4 hover:border-emerald-300">
+    <p class="text-xs text-slate-500">Active employees</p><p class="text-2xl font-semibold">{{ active }}</p></a>
+  {% if can(me, 'hr_payroll') %}
+  <a href="/hr/payroll" class="rounded-xl bg-white border border-slate-200 p-4 hover:border-emerald-300">
+    <p class="text-xs text-slate-500">Latest pay run</p>
+    <p class="text-base font-semibold">{{ runs[0].label if runs else 'None yet' }}</p>
+    {% if runs %}<p class="text-xs {{ 'text-emerald-700' if runs[0].status == 'approved' else 'text-amber-700' }}">{{ 'Approved' if runs[0].status == 'approved' else 'Draft: to check and approve' }}</p>{% endif %}</a>
+  {% endif %}
+  {% if can(me, 'hr_edit') %}
+  <a href="/hr/employees/new" class="rounded-xl bg-emerald-600 text-white p-4 hover:bg-emerald-700 flex items-center justify-center font-medium">Add employee</a>
+  {% endif %}
+</section>
+
+<section class="rounded-xl bg-white border border-slate-200 p-4" data-reminders>
+  <h2 class="text-sm font-semibold mb-2">Reminders</h2>
+  <p class="text-xs text-slate-500 mb-3">Probation ending within 30 days, right to work expiring or a follow-up check due within 60 days (or overdue), and contracts ending within 60 days.</p>
+  {% if reminders %}
+  <ul class="divide-y divide-slate-100 text-sm">
+    {% for r in reminders %}
+    <li class="py-2 flex flex-wrap items-center gap-x-3 gap-y-1" data-reminder="{{ r.kind }}">
+      <span class="w-24 tabular-nums {{ 'text-red-700 font-medium' if r.overdue else 'text-slate-600' }}">{{ r.due.strftime('%d/%m/%Y') }}</span>
+      <span class="{{ 'text-red-700' if r.overdue else '' }}">{{ r.text }}{{ ' (overdue)' if r.overdue and r.kind != 'rtw_expiry' }}</span>
+      <a href="/hr/employees/{{ r.employee.id }}" class="ml-auto text-emerald-800 underline">{{ r.employee.display_name }}</a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="text-sm text-slate-500">Nothing due.</p>{% endif %}
+</section>
+{% endblock %}

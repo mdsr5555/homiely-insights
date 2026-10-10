@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% from "hr/_hr.html" import hr_nav with context %}
+{% block title %}Access log · HR Management{% endblock %}
+{% block content %}
+{{ hr_nav('log') }}
+<p class="text-sm text-slate-500 mb-3">Every view and change of HR records: who, when and what. Sensitive values are never recorded, only that they were changed or revealed.</p>
+<div class="rounded-xl bg-white border border-slate-200 overflow-x-auto">
+  <table class="w-full text-sm" data-access-log>
+    <thead class="bg-slate-50 text-xs text-slate-600"><tr><th class="text-left font-medium px-3 py-2">When</th><th class="text-left font-medium px-3 py-2">Who</th><th class="text-left font-medium px-3 py-2">Employee</th><th class="text-left font-medium px-3 py-2">What</th></tr></thead>
+    <tbody class="divide-y divide-slate-100">
+      {% for r in rows %}
+      <tr><td class="px-3 py-1.5 text-xs tabular-nums whitespace-nowrap">{{ r.at|localtime }}</td><td class="px-3 py-1.5 text-xs">{{ r.user_name }}</td>
+        <td class="px-3 py-1.5 text-xs">{% set emp = employees.get(r.employee_id) %}{% if emp %}<a href="/hr/employees/{{ emp.id }}" class="text-emerald-800 underline">{{ emp.employee_number }}</a>{% else %}–{% endif %}</td>
+        <td class="px-3 py-1.5"><span class="text-xs rounded bg-slate-100 px-1">{{ r.action }}</span> {{ r.detail or '' }}</td></tr>
+      {% else %}<tr><td colspan="4" class="px-3 py-6 text-center text-slate-500">Nothing logged yet.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+<nav class="flex gap-4 text-sm mt-3">{% if page_number > 1 %}<a href="?page_number={{ page_number - 1 }}" class="underline text-emerald-800">Newer</a>{% endif %}{% if more %}<a href="?page_number={{ page_number + 1 }}" class="underline text-emerald-800">Older</a>{% endif %}</nav>
+{% endblock %}

@@ -12,6 +12,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from app import auth
 from app.config import get_settings
 from app.db import get_engine
+from app.hr import routes as hr_routes
 from app.routes import (
     coming_soon,
     doc_templates,
@@ -80,6 +81,7 @@ app.include_router(skus.router)
 app.include_router(settings.router)
 app.include_router(doc_templates.router)
 app.include_router(reports.router)
+app.include_router(hr_routes.router)  # HR Management (app/hr), its own module
 app.include_router(users.router)
 app.include_router(notifications.router)
 app.include_router(shipments.router)

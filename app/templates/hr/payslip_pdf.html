@@ -1,0 +1,72 @@
+<!doctype html>
+{# A payslip for the PDF (WeasyPrint): letterhead, employee and period, earnings, deductions,
+   net pay, employer costs and year-to-date figures. Everything comes from app/hr/payroll.py. #}
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<title>Payslip {{ e.employee_number }} {{ run.label }}</title>
+<style>
+  {% for weight, file in [(400, 'Inter-Regular'), (500, 'Inter-Medium'), (600, 'Inter-SemiBold'), (700, 'Inter-Bold')] %}
+  @font-face { font-family: "Inter"; font-weight: {{ weight }}; src: url("{{ fonts }}/{{ file }}.ttf"); }
+  {% endfor %}
+  @page { size: A4; margin: 16mm 17mm 16mm;
+    @bottom-center { content: "Private and confidential · {{ company.legal_name or '' }}"; font-family: "Inter", sans-serif; font-size: 7.5pt; color: #64748b; } }
+  html { font-family: "Inter", "DejaVu Sans", sans-serif; font-size: 9.2pt; line-height: 1.45; color: #1e293b; }
+  body { margin: 0; }
+  .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8mm; padding-bottom: 4mm; border-bottom: 0.5mm solid #047857; margin-bottom: 5mm; }
+  .head img { height: 12mm; }
+  .company { text-align: right; font-size: 8.2pt; color: #475569; line-height: 1.5; }
+  .company strong { display: block; font-size: 10pt; color: #0f172a; }
+  h1 { font-size: 16pt; margin: 0 0 1mm; color: #0f172a; }
+  .period { color: #475569; margin: 0 0 5mm; }
+  table { width: 100%; border-collapse: collapse; }
+  .facts td { padding: 1.2mm 2mm; border-bottom: 0.2mm solid #e2e8f0; }
+  .facts td.k { color: #64748b; width: 22%; }
+  .cols { display: flex; gap: 6mm; margin-top: 5mm; }
+  .cols > div { flex: 1; }
+  h2 { font-size: 9.5pt; margin: 0 0 1.5mm; color: #0f172a; text-transform: uppercase; letter-spacing: .5pt; }
+  .lines td { padding: 1.5mm 2mm; border-bottom: 0.2mm solid #e2e8f0; }
+  .lines td.r, th.r { text-align: right; font-feature-settings: "tnum"; white-space: nowrap; }
+  .lines tr.total td { font-weight: 600; border-top: 0.35mm solid #94a3b8; border-bottom: none; background: #f8fafc; }
+  .net { margin-top: 5mm; display: flex; justify-content: space-between; align-items: center; padding: 4mm 5mm; background: #ecfdf5;
+         border: 0.3mm solid #a7f3d0; border-radius: 2mm; font-size: 12pt; font-weight: 700; color: #065f46; }
+  .ytd { margin-top: 5mm; }
+  .ytd th { text-align: left; font-weight: 600; font-size: 8pt; color: #475569; background: #f1f5f9; padding: 1.5mm 2mm; }
+  .ytd td { padding: 1.5mm 2mm; font-feature-settings: "tnum"; }
+  .note { margin-top: 4mm; font-size: 7.6pt; color: #64748b; }
+  .badge { display: inline-block; font-size: 7.5pt; padding: 0.5mm 2mm; border-radius: 1mm; background: #fef3c7; color: #92400e; margin-left: 2mm; }
+</style>
+</head>
+<body>
+<div class="head">
+  <div>{% if logo %}<img src="{{ logo }}" alt="">{% endif %}</div>
+  <div class="company"><strong>{{ company.legal_name or '' }}</strong>
+    {% for line in [company.address, company.city, company.postcode, company.country] if line %}{{ line }}<br>{% endfor %}
+    {% if company.company_number %}Company number {{ company.company_number }}{% endif %}</div>
+</div>
+<h1>Payslip{% if p.kind == 'adjustment' %}<span class="badge">Adjustment</span>{% endif %}</h1>
+<p class="period">{{ run.label }} · paid {{ fmt(run.payment_date) }} · tax year {{ tax_year }}</p>
+<table class="facts">
+  <tr><td class="k">Employee</td><td>{{ e.full_name }}</td><td class="k">Employee number</td><td>{{ e.employee_number }}</td></tr>
+  <tr><td class="k">NI number</td><td>{{ ni or '–' }}</td><td class="k">Tax code</td><td>{{ p.tax_code or '–' }}{{ ' · NI category ' ~ p.ni_category if p.ni_category }}</td></tr>
+  <tr><td class="k">Pay period</td><td>{{ fmt(run.period_start) }} – {{ fmt(run.period_end) }}</td><td class="k">Payment date</td><td>{{ fmt(run.payment_date) }}</td></tr>
+</table>
+<div class="cols">
+  {% for section, title, total in [('earning', 'Earnings', t.gross), ('deduction', 'Deductions', t.deductions)] %}
+  <div><h2>{{ title }}</h2>
+    <table class="lines">
+      {% for line in p.lines if line.section == section %}<tr><td>{{ line.label }}</td><td class="r">£{{ '{:,.2f}'.format(line.amount) }}</td></tr>
+      {% else %}<tr><td colspan="2" style="color:#94a3b8">None</td></tr>{% endfor %}
+      <tr class="total"><td>Total {{ title|lower }}</td><td class="r">£{{ '{:,.2f}'.format(total) }}</td></tr>
+    </table></div>
+  {% endfor %}
+</div>
+<div class="net"><span>Net pay</span><span>£{{ '{:,.2f}'.format(t.net) }}</span></div>
+<table class="ytd">
+  <tr><th>Year to date</th><th>Taxable pay</th><th>Tax</th><th>Employee NI</th><th>Pension</th><th>Gross pay</th></tr>
+  <tr><td></td><td>£{{ '{:,.2f}'.format(ytd.taxable) }}</td><td>£{{ '{:,.2f}'.format(ytd.tax) }}</td><td>£{{ '{:,.2f}'.format(ytd.ni) }}</td><td>£{{ '{:,.2f}'.format(ytd.pension) }}</td><td>£{{ '{:,.2f}'.format(ytd.gross) }}</td></tr>
+</table>
+{% if t.employer %}<p class="note">Paid by your employer on top of your pay (not deducted):
+  {% for line in p.lines if line.section == 'employer' %}{{ line.label }} £{{ '{:,.2f}'.format(line.amount) }}{{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
+</body>
+</html>

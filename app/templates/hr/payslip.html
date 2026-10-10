@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% from "hr/_hr.html" import hr_nav, gbp with context %}
+{% block title %}{{ p.employee.display_name }} · {{ p.pay_run.label }} · Payslip{% endblock %}
+{% block content %}
+{% set input = "block w-full min-w-0 h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-base sm:text-sm" %}
+{% set e = p.employee %}
+{{ hr_nav('payroll') }}
+<a href="/hr/payroll/{{ p.pay_run_id }}" class="text-sm text-slate-500 hover:underline">← {{ p.pay_run.label }}</a>
+<div class="flex flex-wrap items-center gap-3 mt-2 mb-4">
+  <div><h2 class="text-xl font-semibold">{{ e.display_name }} · {{ p.pay_run.label }}{{ ' · adjustment' if p.kind == 'adjustment' }}</h2>
+    <p class="text-sm text-slate-500"><a href="/hr/employees/{{ e.id }}" class="underline">{{ e.employee_number }}</a> · paid {{ p.pay_run.payment_date.strftime('%d/%m/%Y') }} · tax year {{ tax_year }} ·
+      {% if p.locked %}<span class="text-emerald-700" data-locked>locked {{ p.locked_at|localtime }} by {{ p.locked_by }}</span>{% else %}<span class="text-amber-700">draft</span>{% endif %}
+      {% if p.adjusts %} · adjusts <a href="/hr/payslips/{{ p.adjusts.id }}" class="underline">the original payslip</a>{% endif %}</p></div>
+  <span class="ml-auto flex flex-wrap gap-2">
+    <a href="/hr/payslips/{{ p.id }}/pdf" target="_blank" class="rounded-lg border border-slate-300 px-3 h-9 inline-flex items-center text-sm hover:bg-slate-50">PDF</a>
+    {% if p.locked %}<form method="post" action="/hr/payslips/{{ p.id }}/adjust"><button class="rounded-lg border border-slate-300 px-3 h-9 text-sm hover:bg-slate-50">Correct with an adjustment</button></form>{% endif %}
+    {% if p.kind == 'adjustment' and not p.locked %}<form method="post" action="/hr/payslips/{{ p.id }}/approve"><button class="rounded-lg bg-emerald-600 text-white px-3 h-9 text-sm hover:bg-emerald-700">Approve adjustment</button></form>{% endif %}
+  </span>
+</div>
+
+{% if problems and not p.locked %}<div class="mb-4 rounded-lg px-4 py-3 text-sm bg-amber-50 text-amber-900 border border-amber-200" role="alert" data-problems>To fix before approval: {{ problems|join('; ') }}.</div>{% endif %}
+
+<div class="grid gap-4 lg:grid-cols-[1fr_18rem]">
+  <form method="post" class="rounded-xl bg-white border border-slate-200 p-4 sm:p-5 grid gap-5 min-w-0" data-payslip-form>
+    <p class="text-xs text-slate-600 rounded-lg bg-slate-50 p-3"><strong class="font-medium">Tax and NI are entered by hand</strong>, from Basic PAYE Tools or your payroll provider; the app doesn't calculate them. It adds up gross pay, deductions and net pay (gross − deductions) and keeps year-to-date totals.</p>
+    <div class="grid gap-3 sm:grid-cols-3">
+      <label class="block"><span class="block text-xs text-slate-600 mb-1">Tax code</span><input name="tax_code" value="{{ p.tax_code or '' }}" {{ 'disabled' if p.locked }} class="{{ input }} font-mono uppercase"></label>
+      <label class="block"><span class="block text-xs text-slate-600 mb-1">NI category</span><input name="ni_category" value="{{ p.ni_category or '' }}" maxlength="1" {{ 'disabled' if p.locked }} class="{{ input }} font-mono uppercase"></label>
+      <label class="block"><span class="block text-xs text-slate-600 mb-1">Net pay in the payroll software (to cross-check)</span><input name="expected_net" value="{{ p.expected_net if p.expected_net is not none else '' }}" inputmode="decimal" {{ 'disabled' if p.locked }} class="{{ input }}" placeholder="optional"></label>
+    </div>
+    {% for section, codes in line_sections.items() %}
+    <fieldset class="min-w-0" data-section="{{ section }}">
+      <legend class="text-sm font-semibold mb-2">{{ {'earning': 'Earnings', 'deduction': 'Deductions', 'employer': 'Employer costs (not deducted from pay)'}[section] }}</legend>
+      <div class="grid gap-2" data-rows>
+        {% set lines = p.lines|selectattr('section', 'equalto', section)|list %}
+        {% for line in (lines if p.locked else lines + [none, none]) %}
+        <div class="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)_7rem] gap-2" data-line>
+          <input type="hidden" name="line_section" value="{{ section }}">
+          <select name="line_code" {{ 'disabled' if p.locked }} class="{{ input }}" aria-label="Type">{% for code, text in codes.items() %}<option value="{{ code }}" {{ 'selected' if line and line.code == code }}>{{ text }}</option>{% endfor %}</select>
+          <input name="line_label" value="{{ line.label if line else '' }}" maxlength="100" {{ 'disabled' if p.locked }} class="{{ input }}" placeholder="Label (optional)" aria-label="Label">
+          <input name="line_amount" value="{{ line.amount if line else '' }}" inputmode="decimal" {{ 'disabled' if p.locked }} class="{{ input }} text-right tabular-nums" placeholder="£" aria-label="Amount" data-amount>
+        </div>
+        {% endfor %}
+      </div>
+      {% if not p.locked %}<button type="button" data-add-row class="mt-2 text-xs text-emerald-800 underline">+ Add a line</button>{% endif %}
+    </fieldset>
+    {% endfor %}
+    <label class="block"><span class="block text-xs text-slate-600 mb-1">Notes (not on the payslip)</span><textarea name="notes" rows="2" {{ 'disabled' if p.locked }} class="{{ input }} h-auto py-2">{{ p.notes or '' }}</textarea></label>
+    {% if not p.locked %}<div class="flex gap-3"><button class="rounded-lg bg-emerald-600 text-white font-medium px-5 h-10 hover:bg-emerald-700">Save payslip</button>
+      {% if p.kind == 'regular' %}<button formaction="/hr/payslips/{{ p.id }}/remove" formnovalidate onclick="return confirm('Remove this payslip from the run?')" class="rounded-lg border border-slate-300 px-4 h-10 text-sm hover:bg-slate-50">Remove from this run</button>{% endif %}</div>{% endif %}
+  </form>
+
+  <aside class="grid gap-4 content-start">
+    <section class="rounded-xl bg-white border border-slate-200 p-4 text-sm tabular-nums" data-totals>
+      <h3 class="text-sm font-semibold mb-2">This payslip</h3>
+      <dl class="grid gap-1">
+        <div class="flex justify-between"><dt>Gross pay</dt><dd>{{ gbp(t.gross) }}</dd></div>
+        <div class="flex justify-between"><dt>Deductions</dt><dd>{{ gbp(t.deductions) }}</dd></div>
+        <div class="flex justify-between font-semibold border-t border-slate-200 pt-1 text-emerald-800"><dt>Net pay</dt><dd data-net>{{ gbp(t.net) }}</dd></div>
+        <div class="flex justify-between text-slate-500"><dt>Employer costs</dt><dd>{{ gbp(t.employer) }}</dd></div>
+      </dl>
+    </section>
+    <section class="rounded-xl bg-white border border-slate-200 p-4 text-sm tabular-nums" data-ytd>
+      <h3 class="text-sm font-semibold mb-2">Year to date ({{ tax_year }})</h3>
+      <dl class="grid gap-1">
+        {% for label, value in [('Gross pay', ytd.gross), ('Taxable pay', ytd.taxable), ('Tax', ytd.tax), ('Employee NI', ytd.ni), ('Employee pension', ytd.pension), ('Student loan', ytd.student_loan), ('Employer NI', ytd.employer_ni), ('Employer pension', ytd.employer_pension)] %}
+        <div class="flex justify-between"><dt>{{ label }}</dt><dd>{{ gbp(value) }}</dd></div>{% endfor %}
+      </dl>
+      <p class="text-[11px] text-slate-500 mt-2">Locked payslips (and this one) paid since 6 April.</p>
+    </section>
+    {% if p.locked %}
+    <section class="rounded-xl bg-white border border-slate-200 p-4 text-sm" data-email>
+      <h3 class="text-sm font-semibold mb-2">Email the payslip</h3>
+      {% if p.emailed_at %}<p class="text-xs text-slate-600 mb-2">Sent {{ p.emailed_at|localtime }} to {{ p.emailed_to }}{{ ' (password-protected)' if p.emailed_protected }}.</p>{% endif %}
+      {% if e.email %}
+      <form method="post" action="/hr/payslips/{{ p.id }}/email" class="grid gap-2">
+        <label class="block"><span class="block text-xs text-slate-600 mb-1">PDF password (optional, 8+ characters)</span><input name="password" type="password" autocomplete="new-password" class="{{ input }}"></label>
+        <p class="text-[11px] text-slate-500">Tell the employee the password separately (in person or by text), never by email.</p>
+        <button class="rounded-lg border border-slate-300 px-3 h-9 text-sm hover:bg-slate-50">Email to {{ e.email }}</button>
+      </form>
+      {% else %}<p class="text-xs text-slate-500">Add an email address to {{ e.display_name }}'s record to email payslips.</p>{% endif %}
+    </section>
+    {% endif %}
+    {% if adjustments %}<section class="rounded-xl bg-white border border-slate-200 p-4 text-sm"><h3 class="text-sm font-semibold mb-2">Adjustments</h3>
+      <ul>{% for a in adjustments %}<li><a href="/hr/payslips/{{ a.id }}" class="text-emerald-800 underline">Adjustment {{ loop.index }}</a> · {{ 'locked' if a.locked else 'draft' }}</li>{% endfor %}</ul></section>{% endif %}
+  </aside>
+</div>
+<script>
+document.querySelectorAll('[data-add-row]').forEach((button) => button.addEventListener('click', () => {
+  const rows = button.closest('fieldset').querySelector('[data-rows]');
+  const copy = rows.querySelector('[data-line]:last-child').cloneNode(true);
+  copy.querySelectorAll('input:not([type=hidden])').forEach((input) => { input.value = ''; });
+  rows.appendChild(copy);
+}));
+</script>
+{% endblock %}

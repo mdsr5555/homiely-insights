@@ -134,6 +134,13 @@
               Settings
             </a>
             {% endif %}
+            {% if can(me, 'hr_view') %}
+            <a href="/hr" {{ 'aria-current=page' if path.startswith('/hr') }}
+               class="flex items-center gap-2 px-2 py-2.5 rounded-lg hover:bg-slate-100 {{ 'bg-emerald-50 text-emerald-800 font-medium' if path.startswith('/hr') }}">
+              <svg viewBox="0 0 24 24" class="w-4 h-4 shrink-0 text-slate-500" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+              HR Management
+            </a>
+            {% endif %}
             {% if can(me, 'templates') %}
             <a href="/templates" {{ 'aria-current=page' if path.startswith('/templates') }}
                class="flex items-center gap-2 px-2 py-2.5 rounded-lg hover:bg-slate-100 {{ 'bg-emerald-50 text-emerald-800 font-medium' if path.startswith('/templates') }}">
