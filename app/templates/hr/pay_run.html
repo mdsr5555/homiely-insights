@@ -9,9 +9,9 @@
     <p class="text-sm text-slate-500">{{ run.period_start.strftime('%d/%m/%Y') }} – {{ run.period_end.strftime('%d/%m/%Y') }} · paid {{ run.payment_date.strftime('%d/%m/%Y') }} ·
       {% if run.status == 'approved' %}<span class="text-emerald-700">approved and locked by {{ run.approved_by }}</span>{% else %}<span class="text-amber-700">draft</span>{% endif %}</p></div>
   <span class="ml-auto flex flex-wrap gap-2">
-    <a href="/hr/payroll/{{ run.id }}/export.csv" class="rounded-lg border border-slate-300 px-3 h-9 inline-flex items-center text-sm hover:bg-slate-50">Export CSV</a>
-    <a href="/hr/payroll/{{ run.id }}/export.xlsx" class="rounded-lg border border-slate-300 px-3 h-9 inline-flex items-center text-sm hover:bg-slate-50">Export Excel</a>
-    {% if run.status == 'draft' %}<form method="post" action="/hr/payroll/{{ run.id }}/approve" onsubmit="return confirm('Approve and lock every payslip in {{ run.label }}? Locked payslips can only be corrected with an adjustment payslip.')">
+    {% if can(me, 'payroll.manage') %}<a href="/hr/payroll/{{ run.id }}/export.csv" class="rounded-lg border border-slate-300 px-3 h-9 inline-flex items-center text-sm hover:bg-slate-50">Export CSV</a>
+    <a href="/hr/payroll/{{ run.id }}/export.xlsx" class="rounded-lg border border-slate-300 px-3 h-9 inline-flex items-center text-sm hover:bg-slate-50">Export Excel</a>{% endif %}
+    {% if run.status == 'draft' and can(me, 'payroll.approve') %}<form method="post" action="/hr/payroll/{{ run.id }}/approve" onsubmit="return confirm('Approve and lock every payslip in {{ run.label }}? Locked payslips can only be corrected with an adjustment payslip.')">
       <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-9 text-sm hover:bg-emerald-700">Approve and lock</button></form>{% endif %}
   </span>
 </div>
@@ -29,7 +29,7 @@
           <span class="block text-xs text-slate-500">{{ r.number }} · {{ r.kind }} · {{ r.status }}{% if r.payslip.emailed_at %} · emailed{% endif %}</span>
           {% if problems[r.payslip.id] and not r.payslip.locked %}<span class="block text-[11px] text-amber-800">{{ problems[r.payslip.id]|join(', ') }}</span>{% endif %}</td>
         {% for key, label in columns[4:] %}<td class="px-3 py-2 text-right">{{ gbp(r[key]) }}</td>{% endfor %}
-        <td class="px-3 py-2 text-right whitespace-nowrap"><a href="/hr/payslips/{{ r.payslip.id }}/pdf" target="_blank" class="text-xs text-emerald-800 underline">PDF</a></td>
+        <td class="px-3 py-2 text-right whitespace-nowrap">{% if can(me, 'payroll.manage') %}<a href="/hr/payslips/{{ r.payslip.id }}/pdf" target="_blank" class="text-xs text-emerald-800 underline">PDF</a>{% endif %}</td>
       </tr>
       {% else %}<tr><td colspan="12" class="px-3 py-6 text-center text-slate-500">No payslips in this run (no active employees paid {{ run.frequency }}).</td></tr>{% endfor %}
     </tbody>

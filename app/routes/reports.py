@@ -17,7 +17,7 @@ from app.services import dates, pnl, product_costs
 from app.services.sales import local_today
 from app.templating import flash, templates
 
-router = APIRouter(prefix="/reports", dependencies=[Depends(require("reports"))])
+router = APIRouter(prefix="/reports", dependencies=[Depends(require("reports.pl.view"))])
 
 AMAZON_TABS = {
     "profit-loss": ("Profit & Loss", "Revenue, Amazon fees, refunds, ads, product costs and net profit, by SKU."),
@@ -210,7 +210,7 @@ def costs_page(request: Request, q: str = "", db: Session = Depends(get_db)):
 
 @router.post("/product-costs")
 def save_cost(request: Request, variant_id: int = Form(...), unit_cost: str = Form(""), effective_from: str = Form(""),
-              notes: str = Form(""), db: Session = Depends(get_db), user: User = Depends(require("reports"))):
+              notes: str = Form(""), db: Session = Depends(get_db), user: User = Depends(require("product_costs.edit"))):
     variant = db.get(ProductVariant, variant_id)
     if variant is None:
         raise HTTPException(status_code=404)
@@ -226,7 +226,7 @@ def save_cost(request: Request, variant_id: int = Form(...), unit_cost: str = Fo
 
 
 @router.post("/product-costs/bulk")
-async def bulk_costs(request: Request, db: Session = Depends(get_db), user: User = Depends(require("reports"))):
+async def bulk_costs(request: Request, db: Session = Depends(get_db), user: User = Depends(require("product_costs.edit"))):
     """One effective date for every cost typed in the table (blank boxes are left alone)."""
     form = await request.form()
     effective = str(form.get("effective_from", ""))
@@ -261,7 +261,7 @@ def export_costs(db: Session = Depends(get_db)):
 
 @router.post("/product-costs/import")
 def import_costs(request: Request, document: UploadFile = File(...), db: Session = Depends(get_db),
-                 user: User = Depends(require("reports"))):
+                 user: User = Depends(require("product_costs.edit"))):
     try:
         saved = product_costs.import_csv(db, document.file.read(2 * 1024 * 1024 + 1), user.name or user.email)
         db.commit()

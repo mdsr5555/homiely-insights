@@ -14,7 +14,7 @@ from app.services import idempotency
 from app.services.tags import TagError, chip_class, create_tag, delete_tag, tags_with_counts, update_tag, usage
 from app.templating import flash, templates
 
-router = APIRouter(prefix="/tags", dependencies=[Depends(require("tags"))])
+router = APIRouter(prefix="/tags", dependencies=[Depends(require("tags.view"))])
 
 # How each kind of tagged thing is counted on the page: (key, singular, plural, link to its list).
 KINDS = [
@@ -55,7 +55,7 @@ def new_tag(
     colour: str = Form(DEFAULT_TAG_COLOUR),
     form_token: str = Form(""),
     db: Session = Depends(get_db),
-    user: User = Depends(require("edit_tags")),
+    user: User = Depends(require("tags.edit")),
 ):
     if (again := idempotency.claim(db, form_token, user, "tag:new")) is not None:
         flash(request, idempotency.REPEAT_MESSAGE)
@@ -78,7 +78,7 @@ def edit_tag(
     name: str = Form(""),
     colour: str = Form(DEFAULT_TAG_COLOUR),
     db: Session = Depends(get_db),
-    user: User = Depends(require("edit_tags")),
+    user: User = Depends(require("tags.edit")),
 ):
     tag = _get(db, tag_id)
     try:
@@ -93,7 +93,7 @@ def edit_tag(
 
 @router.post("/{tag_id}/delete")
 def remove_tag(
-    tag_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("delete_tags"))
+    tag_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("tags.delete"))
 ):
     tag = _get(db, tag_id)
     name = tag.name

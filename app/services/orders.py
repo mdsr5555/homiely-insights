@@ -305,7 +305,7 @@ def check_status_change(user, order: PurchaseOrder, status: str) -> None:
     super admins any way, including backwards and reopening a cancelled order."""
     if status not in ORDER_STATUSES:
         raise OrderError("Choose a status.")
-    if is_backwards(order.status, status) and not can(user, "move_order_backwards"):
+    if is_backwards(order.status, status) and not can(user, "orders.status_backward"):
         raise OrderError("Only super admins can move an order back to an earlier status.")
 
 
@@ -352,13 +352,13 @@ def forward_path(old: str, new: str) -> list[str]:
 
 def can_submit(user, order: PurchaseOrder) -> bool:
     """The Stage 2 form (Move to production): anyone who works on orders, on any order."""
-    return user is not None and order.status == "finding_supplier" and can(user, "work_orders")
+    return user is not None and order.status == "finding_supplier" and can(user, "orders.submit")
 
 
 def can_edit_commercials(user, order: PurchaseOrder) -> bool:
     """Prices, currency, supplier, incoterm, deposit and payment dates: anyone before the order
     is submitted; afterwards super admins and admins only."""
-    return not order.submitted or can(user, "edit_commercials")
+    return not order.submitted or can(user, "orders.edit_prices_after_submit")
 
 
 def supplier_in_use(session: Session, supplier_id: int) -> bool:

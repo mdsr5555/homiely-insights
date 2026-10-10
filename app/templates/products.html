@@ -3,7 +3,7 @@
 {% from "_icons.html" import icon %}
 {% block title %}Products · Homiely Insights{% endblock %}
 {% block content %}
-{% set editor = can(me, 'edit_skus') %}
+{% set editor = can(me, 'products.archive') %}
 {% include "_products_header.html" %}
 <p class="text-sm text-slate-500 mb-4">Original Amazon listings and inventory. Unlinked listings need a verified Master Product connection.</p>
 {# Works without JavaScript (press Enter); with htmx the list updates as you type. #}

@@ -14,8 +14,8 @@ from app.models import ProductVariant
 from app.services import ebay as service, catalogue, idempotency
 from app.templating import templates, flash
 
-router=APIRouter(prefix='/ebay',dependencies=[Depends(require('products'))])
-manage=require('manage_product_mappings')
+router=APIRouter(prefix='/ebay',dependencies=[Depends(require('products.view'))])
+manage=require('products.map_listings')
 
 @router.get('/setup')
 def setup(request:Request,db:Session=Depends(get_db),user=Depends(manage)):

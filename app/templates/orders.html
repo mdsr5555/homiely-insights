@@ -3,7 +3,7 @@
 {% from "_icons.html" import icon %}
 {% block title %}Orders · Homiely Insights{% endblock %}
 {% block content %}
-{% set editor = can(me, 'create_orders') %}
+{% set editor = can(me, 'orders.create') %}
 <div class="flex flex-wrap items-center justify-between gap-3 mb-1">
   <h1 class="text-2xl font-semibold">Orders</h1>
   {% if editor %}

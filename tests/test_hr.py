@@ -49,13 +49,15 @@ def company(db):
 # ---------------------------------------------------------------- access
 
 
-def test_super_admin_only_enforced_on_the_server(logged_in, as_admin, as_manager, db):
-    assert 'href="/hr"' in logged_in.get("/stock").text
-    assert 'href="/hr"' not in as_admin.get("/stock").text
-    for url in ("/hr", "/hr/employees", "/hr/payroll", "/hr/access-log", "/hr/employees/new"):
+def test_hr_access_enforced_on_the_server(logged_in, as_admin, as_manager, db):
+    assert 'href="/hr"' in logged_in.get("/stock").text and 'href="/hr"' in as_admin.get("/stock").text
+    assert 'href="/hr"' not in as_manager.get("/stock").text
+    for url in ("/hr", "/hr/employees", "/hr/payroll", "/hr/access-log"):
         assert logged_in.get(url).status_code == 200, url
-        assert as_admin.get(url).status_code == 403, url
+        assert as_admin.get(url).status_code == 200, url  # admins: read-only
         assert as_manager.get(url).status_code == 403, url
+    assert logged_in.get("/hr/employees/new").status_code == 200
+    assert as_admin.get("/hr/employees/new").status_code == 403
     assert as_admin.post("/hr/employees/new", data=employee_form()).status_code == 403
     assert db.scalar(select(Employee)) is None
 
@@ -360,14 +362,17 @@ def test_letters_generated_logged_and_kept_encrypted(logged_in, db):
 def test_letter_templates_on_the_templates_page(logged_in, as_admin, db):
     page = logged_in.get("/templates").text
     assert 'id="hr-letters"' in page and "Employment confirmation" in page and "Leaver / end-of-employment confirmation" in page
-    assert 'id="hr-letters"' not in as_admin.get("/templates").text  # HR stays super admin only
-    response = logged_in.post("/hr/letter-templates/reference", data={"body": "{name} worked here as {job_title}.",
+    admin_page = as_admin.get("/templates").text  # admins see the letters but can't change them
+    assert 'id="letter-reference"' in admin_page and "Save as a new version" not in admin_page
+    assert as_admin.post("/templates/letters/reference", data={"body": "x"}).status_code == 403
+    assert 'href="/templates#hr-letters"' not in logged_in.get("/hr").text  # no longer in HR Management
+    response = logged_in.post("/templates/letters/reference", data={"body": "{name} worked here as {job_title}.",
                                                                       "salary_sentence": "Pay: {salary}."}, follow_redirects=False)
     assert response.status_code == 303
     assert letters.current(db, "reference").version == 1 and letters.current(db, "reference").body.startswith("{name} worked")
-    logged_in.post("/hr/letter-templates/reference", data={"body": "{bank_details}", "salary_sentence": ""})
+    logged_in.post("/templates/letters/reference", data={"body": "{bank_details}", "salary_sentence": ""})
     assert letters.current(db, "reference").version == 1  # unknown placeholder refused
-    preview = logged_in.post("/hr/letter-templates/reference/preview?format=html",
+    preview = logged_in.post("/templates/letters/reference/preview?format=html",
                              data={"body": "{name} worked here.", "salary_sentence": ""})
     assert preview.status_code == 400 or "Alex Sample worked here." in preview.text
 

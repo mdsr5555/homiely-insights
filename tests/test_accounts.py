@@ -45,14 +45,14 @@ def _set_password(link, password=NEW_PASSWORD, confirm=None):
 
 def test_invite_without_email_shows_the_link_and_it_works_once(logged_in, db):
     html = logged_in.post(
-        "/settings/users/invite", data={"name": "Ivy Invitee", "email": "Ivy@Example.com", "role": "admin"}
+        "/access/users/invite", data={"name": "Ivy Invitee", "email": "Ivy@Example.com", "role": "admin"}
     ).text
     assert "Email isn't set up" in unescape(html) and "valid for 72 hours" in html
     link = _link(html)
 
     ivy = _user(db, "ivy@example.com")  # stored lower-case
     assert (ivy.name, ivy.role, ivy.status) == ("Ivy Invitee", "admin", "invited")
-    assert "Invited" in logged_in.get("/settings").text
+    assert "Invited" in logged_in.get("/access/users").text
 
     # Invited users can't log in yet.
     assert new_client().post("/login", data={"email": "ivy@example.com", "password": "x" * 12}).status_code == 400
@@ -71,7 +71,7 @@ def test_invite_without_email_shows_the_link_and_it_works_once(logged_in, db):
 
 def test_invite_by_email(logged_in, db, mailbox):
     html = logged_in.post(
-        "/settings/users/invite", data={"name": "Ivy", "email": "ivy@example.com", "role": "inventory_manager"}
+        "/access/users/invite", data={"name": "Ivy", "email": "ivy@example.com", "role": "inventory_manager"}
     ).text
     assert "We've emailed ivy@example.com" in unescape(html)
     assert not LINK.search(html)  # not shown when it was emailed
@@ -92,7 +92,7 @@ def test_email_failure_falls_back_to_showing_the_link(logged_in, db, mailbox, mo
 
     monkeypatch.setattr(email, "send", broken)
     html = logged_in.post(
-        "/settings/users/invite", data={"name": "Ivy", "email": "ivy@example.com", "role": "admin"}
+        "/access/users/invite", data={"name": "Ivy", "email": "ivy@example.com", "role": "admin"}
     ).text
     assert "the email couldn't be sent" in html.replace("&#39;", "'")
     assert LINK.search(html)
@@ -101,7 +101,7 @@ def test_email_failure_falls_back_to_showing_the_link(logged_in, db, mailbox, mo
 def test_uploaded_logo_is_attached_to_emails(logged_in, db, mailbox):
     png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 50
     logged_in.post("/settings/logo", files={"logo": ("logo.png", png, "image/png")})
-    logged_in.post("/settings/users/invite", data={"name": "Ivy", "email": "ivy@example.com", "role": "admin"})
+    logged_in.post("/access/users/invite", data={"name": "Ivy", "email": "ivy@example.com", "role": "admin"})
     (msg,) = mailbox
     html_part = msg.get_body(("html",))
     assert 'src="cid:' in html_part.get_content()
@@ -117,12 +117,12 @@ def test_invite_checks(logged_in, db):
         ({"name": "A", "email": "TAKEN@example.com", "role": "admin"}, "already has an account"),
         ({"name": "A", "email": "a@example.com", "role": "boss"}, "Please choose a role."),
     ]:
-        assert error in logged_in.post("/settings/users/invite", data=data).text
+        assert error in logged_in.post("/access/users/invite", data=data).text
 
 
 def test_links_are_stored_hashed_and_expire(logged_in, db):
     link = _link(logged_in.post(
-        "/settings/users/invite", data={"name": "Ivy", "email": "ivy@example.com", "role": "admin"}
+        "/access/users/invite", data={"name": "Ivy", "email": "ivy@example.com", "role": "admin"}
     ).text)
     raw = link.split("token=")[1]
     token = db.scalar(select(UserToken))
@@ -138,7 +138,7 @@ def test_links_are_stored_hashed_and_expire(logged_in, db):
 
 def test_set_password_checks(logged_in, db):
     link = _link(logged_in.post(
-        "/settings/users/invite", data={"name": "Ivy", "email": "ivy@example.com", "role": "admin"}
+        "/access/users/invite", data={"name": "Ivy", "email": "ivy@example.com", "role": "admin"}
     ).text)
     assert "at least 10 characters" in _set_password(link, "short").text
     assert "match" in _set_password(link, NEW_PASSWORD, "something-else-123").text
@@ -147,10 +147,10 @@ def test_set_password_checks(logged_in, db):
 
 def test_resend_invite_replaces_the_old_link(logged_in, db):
     old = _link(logged_in.post(
-        "/settings/users/invite", data={"name": "Ivy", "email": "ivy@example.com", "role": "admin"}
+        "/access/users/invite", data={"name": "Ivy", "email": "ivy@example.com", "role": "admin"}
     ).text)
     ivy = _user(db, "ivy@example.com")
-    new = _link(logged_in.post(f"/settings/users/{ivy.id}/resend").text)
+    new = _link(logged_in.post(f"/access/users/{ivy.id}/resend").text)
     assert new != old
     assert _set_password(old).status_code == 400
     assert _set_password(new).status_code == 303
@@ -164,36 +164,36 @@ def test_admin_cannot_touch_super_admins(as_admin, db):
     worker = make_user(db, "worker@example.com", role="inventory_manager")
 
     html = as_admin.post(
-        "/settings/users/invite", data={"name": "S", "email": "s@example.com", "role": "super_admin"}
+        "/access/users/invite", data={"name": "S", "email": "s@example.com", "role": "super_admin"}
     ).text
     assert "Only a super admin can make someone a super admin." in html
     assert "Only a super admin can change a super admin." in as_admin.post(
-        f"/settings/users/{owner.id}/role", data={"role": "admin"}
+        f"/access/users/{owner.id}/role", data={"role": "admin"}
     ).text
-    assert "Only a super admin can change a super admin." in as_admin.post(f"/settings/users/{owner.id}/disable").text
+    assert "Only a super admin can change a super admin." in as_admin.post(f"/access/users/{owner.id}/disable").text
     assert "Only a super admin can make someone a super admin." in as_admin.post(
-        f"/settings/users/{worker.id}/role", data={"role": "super_admin"}
+        f"/access/users/{worker.id}/role", data={"role": "super_admin"}
     ).text
     assert _user(db, "boss@example.com").role == "super_admin" and _user(db, "boss@example.com").is_active
 
     # Admins can manage everyone else.
-    as_admin.post(f"/settings/users/{worker.id}/role", data={"role": "admin"})
+    as_admin.post(f"/access/users/{worker.id}/role", data={"role": "admin"})
     assert _user(db, "worker@example.com").role == "admin"
     # The Settings page doesn't offer the super admin role to admins.
-    assert 'value="super_admin"' not in as_admin.get("/settings").text
+    assert 'value="super_admin"' not in as_admin.get("/access/users").text
 
 
 def test_cannot_lock_yourself_out(logged_in, db):
     me = _user(db, "owner@example.com")
-    assert "can't disable your own account" in logged_in.post(f"/settings/users/{me.id}/disable").text.replace("&#39;", "'")
+    assert "can't disable your own account" in logged_in.post(f"/access/users/{me.id}/disable").text.replace("&#39;", "'")
     assert "can't change your own role" in logged_in.post(
-        f"/settings/users/{me.id}/role", data={"role": "admin"}
+        f"/access/users/{me.id}/role", data={"role": "admin"}
     ).text.replace("&#39;", "'")
 
 
 def test_always_one_super_admin(logged_in, db):
     other = make_user(db, "second@example.com", role="super_admin")
-    logged_in.post(f"/settings/users/{other.id}/role", data={"role": "admin"})
+    logged_in.post(f"/access/users/{other.id}/role", data={"role": "admin"})
     assert _user(db, "second@example.com").role == "admin"  # fine: the owner is still one
 
 
@@ -203,19 +203,19 @@ def test_disable_logs_the_user_out_and_blocks_login(logged_in, db):
     assert worker_client.get("/stock").status_code == 200
 
     worker = _user(db, "worker@example.com")
-    logged_in.post(f"/settings/users/{worker.id}/disable")
+    logged_in.post(f"/access/users/{worker.id}/disable")
     assert _user(db, "worker@example.com").status == "disabled"
     assert worker_client.get("/stock", follow_redirects=False).status_code == 303
     assert new_client().post("/login", data={"email": "worker@example.com", "password": PASSWORD}).status_code == 400
 
-    logged_in.post(f"/settings/users/{worker.id}/enable")
+    logged_in.post(f"/access/users/{worker.id}/enable")
     log_in(new_client(), "worker@example.com")
 
 
 def test_users_list_rows_and_gear_menu(logged_in, db):
     wendy = make_user(db, "worker@example.com", name="Wendy Worker")
     make_user(db, "invited@example.com", name="Ian Invited", password=None)
-    html = unescape(logged_in.get("/settings").text)
+    html = unescape(logged_in.get("/access/users").text)
 
     # Row: name, then the role in small grey text; the email only inside the gear menu.
     row = html.split("Wendy Worker", 1)[1].split("<details", 1)[0]
@@ -237,7 +237,7 @@ def test_users_list_rows_and_gear_menu(logged_in, db):
 
 def test_own_row_only_offers_rename(logged_in, db):
     me = _user(db, "owner@example.com")
-    html = logged_in.get("/settings").text
+    html = logged_in.get("/access/users").text
     menu = html.split('aria-label="Options for Olivia Owner"')[1].split("</details>")[0]
     assert "Rename" in menu and "Delete" not in menu and "Change role" not in menu
     assert f'<dialog id="delete-{me.id}"' not in html
@@ -245,34 +245,34 @@ def test_own_row_only_offers_rename(logged_in, db):
 
 def test_admin_sees_no_gear_on_super_admin_rows(as_admin, db):
     make_user(db, "boss@example.com", role="super_admin", name="Bea Boss")
-    assert 'aria-label="Options for Bea Boss"' not in as_admin.get("/settings").text
+    assert 'aria-label="Options for Bea Boss"' not in as_admin.get("/access/users").text
 
 
 def test_rename(logged_in, db):
     wendy = make_user(db, "worker@example.com", name="Wendy")
-    html = logged_in.post(f"/settings/users/{wendy.id}/rename", data={"name": "  Wendy Worker "}).text
+    html = logged_in.post(f"/access/users/{wendy.id}/rename", data={"name": "  Wendy Worker "}).text
     assert "Renamed to Wendy Worker." in html
     assert _user(db, "worker@example.com").name == "Wendy Worker"
-    assert "Please enter a name." in logged_in.post(f"/settings/users/{wendy.id}/rename", data={"name": " "}).text
+    assert "Please enter a name." in logged_in.post(f"/access/users/{wendy.id}/rename", data={"name": " "}).text
 
 
 def test_admin_cannot_rename_or_delete_super_admins(as_admin, db):
     boss = make_user(db, "boss@example.com", role="super_admin", name="Bea")
     assert "Only a super admin can change a super admin." in as_admin.post(
-        f"/settings/users/{boss.id}/rename", data={"name": "X"}
+        f"/access/users/{boss.id}/rename", data={"name": "X"}
     ).text
-    assert "Only a super admin can change a super admin." in as_admin.post(f"/settings/users/{boss.id}/delete").text
+    assert "Only a super admin can change a super admin." in as_admin.post(f"/access/users/{boss.id}/delete").text
     assert _user(db, "boss@example.com").name == "Bea"
 
 
 def test_delete_user_removes_them_and_their_links(logged_in, db):
     link = _link(logged_in.post(
-        "/settings/users/invite", data={"name": "Ivy", "email": "ivy@example.com", "role": "admin"}
+        "/access/users/invite", data={"name": "Ivy", "email": "ivy@example.com", "role": "admin"}
     ).text)
     ivy = _user(db, "ivy@example.com")
     _forgot("ivy@example.com")  # leaves a notification about Ivy
 
-    html = logged_in.post(f"/settings/users/{ivy.id}/delete").text
+    html = logged_in.post(f"/access/users/{ivy.id}/delete").text
     assert "Deleted Ivy." in html
     assert _user(db, "ivy@example.com") is None
     assert db.scalars(select(UserToken)).all() == []
@@ -282,7 +282,7 @@ def test_delete_user_removes_them_and_their_links(logged_in, db):
 
 def test_cannot_delete_yourself(logged_in, db):
     me = _user(db, "owner@example.com")
-    assert "can't delete your own account" in unescape(logged_in.post(f"/settings/users/{me.id}/delete").text)
+    assert "can't delete your own account" in unescape(logged_in.post(f"/access/users/{me.id}/delete").text)
     assert _user(db, "owner@example.com") is not None
 
 
@@ -334,7 +334,7 @@ def test_reset_request_flow(logged_in, db, mailbox):
 
     worker = _user(db, "worker@example.com")
     mailbox.clear()
-    html = logged_in.post(f"/settings/users/{worker.id}/send-reset").text
+    html = logged_in.post(f"/access/users/{worker.id}/send-reset").text
     assert "Reset approved for Wendy Worker" in html and "valid for 24 hours" in html
     (reset_email,) = mailbox
     assert reset_email["To"] == "worker@example.com"
@@ -357,7 +357,7 @@ def test_reset_without_email_shows_the_link(logged_in, db):
     make_user(db, "worker@example.com")
     _forgot("worker@example.com")
     worker = _user(db, "worker@example.com")
-    html = logged_in.post(f"/settings/users/{worker.id}/send-reset").text
+    html = logged_in.post(f"/access/users/{worker.id}/send-reset").text
     assert "Email isn't set up" in unescape(html)
     assert _set_password(_link(html)).status_code == 303
 
@@ -366,14 +366,14 @@ def test_password_reset_logs_out_old_sessions(logged_in, db):
     make_user(db, "worker@example.com")
     old_session = log_in(new_client(), "worker@example.com")
     worker = _user(db, "worker@example.com")
-    link = _link(logged_in.post(f"/settings/users/{worker.id}/send-reset").text)
+    link = _link(logged_in.post(f"/access/users/{worker.id}/send-reset").text)
     _set_password(link)
     assert old_session.get("/stock", follow_redirects=False).status_code == 303
 
 
 def test_only_super_admins_handle_resets(as_admin, db):
     worker = make_user(db, "worker@example.com")
-    assert as_admin.post(f"/settings/users/{worker.id}/send-reset").status_code == 403
+    assert as_admin.post(f"/access/users/{worker.id}/send-reset").status_code == 403
 
 
 def test_login_page_links_to_forgot_password(client):

@@ -17,7 +17,7 @@
       </p>
       <p class="text-xs text-slate-500">{{ n.created_at|localtime }}{% if n.resolved_at %} · reset link sent {{ n.resolved_at|localtime }}{% endif %}</p>
     </div>
-    {% if u and not n.resolved_at and can(me, 'handle_resets') %}
+    {% if u and not n.resolved_at and can(me, 'users.reset_passwords') %}
       {% if u.is_active %}
       <form method="post" action="/settings/users/{{ u.id }}/send-reset" class="shrink-0">
         <button class="w-full sm:w-auto rounded-lg bg-emerald-600 text-white text-sm font-medium px-4 py-2.5 hover:bg-emerald-700">Reset</button>

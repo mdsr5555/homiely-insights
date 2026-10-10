@@ -195,7 +195,7 @@ def test_direct_link_permissions_and_unlink_preserves_inventory(logged_in,as_man
     from .conftest import make_user,new_client,log_in
     p=product(db);sku,*_=seed(db);listing=link(db,sku,p)
     make_user(db,'reader@simple.test',role='read_only');reader=log_in(new_client(),'reader@simple.test')
-    assert reader.get(f'/catalogue/{p.id}').status_code==200
+    assert reader.get(f'/catalogue/{p.id}').status_code==403  # read-only: no Products
     assert reader.post(f'/catalogue/{p.id}/visibility',data={'show_in_stock':'no'}).status_code==403
     assert reader.get(f'/catalogue/{p.id}/link').status_code==403
     assert as_manager.post(f'/catalogue/{p.id}/link',data={'provider':'amazon','listing_id':listing.id}).status_code==403

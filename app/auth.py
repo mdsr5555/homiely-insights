@@ -8,7 +8,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.db import get_db, session_scope
-from app.models import READ_ONLY, User
+from app.models import User
 from app.services import ratelimit
 from app.services.accounts import (
     AccountError,
@@ -24,6 +24,7 @@ from app.services.accounts import (
     use_token,
 )
 from app.services.email import EmailError, send_email, smtp_configured
+from app.services.permissions import PERMISSIONS, changes_anything, landing_page
 from app.templating import flash, templates
 
 log = logging.getLogger(__name__)
@@ -68,9 +69,9 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
             # Background (htmx) request: fail it, and tell htmx to open the login page.
             raise HTTPException(status_code=401, headers={"HX-Redirect": "/login"})
         raise HTTPException(status_code=303, headers={"Location": "/login"})
-    # Read-only accounts only ever read: anything else (saving a form, a button, a
-    # background change) is refused here, whatever the page or permission.
-    if user.role == READ_ONLY and request.method not in ("GET", "HEAD", "OPTIONS"):
+    # Roles that may only look (read-only) only ever read: anything else (saving a form, a
+    # button, a background change) is refused here, whatever the page or permission.
+    if not changes_anything(user.role) and request.method not in ("GET", "HEAD", "OPTIONS"):
         raise HTTPException(status_code=403, detail="Read-only")
     # For the top bar: who is logged in, and the bell's unread count.
     request.state.user = Viewer.of(user)
@@ -79,13 +80,15 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
 
 
 def require(permission: str):
-    """Dependency: the logged-in user must have `permission` (see services/accounts.py)."""
+    """Dependency: the logged-in user must have `permission` (app/services/permissions.py)."""
+    PERMISSIONS[permission]  # a misspelt name fails at start-up, not on the first visit
 
     def check(user: User = Depends(current_user)) -> User:
         if not can(user, permission):
             raise HTTPException(status_code=403, detail="Not allowed")
         return user
 
+    check.permission = permission  # for tests/test_access.py
     return check
 
 

@@ -14,7 +14,7 @@ from app.services.stock import latest_stock, dedupe_pools
 from app.services.shipments import storage_units
 from app.templating import templates, flash
 
-router=APIRouter(prefix="/catalogue",dependencies=[Depends(require("products"))])
+router=APIRouter(prefix="/catalogue",dependencies=[Depends(require("products.view"))])
 
 
 def variant(db,id,lock=False):
@@ -102,7 +102,7 @@ def product_form(request,db,values,row=None,error=None,source=None):
 
 
 @router.get("/new")
-def new_product(request:Request,source_id:int|None=None,db:Session=Depends(get_db),user=Depends(require("edit_catalogue"))):
+def new_product(request:Request,source_id:int|None=None,db:Session=Depends(get_db),user=Depends(require("products.edit"))):
     values=dict(status='active',show_in_stock=True)
     source=listing(db,source_id) if source_id else None
     if source:
@@ -127,7 +127,7 @@ def claim(db,values,user,purpose):
 
 
 @router.post("/new")
-async def create_product(request:Request,db:Session=Depends(get_db),user=Depends(require("edit_catalogue"))):
+async def create_product(request:Request,db:Session=Depends(get_db),user=Depends(require("products.edit"))):
     values=await values_from(request);values.pop('status',None)
     if (again:=claim(db,values,user,'catalogue:new')):return again
     source_id=values.get('source_id','');source=listing(db,int(source_id)) if source_id.isdigit() else None
@@ -170,7 +170,7 @@ def reconciliation(request:Request,provider:str="",mapping_status:str="unmapped"
 
 
 @router.get("/listings/new")
-def new_listing(request:Request,source_sku_id:int|None=None,db:Session=Depends(get_db),user=Depends(require("manage_product_mappings"))):
+def new_listing(request:Request,source_sku_id:int|None=None,db:Session=Depends(get_db),user=Depends(require("products.map_listings"))):
     values={'provider':'ebay'}
     if source_sku_id:
         sku=db.get(Sku,source_sku_id)
@@ -180,7 +180,7 @@ def new_listing(request:Request,source_sku_id:int|None=None,db:Session=Depends(g
 
 
 @router.post("/listings/new")
-async def create_listing(request:Request,db:Session=Depends(get_db),user=Depends(require("manage_product_mappings"))):
+async def create_listing(request:Request,db:Session=Depends(get_db),user=Depends(require("products.map_listings"))):
     values=await values_from(request)
     if (again:=claim(db,values,user,'catalogue:listing')):return again
     try:
@@ -202,7 +202,7 @@ async def create_listing(request:Request,db:Session=Depends(get_db),user=Depends
 
 
 @router.post("/listings/import")
-def import_csv(request:Request,document:UploadFile=File(...),form_token:str=Form(''),db:Session=Depends(get_db),user=Depends(require("manage_product_mappings"))):
+def import_csv(request:Request,document:UploadFile=File(...),form_token:str=Form(''),db:Session=Depends(get_db),user=Depends(require("products.map_listings"))):
     if (again:=claim(db,{'form_token':form_token},user,'catalogue:import')):return again
     try:
         count=service.import_listings(db,document.file.read(2*1024*1024+1),user)
@@ -214,7 +214,7 @@ def import_csv(request:Request,document:UploadFile=File(...),form_token:str=Form
 
 
 @router.post("/listings/{listing_id}/{action}")
-async def mapping_action(listing_id:int,action:str,request:Request,db:Session=Depends(get_db),user=Depends(require("manage_product_mappings"))):
+async def mapping_action(listing_id:int,action:str,request:Request,db:Session=Depends(get_db),user=Depends(require("products.map_listings"))):
     if action not in {'connect','disconnect','reject'}:raise HTTPException(404)
     values=await values_from(request)
     if (again:=claim(db,values,user,f'catalogue:{listing_id}:{action}')):return again
@@ -235,7 +235,7 @@ async def mapping_action(listing_id:int,action:str,request:Request,db:Session=De
 
 
 @router.post("/skus/{sku_id}/ignore")
-async def ignore_listingless_sku(sku_id:int,request:Request,db:Session=Depends(get_db),user=Depends(require("manage_product_mappings"))):
+async def ignore_listingless_sku(sku_id:int,request:Request,db:Session=Depends(get_db),user=Depends(require("products.map_listings"))):
     values=await values_from(request)
     if (again:=claim(db,values,user,f'catalogue:sku:{sku_id}:ignore')):return again
     sku=db.scalar(select(Sku).where(Sku.id==sku_id).with_for_update())
@@ -251,17 +251,17 @@ async def ignore_listingless_sku(sku_id:int,request:Request,db:Session=Depends(g
 
 
 @router.get('/families/{family_id}/edit')
-def retired_family_form(family_id:int,user=Depends(require('edit_catalogue'))):
+def retired_family_form(family_id:int,user=Depends(require('products.edit'))):
     return RedirectResponse('/catalogue',303)
 
 
 @router.post('/families/{family_id}/edit')
-def retired_family_edit(family_id:int,user=Depends(require('edit_catalogue'))):
+def retired_family_edit(family_id:int,user=Depends(require('products.edit'))):
     raise HTTPException(410,'Family editing has been replaced by optional Product Groups.')
 
 
 @router.post('/{variant_id}/visibility')
-async def visibility(variant_id:int,request:Request,db:Session=Depends(get_db),user=Depends(require('edit_catalogue'))):
+async def visibility(variant_id:int,request:Request,db:Session=Depends(get_db),user=Depends(require('products.edit'))):
     values=await values_from(request);row=variant(db,variant_id,True)
     if (again:=claim(db,values,user,f'catalogue:visibility:{variant_id}')):return again
     enabled=values.get('show_in_stock')=='yes'
@@ -274,7 +274,7 @@ async def visibility(variant_id:int,request:Request,db:Session=Depends(get_db),u
 
 
 @router.get('/{variant_id}/link')
-def link_form(variant_id:int,request:Request,provider:str='amazon',db:Session=Depends(get_db),user=Depends(require('manage_product_mappings'))):
+def link_form(variant_id:int,request:Request,provider:str='amazon',db:Session=Depends(get_db),user=Depends(require('products.map_listings'))):
     row=variant(db,variant_id)
     if provider not in {'amazon','ebay'}:raise HTTPException(400,'Choose Amazon or eBay.')
     available=db.scalars(select(MarketplaceListing).where(MarketplaceListing.provider==provider,MarketplaceListing.variant_id.is_(None)).order_by(MarketplaceListing.marketplace_sku).limit(100)).all()
@@ -282,7 +282,7 @@ def link_form(variant_id:int,request:Request,provider:str='amazon',db:Session=De
 
 
 @router.post('/{variant_id}/link')
-async def link_product(variant_id:int,request:Request,db:Session=Depends(get_db),user=Depends(require('manage_product_mappings'))):
+async def link_product(variant_id:int,request:Request,db:Session=Depends(get_db),user=Depends(require('products.map_listings'))):
     values=await values_from(request);provider=values.get('provider','amazon');row=variant(db,variant_id)
     if provider not in {'amazon','ebay'}:raise HTTPException(400,'Choose Amazon or eBay.')
     if (again:=claim(db,values,user,f'catalogue:link:{variant_id}')):return again
@@ -307,13 +307,13 @@ async def link_product(variant_id:int,request:Request,db:Session=Depends(get_db)
 
 
 @router.get("/{variant_id}/edit")
-def edit_product_form(variant_id:int,request:Request,db:Session=Depends(get_db),user=Depends(require("edit_catalogue"))):
+def edit_product_form(variant_id:int,request:Request,db:Session=Depends(get_db),user=Depends(require("products.edit"))):
     row=variant(db,variant_id);values=service.snapshot(row);values.update(version=row.version,images=row.image_urls[0] if row.image_urls else '',status='inactive' if row.status=='draft' else row.status)
     return product_form(request,db,values,row)
 
 
 @router.post("/{variant_id}/edit")
-async def edit_product(variant_id:int,request:Request,db:Session=Depends(get_db),user=Depends(require("edit_catalogue"))):
+async def edit_product(variant_id:int,request:Request,db:Session=Depends(get_db),user=Depends(require("products.edit"))):
     values=await values_from(request)
     if (again:=claim(db,values,user,f'catalogue:edit:{variant_id}')):return again
     row=variant(db,variant_id,True)
@@ -326,7 +326,7 @@ async def edit_product(variant_id:int,request:Request,db:Session=Depends(get_db)
 
 
 @router.post("/{variant_id}/archive")
-def archive(variant_id:int,request:Request,db:Session=Depends(get_db),user=Depends(require("edit_catalogue"))):
+def archive(variant_id:int,request:Request,db:Session=Depends(get_db),user=Depends(require("products.edit"))):
     row=variant(db,variant_id,True)
     if row.status!='archived':
         before=service.snapshot(row);row.status='archived';row.version+=1;service.ensure_order_sku(db,row);service.audit(db,'product_archived',user,row,before=before,after=service.snapshot(row))
@@ -347,7 +347,7 @@ def product_details(variant_id:int,request:Request,db:Session=Depends(get_db)):
 
 
 @router.post('/{variant_id}/restore')
-def restore_product(variant_id:int,db:Session=Depends(get_db),user=Depends(require('edit_catalogue'))):
+def restore_product(variant_id:int,db:Session=Depends(get_db),user=Depends(require('products.edit'))):
     row=variant(db,variant_id,True)
     if row.status=='archived':
         before=service.snapshot(row);row.status='active';row.version+=1

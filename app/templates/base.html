@@ -61,8 +61,8 @@
   {% if not hide_nav and me %}
   {% set path = request.url.path %}
   {# Main sections: (link, label, other paths that count as this section). #}
-  {# Catalogue and Amazon Products share the existing Products view permission. #}
-  {% set sections = [('/stock', 'Stock', none)] + ([('/products', 'Products', '/skus/')] if can(me, 'products') else []) + [('/orders', 'Orders', none), ('/shipments', 'Shipments', none)] + ([('/returns', 'Returns', none)] if can(me, 'returns') else []) + ([('/reports', 'Reports', none)] if can(me, 'reports') else []) %}
+  {# Each section shows only with its view permission (app/services/permissions.py). #}
+  {% set sections = ([('/stock', 'Stock', none)] if can(me, 'stock.view') else []) + ([('/products', 'Products', '/skus/')] if can(me, 'products.view') else []) + ([('/orders', 'Orders', none)] if can(me, 'orders.view') else []) + ([('/shipments', 'Shipments', none)] if can(me, 'shipments.view') else []) + ([('/returns', 'Returns', none)] if can(me, 'returns.view') else []) + ([('/reports', 'Reports', none)] if can(me, 'reports.pl.view') else []) %}
   {% macro is_active(href, also, path) -%}
     {{- 'yes' if path == href or path.startswith(href ~ '/') or (also and path.startswith(also)) or (href=='/products' and path.startswith('/catalogue')) -}}
   {%- endmacro %}
@@ -77,7 +77,7 @@
       </a>
 
       {% set wide = sections|length > 5 %}
-      <nav aria-label="Main" class="order-3 md:order-2 w-full md:w-auto hidden {{ 'min-[420px]:flex' if wide else 'min-[340px]:flex' }} border-t border-slate-100 md:border-t-0">
+      <nav aria-label="Main" class="order-3 md:order-2 w-full md:w-auto hidden {{ 'min-[420px]:flex' if wide else 'min-[340px]:flex' }} border-t border-slate-100 md:border-t-0 {{ '!hidden' if not sections }}">
         {% for href, label, also in sections %}
         {% set active = is_active(href, also, path) == 'yes' %}
         {% if label=='Products' %}{% set compact=false %}{% include '_products_menu.html' %}{% elif label=='Reports' %}{% set compact=false %}{% include '_reports_menu.html' %}{% else %}
@@ -90,7 +90,7 @@
 
       <div class="order-2 md:order-3 ml-auto flex items-center gap-0.5 h-14">
         {# Very narrow phones: the tabs fold into this compact menu. #}
-        <details class="relative {{ 'min-[420px]:hidden' if wide else 'min-[340px]:hidden' }}" data-menu>
+        <details class="relative {{ 'min-[420px]:hidden' if wide else 'min-[340px]:hidden' }} {{ '!hidden' if not sections }}" data-menu>
           <summary class="list-none flex items-center gap-1 px-2 py-2 rounded-lg hover:bg-slate-100 cursor-pointer font-medium" aria-label="Sections">
             {% for href, label, also in sections %}{% if is_active(href, also, path) == 'yes' %}{{ label }}{% endif %}{% endfor %}
             <svg viewBox="0 0 20 20" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h14M3 10h14M3 14h14"/></svg>
@@ -127,35 +127,42 @@
               <div class="text-xs text-slate-500 truncate">{{ me.email }}</div>
             </div>
             <a href="/help" class="flex items-center gap-2 px-2 py-2.5 rounded-lg hover:bg-slate-100">{{ icon('file-text', 'w-4 h-4', 'text-slate-500') }} Help &amp; Guide</a>
-            {% if can(me, 'settings') %}
+            {% if can(me, 'settings.manage') %}
             <a href="/settings" {{ 'aria-current=page' if path.startswith('/settings') }}
                class="flex items-center gap-2 px-2 py-2.5 rounded-lg hover:bg-slate-100 {{ 'bg-emerald-50 text-emerald-800 font-medium' if path.startswith('/settings') }}">
               {{ icon('settings', 'w-4 h-4', 'text-slate-500') }}
               Settings
             </a>
             {% endif %}
-            {% if can(me, 'hr_view') %}
+            {% if can(me, 'access.view') %}
+            <a href="/access" {{ 'aria-current=page' if path.startswith('/access') }}
+               class="flex items-center gap-2 px-2 py-2.5 rounded-lg hover:bg-slate-100 {{ 'bg-emerald-50 text-emerald-800 font-medium' if path.startswith('/access') }}">
+              {{ icon('shield', 'w-4 h-4', 'text-slate-500') }}
+              Access Management
+            </a>
+            {% endif %}
+            {% if can(me, 'hr.view') %}
             <a href="/hr" {{ 'aria-current=page' if path.startswith('/hr') }}
                class="flex items-center gap-2 px-2 py-2.5 rounded-lg hover:bg-slate-100 {{ 'bg-emerald-50 text-emerald-800 font-medium' if path.startswith('/hr') }}">
               <svg viewBox="0 0 24 24" class="w-4 h-4 shrink-0 text-slate-500" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
               HR Management
             </a>
             {% endif %}
-            {% if can(me, 'templates') %}
+            {% if can(me, 'templates.view') %}
             <a href="/templates" {{ 'aria-current=page' if path.startswith('/templates') }}
                class="flex items-center gap-2 px-2 py-2.5 rounded-lg hover:bg-slate-100 {{ 'bg-emerald-50 text-emerald-800 font-medium' if path.startswith('/templates') }}">
               {{ icon('file', 'w-4 h-4', 'text-slate-500') }}
               Templates
             </a>
             {% endif %}
-            {% if can(me, 'view_suppliers') %}
+            {% if can(me, 'suppliers.view') %}
             <a href="/suppliers" {{ 'aria-current=page' if path.startswith('/suppliers') }}
                class="flex items-center gap-2 px-2 py-2.5 rounded-lg hover:bg-slate-100 {{ 'bg-emerald-50 text-emerald-800 font-medium' if path.startswith('/suppliers') }}">
               {{ icon('factory', 'w-4 h-4', 'text-slate-500') }}
               Suppliers
             </a>
             {% endif %}
-            {% if can(me, 'tags') %}
+            {% if can(me, 'tags.view') %}
             <a href="/tags" {{ 'aria-current=page' if path.startswith('/tags') }}
                class="flex items-center gap-2 px-2 py-2.5 rounded-lg hover:bg-slate-100 {{ 'bg-emerald-50 text-emerald-800 font-medium' if path.startswith('/tags') }}">
               {{ icon('tag', 'w-4 h-4', 'text-slate-500') }}

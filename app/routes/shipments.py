@@ -78,7 +78,7 @@ from app.services.shipments import (
 from app.templating import flash, templates
 
 SHIPMENT_DESTINATIONS = {**ORDER_DESTINATIONS, "other": "Other"}
-router = APIRouter(prefix="/shipments", dependencies=[Depends(current_user)])
+router = APIRouter(prefix="/shipments", dependencies=[Depends(require("shipments.view"))])
 
 # No shipment-level ETA: each destination (leg) has its own, required.
 FREIGHT_HEADER = ("pickup_fee_type", "pickup_fee_value", "platform_fee_base", "origin_address", "payment_terms", "freight_terms", "pickup_fee", "platform_fee_type", "platform_fee_value")
@@ -709,7 +709,7 @@ def new_shipment_page(
     request: Request,
     order_id: str = "",
     db: Session = Depends(get_db),
-    user: User = Depends(require("edit_shipments")),
+    user: User = Depends(require("shipments.create")),
 ):
     values = dict.fromkeys(HEADER_FIELDS, "")
     today = local_today()
@@ -724,7 +724,7 @@ def create_shipment(
     request: Request,
     form: dict = Depends(posted_form),
     db: Session = Depends(get_db),
-    user: User = Depends(require("edit_shipments")),
+    user: User = Depends(require("shipments.create")),
 ):
     header, raw_legs = read_post(form)
     token = _one(form, "form_token")
@@ -750,7 +750,7 @@ def create_shipment(
 
 @router.get("/fba-lookup")
 def fba_lookup(fba_id: str = "", destination: str = "amazon_uk", db: Session = Depends(get_db),
-               user: User = Depends(require("edit_shipments"))):
+               user: User = Depends(require("shipments.create"))):
     """For the form: the FC code (and an address used before for that FC) for an FBA shipment ID."""
     try:
         fba_id = clean_fba_id(fba_id, destination if destination in AMAZON_DESTINATIONS else "amazon_uk") or ""
@@ -778,7 +778,7 @@ def fba_lookup(fba_id: str = "", destination: str = "amazon_uk", db: Session = D
 
 @router.get("/{shipment_id}/edit")
 def edit_shipment_page(
-    shipment_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("edit_shipments"))
+    shipment_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("shipments.edit"))
 ):
     shipment = _get_shipment(db, shipment_id)
     if shipment.cancelled:
@@ -793,7 +793,7 @@ def edit_shipment(
     request: Request,
     form: dict = Depends(posted_form),
     db: Session = Depends(get_db),
-    user: User = Depends(require("edit_shipments")),
+    user: User = Depends(require("shipments.edit")),
 ):
     shipment = _get_shipment(db, shipment_id)
     if shipment.cancelled:
@@ -850,7 +850,7 @@ def carton_tracking_page(shipment_id: int, leg_id: int, request: Request, page: 
     rows, page, pages = _carton_tracking_rows(leg, page)
     return templates.TemplateResponse(request, "carton_tracking.html", {
         "s": shipment, "leg": leg, "rows": rows, "page": page, "pages": pages,
-        "can_edit": can(user, "edit_shipments") and not shipment.cancelled,
+        "can_edit": can(user, "shipments.edit") and not shipment.cancelled,
         "historical": [t.number for t in leg.tracking if t.carton_number is None],
     })
 
@@ -858,7 +858,7 @@ def carton_tracking_page(shipment_id: int, leg_id: int, request: Request, page: 
 @router.post("/{shipment_id}/legs/{leg_id}/tracking")
 def save_carton_tracking(shipment_id: int, leg_id: int, request: Request,
     form: dict = Depends(posted_form), db: Session = Depends(get_db),
-    user: User = Depends(require("edit_shipments"))):
+    user: User = Depends(require("shipments.edit"))):
     shipment = _get_shipment(db, shipment_id)
     leg = _get_leg(shipment, leg_id)
     page = int(_one(form, "page")) if _one(form, "page").isdigit() else 1
@@ -905,7 +905,7 @@ def save_carton_tracking(shipment_id: int, leg_id: int, request: Request,
 
 @router.post("/{shipment_id}/agreement/{kind}")
 def download_freight_agreement(shipment_id: int, kind: str, request: Request,
-    db: Session = Depends(get_db), user: User = Depends(require("edit_shipments"))):
+    db: Session = Depends(get_db), user: User = Depends(require("shipments.edit"))):
     if kind not in {"pdf", "docx"}:
         raise HTTPException(status_code=404)
     shipment = _get_shipment(db, shipment_id)
@@ -929,7 +929,7 @@ def attachment_path(record):
 @router.post("/{shipment_id}/attachments")
 def upload_attachments(shipment_id: int, request: Request,
     attachments: list[UploadFile] = File([]), document_type: str = Form(""),
-    db: Session = Depends(get_db), user: User = Depends(require("edit_shipments"))):
+    db: Session = Depends(get_db), user: User = Depends(require("shipments.edit"))):
     from app.services.shipment_documents import check_document
     shipment = _get_shipment(db, shipment_id)
     files = [f for f in attachments if f.filename]
@@ -991,7 +991,7 @@ def download_attachment(shipment_id: int, attachment_id: int, view: bool = False
 
 @router.post("/{shipment_id}/attachments/{attachment_id}/delete")
 def delete_attachment(shipment_id: int, attachment_id: int, request: Request,
-    db: Session = Depends(get_db), user: User = Depends(require("remove_attachments"))):
+    db: Session = Depends(get_db), user: User = Depends(require("shipments.remove_attachments"))):
     record = _get_attachment(db, shipment_id, attachment_id)
     shipment = _get_shipment(db, shipment_id)
     path = attachment_path(record)
@@ -1027,10 +1027,10 @@ def shipment_page(shipment_id: int, request: Request, db: Session = Depends(get_
             "leg_arrivals": {leg.id: arrival_note(leg.eta, today) for leg in shipment.legs},
             "tracking": {leg.id: [(t.number, tracking_url(leg.courier, t.number)) for t in leg.tracking] for leg in shipment.legs},
             "leg_statuses": {k: v for k, v in LEG_STATUSES.items() if k in MANUAL_LEG_STATUSES},
-            "can_edit": can(user, "edit_shipments"),
-            "can_delete_attachment": can(user, "remove_attachments"),
-            "can_cancel": can(user, "cancel_shipments"),
-            "can_delete": can(user, "delete_shipments"),
+            "can_edit": can(user, "shipments.edit"),
+            "can_delete_attachment": can(user, "shipments.remove_attachments"),
+            "can_cancel": can(user, "shipments.cancel"),
+            "can_delete": can(user, "shipments.delete"),
             "timeline": sorted(shipment.activity, key=lambda a: (a.created_at is not None, a.created_at, a.id), reverse=True),
             "timeline_shown": 8,
         },
@@ -1044,7 +1044,7 @@ def change_leg_status(
     request: Request,
     status: str = Form(""),
     db: Session = Depends(get_db),
-    user: User = Depends(require("edit_shipments")),
+    user: User = Depends(require("shipments.edit")),
 ):
     shipment = _get_shipment(db, shipment_id)
     leg = _get_leg(shipment, leg_id)
@@ -1071,7 +1071,7 @@ def receive_leg_route(
     received: list[str] = Form([]),
     form_token: str = Form(""),
     db: Session = Depends(get_db),
-    user: User = Depends(require("edit_shipments")),
+    user: User = Depends(require("shipments.receive")),
 ):
     """Mark received: the units that actually arrived, per line. Private UK goes into storage."""
     shipment = _get_shipment(db, shipment_id)
@@ -1112,7 +1112,7 @@ def receive_leg_route(
 
 @router.post("/{shipment_id}/cancel")
 def cancel_shipment_route(
-    shipment_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("cancel_shipments"))
+    shipment_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("shipments.cancel"))
 ):
     shipment = _get_shipment(db, shipment_id)
     try:
@@ -1132,7 +1132,7 @@ def delete_shipment_route(
     request: Request,
     confirm: str = Form(""),
     db: Session = Depends(get_db),
-    user: User = Depends(require("delete_shipments")),
+    user: User = Depends(require("shipments.delete")),
 ):
     """Super admins: delete a shipment (storage from its received Private UK legs is reversed)."""
     shipment = _get_shipment(db, shipment_id)

@@ -14,8 +14,8 @@
       · <span class="{{ 'text-emerald-700' if e.status == 'active' else 'text-slate-600' }}">{{ 'Active' if e.status == 'active' else 'Leaver' }}</span></p>
   </div>
   <span class="ml-auto flex flex-wrap gap-2">
-    {% if can(me, 'hr_edit') %}<a href="/hr/employees/{{ e.id }}/edit" class="rounded-lg border border-slate-300 px-3 h-9 inline-flex items-center text-sm hover:bg-slate-50">Edit</a>{% endif %}
-    {% if can(me, 'hr_letters') %}<a href="/hr/employees/{{ e.id }}/letters/new" class="rounded-lg border border-slate-300 px-3 h-9 inline-flex items-center text-sm hover:bg-slate-50">Generate letter</a>{% endif %}
+    {% if can(me, 'hr.manage') %}<a href="/hr/employees/{{ e.id }}/edit" class="rounded-lg border border-slate-300 px-3 h-9 inline-flex items-center text-sm hover:bg-slate-50">Edit</a>{% endif %}
+    {% if can(me, 'hr.letters') %}<a href="/hr/employees/{{ e.id }}/letters/new" class="rounded-lg border border-slate-300 px-3 h-9 inline-flex items-center text-sm hover:bg-slate-50">Generate letter</a>{% endif %}
   </span>
 </div>
 
@@ -50,14 +50,14 @@
   <ul class="divide-y divide-slate-100 text-sm mb-3">
     {% for d in e.documents %}
     <li class="py-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-      <a href="/hr/employees/{{ e.id }}/documents/{{ d.id }}" target="_blank" rel="noopener" class="text-emerald-800 underline">{{ d.title }}</a>
+      {% if can(me, 'hr.documents') %}<a href="/hr/employees/{{ e.id }}/documents/{{ d.id }}" target="_blank" rel="noopener" class="text-emerald-800 underline">{{ d.title }}</a>{% else %}<span>{{ d.title }}</span>{% endif %}
       <span class="text-xs text-slate-500">{{ document_types.get(d.kind, d.kind) }}{{ ' · ' ~ d.document_date.strftime('%d/%m/%Y') if d.document_date }} · {{ (d.size / 1024)|round(0)|int }} KB</span>
-      {% if can(me, 'hr_edit') %}<form method="post" action="/hr/employees/{{ e.id }}/documents/{{ d.id }}/delete" class="ml-auto" onsubmit="return confirm('Delete this document?')"><button class="text-xs text-red-700 underline">Delete</button></form>{% endif %}
+      {% if can(me, 'hr.manage') %}<form method="post" action="/hr/employees/{{ e.id }}/documents/{{ d.id }}/delete" class="ml-auto" onsubmit="return confirm('Delete this document?')"><button class="text-xs text-red-700 underline">Delete</button></form>{% endif %}
     </li>
     {% endfor %}
   </ul>
   {% else %}<p class="text-sm text-slate-500 mb-3">No documents yet.</p>{% endif %}
-  {% if can(me, 'hr_edit') %}
+  {% if can(me, 'hr.manage') %}
   <form method="post" action="/hr/employees/{{ e.id }}/documents" enctype="multipart/form-data" class="grid gap-3 sm:grid-cols-4 items-end">
     <label class="block"><span class="block text-xs text-slate-600 mb-1">Type</span><select name="kind" class="{{ input }}">{% for value, text in document_types.items() %}<option value="{{ value }}">{{ text }}</option>{% endfor %}</select></label>
     <label class="block"><span class="block text-xs text-slate-600 mb-1">Title</span><input name="title" maxlength="200" class="{{ input }}" placeholder="e.g. Contract of employment"></label>
@@ -68,7 +68,7 @@
   {% endif %}
 </section>
 
-{% if can(me, 'hr_payroll') %}
+{% if can(me, 'payroll.view') %}
 <section class="{{ card }} mb-4" data-employee-payslips>
   <h3 class="text-sm font-semibold mb-3">Payslips</h3>
   {% if payslips %}
@@ -90,13 +90,13 @@
     <li class="py-2 flex flex-wrap items-center gap-x-3 gap-y-1"><span class="font-mono text-xs">{{ l.reference }}</span>
       <span>{{ templates.get(l.template_key, ('Letter',))[0] }}{{ ' (with salary)' if l.include_salary }}</span>
       <span class="text-xs text-slate-500">{{ l.issued_at|localtime }} · {{ l.issued_by }}{{ ' · for ' ~ l.purpose if l.purpose }}</span>
-      {% if can(me, 'hr_letters') %}<span class="ml-auto flex gap-3"><a href="/hr/letters/{{ l.id }}/pdf" target="_blank" class="text-emerald-800 underline">PDF</a><a href="/hr/letters/{{ l.id }}/docx" class="text-emerald-800 underline">Word</a></span>{% endif %}</li>
+      {% if can(me, 'hr.documents') %}<span class="ml-auto flex gap-3"><a href="/hr/letters/{{ l.id }}/pdf" target="_blank" class="text-emerald-800 underline">PDF</a><a href="/hr/letters/{{ l.id }}/docx" class="text-emerald-800 underline">Word</a></span>{% endif %}</li>
     {% endfor %}
   </ul>
   {% else %}<p class="text-sm text-slate-500">No letters issued yet.</p>{% endif %}
 </section>
 
-{% if can(me, 'hr_edit') %}
+{% if can(me, 'hr.manage') %}
 <section class="{{ card }} mb-4" id="archive">
   {% if e.status == 'active' %}
   <h3 class="text-sm font-semibold mb-1">Archive as a leaver</h3>
@@ -114,7 +114,7 @@
 </section>
 {% endif %}
 
-{% if can(me, 'hr_delete') and e.status == 'leaver' %}
+{% if can(me, 'hr.delete') and e.status == 'leaver' %}
 <section class="rounded-xl bg-white border border-red-200 p-4 sm:p-5 mb-4" id="delete" data-delete-panel>
   <h3 class="text-sm font-semibold text-red-800 mb-1">Delete permanently</h3>
   {% if deletable_from and not can_delete_now %}

@@ -13,7 +13,7 @@
 <p class="font-mono text-xs break-all md:order-none order-3">{{ p.master_sku }}</p><p class="text-xs text-slate-500 break-all md:order-none order-4"><span class="md:hidden">GTIN: </span>{{ p.gtin or '—' }}</p>
 {% set amazon=p.listings|selectattr('provider','equalto','amazon')|list %}{% set ebay=p.listings|selectattr('provider','equalto','ebay')|list %}
 <div class="text-xs text-slate-500 md:order-none order-5"><span class="md:hidden">Amazon: </span>{{ 'Linked' if amazon else '—' }}{% for l in amazon %}{% if l.fulfillment in ['FBA','FBM'] %}<span class="inline-block ml-1 text-[10px] rounded bg-slate-100 px-1.5 py-0.5">{{ l.fulfillment }}</span>{% endif %}{% endfor %}</div><p class="text-xs text-slate-500 md:order-none order-6"><span class="md:hidden">eBay: </span>{{ 'Linked' if ebay or p.ebay_mappings else '—' }}</p>
-{% if can(me,'edit_catalogue') %}<div class="justify-self-end md:order-none order-2">{% include "_product_settings.html" %}</div>{% endif %}
+{% if can(me,'products.edit') %}<div class="justify-self-end md:order-none order-2">{% include "_product_settings.html" %}</div>{% endif %}
 </li>{% else %}<li class="p-8 text-center text-sm text-slate-500">No products match. Adjust the filters or add your first product.</li>{% endfor %}</ul></div>
 {% if pages>1 %}<nav class="flex gap-4 text-sm mt-4" aria-label="Product pages">{% if page>1 %}<a href="{{ previous }}" class="underline">Previous</a>{% endif %}<span>Page {{ page }} of {{ pages }}</span>{% if page<pages %}<a href="{{ following }}" class="underline">Next</a>{% endif %}</nav>{% endif %}
 {% endblock %}

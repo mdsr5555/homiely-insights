@@ -5,7 +5,7 @@ from sqlalchemy import or_, select
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
-from app.auth import current_user
+from app.auth import require
 from app.models import CHANNELS, DailySales, ProductVariant, Sku, InventorySnapshot
 from app.services.forecast import PERIODS, pipeline_units, stock_status
 from app.services.sales import sales_rates
@@ -27,7 +27,7 @@ from app.services.skus import listed_skus
 from app.services.stock import StockLevels, latest_stock, shared_fnskus, stock_by_sku
 from app.templating import templates
 
-router = APIRouter(dependencies=[Depends(current_user)])
+router = APIRouter(dependencies=[Depends(require("stock.view"))])
 
 def channel_states(db):
     from app.services.ebay import reporting_status

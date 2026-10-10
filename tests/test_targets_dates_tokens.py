@@ -329,8 +329,8 @@ def test_double_submits_of_shipments_suppliers_invites_and_receiving(logged_in, 
     assert db.scalar(select(func.count()).select_from(Supplier).where(Supplier.name == "Twice Co")) == 1
 
     invite = {"name": "Nia New", "email": "nia@example.com", "role": "inventory_manager", "form_token": "tok-invite"}
-    logged_in.post("/settings/users/invite", data=invite)
-    page = unescape(logged_in.post("/settings/users/invite", data=invite).text)
+    logged_in.post("/access/users/invite", data=invite)
+    page = unescape(logged_in.post("/access/users/invite", data=invite).text)
     assert "already" not in page.split("only saved once")[0][-200:]  # no "already exists" error
     assert db.scalar(select(func.count()).select_from(User).where(User.email == "nia@example.com")) == 1
 

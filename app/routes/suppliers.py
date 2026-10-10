@@ -19,7 +19,7 @@ from app.services.orders import supplier_in_use, supplier_used_anywhere
 from app.services.tags import SUPPLIER, TagError, chip_class, remove_links, set_tags, tags_with_counts
 from app.templating import flash, templates
 
-router = APIRouter(prefix="/suppliers", dependencies=[Depends(require("view_suppliers"))])
+router = APIRouter(prefix="/suppliers", dependencies=[Depends(require("suppliers.view"))])
 
 TEXT_FIELDS = ("name", "company", "address", "city", "country", "contact_person", "email", "phone", "website", "notes",
                "registration_number", "representative_name", "representative_title")
@@ -99,7 +99,7 @@ def _form_page(request: Request, db: Session, supplier: Supplier | None, error: 
 
 
 @router.get("/new")
-def new_supplier_page(request: Request, type: str = "goods", db: Session = Depends(get_db), user: User = Depends(require("suppliers"))):
+def new_supplier_page(request: Request, type: str = "goods", db: Session = Depends(get_db), user: User = Depends(require("suppliers.edit"))):
     return _form_page(request, db, None, values={"type": type if type in SUPPLIER_TYPES else "goods", "active": True, "tags": []})
 
 
@@ -155,7 +155,7 @@ class SupplierForm:
 
 @router.post("/new")
 def create_supplier(
-    request: Request, f: SupplierForm = Depends(), db: Session = Depends(get_db), user: User = Depends(require("suppliers"))
+    request: Request, f: SupplierForm = Depends(), db: Session = Depends(get_db), user: User = Depends(require("suppliers.edit"))
 ):
     if (again := idempotency.claim(db, f.token, user, "supplier:new")) is not None:
         flash(request, idempotency.REPEAT_MESSAGE)
@@ -184,7 +184,7 @@ def _get(db: Session, supplier_id: int) -> Supplier:
 
 
 @router.get("/{supplier_id}/edit")
-def edit_supplier_page(supplier_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("suppliers"))):
+def edit_supplier_page(supplier_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("suppliers.edit"))):
     supplier = _get(db, supplier_id)
     values = {name: getattr(supplier, name) or "" for name in TEXT_FIELDS}
     values.update(type=supplier.type, active=supplier.active, tags=[t.name for t in supplier.tags])
@@ -194,7 +194,7 @@ def edit_supplier_page(supplier_id: int, request: Request, db: Session = Depends
 @router.post("/{supplier_id}/edit")
 def edit_supplier(
     supplier_id: int, request: Request, f: SupplierForm = Depends(), db: Session = Depends(get_db),
-    user: User = Depends(require("suppliers")),
+    user: User = Depends(require("suppliers.edit")),
 ):
     if (again := idempotency.claim(db, f.token, user, "supplier:edit")) is not None:
         flash(request, idempotency.REPEAT_MESSAGE)
@@ -218,7 +218,7 @@ def set_supplier_active(
     request: Request,
     active: bool = Form(...),
     db: Session = Depends(get_db),
-    user: User = Depends(require("deactivate_suppliers")),
+    user: User = Depends(require("suppliers.deactivate")),
 ):
     supplier = _get(db, supplier_id)
     supplier.active = active
@@ -236,7 +236,7 @@ def delete_supplier(
     supplier_id: int,
     request: Request,
     db: Session = Depends(get_db),
-    user: User = Depends(require("delete_suppliers")),
+    user: User = Depends(require("suppliers.delete")),
 ):
     supplier = _get(db, supplier_id)
     if supplier_used_anywhere(db, supplier.id):

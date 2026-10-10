@@ -159,8 +159,7 @@ def test_catalogue_roles_and_atomic_csv(logged_in,as_manager,db):
     assert as_manager.get('/catalogue').status_code==403
     assert as_manager.get('/catalogue/api/variants').status_code==403
     make_user(db,'reader@catalogue.test',role='read_only');reader=log_in(new_client(),'reader@catalogue.test')
-    assert reader.get('/catalogue').status_code==200
-    assert 'Create product' not in reader.get('/catalogue').text
+    assert reader.get('/catalogue').status_code==403  # read-only has no Products
     assert reader.get('/catalogue/new').status_code==403
     assert reader.post('/catalogue/new',data=values()).status_code==403
     data=csv_bytes([dict(provider='ebay',region='UK',seller_account='shop',marketplace_sku='GOOD',listing_identifier='1'),dict(provider='ebay',region='UK',seller_account='',marketplace_sku='BAD',listing_identifier='2')])

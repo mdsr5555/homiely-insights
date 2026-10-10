@@ -10,7 +10,7 @@ from app.services import returns
 from app.services.sales import local_today
 from app.templating import templates
 
-router = APIRouter(dependencies=[Depends(require("returns"))])
+router = APIRouter(dependencies=[Depends(require("returns.view"))])
 
 
 @router.get("/returns")

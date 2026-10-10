@@ -32,7 +32,7 @@
 </section>
 
 {# ---------------- Company profile (super admins) ---------------- #}
-{% if can(me, 'company_profile') %}
+{% if can(me, 'company.edit') %}
 <section id="company" class="mb-10">
   <h2 class="text-lg font-semibold mb-1">Company profile</h2>
   <p class="text-sm text-slate-500 mb-3">Our details as the buyer on purchase agreements (and their signature block).
@@ -64,141 +64,8 @@
 </section>
 {% endif %}
 
-{# ---------------- Users ---------------- #}
-{% set assignable = roles if me.role == 'super_admin' else roles|reject('equalto', 'super_admin')|list %}
-<section id="users" class="mb-10">
-  <h2 class="text-lg font-semibold mb-1">Users</h2>
-  <p class="text-sm text-slate-500 mb-3">
-    <strong>Super admin</strong>: everything. <strong>Admin</strong>: everything except managing super admins.
-    <strong>Inventory manager</strong>: runs orders and shipments, adds and edits suppliers and tags (no Settings).
-    <strong>Read-only</strong>: sees Overview, Stock, Shipments, Orders, Returns, Products, Suppliers and Tags, but can't change anything.
-    Super admins can change anyone's role (other super admins too) from the gear next to their name, but not their own, and there's always at least one super admin.
-  </p>
-
-  <details class="rounded-xl bg-white border border-slate-200 p-4 mb-3">
-    <summary class="cursor-pointer font-medium text-emerald-700">+ Invite someone</summary>
-    <form method="post" action="/settings/users/invite" class="mt-4 grid gap-3 sm:grid-cols-3">
-      <input type="hidden" name="form_token" value="{{ form_token() }}">
-      <label class="block min-w-0"><span class="text-sm text-slate-600">Name</span>
-        <input name="name" required maxlength="200" autocomplete="off" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base"></label>
-      <label class="block min-w-0"><span class="text-sm text-slate-600">Email</span>
-        <input type="email" name="email" required autocomplete="off" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base"></label>
-      <label class="block min-w-0"><span class="text-sm text-slate-600">Role</span>
-        <select name="role" required class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white">
-          {% for r in assignable %}<option value="{{ r }}" {{ 'selected' if r == 'inventory_manager' }}>{{ role_labels[r] }}</option>{% endfor %}
-        </select></label>
-      <div class="sm:col-span-3 flex flex-wrap items-center gap-3">
-        <button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2.5 hover:bg-emerald-700">Invite</button>
-        <span class="text-xs text-slate-500">They get an email with a link to set their password (valid 72 hours, works once).</span>
-      </div>
-    </form>
-  </details>
-
-  <ul class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100 text-sm">
-    {% for u in users %}
-    {% set is_me = u.id == me.id %}
-    {# Admins can't touch super admins; on your own row you can only rename yourself. #}
-    {% set hands_off = u.role == 'super_admin' and me.role != 'super_admin' %}
-    <li class="px-4 py-3 flex items-center gap-3 {{ 'opacity-60' if u.status == 'disabled' }}">
-      <div class="min-w-0 flex-1">
-        <div class="font-medium text-slate-900 truncate">
-          {% if u.name %}{{ u.name }}{% else %}<span class="italic text-slate-500 font-normal">No name yet</span>{% endif %}
-          {% if is_me %}<span class="text-xs text-slate-400 font-normal">(you)</span>{% endif %}
-        </div>
-        <div class="text-xs text-slate-500">
-          {{ u.role_label }}
-          {% if u.status != 'active' %}
-          <span class="ml-1 inline-block rounded-full px-1.5 text-[11px] {{ 'bg-amber-100 text-amber-800' if u.status == 'invited' else 'bg-slate-200 text-slate-700' }}">{{ u.status|capitalize }}</span>
-          {% endif %}
-        </div>
-      </div>
-
-      {% if not hands_off %}
-      <details class="relative shrink-0" data-menu>
-        <summary class="list-none p-2 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer" title="Options for {{ u.display_name }}" aria-label="Options for {{ u.display_name }}">
-          {{ icon("settings", "w-5 h-5") }}
-        </summary>
-        <div class="absolute right-0 mt-1 w-56 max-w-[calc(100vw-2rem)] rounded-xl bg-white border border-slate-200 shadow-lg p-1.5 z-20">
-          <div class="px-2.5 py-2 text-xs text-slate-500 break-all border-b border-slate-100 mb-1">{{ u.email }}</div>
-          <button type="button" class="w-full text-left px-2.5 py-2 rounded-lg hover:bg-slate-100"
-                  onclick="this.closest('details').open = false; document.getElementById('rename-{{ u.id }}').showModal()">Rename</button>
-          {% if not is_me %}
-          <button type="button" class="w-full text-left px-2.5 py-2 rounded-lg hover:bg-slate-100"
-                  onclick="this.closest('details').open = false; document.getElementById('role-{{ u.id }}').showModal()">Change role</button>
-          {% if u.status == 'invited' %}
-          <form method="post" action="/settings/users/{{ u.id }}/resend">
-            <button class="w-full text-left px-2.5 py-2 rounded-lg hover:bg-slate-100">Resend invite</button>
-          </form>
-          {% endif %}
-          {% if u.is_active %}
-          <form method="post" action="/settings/users/{{ u.id }}/disable"
-                onsubmit='return confirm({{ ("Disable " ~ u.display_name ~ "? They will be logged out and can't log in.")|tojson }})'>
-            <button class="w-full text-left px-2.5 py-2 rounded-lg hover:bg-slate-100">Disable</button>
-          </form>
-          {% else %}
-          <form method="post" action="/settings/users/{{ u.id }}/enable">
-            <button class="w-full text-left px-2.5 py-2 rounded-lg hover:bg-slate-100">Enable</button>
-          </form>
-          {% endif %}
-          <button type="button" class="w-full text-left px-2.5 py-2 rounded-lg text-red-700 hover:bg-red-50"
-                  onclick="this.closest('details').open = false; document.getElementById('delete-{{ u.id }}').showModal()">Delete</button>
-          {% endif %}
-        </div>
-      </details>
-
-      {# ---- Rename ---- #}
-      <dialog id="rename-{{ u.id }}" class="rounded-xl p-0 w-[min(92vw,24rem)] backdrop:bg-slate-900/40">
-        <form method="post" action="/settings/users/{{ u.id }}/rename" class="p-5 space-y-4">
-          <h3 class="text-lg font-semibold">Rename</h3>
-          <label class="block"><span class="text-sm text-slate-600">Name</span>
-            <input name="name" value="{{ u.name or '' }}" required maxlength="200" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base"></label>
-          <div class="flex justify-end gap-2">
-            <button type="submit" formmethod="dialog" formnovalidate class="rounded-lg border border-slate-300 px-4 py-2.5">Cancel</button>
-            <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 py-2.5 hover:bg-emerald-700">Save</button>
-          </div>
-        </form>
-      </dialog>
-
-      {% if not is_me %}
-      {# ---- Change role ---- #}
-      <dialog id="role-{{ u.id }}" class="rounded-xl p-0 w-[min(92vw,24rem)] backdrop:bg-slate-900/40">
-        <form method="post" action="/settings/users/{{ u.id }}/role" class="p-5 space-y-4">
-          <h3 class="text-lg font-semibold">Change role</h3>
-          <p class="text-sm text-slate-600">{{ u.display_name }} is currently <strong>{{ u.role_label|lower }}</strong>.</p>
-          <fieldset class="space-y-2">
-            <legend class="sr-only">New role</legend>
-            {% for r in assignable %}
-            <label class="flex items-start gap-3 rounded-lg border border-slate-200 px-3 py-2.5 cursor-pointer has-[:checked]:border-emerald-500 has-[:checked]:bg-emerald-50">
-              <input type="radio" name="role" value="{{ r }}" {{ 'checked' if r == u.role }} class="mt-1 h-4 w-4 accent-emerald-600">
-              <span><span class="font-medium">{{ role_labels[r] }}</span><br>
-                <span class="text-xs text-slate-500">{{ role_help[r] }}</span></span>
-            </label>
-            {% endfor %}
-          </fieldset>
-          <div class="flex justify-end gap-2">
-            <button type="submit" formmethod="dialog" formnovalidate class="rounded-lg border border-slate-300 px-4 py-2.5">Cancel</button>
-            <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 py-2.5 hover:bg-emerald-700">Save role</button>
-          </div>
-        </form>
-      </dialog>
-
-      {# ---- Delete ---- #}
-      <dialog id="delete-{{ u.id }}" class="rounded-xl p-0 w-[min(92vw,24rem)] backdrop:bg-slate-900/40">
-        <form method="post" action="/settings/users/{{ u.id }}/delete" class="p-5 space-y-4">
-          <h3 class="text-lg font-semibold break-words">Delete {{ u.display_name }}? This can't be undone.</h3>
-          <p class="text-sm text-slate-600">Their account and any open invite or reset links are removed for good. To keep the account but stop them logging in, use Disable instead.</p>
-          <div class="flex justify-end gap-2">
-            <button type="submit" formmethod="dialog" class="rounded-lg border border-slate-300 px-4 py-2.5">Cancel</button>
-            <button class="rounded-lg bg-red-600 text-white font-medium px-4 py-2.5 hover:bg-red-700">Delete</button>
-          </div>
-        </form>
-      </dialog>
-      {% endif %}
-      {% endif %}
-    </li>
-    {% endfor %}
-  </ul>
-</section>
+{# Users moved to Access Management (account menu); old links to #users go there. #}
+<script>if (location.hash === "#users") location.replace("/access/users");</script>
 
 {# Agreement terms moved to Templates (account menu); old links to #agreement-terms go there. #}
 <script>if (location.hash === "#agreement-terms") location.replace("/templates");</script>

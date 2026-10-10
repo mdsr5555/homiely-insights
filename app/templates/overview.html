@@ -10,7 +10,7 @@
 {% if not skus %}
 <div class="rounded-xl bg-white border border-slate-200 p-6 sm:p-8 text-center">
   <p class="text-lg font-medium mb-1">Nothing to show yet</p>
-  {% if can(me, 'edit_skus') %}
+  {% if can(me, 'products.archive') %}
   <p class="text-slate-500 mb-5">The Overview covers the SKUs on your Stock tab. Tick the ones you want to keep an eye on.</p>
   <a href="/products" class="inline-block rounded-lg bg-emerald-600 text-white px-5 py-3 font-medium hover:bg-emerald-700">Choose SKUs on the Products tab</a>
   {% else %}

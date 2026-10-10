@@ -2,7 +2,7 @@
 {% from "_icons.html" import icon %}
 {% block title %}Suppliers · Homiely Insights{% endblock %}
 {% block content %}
-{% set editor = can(me, 'suppliers') %}
+{% set editor = can(me, 'suppliers.edit') %}
 <div class="flex flex-wrap items-center justify-between gap-3 mb-1">
   <h1 class="text-2xl font-semibold">Suppliers</h1>
   {% if editor %}
@@ -83,7 +83,7 @@
       </div>
       <div class="flex shrink-0 items-center gap-1">
         {% if editor %}<a href="/suppliers/{{ s.id }}/edit" class="p-2 rounded-lg text-slate-500 hover:bg-slate-100" title="Edit {{ s.name }}" aria-label="Edit {{ s.name }}">{{ icon('pencil', 'w-4 h-4') }}</a>{% endif %}
-        {% if can(me, 'deactivate_suppliers') %}
+        {% if can(me, 'suppliers.deactivate') %}
         <form method="post" action="/suppliers/{{ s.id }}/active"
               {# tojson escapes quotes (as ' / \"), so it's safe inside a single-quoted attribute. #}
               {% if s.active %}onsubmit='return confirm({{ ("Deactivate " ~ s.name ~ "? It stays on its existing orders but can't be chosen for new ones.")|tojson }})'{% endif %}>
@@ -91,7 +91,7 @@
           <button class="rounded-lg border px-2.5 py-1.5 text-xs {{ 'border-slate-300 text-slate-600 hover:bg-slate-50' if s.active else 'border-emerald-300 text-emerald-700 hover:bg-emerald-50' }}">{{ 'Deactivate' if s.active else 'Reactivate' }}</button>
         </form>
         {% endif %}
-        {% if can(me, 'delete_suppliers') %}
+        {% if can(me, 'suppliers.delete') %}
         <form method="post" action="/suppliers/{{ s.id }}/delete"
               onsubmit='return confirm({{ ("Delete " ~ s.name ~ " for good? Only possible if no order or shipment uses it.")|tojson }})'>
           <button class="p-2 rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700" title="Delete {{ s.name }}" aria-label="Delete {{ s.name }}">{{ icon('trash', 'w-4 h-4') }}</button>

@@ -2,9 +2,9 @@
 {% from "_icons.html" import icon %}
 {% block title %}Tags · Homiely Insights{% endblock %}
 {% block content %}
-{% set editor = can(me, 'edit_tags') %}
+{% set editor = can(me, 'tags.edit') %}
 <h1 class="text-2xl font-semibold mb-1">Tags</h1>
-<p class="text-sm text-slate-500 mb-4">One list of tags for goods suppliers and freight forwarders (and more things later), usually the products they make or handle. Tag something on its own form; here you see what uses each tag{% if editor %}, add tags and change their name or colour{% endif %}{% if can(me, 'delete_tags') %}, or delete one (it's taken off everything, which stays){% endif %}.</p>
+<p class="text-sm text-slate-500 mb-4">One list of tags for goods suppliers and freight forwarders (and more things later), usually the products they make or handle. Tag something on its own form; here you see what uses each tag{% if editor %}, add tags and change their name or colour{% endif %}{% if can(me, 'tags.delete') %}, or delete one (it's taken off everything, which stays){% endif %}.</p>
 
 {% if editor %}
 <form method="post" action="/tags" class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4 mb-4 grid gap-3 sm:grid-cols-[1fr_auto_auto] sm:items-end" data-new-tag>
@@ -28,12 +28,12 @@
     <span class="text-xs text-slate-500 flex flex-wrap gap-x-2">
       {% for u in r.uses %}<a href="{{ u.href }}" class="underline tabular-nums">{{ u.count }} {{ u.label }}</a>{% else %}not used yet{% endfor %}
     </span>
-    {% if editor or can(me, 'delete_tags') %}
+    {% if editor or can(me, 'tags.delete') %}
     <span class="ml-auto flex items-center gap-1">
       {% if editor %}
       <button type="button" data-open="edit-tag-{{ t.id }}" class="p-2 rounded-lg text-slate-500 hover:bg-slate-100" title="Edit {{ t.name }}" aria-label="Edit {{ t.name }}">{{ icon('pencil', 'w-4 h-4') }}</button>
       {% endif %}
-      {% if can(me, 'delete_tags') %}
+      {% if can(me, 'tags.delete') %}
       <form method="post" action="/tags/{{ t.id }}/delete"
             onsubmit='return confirm({{ ("Delete the tag \"" ~ t.name ~ "\"? " ~ (r.total ~ (" item uses" if r.total == 1 else " items use") ~ " it") ~ "; it will be taken off " ~ ("it" if r.total == 1 else "them") ~ " (they stay).")|tojson }})'>
         <button class="p-2 rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700" title="Delete {{ t.name }}" aria-label="Delete {{ t.name }}">{{ icon('trash', 'w-4 h-4') }}</button>

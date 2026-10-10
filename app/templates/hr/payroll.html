@@ -5,6 +5,7 @@
 {% block content %}
 {% set input = "block w-full min-w-0 h-10 rounded-lg border border-slate-300 bg-white px-3 text-base sm:text-sm" %}
 {{ hr_nav('payroll') }}
+{% if can(me, 'payroll.manage') %}
 <section class="rounded-xl bg-white border border-slate-200 p-4 sm:p-5 mb-4">
   <h2 class="text-sm font-semibold mb-1">Run payroll</h2>
   <p class="text-xs text-slate-500 mb-3">Creates a draft payslip for every active employee paid at that frequency, pre-filled from their last payslip (or their pay details). Check and edit each one, then approve the run to lock them.</p>
@@ -16,6 +17,7 @@
     <div><button class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-10 hover:bg-emerald-700">Create pay run</button></div>
   </form>
 </section>
+{% endif %}
 <div class="rounded-xl bg-white border border-slate-200 overflow-x-auto">
   <table class="w-full text-sm">
     <thead class="bg-slate-50 text-xs text-slate-600"><tr><th class="text-left font-medium px-3 py-2">Period</th><th class="text-left font-medium px-3 py-2">Paid</th><th class="text-left font-medium px-3 py-2">Payslips</th><th class="text-left font-medium px-3 py-2">Status</th></tr></thead>
@@ -31,6 +33,7 @@
 <script>
 (function () {
   const form = document.querySelector('[data-new-run]');
+  if (!form) return;
   const sync = () => { const weekly = form.querySelector('[data-frequency]').value === 'weekly';
     form.querySelector('[data-weekly]').hidden = !weekly; form.querySelector('[data-monthly]').hidden = weekly; };
   form.querySelector('[data-frequency]').addEventListener('change', sync); sync();

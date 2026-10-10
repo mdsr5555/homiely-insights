@@ -14,7 +14,7 @@
 </form>
 <div class="flex items-center justify-between mb-2">
   <p class="text-xs text-slate-500">{{ rows|length }} employee{{ 's' if rows|length != 1 }}</p>
-  {% if can(me, 'hr_edit') %}<a href="/hr/employees/new" class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-9 inline-flex items-center text-sm hover:bg-emerald-700">Add employee</a>{% endif %}
+  {% if can(me, 'hr.manage') %}<a href="/hr/employees/new" class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-9 inline-flex items-center text-sm hover:bg-emerald-700">Add employee</a>{% endif %}
 </div>
 <div class="rounded-xl bg-white border border-slate-200 overflow-x-auto">
   <table class="w-full text-sm" data-employees>

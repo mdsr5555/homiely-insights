@@ -37,7 +37,7 @@ from app.models import (
     INCOTERMS,
     ORDER_STATUSES,
     PRODUCTION_STATUSES,
-    READ_ONLY,
+    ROLES,
     SHIPMENT_DESTINATIONS,
     PurchaseOrder,
     PurchaseOrderAttachment,
@@ -51,6 +51,7 @@ from app.models import (
 from app.routes.shipments import posted_form
 from app.services import agreement, asana, dates, ddp, documents, idempotency
 from app.services.accounts import can
+from app.services.permissions import role_can
 from app.services.activity import log, order_changes, order_snapshot
 from app.services.addresses import company_address
 from app.services.company import get_profile, missing_labels
@@ -95,7 +96,7 @@ from app.services.shipments import (
 )
 from app.templating import flash, templates
 
-router = APIRouter(prefix="/orders", dependencies=[Depends(current_user)])
+router = APIRouter(prefix="/orders", dependencies=[Depends(require("orders.view"))])
 
 HEADER_FIELDS = (
     "supplier_id", "order_date", "currency", "deposit_type", "deposit_value",
@@ -255,12 +256,15 @@ def _accepted_sku_ids(db: Session, include_ids: set[int] = frozenset()) -> set[i
     return {s.id for s in _orderable_skus(db, include_ids)} | set(legacy)
 
 
+_WORKER_ROLES = [role for role in ROLES if role_can(role, "orders.edit")]
+
+
 def _assignable_users(db: Session, include_id: int | None = None) -> list[User]:
     """Active users who can log in and work on orders (plus the current assignee, so
-    editing still works). Read-only accounts can't be assigned."""
+    editing still works). Only roles that can edit orders can be assigned."""
     stmt = select(User).where(
         or_(
-            User.is_active.is_(True) & User.password_hash.is_not(None) & (User.role != READ_ONLY),
+            User.is_active.is_(True) & User.password_hash.is_not(None) & User.role.in_(_WORKER_ROLES),
             User.id == (include_id or -1),
         )
     )
@@ -739,7 +743,7 @@ def orders_page(
 
 @router.get("/supplier-options")
 def supplier_options(
-    q: str = "", tag: str = "", db: Session = Depends(get_db), user: User = Depends(require("work_orders"))
+    q: str = "", tag: str = "", db: Session = Depends(get_db), user: User = Depends(require("orders.edit"))
 ):
     """For the production form's supplier picker: active goods suppliers whose name or company
     contains `q`, with the tag `tag` if one is chosen (the first 50, and how many match)."""
@@ -748,7 +752,7 @@ def supplier_options(
 
 
 @router.get("/new")
-def new_order_page(request: Request, db: Session = Depends(get_db), user: User = Depends(require("create_orders"))):
+def new_order_page(request: Request, db: Session = Depends(get_db), user: User = Depends(require("orders.create"))):
     return _new_page(request, db, None, dict.fromkeys(NEW_FIELDS, ""), [])
 
 
@@ -757,7 +761,7 @@ def create_order(
     request: Request,
     form: NewOrderForm = Depends(),
     db: Session = Depends(get_db),
-    user: User = Depends(require("create_orders")),
+    user: User = Depends(require("orders.create")),
 ):
     # A double click (or a resent request) must not make a second order.
     if (again := idempotency.claim(db, form.token, user, "order:new")) is not None:
@@ -795,7 +799,7 @@ def create_order(
 
 
 @router.get("/{order_id}/submit")
-def submit_order_page(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("work_orders"))):
+def submit_order_page(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("orders.submit"))):
     order = _get_order(db, order_id)
     if not can_submit(user, order):
         raise _forbidden()
@@ -828,7 +832,7 @@ def submit_order(
     form: OrderForm = Depends(),
     posted: dict = Depends(posted_form),
     db: Session = Depends(get_db),
-    user: User = Depends(current_user),
+    user: User = Depends(require("orders.submit")),
 ):
     if (again := idempotency.claim(db, form.token, user, "order:submit")) is not None:
         flash(request, idempotency.REPEAT_MESSAGE)
@@ -859,7 +863,7 @@ def submit_order(
 
 @router.get("/{order_id}/edit")
 def edit_order_page(
-    order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("work_orders"))
+    order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("orders.edit"))
 ):
     order = _get_order(db, order_id)
     if order.status == "finding_supplier":
@@ -885,7 +889,7 @@ def edit_order(
     form: OrderForm = Depends(),
     posted: dict = Depends(posted_form),
     db: Session = Depends(get_db),
-    user: User = Depends(require("work_orders")),
+    user: User = Depends(require("orders.edit")),
 ):
     """Changing an order's details once it's in production or ready for shipment."""
     order = _get_order(db, order_id)
@@ -924,7 +928,7 @@ def edit_new_order(
     request: Request,
     form: NewOrderForm = Depends(),
     db: Session = Depends(get_db),
-    user: User = Depends(require("work_orders")),
+    user: User = Depends(require("orders.edit")),
 ):
     order = _get_order(db, order_id)
     if order.status != "finding_supplier":
@@ -954,7 +958,7 @@ def order_page(order_id: int, request: Request, db: Session = Depends(get_db), u
     today = local_today()
     company = get_profile(db)
     timeline = sorted(order.activity, key=lambda a: (a.created_at is not None, a.created_at, a.id), reverse=True)
-    backwards_ok = can(user, "move_order_backwards")
+    backwards_ok = can(user, "orders.status_backward")
     return templates.TemplateResponse(
         request,
         "order.html",
@@ -962,12 +966,12 @@ def order_page(order_id: int, request: Request, db: Session = Depends(get_db), u
             "order": order,
             "symbols": CURRENCY_SYMBOLS,
             "today": today,
-            "can_work": can(user, "work_orders"),
-            "can_cancel": can(user, "cancel_orders"),
-            "can_change_status": can(user, "change_order_status"),
-            "can_delete": can(user, "delete_orders"),
-            "can_remove_attachments": can(user, "remove_attachments"),
-            "can_ship_orders": can(user, "edit_shipments"),
+            "can_work": can(user, "orders.edit"),
+            "can_cancel": can(user, "orders.cancel"),
+            "can_change_status": can(user, "orders.status_forward"),
+            "can_delete": can(user, "orders.delete"),
+            "can_remove_attachments": can(user, "orders.remove_attachments"),
+            "can_ship_orders": can(user, "shipments.create"),
             # Change status: admins forwards only (and to Cancelled); super admins anywhere.
             "status_choices": {
                 k: v for k, v in ORDER_STATUSES.items() if backwards_ok or not is_backwards(order.status, k)
@@ -977,7 +981,7 @@ def order_page(order_id: int, request: Request, db: Session = Depends(get_db), u
             "can_submit": can_submit(user, order),
             # Retry Asana: no task yet, or something that didn't reach it.
             "asana_waiting": len(asana.pending_comments(order)),
-            "can_retry_asana": can(user, "work_orders") and (
+            "can_retry_asana": can(user, "orders.edit") and (
                 not order.asana_task_url or bool(order.asana_error) or bool(order.asana_pending)
             ),
             # DDP: the supplier delivers, so there are no shipments to create.
@@ -985,7 +989,7 @@ def order_page(order_id: int, request: Request, db: Session = Depends(get_db), u
             "all_received": order.status == "ready_for_shipment" and (
                 order.ddp_all_received if order.is_ddp else all_received(order)
             ),
-            "can_receive_ddp": can(user, "work_orders") and order.status in ("ready_for_shipment", "completed"),
+            "can_receive_ddp": can(user, "orders.submit") and order.status in ("ready_for_shipment", "completed"),
             # An order moved on with "Override for testing" may lack a supplier etc.: no agreement then.
             # The Supplier Agreement panel: EXW / FOB orders in production or later.
             "has_agreement": order.status in AGREEMENT_STATUSES and not _agreement_missing(order),
@@ -994,11 +998,11 @@ def order_page(order_id: int, request: Request, db: Session = Depends(get_db), u
             "agreement_checks": agreement.checklist(order, company) if agreement.applies(order) else [],
             "agreement_files": [a for a in order.attachments if a.filename.startswith(agreement.TITLE)],
             "company_missing": missing_labels(company),
-            "can_override": can(user, "override_status"),
+            "can_override": can(user, "orders.status_override"),
             # Mark as completed: only when every unit is on a shipment / destination, all received.
             "completion_problems": completion_problems(order) if order.status == "ready_for_shipment" else [],
             "show_completion_problems": request.query_params.get("completion_check") == "1",
-            "can_shortfall": can(user, "complete_with_shortfall") and order.status == "ready_for_shipment",
+            "can_shortfall": can(user, "orders.complete_shortfall") and order.status == "ready_for_shipment",
             "min_reason": MIN_REASON,
             "shortfall_text": describe(order.shortfall_items, order.is_ddp) if order.shortfall else "",
             "min_justification": MIN_JUSTIFICATION,
@@ -1046,7 +1050,7 @@ def complete_with_shortfall(
     request: Request,
     reason: str = Form(""),
     db: Session = Depends(get_db),
-    user: User = Depends(require("complete_with_shortfall")),
+    user: User = Depends(require("orders.complete_shortfall")),
 ):
     """Admins: complete an order whose units aren't all shipped / received (a genuine short
     delivery). The missing units are recorded per SKU with the reason, and the order
@@ -1083,7 +1087,7 @@ def mark_ready(
     ddp_dispatch_date: str = Form(""),
     ddp_eta: str = Form(""),
     db: Session = Depends(get_db),
-    user: User = Depends(require("work_orders")),
+    user: User = Depends(require("orders.submit")),
 ):
     """Mark ready for shipment. A DDP order also needs the supplier's dispatch date and the ETA."""
     order = _get_order(db, order_id)
@@ -1112,12 +1116,12 @@ def mark_ready(
 
 
 @router.post("/{order_id}/complete")
-def mark_completed(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("work_orders"))):
+def mark_completed(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("orders.submit"))):
     return _action(request, db, order_id, "complete", user, "{po} is completed.")
 
 
 @router.post("/{order_id}/cancel")
-def cancel_order(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("cancel_orders"))):
+def cancel_order(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("orders.cancel"))):
     return _action(request, db, order_id, "cancel", user, "{po} is cancelled.")
 
 
@@ -1163,7 +1167,7 @@ def change_status(
     override: str = Form(""),
     justification: str = Form(""),
     db: Session = Depends(get_db),
-    user: User = Depends(require("change_order_status")),
+    user: User = Depends(require("orders.status_forward")),
 ):
     """Change status: admins forwards (or to Cancelled), super admins any way. All data is kept.
 
@@ -1188,7 +1192,7 @@ def change_status(
     reason = justification.strip()
     overriding = override in ("1", "on", "true", "yes")
     if overriding:
-        if not can(user, "override_status"):
+        if not can(user, "orders.status_override"):
             raise _forbidden()
         if len(reason) < MIN_JUSTIFICATION:
             flash(request, f"To override for testing, write why (at least {MIN_JUSTIFICATION} characters). Nothing was changed.", "error")
@@ -1219,7 +1223,7 @@ def receive_delivery(
     received: list[str] = Form([]),
     form_token: str = Form(""),
     db: Session = Depends(get_db),
-    user: User = Depends(require("work_orders")),
+    user: User = Depends(require("orders.submit")),
 ):
     """DDP: mark one delivery destination received (units per SKU). Private UK goes into storage."""
     if (again := idempotency.claim(db, form_token, user, "order:receive")) is not None:
@@ -1259,7 +1263,7 @@ def receive_delivery(
 
 
 @router.post("/{order_id}/asana/retry")
-def retry_asana(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("work_orders"))):
+def retry_asana(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("orders.edit"))):
     """Make the task if there isn't one, send any comments that didn't go, and bring it up to date."""
     order = _get_order(db, order_id)
     made, problem = asana.retry(order)
@@ -1308,7 +1312,7 @@ def preview_agreement(order_id: int, request: Request, db: Session = Depends(get
 
 @router.post("/{order_id}/agreement")
 def generate_agreement(
-    order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("work_orders"))
+    order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("orders.edit"))
 ):
     """Make the Supplier Agreement (PDF for signing, Word for small changes) from the order's
     data and keep both as attachments, timestamped, with an activity entry."""
@@ -1338,7 +1342,7 @@ def generate_agreement(
 @router.post("/{order_id}/agreement/{kind}")
 def download_agreement(
     order_id: int, kind: str, request: Request, db: Session = Depends(get_db),
-    user: User = Depends(require("work_orders")),
+    user: User = Depends(require("orders.edit")),
 ):
     if kind not in {"pdf", "docx"}:
         raise HTTPException(status_code=404)
@@ -1362,7 +1366,7 @@ def delete_order(
     request: Request,
     confirm: str = Form(""),
     db: Session = Depends(get_db),
-    user: User = Depends(require("delete_orders")),
+    user: User = Depends(require("orders.delete")),
 ):
     """Super admins: delete an order at any status, with its shipments, attachments and Asana
     task. Units its shipments (or DDP completion) added to storage are reversed in the ledger."""
@@ -1402,7 +1406,7 @@ def add_attachments(
     attachments: list[UploadFile] = File([]),
     form_token: str = Form(""),
     db: Session = Depends(get_db),
-    user: User = Depends(require("work_orders")),
+    user: User = Depends(require("orders.edit")),
 ):
     if (again := idempotency.claim(db, form_token, user, "order:attach")) is not None:
         flash(request, idempotency.REPEAT_MESSAGE)
@@ -1459,7 +1463,7 @@ def delete_attachment(
     attachment_id: int,
     request: Request,
     db: Session = Depends(get_db),
-    user: User = Depends(require("remove_attachments")),
+    user: User = Depends(require("orders.remove_attachments")),
 ):
     attachment = _get_attachment(db, order_id, attachment_id)
     order = _get_order(db, order_id)

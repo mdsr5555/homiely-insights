@@ -30,7 +30,7 @@ def _products_url(q: str = "", ticked: bool = False, archived: bool = False) -> 
 @router.get("/products")
 def products_page(
     request: Request,
-    user: User = Depends(require("products")),
+    user: User = Depends(require("products.view")),
     q: str = "",
     ticked: bool = False,
     archived: bool = False,
@@ -65,7 +65,7 @@ def set_show_in_overview(
     sku_id: int,
     show: bool = Form(False),
     db: Session = Depends(get_db),
-    user: User = Depends(require("edit_skus")),
+    user: User = Depends(require("products.archive")),
 ):
     """Saves the "Show in Stock" tick box straight away (htmx). Unticked sends nothing."""
     sku=_get_child_sku(db,sku_id)
@@ -85,7 +85,7 @@ def set_archived(
     archived: bool = Form(...),
     showing_archived: bool = Form(False),
     db: Session = Depends(get_db),
-    user: User = Depends(require("edit_skus")),
+    user: User = Depends(require("products.archive")),
 ):
     """Archive or restore one SKU. With htmx, the row disappears from the current list."""
     sku = _get_child_sku(db, sku_id)

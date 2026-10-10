@@ -21,7 +21,7 @@ from app.services import dates
 from app.services.accounts import can
 from app.templating import flash, templates
 
-router = APIRouter(prefix="/hr", dependencies=[Depends(require("hr_view"))])
+router = APIRouter(prefix="/hr", dependencies=[Depends(require("hr.view"))])
 
 
 def page(request: Request, name: str, context: dict, status_code: int = 200):
@@ -95,14 +95,14 @@ def _values(employee: Employee) -> dict:
 
 
 @router.get("/employees/new")
-def new_employee(request: Request, db: Session = Depends(get_db), user: User = Depends(require("hr_edit"))):
+def new_employee(request: Request, db: Session = Depends(get_db), user: User = Depends(require("hr.manage"))):
     return page(request, "employee_form.html", _form_context(db, None, {"pay_type": "salary", "pay_frequency": "monthly",
                                                                           "student_loan": "none", "contract_type": "full_time",
                                                                           "pension_relief": "relief_at_source"}))
 
 
 @router.post("/employees/new")
-async def create_employee(request: Request, db: Session = Depends(get_db), user: User = Depends(require("hr_edit"))):
+async def create_employee(request: Request, db: Session = Depends(get_db), user: User = Depends(require("hr.manage"))):
     values = {k: str(v) for k, v in (await request.form()).items()}
     try:
         employee = staff.save(db, values, user)
@@ -136,7 +136,7 @@ def employee_page(employee_id: int, request: Request, db: Session = Depends(get_
 
 
 @router.get("/employees/{employee_id}/edit")
-def edit_employee(employee_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("hr_edit"))):
+def edit_employee(employee_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("hr.manage"))):
     employee = _employee(db, employee_id)
     audit.log(db, user, "view", employee, "Opened the edit form")
     return page(request, "employee_form.html", _form_context(db, employee, _values(employee)))
@@ -144,7 +144,7 @@ def edit_employee(employee_id: int, request: Request, db: Session = Depends(get_
 
 @router.post("/employees/{employee_id}/edit")
 async def update_employee(employee_id: int, request: Request, db: Session = Depends(get_db),
-                          user: User = Depends(require("hr_edit"))):
+                          user: User = Depends(require("hr.manage"))):
     employee = _employee(db, employee_id)
     values = {k: str(v) for k, v in (await request.form()).items()}
     try:
@@ -158,7 +158,7 @@ async def update_employee(employee_id: int, request: Request, db: Session = Depe
 
 
 @router.post("/employees/{employee_id}/reveal/{field}")
-def reveal(employee_id: int, field: str, db: Session = Depends(get_db), user: User = Depends(require("hr_reveal"))):
+def reveal(employee_id: int, field: str, db: Session = Depends(get_db), user: User = Depends(require("hr.reveal_sensitive"))):
     if field not in staff.SENSITIVE:
         raise HTTPException(status_code=404)
     employee = _employee(db, employee_id)
@@ -169,7 +169,7 @@ def reveal(employee_id: int, field: str, db: Session = Depends(get_db), user: Us
 
 @router.post("/employees/{employee_id}/archive")
 def archive_employee(employee_id: int, request: Request, end_date: str = Form(""), reason: str = Form(""),
-                     db: Session = Depends(get_db), user: User = Depends(require("hr_edit"))):
+                     db: Session = Depends(get_db), user: User = Depends(require("hr.manage"))):
     employee = _employee(db, employee_id)
     try:
         staff.archive(db, employee, user, dates.parse(end_date, "end date"), reason)
@@ -183,7 +183,7 @@ def archive_employee(employee_id: int, request: Request, end_date: str = Form(""
 
 
 @router.post("/employees/{employee_id}/restore")
-def restore_employee(employee_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("hr_edit"))):
+def restore_employee(employee_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("hr.manage"))):
     employee = _employee(db, employee_id)
     staff.restore(db, employee, user)
     db.commit()
@@ -193,7 +193,7 @@ def restore_employee(employee_id: int, request: Request, db: Session = Depends(g
 
 @router.post("/employees/{employee_id}/delete")
 def delete_employee(employee_id: int, request: Request, typed_name: str = Form(""), db: Session = Depends(get_db),
-                    user: User = Depends(require("hr_delete"))):
+                    user: User = Depends(require("hr.delete"))):
     employee = _employee(db, employee_id)
     try:
         staff.hard_delete(db, employee, typed_name, user)
@@ -212,7 +212,7 @@ def delete_employee(employee_id: int, request: Request, typed_name: str = Form("
 @router.post("/employees/{employee_id}/documents")
 def upload_document(employee_id: int, request: Request, document: UploadFile = File(...), kind: str = Form("other"),
                     title: str = Form(""), document_date: str = Form(""), db: Session = Depends(get_db),
-                    user: User = Depends(require("hr_edit"))):
+                    user: User = Depends(require("hr.manage"))):
     employee = _employee(db, employee_id)
     try:
         if kind not in DOCUMENT_TYPES:
@@ -236,7 +236,7 @@ def upload_document(employee_id: int, request: Request, document: UploadFile = F
 
 
 @router.get("/employees/{employee_id}/documents/{document_id}")
-def download_document(employee_id: int, document_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def download_document(employee_id: int, document_id: int, db: Session = Depends(get_db), user: User = Depends(require("hr.documents"))):
     record = db.get(EmployeeDocument, document_id)
     if record is None or record.employee_id != employee_id:
         raise HTTPException(status_code=404)
@@ -248,7 +248,7 @@ def download_document(employee_id: int, document_id: int, db: Session = Depends(
 
 @router.post("/employees/{employee_id}/documents/{document_id}/delete")
 def delete_document(employee_id: int, document_id: int, request: Request, db: Session = Depends(get_db),
-                    user: User = Depends(require("hr_edit"))):
+                    user: User = Depends(require("hr.manage"))):
     record = db.get(EmployeeDocument, document_id)
     if record is None or record.employee_id != employee_id:
         raise HTTPException(status_code=404)
@@ -264,7 +264,7 @@ def delete_document(employee_id: int, document_id: int, request: Request, db: Se
 
 
 @router.get("/payroll")
-def payroll_page(request: Request, db: Session = Depends(get_db), user: User = Depends(require("hr_payroll"))):
+def payroll_page(request: Request, db: Session = Depends(get_db), user: User = Depends(require("payroll.view"))):
     today = date.today()
     return page(request, "payroll.html", {"runs": db.scalars(select(PayRun).order_by(PayRun.period_start.desc())).all(),
                                           "month": today.strftime("%Y-%m"), "today": today, "frequencies": PAY_FREQUENCIES})
@@ -272,7 +272,7 @@ def payroll_page(request: Request, db: Session = Depends(get_db), user: User = D
 
 @router.post("/payroll")
 def create_run(request: Request, frequency: str = Form("monthly"), month: str = Form(""), week_start: str = Form(""),
-               payment_date: str = Form(""), db: Session = Depends(get_db), user: User = Depends(require("hr_payroll"))):
+               payment_date: str = Form(""), db: Session = Depends(get_db), user: User = Depends(require("payroll.manage"))):
     try:
         if frequency == "monthly":
             try:
@@ -301,7 +301,7 @@ def _run(db: Session, run_id: int) -> PayRun:
 
 
 @router.get("/payroll/{run_id}")
-def run_page(run_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("hr_payroll"))):
+def run_page(run_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("payroll.view"))):
     run = _run(db, run_id)
     rows, total = payroll.summary(run)
     audit.log(db, user, "payroll_view", None, f"Viewed pay run {run.label}")
@@ -310,7 +310,7 @@ def run_page(run_id: int, request: Request, db: Session = Depends(get_db), user:
 
 
 @router.post("/payroll/{run_id}/approve")
-def approve_run(run_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("hr_payroll"))):
+def approve_run(run_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("payroll.approve"))):
     run = _run(db, run_id)
     try:
         payroll.approve_run(db, run, user)
@@ -324,7 +324,7 @@ def approve_run(run_id: int, request: Request, db: Session = Depends(get_db), us
 
 
 @router.get("/payroll/{run_id}/export.{kind}")
-def export_run(run_id: int, kind: str, db: Session = Depends(get_db), user: User = Depends(require("hr_payroll"))):
+def export_run(run_id: int, kind: str, db: Session = Depends(get_db), user: User = Depends(require("payroll.manage"))):
     if kind not in ("csv", "xlsx"):
         raise HTTPException(status_code=404)
     run = _run(db, run_id)
@@ -368,7 +368,7 @@ def _payslip(db: Session, payslip_id: int) -> Payslip:
 
 
 @router.get("/payslips/{payslip_id}")
-def payslip_page(payslip_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("hr_payroll"))):
+def payslip_page(payslip_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("payroll.view"))):
     payslip = _payslip(db, payslip_id)
     audit.log(db, user, "payslip_view", payslip.employee, f"Viewed the {payslip.pay_run.label} payslip")
     return page(request, "payslip.html", {"p": payslip, "t": payroll.totals(payslip), "ytd": payroll.year_to_date(db, payslip),
@@ -378,7 +378,7 @@ def payslip_page(payslip_id: int, request: Request, db: Session = Depends(get_db
 
 
 @router.post("/payslips/{payslip_id}")
-async def save_payslip(payslip_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("hr_payroll"))):
+async def save_payslip(payslip_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("payroll.manage"))):
     payslip = _payslip(db, payslip_id)
     form = await request.form()
     try:
@@ -394,7 +394,7 @@ async def save_payslip(payslip_id: int, request: Request, db: Session = Depends(
 
 
 @router.post("/payslips/{payslip_id}/remove")
-def remove_payslip(payslip_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("hr_payroll"))):
+def remove_payslip(payslip_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("payroll.manage"))):
     payslip = _payslip(db, payslip_id)
     run_id = payslip.pay_run_id
     try:
@@ -407,7 +407,7 @@ def remove_payslip(payslip_id: int, request: Request, db: Session = Depends(get_
 
 
 @router.post("/payslips/{payslip_id}/adjust")
-def adjust_payslip(payslip_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("hr_payroll"))):
+def adjust_payslip(payslip_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("payroll.manage"))):
     try:
         adjustment = payroll.adjust(db, _payslip(db, payslip_id), user)
         db.commit()
@@ -420,7 +420,7 @@ def adjust_payslip(payslip_id: int, request: Request, db: Session = Depends(get_
 
 
 @router.post("/payslips/{payslip_id}/approve")
-def approve_adjustment(payslip_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("hr_payroll"))):
+def approve_adjustment(payslip_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("payroll.approve"))):
     payslip = _payslip(db, payslip_id)
     try:
         payroll.approve_adjustment(db, payslip, user)
@@ -434,7 +434,7 @@ def approve_adjustment(payslip_id: int, request: Request, db: Session = Depends(
 
 
 @router.get("/payslips/{payslip_id}/pdf")
-def payslip_pdf(payslip_id: int, db: Session = Depends(get_db), user: User = Depends(require("hr_payroll"))):
+def payslip_pdf(payslip_id: int, db: Session = Depends(get_db), user: User = Depends(require("payroll.manage"))):
     payslip = _payslip(db, payslip_id)
     audit.log(db, user, "payslip_download", payslip.employee, f"Downloaded the {payslip.pay_run.label} payslip PDF")
     db.commit()
@@ -444,7 +444,7 @@ def payslip_pdf(payslip_id: int, db: Session = Depends(get_db), user: User = Dep
 
 @router.post("/payslips/{payslip_id}/email")
 def email_payslip(payslip_id: int, request: Request, password: str = Form(""), db: Session = Depends(get_db),
-                  user: User = Depends(require("hr_payroll"))):
+                  user: User = Depends(require("payroll.manage"))):
     from app.services.email import EmailError
 
     payslip = _payslip(db, payslip_id)
@@ -464,7 +464,7 @@ def email_payslip(payslip_id: int, request: Request, password: str = Form(""), d
 
 @router.get("/employees/{employee_id}/letters/new")
 def new_letter(employee_id: int, request: Request, template: str = "employment", db: Session = Depends(get_db),
-               user: User = Depends(require("hr_letters"))):
+               user: User = Depends(require("hr.letters"))):
     employee = _employee(db, employee_id)
     return page(request, "letter_new.html", {"e": employee, "templates": letters.TEMPLATES,
                                              "chosen": template if template in letters.TEMPLATES else "employment"})
@@ -476,7 +476,7 @@ def _letter_form(form) -> tuple[str, bool, str, str]:
 
 
 @router.post("/employees/{employee_id}/letters/preview")
-async def preview_letter(employee_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("hr_letters"))):
+async def preview_letter(employee_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("hr.letters"))):
     employee = _employee(db, employee_id)
     key, salary, addressee, purpose = _letter_form(await request.form())
     try:
@@ -489,7 +489,7 @@ async def preview_letter(employee_id: int, request: Request, db: Session = Depen
 
 
 @router.post("/employees/{employee_id}/letters")
-async def issue_letter(employee_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("hr_letters"))):
+async def issue_letter(employee_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("hr.letters"))):
     employee = _employee(db, employee_id)
     key, salary, addressee, purpose = _letter_form(await request.form())
     try:
@@ -504,7 +504,7 @@ async def issue_letter(employee_id: int, request: Request, db: Session = Depends
 
 
 @router.get("/letters/{letter_id}/{kind}")
-def download_letter(letter_id: int, kind: str, db: Session = Depends(get_db), user: User = Depends(require("hr_letters"))):
+def download_letter(letter_id: int, kind: str, db: Session = Depends(get_db), user: User = Depends(require("hr.documents"))):
     letter = db.get(Letter, letter_id)
     if letter is None or kind not in ("pdf", "docx"):
         raise HTTPException(status_code=404)
@@ -515,41 +515,6 @@ def download_letter(letter_id: int, kind: str, db: Session = Depends(get_db), us
     return Response(data, media_type=files.GENERATED[kind], headers={
         "Content-Disposition": f"{'inline' if kind == 'pdf' else 'attachment'}; filename*=UTF-8''" + quote(name),
         "Cache-Control": "no-store"})
-
-
-@router.post("/letter-templates/{key}")
-async def save_letter_template(key: str, request: Request, db: Session = Depends(get_db), user: User = Depends(require("hr_letters"))):
-    form = await request.form()
-    try:
-        saved = letters.save_template(db, key, str(form.get("body", "")), str(form.get("salary_sentence", "")), user)
-        db.commit()
-    except letters.LetterError as exc:
-        db.rollback()
-        flash(request, str(exc), "error")
-    else:
-        flash(request, f"Saved the {saved.title} as version {saved.version}.")
-    return RedirectResponse(f"/templates#letter-{key}", status_code=303)
-
-
-@router.post("/letter-templates/{key}/preview")
-async def preview_letter_template(key: str, request: Request, db: Session = Depends(get_db), user: User = Depends(require("hr_letters"))):
-    if key not in letters.TEMPLATES:
-        raise HTTPException(status_code=404)
-    form = await request.form()
-    try:
-        body = letters._check(str(form.get("body", "")), "Letter")
-        salary = letters._check(str(form.get("salary_sentence", "")), "Salary sentence")
-        template = letters.Template(key, letters.TEMPLATES[key][0], body, salary, letters.current(db, key).version)
-        doc = letters.compose(db, letters.sample_employee(), key, True, "Sample Bank plc\n1 High Street\nLondon EC1A 1AA",
-                              "a mortgage application", "HR-LTR-SAMPLE", template)
-    except letters.LetterError as exc:
-        return HTMLResponse(f"<p>{escape(str(exc))}</p>", status_code=400)
-    if request.query_params.get("format") == "html":
-        return HTMLResponse(letters.html(doc))
-    try:
-        return Response(letters.pdf(doc), media_type="application/pdf", headers={"Cache-Control": "no-store"})
-    except OSError:
-        return HTMLResponse(letters.html(doc))
 
 
 # ---------------------------------------------------------------- access log

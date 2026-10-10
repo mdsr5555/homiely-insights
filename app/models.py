@@ -178,15 +178,15 @@ class DailySales(Base):
     currency: Mapped[str] = mapped_column(String(3))
 
 
-ROLES = ("super_admin", "admin", "inventory_manager", "read_only")
+# Lowest to highest. What each may do: app/services/permissions.py.
+ROLES = ("read_only", "hr", "inventory_manager", "admin", "super_admin")
 ROLE_LABELS = {
-    "super_admin": "Super admin",
-    "admin": "Admin",
-    "inventory_manager": "Inventory manager",
     "read_only": "Read-only",
+    "hr": "HR",
+    "inventory_manager": "Inventory manager",
+    "admin": "Admin",
+    "super_admin": "Super admin",
 }
-# Sees every page except Settings, changes nothing (the server refuses anything but reading).
-READ_ONLY = "read_only"
 
 
 class User(Base):

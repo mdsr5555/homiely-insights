@@ -29,7 +29,7 @@ def test_manager_returns_denied_other_modules_unchanged(as_manager,as_admin,logg
         assert 'href="/returns"' not in nav
     assert as_admin.get('/returns').status_code==200 and logged_in.get('/returns').status_code==200
     make_user(db,'reader@example.com',role='read_only')
-    assert log_in(new_client(),'reader@example.com').get('/returns').status_code==200
+    assert log_in(new_client(),'reader@example.com').get('/returns').status_code==403  # read-only: no Returns
 
 
 def test_forwarder_required_and_legacy_without_forwarder_editable(logged_in,db):

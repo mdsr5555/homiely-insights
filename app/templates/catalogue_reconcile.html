@@ -4,9 +4,9 @@
 {% block content %}
 {% include "_products_header.html" %}
 <p class="text-sm text-slate-500 mb-4">Review new unmapped marketplace listings. Link to an existing product or create one after verification. Existing confirmed connections remain unchanged.</p>
-{% if inventory_exceptions %}<section class="rounded-xl border border-amber-200 bg-amber-50 p-4 mb-4"><h2 class="font-medium mb-2">Unmapped inventory</h2><ul class="space-y-2 text-sm">{% for sku in inventory_exceptions %}<li class="flex flex-wrap justify-between gap-2"><a href="/skus/{{ sku.id }}" class="font-mono underline">{{ sku.seller_sku }}</a>{% if can(me,'manage_product_mappings') %}<a href="/catalogue/listings/new?source_sku_id={{ sku.id }}" class="text-emerald-800 underline">Review listing identity</a>{% endif %}</li>{% endfor %}</ul></section>{% endif %}
+{% if inventory_exceptions %}<section class="rounded-xl border border-amber-200 bg-amber-50 p-4 mb-4"><h2 class="font-medium mb-2">Unmapped inventory</h2><ul class="space-y-2 text-sm">{% for sku in inventory_exceptions %}<li class="flex flex-wrap justify-between gap-2"><a href="/skus/{{ sku.id }}" class="font-mono underline">{{ sku.seller_sku }}</a>{% if can(me,'products.map_listings') %}<a href="/catalogue/listings/new?source_sku_id={{ sku.id }}" class="text-emerald-800 underline">Review listing identity</a>{% endif %}</li>{% endfor %}</ul></section>{% endif %}
 {% set input="w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white" %}
-{% set editor=can(me,'manage_product_mappings') %}
+{% set editor=can(me,'products.map_listings') %}
 <div class="flex flex-wrap items-center justify-between gap-3 mb-3"><h2 class="font-semibold">Review Links</h2>{% if editor %}<a href="/catalogue/listings/new" class="text-sm text-emerald-800 underline">Record a marketplace listing manually</a>{% endif %}</div>
 <p class="text-xs text-slate-500 mb-3">Manual listing records connect an existing marketplace identity to the catalogue; they do not create a master product or publish a listing.</p>
 <p class="text-sm text-slate-500 mb-4">Suggestions need manual confirmation. UNKNOWN regions come from historical merged Amazon data. No changes are sent to marketplaces.</p>

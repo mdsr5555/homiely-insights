@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth import current_user
+from app.auth import require
 from app.config import get_settings
 from app.db import get_db
 from app.models import Sku
@@ -29,7 +29,7 @@ from app.services.sales import (
 from app.services.stock import latest_stock, visible
 from app.templating import templates
 
-router = APIRouter(dependencies=[Depends(current_user)])
+router = APIRouter(dependencies=[Depends(require("stock.view"))])
 
 DEFAULT_FORECAST_DAYS = 30
 

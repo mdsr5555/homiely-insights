@@ -6,13 +6,13 @@
 <section class="grid gap-3 sm:grid-cols-3 mb-5">
   <a href="/hr/employees" class="rounded-xl bg-white border border-slate-200 p-4 hover:border-emerald-300">
     <p class="text-xs text-slate-500">Active employees</p><p class="text-2xl font-semibold">{{ active }}</p></a>
-  {% if can(me, 'hr_payroll') %}
+  {% if can(me, 'payroll.view') %}
   <a href="/hr/payroll" class="rounded-xl bg-white border border-slate-200 p-4 hover:border-emerald-300">
     <p class="text-xs text-slate-500">Latest pay run</p>
     <p class="text-base font-semibold">{{ runs[0].label if runs else 'None yet' }}</p>
     {% if runs %}<p class="text-xs {{ 'text-emerald-700' if runs[0].status == 'approved' else 'text-amber-700' }}">{{ 'Approved' if runs[0].status == 'approved' else 'Draft: to check and approve' }}</p>{% endif %}</a>
   {% endif %}
-  {% if can(me, 'hr_edit') %}
+  {% if can(me, 'hr.manage') %}
   <a href="/hr/employees/new" class="rounded-xl bg-emerald-600 text-white p-4 hover:bg-emerald-700 flex items-center justify-center font-medium">Add employee</a>
   {% endif %}
 </section>

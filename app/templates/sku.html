@@ -3,7 +3,7 @@
 {% block title %}{{ sku.display_sku }} · Homiely Insights{% endblock %}
 {% block content %}
 {% if sku.master_variant_id and not sku.catalogue_only %}<p class="text-xs text-slate-500 mb-2">Original Amazon SKU: <span class="font-mono">{{ sku.seller_sku }}</span></p>{% endif %}
-{% if can(me, 'products') %}<a href="/catalogue?view=amazon" class="text-sm text-slate-500 hover:underline">← Products</a>{% if sku.master_variant_id %}<a href="/catalogue/{{ sku.master_variant_id }}" class="ml-3 text-sm text-emerald-800 underline">Master Product</a>{% endif %}{% else %}<a href="/stock" class="text-sm text-slate-500 hover:underline">← Stock</a>{% endif %}
+{% if can(me, 'products.view') %}<a href="/catalogue?view=amazon" class="text-sm text-slate-500 hover:underline">← Products</a>{% if sku.master_variant_id %}<a href="/catalogue/{{ sku.master_variant_id }}" class="ml-3 text-sm text-emerald-800 underline">Master Product</a>{% endif %}{% else %}<a href="/stock" class="text-sm text-slate-500 hover:underline">← Stock</a>{% endif %}
 
 <div class="flex items-start gap-4 mt-2">
   {{ sku_image(sku, "w-20 h-20 sm:w-28 sm:h-28") }}

@@ -1,12 +1,12 @@
-"""Settings: company profile, logo, users and sync status."""
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+"""Settings: company profile, logo, backups and sync status (users: Access Management)."""
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth import require
+from app.auth import current_user, require
 from app.db import get_db
-from app.models import ROLE_LABELS, ROLES, SyncRun, User
+from app.models import SyncRun, User
 from app.services.accounts import can
 from app.services.backups import status as backup_status
 from app.services.company import FIELDS as COMPANY_FIELDS
@@ -15,33 +15,27 @@ from app.services.logo import MAX_LOGO_BYTES, LogoError, logo_url, remove_logo, 
 from app.services.sales import sales_history_start
 from app.templating import flash, templates
 
-# Admins and super admins only; inventory managers get "not allowed".
-router = APIRouter(prefix="/settings", dependencies=[Depends(require("settings"))])
-
-ROLE_HELP = {
-    "super_admin": "Everything, including managing other super admins.",
-    "admin": "Everything except managing super admins.",
-    "inventory_manager": "Can view everything except Settings, run orders and shipments, and add and edit suppliers and tags.",
-    "read_only": "Can view Overview, Stock, Shipments, Orders, Returns, Products, Suppliers and Tags. Can't change anything, and no Settings.",
-}
+router = APIRouter(prefix="/settings")
+MANAGE = [Depends(require("settings.manage"))]
 
 
 @router.get("")
-def settings_page(request: Request, db: Session = Depends(get_db)):
+def settings_page(request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    if not can(user, "settings.manage"):
+        # Users moved to Access Management: old links to Settings (#users) end up there.
+        if can(user, "users.manage"):
+            return RedirectResponse("/access/users", status_code=303)
+        raise HTTPException(status_code=403, detail="Not allowed")
     return templates.TemplateResponse(
         request,
         "settings.html",
         {
             "logo": logo_url(),
-            "users": db.scalars(select(User).order_by(User.is_active.desc(), User.name, User.email)).all(),
-            "roles": ROLES,
-            "role_labels": ROLE_LABELS,
-            "role_help": ROLE_HELP,
             "sync_runs": db.scalars(select(SyncRun).order_by(SyncRun.id.desc()).limit(10)).all(),
             "sales_history_start": sales_history_start(db),
             "company": get_profile(db),
             "company_fields": COMPANY_FIELDS,
-            "backups": backup_status() if can(request.state.user, "backups") else None,
+            "backups": backup_status() if can(request.state.user, "backups.view") else None,
         },
     )
 
@@ -64,12 +58,12 @@ class CompanyForm:
         }
 
 
-@router.post("/company")
+@router.post("/company", dependencies=MANAGE)
 def save_company(
     request: Request,
     form: CompanyForm = Depends(),
     db: Session = Depends(get_db),
-    user: User = Depends(require("company_profile")),
+    user: User = Depends(require("company.edit")),
 ):
     """Super admins only: our details for purchase agreements."""
     try:
@@ -82,14 +76,14 @@ def save_company(
     return RedirectResponse("/settings#company", status_code=303)
 
 
-@router.get("/agreement-terms")
-@router.post("/agreement-terms")
+@router.get("/agreement-terms", dependencies=[Depends(require("templates.view"))])
+@router.post("/agreement-terms", dependencies=[Depends(require("templates.view"))])
 def agreement_terms_moved():
     """Agreement terms moved to Templates (account menu)."""
     return RedirectResponse("/templates", status_code=303)
 
 
-@router.post("/logo")
+@router.post("/logo", dependencies=MANAGE)
 def upload_logo(request: Request, logo: UploadFile = File(...)):
     # Read one byte more than allowed, to tell "too big" apart without reading it all.
     data = logo.file.read(MAX_LOGO_BYTES + 1)
@@ -102,7 +96,7 @@ def upload_logo(request: Request, logo: UploadFile = File(...)):
     return RedirectResponse("/settings#logo", status_code=303)
 
 
-@router.post("/logo/remove")
+@router.post("/logo/remove", dependencies=MANAGE)
 def delete_logo(request: Request):
     remove_logo()
     flash(request, "Logo removed. The top bar shows the name instead.")
