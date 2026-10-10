@@ -99,7 +99,13 @@ def test_every_migration_has_a_real_downgrade():
         if not getattr(module, "DOWNGRADE_NOOP", ""):
             assert body and not all(isinstance(n, ast.Pass) for n in body), revision
         raises = [n for n in ast.walk(downgrade) if isinstance(n, ast.Raise)]
-        assert not raises, f"{revision}: downgrade raises instead of undoing the upgrade"
+        if revision == '0035':
+            # Empty schema roundtrips are tested. A populated consolidation must
+            # refuse to discard archived links: restore its pre-upgrade backup.
+            assert module.DOWNGRADE_GUARD_REASON
+            assert len(raises)==1 and any(isinstance(n,ast.If) and raises[0] in list(ast.walk(n)) for n in downgrade.body)
+        else:
+            assert not raises, f"{revision}: downgrade raises instead of undoing the upgrade"
 
 
 def test_the_guard_stops_drops_unless_allowed(tmp_path):

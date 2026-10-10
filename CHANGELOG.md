@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix eBay identities across SKU changes; migration 0035 archives exact duplicate consolidation, preserves sales references and flags conflicting mappings. Add sync summaries, automatic resumable history, unique pending jobs, worker recovery and paused quota retries. Keep two sync actions, administrator account labels and Products Review Links tab. Retain the manual listing form with clear wording. See docs/EBAY_SYNC_REVIEW.md.
+
 - Reuse the existing eBay Production keyset with REST-only read-only connectivity probes:
   Inventory/Offers listings and Fulfillment orders. Add sell.inventory.readonly consent,
   retain old token scopes during refresh, and allow individually selected diagnostic checks.

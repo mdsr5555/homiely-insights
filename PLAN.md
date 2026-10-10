@@ -834,3 +834,8 @@ OAuth code exchange and callback verification use one attempt. Existing legacy l
 imports, mappings, sales and Amazon/TikTok behavior are preserved. No additional migration;
 0034 remains required. Live API tests await secure server credentials; no production .env,
 services, main branch or marketplace listings are changed. Instructions: docs/EBAY.md.
+
+
+## eBay identity and sync follow-up (10 October 2026)
+
+Implemented on dev: SKU-independent variation identity, archived migration 0035 consolidation, conflict review, two sync actions, automatic resumable history, unique jobs, worker recovery, quota pause, account labels and Products Review Links tab. Server duplicate counts and live post-upgrade mapping review remain pending. See docs/EBAY_SYNC_REVIEW.md.

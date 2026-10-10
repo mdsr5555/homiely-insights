@@ -1,7 +1,7 @@
 """eBay integration data is independent of Amazon and physical inventory."""
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, CheckConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, CheckConstraint, Index
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models import Base
 if TYPE_CHECKING:
@@ -22,6 +22,7 @@ class EbayAccount(Base):
     seller_id: Mapped[str | None] = mapped_column(String(512), unique=True)
     developer_key_hash: Mapped[str | None] = mapped_column(String(64))
     seller_name: Mapped[str | None] = mapped_column(String(200))
+    display_name: Mapped[str | None] = mapped_column(String(200))
     marketplace: Mapped[str] = mapped_column(String(30), default='EBAY_GB')
     environment: Mapped[str] = mapped_column(String(20), default='sandbox')
     status: Mapped[str] = mapped_column(String(30), default='connected')
@@ -57,6 +58,7 @@ class EbayVariation(Base):
     listing_id: Mapped[int] = mapped_column(ForeignKey('ebay_listings.id'), index=True)
     identity: Mapped[str] = mapped_column(String(64))
     legacy_variation_id: Mapped[str | None] = mapped_column(String(100))
+    mapping_conflicts: Mapped[str | None] = mapped_column(Text)
     sku: Mapped[str | None] = mapped_column(String(200))
     attributes: Mapped[str] = mapped_column(Text, default='{}')
     active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -117,3 +119,14 @@ class EbaySyncRun(Base):
     records: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str | None] = mapped_column(Text)
     checkpoint: Mapped[str | None] = mapped_column(Text)
+    summary: Mapped[str | None] = mapped_column(Text)
+    __table_args__ = (Index('uq_ebay_pending_operation', 'account_id', 'kind', unique=True,
+        postgresql_where=(status.in_(['queued', 'running'])), sqlite_where=(status.in_(['queued', 'running']))),)
+
+
+class EbayIdentityArchive(Base):
+    __tablename__ = 'ebay_identity_archives'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    canonical_id: Mapped[int] = mapped_column(Integer)
+    snapshot: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

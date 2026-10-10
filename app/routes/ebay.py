@@ -1,5 +1,6 @@
 """Admin eBay connection/sync controls and explicit, audited product mappings."""
 import secrets
+import json
 from datetime import UTC, datetime, timedelta
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
@@ -96,7 +97,9 @@ def page(request:Request,q:str='',linked:str='',status:str='',page:int=1,db:Sess
         accounts=list(db.scalars(select(EbayAccount))),configured=configured,
         connection_error=bool(request.session.get('ebay_connection_error')),
         key_hash=service.key_hash(service.configuration(db)) if configured else None,
+        pending={(r.account_id,r.kind) for r in db.scalars(select(EbaySyncRun).where(EbaySyncRun.status.in_(['queued','running'])))},
         runs=list(db.scalars(select(EbaySyncRun).order_by(EbaySyncRun.id.desc()).limit(10))),
+        summaries={r.id:json.loads(r.summary or '{}') for r in db.scalars(select(EbaySyncRun).where(EbaySyncRun.summary.is_not(None)).order_by(EbaySyncRun.id.desc()).limit(10))},
         mapped=db.scalar(select(func.count()).select_from(EbayMapping).where(EbayMapping.product_id.is_not(None))),
         unmapped=db.scalar(select(func.count()).select_from(EbayMapping).where(EbayMapping.product_id.is_(None))),
         ambiguous=list(db.scalars(select(EbayOrderLine).where(EbayOrderLine.ambiguous.is_(True)).options(selectinload(EbayOrderLine.order)).limit(25))),
@@ -145,8 +148,10 @@ def callback(request:Request,code:str='',state:str='',error:str='',db:Session=De
         if account is None:account=EbayAccount();db.add(account)
         account.developer_key_hash=expected['key_hash']
         account.tokens=temp.tokens;account.token_expires=temp.token_expires;account.environment=temp.environment;account.status='connected';account.scopes=service.SCOPES
-        db.flush();catalogue.audit(db,'ebay_connected',user,None,None,{},dict(account_id=account.id),None)
-        flash(request,'eBay account connected. Import listings and sales to start reporting.')
+        db.flush()
+        service.enqueue(db,account,'listings');service.enqueue(db,account,'sales')
+        catalogue.audit(db,'ebay_connected',user,None,None,{},dict(account_id=account.id),None)
+        flash(request,'eBay account connected. Listings and available sales history have been queued automatically.')
         request.session.pop('ebay_connection_error',None)
     except service.EbayError as exc:
         db.rollback();request.session['ebay_connection_error']=True;flash(request,str(exc))
@@ -156,14 +161,14 @@ def callback(request:Request,code:str='',state:str='',error:str='',db:Session=De
 def queue(request:Request,account_id:int,kind:str=Form(''),form_token:str=Form(''),db:Session=Depends(get_db),user=Depends(manage)):
     account=db.scalar(select(EbayAccount).where(EbayAccount.id==account_id).with_for_update())
     if account is None:raise HTTPException(404)
-    if kind not in ('listings','sales','backfill'):raise HTTPException(400,'Choose listings, sales or backfill.')
+    if kind=='backfill':kind='sales'  # Old forms resume automatically instead of restarting history.
+    if kind not in ('listings','sales'):raise HTTPException(400,'Choose listings or sales.')
     if account.status!='connected':raise HTTPException(400,'Reconnect the eBay account first.')
     if account.developer_key_hash and account.developer_key_hash!=service.key_hash(service.configuration(db)):
         raise HTTPException(400,'Developer keyset changed. Reconnect this eBay account before syncing.')
     if result:=idempotency.claim(db,form_token,user,'ebay_sync'):return RedirectResponse(result,303)
-    existing=db.scalar(select(EbaySyncRun).where(EbaySyncRun.account_id==account_id,EbaySyncRun.status.in_(['queued','running'])))
-    if existing:flash(request,'An eBay sync is already queued or running.')
-    else:db.add(EbaySyncRun(account_id=account_id,kind=kind));flash(request,'eBay sync queued. The worker will process it shortly.')
+    _,created=service.enqueue(db,account,kind)
+    flash(request,'eBay sync queued. The worker will process it shortly.' if created else 'This eBay sync is already queued or running.')
     idempotency.done(db,form_token,'/ebay');return RedirectResponse('/ebay',303)
 
 @router.post('/variations/{variation_id}/map')
@@ -174,9 +179,11 @@ def mapping(request:Request,variation_id:int,product_id:str=Form(''),reason:str=
     if product_id and (product is None or product.status=='archived'):raise HTTPException(400,'Choose an available master product.')
     mapping=variation.mapping
     if mapping is None:mapping=EbayMapping(variation_id=variation.id);db.add(mapping)
+    if variation.mapping_conflicts and not reason.strip():raise HTTPException(400,'Explain how the conflicting mappings were resolved.')
     if mapping.product_id and mapping.product_id!=(product.id if product else None) and not reason.strip():raise HTTPException(400,'Explain why this mapping is changed or removed.')
     if result:=idempotency.claim(db,form_token,user,'ebay_mapping'):return RedirectResponse(result,303)
-    before=dict(product_id=mapping.product_id)
+    before=dict(product_id=mapping.product_id,conflicts=variation.mapping_conflicts)
+    variation.mapping_conflicts=None
     mapping.product=product;mapping.status='confirmed' if product else 'unmapped';mapping.updated_by=user.id
     catalogue.audit(db,'ebay_mapping_changed',user,product,None,before,dict(variation_id=variation.id,product_id=product.id if product else None),reason)
     idempotency.done(db,form_token,'/ebay');return RedirectResponse('/ebay',303)
@@ -191,3 +198,15 @@ def reconcile(request:Request,line_id:int,cancelled:int=Form(...),refunded:int=F
     line.cancelled=cancelled;line.refunded=refunded;line.net=line.quantity-cancelled-refunded;line.ambiguous=False;line.reconciled_signature=line.evidence_signature
     catalogue.audit(db,'ebay_sales_reconciled',user,None,None,before,dict(line_id=line.id,cancelled=cancelled,refunded=refunded,net=line.net),reason)
     return RedirectResponse('/ebay',303)
+
+
+@router.post('/{account_id}/label')
+def account_label(request:Request,account_id:int,display_name:str=Form(''),form_token:str=Form(''),db:Session=Depends(get_db),user=Depends(manage)):
+    account=db.get(EbayAccount,account_id)
+    if account is None:raise HTTPException(404)
+    if len(display_name.strip())>200:raise HTTPException(400,'Account label must be at most 200 characters.')
+    if result:=idempotency.claim(db,form_token,user,'ebay_label'):return RedirectResponse(result,303)
+    before=dict(display_name=account.display_name)
+    account.display_name=display_name.strip() or None
+    catalogue.audit(db,'ebay_account_label',user,None,None,before,dict(display_name=account.display_name),None)
+    idempotency.done(db,form_token,'/ebay');return RedirectResponse('/ebay',303)

@@ -1,5 +1,7 @@
 # Homiely Insights: owner's guide
 
+Use **Sync Listings** for listing updates and **Sync Sales** for automatic available history and incremental updates. SKU corrections retain mappings. Resolve flagged mapping conflicts with a reason. Set an administrator account label if needed. Review Links is the third Products tab; the manual listing action records a marketplace identity without creating a product or publishing to eBay. See [migration, audit and dev review](EBAY_SYNC_REVIEW.md).
+
 ## Order and shipment updates
 
 Orders can select inactive Amazon listings and internal SKUs that are not listed on Amazon.

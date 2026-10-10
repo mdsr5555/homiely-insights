@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 from app.auth import require
 from app.db import get_db
-from app.models import MasterProduct, ProductGroup, ProductVariant, MarketplaceListing, ProductMappingHistory, ShipmentLine, Shipment, Sku
+from app.models import ProductGroup, ProductVariant, MarketplaceListing, ProductMappingHistory, ShipmentLine, Shipment, Sku
 from app.services import catalogue as service, idempotency
 from app.services.stock import latest_stock, dedupe_pools
 from app.services.shipments import storage_units
@@ -61,6 +61,8 @@ def page_query(db,q="",category="",status="",marketplace="",sort="updated",page=
 
 @router.get("")
 def catalogue_page(request:Request,q:str="",category:str="",status:str="",marketplace:str="",sort:str="updated",page:int=1,group:str="",fulfillment:str="",view:str="",ticked:bool=False,archived:bool=False,fbm:bool=False,unlinked:bool=False,db:Session=Depends(get_db)):
+    if view=='review':
+        return reconciliation(request,request.query_params.get('provider',''),request.query_params.get('mapping_status','unmapped'),q,page,db)
     if view=='amazon':
         from app.routes.products import amazon_listings_page
         return amazon_listings_page(request,q,ticked,archived,fbm,unlinked,db)
@@ -146,6 +148,9 @@ async def create_product(request:Request,db:Session=Depends(get_db),user=Depends
 
 @router.get("/reconcile")
 def reconciliation(request:Request,provider:str="",mapping_status:str="unmapped",q:str="",page:int=1,db:Session=Depends(get_db)):
+    if request.url.path=='/catalogue/reconcile':
+        params=dict(request.query_params);params['view']='review'
+        return RedirectResponse('/catalogue?'+urlencode(params),303)
     statement=select(MarketplaceListing).where(or_(MarketplaceListing.source_sku_id.is_(None),MarketplaceListing.source_sku.has(Sku.is_parent.is_(False))))
     if provider:statement=statement.where(MarketplaceListing.provider==provider)
     if mapping_status=='unmapped':statement=statement.where(MarketplaceListing.variant_id.is_(None))
@@ -159,7 +164,7 @@ def reconciliation(request:Request,provider:str="",mapping_status:str="unmapped"
     from app.routes.stock import unmapped_skus
     inventory_exceptions=unmapped_skus(db) if mapping_status in {'','unmapped'} and provider in {'','amazon'} else []
     return templates.TemplateResponse(request,'catalogue_reconcile.html',dict(inventory_exceptions=inventory_exceptions,rows=rows,variants=variants,suggested=suggested,duplicates=duplicates,provider=provider,mapping_status=mapping_status,q=q,page=page,pages=pages,count=count,
-        previous='/catalogue/reconcile?'+urlencode(dict(provider=provider,mapping_status=mapping_status,q=q,page=page-1)),following='/catalogue/reconcile?'+urlencode(dict(provider=provider,mapping_status=mapping_status,q=q,page=page+1))))
+        previous='/catalogue?'+urlencode(dict(view='review',provider=provider,mapping_status=mapping_status,q=q,page=page-1)),following='/catalogue?'+urlencode(dict(view='review',provider=provider,mapping_status=mapping_status,q=q,page=page+1))))
 
 
 @router.get("/listings/new")

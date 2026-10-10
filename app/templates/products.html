@@ -55,7 +55,7 @@
 
       {% if editor %}
       <div class="shrink-0"><details data-menu class="relative"><summary title="Listing settings" aria-label="Listing settings for {{ sku.seller_sku }}" class="list-none cursor-pointer w-9 h-9 rounded-lg flex items-center justify-center hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-emerald-600">{{ icon('settings','w-4 h-4') }}</summary><div class="absolute right-0 z-20 w-52 rounded-xl border border-slate-200 bg-white shadow-lg p-3 space-y-3">
-        {% if sku.master_variant_id %}<a href="/catalogue/{{ sku.master_variant_id }}#marketplace-connections" class="block text-sm text-emerald-800">Manage Marketplace Links</a>{% else %}<a href="/catalogue/reconcile?q={{ sku.seller_sku|urlencode }}" class="block text-sm text-emerald-800">Link to Master Product</a>{% endif %}
+        {% if sku.master_variant_id %}<a href="/catalogue/{{ sku.master_variant_id }}#marketplace-connections" class="block text-sm text-emerald-800">Manage Marketplace Links</a>{% else %}<a href="/catalogue?view=review&q={{ sku.seller_sku|urlencode }}" class="block text-sm text-emerald-800">Link to Master Product</a>{% endif %}
         {% if not archived %}
         <label class="flex flex-col sm:flex-row items-center gap-0.5 sm:gap-1.5 text-[11px] sm:text-xs text-slate-600 cursor-pointer select-none">
           <input type="checkbox" name="show" value="true" class="h-6 w-6 accent-emerald-600 sm:order-2"

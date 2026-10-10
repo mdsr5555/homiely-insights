@@ -160,7 +160,10 @@ def test_backfill_incremental_failure_checkpoint_and_replay(db,configured):
     fake=Fake();run=EbaySyncRun(account_id=a.id,kind='backfill');db.add(run);db.commit()
     assert ebay.sync(db,run,fake)
     assert (fake.calls[-1][1]-fake.calls[0][0]).days>=729
+    # Initial modification polling covers only the recent overlapping window,
+    # not another two-year historical import.
     assert any(call[2] for call in fake.calls)
+    assert all((end-start).days<=1 for start,end,modified in fake.calls if modified)
     assert db.scalar(select(func.count()).select_from(EbayOrderLine))==1
     assert a.coverage_start and a.coverage_end and a.sales_synced_at
     old=a.sales_synced_at
@@ -209,14 +212,14 @@ def test_permissions_connection_state_and_durable_queue(db,configured,logged_in,
     assert logged_in.get('/ebay/callback',params=dict(state=state,code='another-code'),headers={'Cookie':'homiely_session='+old_cookie}).status_code==400
     a=db.scalar(select(EbayAccount));assert 'access-secret' not in logged_in.get('/ebay').text
     for _ in range(2):assert logged_in.post(f'/ebay/{a.id}/sync',data=dict(kind='sales',form_token='same-token'),follow_redirects=False).status_code==303
-    assert db.scalar(select(func.count()).select_from(EbaySyncRun))==1
+    assert db.scalar(select(func.count()).select_from(EbaySyncRun))==2
     response=logged_in.post('/ebay/connect',data=dict(account_id=a.id,same_seller='true'),follow_redirects=False)
     state=parse_qs(urlparse(response.headers['location']).query)['state'][0]
     assert logged_in.get('/ebay/callback',params=dict(state=state,code='new-code'),follow_redirects=False).status_code==303
     db.expire_all();assert db.scalar(select(func.count()).select_from(EbayAccount))==1
     assert db.get(EbayAccount,a.id).seller_id is None
     page=logged_in.get('/ebay').text
-    assert 'seller identity not provided' in page and 'Connected' in page
+    assert 'eBay account' in page and 'Connected' in page
 
 def test_stock_master_without_amazon_source_has_distinct_ebay_sales(db,configured,logged_in):
     a=account(db);p=product(db,'ONE');other=product(db,'TWO');map_listing(db,a,p);map_listing(db,a,other,item='456',sku='OTHER');cover(a);ebay.import_order(db,a,order_data());db.commit()

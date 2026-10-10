@@ -1,5 +1,7 @@
 # eBay reporting and UI improvements
 
+Latest identity/sync/UI changes and migration 0035: [eBay sync review and dev commands](EBAY_SYNC_REVIEW.md). This supersedes older three-button/manual-history instructions below.
+
 Implemented on dev. Live seller authorisation is still required; automated tests use
 mocked official responses and isolated databases. No live connection has been claimed.
 

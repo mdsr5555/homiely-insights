@@ -9,10 +9,12 @@ from urllib.parse import urlencode
 from xml.etree import ElementTree as ET
 import requests
 from cryptography.fernet import Fernet
-from sqlalchemy import select
+from sqlalchemy import select, func
+from sqlalchemy.exc import IntegrityError
 from app.config import get_settings
 from app.ebay_models import EbayAccount, EbayListing, EbayVariation, EbayMapping, EbayOrder, EbayOrderLine, EbaySyncRun, EbayConfiguration
 from pydantic import SecretStr
+from app.services.ebay_identity import variation_identity
 
 log = logging.getLogger(__name__)
 INVENTORY_SCOPE = 'https://api.ebay.com/oauth/api_scope/sell.inventory.readonly'
@@ -272,30 +274,73 @@ class Client:
 
 def upsert_listing(db, account, item, synced=True):
     row=db.scalar(select(EbayListing).where(EbayListing.account_id==account.id,EbayListing.item_id==item['item_id']))
+    created=row is None
     if row is None:
         row=EbayListing(account_id=account.id,item_id=item['item_id']);db.add(row);db.flush()
     for key in ('sku','title','status','marketplace'):
-        if key in item:setattr(row,key,item[key])
+        if (synced or created) and item.get(key) is not None and item.get(key)!='':setattr(row,key,item[key])
     if synced:row.synced_at=datetime.now(UTC)
     variations=[]
-    for value in item.get('variations') or [dict(sku=item.get('sku'),attributes={})]:
+    values=item.get('variations') or [dict(sku=item.get('sku'),attributes={})]
+    if len(values)>1 and any(not v.get('attributes') and not v.get('variation_id') for v in values):
+        raise EbayError('Incomplete eBay variation identities. Existing mappings are preserved; retry the listing sync later.')
+    incoming=set()
+    for value in values:
         attrs=value.get('attributes') or {}
-        # A provided SKU is unique within this item, not within the master catalogue.
-        # Keep identity stable when eBay changes descriptive attributes.
-        variation_key={'sku':value['sku']} if value.get('sku') else {'attributes':attrs}
-        identity=hashlib.sha256(json.dumps(variation_key,sort_keys=True).encode()).hexdigest()
+        legacy_id=value.get('variation_id') or attrs.get('eBay variation ID')
+        identity=variation_identity(attrs,legacy_id)
+        if identity in incoming:raise EbayError('Ambiguous duplicate variation identities in eBay response. Existing mappings are preserved.')
+        incoming.add(identity)
         variation=db.scalar(select(EbayVariation).where(EbayVariation.listing_id==row.id,EbayVariation.identity==identity))
-        legacy_id=attrs.get('eBay variation ID')
-        if variation and legacy_id and variation.legacy_variation_id and variation.legacy_variation_id!=str(legacy_id):
-            identity=hashlib.sha256(json.dumps({'sku':value.get('sku'), 'legacy_variation_id':str(legacy_id)},sort_keys=True).encode()).hexdigest()
-            variation=db.scalar(select(EbayVariation).where(EbayVariation.listing_id==row.id,EbayVariation.identity==identity))
+        if variation is None and not legacy_id:
+            # Enrich an order-created identity only with unique corroborating
+            # specifics, or the same SKU on a stub carrying an eBay variation ID.
+            candidates=[v for v in row.variations if v.legacy_variation_id and (
+                json.loads(v.attributes)==attrs or (
+                    json.loads(v.attributes)=={'eBay variation ID':v.legacy_variation_id}
+                    and value.get('sku') and v.sku==value['sku']))]
+            if len(candidates)==1:variation=candidates[0]
+        if variation is None and legacy_id:
+            # An order may supply an ID not supplied by the listing endpoint.
+            candidates=[v for v in row.variations if json.loads(v.attributes)==attrs and not v.legacy_variation_id]
+            if len(candidates)==1:
+                variation=candidates[0];variation.identity=identity
         if variation is None:
             variation=EbayVariation(listing_id=row.id,identity=identity,sku=value.get('sku'),attributes=json.dumps(attrs,sort_keys=True));db.add(variation);db.flush()
-            db.add(EbayMapping(variation_id=variation.id))
-        if attrs.get('eBay variation ID'):variation.legacy_variation_id=str(attrs['eBay variation ID'])
+            db.add(EbayMapping(variation_id=variation.id));db.flush()
+        if value.get('sku') is not None and (synced or variation.sku is None):variation.sku=value['sku']
+        if legacy_id:variation.legacy_variation_id=str(legacy_id)
         if synced:variation.attributes=json.dumps(attrs,sort_keys=True)
         variation.active=True;variations.append(variation)
+    if synced:
+        seen={v.id for v in variations}
+        for old in db.scalars(select(EbayVariation).where(EbayVariation.listing_id==row.id)):
+            if old.id not in seen:old.active=False
     return row,variations
+
+
+def listing_snapshot(db, account, item_id):
+    row=db.scalar(select(EbayListing).where(EbayListing.account_id==account.id,EbayListing.item_id==item_id))
+    if row is None:return None
+    db.expire(row,['variations'])
+    return (row.sku,row.title,row.status,row.marketplace,sorted(
+        (v.identity,v.sku,v.attributes,v.active) for v in row.variations))
+
+
+def enqueue(db, account, kind):
+    # All callers serialize on the account, plus a database unique pending index.
+    db.refresh(account,with_for_update=True)
+    existing=db.scalar(select(EbaySyncRun).where(EbaySyncRun.account_id==account.id,EbaySyncRun.kind==kind,EbaySyncRun.status.in_(['queued','running'])))
+    if existing:return existing,False
+    try:
+        with db.begin_nested():
+            run=EbaySyncRun(account_id=account.id,kind=kind);db.add(run);db.flush()
+    except IntegrityError:
+        existing=db.scalar(select(EbaySyncRun).where(EbaySyncRun.account_id==account.id,EbaySyncRun.kind==kind,EbaySyncRun.status.in_(['queued','running'])))
+        if existing:return existing,False
+        raise
+    return run,True
+
 
 def import_order(db, account, data):
     order=db.scalar(select(EbayOrder).where(EbayOrder.account_id==account.id,EbayOrder.order_id==data['orderId']))
@@ -319,9 +364,12 @@ def import_order(db, account, data):
         if item_id:
             listing=db.scalar(select(EbayListing).where(EbayListing.account_id==account.id,EbayListing.item_id==item_id))
             if listing:
-                matches=[v for v in listing.variations if (data_line.get('sku') and v.sku==data_line['sku'] and (not data_line.get('legacyVariationId') or not v.legacy_variation_id or v.legacy_variation_id==data_line['legacyVariationId'])) or (data_line.get('legacyVariationId') and v.legacy_variation_id==data_line['legacyVariationId']) or (not data_line.get('legacyVariationId') and not data_line.get('sku') and json.loads(v.attributes)=={})]
+                matches=[v for v in listing.variations if (data_line.get('sku') and v.sku==data_line['sku'] and (not data_line.get('legacyVariationId') or not v.legacy_variation_id or v.legacy_variation_id==data_line['legacyVariationId'])) or (data_line.get('legacyVariationId') and v.legacy_variation_id==data_line['legacyVariationId']) or (not data_line.get('legacyVariationId') and json.loads(v.attributes)=={} and len([x for x in listing.variations if x.active])==1)]
                 if len(matches)==1:variation=matches[0]
-            if variation is None:
+            if variation is None and line.variation_id:
+                previous=db.get(EbayVariation,line.variation_id)
+                if previous and listing and previous.listing_id==listing.id:variation=previous
+            if variation is None and (listing is None or data_line.get('legacyVariationId') or len(listing.variations)<=1):
                 attrs={'eBay variation ID':data_line['legacyVariationId']} if data_line.get('legacyVariationId') else {}
                 _,variations=upsert_listing(db,account,dict(item_id=item_id,title=data_line.get('title','') if listing is None else listing.title,marketplace=data_line.get('listingMarketplaceId','EBAY_GB'),variations=[dict(sku=data_line.get('sku'),attributes=attrs)]),synced=False)
                 variation=variations[0]
@@ -356,35 +404,56 @@ def sync(db, run, client=None):
     now=datetime.now(UTC);run.status='running';db.commit()
     try:
         client=client or Client(db,account)
+        summary=json.loads(run.summary) if run.summary else dict(added=0,updated=0,unchanged=0,failed=0)
+        summary['failed']=0
         if run.kind=='listings':
             seen=set()
             for item in client.listings():
-                row,_=upsert_listing(db,account,item);seen.add(row.id);run.records+=1
+                before=listing_snapshot(db,account,item['item_id'])
+                row,_=upsert_listing(db,account,item);db.flush()
+                after=listing_snapshot(db,account,item['item_id'])
+                if row.id not in seen:
+                    summary['added' if before is None else 'unchanged' if before==after else 'updated']+=1
+                    run.records+=1
+                seen.add(row.id)
+                # Completed items survive a later page failure. Unseen listings
+                # are only made inactive after the complete snapshot succeeds.
+                run.summary=json.dumps(summary);db.commit()
             for row in db.scalars(select(EbayListing).where(EbayListing.account_id==account.id,EbayListing.status=='active')):
-                if row.id not in seen:row.status='inactive'
+                if row.id not in seen:
+                    row.status='inactive'
+                    for v in row.variations:v.active=False
+                    summary['updated']+=1
             account.listings_synced_at=now
         else:
             earliest=now.replace(year=now.year-2) if not (now.month==2 and now.day==29) else now.replace(year=now.year-2,day=28)
             earliest+=timedelta(minutes=5)  # remain inside the API retention limit as time advances
             # Coverage only advances across completely imported contiguous creation windows.
             start=utc(account.coverage_end) if account.coverage_end else earliest
-            if run.kind=='backfill':start=earliest
-            while start<now:
-                end=min(start+timedelta(days=1),now)
-                for order in client.orders(start,end):import_order(db,account,order);run.records+=1
-                if account.coverage_start is None:account.coverage_start=start
-                account.coverage_start=min(utc(account.coverage_start),start)
-                account.coverage_end=end;run.checkpoint=end.isoformat();db.commit();start=end
-            # Modification windows catch late changes to older orders without moving sales dates.
-            start=max(earliest,utc(account.sales_synced_at)-timedelta(days=1)) if account.sales_synced_at else earliest
+            # Existing coverage is always resumed; legacy backfill jobs also use it.
             while start<now:
                 end=min(start+timedelta(days=30),now)
-                for order in client.orders(start,end,modified=True):import_order(db,account,order);run.records+=1
-                db.commit();start=end
+                for order in client.orders(start,end):
+                    existed=db.scalar(select(EbayOrder.id).where(EbayOrder.account_id==account.id,EbayOrder.order_id==order['orderId']))
+                    import_order(db,account,order);run.records+=1;summary['updated' if existed else 'added']+=1
+                if account.coverage_start is None:account.coverage_start=start
+                account.coverage_start=min(utc(account.coverage_start),start)
+                account.coverage_end=end;run.checkpoint=end.isoformat();run.summary=json.dumps(summary);db.commit();start=end
+            # Modification windows catch late changes to older orders without moving sales dates.
+            first_started=db.scalar(select(func.min(EbaySyncRun.started_at)).where(EbaySyncRun.account_id==account.id,EbaySyncRun.kind.in_(['sales','backfill'])))
+            # Include changes occurring while a long initial import was running,
+            # without replaying two years of modification history.
+            start=max(earliest,utc(account.sales_synced_at or first_started or now)-timedelta(days=1))
+            while start<now:
+                end=min(start+timedelta(days=30),now)
+                for order in client.orders(start,end,modified=True):import_order(db,account,order);run.records+=1;summary['updated']+=1
+                account.sales_synced_at=end;run.checkpoint=end.isoformat();run.summary=json.dumps(summary);db.commit();start=end
             account.sales_synced_at=now
-        run.status='success';account.status='connected';run.finished_at=datetime.now(UTC);db.commit()
+        run.summary=json.dumps(summary);run.status='success';account.status='connected';run.finished_at=datetime.now(UTC);db.commit()
     except Exception as exc:
         db.rollback();run=db.get(EbaySyncRun,run.id);run.status='failed';run.finished_at=datetime.now(UTC)
+        committed=json.loads(run.summary) if run.summary else dict(added=0,updated=0,unchanged=0)
+        run.summary=json.dumps({**committed,'failed':1})
         run.error=str(exc) if isinstance(exc,EbayError) else 'Unexpected sync error. Check server logs and retry.'
         # Never log request headers, OAuth codes, bodies, tokens or buyer details.
         log.error('eBay sync %s failed (%s)',run.id,type(exc).__name__,exc_info=not isinstance(exc,EbayError));db.commit()
