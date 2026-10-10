@@ -1900,3 +1900,11 @@ Inventory scope. Select individual checks with `--checks A`, `--checks D`, or `-
 to avoid repeating probes. Listings use REST Inventory/Offers in diagnostics; an empty
 Inventory response does not mean legacy listings are absent. Existing import mappings and
 history remain intact. OAuth grants and connection verification use a single attempt.
+
+
+The eBay Products page opens with Active listings selected. Its totals count
+unique eBay item IDs separately from variations. Choose Historical / inactive
+to review old sales references or removed variations, or All records to see
+every stored record. Historical mappings still contribute to sales reporting.
+After deploying the active-view correction, Sync Listings once to reconcile
+existing active flags; do not delete history or reconnect the verified seller.

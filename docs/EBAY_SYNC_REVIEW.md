@@ -146,3 +146,24 @@ Completed listing items commit individually and survive a later page failure.
 Unseen listings are marked inactive only after a complete successful snapshot.
 Failure summaries use committed counts; incomplete/ambiguous variation responses
 stop safely rather than collapsing several SKUs into one identity.
+
+
+## Active listing view correction (10 October 2026)
+
+Server access-token introspection confirmed the current seller is `homiely`.
+The successful listing snapshot returned 49 listings; 65 stored item IDs and
+188 variations also included references from imported historical orders. These
+are different counts, not evidence of 188 active listings. No historical records
+or product mappings should be deleted to make the counts match.
+
+The eBay Products page now defaults to active listings and active variations,
+shows unique listings separately from variations, and offers Historical / inactive
+and All records filters. Sales-only references start inactive; importing an old
+order cannot reactivate a variation. A subsequent verified listing snapshot can
+activate it while preserving its identity, mapping and sales references.
+
+Deploy this correction to dev, resume the dev worker, then click Sync Listings
+once and wait for success. This reconciles active flags already stored before
+the correction. The active listing count should match the latest snapshot; 49 is
+not hardcoded. No new migration, cleanup, OAuth reset or keyset change is needed.
+Existing migration 0035 remains required. Production is unchanged.

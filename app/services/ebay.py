@@ -306,12 +306,13 @@ def upsert_listing(db, account, item, synced=True):
             if len(candidates)==1:
                 variation=candidates[0];variation.identity=identity
         if variation is None:
-            variation=EbayVariation(listing_id=row.id,identity=identity,sku=value.get('sku'),attributes=json.dumps(attrs,sort_keys=True));db.add(variation);db.flush()
+            variation=EbayVariation(listing_id=row.id,identity=identity,sku=value.get('sku'),attributes=json.dumps(attrs,sort_keys=True),active=synced);db.add(variation);db.flush()
             db.add(EbayMapping(variation_id=variation.id));db.flush()
         if value.get('sku') is not None and (synced or variation.sku is None):variation.sku=value['sku']
         if legacy_id:variation.legacy_variation_id=str(legacy_id)
         if synced:variation.attributes=json.dumps(attrs,sort_keys=True)
-        variation.active=True;variations.append(variation)
+        if synced:variation.active=True
+        variations.append(variation)
     if synced:
         seen={v.id for v in variations}
         for old in db.scalars(select(EbayVariation).where(EbayVariation.listing_id==row.id)):

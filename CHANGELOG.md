@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Default eBay Products to active listings, count unique listings separately from variations, and retain historical records behind explicit filters. Sales imports no longer activate historical variations. Preserve mappings and sales; refresh listings once after deployment. No new migration.
+
 - Fix eBay identities across SKU changes; migration 0035 archives exact duplicate consolidation, preserves sales references and flags conflicting mappings. Add sync summaries, automatic resumable history, unique pending jobs, worker recovery and paused quota retries. Keep two sync actions, administrator account labels and Products Review Links tab. Retain the manual listing form with clear wording. See docs/EBAY_SYNC_REVIEW.md.
 
 - Reuse the existing eBay Production keyset with REST-only read-only connectivity probes:

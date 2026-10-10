@@ -89,7 +89,7 @@ def test_revoked_refresh_requires_reconnect(db,configured,monkeypatch):
 
 def test_listing_variations_no_sku_idempotent_and_manual(db,configured,logged_in):
     a=account(db);p=product(db)
-    item=dict(item_id='123',title='Variations',variations=[dict(sku=None,attributes={'Colour':['Red']}),dict(sku='BLUE',attributes={'Colour':['Blue']})])
+    item=dict(item_id='123',title='Variations',status='active',variations=[dict(sku=None,attributes={'Colour':['Red']}),dict(sku='BLUE',attributes={'Colour':['Blue']})])
     for _ in range(2):ebay.upsert_listing(db,a,item);db.commit()
     assert db.scalar(select(func.count()).select_from(EbayVariation))==2
     assert db.scalar(select(func.count()).select_from(EbayMapping).where(EbayMapping.product_id.is_not(None)))==0
@@ -259,6 +259,44 @@ def test_no_sku_order_variation_never_guesses_attribute_mapping(db,configured):
     ebay.import_order(db,a,data);db.commit()
     line=db.scalar(select(EbayOrderLine));assert line.variation_id!=variations[0].id
     assert db.get(EbayVariation,line.variation_id).mapping.product_id is None
+
+def test_active_page_counts_listings_separately_and_preserves_history(db,configured,logged_in):
+    a=account(db);p=product(db)
+    for i in range(49):
+        ebay.upsert_listing(db,a,dict(item_id=str(1000+i),title=f'Current {i}',status='active',
+            variations=[dict(sku=f'{i}-RED',attributes={'Colour':['Red']}),dict(sku=f'{i}-BLUE',attributes={'Colour':['Blue']})]))
+    historical=dict(item_id='old',title='Historical tape',sku='OLD')
+    listing,variants=ebay.upsert_listing(db,a,historical,synced=False)
+    variants[0].mapping.product_id=p.id;variants[0].mapping.status='confirmed'
+    # An obsolete variation can belong to a still-active listing.
+    current=db.scalar(select(EbayVariation).where(EbayVariation.sku=='0-RED'))
+    current.active=False;db.commit()
+    page=logged_in.get('/ebay').text
+    assert '49 active listings &middot; 97 variations' in page
+    assert 'Historical tape' not in page and 'removed variation' not in page
+    history=logged_in.get('/ebay?status=history').text
+    assert '2 listings &middot; 2 variations' in history and 'Historical tape' in history
+    assert '50 listings &middot; 99 variations' in logged_in.get('/ebay?status=').text
+    assert '1 listings &middot; 1 variations' in logged_in.get('/ebay?status=history&linked=yes').text
+    assert '1 active listings &middot; 2 variations' in logged_in.get('/ebay?q=1001').text
+    assert '49 active listings &middot; 97 variations' in logged_in.get('/ebay?page=2').text
+    assert variants[0].mapping.product_id==p.id and listing.synced_at is None
+    assert db.scalar(select(func.count()).select_from(EbayVariation))==99
+
+def test_sales_stubs_do_not_activate_variations_and_refresh_preserves_mapping(db,configured):
+    a=account(db);p=product(db)
+    data=order_data();ebay.import_order(db,a,data);db.commit()
+    variation=db.scalar(select(EbayVariation));original_id=variation.id
+    assert not variation.active and variation.listing.status=='unknown'
+    variation.mapping.product_id=p.id;variation.mapping.status='confirmed';db.commit()
+    ebay.import_order(db,a,data);db.commit()
+    assert not variation.active
+    ebay.upsert_listing(db,a,dict(item_id='123',title='Verified listing',sku='EBAY-SKU',status='active'));db.commit()
+    assert variation.active and variation.id==original_id and variation.mapping.product_id==p.id
+    variation.active=False;db.commit()
+    ebay.import_order(db,a,data);db.commit()
+    assert not variation.active and variation.mapping.product_id==p.id
+    assert db.scalar(select(EbayOrderLine)).variation_id==original_id
 
 def test_background_queue_consumes_one_run_and_environment_isolation(db,configured,monkeypatch):
     from worker import ebay_jobs

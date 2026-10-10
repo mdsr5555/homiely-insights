@@ -80,7 +80,7 @@ def disconnect(request:Request,account_id:int,form_token:str=Form(''),db:Session
     return RedirectResponse('/ebay',303)
 
 @router.get('')
-def page(request:Request,q:str='',linked:str='',status:str='',page:int=1,db:Session=Depends(get_db)):
+def page(request:Request,q:str='',linked:str='',status:str='active',page:int=1,db:Session=Depends(get_db)):
     q=q[:200]
     try:configured=service.configuration(db).ebay_configured
     except service.EbayError:
@@ -89,11 +89,15 @@ def page(request:Request,q:str='',linked:str='',status:str='',page:int=1,db:Sess
     if q:statement=statement.where(or_(EbayListing.item_id.icontains(q,autoescape=True),EbayListing.title.icontains(q,autoescape=True),EbayVariation.sku.icontains(q,autoescape=True),EbayVariation.attributes.icontains(q,autoescape=True)))
     if linked=='yes':statement=statement.where(EbayMapping.product_id.is_not(None))
     elif linked=='no':statement=statement.where(EbayMapping.product_id.is_(None))
-    if status:statement=statement.where(EbayListing.status==status)
-    count=db.scalar(select(func.count()).select_from(statement.subquery())) or 0
+    if status=='active':statement=statement.where(EbayListing.status=='active',EbayVariation.active.is_(True))
+    elif status=='history':statement=statement.where(or_(EbayListing.status!='active',EbayVariation.active.is_(False)))
+    elif status:statement=statement.where(EbayListing.status==status)
+    filtered=statement.subquery()
+    count=db.scalar(select(func.count()).select_from(filtered)) or 0
+    listing_count=db.scalar(select(func.count(func.distinct(filtered.c.listing_id)))) or 0
     pages=max(1,(count+24)//25);page=min(max(page,1),pages)
     rows=list(db.scalars(statement.options(selectinload(EbayVariation.listing),selectinload(EbayVariation.mapping).selectinload(EbayMapping.product)).order_by(EbayListing.item_id,EbayVariation.id).offset((page-1)*25).limit(25)))
-    return templates.TemplateResponse(request,'ebay.html',dict(rows=rows,count=count,page=page,pages=pages,q=q,linked=linked,status=status,
+    return templates.TemplateResponse(request,'ebay.html',dict(rows=rows,count=count,listing_count=listing_count,page=page,pages=pages,q=q,linked=linked,status=status,
         accounts=list(db.scalars(select(EbayAccount))),configured=configured,
         connection_error=bool(request.session.get('ebay_connection_error')),
         key_hash=service.key_hash(service.configuration(db)) if configured else None,

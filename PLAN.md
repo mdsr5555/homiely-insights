@@ -839,3 +839,12 @@ services, main branch or marketplace listings are changed. Instructions: docs/EB
 ## eBay identity and sync follow-up (10 October 2026)
 
 Implemented on dev: SKU-independent variation identity, archived migration 0035 consolidation, conflict review, two sync actions, automatic resumable history, unique jobs, worker recovery, quota pause, account labels and Products Review Links tab. Server duplicate counts and live post-upgrade mapping review remain pending. See docs/EBAY_SYNC_REVIEW.md.
+
+
+### eBay active listing view correction
+
+Implemented: active-only default, distinct listing/variation counts, historical
+filter and sales-stub classification. Preserve all sales and mappings. Current
+server token owner verified as homiely; historical records explain larger stored
+counts. No new migration. Dev deployment followed by one successful Sync Listings
+remains a server review step.
