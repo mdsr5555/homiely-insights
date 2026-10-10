@@ -108,3 +108,20 @@ def test_listingless_panel_is_collapsed_at_the_end(logged_in, db):
     assert page.index('id="listingless"') < page.index("Import marketplace listings")
     between = page[page.index("</details>", page.index('id="listingless"')):page.index("Import marketplace listings")]
     assert "<section" not in between
+
+
+def test_review_link_panels_share_one_header_style(logged_in, db):
+    import re
+    channel_skus(db)
+    page = logged_in.get("/catalogue?view=review").text
+    headers = re.findall(r"<summary[^>]*data-panel-summary>(.*?)</summary>", page, re.S)
+    assert len(headers) == 2  # Amazon SKUs without a listing, and Import marketplace listings
+    def shape(header):
+        """The header without its title and icon drawing: classes and element order only."""
+        return [(tag, cls) for tag, cls in re.findall(r"<(svg|span)[^>]*class=\"([^\"]*)\"", header)]
+    first, second = map(shape, headers)
+    assert first == second
+    assert first[0] == ("svg", "w-4 h-4 shrink-0 text-slate-500")  # the icon, left
+    assert first[1] == ("span", "font-medium text-slate-800")  # the title
+    assert first[-1][1].endswith("ml-auto text-slate-400 transition-transform group-open:rotate-180")  # chevron, right
+    assert "Amazon SKUs without a listing (2)" in headers[0] and "Import marketplace listings (CSV)" in headers[1]

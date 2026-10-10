@@ -240,3 +240,14 @@
   <div class="text-xs text-slate-500">{{ a.user_name or 'someone' }} · {{ a.created_at|localtime if a.created_at else '' }}</div>
 </li>
 {%- endmacro %}
+
+{# The header of every collapsible card panel (<details class="group …">): a Lucide icon, the
+   title, and the expand/collapse chevron on the right, which turns when the panel is open. #}
+{% macro panel_summary(title, icon_name) -%}
+{% from "_icons.html" import icon %}
+<summary class="flex items-center gap-2 cursor-pointer list-none p-4 [&::-webkit-details-marker]:hidden" data-panel-summary>
+  {{ icon(icon_name, 'w-4 h-4', 'text-slate-500') }}
+  <span class="font-medium text-slate-800">{{ title }}</span>
+  {{ icon('chevron-down', 'w-4 h-4', 'ml-auto text-slate-400 transition-transform group-open:rotate-180') }}
+</summary>
+{%- endmacro %}
