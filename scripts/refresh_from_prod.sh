@@ -35,7 +35,7 @@ LATEST=$(backup_sets "$BACKUP_ROOT/prod" | tail -n 1)
 echo "This replaces ALL the data in $TARGET with production's backup $LATEST."
 [[ $YES -eq 1 ]] || confirm_yes "Are you sure?"
 
-"$SCRIPTS_DIR/restore.sh" "$TARGET" "$BACKUP_ROOT/prod/$LATEST" --yes --no-start
+"$SCRIPTS_DIR/restore.sh" "$TARGET" "$BACKUP_ROOT/prod/$LATEST" --yes --no-start --no-hr  # never production's HR data
 log "Making the $TARGET copy safe (no email to real users, no production Asana tasks)"
 compose_in "$APP_DIR" run --rm --no-deps -T web python -m scripts.sanitize_copy
 compose_in "$APP_DIR" up -d

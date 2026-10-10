@@ -4,7 +4,11 @@
 #   scripts/backup.sh prod
 #
 # Writes /opt/backups/<env>/<YYYY-MM-DD_HHMMSS>/ with db.dump, uploads.tar.gz and SHA256SUMS,
-# then (if the environment's .env has BACKUP_REMOTE, production's does) copies it off-site with
+# plus the HR data (the "hr" schema and HR files) only as encrypted files, hr.dump.enc and
+# hr-files.tar.gz.enc (AES-256, passphrase from HR_BACKUP_PASSPHRASE_FILE, by default
+# <app dir>/.hr-backup-passphrase). db.dump and uploads.tar.gz never contain HR data. Without the
+# passphrase file HR is left out (never copied unencrypted) and the super admins are emailed.
+# Then (if the environment's .env has BACKUP_REMOTE, production's does) copies it off-site with
 # rclone, e.g. to Google Drive. Keeps the newest backup of each of the last 14 days and of each
 # of the last 8 weeks, here and off-site. Logs to /var/log/homiely-backup-<env>.log and writes
 # last_success.json / last_attempt.json for Settings → Backups. If anything fails, the super
@@ -67,20 +71,50 @@ log "Backing up $ENV ($APP_DIR) to $DIR/$STAMP"
 write_attempt null ""
 mkdir -p "$TMP"
 
-# Database: custom format (compressed; pg_restore can restore all or part of it).
-compose_in "$APP_DIR" exec -T db pg_dump -U homiely -d insights -Fc -Z 6 >"$TMP/db.dump" \
+# Database: custom format (compressed; pg_restore can restore all or part of it), without HR.
+compose_in "$APP_DIR" exec -T db pg_dump -U homiely -d insights -Fc -Z 6 --exclude-schema=hr >"$TMP/db.dump" \
 	|| fail "pg_dump failed (is the database running?)"
 compose_in "$APP_DIR" exec -T db pg_restore --list <"$TMP/db.dump" >/dev/null \
 	|| fail "the database dump can't be read back"
 
-# Uploaded files (logo, attachments), from the running web container, or a one-off one.
-if ! compose_in "$APP_DIR" exec -T web tar -czf - -C /data/uploads . >"$TMP/uploads.tar.gz" 2>/dev/null; then
-	compose_in "$APP_DIR" run --rm --no-deps -T --entrypoint tar web -czf - -C /data/uploads . >"$TMP/uploads.tar.gz" \
+# Uploaded files (logo, attachments), from the running web container, or a one-off one. HR files
+# (/data/uploads/hr) are left out here and saved encrypted below.
+if ! compose_in "$APP_DIR" exec -T web tar -czf - -C /data/uploads --exclude=./hr . >"$TMP/uploads.tar.gz" 2>/dev/null; then
+	compose_in "$APP_DIR" run --rm --no-deps -T --entrypoint tar web -czf - -C /data/uploads --exclude=./hr . >"$TMP/uploads.tar.gz" \
 		|| fail "couldn't read the uploaded files"
 fi
 tar -tzf "$TMP/uploads.tar.gz" >/dev/null || fail "the files archive can't be read back"
 
-(cd "$TMP" && sha256sum db.dump uploads.tar.gz >SHA256SUMS)
+# HR data: encrypted before it's written anywhere, with a passphrase only this server has.
+HR=none
+HR_KEY_FILE=$(env_value "$APP_DIR" HR_BACKUP_PASSPHRASE_FILE)
+HR_KEY_FILE=${HR_KEY_FILE:-$APP_DIR/.hr-backup-passphrase}
+HR_CIPHER=(-aes-256-cbc -pbkdf2 -iter 600000 -salt)
+if compose_in "$APP_DIR" exec -T db psql -U homiely -d insights -tAc \
+	"SELECT 1 FROM information_schema.schemata WHERE schema_name = 'hr'" | grep -q 1; then
+	if [[ -s $HR_KEY_FILE ]]; then
+		compose_in "$APP_DIR" exec -T db pg_dump -U homiely -d insights -Fc -Z 6 -n hr \
+			| openssl enc "${HR_CIPHER[@]}" -pass "file:$HR_KEY_FILE" -out "$TMP/hr.dump.enc" \
+			|| fail "the encrypted HR dump failed"
+		openssl enc -d "${HR_CIPHER[@]}" -pass "file:$HR_KEY_FILE" -in "$TMP/hr.dump.enc" \
+			| compose_in "$APP_DIR" exec -T db pg_restore --list >/dev/null \
+			|| fail "the encrypted HR dump can't be decrypted and read back"
+		HR_FILES='cd /data/uploads && if [ -d hr ]; then tar -czf - hr; else tar -czf - -T /dev/null; fi'
+		if ! compose_in "$APP_DIR" exec -T web sh -c "$HR_FILES" 2>/dev/null \
+			| openssl enc "${HR_CIPHER[@]}" -pass "file:$HR_KEY_FILE" -out "$TMP/hr-files.tar.gz.enc"; then
+			compose_in "$APP_DIR" run --rm --no-deps -T --entrypoint sh web -c "$HR_FILES" \
+				| openssl enc "${HR_CIPHER[@]}" -pass "file:$HR_KEY_FILE" -out "$TMP/hr-files.tar.gz.enc" \
+				|| fail "couldn't read and encrypt the HR files"
+		fi
+		HR=encrypted
+		log "HR data saved encrypted (hr.dump.enc, hr-files.tar.gz.enc)"
+	else
+		HR=skipped
+		log "WARNING: HR data NOT backed up: no passphrase file $HR_KEY_FILE"
+	fi
+fi
+
+(cd "$TMP" && sha256sum db.dump uploads.tar.gz $(ls hr.dump.enc hr-files.tar.gz.enc 2>/dev/null) >SHA256SUMS)
 mv "$TMP" "$DIR/$STAMP"
 DB_BYTES=$(stat -c %s "$DIR/$STAMP/db.dump")
 UPLOADS_BYTES=$(stat -c %s "$DIR/$STAMP/uploads.tar.gz")
@@ -112,9 +146,9 @@ if [[ -n $REMOTE ]]; then
 	fi
 fi
 
-printf '{"env": %s, "backup": %s, "finished_at": %s, "db_bytes": %s, "uploads_bytes": %s, "offsite": %s, "offsite_error": %s}\n' \
+printf '{"env": %s, "backup": %s, "finished_at": %s, "db_bytes": %s, "uploads_bytes": %s, "offsite": %s, "offsite_error": %s, "hr": %s}\n' \
 	"$(json_string "$ENV")" "$(json_string "$STAMP")" "$(json_string "$(date -Iseconds)")" "$DB_BYTES" "$UPLOADS_BYTES" \
-	"$(json_string "$OFFSITE")" "$(json_string "$OFFSITE_ERROR")" >"$DIR/last_success.json.tmp"
+	"$(json_string "$OFFSITE")" "$(json_string "$OFFSITE_ERROR")" "$(json_string "$HR")" >"$DIR/last_success.json.tmp"
 mv "$DIR/last_success.json.tmp" "$DIR/last_success.json"
 write_attempt true ""
 
@@ -123,6 +157,9 @@ while read -r old; do
 	rm -rf "${DIR:?}/$old" && log "Removed old backup $old"
 done < <(backup_sets "$DIR" | retention_drop)
 
+if [[ $HR == skipped ]]; then
+	alert "The $ENV backup $STAMP does NOT include HR data: create the HR backup passphrase file $HR_KEY_FILE (see the guide, HR Management)."
+fi
 if [[ $OFFSITE == failed ]]; then
 	log "WARNING: the off-site copy failed: $OFFSITE_ERROR"
 	alert "The $ENV backup $STAMP is safe on the server, but copying it off-site failed: $OFFSITE_ERROR"
