@@ -123,6 +123,7 @@ def test_agreement_follows_the_reference_and_reconciles(logged_in, db):
     # The clauses (placeholders filled), and the same words in the Word file and the PDF's HTML.
     text = doc_text(agreement.docx(doc))
     html = agreement.html(doc)
+    assert "terms version" not in text.lower() and "terms version" not in html.lower()  # not printed
     for phrase in ["from China to the UK and France", "Collection of goods from the Supplier at the collection address stated below",
                    "between the Freight Forwarder and the Customer",
                    "in accordance with the payment terms stated in this Agreement", "Heavy Package",

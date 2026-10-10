@@ -101,9 +101,10 @@ def test_bread_basket_agreement_comes_from_the_data(db):
         "replace them at its own cost or refund their price", "must be in writing and signed by both Parties",
         # signatures and footer
         "Sam Owner", "Director", "Jet Gu", "Sales Manager", "Authorised signatory", "Signature", "Company stamp",
-        "PO-2026-001 · Supplier Agreement · Page ", "Standard terms version 0",
+        "PO-2026-001 · Supplier Agreement · Page ", "End of Agreement",
     ]:
         assert text in html, text
+    assert "terms version" not in html.lower()  # the version is tracked on the Templates page, not printed
     assert "The goods are sold FOB" not in html and "Labelling fee" not in html and "Platform fee" not in html
     assert "Homiely Bread Proofing Basket Oval" not in html  # the short name, not the Amazon title
     cartons = [row[-1] for row in doc.sections[4].blocks[1].table.rows]
@@ -118,6 +119,7 @@ def test_word_and_pdf_say_the_same(db):
                      "To be advised by the Buyer in writing", "governed by the laws of England and Wales",
                      "PO-2026-001 · Supplier Agreement · Page", "Jet Gu", "Authorised signatory", "Company stamp"]:
         assert expected in text, expected
+    assert "terms version" not in text.lower()  # tracked on the Templates page, not printed
     assert agreement.pdf(doc).startswith(b"%PDF")
 
 
@@ -231,7 +233,7 @@ def test_terms_are_edited_in_templates_and_version_stamped(logged_in, as_admin, 
     terms = agreement.current_terms(db)
     assert terms.version == 1 and terms.clauses["governing_law"].endswith("Courts of London.")
     html = unescape(agreement.html(agreement.build(order, db.get(CompanyProfile, 1), terms)))
-    assert "Courts of London." in html and "Standard terms version 1" in html
+    assert "Courts of London." in html and "terms version" not in html.lower()
 
 
 def test_move_to_production_saves_the_agreement_details(logged_in, db):

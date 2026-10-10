@@ -841,8 +841,6 @@ def docx(doc: Agreement) -> bytes:
             panels(doc.signatories, signing_panel)
             end = document.add_paragraph("End of Agreement", style="Heading 2")
             end.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            version = document.add_paragraph(f"Standard terms version {doc.terms_version}", style=small)
-            version.alignment = WD_ALIGN_PARAGRAPH.CENTER
             continue
         if sec.layout == "parties":
             panels([b for b in sec.blocks if b.pairs], party_card)

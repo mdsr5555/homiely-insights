@@ -96,7 +96,6 @@
   .panel .stamp { width: 26mm; height: 15mm; border: 0.3mm dashed #94a3b8; border-radius: 1.5mm; color: #94a3b8;
                   font-size: 7pt; text-align: center; vertical-align: middle; }
   .end { text-align: center; font-weight: 600; margin: 2.5mm 0 0; color: #0f172a; font-size: 8.4pt; }
-  .version { color: #64748b; font-weight: 400; font-size: 7.6pt; }
 </style>
 </head>
 <body>
@@ -155,7 +154,7 @@
     {% if loop.index is divisibleby 2 and not loop.last %}</tr><tr>{% endif %}
     {% endfor %}
   </tr></table>
-  <p class="end">End of Agreement <span class="version">· Standard terms version {{ doc.terms_version }}</span></p>
+  <p class="end">End of Agreement</p>
 </div>
 {% else %}
 <h2 id="section-{{ n }}"><span class="n">{{ n }}</span>{{ section.title }}</h2>
