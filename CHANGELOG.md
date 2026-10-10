@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- New professional layout for both agreements (content unchanged): a header band with logo,
+  title, agreement number and date; side-by-side party cards; numbered clauses (1, 1.1…);
+  light data tables with right-aligned numbers; a footer with "number · title · Page X of Y";
+  and signing panels (company, authorised signatory, title, signature and date lines, company
+  stamp space) kept together on one page. One font family (Inter, bundled under
+  app/static/vendor/fonts, SIL Open Font Licence). Fixes the large blank areas: every block
+  and long table used to be "keep together", so whole sections jumped to the next page; now
+  sections flow and only headings with what follows, table rows and the signatures stay
+  together (table headers repeat). The Word version follows the same design using Word
+  styles. The freight document's header and footer now say "Freight Forwarder Agreement".
+  Sample PDFs (sample data only) are in docs/samples/; regenerate with
+  `python -m scripts.make_sample_agreements`.
+- Review Links: both panels (Amazon SKUs without a listing, Import marketplace listings) use
+  one shared collapsible header with an icon, the title and the chevron on the right, as do
+  the product page's Shipments and Activity history and the Templates version history.
+
 - Fix the shipment form's live weights and "Use calculated weight": browsers kept an old cached
   freight.js after the redesign. Every script and stylesheet now loads with a content hash
   (`?v=`), so a deploy always serves the current file.
