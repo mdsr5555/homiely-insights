@@ -4,9 +4,13 @@ Use **Sync Listings** for listing updates and **Sync Sales** for automatic avail
 
 ## Order and shipment updates
 
-Orders can select inactive Amazon listings and internal SKUs that are not listed on Amazon.
-Parents and archived SKUs remain excluded from new selections; existing order lines remain
-editable. Mark ready leads to Create shipment. The completion warning appears only after
+The SKU pickers on **New order** and **Move to production** list master products from the
+catalogue only (thumbnail, master SKU and name, with search). Amazon and eBay channel SKUs are
+never offered; add or map a master product first. Lines already on an order keep their SKU and
+stay editable, and archived master products aren't offered.
+
+Anywhere a product has no image (Products, product pages, Stock, Orders, Shipments, pickers)
+a grey box placeholder of the same size is shown instead, so lists stay aligned. Mark ready leads to Create shipment. The completion warning appears only after
 trying to complete an order, and completion still requires allocated, received units.
 
 Supplier Agreements have separate **Download PDF** and **Download Word (.docx)** buttons.
@@ -18,6 +22,13 @@ Initial order planning does not show Product name, colour, size or material inpu
 These are required when moving to Production or editing production specifications.
 The catalogue fills these where available; you can edit them and complete missing details.
 Move to production shows PO number, supplier, order date and currency in one desktop row.
+
+The shipment form has four cards on one grid: **Basics** (shipment number, order, forwarder,
+reference), **Transport** (mode as a Sea · Air · Rail · Truck switch, vessel, voyage, dispatch
+date), **Freight cost and payment** (pickup, fees with their unit inside the box, payment
+terms, then the cost summary with a per-unit cost) and **Destinations**. Each destination card
+has its type and a remove × at the top, then FBA shipment ID and FC code side by side, the
+warehouse address, contents, carton groups, freight, and delivery and tracking.
 
 New shipments default to Sea. Each destination inherits the shared shipping method and
 forwarder; its method can be overridden. Historical destination forwarders remain preserved.
@@ -50,13 +61,19 @@ clicking Lookup asks Amazon for the available reference using plan identifiers c
 the normal Amazon sync. If Amazon does not return a reference, enter it manually or retry
 after the next sync. The form asks before replacing an entered reference with an API value.
 
-The **Freight Forwarder Agreement** has separate PDF and Word downloads. Edit the
-shipment to change collection address, payment terms and costs. Previously saved service terms
-remain in the draft; the creation form has no service-terms editor. It includes
-all destination forwarders, goods, cartons, weight calculations, rates, fees and signatures.
-Buyer details and at least one forwarder must exist, and every destination needs an agreed
-rate. Unagreed service details are explicitly marked for agreement in writing. This is an
-document for the parties to review and sign.
+The **Freight Forwarder Agreement** (titled *Freight Forwarding Service Agreement*) follows
+`docs/reference/freight-forwarder-agreement-example.docx`: the same sections and clauses in the
+same order. It's filled from the shipment (number, mode, vessel, dispatch date, destinations
+with addresses, FBA IDs and FC codes, goods, cartons, weights, CBM, charges and payment terms),
+the forwarder's supplier record and the Company profile. Goods are collected from the
+**Supplier**, or from the **Old Freight Forwarder** when the order is EXW with free delivery
+to a forwarder (the agreement then calls the shipment's forwarder the New Freight Forwarder).
+The shipment page shows a checklist; downloads stay hidden until everything required is filled
+in (warnings, such as a missing registration number, don't block). Every figure comes from
+one calculation and the totals are checked. One agreement covers one forwarder: a shipment
+whose destinations use different forwarders is blocked. PDF and Word are separate downloads
+with the Supplier Agreement's styling. The standard clauses are edited in **Settings →
+Agreement terms**. Older shipments' saved per-shipment service terms aren't used any more.
 
 The **Shipment Cost Summary** below all destination cards lists each destination's freight,
 pickup and platform fees once, and the live grand total. Shipment details show costs and the
@@ -766,7 +783,9 @@ Open it from your initials in the top right → **Settings**.
   VAT numbers, registered address, contact details, and who signs agreements (name and job
   title). Used as the buyer on Supplier Agreements.
 - **Agreement terms** (super admins edit; admins read): the standard clauses in every Supplier
-  Agreement, saved as numbered versions (see Orders above).
+  Agreement and Freight Forwarding Service Agreement, saved together as numbered versions (see
+  Orders above). One point per line; a line starting with "- " is a sub-point. Freight clauses
+  can use {route}, {collection_party} and {forwarder_party}.
 - **Logo**: upload a PNG, JPG or WebP (up to 2 MB). It replaces the word "Homiely" in the top
   bar and appears in emails. You can remove it again.
 - **Users**: invite people and manage them (see [section 4](#4-users-and-roles)).
@@ -1869,7 +1888,12 @@ fingerprint, without listing product details. This refinement needs no database 
 Unmapped inventory warnings and inventory exceptions require nonzero available, reserved,
 inbound or unfulfillable quantities in at least one enabled marketplace. Empty historical
 snapshots (including Stickered.MSKU aliases absent from listings reports) remain stored and
-accessible on SKU detail pages, but do not require inventory allocation. Live unlinked
+accessible on SKU detail pages, but do not require inventory allocation. They're never
+hidden: Review Links lists every Amazon SKU without a listing record under **Amazon SKUs
+without a listing**, with **Record listing** and **Ignore** (a reason is required and logged).
+Ignored SKUs move to the **Ignored** filter, where **Restore to unmapped** undoes it; nothing is
+deleted. Stickered.MSKU SKUs are created by Amazon itself, not this app: they come only from
+the FBA inventory report. Live unlinked
 marketplace listings still appear in Review Links even with zero stock. Name prefixes and
 ASIN equality never automatically hide positive stock or confirm mappings. The read-only
 mapping diagnostic uses the same nonempty-inventory criterion.

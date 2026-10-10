@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- New order and Move to production pickers list master products only (thumbnail, master SKU,
+  name). Amazon/eBay channel SKUs are no longer offered; existing order lines keep theirs.
+  Review Links now lists Amazon SKUs without a listing record (e.g. Amazon's Stickered.MSKU
+  inventory aliases) with Record listing and Ignore (reason required, audited, reversible);
+  "Rejected" listings are shown as "Ignored". Nothing is deleted. No migration.
+
+- Products without an image show a grey box placeholder of the same size everywhere,
+  including the Products list and product page.
+
+- Redesigned shipment form: Basics, Transport, Freight cost and payment, Destinations cards on
+  one grid; Sea/Air/Rail/Truck segmented mode; fees with their unit inside the field; cost
+  summary with per-unit cost; tidy destination cards. Same fields and rules.
+
+- Freight Forwarder Agreement rebuilt on the reference document (same sections, clauses and
+  order), filled from the shipment, forwarder and Company profile, with an accuracy checklist
+  that blocks generation, reconciled totals and the Supplier Agreement styling. Its clauses
+  are edited in Settings → Agreement terms (versioned with the supplier clauses). One
+  agreement per forwarder. Adds docs/reference/freight-forwarder-agreement-example.docx.
+
 - Default eBay Products to active listings, count unique listings separately from variations, and retain historical records behind explicit filters. Sales imports no longer activate historical variations. Preserve mappings and sales; refresh listings once after deployment. No new migration.
 
 - Fix eBay identities across SKU changes; migration 0035 archives exact duplicate consolidation, preserves sales references and flags conflicting mappings. Add sync summaries, automatic resumable history, unique pending jobs, worker recovery and paused quota retries. Keep two sync actions, administrator account labels and Products Review Links tab. Retain the manual listing form with clear wording. See docs/EBAY_SYNC_REVIEW.md.
