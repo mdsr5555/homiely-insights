@@ -7,7 +7,7 @@ import pytest
 from docx import Document
 
 from app.models import AmazonInboundShipment, CompanyProfile, Shipment, Sku
-from app.routes.orders import _orderable_skus
+from app.routes.orders import _accepted_sku_ids, _orderable_skus
 from app.services import agreement, amazon_reference, freight, freight_agreement
 from app.services.skus import listed_skus
 
@@ -96,7 +96,9 @@ def test_inactive_and_unlisted_skus_orderable_without_inventory_filter_change(db
     parent=Sku(seller_sku='PARENT',listing_status='active',is_parent=True)
     archived=Sku(seller_sku='ARCHIVED',listing_status='active',archived=True)
     db.add_all([inactive,unlisted,parent,archived]);db.commit()
-    assert {s.seller_sku for s in _orderable_skus(db)}=={'RUG-FF-BR-L','LOCAL-SKU'}
+    # Pickers offer master products only; older orders' legacy SKUs still save.
+    assert _orderable_skus(db)==[]
+    assert _accepted_sku_ids(db)=={inactive.id,unlisted.id}
     assert {s.seller_sku for s in listed_skus(db)}=={'RUG-FF-BR-L'}
 
 

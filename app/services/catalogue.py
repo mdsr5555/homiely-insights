@@ -306,6 +306,39 @@ def import_listings(db, data, user):
     return len(rows)
 
 
+def listingless_skus(db):
+    """Amazon SKUs that no marketplace listing record points at, so they'd otherwise show
+    nowhere in the catalogue: chiefly Amazon's own "Stickered.MSKU.…" inventory aliases,
+    which only the FBA inventory report contains (never the listings report)."""
+    referenced = select(MarketplaceListing.source_sku_id).where(MarketplaceListing.source_sku_id.is_not(None))
+    named = select(MarketplaceListing.marketplace_sku).where(MarketplaceListing.provider == "amazon")
+    return list(db.scalars(select(Sku).where(
+        Sku.is_parent.is_(False), Sku.catalogue_only.is_(False), Sku.master_variant_id.is_(None),
+        Sku.id.not_in(referenced), Sku.seller_sku.not_in(named),
+    ).order_by(Sku.seller_sku)))
+
+
+def ignore_sku(db, sku, user, reason=""):
+    """Record a listing-less Amazon SKU as an ignored listing (with the reason, audited), so
+    it moves to the Ignored list instead of being hidden. Nothing is deleted."""
+    reason = str(reason or "").strip()
+    if not reason:
+        raise CatalogueError("Explain why this SKU is ignored.")
+    if len(reason) > 500:
+        raise CatalogueError("The reason is too long (500 characters at most).")
+    if sku.is_parent or sku.catalogue_only or sku.master_variant_id is not None:
+        raise CatalogueError("Only unlinked Amazon SKUs can be ignored here.")
+    listing = upsert_listing(db, dict(provider="amazon", region="UNKNOWN", seller_account=AMAZON_ACCOUNT,
+                                      marketplace_sku=sku.seller_sku, listing_identifier=sku.asin or "",
+                                      title=(sku.title or "")[:500]), user, observed=True)
+    listing.source_sku_id = sku.id
+    before = listing_snapshot(listing)
+    listing.mapping_status = "rejected"
+    db.flush()
+    audit(db, "listing_ignored", user, listing=listing, before=before, after=listing_snapshot(listing), reason=reason)
+    return listing
+
+
 def ensure_order_sku(db,product):
     """One local operational reference reuses existing order/stock-movement machinery.
 

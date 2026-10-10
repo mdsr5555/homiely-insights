@@ -233,14 +233,26 @@ class NewOrderForm:
 
 
 def _orderable_skus(db: Session, include_ids: set[int] = frozenset()) -> list[Sku]:
-    """Master products plus unmapped legacy exceptions; historical lines remain editable."""
-    skus = {s.id:s for s in db.scalars(select(Sku).where(Sku.is_parent.is_(False),Sku.archived.is_(False)))}
-    # Linked Amazon SKUs remain available on existing lines; new selections use the
-    # product's stable local SKU rather than multiplying choices for its marketplace links.
-    chosen={id_:s for id_,s in skus.items() if s.catalogue_only or s.master_variant_id is None or id_ in include_ids}
-    missing=include_ids-chosen.keys()
-    if missing:chosen.update({s.id:s for s in db.scalars(select(Sku).where(Sku.id.in_(missing)))})
-    return sorted(chosen.values(),key=lambda s:s.display_sku)
+    """What the order pickers offer: master products from the catalogue only (each through
+    its local order reference), never Amazon or eBay channel SKUs. SKUs already on the order
+    (`include_ids`) stay, so older orders remain editable."""
+    chosen = {
+        s.id: s for s in db.scalars(
+            select(Sku).where(Sku.catalogue_only.is_(True), Sku.archived.is_(False), Sku.master_variant_id.is_not(None))
+        )
+    }
+    missing = set(include_ids) - chosen.keys()
+    if missing:
+        chosen.update({s.id: s for s in db.scalars(select(Sku).where(Sku.id.in_(missing)))})
+    return sorted(chosen.values(), key=lambda s: s.display_sku)
+
+
+def _accepted_sku_ids(db: Session, include_ids: set[int] = frozenset()) -> set[int]:
+    """What a saved order line may use: the pickers' master products plus, for orders made
+    before the catalogue, unmapped legacy SKUs (never offered in the pickers any more)."""
+    legacy = db.scalars(select(Sku.id).where(Sku.is_parent.is_(False), Sku.archived.is_(False),
+                                             Sku.catalogue_only.is_(False), Sku.master_variant_id.is_(None)))
+    return {s.id for s in _orderable_skus(db, include_ids)} | set(legacy)
 
 
 def _assignable_users(db: Session, include_id: int | None = None) -> list[User]:
@@ -482,7 +494,7 @@ def _save_new(db: Session, order: PurchaseOrder, form: NewOrderForm, user: User)
         raise OrderError("Choose who will find the supplier.")
     if assignee.id != order.assignee_id and not (assignee.is_active and assignee.password_hash):
         raise OrderError(f"{assignee.name or assignee.email} can't log in, so can't be assigned.")
-    allowed = {s.id for s in _orderable_skus(db, {line.sku_id for line in order.lines})}
+    allowed = _accepted_sku_ids(db, {line.sku_id for line in order.lines})
     lines = parse_lines(form.lines, allowed, require_price=False)
     check_shipped_units(order, lines)
     target_date = _date(v["target_date"], "target date")
@@ -516,7 +528,7 @@ def _save_details(
     destinations (ddp.read_rows). Returns the checked attachment files.
     """
     h = form.header
-    allowed = {s.id for s in _orderable_skus(db, {line.sku_id for line in order.lines})}
+    allowed = _accepted_sku_ids(db, {line.sku_id for line in order.lines})
     if commercial:
         supplier = db.get(Supplier, int(h["supplier_id"])) if h["supplier_id"].isdigit() else None
         if supplier is None or supplier.type != "goods":

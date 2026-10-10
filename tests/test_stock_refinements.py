@@ -115,7 +115,9 @@ def test_empty_inventory_only_alias_does_not_warn_and_nonzero_fields_still_do(lo
     db.add(empty);db.flush();original=snapshot(empty,'UK');db.add(original);db.commit()
     assert unmapped_skus(db)==[]
     assert 'unmapped inventory SKU(s)' not in logged_in.get('/stock').text
-    assert 'Stickered.MSKU.1740599298459' not in logged_in.get('/catalogue/reconcile').text
+    review=logged_in.get('/catalogue/reconcile').text
+    # Not an inventory warning, but never hidden: it's listed under "Amazon SKUs without a listing".
+    assert 'Unmapped inventory' not in review and 'id="listingless"' in review and 'Stickered.MSKU.1740599298459' in review
     assert logged_in.get(f'/skus/{empty.id}').status_code==200
     for field in ('fulfillable','fc_processing','pending_customer_orders','inbound_working','inbound_shipped','inbound_receiving','unfulfillable'):
         report=snapshot(empty,'UK');report.captured_at=original.captured_at+timedelta(days=1)

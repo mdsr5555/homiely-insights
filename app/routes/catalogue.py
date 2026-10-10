@@ -163,7 +163,9 @@ def reconciliation(request:Request,provider:str="",mapping_status:str="unmapped"
     duplicates={row.id:db.scalars(select(MarketplaceListing).where(MarketplaceListing.id!=row.id,MarketplaceListing.observed_gtin==row.observed_gtin)).all() if row.observed_gtin else [] for row in rows}
     from app.routes.stock import unmapped_skus
     inventory_exceptions=unmapped_skus(db) if mapping_status in {'','unmapped'} and provider in {'','amazon'} else []
-    return templates.TemplateResponse(request,'catalogue_reconcile.html',dict(inventory_exceptions=inventory_exceptions,rows=rows,variants=variants,suggested=suggested,duplicates=duplicates,provider=provider,mapping_status=mapping_status,q=q,page=page,pages=pages,count=count,
+    flagged={s.id for s in inventory_exceptions}
+    listingless=[s for s in service.listingless_skus(db) if s.id not in flagged] if mapping_status in {'','unmapped'} and provider in {'','amazon'} and not q else []
+    return templates.TemplateResponse(request,'catalogue_reconcile.html',dict(inventory_exceptions=inventory_exceptions,listingless=listingless,rows=rows,variants=variants,suggested=suggested,duplicates=duplicates,provider=provider,mapping_status=mapping_status,q=q,page=page,pages=pages,count=count,
         previous='/catalogue?'+urlencode(dict(view='review',provider=provider,mapping_status=mapping_status,q=q,page=page-1)),following='/catalogue?'+urlencode(dict(view='review',provider=provider,mapping_status=mapping_status,q=q,page=page+1))))
 
 
@@ -229,6 +231,22 @@ async def mapping_action(listing_id:int,action:str,request:Request,db:Session=De
     except (service.CatalogueError,IntegrityError) as exc:
         db.rollback();flash(request,str(exc) if isinstance(exc,service.CatalogueError) else 'Mapping conflicts with an existing record. Reload to review.','error')
     else:flash(request,'Mapping saved.')
+    return RedirectResponse(result,303)
+
+
+@router.post("/skus/{sku_id}/ignore")
+async def ignore_listingless_sku(sku_id:int,request:Request,db:Session=Depends(get_db),user=Depends(require("manage_product_mappings"))):
+    values=await values_from(request)
+    if (again:=claim(db,values,user,f'catalogue:sku:{sku_id}:ignore')):return again
+    sku=db.scalar(select(Sku).where(Sku.id==sku_id).with_for_update())
+    if sku is None:raise HTTPException(404,'SKU not found')
+    result='/catalogue?view=review'
+    try:
+        service.ignore_sku(db,sku,user,values.get('reason',''))
+        idempotency.done(db,values.get('form_token'),result);db.commit()
+    except (service.CatalogueError,IntegrityError) as exc:
+        db.rollback();flash(request,str(exc) if isinstance(exc,service.CatalogueError) else 'That SKU already has a listing record. Reload to review.','error')
+    else:flash(request,f'{sku.seller_sku} ignored. It is listed under Ignored, and nothing was deleted.')
     return RedirectResponse(result,303)
 
 
