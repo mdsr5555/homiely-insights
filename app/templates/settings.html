@@ -50,6 +50,15 @@
              class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white"></label>
     {% endif %}
     {% endfor %}
+    <fieldset class="sm:col-span-2 grid gap-3 sm:grid-cols-3 border-t border-slate-100 pt-3" data-vat-settings>
+      <legend class="text-sm font-medium text-slate-700 mb-1">VAT (for reports)</legend>
+      <input type="hidden" name="vat_form" value="1">
+      <label class="flex items-center gap-2 text-sm sm:col-span-3"><input type="checkbox" name="vat_registered" value="yes" {{ 'checked' if company.vat_registered is none or company.vat_registered }} class="w-4 h-4 accent-emerald-600"> VAT-registered: reports can show revenue excluding VAT</label>
+      <label class="block min-w-0"><span class="text-sm text-slate-600">UK VAT rate (%)</span>
+        <input name="vat_rate_uk" value="{{ company.vat_rate_uk|plain if company.vat_rate_uk is not none else '20' }}" type="number" min="0" max="50" step="0.01" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white"></label>
+      <label class="block min-w-0"><span class="text-sm text-slate-600">FR VAT rate (%)</span>
+        <input name="vat_rate_fr" value="{{ company.vat_rate_fr|plain if company.vat_rate_fr is not none else '20' }}" type="number" min="0" max="50" step="0.01" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white"></label>
+    </fieldset>
     <div class="sm:col-span-2"><button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2 hover:bg-emerald-700">Save company profile</button></div>
   </form>
 </section>

@@ -53,12 +53,14 @@ class CompanyForm:
         vat_number: str = Form(""), address: str = Form(""), city: str = Form(""), postcode: str = Form(""),
         country: str = Form(""), email: str = Form(""), phone: str = Form(""), website: str = Form(""),
         signatory_name: str = Form(""), signatory_title: str = Form(""),
+        vat_form: str = Form(""), vat_registered: str = Form(""), vat_rate_uk: str = Form("20"), vat_rate_fr: str = Form("20"),
     ):
         self.values = {
             "legal_name": legal_name, "trading_name": trading_name, "company_number": company_number,
             "vat_number": vat_number, "address": address, "city": city, "postcode": postcode,
             "country": country, "email": email, "phone": phone, "website": website,
             "signatory_name": signatory_name, "signatory_title": signatory_title,
+            "vat_form": vat_form, "vat_registered": vat_registered, "vat_rate_uk": vat_rate_uk, "vat_rate_fr": vat_rate_fr,
         }
 
 

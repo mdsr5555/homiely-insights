@@ -180,7 +180,7 @@ def test_returns_page_and_sku_section(logged_in, db):
     db.commit()
     html = logged_in.get("/returns").text
     nav = html.split('aria-label="Main"')[1].split("</nav>")[0]
-    assert nav.index(">Shipments<") < nav.index(">Returns<") < nav.index(">Orders<")
+    assert nav.index(">Orders<") < nav.index(">Shipments<") < nav.index(">Returns<")  # main menu order
     assert 'data-returns-card="UK"' in html and 'data-returns-card="FR"' in html
     assert "4.0% of 50 sold" in html and "Too small for our bread" in html
     assert 'id="top-returned"' in html and 'id="breakdown-reasons"' in html and 'id="breakdown-dispositions"' in html

@@ -1,0 +1,29 @@
+{# Shared bits for Reports pages: money, percentages, change badges, the Amazon tabs. #}
+
+{% macro gbp(value, dash="–") -%}
+{%- if value is none -%}{{ dash }}{%- else -%}{{ '−' if value < 0 }}£{{ '{:,.2f}'.format(value|abs) }}{%- endif -%}
+{%- endmacro %}
+
+{% macro pct(value) -%}
+{%- if value is none -%}–{%- else -%}{{ '{:,.1f}'.format(value) }}%{%- endif -%}
+{%- endmacro %}
+
+{# The change vs the comparison period. `better_up`: whether going up is good (fees: no). #}
+{% macro delta(change, kind, better_up=true) -%}
+{%- if change is none -%}<span class="text-xs text-slate-400">no comparison</span>
+{%- else -%}
+{%- set good = (change >= 0) == better_up -%}
+<span class="text-xs font-medium {{ 'text-emerald-700' if good else 'text-red-700' }}">{{ '▲' if change >= 0 else '▼' }} {{ '{:,.1f}'.format(change|abs) }}{{ ' pts' if kind == 'percent' else '%' }}</span>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro amazon_tabs(tabs, current) -%}
+<nav aria-label="Amazon reports" class="-mx-4 px-4 sm:mx-0 sm:px-0 overflow-x-auto mb-5 border-b border-slate-200" data-report-tabs>
+  <div class="flex gap-1 min-w-max text-sm">
+    {% for slug, (name, _) in tabs.items() %}
+    <a href="/reports/amazon/{{ slug }}" {{ 'aria-current=page' if slug == current }}
+       class="px-3 py-2.5 border-b-2 whitespace-nowrap {{ 'border-emerald-600 text-emerald-800 font-medium' if slug == current else 'border-transparent text-slate-600 hover:text-slate-900' }}">{{ name }}</a>
+    {% endfor %}
+  </div>
+</nav>
+{%- endmacro %}

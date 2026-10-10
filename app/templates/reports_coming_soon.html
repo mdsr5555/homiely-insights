@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} · Homiely Insights{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold mb-4">{{ title }}</h1>
+<section class="rounded-xl bg-white border border-slate-200 p-6 text-center" data-coming-soon>
+  <p class="text-xs font-semibold uppercase tracking-wide text-emerald-700">Coming soon</p>
+  <p class="text-sm text-slate-600 mt-1">{{ 'eBay' if channel == 'ebay' else 'TikTok Shop' }} reports will appear here once that marketplace's data is connected. <a href="/reports/amazon/profit-loss" class="text-emerald-800 underline">Amazon reports</a> are available now.</p>
+</section>
+{% endblock %}

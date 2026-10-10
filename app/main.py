@@ -15,6 +15,7 @@ from app.db import get_engine
 from app.routes import (
     coming_soon,
     doc_templates,
+    reports,
     logo,
     notifications,
     orders,
@@ -78,6 +79,7 @@ app.include_router(coming_soon.router)
 app.include_router(skus.router)
 app.include_router(settings.router)
 app.include_router(doc_templates.router)
+app.include_router(reports.router)
 app.include_router(users.router)
 app.include_router(notifications.router)
 app.include_router(shipments.router)

@@ -75,6 +75,7 @@ MATRIX = {
     "backups": {S},  # Settings → Backups
     "company_profile": {S},
     "templates": {S, A},  # Templates: view and preview
+    "reports": {S, A},  # Reports: Amazon P&L, Product costs, coming-soon reports
     "agreement_terms": {S},  # Templates: edit the clauses
 }
 

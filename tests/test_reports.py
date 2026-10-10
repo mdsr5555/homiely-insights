@@ -1,0 +1,474 @@
+"""Reports: navigation, Amazon reports tabs, the Profit & Loss (financial events, fee mapping,
+refunds and reimbursements, VAT, EUR conversion, product costs by date, account-level cost
+allocation, estimates, settlement reconciliation, filters and grouping, exports) and
+permissions."""
+import io
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal as D
+
+import pytest
+from sqlalchemy import select
+
+from app.amazon_finance_models import AmazonFeeEstimate, AmazonFinancialEvent, AmazonSettlement
+from app.models import CompanyProfile, DailySales, ProductCost, PurchaseOrder, PurchaseOrderLine, Sku, Supplier
+from app.services import amazon_finance as af
+from app.services import pnl, product_costs
+from app.services.sales import local_today
+from worker import finance_jobs
+
+from .conftest import make_user, log_in, new_client
+from .test_simple_catalogue import product
+
+GBP = "GBP"
+
+
+def money(amount, currency=GBP):
+    return {"CurrencyCode": currency, "CurrencyAmount": amount}
+
+
+# ---------------------------------------------------------------- financial events -> categories
+
+
+SHIPMENT = {
+    "AmazonOrderId": "202-1", "MarketplaceName": "Amazon.co.uk", "PostedDate": "2026-09-10T10:00:00Z",
+    "ShipmentItemList": [{
+        "SellerSKU": "BPB-2P-O", "QuantityShipped": 2,
+        "ItemChargeList": [{"ChargeType": "Principal", "ChargeAmount": money(24.00)},
+                           {"ChargeType": "Shipping", "ChargeAmount": money(3.00)},
+                           {"ChargeType": "GiftWrap", "ChargeAmount": money(1.00)},
+                           {"ChargeType": "Tax", "ChargeAmount": money(4.00)}],
+        "ItemFeeList": [{"FeeType": "Commission", "FeeAmount": money(-3.60)},
+                        {"FeeType": "FBAPerUnitFulfillmentFee", "FeeAmount": money(-5.20)},
+                        {"FeeType": "VariableClosingFee", "FeeAmount": money(-0.50)},
+                        {"FeeType": "DigitalServicesFee", "FeeAmount": money(-0.12)}],
+        "PromotionList": [{"PromotionType": "PromotionMetaDataDefinitionValue", "PromotionAmount": money(-2.00)}],
+    }],
+}
+REFUND = {
+    "AmazonOrderId": "202-1", "MarketplaceName": "Amazon.co.uk", "PostedDate": "2026-09-12T10:00:00Z",
+    "ShipmentItemAdjustmentList": [{
+        "SellerSKU": "BPB-2P-O", "QuantityShipped": 1,
+        "ItemChargeAdjustmentList": [{"ChargeType": "Principal", "ChargeAmount": money(-12.00)}],
+        "ItemFeeAdjustmentList": [{"FeeType": "Commission", "FeeAmount": money(1.80)},
+                                  {"FeeType": "RefundCommission", "FeeAmount": money(-0.36)}],
+    }],
+}
+
+
+def test_fee_types_map_to_categories():
+    payload = {
+        "ShipmentEventList": [SHIPMENT],
+        "RefundEventList": [REFUND],
+        "ServiceFeeEventList": [
+            {"FeeList": [{"FeeType": "FBAStorageFee", "FeeAmount": money(-7.00)}]},
+            {"FeeReason": "Subscription", "FeeList": [{"FeeType": "Subscription", "FeeAmount": money(-30.00)}]},
+            {"FeeList": [{"FeeType": "FBALongTermStorageFee", "FeeAmount": money(-1.50)}]},
+            {"FeeList": [{"FeeType": "FBALowInventoryLevelFee", "FeeAmount": money(-0.40)}], "SellerSKU": "BPB-2P-O"},
+            {"FeeList": [{"FeeType": "FBAInboundPlacementServiceFee", "FeeAmount": money(-2.10)}]},
+            {"FeeList": [{"FeeType": "FBADisposalFee", "FeeAmount": money(-0.90)}]},
+        ],
+        "AdjustmentEventList": [{"AdjustmentType": "WAREHOUSE_DAMAGE", "PostedDate": "2026-09-11T09:00:00Z",
+                                 "AdjustmentItemList": [{"SellerSKU": "BPB-2P-O", "Quantity": "1", "TotalAmount": money(9.50)}]}],
+        "ProductAdsPaymentEventList": [{"postedDate": "2026-09-11T09:00:00Z", "transactionType": "Charge",
+                                        "baseValue": money(-40.00), "taxValue": money(-8.00), "transactionValue": money(-48.00)}],
+    }
+    lines = af.parse_events(payload, datetime(2026, 9, 11, 12, tzinfo=UTC))
+    got = {(l.charge_type, l.category, l.amount) for l in lines}
+    for expected in [("Principal", "sales", D("24.00")), ("Shipping", "shipping", D("3.00")), ("GiftWrap", "gift_wrap", D("1.00")),
+                     ("Tax", "tax", D("4.00")), ("Commission", "referral_fee", D("-3.60")),
+                     ("FBAPerUnitFulfillmentFee", "fba_fee", D("-5.20")), ("VariableClosingFee", "variable_closing_fee", D("-0.50")),
+                     ("DigitalServicesFee", "digital_services_fee", D("-0.12")),
+                     ("PromotionMetaDataDefinitionValue", "promotion", D("-2.00")),
+                     # Refunds: the customer's money back, the referral fee Amazon returns, its admin fee.
+                     ("Principal", "refund", D("-12.00")), ("Commission", "referral_fee", D("1.80")),
+                     ("RefundCommission", "refund_admin_fee", D("-0.36")),
+                     ("FBAStorageFee", "storage_fee", D("-7.00")), ("Subscription", "subscription_fee", D("-30.00")),
+                     ("FBALongTermStorageFee", "aged_inventory_fee", D("-1.50")),
+                     ("FBALowInventoryLevelFee", "low_inventory_fee", D("-0.40")),
+                     ("FBAInboundPlacementServiceFee", "inbound_placement_fee", D("-2.10")),
+                     ("FBADisposalFee", "removal_fee", D("-0.90")),
+                     ("WAREHOUSE_DAMAGE", "reimbursement", D("9.50")),  # reimbursements are income
+                     ("Charge", "advertising", D("-40.00")), ("Charge VAT", "tax", D("-8.00"))]:
+        assert expected in got, expected
+    principal = next(l for l in lines if l.charge_type == "Principal" and l.category == "sales")
+    assert principal.quantity == 2 and principal.marketplace == "UK" and principal.seller_sku == "BPB-2P-O"
+    refund = next(l for l in lines if l.category == "refund")
+    assert refund.quantity == 1
+    storage = next(l for l in lines if l.category == "storage_fee")
+    assert storage.posted_at == datetime(2026, 9, 11, 12, tzinfo=UTC)  # no date of its own: the day read
+    assert af.fee_category("SomethingNewFee") == "other_fee"
+
+
+def test_eur_converts_at_the_posting_days_rate_and_weekends_use_friday(db):
+    rates = {date(2026, 9, 11): D("0.85"), date(2026, 9, 14): D("0.86")}  # Friday, Monday
+    assert af.rate_on(rates, date(2026, 9, 13)) == (D("0.85"), date(2026, 9, 11))
+    with pytest.raises(LookupError):
+        af.rate_on(rates, date(2026, 8, 1))
+    sku = Sku(seller_sku="BPB-FR", title="Sacs")
+    db.add(sku)
+    db.commit()
+    line = af.Line(datetime(2026, 9, 13, 9, tzinfo=UTC), "ShipmentEvent", "sales", "Principal", D("100.00"), "EUR",
+                   "FR", "403-1", "BPB-FR", 1)
+    finance_jobs.store_day(db, date(2026, 9, 13), [line], lambda currency: rates)
+    db.commit()
+    row = db.scalar(select(AmazonFinancialEvent))
+    assert row.amount == D("100.00") and row.currency == "EUR" and row.fx_rate == D("0.85") and row.amount_gbp == D("85.00")
+    assert row.sku_id == sku.id and row.marketplace == "FR"
+    # Reading the day again replaces it (no duplicates).
+    finance_jobs.store_day(db, date(2026, 9, 13), [line], lambda currency: rates)
+    db.commit()
+    assert len(db.scalars(select(AmazonFinancialEvent)).all()) == 1
+
+
+def test_missing_rates_are_fetched_once_and_stored(db):
+    calls = []
+
+    def fetch(currency, start, end):
+        calls.append((currency, start, end))
+        return {date(2026, 9, 10) + timedelta(days=n): D("0.85") for n in range(-12, 3)}
+    rates = finance_jobs.ensure_rates(db, "EUR", date(2026, 9, 10), date(2026, 9, 10), fetch=fetch)
+    assert rates[date(2026, 9, 10)] == D("0.85") and len(calls) == 1
+    finance_jobs.ensure_rates(db, "EUR", date(2026, 9, 10), date(2026, 9, 10), fetch=fetch)
+    assert len(calls) == 1  # stored: not fetched again
+
+
+# ---------------------------------------------------------------- the P&L
+
+
+def event(db, day, category, amount, sku=None, qty=0, charge=None, marketplace="UK", currency="GBP", gbp=None):
+    db.add(AmazonFinancialEvent(posted_at=datetime.combine(day, datetime.min.time(), UTC) + timedelta(hours=10),
+                                posted_date=day, marketplace=marketplace, event_type="Test", category=category,
+                                charge_type=charge or category, seller_sku=sku.seller_sku if sku else None,
+                                sku_id=sku.id if sku else None, quantity=qty, amount=D(amount), currency=currency,
+                                fx_rate=D("1"), amount_gbp=D(gbp if gbp is not None else amount)))
+
+
+@pytest.fixture
+def shop(db):
+    """Two master products, three Amazon SKUs (one not linked), a month of money lines."""
+    from .test_simple_catalogue import link
+    oval, round_ = product(db, "OVAL", name="Oval basket"), product(db, "ROUND", name="Round basket")
+    a = Sku(seller_sku="AMZ-OVAL", asin="B0OVAL0001", title="Oval basket UK")
+    b = Sku(seller_sku="AMZ-OVAL-2", asin="B0OVAL0001", title="Oval basket second listing")
+    c = Sku(seller_sku="AMZ-ROUND", asin="B0ROUND001", title="Round basket")
+    loose = Sku(seller_sku="AMZ-LOOSE", asin="B0LOOSE001", title="Not linked")
+    db.add_all([a, b, c, loose])
+    db.commit()
+    link(db, a, oval)
+    link(db, b, oval)
+    link(db, c, round_)
+    db.add_all([ProductCost(variant_id=oval.id, unit_cost_gbp=D("4"), effective_from=date(2026, 1, 1)),
+                ProductCost(variant_id=oval.id, unit_cost_gbp=D("5"), effective_from=date(2026, 9, 15)),
+                ProductCost(variant_id=round_.id, unit_cost_gbp=D("3"), effective_from=date(2026, 1, 1))])
+    company = CompanyProfile(id=1, legal_name="Shopping Centre Limited", vat_registered=True, vat_rate_uk=D("20"), vat_rate_fr=D("20"))
+    db.add(company)
+    d1, d2 = date(2026, 9, 10), date(2026, 9, 20)
+    event(db, d1, "sales", "120.00", a, qty=10, charge="Principal")  # 10 × £12 incl. VAT, cost £4
+    event(db, d2, "sales", "60.00", b, qty=5, charge="Principal")  # cost £5 from 15/09
+    event(db, d1, "referral_fee", "-18.00", a, charge="Commission")
+    event(db, d1, "fba_fee", "-25.00", a, charge="FBAPerUnitFulfillmentFee")
+    event(db, d2, "refund", "-12.00", b, qty=1, charge="Principal")
+    event(db, d1, "sales", "48.00", c, qty=4, charge="Principal")  # cost £3
+    event(db, d1, "storage_fee", "-6.00", c, charge="FBAStorageFee")
+    event(db, d2, "sales", "24.00", loose, qty=2, charge="Principal")  # not linked: no cost
+    event(db, d2, "reimbursement", "9.00", c, charge="WAREHOUSE_LOST")
+    event(db, d1, "subscription_fee", "-30.00")  # account-level
+    event(db, d1, "advertising", "-36.00")  # account-level ads
+    event(db, d1, "tax", "-7.20")  # not in profit
+    db.commit()
+    return dict(oval=oval, round=round_, a=a, b=b, c=c, loose=loose)
+
+
+def filters(**changes):
+    base = dict(start=date(2026, 9, 1), end=date(2026, 9, 30), vat="incl")
+    base.update(changes)
+    return pnl.Filters(**base)
+
+
+def test_pnl_by_master_sku_with_costs_by_date(db, shop):
+    report = pnl.build(db, filters())
+    rows = {r.key: r for r in report.rows}
+    oval = rows[f"m{shop['oval'].id}"]
+    assert oval.units == 15 and oval.revenue == D("180.00") and oval.referral == D("-18.00") and oval.fba == D("-25.00")
+    assert oval.refunds == D("-12.00")
+    assert oval.cogs == D("65")  # 10 × £4 before 15/09, 5 × £5 after
+    assert oval.net == D("180") - 18 - 25 - 12 - 65
+    rnd = rows[f"m{shop['round'].id}"]
+    assert rnd.storage == D("-6.00") and rnd.other == D("9.00")  # reimbursement is income
+    loose = rows[f"s{shop['loose'].id}"]
+    assert not loose.mapped and loose.missing_cost and loose.missing_cost_units == 2
+    assert report.missing_costs == [loose] and report.total.missing_cost  # never silently zero
+    unallocated = rows[pnl.UNALLOCATED]
+    assert unallocated.other == D("-30.00") and unallocated.ads == D("-36.00")
+    assert report.total.revenue == D("252.00") and report.total.ads == D("-36.00")
+    assert "tax" not in {c for c, _, _ in report.breakdown[:-1]} and report.breakdown[-1][0] == "tax"
+
+
+def test_vat_excluded_from_revenue_and_refunds_only(db, shop):
+    incl = pnl.build(db, filters(vat="incl")).total
+    excl = pnl.build(db, filters(vat="excl")).total
+    assert excl.revenue == D("210.00") and excl.refunds == D("-10.00")  # ÷ 1.20
+    assert excl.fees == incl.fees and excl.cogs == incl.cogs
+    company = db.get(CompanyProfile, 1)
+    company.vat_registered = False
+    db.commit()
+    assert pnl.build(db, filters(vat="excl")).total.revenue == incl.revenue  # not registered: nothing to exclude
+
+
+def test_group_by_amazon_sku_and_sku_filter(db, shop):
+    report = pnl.build(db, filters(group="amazon"))
+    keys = {r.key for r in report.rows}
+    assert {f"s{shop['a'].id}", f"s{shop['b'].id}", f"s{shop['c'].id}", f"s{shop['loose'].id}", pnl.UNALLOCATED} == keys
+    just_a = pnl.build(db, filters(group="amazon", skus=(f"s{shop['a'].id}",)))
+    assert [r.key for r in just_a.rows] == [f"s{shop['a'].id}"] and just_a.total.revenue == D("120.00")
+
+
+def test_account_level_costs_unallocated_or_shared_by_revenue(db, shop):
+    shared = pnl.build(db, filters(allocate="revenue"))
+    assert pnl.UNALLOCATED not in {r.key for r in shared.rows}
+    unallocated = pnl.build(db, filters())
+    assert shared.total.net.quantize(D("0.01")) == unallocated.total.net.quantize(D("0.01"))  # same total, spread out
+    rows = {r.key: r for r in shared.rows}
+    oval = rows[f"m{shop['oval'].id}"]
+    # Oval earned 180 of 252: it carries 180/252 of the £36 ads and £30 subscription.
+    assert oval.ads.quantize(D("0.01")) == (D("-36") * 180 / 252).quantize(D("0.01"))
+
+
+def test_estimates_for_orders_not_yet_posted(db, shop):
+    later = date(2026, 9, 25)
+    db.add(DailySales(sku_id=shop["a"].id, channel="amazon", marketplace="UK", date=later, units=3, orders=3,
+                      revenue=D("36.00"), currency="GBP"))
+    db.add(AmazonFeeEstimate(seller_sku="AMZ-OVAL", marketplace="UK", price=D("12"), currency="GBP", referral_fee=D("1.80"),
+                             fba_fee=D("2.50"), other_fees=D("0")))
+    db.add(DailySales(sku_id=shop["a"].id, channel="amazon", marketplace="UK", date=date(2026, 9, 10), units=10, orders=10,
+                      revenue=D("120.00"), currency="GBP"))  # already posted: not estimated again
+    db.commit()
+    report = pnl.build(db, filters())
+    oval = next(r for r in report.rows if r.key == f"m{shop['oval'].id}")
+    assert report.estimated and oval.estimated_units == 3 and oval.estimated_revenue == D("36.00")
+    assert oval.units == 18 and oval.referral == D("-18.00") - D("5.40")
+    assert oval.cogs == D("65") + 3 * D("5")
+
+
+def test_compare_ranges_and_periods():
+    today = date(2026, 10, 10)
+    assert pnl.period_range("7d", today) == (date(2026, 10, 4), today)
+    assert pnl.period_range("last_month", today) == (date(2026, 9, 1), date(2026, 9, 30))
+    assert pnl.period_range("ytd", today) == (date(2026, 1, 1), today)
+    assert pnl.period_range("custom", today, date(2026, 5, 2), date(2026, 5, 1)) == (date(2026, 5, 1), date(2026, 5, 2))
+    assert pnl.compare_range(date(2026, 9, 1), date(2026, 9, 30), "previous") == (date(2026, 8, 2), date(2026, 8, 31))
+    assert pnl.compare_range(date(2026, 9, 1), date(2026, 9, 30), "last_year") == (date(2025, 9, 1), date(2025, 9, 30))
+    assert pnl.trend_unit(date(2026, 9, 1), date(2026, 9, 30)) == "day"
+    assert pnl.trend_unit(date(2026, 1, 1), date(2026, 6, 30)) == "week"
+    assert pnl.trend_unit(date(2025, 1, 1), date(2026, 6, 30)) == "month"
+
+
+# ---------------------------------------------------------------- settlement reconciliation
+
+SETTLEMENT = "\n".join("\t".join(row) for row in [
+    ["settlement-id", "settlement-start-date", "settlement-end-date", "deposit-date", "total-amount", "currency",
+     "transaction-type", "order-id", "amount-type", "amount-description", "amount", "posted-date", "sku"],
+    ["111", "01.09.2026 00:00:00 UTC", "15.09.2026 00:00:00 UTC", "17.09.2026 00:00:00 UTC", "95,00", "GBP",
+     "", "", "", "", "", "", ""],
+    ["111", "", "", "", "", "", "Order", "202-1", "ItemPrice", "Principal", "120,00", "10.09.2026", "AMZ-OVAL"],
+    ["111", "", "", "", "", "", "Order", "202-1", "ItemFees", "Commission", "-18,00", "10.09.2026", "AMZ-OVAL"],
+    ["111", "", "", "", "", "", "Current Reserve Amount", "", "other-transaction", "Current Reserve Amount", "-7,00", "", ""],
+])
+
+
+def test_settlement_reconciles_against_the_money_lines(db, shop):
+    parsed = af.parse_settlement(SETTLEMENT)
+    assert parsed.settlement_id == "111" and parsed.total_amount == D("95.00") and parsed.currency == "GBP"
+    assert parsed.start_at == datetime(2026, 9, 1, tzinfo=UTC) and len(parsed.lines) == 3
+    assert [l["is_reserve"] for l in parsed.lines] == [False, False, True]
+    finance_jobs.store_settlement(db, "R1", parsed)
+    db.commit()
+    rec = pnl.reconcile(db, date(2026, 9, 1), date(2026, 9, 30))
+    assert len(rec) == 1
+    # Our GBP money lines from 01/09 to 15/09: everything on 10/09 (incl. tax and account-level).
+    on_tenth = D("120") - 18 - 25 + 48 - 6 - 30 - 36 - D("7.20")
+    assert rec[0].events_total == on_tenth and rec[0].reserves == D("-7.00")
+    assert rec[0].difference == D("95.00") - (on_tenth - 7)
+    assert not rec[0].matched
+    settlement = db.scalar(select(AmazonSettlement))
+    settlement.total_amount = on_tenth - 7
+    db.commit()
+    assert pnl.reconcile(db, date(2026, 9, 1), date(2026, 9, 30))[0].matched
+
+
+def test_storing_a_settlement_again_replaces_its_lines(db):
+    parsed = af.parse_settlement(SETTLEMENT)
+    finance_jobs.store_settlement(db, "R1", parsed)
+    finance_jobs.store_settlement(db, "R1", parsed)
+    db.commit()
+    assert len(db.scalars(select(AmazonSettlement)).all()) == 1 and len(db.scalar(select(AmazonSettlement)).lines) == 3
+
+
+# ---------------------------------------------------------------- pages, filters, exports, permissions
+
+
+def test_navigation_order_and_reports_menu(logged_in, as_manager):
+    html = logged_in.get("/stock").text
+    nav = html.split('aria-label="Main"')[1].split("</nav>")[0]
+    order = [nav.index(word) for word in ("Stock", "Products", "Orders", "Shipments", "Returns", "Reports")]
+    assert order == sorted(order)
+    for link in ("/reports/amazon/profit-loss", "/reports/ebay", "/reports/tiktok"):
+        assert f'href="{link}"' in nav
+    assert "Reports" not in as_manager.get("/stock").text.split('aria-label="Main"')[1].split("</nav>")[0]
+
+
+def test_tabs_each_have_a_url_and_coming_soon(logged_in):
+    for slug in ("sales-traffic", "inventory-health", "lost-damaged", "advertising", "search-brand", "returns-quality",
+                 "listing-health"):
+        page = logged_in.get(f"/reports/amazon/{slug}")
+        assert page.status_code == 200 and "data-coming-soon" in page.text and 'aria-current=page' in page.text
+    assert logged_in.get("/reports/amazon/nope").status_code == 404
+    assert "Coming soon" in logged_in.get("/reports/ebay").text and "Coming soon" in logged_in.get("/reports/tiktok").text
+    assert logged_in.get("/reports", follow_redirects=False).headers["location"] == "/reports/amazon/profit-loss"
+
+
+def test_dashboard_filters_table_and_banners(logged_in, db, shop):
+    q = "period=custom&start=01/09/2026&end=30/09/2026&vat=incl"
+    page = logged_in.get(f"/reports/amazon/profit-loss?{q}").text
+    assert "data-kpis" in page and "data-pnl-table" in page and "data-fee-breakdown" in page and "data-reconciliation" in page
+    assert "AMZ-LOOSE" in page and "data-no-cost" in page and "data-missing-costs" in page
+    assert "OVAL" in page and "Unallocated" in page and "£252.00" in page
+    assert "pnl-waterfall" in page and "pnl-trend" in page and "data-how" in page
+    # Grouped by Amazon SKU, one SKU selected.
+    one = logged_in.get(f"/reports/amazon/profit-loss?{q}&group=amazon&sku=s{shop['c'].id}").text
+    table = one.split("data-pnl-table")[1].split("</tbody>")[0]
+    assert "AMZ-ROUND" in table and "AMZ-OVAL" not in table
+    bad = logged_in.get("/reports/amazon/profit-loss?period=custom&start=31/02/2026&end=01/03/2026").text
+    assert "isn&#39;t a real date" in bad or "isn't a real date" in bad
+    detail = logged_in.get(f"/reports/amazon/profit-loss/sku/m{shop['oval'].id}?{q}")
+    assert detail.status_code == 200 and "data-costs-used" in detail.text and "Referral fees" in detail.text
+    assert "15/09/2026" in detail.text  # the cost from 15/09 was used
+
+
+def test_exports_csv_and_excel(logged_in, db, shop):
+    q = "period=custom&start=01/09/2026&end=30/09/2026&vat=incl"
+    csv_text = logged_in.get(f"/reports/amazon/profit-loss/export.csv?{q}").text
+    lines = csv_text.strip().splitlines()
+    assert lines[1].startswith("SKU,Product,Units,Revenue") and lines[-1].startswith("Total,")
+    assert any(line.startswith("OVAL,") for line in lines)
+    response = logged_in.get(f"/reports/amazon/profit-loss/export.xlsx?{q}")
+    from openpyxl import load_workbook
+    book = load_workbook(io.BytesIO(response.content))
+    sheet = book["P&L by SKU"]
+    assert sheet.cell(2, 1).value == "SKU" and sheet.cell(sheet.max_row, 1).value == "Total"
+    assert sheet.cell(sheet.max_row, 4).value == 252.0
+    assert "Fee breakdown" in book.sheetnames
+
+
+def test_only_super_admins_and_admins(logged_in, as_admin, as_manager, db):
+    make_user(db, "viewer@example.com", role="read_only", name="Vera Viewer")
+    viewer = log_in(new_client(), "viewer@example.com")
+    for url in ("/reports/amazon/profit-loss", "/reports/amazon/advertising", "/reports/product-costs",
+                "/reports/ebay", "/reports/amazon/profit-loss/export.csv"):
+        assert as_admin.get(url).status_code == 200, url
+        assert as_manager.get(url).status_code == 403, url
+        assert viewer.get(url).status_code == 403, url
+    assert as_manager.post("/reports/product-costs/bulk", data={}).status_code == 403
+
+
+def test_product_costs_page_bulk_csv_and_po_hint(logged_in, db):
+    oval = product(db, "OVAL", name="Oval basket")
+    sku = db.scalar(select(Sku).where(Sku.master_variant_id == oval.id))
+    supplier = Supplier(type="goods", name="Ningbo")
+    db.add(supplier)
+    db.flush()
+    order = PurchaseOrder(po_number="PO-2026-009", year=2026, seq=9, supplier_id=supplier.id, order_date=date(2026, 8, 1),
+                          currency="USD", status="in_production")
+    order.lines.append(PurchaseOrderLine(position=0, sku_id=sku.id, master_variant_id=oval.id, units=100, unit_price=D("2.35")))
+    db.add(order)
+    db.commit()
+    page = logged_in.get("/reports/product-costs").text
+    assert "No cost" in page and "USD 2.35" in page and "PO-2026-009" in page
+    response = logged_in.post("/reports/product-costs/bulk", data={"effective_from": "01/09/2026", f"cost-{oval.id}": "4.10",
+                                                                   f"notes-{oval.id}": "incl. freight"}, follow_redirects=False)
+    assert response.status_code == 303
+    cost = db.scalar(select(ProductCost))
+    assert cost.unit_cost_gbp == D("4.1") and cost.effective_from == date(2026, 9, 1) and cost.notes == "incl. freight"
+    exported = logged_in.get("/reports/product-costs/export.csv").text
+    assert "OVAL,Oval basket,4.1,01/09/2026,incl. freight" in exported
+    upload = "master_sku,unit_cost_gbp,effective_from,notes\nOVAL,4.50,01/10/2026,new supplier\n"
+    logged_in.post("/reports/product-costs/import", files={"document": ("costs.csv", upload.encode(), "text/csv")})
+    book = product_costs.CostBook.load(db)
+    assert book.cost(oval.id, date(2026, 9, 30)) == D("4.1") and book.cost(oval.id, date(2026, 10, 1)) == D("4.5")
+    assert book.cost(oval.id, date(2026, 8, 31)) is None
+    bad = "master_sku,unit_cost_gbp,effective_from\nNOPE,1,01/10/2026\n"
+    logged_in.post("/reports/product-costs/import", files={"document": ("bad.csv", bad.encode(), "text/csv")})
+    assert len(db.scalars(select(ProductCost)).all()) == 2  # all or nothing
+    with pytest.raises(product_costs.CostError):
+        product_costs.parse_cost("-1")
+
+
+def test_finance_jobs_are_scheduled_and_runnable():
+    from worker import jobs
+    from worker.main import add_jobs
+
+    class Recorder:
+        def __init__(self):
+            self.ids = []
+
+        def add_job(self, func, *args, id=None, **kwargs):
+            self.ids.append(id)
+
+    from app.config import get_settings
+    settings = get_settings()
+    original = settings.sync_enabled
+    try:
+        settings.sync_enabled = True
+        recorder = Recorder()
+        add_jobs(recorder, settings, datetime.now(UTC))
+    finally:
+        settings.sync_enabled = original
+    assert {"sync_finances", "sync_settlements", "sync_fee_estimates"} <= set(recorder.ids)
+    assert {"sync_finances", "backfill_finances", "sync_settlements", "sync_fee_estimates"} <= set(jobs._finance_jobs())
+
+
+def test_sync_days_reads_each_day_and_stores_it(db, monkeypatch):
+    seen = []
+
+    def read(day):
+        seen.append(day)
+        return [af.Line(datetime.combine(day, datetime.min.time(), UTC) + timedelta(hours=9), "ShipmentEvent", "sales",
+                        "Principal", D("10.00"), "GBP", "UK", "1", "X", 1)]
+    rows = finance_jobs.sync_days([date(2026, 9, 1), date(2026, 9, 2)], read=read, sleep=lambda s: None)
+    assert rows == 2 and seen == [date(2026, 9, 1), date(2026, 9, 2)]
+    assert len(db.scalars(select(AmazonFinancialEvent)).all()) == 2
+
+
+def test_fee_estimates_job_uses_recent_prices(db):
+    sku = Sku(seller_sku="AMZ-1", title="x")
+    db.add(sku)
+    db.flush()
+    db.add(DailySales(sku_id=sku.id, channel="amazon", marketplace="UK", date=local_today(), units=4, orders=4,
+                      revenue=D("50.00"), currency="GBP"))
+    db.commit()
+    calls = []
+
+    def estimate(seller_sku, marketplace, price, currency):
+        calls.append((seller_sku, marketplace, price, currency))
+        return D("1.88"), D("2.70"), D("0")
+    assert finance_jobs._sync_fee_estimates(estimate) == 1
+    assert calls == [("AMZ-1", "UK", D("12.50"), "GBP")]
+    row = db.scalar(select(AmazonFeeEstimate))
+    assert row.referral_fee == D("1.88") and row.fba_fee == D("2.70")
+    payload = {"FeesEstimateResult": {"FeesEstimate": {"FeeDetailList": [
+        {"FeeType": "ReferralFee", "FinalFee": money(1.50)}, {"FeeType": "FBAFees", "FinalFee": money(2.10)},
+        {"FeeType": "VariableClosingFee", "FinalFee": money(0.50)}]}}}
+    assert af.parse_fee_estimate(payload) == (D("1.50"), D("2.10"), D("0.50"))  # referral, FBA, other
+
+
+def test_vat_settings_in_the_company_profile(logged_in, db):
+    page = logged_in.get("/settings").text
+    assert "data-vat-settings" in page and 'name="vat_rate_fr"' in page
+    data = {"legal_name": "Shopping Centre Limited", "vat_form": "1", "vat_rate_uk": "20", "vat_rate_fr": "5.5"}
+    assert logged_in.post("/settings/company", data=data, follow_redirects=False).status_code == 303
+    profile = db.get(CompanyProfile, 1)
+    db.refresh(profile)
+    assert profile.vat_registered is False and profile.vat_rate_fr == D("5.5")  # unticked: not registered
+    logged_in.post("/settings/company", data={"legal_name": "Shopping Centre Limited"})  # older form: VAT unchanged
+    db.refresh(profile)
+    assert profile.vat_registered is False and profile.vat_rate_fr == D("5.5")

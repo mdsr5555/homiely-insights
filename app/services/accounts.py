@@ -64,6 +64,7 @@ PERMISSIONS = {
     "delete_tags": {"super_admin"},
     "company_profile": {"super_admin"},  # Settings -> Company profile (the buyer on agreements)
     "templates": {"super_admin", "admin"},  # Templates (account menu): view and preview the agreement templates
+    "reports": {"super_admin", "admin"},  # Reports: Amazon Profit & Loss (and its coming-soon tabs), Product costs
     "agreement_terms": {"super_admin"},  # Templates: edit the agreements' standard clauses
 }
 
