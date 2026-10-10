@@ -23,26 +23,39 @@ These are required when moving to Production or editing production specification
 The catalogue fills these where available; you can edit them and complete missing details.
 Move to production shows PO number, supplier, order date and currency in one desktop row.
 
-The shipment form has four cards on one grid: **Basics** (shipment number, order, forwarder,
+The shipment form's cards, in order: **Basics** (shipment number, order, forwarder,
 reference), **Transport** (mode as a Sea · Air · Rail · Truck switch, vessel, voyage, dispatch
-date), **Freight cost and payment** (pickup, fees with their unit inside the box, payment
-terms, then the cost summary with a per-unit cost) and **Destinations**. Each destination card
-has its type and a remove × at the top, then FBA shipment ID and FC code side by side, the
-warehouse address, contents, carton groups, freight, and delivery and tracking.
+date), **Destinations** (with **+ Add destination** right under the last one) and, last,
+**Freight cost and payment** (pickup, fees with their unit inside the box, payment terms, then
+the cost summary across all destinations, with a per-unit cost). Each destination card has its
+type and a remove × at the top, then FBA shipment ID and FC code side by side, the warehouse
+address, contents, carton groups, freight, and delivery and tracking.
 
-New shipments default to Sea. Each destination inherits the shared shipping method and
-forwarder; its method can be overridden. Historical destination forwarders remain preserved.
-Choose Air, Sea, Road, Rail or Other; an Other destination needs its full address and does not
-add stock to the Coventry storage ledger. Record carton counts, dimensions and gross kg per
-carton. Sea uses divisor 6000 automatically. Each carton group shows gross and volumetric
-weight; destination chargeable kg is the greater of **total gross** and **total volumetric** kg.
-Agreed kg updates automatically until you enter an override; **Use calculated weight** resets
-it. The USD/kg rate gives the destination freight charge, rounded to cents.
+New shipments default to Sea. Each destination has its own shipping method, using the same
+Sea · Air · Rail · Truck switch: it follows the Transport mode (also when that changes) until
+you change it on that destination. Historical destination forwarders remain preserved. An
+Other destination needs its full address and does not add stock to the Coventry storage
+ledger. Record carton counts, dimensions and gross kg per carton. As you type, each
+destination shows:
+- **Gross weight** = Σ cartons × kg per carton
+- **Volume** (CBM) = Σ cartons × L × W × H cm ÷ 1,000,000
+- **Volumetric weight** = Σ cartons × L × W × H ÷ the divisor for that destination's method:
+  Sea is W/M (1 m³ = 1,000 kg), Air 6000, Rail 3000, Truck 3000 (Express/courier 5000). They're
+  set in `.env` (`DIVISOR_SEA`, `DIVISOR_AIR`, `DIVISOR_EXPRESS`, `DIVISOR_RAIL`, `DIVISOR_TRUCK`).
+- **Calculated chargeable** = the higher of gross and volumetric.
+
+The agreed chargeable weight follows the calculated one until you type your own; **Use
+calculated weight** copies the calculated weight back in. The USD/kg rate gives the
+destination's freight, rounded to cents. The server recalculates every weight and cost when
+you save (divisors are always the server's), and a saved destination keeps its divisor unless
+its method changes, so editing an older shipment doesn't change its cost by itself.
 
 Pickup required is suggested from the linked order: EXW free delivery or FOB suggests **No**;
 EXW without free delivery suggests **Yes**. Unclear terms leave the choice blank. You can
-override the suggestion, and editing retains your selection. **Yes** requires a collection
-address and does not add a fee automatically.
+override the suggestion, and editing retains your selection. **Pickup fee** and **Pickup /
+collection address** appear only when pickup is **Yes**, and both are required then; the
+address starts as the supplier's address (editable). Switching to **No** hides and clears both,
+and the fee leaves the totals and the agreement.
 Pickup and platform fees each accept USD or a percentage; both percentages apply to **freight
 only**, once per shipment. For example, USD 550 freight + 10% pickup (USD 55) + 3% platform
 (USD 16.50) = USD 621.50. Existing shipments retain their original per-carton chargeable
@@ -65,15 +78,16 @@ The **Freight Forwarder Agreement** (titled *Freight Forwarding Service Agreemen
 `docs/reference/freight-forwarder-agreement-example.docx`: the same sections and clauses in the
 same order. It's filled from the shipment (number, mode, vessel, dispatch date, destinations
 with addresses, FBA IDs and FC codes, goods, cartons, weights, CBM, charges and payment terms),
-the forwarder's supplier record and the Company profile. Goods are collected from the
-**Supplier**, or from the **Old Freight Forwarder** when the order is EXW with free delivery
-to a forwarder (the agreement then calls the shipment's forwarder the New Freight Forwarder).
+the forwarder's supplier record and the Company profile. It's between two parties: the
+**Customer** (us, from the Company profile) and the **Freight Forwarder** chosen on the
+shipment. The pickup / collection address appears under Collection of Goods when pickup is
+required, and the pickup fee only then.
 The shipment page shows a checklist; downloads stay hidden until everything required is filled
 in (warnings, such as a missing registration number, don't block). Every figure comes from
 one calculation and the totals are checked. One agreement covers one forwarder: a shipment
 whose destinations use different forwarders is blocked. PDF and Word are separate downloads
-with the Supplier Agreement's styling. The standard clauses are edited in **Settings →
-Agreement terms**. Older shipments' saved per-shipment service terms aren't used any more.
+with the Supplier Agreement's styling. The standard clauses are edited in **Templates →
+Freight Forwarder Agreement**. Older shipments' saved per-shipment service terms aren't used any more.
 
 The **Shipment Cost Summary** below all destination cards lists each destination's freight,
 pickup and platform fees once, and the live grand total. Shipment details show costs and the
@@ -619,8 +633,8 @@ every amount shows the currency and two decimals.
 
 **To change the standard wording** (pricing and adjustments, the EXW and FOB shipping
 clauses, quality control, defects, disputes, amendments, governing law, and the carton rules):
-your initials → **Settings** → **Agreement terms** (super admins; admins can read them). One
-point per line. **Save as a new version**: new agreements use it, ones already made keep the
+your initials → **Templates** → **Supplier Agreement** (super admins edit; admins view and
+preview). One point per line. **Save as a new version**: new agreements use it, ones already made keep the
 wording they had, and every agreement prints which version it used. Until anyone saves, the
 standard wording (version 0) is used. The layout itself is `app/templates/supplier_agreement.html`
 (PDF) and `app/services/agreement.py` (Word), changed by a developer.
@@ -775,6 +789,16 @@ suggests **Mark as completed**.
 the order as not shipped, and anything its received Private UK destinations added to storage is
 taken back out.
 
+### Templates (account menu; super admins edit, admins view)
+
+The agreement templates: **Supplier Agreement** and **Freight Forwarder Agreement**. Each has
+its standard clauses (one point per line; a line starting with "- " is a sub-point; freight
+clauses can use {route}), **Save as a new version** (super admins), **Preview (sample PDF)**,
+which shows a sample agreement with the text in the form whether saved or not, and a
+**Version history**: who changed which clauses and when, with the old and new wording. New
+agreements use the latest version; ones already made keep theirs and print their version.
+(These used to be Settings → Agreement terms; old links go here.)
+
 ### Settings (account menu; admins and super admins only)
 
 Open it from your initials in the top right → **Settings**.
@@ -782,10 +806,6 @@ Open it from your initials in the top right → **Settings**.
 - **Company profile** (super admins only): your legal company name, trading name, company and
   VAT numbers, registered address, contact details, and who signs agreements (name and job
   title). Used as the buyer on Supplier Agreements.
-- **Agreement terms** (super admins edit; admins read): the standard clauses in every Supplier
-  Agreement and Freight Forwarding Service Agreement, saved together as numbered versions (see
-  Orders above). One point per line; a line starting with "- " is a sub-point. Freight clauses
-  can use {route}, {collection_party} and {forwarder_party}.
 - **Logo**: upload a PNG, JPG or WebP (up to 2 MB). It replaces the word "Homiely" in the top
   bar and appears in emails. You can remove it again.
 - **Users**: invite people and manage them (see [section 4](#4-users-and-roles)).
@@ -1889,8 +1909,8 @@ Unmapped inventory warnings and inventory exceptions require nonzero available, 
 inbound or unfulfillable quantities in at least one enabled marketplace. Empty historical
 snapshots (including Stickered.MSKU aliases absent from listings reports) remain stored and
 accessible on SKU detail pages, but do not require inventory allocation. They're never
-hidden: Review Links lists every Amazon SKU without a listing record under **Amazon SKUs
-without a listing**, with **Record listing** and **Ignore** (a reason is required and logged).
+hidden: at the end of Review Links, just above Import, a panel **Amazon SKUs without a
+listing (n)** (closed until you open it) lists every Amazon SKU without a listing record, with **Record listing** and **Ignore** (a reason is required and logged).
 Ignored SKUs move to the **Ignored** filter, where **Restore to unmapped** undoes it; nothing is
 deleted. Stickered.MSKU SKUs are created by Amazon itself, not this app: they come only from
 the FBA inventory report. Live unlinked

@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- Fix the shipment form's live weights and "Use calculated weight": browsers kept an old cached
+  freight.js after the redesign. Every script and stylesheet now loads with a content hash
+  (`?v=`), so a deploy always serves the current file.
+- Shipment form order: Basics, Transport, Destinations (+ Add destination under the last card),
+  then Freight cost and payment (summary across destinations). Each destination has its own
+  Sea/Air/Rail/Truck method, following the Transport mode until changed by hand. Live gross,
+  CBM, volumetric (sea W/M, 1 m³ = 1,000 kg; air 6000; rail and truck 3000; express 5000;
+  configurable with DIVISOR_* in .env) and chargeable weights per destination; the server
+  sets divisors and recalculates on save. Pickup fee and Pickup / collection address only
+  when pickup is Yes (required, address pre-filled from the supplier); No clears both and
+  drops the fee from totals and the agreement. New sea destinations use W/M instead of
+  divisor 6000, so their chargeable weight can be higher; saved destinations keep their
+  divisor unless their method changes.
+- Review Links: "Amazon SKUs without a listing (n)" is a collapsed panel above Import.
+- Templates (account menu) replaces Settings → Agreement terms: Supplier Agreement and
+  Freight Forwarder Agreement, each with its clauses, version history and a sample PDF
+  preview. Super admins edit; admins view and preview. Old links redirect.
+- Freight Forwarder Agreement follows the updated reference: two parties only (Customer and
+  Freight Forwarder); the old/new freight forwarder is removed.
+
 - New order and Move to production pickers list master products only (thumbnail, master SKU,
   name). Amazon/eBay channel SKUs are no longer offered; existing order lines keep theirs.
   Review Links now lists Amazon SKUs without a listing record (e.g. Amazon's Stickered.MSKU
