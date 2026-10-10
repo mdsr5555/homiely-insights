@@ -53,9 +53,9 @@ def test_preview_renders_a_sample_from_unsaved_text(logged_in, as_admin, db):
     form["ff_disputes"] = "Unsaved wording for the preview."
     response = as_admin.post("/templates/freight/preview?format=html", data=form)
     html = unescape(response.text)
-    assert response.status_code == 200 and "Freight Forwarding Service Agreement" in html
+    assert response.status_code == 200 and "Freight Forwarder Agreement" in html
     assert "Unsaved wording for the preview." in html and "SAMPLE-SH" in html
-    assert "Customer:" in html and "Freight Forwarder:" in html
+    assert '<p class="role">Customer</p>' in html and '<p class="role">Freight Forwarder</p>' in html
     assert agreement.current_terms(db).version == 0  # nothing saved
     supplier = unescape(logged_in.post("/templates/supplier/preview?format=html",
                                        data={k: t for k, (_, t) in agreement.TERMS.items()}).text)

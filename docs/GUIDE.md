@@ -636,7 +636,7 @@ clauses, quality control, defects, disputes, amendments, governing law, and the 
 your initials → **Templates** → **Supplier Agreement** (super admins edit; admins view and
 preview). One point per line. **Save as a new version**: new agreements use it, ones already made keep the
 wording they had, and every agreement prints which version it used. Until anyone saves, the
-standard wording (version 0) is used. The layout itself is `app/templates/supplier_agreement.html`
+standard wording (version 0) is used. The layout itself is `app/templates/agreement_document.html`
 (PDF) and `app/services/agreement.py` (Word), changed by a developer.
 
 **How orders feed the Stock tab**: units on **In production** and **Ready for shipment** orders that
@@ -993,7 +993,7 @@ homiely-insights/
       logo.py              the uploaded logo
       skus.py              which SKUs are shown
     templates/           the page designs (HTML); templates/email/ = the emails;
-                         _icons.html = the icons (Lucide); supplier_agreement.html = the Supplier Agreement (PDF)
+                         _icons.html = the icons (Lucide); agreement_document.html = both agreements (PDF)
     static/picker.js     the SKU picker with pictures and search
   worker/
     main.py              the timetable (which job runs when)

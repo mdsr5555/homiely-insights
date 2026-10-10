@@ -79,7 +79,7 @@ def test_agreement_follows_the_reference_and_reconciles(logged_in, db):
     assert [b.title for b in doc.sections[2].blocks] == [
         "All-Inclusive Freight Quote", "Payment Terms", "Price Guarantee & No Post-Collection Price Changes"]
     assert [b.title for b in doc.sections[3].blocks] == ["Incoterms", "Estimated Transit Times", "Tracking & Updates"]
-    assert doc.title == "Freight Forwarding Service Agreement" and doc.subtitle == "China to the UK and France"
+    assert doc.title == "Freight Forwarder Agreement" and doc.subtitle == "China to the UK and France"
     assert doc.number == s.shipment_number
 
     # Two parties: the Customer (Company profile) and the Freight Forwarder (its supplier record).
@@ -135,7 +135,7 @@ def test_agreement_follows_the_reference_and_reconciles(logged_in, db):
     # Every standard clause, in the reference's order.
     starts = [text.index(default.split("{")[0][:90]) for _, default in freight_terms.TERMS.values()]
     assert starts == sorted(starts)
-    assert f"{s.shipment_number} · Freight Forwarding Service Agreement · Page" in "\n".join(
+    assert f"{s.shipment_number} · Freight Forwarder Agreement · Page" in "\n".join(
         p.text for p in Document(io.BytesIO(agreement.docx(doc))).sections[0].footer.paragraphs)
     assert "counter(pages)" in html and s.shipment_number in html
 

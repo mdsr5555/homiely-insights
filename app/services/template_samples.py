@@ -65,17 +65,19 @@ def freight_forwarder_agreement(profile: CompanyProfile | None, terms: agreement
                         platform_fee_value=Decimal("0"), platform_fee_base="freight")
     shipment.order = order
     shipment.forwarder = forwarder
-    plan = [("amazon_uk", "Amazon EU SARL (UK), Plot 1, Lyons Park, Coventry CV5 9PF", "FBA15SAMPLE1", "BHX4", 30, 600, "1.12"),
-            ("private_uk", "1 Sample Street, Coventry CV1 1AA", None, None, 8, 400, "1.24")]
-    for n, (destination, address, fba, fc, cartons, units, rate) in enumerate(plan):
+    plan = [("amazon_uk", "Amazon EU SARL (UK), Plot 1, Lyons Park, Coventry CV5 9PF", "FBA15SAMPLE1", "BHX4", 0, 400, "1.12"),
+            ("amazon_fr", "XOR1 - Parc d'activite de l'A5, 2449 Rue Denis Papin, 77550 Reau, France", "FBA15SAMPLE2", "XOR1", 1, 300, "1.21"),
+            ("private_uk", "1 Sample Street, Coventry CV1 1AA", None, None, 0, 200, "1.24")]
+    sizes = [(Decimal("56"), Decimal("37"), Decimal("47"), Decimal("12")), (Decimal("40"), Decimal("30"), Decimal("30"), Decimal("8"))]
+    for n, (destination, address, fba, fc, line_index, units, rate) in enumerate(plan):
         leg = ShipmentLeg(position=n, destination=destination, address=address, fba_shipment_id=fba, fc_code=fc,
                           eta=date(2026, 9, 1), shipping_method="sea", volumetric_divisor=freight.divisor_for("sea"),
                           rate_per_kg=Decimal(rate), chargeable_basis="total", status="booked")
-        leg.cartons.append(ShipmentCartonGroup(position=0, cartons=cartons, length_cm=Decimal("56"), width_cm=Decimal("37"),
-                                               height_cm=Decimal("47"), weight_kg=Decimal("12")))
-        source = order.lines[n]
+        for position, (length, width, height, kg) in enumerate(sizes):
+            leg.cartons.append(ShipmentCartonGroup(position=position, cartons=units // 50 - position * 2, length_cm=length,
+                                                   width_cm=width, height_cm=height, weight_kg=kg))
         line = ShipmentLine(position=0, units=units)
-        line.sku = source.sku
+        line.sku = order.lines[line_index].sku
         leg.lines.append(line)
         shipment.legs.append(leg)
     return freight_agreement.build(shipment, _company(profile), terms, effective=date(2026, 7, 22))

@@ -4,7 +4,7 @@ Everything in it comes from the app's data, once: `build()` works out every part
 quantity, price, total, payment sentence, delivery term, carton and barcode line from the
 order, its supplier and forwarder, the SKUs and the company profile, and checks the totals
 reconcile. Both outputs are drawn from that one result: the PDF (templates/
-supplier_agreement.html through WeasyPrint, for signing) and the Word file (python-docx, for
+agreement_document.html through WeasyPrint, for signing) and the Word file (python-docx, for
 small one-off changes), so they can never disagree. The standard clauses (pricing, shipping
 responsibilities for the incoterm, quality, defects, disputes, amendments, governing law,
 carton rules) live in Templates (account menu), version-stamped; until one is saved, the
@@ -20,6 +20,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -337,6 +338,9 @@ class Section:
     title: str
     intro: str = ""
     blocks: list[Block] = field(default_factory=list)
+    # How the outputs lay it out: "parties" (side-by-side party cards), "signatures" (the
+    # signing panels, kept together on one page) or "" (numbered clauses and tables).
+    layout: str = ""
 
 
 @dataclass
@@ -441,7 +445,7 @@ def build(order: PurchaseOrder, company: CompanyProfile | None, terms: Terms) ->
                   ("Company number", company.company_number)]
     parties = Section("Parties", f"This {TITLE} (No. {order.po_number}) is made on {long_date(order.order_date)} between the "
                                  "Supplier and the Buyer below (together the \"Parties\").",
-                      [Block("Supplier", pairs=supplier_rows), Block("Buyer", pairs=buyer_rows)])
+                      [Block("Supplier", pairs=supplier_rows), Block("Buyer", pairs=buyer_rows)], layout="parties")
     forwarder = order.forwarder
     if exw_free:
         if forwarder is not None:
@@ -549,7 +553,8 @@ def build(order: PurchaseOrder, company: CompanyProfile | None, terms: Terms) ->
                   supplier.representative_title or ""),
     ]
     sections = [parties, products, pricing, manufacturing, packaging, general,
-                Section("Signatures", "IN WITNESS WHEREOF, the Parties have signed this Agreement on the date first written above.")]
+                Section("Signatures", "IN WITNESS WHEREOF, the Parties have signed this Agreement on the date first written above.",
+                        layout="signatures")]
     return Agreement(order.po_number, long_date(order.order_date), terms.version, sections, signatories, currency, figures)
 
 
@@ -566,21 +571,34 @@ def _logo_data_uri() -> str | None:
     return f"data:{LOGO_TYPES[path.suffix.lower()]};base64,{base64.b64encode(path.read_bytes()).decode()}"
 
 
+FONTS = Path(__file__).resolve().parent.parent / "static" / "vendor" / "fonts" / "inter"
+
+
 def html(doc: Agreement) -> str:
+    """The printable page both PDFs are made from (templates/agreement_document.html)."""
     from app.templating import templates  # avoid an import loop
 
-    return templates.env.get_template("supplier_agreement.html").render(doc=doc, title=doc.title, logo=_logo_data_uri(),
-                                                                      contents=[section.title for section in doc.sections])
+    return templates.env.get_template("agreement_document.html").render(
+        doc=doc, title=doc.title, logo=_logo_data_uri(), fonts=FONTS.as_uri(),
+        contents=[section.title for section in doc.sections])
+
+
+def render(doc: Agreement):
+    """The laid-out PDF pages (WeasyPrint), for writing or measuring."""
+    from weasyprint import HTML  # heavy: only for this
+
+    return HTML(string=html(doc)).render()
 
 
 def pdf(doc: Agreement) -> bytes:
-    from weasyprint import HTML  # heavy: only for this
-
-    return HTML(string=html(doc)).write_pdf()
+    return render(doc).write_pdf()
 
 
 def docx(doc: Agreement) -> bytes:
-    """The same agreement as an editable Word file."""
+    """The same agreement as an editable Word file, in the same design as the PDF: a header
+    band, side-by-side party cards, numbered clauses, light data tables and signing panels.
+    Spacing and fonts come from Word styles (Normal, Heading 1/2, List Bullet, …), not from
+    blank paragraphs, so edits keep the layout."""
     from docx import Document
     from docx.enum.table import WD_TABLE_ALIGNMENT
     from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -588,19 +606,92 @@ def docx(doc: Agreement) -> bytes:
     from docx.oxml.ns import qn
     from docx.shared import Cm, Pt, RGBColor
 
+    ink, muted, accent, rule, shade = (RGBColor(0x0F, 0x17, 0x2A), RGBColor(0x64, 0x74, 0x8B),
+                                       RGBColor(0x04, 0x78, 0x57), "CBD5E1", "F1F5F9")
+    font = "Arial"  # a sans-serif every copy of Word has (the PDF uses Inter, bundled with the app)
     document = Document()
     section = document.sections[0]
     section.page_height, section.page_width = Cm(29.7), Cm(21.0)
-    for side in ("left_margin", "right_margin"):
-        setattr(section, side, Cm(2.2))
-    section.top_margin, section.bottom_margin = Cm(2.2), Cm(2.0)
-    normal = document.styles["Normal"]
-    normal.font.name, normal.font.size = "Arial", Pt(10)
-    normal.element.rPr.rFonts.set(qn("w:eastAsia"), "Arial")
-    for name, size in (("Title", 20), ("Heading 1", 13), ("Heading 2", 11)):
-        style = document.styles[name]
-        style.font.name, style.font.size, style.font.color.rgb = "Arial", Pt(size), RGBColor(0x0F, 0x17, 0x2A)
+    section.left_margin = section.right_margin = Cm(1.8)
+    section.top_margin, section.bottom_margin = Cm(1.6), Cm(1.8)
+    usable = 17.4  # cm between the margins
+
+    # ---- styles
+    styles = document.styles
+    normal = styles["Normal"]
+    normal.font.name, normal.font.size, normal.font.color.rgb = font, Pt(9.5), RGBColor(0x1E, 0x29, 0x3B)
+    normal.element.rPr.rFonts.set(qn("w:eastAsia"), font)
+    normal.paragraph_format.space_after = Pt(4)
+    normal.paragraph_format.line_spacing = 1.2
+    normal.paragraph_format.widow_control = True
+    for name, size, before, after, colour in (("Title", 18, 0, 2, ink), ("Heading 1", 12.5, 14, 6, ink),
+                                              ("Heading 2", 10.5, 8, 3, ink)):
+        style = styles[name]
+        style.font.name, style.font.size, style.font.bold, style.font.color.rgb = font, Pt(size), True, colour
+        style.element.rPr.rFonts.set(qn("w:eastAsia"), font)
+        style.paragraph_format.space_before, style.paragraph_format.space_after = Pt(before), Pt(after)
         style.paragraph_format.keep_with_next = True
+    for name in ("List Bullet", "List Bullet 2"):
+        styles[name].font.name, styles[name].font.size = font, Pt(9.5)
+        styles[name].paragraph_format.space_after = Pt(3)
+    small = styles.add_style("Agreement Small", 1)  # 1 = paragraph style
+    small.base_style = normal
+    small.font.size, small.font.color.rgb = Pt(7.5), muted
+    small.paragraph_format.space_after = Pt(0)
+    role = styles.add_style("Agreement Role", 1)
+    role.base_style = normal
+    role.font.size, role.font.bold, role.font.color.rgb, role.font.all_caps = Pt(7.5), True, accent, True
+    role.paragraph_format.space_after = Pt(1)
+    cell_style = styles.add_style("Agreement Cell", 1)
+    cell_style.base_style = normal
+    cell_style.font.size = Pt(8.8)
+    cell_style.paragraph_format.space_after = Pt(0)
+    cell_style.paragraph_format.line_spacing = 1.1
+
+    # ---- low-level helpers
+    def borders(cell_or_table, sides: dict[str, tuple[str, int]], table=False):
+        """sides: {"top": (colour, eighths of a point), ...}; colour "nil" removes it."""
+        element = cell_or_table._tbl if table else cell_or_table._tc
+        props = element.tblPr if table else element.get_or_add_tcPr()
+        box = OxmlElement("w:tblBorders" if table else "w:tcBorders")
+        for side, (colour, size) in sides.items():
+            edge = OxmlElement(f"w:{side}")
+            edge.set(qn("w:val"), "nil" if colour == "nil" else "single")
+            if colour != "nil":
+                edge.set(qn("w:sz"), str(size))
+                edge.set(qn("w:color"), colour)
+            box.append(edge)
+        props.append(box)
+
+    def fill(cell, colour: str):
+        shading = OxmlElement("w:shd")
+        shading.set(qn("w:val"), "clear")
+        shading.set(qn("w:fill"), colour)
+        cell._tc.get_or_add_tcPr().append(shading)
+
+    def no_borders(table):
+        borders(table, {side: ("nil", 0) for side in ("top", "left", "bottom", "right", "insideH", "insideV")}, table=True)
+
+    def keep_rows(table, header=True):
+        for row in table.rows:
+            row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
+        if header:
+            table.rows[0]._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
+
+    def widths(table, weights):
+        for c, weight in enumerate(weights):
+            for row in table.rows:
+                row.cells[c].width = Cm(usable * weight / sum(weights))
+
+    def write(cell, text: str, style="Agreement Cell", bold=False, align=None, keep=False):
+        paragraph = cell.paragraphs[0] if not cell.paragraphs[0].text and len(cell.paragraphs) == 1 and not cell.paragraphs[0].runs else cell.add_paragraph()
+        paragraph.style = styles[style]
+        run = paragraph.add_run(text or "")
+        run.bold = bold or None
+        if align:
+            paragraph.alignment = align
+        paragraph.paragraph_format.keep_with_next = keep or None
+        return paragraph
 
     def field_run(paragraph, code: str) -> None:
         run = paragraph.add_run()
@@ -617,95 +708,163 @@ def docx(doc: Agreement) -> bytes:
                 element.text = text
             run._r.append(element)
 
-    # Header: the logo; footer: "PO-2026-001 · Supplier Agreement · Page X of Y".
-    logo = find_logo()
-    if logo is not None and logo.suffix.lower() in (".png", ".jpg", ".jpeg"):
-        section.header.paragraphs[0].add_run().add_picture(str(logo), height=Cm(1.2))
+    # ---- footer on every page: "SH-2026-001 · Freight Forwarder Agreement · Page X of Y"
     footer = section.footer.paragraphs[0]
+    footer.style = small
     footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
     footer.add_run(f"{doc.number} · {doc.title} · Page ")
     field_run(footer, "PAGE")
     footer.add_run(" of ")
     field_run(footer, "NUMPAGES")
-    for run in footer.runs:
-        run.font.size = Pt(8)
 
-    def keep_rows_together(table) -> None:
-        for row in table.rows:
-            props = row._tr.get_or_add_trPr()
-            props.append(OxmlElement("w:cantSplit"))
-        header = table.rows[0]._tr.get_or_add_trPr()
-        header.append(OxmlElement("w:tblHeader"))
+    # ---- header band: logo, title, subtitle | number and date
+    band = document.add_table(rows=1, cols=2)
+    no_borders(band)
+    widths(band, [70, 30])
+    left, right = band.rows[0].cells
+    for cell in (left, right):
+        fill(cell, shade)
+    borders(left, {"left": ("047857", 36)})
+    logo = find_logo()
+    if logo is not None and logo.suffix.lower() in (".png", ".jpg", ".jpeg"):
+        left.paragraphs[0].add_run().add_picture(str(logo), height=Cm(1.1))
+    title = write(left, doc.title, style="Title")
+    title.paragraph_format.keep_with_next = None
+    if doc.subtitle:
+        sub = write(left, doc.subtitle, bold=True)
+        sub.runs[0].font.size, sub.runs[0].font.color.rgb = Pt(10.5), RGBColor(0x33, 0x41, 0x55)
+    number = write(right, f"Agreement No. {doc.number}", bold=True, align=WD_ALIGN_PARAGRAPH.RIGHT)
+    number.runs[0].font.size = Pt(10)
+    write(right, f"Effective date {doc.effective_date}", style="Agreement Small", align=WD_ALIGN_PARAGRAPH.RIGHT)
+    document.add_paragraph()
 
-    def add_table(header: list[str] | None, rows: list[list[str]], total: list[str] | None = None, widths=None):
-        all_rows = ([header] if header else []) + rows + ([total] if total else [])
-        table = document.add_table(rows=len(all_rows), cols=len(all_rows[0]))
-        table.style = "Table Grid"
+    # ---- contents
+    for n, name in enumerate([s.title for s in doc.sections], 1):
+        document.add_paragraph(f"{n}. {name}", style=small)
+
+    numeric = {"Quantity", "Unit price", "Amount", "Units per carton", "Gross weight (kg)", "Cartons", "Units",
+               "Rate/kg", "Weight (kg)", "Total", "kg / carton", "Gross kg", "CBM"}
+
+    def data_table(t: Table):
+        rows = [t.header] + t.rows + ([t.total] if t.total else [])
+        table = document.add_table(rows=len(rows), cols=len(t.header))
         table.alignment = WD_TABLE_ALIGNMENT.CENTER
-        for r, values in enumerate(all_rows):
-            bold = (header and r == 0) or (total and r == len(all_rows) - 1)
+        no_borders(table)
+        for r, values in enumerate(rows):
+            head, total = r == 0, bool(t.total) and r == len(rows) - 1
             for c, value in enumerate(values):
                 cell = table.cell(r, c)
-                cell.text = value or ""
-                for paragraph in cell.paragraphs:
-                    for run in paragraph.runs:
-                        run.font.size, run.font.bold = Pt(9), bool(bold)
-        if widths:
-            usable = 16.6  # cm between the margins
-            for c, weight in enumerate(widths):
-                for row in table.rows:
-                    row.cells[c].width = Cm(usable * weight / sum(widths))
-        keep_rows_together(table)
-        document.add_paragraph()
+                align = WD_ALIGN_PARAGRAPH.RIGHT if t.header[c] in numeric else None
+                write(cell, value, bold=head or total, align=align)
+                if head:
+                    fill(cell, shade)
+                    borders(cell, {"bottom": (rule, 6)})
+                elif total:
+                    fill(cell, "F8FAFC")
+                    borders(cell, {"top": ("94A3B8", 8)})
+                else:
+                    borders(cell, {"bottom": ("E2E8F0", 4)})
+        if t.widths:
+            widths(table, t.widths)
+        keep_rows(table)
+        document.add_paragraph().paragraph_format.space_after = Pt(2)
+
+    def pairs_table(pairs):
+        table = document.add_table(rows=len(pairs), cols=2)
+        no_borders(table)
+        for r, (key, value) in enumerate(pairs):
+            k, v = table.rows[r].cells
+            write(k, key).runs[0].font.color.rgb = muted
+            write(v, value)
+            for cell in (k, v):
+                borders(cell, {"bottom": ("E2E8F0", 4)})
+        widths(table, [30, 70])
+        keep_rows(table, header=False)
+        document.add_paragraph().paragraph_format.space_after = Pt(2)
+
+    def bullets(block: Block):
+        for bullet, subs in block.nested():
+            document.add_paragraph(bullet, style="List Bullet")
+            for sub in subs:
+                document.add_paragraph(sub, style="List Bullet 2")
+
+    def panels(items, build):
+        """Side-by-side bordered panels (two per row)."""
+        table = document.add_table(rows=(len(items) + 1) // 2, cols=2)
+        no_borders(table)
+        widths(table, [50, 50])
+        for i, item in enumerate(items):
+            cell = table.cell(i // 2, i % 2)
+            borders(cell, {side: (rule, 6) for side in ("top", "left", "bottom", "right")})
+            build(cell, item)
+        keep_rows(table, header=False)
         return table
 
-    title = document.add_paragraph(doc.title, style="Title")
-    title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    if doc.subtitle:
-        subtitle = document.add_paragraph(doc.subtitle)
-        subtitle.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        subtitle.runs[0].font.size, subtitle.runs[0].font.bold = Pt(12), True
-    meta = document.add_paragraph(f"Agreement No. {doc.number} · Effective date {doc.effective_date}")
-    meta.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    document.add_paragraph("Contents", style="Heading 2")
-    for n, name in enumerate([section.title for section in doc.sections], 1):
-        document.add_paragraph(f"{n}. {name}")
+    def party_card(cell, block: Block):
+        write(cell, block.title.rstrip(":"), style="Agreement Role", keep=True)
+        name = write(cell, block.pairs[0][1], bold=True, keep=True)
+        name.runs[0].font.size = Pt(10)
+        for key, value in block.pairs[1:]:
+            write(cell, key, style="Agreement Small", keep=True)
+            write(cell, value, keep=True)
+
+    def signing_panel(cell, s: Signatory):
+        write(cell, s.party, style="Agreement Role", keep=True)
+        company = write(cell, s.company, bold=True, keep=True)
+        company.runs[0].font.size = Pt(10)
+        for label, value in (("Authorised signatory", s.name), ("Title", s.title)):
+            write(cell, label, style="Agreement Small", keep=True)
+            write(cell, value or " ", keep=True)
+        for label in ("Signature", "Date"):
+            line = write(cell, "", keep=True)
+            line.paragraph_format.space_before = Pt(18)
+            bottom = OxmlElement("w:pBdr")
+            edge = OxmlElement("w:bottom")
+            for key, val in (("w:val", "single"), ("w:sz", "6"), ("w:color", "475569"), ("w:space", "1")):
+                edge.set(qn(key), val)
+            bottom.append(edge)
+            line._p.get_or_add_pPr().append(bottom)
+            write(cell, label, style="Agreement Small", keep=True)
+        stamp = write(cell, "Company stamp", style="Agreement Small", align=WD_ALIGN_PARAGRAPH.CENTER, keep=True)
+        stamp.paragraph_format.space_before = Pt(10)
+        stamp.paragraph_format.space_after = Pt(28)
+
+    # ---- sections
     for n, sec in enumerate(doc.sections, 1):
-        document.add_paragraph(f"{n}. {sec.title}", style="Heading 1")
+        signing = sec.layout == "signatures"
+        heading = document.add_paragraph(f"{n}. {sec.title}", style="Heading 1")
+        heading.runs[0].font.color.rgb = ink
         if sec.intro:
-            document.add_paragraph(sec.intro)
+            intro = document.add_paragraph(sec.intro)
+            intro.paragraph_format.keep_with_next = signing or None
+        if signing:
+            panels(doc.signatories, signing_panel)
+            end = document.add_paragraph("End of Agreement", style="Heading 2")
+            end.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            version = document.add_paragraph(f"Standard terms version {doc.terms_version}", style=small)
+            version.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            continue
+        if sec.layout == "parties":
+            panels([b for b in sec.blocks if b.pairs], party_card)
+            for block in sec.blocks:
+                if not block.pairs:
+                    for paragraph in block.intro:
+                        document.add_paragraph(paragraph)
+                    bullets(block)
+            continue
+        m = 0
         for block in sec.blocks:
             if block.title:
-                document.add_paragraph(block.title, style="Heading 2")
+                m += 1
+                document.add_paragraph(f"{n}.{m} {block.title.rstrip(':')}",
+                                       style="Heading 2")
             for paragraph in block.intro:
                 document.add_paragraph(paragraph)
             if block.pairs:
-                table = add_table(None, [[k, v] for k, v in block.pairs], widths=[30, 70])
-                for row in table.rows:
-                    for run in row.cells[0].paragraphs[0].runs:
-                        run.font.bold = True
+                pairs_table(block.pairs)
             if block.table:
-                add_table(block.table.header, block.table.rows, block.table.total, block.table.widths)
-            for bullet, subs in block.nested():
-                document.add_paragraph(bullet, style="List Bullet")
-                for sub in subs:
-                    document.add_paragraph(sub, style="List Bullet 2")
-    # Signatures
-    rows = [["", *[s.party for s in doc.signatories]],
-            ["Company", *[s.company for s in doc.signatories]],
-            ["Authorised representative", *[s.name for s in doc.signatories]],
-            ["Designation", *[s.title for s in doc.signatories]],
-            ["Signature / Stamp", *["\n\n" for s in doc.signatories]],
-            ["Date", *["" for s in doc.signatories]]]
-    if len(doc.signatories) == 2:
-        add_table(None, rows, widths=[26, 37, 37])
-    else:
-        for signatory in doc.signatories:
-            add_table(None, [["", signatory.party], ["Company", signatory.company],
-                ["Authorised representative", signatory.name], ["Designation", signatory.title],
-                ["Signature / Stamp", "\n\n"], ["Date", ""]], widths=[32, 68])
-    end = document.add_paragraph(f"End of Agreement · standard terms version {doc.terms_version}")
-    end.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                data_table(block.table)
+            bullets(block)
     out = io.BytesIO()
     document.save(out)
     return out.getvalue()

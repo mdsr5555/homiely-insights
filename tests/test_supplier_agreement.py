@@ -100,7 +100,7 @@ def test_bread_basket_agreement_comes_from_the_data(db):
         "the Buyer is responsible for export, freight, insurance and import", "governed by the laws of England and Wales",
         "replace them at its own cost or refund their price", "must be in writing and signed by both Parties",
         # signatures and footer
-        "Sam Owner", "Director", "Jet Gu", "Sales Manager", "Signature / Stamp",
+        "Sam Owner", "Director", "Jet Gu", "Sales Manager", "Authorised signatory", "Signature", "Company stamp",
         "PO-2026-001 · Supplier Agreement · Page ", "Standard terms version 0",
     ]:
         assert text in html, text
@@ -116,7 +116,7 @@ def test_word_and_pdf_say_the_same(db):
     text = docx_text(agreement.docx(doc))
     for expected in [PAYMENT, "USD 2,340.00", "150 sets × 2 = 300 pieces", BARCODE_SINGLE, BARCODE_SET,
                      "To be advised by the Buyer in writing", "governed by the laws of England and Wales",
-                     "PO-2026-001 · Supplier Agreement · Page", "Jet Gu", "Signature / Stamp"]:
+                     "PO-2026-001 · Supplier Agreement · Page", "Jet Gu", "Authorised signatory", "Company stamp"]:
         assert expected in text, expected
     assert agreement.pdf(doc).startswith(b"%PDF")
 

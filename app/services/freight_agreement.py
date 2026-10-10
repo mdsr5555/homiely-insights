@@ -18,7 +18,7 @@ from app.services.agreement import AgreementError, Block, Check, Section, Signat
 from app.services.company import missing_labels
 from app.services.orders import plain_number
 
-TITLE = "Freight Forwarding Service Agreement"
+TITLE = "Freight Forwarder Agreement"
 FILE_TITLE = "Freight Forwarder Agreement"
 SECTIONS = ("Parties to this Agreement", "Scope of Services", "Pricing & Payment Terms", "Shipping Terms & Timeline",
             "Liability & Limitations", "Quality & Packaging Compliance", "Dispute Resolution", "Term & Termination",
@@ -186,7 +186,7 @@ def build(shipment: Shipment, company: CompanyProfile | None, terms: agreement.T
         Block("Customer:", pairs=customer_rows),
         Block("Freight Forwarder:", pairs=forwarder_rows),
         Block("", intro=["Collectively referred to as the \"Parties.\""]),
-    ])
+    ], layout="parties")
 
     # ---- 2. scope of services
     details = _line_details(shipment)
@@ -266,7 +266,7 @@ def build(shipment: Shipment, company: CompanyProfile | None, terms: agreement.T
     quality = Section(SECTIONS[5], blocks=[Block("", bullets=clause("ff_quality"))])
     disputes = Section(SECTIONS[6], blocks=[Block("", bullets=clause("ff_disputes"))])
     term = Section(SECTIONS[7], blocks=[Block("", bullets=clause("ff_term"))])
-    signatures = Section(SECTIONS[8], " ".join(clause("ff_signatures")))
+    signatures = Section(SECTIONS[8], " ".join(clause("ff_signatures")), layout="signatures")
 
     signatories = [
         Signatory("Customer", company.legal_name, company.signatory_name, company.signatory_title),
