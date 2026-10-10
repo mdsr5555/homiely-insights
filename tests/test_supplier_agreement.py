@@ -217,17 +217,17 @@ def test_balance_terms_wording(db):
             "of the Bill of Lading.") in html
 
 
-def test_terms_are_edited_in_settings_and_version_stamped(logged_in, as_admin, db):
+def test_terms_are_edited_in_templates_and_version_stamped(logged_in, as_admin, db):
     order = bread_baskets(db)
-    page = logged_in.get("/settings").text
-    assert 'id="agreement-terms"' in page and "version 0" in page
+    page = logged_in.get("/templates").text
+    assert 'id="supplier"' in page and "the standard wording" in page
     clauses = {key: text for key, (_, text) in agreement.TERMS.items()}
     clauses["governing_law"] = "This Agreement is governed by the laws of England and Wales. Courts of London."
-    assert as_admin.post("/settings/agreement-terms", data=clauses).status_code == 403
-    assert "readonly" in as_admin.get("/settings").text.split('id="agreement-terms"')[1].split("</section>")[0]
-    logged_in.post("/settings/agreement-terms", data={**clauses, "defects": "  "})  # every clause needs text
+    assert as_admin.post("/templates/supplier", data=clauses).status_code == 403
+    assert "readonly" in as_admin.get("/templates").text.split('id="supplier"')[1].split("</section>")[0]
+    logged_in.post("/templates/supplier", data={**clauses, "defects": "  "})  # every clause needs text
     assert agreement.current_terms(db).version == 0
-    logged_in.post("/settings/agreement-terms", data=clauses)
+    logged_in.post("/templates/supplier", data=clauses)
     terms = agreement.current_terms(db)
     assert terms.version == 1 and terms.clauses["governing_law"].endswith("Courts of London.")
     html = unescape(agreement.html(agreement.build(order, db.get(CompanyProfile, 1), terms)))

@@ -174,7 +174,7 @@
   <p class="font-semibold">{{ 'Grand total USD %.2f'|format(freight_summary.total) if freight_summary.complete else 'Grand total pending agreed rates for every destination' }}</p>
   <h3 class="font-medium">Freight Forwarder Agreement</h3>
   {% set blocking = agreement_checks|rejectattr('ok')|rejectattr('warning')|list %}
-  <p class="text-sm text-slate-600">Made from this shipment, its freight forwarder, the order and the company profile, with the clauses in Settings → Agreement terms. Everything below must be filled in first.</p>
+  <p class="text-sm text-slate-600">Made from this shipment, its freight forwarder, the order and the company profile, with the clauses in Templates → Freight Forwarder Agreement. Everything below must be filled in first.</p>
   <ul class="grid gap-1 text-sm" data-agreement-checklist>
     {% for c in agreement_checks %}
     <li class="flex items-start gap-2">

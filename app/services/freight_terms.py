@@ -1,6 +1,6 @@
 """The standard clauses of the Freight Forwarding Service Agreement, in the reference order
-(docs/reference/freight-forwarder-agreement-example.docx). They're edited in Settings →
-Agreement terms and saved with the Supplier Agreement clauses as one versioned set.
+(docs/reference/freight-forwarder-agreement-example.docx). They're edited in Templates →
+Freight Forwarder Agreement and saved with the Supplier Agreement clauses as one versioned set.
 
 The agreement is between two parties: the Customer (the Company profile) and the Freight
 Forwarder (the shipment's forwarder and its supplier record).

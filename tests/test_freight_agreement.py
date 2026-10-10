@@ -199,14 +199,14 @@ def test_saved_clauses_with_old_placeholders_still_read_well(logged_in, db):
     assert "{" not in doc_text(agreement.docx(freight_agreement.build(s, db.get(CompanyProfile, 1), terms)))
 
 
-def test_clauses_are_edited_in_settings(logged_in, db):
+def test_clauses_are_edited_in_templates(logged_in, db):
     s = complete_shipment(logged_in, db)
-    page = logged_in.get("/settings").text
-    assert "Freight Forwarding Service Agreement" in page and 'name="ff_price_guarantee"' in page
-    form = {key: text for key, text in agreement.current_terms(db).clauses.items()}
+    page = logged_in.get("/templates").text
+    assert "Freight Forwarder Agreement" in page and 'name="ff_price_guarantee"' in page
+    form = {key: text for key, text in agreement.current_terms(db).clauses.items() if key in freight_terms.TERMS}
     form["ff_disputes"] = "Disputes go to arbitration in London."
     form["form_token"] = "t1"
-    assert logged_in.post("/settings/agreement-terms", data=form, follow_redirects=False).status_code == 303
+    assert logged_in.post("/templates/freight", data=form, follow_redirects=False).status_code == 303
     terms = agreement.current_terms(db)
     assert terms.version == 1 and terms.clauses["ff_disputes"] == "Disputes go to arbitration in London."
     assert terms.clauses["pricing"] == agreement.TERMS["pricing"][1]  # the supplier clauses are unchanged

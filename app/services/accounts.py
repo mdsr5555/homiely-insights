@@ -63,7 +63,8 @@ PERMISSIONS = {
     "edit_tags": {"super_admin", "admin", "inventory_manager"},
     "delete_tags": {"super_admin"},
     "company_profile": {"super_admin"},  # Settings -> Company profile (the buyer on agreements)
-    "agreement_terms": {"super_admin"},  # Settings -> Agreement terms (the standard clauses; admins read them)
+    "templates": {"super_admin", "admin"},  # Templates (account menu): view and preview the agreement templates
+    "agreement_terms": {"super_admin"},  # Templates: edit the agreements' standard clauses
 }
 
 

@@ -7,7 +7,7 @@ reconcile. Both outputs are drawn from that one result: the PDF (templates/
 supplier_agreement.html through WeasyPrint, for signing) and the Word file (python-docx, for
 small one-off changes), so they can never disagree. The standard clauses (pricing, shipping
 responsibilities for the incoterm, quality, defects, disputes, amendments, governing law,
-carton rules) live in Settings → Agreement terms, version-stamped; until one is saved, the
+carton rules) live in Templates (account menu), version-stamped; until one is saved, the
 defaults below.
 
 DDP orders get their own template later. Freight agreements reuse these output renderers.
@@ -101,7 +101,7 @@ CARTONS_TO_CONFIRM = ("Carton quantity, dimensions and gross weight to be confir
 
 PLACEHOLDERS = ("place", "port", "forwarder", "within")
 
-# Every clause in Settings → Agreement terms, saved together as one version: the Supplier
+# Every clause in Templates (account menu), saved together as one version: the Supplier
 # Agreement's, then the Freight Forwarding Service Agreement's (services/freight_terms.py).
 ALL_TERMS = {**TERMS, **freight_terms.TERMS}
 
@@ -125,7 +125,7 @@ class AgreementError(ValueError):
     """The agreement can't be made (or its figures don't add up); the message is shown."""
 
 
-# ---------------------------------------------------------------- terms (Settings → Agreement terms)
+# ---------------------------------------------------------------- terms (Templates, account menu)
 
 
 @dataclass(frozen=True)
@@ -154,9 +154,9 @@ def current_terms(db: Session) -> Terms:
     return Terms(latest.version, clauses, latest.created_by, latest.created_at)
 
 
-def save_terms(db: Session, clauses: dict[str, str], who: str) -> Terms:
-    """Save the clauses as a new version (each clause must have some text). A clause that
-    isn't sent at all keeps its current wording."""
+def clean_terms(db: Session, clauses: dict[str, str]) -> dict[str, str]:
+    """Check the clauses (each needs some text, known placeholders only) and return the whole
+    set. A clause that isn't sent at all keeps its current wording."""
     current = current_terms(db).clauses
     cleaned = {}
     for key, (title, _) in ALL_TERMS.items():
@@ -172,10 +172,39 @@ def save_terms(db: Session, clauses: dict[str, str], who: str) -> Terms:
             raise AgreementError(f"{title}: unknown {', '.join('{' + u + '}' for u in unknown)} "
                                  f"(you can use {', '.join('{' + p + '}' for p in allowed)}).")
         cleaned[key] = text
+    return cleaned
+
+
+def save_terms(db: Session, clauses: dict[str, str], who: str) -> Terms:
+    """Save the clauses as a new version (see clean_terms)."""
+    cleaned = clean_terms(db, clauses)
     version = (db.scalar(select(func.max(AgreementTerms.version))) or 0) + 1
     db.add(AgreementTerms(version=version, clauses=json.dumps(cleaned), created_by=who))
     db.flush()
     return current_terms(db)
+
+
+@dataclass(frozen=True)
+class Change:
+    """One saved version that changed some of a template's clauses."""
+    version: int
+    created_by: str | None
+    created_at: object
+    clauses: list[tuple[str, str, str]]  # (title, before, after)
+
+
+def history(db: Session, keys) -> list[Change]:
+    """The versions that changed any of these clauses, newest first, with what changed."""
+    previous = default_terms().clauses
+    changes = []
+    for row in db.scalars(select(AgreementTerms).order_by(AgreementTerms.version)):
+        saved = json.loads(row.clauses or "{}")
+        now = {key: saved.get(key, previous[key]) for key in ALL_TERMS}
+        changed = [(ALL_TERMS[key][0], previous[key], now[key]) for key in keys if now[key] != previous[key]]
+        if changed:
+            changes.append(Change(row.version, row.created_by, row.created_at, changed))
+        previous = now
+    return changes[::-1]
 
 
 # ---------------------------------------------------------------- formatting

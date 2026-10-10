@@ -132,6 +132,13 @@
               Settings
             </a>
             {% endif %}
+            {% if can(me, 'templates') %}
+            <a href="/templates" {{ 'aria-current=page' if path.startswith('/templates') }}
+               class="flex items-center gap-2 px-2 py-2.5 rounded-lg hover:bg-slate-100 {{ 'bg-emerald-50 text-emerald-800 font-medium' if path.startswith('/templates') }}">
+              {{ icon('file', 'w-4 h-4', 'text-slate-500') }}
+              Templates
+            </a>
+            {% endif %}
             {% if can(me, 'view_suppliers') %}
             <a href="/suppliers" {{ 'aria-current=page' if path.startswith('/suppliers') }}
                class="flex items-center gap-2 px-2 py-2.5 rounded-lg hover:bg-slate-100 {{ 'bg-emerald-50 text-emerald-800 font-medium' if path.startswith('/suppliers') }}">

@@ -56,9 +56,9 @@ def route(shipment: Shipment) -> str:
     return "China to " + (countries[0] if len(countries) == 1 else ", ".join(countries[:-1]) + " and " + countries[-1])
 
 
-def _line_details(shipment: Shipment) -> dict[int, object]:
+def _line_details(shipment: Shipment) -> dict:
     """Each SKU's order line (product name and material come from the order)."""
-    return {line.sku_id: line for line in shipment.order.lines}
+    return {line.sku: line for line in shipment.order.lines}
 
 
 # ---------------------------------------------------------------- the checklist
@@ -92,8 +92,8 @@ def checklist(shipment: Shipment, company: CompanyProfile | None) -> list[Check]
         checks.append(Check("Vessel", False, "shown as \"To be advised\"", edit, warning=True))
     details = _line_details(shipment)
     gaps = sorted({line.display_sku for line in shipment.lines
-                   if not ((getattr(details.get(line.sku_id), "product_name", None) or line.sku.display_name or "").strip()
-                           and (getattr(details.get(line.sku_id), "material", None) or "").strip())})
+                   if not ((getattr(details.get(line.sku), "product_name", None) or line.sku.display_name or "").strip()
+                           and (getattr(details.get(line.sku), "material", None) or "").strip())})
     checks.append(Check("Goods: product name and material on the order", not gaps, ", ".join(gaps), f"/orders/{shipment.order_id}/edit"))
     for n, leg in enumerate(shipment.legs, 1):
         name = f"Destination {n} ({leg.destination_label})"
@@ -192,11 +192,11 @@ def build(shipment: Shipment, company: CompanyProfile | None, terms: agreement.T
     details = _line_details(shipment)
     goods_rows, seen = [], set()
     for line in shipment.lines:
-        if line.sku_id in seen:
+        if line.sku in seen:
             continue
-        seen.add(line.sku_id)
-        order_line = details.get(line.sku_id)
-        shipped = sum(l.units for l in shipment.lines if l.sku_id == line.sku_id)
+        seen.add(line.sku)
+        order_line = details.get(line.sku)
+        shipped = sum(l.units for l in shipment.lines if l.sku is line.sku)
         goods_rows.append([line.display_sku, (getattr(order_line, "product_name", None) or line.sku.display_name or "").strip(),
                            (order_line.material or "").strip(), f"{shipped:,}"])
     carton_rows = []
