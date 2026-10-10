@@ -853,6 +853,60 @@ which shows a sample agreement with the text in the form whether saved or not, a
 agreements use the latest version; ones already made keep theirs and print their version.
 (These used to be Settings → Agreement terms; old links go here.)
 
+### HR Management (account menu; super admins only)
+
+Employees, payslips and employer letters, in their own module. Everything sensitive is
+protected: date of birth, NI number, bank details and right-to-work document references are
+**encrypted** in the database (and so in every backup), HR files are encrypted on disk, and
+these values are **masked** on screen (NI **QQ ** ** ** C**) until you click **Reveal**. Every
+view, change, reveal and download is written to the **access log** (who, when, what; never the
+values themselves); each employee page shows its own.
+
+- **Employees**: search, filter active/leavers/department, add, edit (sensitive fields are
+  blank on the form: blank keeps what's saved), upload documents (PDF/JPG/PNG, encrypted), and
+  **Archive as leaver**. **Home** shows reminders: probation ending within 30 days, right to
+  work expiring or a follow-up check due within 60 days, contracts ending within 60 days.
+- **Delete permanently** (leavers only, super admins): type the full name. Blocked while payroll
+  records must be kept: 3 years after the end of the tax year (5 April) of the last payslip.
+  The page shows the date it becomes possible.
+- **Payroll**: choose the month (or week) and payment date; every active employee paid at that
+  frequency gets a draft payslip pre-filled from last time. Enter tax and NI **by hand from
+  Basic PAYE Tools or your payroll provider**; the app adds up gross, deductions and net, keeps
+  year-to-date totals (6 April – 5 April), and can cross-check your software's net pay. **Approve
+  and lock** locks every payslip; corrections are an **adjustment payslip**. Download the PDF,
+  email it (optionally password-protected; tell the employee the password separately), and
+  export the summary (CSV or Excel) for the accountant.
+- **Letters**: from an employee, **Generate letter** (employment or salary confirmation,
+  reference, leaver confirmation), tick "Include salary", add an addressee and purpose, preview,
+  then generate the PDF and Word on letterhead with a reference (HR-LTR-2026-0001). The wording
+  is in **Templates → HR letters**.
+
+#### Setting up the HR encryption key (once per environment)
+
+1. Generate a key on the server, in that environment's folder:
+   `docker compose run --rm --no-deps web python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
+2. Put it in that environment's `.env` as `HR_ENCRYPTION_KEY=...` (dev and production get
+   **different** keys), and save it in your password manager **straight away**: without it the
+   HR data and its backups can't be read.
+3. Create the backup passphrase file (a long random phrase), readable only by root:
+   `openssl rand -base64 48 > .hr-backup-passphrase && chmod 600 .hr-backup-passphrase`
+   (in `/opt/homiely-insights` or `/opt/homiely-dev`). Save this passphrase in the password
+   manager too: it's needed to restore HR from a backup.
+4. Restart: `docker compose up -d`. HR Management then works.
+
+Never put either secret in git, an email or a chat. To rotate the key later: put the new key in
+HR_ENCRYPTION_KEY and the old one in HR_ENCRYPTION_OLD_KEYS (old data stays readable).
+
+#### Backups and restores of HR data
+
+The nightly backup writes the business data as before (without HR), plus `hr.dump.enc` and
+`hr-files.tar.gz.enc`, encrypted with the passphrase file **before** anything is copied to Google
+Drive. If the passphrase file is missing, HR is left out and you're emailed.
+`scripts/restore.sh` decrypts and restores them when the passphrase file is present
+(`--no-hr` leaves HR out). A dev refresh from production never copies HR data. To check a
+backup's HR part by hand:
+`openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass file:.hr-backup-passphrase -in hr.dump.enc | docker compose exec -T db pg_restore --list | head`
+
 ### Settings (account menu; admins and super admins only)
 
 Open it from your initials in the top right → **Settings**.

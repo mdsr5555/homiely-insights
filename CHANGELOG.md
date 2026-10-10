@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- HR Management (phase 1), a separate module (app/hr, schema "hr", migration 0037), super
+  admins only (hr_* permissions ready for an HR manager role): employees with encrypted
+  sensitive fields (date of birth, NI, bank details, right-to-work reference) masked on screen
+  with logged Reveal, encrypted documents, reminders, archive and a retention-blocked hard
+  delete; payroll runs with hand-entered tax and NI, totals, net and YTD checks, approve and
+  lock, adjustment payslips, payslip PDF, email with optional password, summary CSV/Excel;
+  employer letters (four templates on the Templates page, PDF and Word, references, log). An
+  access log of every view and change. Backups write HR only encrypted (hr.dump.enc,
+  hr-files.tar.gz.enc); restore decrypts it; dev refreshes leave it out. New settings:
+  HR_ENCRYPTION_KEY, HR_ENCRYPTION_OLD_KEYS, HR_UPLOAD_DIR, HR_BACKUP_PASSPHRASE_FILE. New
+  dependency: pypdf.
+
 - Reports: main menu is now Stock · Products · Orders · Shipments · Returns · Reports. Reports
   (super admins and admins) has Amazon, eBay and TikTok Shop reports; eBay and TikTok say
   Coming soon. Amazon reports has eight tabs with their own addresses; Profit & Loss is built,

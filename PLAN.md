@@ -880,3 +880,64 @@ settlement payout with the money lines in its window and currency plus reserve m
 Open points: COGS counts units shipped (refunded units are not added back to stock value);
 Amazon fees are shown as posted (VAT on fees isn't separated); events Amazon posts without a
 date (service fees) take the day they were read for.
+
+## 17. HR Management (10 October 2026)
+
+A separate module, like a marketplace channel: package `app/hr/` (models, crypto, files,
+audit, employees, payroll, letters, routes, schema), templates under `templates/hr/`, and its
+own PostgreSQL schema `hr` (migration 0037; an attached database in SQLite tests). The core
+knows it only through its router, its permissions and its letter templates on the Templates
+page. Account menu → **HR Management**, super admins only for now.
+
+**Permissions** (services/accounts.py): `hr_view`, `hr_edit`, `hr_reveal`, `hr_payroll`,
+`hr_letters`, `hr_delete`, all `{super_admin}` today. An "HR manager" role later = add the role
+to these sets (e.g. all but `hr_delete`); every page and action already checks its own one.
+
+**Data protection.** Sensitive fields (date of birth, NI number, bank account name, sort code,
+account number, right-to-work document reference) are `EncryptedText` columns (Fernet with
+HR_ENCRYPTION_KEY; HR_ENCRYPTION_OLD_KEYS for rotation): only ciphertext in the database and its
+dumps. HR files (documents, issued letters) are encrypted on disk in HR_UPLOAD_DIR (default
+`<UPLOAD_DIR>/hr`). The screen masks them (NI QQ ** ** ** C, **-**-56, ****5678, **/**/1990);
+Reveal is a logged POST. `hr.access_log` records every view, list, change (field names, never
+sensitive values), reveal, download, payroll and letter action. Backups: the main dump excludes
+schema `hr` and the uploads archive excludes `hr/`; HR is written only as `hr.dump.enc` and
+`hr-files.tar.gz.enc` (openssl AES-256-CBC, PBKDF2 600,000 iterations, passphrase from
+HR_BACKUP_PASSPHRASE_FILE). No passphrase: HR is left out and the super admins are alerted.
+Restore decrypts on the server (`--no-hr` to skip); dev refreshes always use `--no-hr`, and
+sanitize_copy removes any HR rows. **Retention**: leavers are archived. Hard delete (hr_delete):
+archived only, typing the full name, and not before the day after 5 April of the third year
+after the tax year of the last payslip (`employees.deletable_from`), shown on the page.
+
+**Phase 1 (built).** Employees (personal, employment, pay, right to work; list with search and
+active/leaver/department filters; add, edit, archive; documents; reminders: probation within 30
+days, right to work expiring or follow-up due within 60 days, contract end within 60 days;
+activity log). Payroll: pay runs (monthly or weekly) pre-filled from the last payslip or pay
+details; earnings, deductions and employer-cost lines; tax and NI entered by hand from Basic PAYE
+Tools or the provider; totals, net = gross − deductions, optional cross-check against the
+software's net; YTD for the UK tax year; approve and lock; adjustment payslips; PDF; email with
+optional AES-256 password (pypdf), dev redirect as usual, send recorded; summary with CSV/Excel.
+Letters: four templates (employment, salary, reference, leaver) versioned in `hr.letter_templates`
+and edited on the Templates page; generated from an employee with options, addressee and purpose;
+preview; PDF and DOCX on letterhead with the signatory; reference HR-LTR-YYYY-NNNN; issued letters
+logged and kept (encrypted).
+
+**Phase 2 (designed, not built).**
+- *Leave and absence.* Tables `hr.leave_years` (employee, leave year start, entitlement in hours
+  and days, carry-over in/out, adjustments), `hr.leave_requests` (type: holiday, unpaid,
+  compassionate, parental; dates, half days, hours, status requested/approved/declined/cancelled,
+  approver, comments) and `hr.absences` (sickness and other: dates, reason, fit note document,
+  SSP qualifying days, return-to-work notes). Entitlement: UK statutory 5.6 weeks pro-rata:
+  5.6 × contracted days per week (capped at 28 days), or 12.07% of hours worked for irregular-
+  hours and part-year workers (leave year from 1 April 2024 rules), with a company leave year
+  setting and bank holidays included or extra. Carry-over: up to a set number of days (and the
+  statutory cases: sickness, family leave). Balances = entitlement + carried − taken − booked.
+  Approvals by the line manager (Employee.line_manager) or HR, with email notices. Team
+  calendar: a month view of approved leave and absences, filterable by department, with
+  conflicts flagged. Sickness feeds the payslip as SSP suggestions (still entered by hand) and
+  Bradford-factor style reporting.
+- *Employee self-service.* A new role `employee` (no core permissions; `hr_self` only),
+  linked through Employee.user_id. Pages under `/me`: their own payslips (PDF, logged), their
+  letters, their leave balance and requests, and requests for a letter (which HR approves and
+  issues). Every query is scoped to `employee.user_id == current user`, with tests that one
+  employee can never read another's records. Sensitive fields stay masked for them too, with
+  their own reveal.
