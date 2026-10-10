@@ -848,3 +848,6 @@ filter and sales-stub classification. Preserve all sales and mappings. Current
 server token owner verified as homiely; historical records explain larger stored
 counts. No new migration. Dev deployment followed by one successful Sync Listings
 remains a server review step.
+
+
+Dev-only unmapped eBay reset: preview/archive/remove unmapped variations and queue a fresh listing snapshot while retaining confirmed mappings and sales. Active summary excludes historical records. See docs/EBAY_SYNC_REVIEW.md for backup and reset commands. No new migration.

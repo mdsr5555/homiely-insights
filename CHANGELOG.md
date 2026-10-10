@@ -637,3 +637,6 @@ Foundation and inventory sync.
   marketplace; SKUs are grouped into variants by ASIN (`- Fr` SKUs are French listings);
   marketplaces with no stock are hidden.
 - Fixed: `alembic upgrade head` failing with "No module named 'app'".
+
+
+Dev-only unmapped eBay reset: preview/archive/remove unmapped variations and queue a fresh listing snapshot while retaining confirmed mappings and sales. Active summary excludes historical records. See docs/EBAY_SYNC_REVIEW.md for backup and reset commands. No new migration.

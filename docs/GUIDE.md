@@ -1908,3 +1908,6 @@ to review old sales references or removed variations, or All records to see
 every stored record. Historical mappings still contribute to sales reporting.
 After deploying the active-view correction, Sync Listings once to reconcile
 existing active flags; do not delete history or reconnect the verified seller.
+
+
+Dev-only unmapped eBay reset: preview/archive/remove unmapped variations and queue a fresh listing snapshot while retaining confirmed mappings and sales. Active summary excludes historical records. See docs/EBAY_SYNC_REVIEW.md for backup and reset commands. No new migration.

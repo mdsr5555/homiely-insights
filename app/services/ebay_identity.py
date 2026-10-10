@@ -18,6 +18,24 @@ def variation_identity(attributes, legacy_id=None):
     return hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
 
 
+def restore_reset_references(db, account_id):
+    """Reconnect archived sales only to the same item and exact variation identity."""
+    from app.ebay_models import EbayIdentityArchive, EbayListing, EbayVariation, EbayOrderLine
+    current = {(item_id, variation.identity): variation.id for variation, item_id in db.execute(
+        select(EbayVariation, EbayListing.item_id).join(EbayListing).where(EbayListing.account_id == account_id))}
+    for archive in db.scalars(select(EbayIdentityArchive)):
+        data = json.loads(archive.snapshot)
+        if data.get('operation') != 'reset_unmapped_listings' or data.get('account_id') != account_id:
+            continue
+        items = {row['id']: row['item_id'] for row in data['listings']}
+        replacement = {row['id']: current.get((items[row['listing_id']], row['identity'])) for row in data['variations']}
+        for line in data['order_lines']:
+            target = replacement.get(line['variation_id'])
+            if target:
+                db.execute(update(EbayOrderLine).where(EbayOrderLine.id == line['id'],
+                    EbayOrderLine.variation_id.is_(None)).values(variation_id=target))
+
+
 def consolidate(connection, apply=False):
     """Caller owns transaction. Never infer identity from SKU or cross accounts.
 

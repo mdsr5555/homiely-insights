@@ -282,6 +282,34 @@ def test_active_page_counts_listings_separately_and_preserves_history(db,configu
     assert '49 active listings &middot; 97 variations' in logged_in.get('/ebay?page=2').text
     assert variants[0].mapping.product_id==p.id and listing.synced_at is None
     assert db.scalar(select(func.count()).select_from(EbayVariation))==99
+    assert 'Active variations: 0 linked' in page and '97 unmapped' in page
+
+def test_dev_reset_archives_unmapped_preserves_sales_mappings_and_queues_refresh(db,configured,monkeypatch):
+    from scripts.ebay_reset_listings import reset
+    from app.ebay_models import EbayIdentityArchive, EbayListing
+    monkeypatch.setattr(get_settings(),'app_env','dev')
+    a=account(db);p=product(db)
+    retained,known=map_listing(db,a,p,item='keep')
+    ebay.import_order(db,a,order_data());db.commit()
+    line=db.scalar(select(EbayOrderLine));old_id=line.variation_id
+    assert reset(db,a.id)['unmapped_variations']==1
+    assert line.variation_id==old_id and db.get(EbayVariation,old_id)
+    result=reset(db,a.id,apply=True);db.commit();db.expire_all()
+    assert result['archived_sales_references']==1
+    assert db.get(EbayVariation,old_id) is None and db.get(EbayOrderLine,line.id).net==10
+    assert db.get(EbayOrderLine,line.id).variation_id is None
+    assert known.mapping.product_id==p.id and db.get(EbayListing,retained.id).status=='inactive'
+    assert json.loads(db.scalar(select(EbayIdentityArchive)).snapshot)['order_lines']==[dict(id=line.id,variation_id=old_id)]
+    assert db.scalar(select(EbaySyncRun)).kind=='listings'
+    assert db.scalar(select(func.count()).select_from(EbayOrder))==1
+    with pytest.raises(ValueError,match='pending syncs'):reset(db,a.id,apply=True)
+    ebay.upsert_listing(db,a,dict(item_id='123',title='Fresh listing',sku='EBAY-SKU',status='active'));db.flush()
+    from app.services.ebay_identity import restore_reset_references
+    restore_reset_references(db,a.id);db.commit();db.expire_all()
+    assert db.get(EbayOrderLine,line.id).variation_id is not None
+    assert db.get(EbayOrderLine,line.id).net==10
+    monkeypatch.setattr(get_settings(),'app_env','prod')
+    with pytest.raises(ValueError,match='only in APP_ENV=dev'):reset(db,a.id,apply=True)
 
 def test_sales_stubs_do_not_activate_variations_and_refresh_preserves_mapping(db,configured):
     a=account(db);p=product(db)

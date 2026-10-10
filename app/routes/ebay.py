@@ -104,8 +104,8 @@ def page(request:Request,q:str='',linked:str='',status:str='active',page:int=1,d
         pending={(r.account_id,r.kind) for r in db.scalars(select(EbaySyncRun).where(EbaySyncRun.status.in_(['queued','running'])))},
         runs=list(db.scalars(select(EbaySyncRun).order_by(EbaySyncRun.id.desc()).limit(10))),
         summaries={r.id:json.loads(r.summary or '{}') for r in db.scalars(select(EbaySyncRun).where(EbaySyncRun.summary.is_not(None)).order_by(EbaySyncRun.id.desc()).limit(10))},
-        mapped=db.scalar(select(func.count()).select_from(EbayMapping).where(EbayMapping.product_id.is_not(None))),
-        unmapped=db.scalar(select(func.count()).select_from(EbayMapping).where(EbayMapping.product_id.is_(None))),
+        mapped=db.scalar(select(func.count()).select_from(EbayMapping).join(EbayVariation).join(EbayListing).where(EbayListing.status=='active',EbayVariation.active.is_(True),EbayMapping.product_id.is_not(None))),
+        unmapped=db.scalar(select(func.count()).select_from(EbayMapping).join(EbayVariation).join(EbayListing).where(EbayListing.status=='active',EbayVariation.active.is_(True),EbayMapping.product_id.is_(None))),
         ambiguous=list(db.scalars(select(EbayOrderLine).where(EbayOrderLine.ambiguous.is_(True)).options(selectinload(EbayOrderLine.order)).limit(25))),
         products=list(db.scalars(select(ProductVariant).where(ProductVariant.status!='archived').order_by(ProductVariant.master_sku)))))
 

@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from app.config import get_settings
 from app.ebay_models import EbayAccount, EbayListing, EbayVariation, EbayMapping, EbayOrder, EbayOrderLine, EbaySyncRun, EbayConfiguration
 from pydantic import SecretStr
-from app.services.ebay_identity import variation_identity
+from app.services.ebay_identity import variation_identity, restore_reset_references
 
 log = logging.getLogger(__name__)
 INVENTORY_SCOPE = 'https://api.ebay.com/oauth/api_scope/sell.inventory.readonly'
@@ -425,6 +425,7 @@ def sync(db, run, client=None):
                     row.status='inactive'
                     for v in row.variations:v.active=False
                     summary['updated']+=1
+            db.flush();restore_reset_references(db,account.id)
             account.listings_synced_at=now
         else:
             earliest=now.replace(year=now.year-2) if not (now.month==2 and now.day==29) else now.replace(year=now.year-2,day=28)

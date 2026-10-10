@@ -167,3 +167,32 @@ once and wait for success. This reconciles active flags already stored before
 the correction. The active listing count should match the latest snapshot; 49 is
 not hardcoded. No new migration, cleanup, OAuth reset or keyset change is needed.
 Existing migration 0035 remains required. Production is unchanged.
+
+
+## Requested fresh dev listing reset
+
+The active linked/unmapped summary now excludes historical and inactive variations.
+To remove all unmapped variations for connection 1 and queue a fresh listing sync:
+
+```bash
+cd /opt/homiely-dev
+git fetch origin dev
+git checkout --detach origin/dev
+docker compose build web worker
+docker compose stop web worker
+bash scripts/backup.sh dev
+docker compose run --rm -T --no-deps web python -m scripts.ebay_reset_listings --account-id 1
+docker compose run --rm -T --no-deps web python -m scripts.ebay_reset_listings --account-id 1 --apply
+docker compose up -d --force-recreate web worker
+```
+
+Stop if the backup or preview fails. The command rejects production and pending
+sync jobs. It removes only unmapped variations for the selected account, archives
+original rows and sales associations, retains confirmed mappings, orders and
+quantities, removes empty listings, marks retained listings inactive until verified,
+and queues one fresh listing sync without making API calls itself. No new migration.
+Existing migration 0035 supplies the archive. After successful sync, exact item and
+variation identities reconnect archived sales associations; unmatched historical
+references remain archived. Sales sync can subsequently create historical references,
+but these do not enter active totals. The listing count comes from eBay, not a fixed
+49; multi-variation listings may yield more than 49 variations.
