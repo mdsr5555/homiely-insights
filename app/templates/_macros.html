@@ -32,20 +32,25 @@
 {% endif %}
 {% endmacro %}
 
-{# The SKU's Amazon image in a square, or a placeholder if there's none (or it fails). #}
+{# The SKU's image in a square, or the grey placeholder if there's none (or it fails). #}
 {% macro sku_image(sku, size) -%}
-<div class="{{ size }} shrink-0 rounded-lg bg-white border border-slate-200 flex items-center justify-center overflow-hidden text-slate-300">
-  {% set image=sku.master_product.image_urls[0] if sku.catalogue_only and sku.master_product.image_urls else sku.image_url %}
+{{ thumb(sku.master_product.image_urls[0] if sku.catalogue_only and sku.master_product.image_urls else sku.image_url, size) }}
+{%- endmacro %}
+
+{# Any product thumbnail: the image in a square, or a neutral grey box of the same size and
+   shape when there's no image (or it fails to load), so lists stay aligned. #}
+{% macro thumb(image, size, alt="") -%}
+<div class="{{ size }} shrink-0 rounded-lg border border-slate-200 flex items-center justify-center overflow-hidden {{ 'bg-white' if image else 'bg-slate-100' }} text-slate-400" data-thumb>
   {% if image %}
-  <img src="{{ image }}" alt="" loading="lazy" referrerpolicy="no-referrer" class="w-full h-full object-contain"
-       onerror="this.replaceWith(this.nextElementSibling.content.cloneNode(true))">
+  <img src="{{ image }}" alt="{{ alt }}" loading="lazy" referrerpolicy="no-referrer" class="w-full h-full object-contain"
+       onerror="this.parentElement.classList.replace('bg-white','bg-slate-100');this.replaceWith(this.nextElementSibling.content.cloneNode(true))">
   <template>{{ placeholder_icon() }}</template>
   {% else %}{{ placeholder_icon() }}{% endif %}
 </div>
 {%- endmacro %}
 
 {% macro placeholder_icon() -%}
-<svg viewBox="0 0 24 24" class="w-1/2 h-1/2" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 17-5-5-9 8"/></svg>
+<svg viewBox="0 0 24 24" class="w-1/2 h-1/2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true" data-placeholder><path d="M21 7.5 12 3 3 7.5v9L12 21l9-4.5v-9Z"/><path d="m3 7.5 9 4.5 9-4.5"/><path d="M12 12v9"/></svg>
 {%- endmacro %}
 
 {# Square image (or placeholder), seller SKU (bold), Amazon title (grey, one line), then
