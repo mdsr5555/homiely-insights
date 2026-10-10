@@ -32,7 +32,13 @@ def add_jobs(scheduler, settings: Settings, now: datetime) -> list[str]:
     scheduler.add_job(jobs.sync_sales, "cron", hour=6, minute=0, id="sync_sales")
     # Returns (UK and FR) for the last 45 days, every morning.
     scheduler.add_job(jobs.sync_returns, "cron", hour=6, minute=30, id="sync_returns")
-    return ["sync_listings", "sync_inventory", "sync_sales", "sync_returns"]
+    # Money for the Profit & Loss report: financial events, settlements, fee estimates.
+    from worker import finance_jobs
+    scheduler.add_job(finance_jobs.sync_finances, "cron", hour=7, minute=0, id="sync_finances")
+    scheduler.add_job(finance_jobs.sync_settlements, "cron", hour=7, minute=20, id="sync_settlements")
+    scheduler.add_job(finance_jobs.sync_fee_estimates, "cron", hour=7, minute=40, id="sync_fee_estimates")
+    return ["sync_listings", "sync_inventory", "sync_sales", "sync_returns", "sync_finances", "sync_settlements",
+            "sync_fee_estimates"]
 
 
 def run_once() -> bool:

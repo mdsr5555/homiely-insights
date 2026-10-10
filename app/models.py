@@ -1252,6 +1252,11 @@ class CompanyProfile(Base):
     website: Mapped[str | None] = mapped_column(String(500))
     signatory_name: Mapped[str | None] = mapped_column(String(200))
     signatory_title: Mapped[str | None] = mapped_column(String(200))
+    # VAT, for reports: sales and refunds are shown excluding VAT at these rates (percent)
+    # when the company is VAT-registered.
+    vat_registered: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    vat_rate_uk: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("20"), server_default="20")
+    vat_rate_fr: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("20"), server_default="20")
     updated_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
@@ -1504,5 +1509,23 @@ class ProductGroup(Base):
     name: Mapped[str] = mapped_column(String(100))
     normalised_name: Mapped[str] = mapped_column(String(100), unique=True)
 
+class ProductCost(Base):
+    """A master product's landed unit cost in GBP from a date (Reports → Product costs). A
+    period uses the cost valid at the time: the newest one effective on or before the day."""
+    __tablename__ = "product_costs"
+    __table_args__ = (UniqueConstraint("variant_id", "effective_from", name="uq_product_cost_variant_date"),
+                      CheckConstraint("unit_cost_gbp >= 0", name="product_cost_not_negative"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    variant_id: Mapped[int] = mapped_column(ForeignKey("product_variants.id", ondelete="CASCADE"), index=True)
+    unit_cost_gbp: Mapped[Decimal] = mapped_column(Numeric(12, 4))
+    effective_from: Mapped[dt.date] = mapped_column(Date)
+    notes: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[str | None] = mapped_column(String(320))
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    variant: Mapped[ProductVariant] = relationship()
+
+
 # Register independent channel models with the shared metadata.
 from app import ebay_models  # noqa: E402,F401
+from app import amazon_finance_models  # noqa: E402,F401

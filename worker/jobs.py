@@ -628,15 +628,29 @@ JOBS: dict[str, Callable[[], bool]] = {
 }
 
 
+def _finance_jobs() -> dict[str, Callable[[], bool]]:
+    from worker import finance_jobs  # imports this module's _run_job
+
+    return {
+        "sync_finances": finance_jobs.sync_finances,  # daily: the last 7 days of Amazon money data
+        "backfill_finances": finance_jobs.backfill_finances,  # by hand, once: up to 24 months (an hour or two)
+        "sync_settlements": finance_jobs.sync_settlements,  # daily: settlement reports (last 90 days)
+        "sync_fee_estimates": finance_jobs.sync_fee_estimates,  # daily: fee estimates for recent orders
+    }
+
+
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     args = sys.argv[1:]
-    takes_number = ("backfill_sales", "backfill_returns")
+    JOBS.update(_finance_jobs())
+    takes_number = ("backfill_sales", "backfill_returns", "backfill_finances")
     if not args or args[0] not in JOBS or (len(args) > 1 and args[0] not in takes_number) or len(args) > 2:
         sys.exit(f"Usage: python -m worker.jobs [{'|'.join(JOBS)}]   (backfill_sales takes an optional number of "
-                 "years, 1-5; backfill_returns an optional number of months, default 12)")
+                 "years, 1-5; backfill_returns an optional number of months, default 12; backfill_finances months, default 24)")
     if args[0] == "backfill_sales" and len(args) == 2:
         sys.exit(0 if backfill_sales(int(args[1])) else 1)
     if args[0] == "backfill_returns" and len(args) == 2:
         sys.exit(0 if backfill_returns(int(args[1])) else 1)
+    if args[0] == "backfill_finances" and len(args) == 2:
+        sys.exit(0 if JOBS["backfill_finances"](int(args[1])) else 1)
     sys.exit(0 if JOBS[args[0]]() else 1)
