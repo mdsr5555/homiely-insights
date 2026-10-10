@@ -52,7 +52,7 @@ HTTPS for both is the edge proxy's job (`/opt/homiely-edge`, from `deploy/edge`)
 
 | What | Command |
 |---|---|
-| Add people (normal way) | In the app: Settings → Users → Invite |
+| Add people (normal way) | In the app: Access Management → Users → Invite |
 | Create a login or reset a password from the server (first account, or if nobody can log in) | `docker compose exec web python -m scripts.create_user you@example.com --name "Your Name"` (new accounts are super admins unless you add `--role admin` or `--role inventory_manager`) |
 | Change someone's role from the server | `docker compose exec web python -m scripts.set_role someone@example.com admin` (or `super_admin`, `inventory_manager`) |
 | Run an inventory sync now | `docker compose exec worker python -m worker.jobs sync_inventory` |

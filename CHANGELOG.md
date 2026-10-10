@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- Access Management (account menu): **Users** (moved from Settings; old links redirect) and
+  **Roles & permissions**, a table drawn from the one list of permissions the app enforces
+  (app/services/permissions.py, dotted names such as orders.cancel or hr.reveal_sensitive).
+  Every page and button checks a permission, never a role name, and tests/test_access.py checks
+  every route for every role. Five roles: Read-only, HR (new, migration 0038; HR Management
+  only, starting there after login), Inventory manager, Admin, Super admin. Changes for
+  existing roles: Read-only no longer sees Products, Returns or Tags; Admins lose Settings
+  (logo, Amazon sync) and gain HR Management read-only (masked) and their own Users tab.
+- HR Management for staff in any country (migration 0039): country of employment, pay
+  currency, employee or contractor, payment method, national and tax IDs and international
+  bank details (encrypted); UK-only fields and right-to-work reminders only for UK staff;
+  payslips in the employee's currency with generic lines outside the UK; year to date by each
+  country's tax year (configurable; Pakistan 1 July); summary totals per currency with a GBP
+  equivalent at the run's exchange rates; letters in the employee's currency without UK-only
+  wording.
+- Templates: every template is a collapsed panel grouped Agreements / HR letters, showing when
+  and by whom it was last edited; the HR letter templates moved here from HR Management.
+- The Supplier and Freight Forwarder Agreements no longer print "Standard terms version"; the
+  version stays in the order's activity and on the Templates page.
+
 - HR Management (phase 1), a separate module (app/hr, schema "hr", migration 0037), super
   admins only (hr_* permissions ready for an HR manager role): employees with encrypted
   sensitive fields (date of birth, NI, bank details, right-to-work reference) masked on screen

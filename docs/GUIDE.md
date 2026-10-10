@@ -652,7 +652,7 @@ Carton details are optional on orders and never block the agreement. Missing det
 
 Shipping wording covers EXW collection, EXW with free delivery to the nominated forwarder in China, and FOB at the named port. Shipping responsibilities repeats the same wording. Balance due controls the payment sentence (Before shipment by default, Against copy of B/L, or On delivery); Balance paid on is the actual date. Migration 0025 saves a new shipping terms version, retaining other clauses and historical versions.
 
-### Suppliers (account menu; every role can view)
+### Suppliers (account menu; every role but HR can view)
 
 Your initials (top right) → **Suppliers**. One list of **goods suppliers** (who make the
 products) and **freight forwarders** (who ship them). Filter by type, search by name,
@@ -666,7 +666,7 @@ their **designation**. Goods
 suppliers no longer have a default currency or production days: new orders start in USD and
 you enter production lead time on the order; the expected ready date is calculated.
 
-Everyone can view the list; everyone but **Read-only** accounts can add and edit suppliers.
+Read-only accounts can view the list; inventory managers, admins and super admins can add and edit suppliers.
 Admins and super admins can **deactivate** one: it
 stays on its old orders but can't be chosen for new ones (**Reactivate** brings it back).
 Only super admins can **delete** a supplier, and only one that no order or shipment uses;
@@ -679,7 +679,7 @@ supplier in their colour; tap one, or use the **Tags** filter, to see suppliers 
 ticked tags (both types). **Sort** by name (A–Z) or most recently added. Tag changes are
 recorded in the supplier's activity, shown at the bottom of its form.
 
-### Tags (account menu; every role can view)
+### Tags (account menu; inventory managers, admins and super admins)
 
 Your initials (top right) → **Tags**: every tag in one list, in its colour, with how many
 goods suppliers and freight forwarders use it (tap a count to see them). Everyone who can edit
@@ -739,7 +739,7 @@ SKUs under Products → Review Links.
 The VAT settings (VAT-registered, UK and FR rates, both 20% by default) are in **Settings →
 Company profile**.
 
-### Returns (every role)
+### Returns (admins and super admins)
 
 Amazon customer returns for **UK and France** (FBA and FBM), synced every morning; France is
 included even while its stock and sales aren't shown. No buyer details are kept (no name,
@@ -845,41 +845,67 @@ taken back out.
 
 ### Templates (account menu; super admins edit, admins view)
 
-The agreement templates: **Supplier Agreement** and **Freight Forwarder Agreement**. Each has
-its standard clauses (one point per line; a line starting with "- " is a sub-point; freight
-clauses can use {route}), **Save as a new version** (super admins), **Preview (sample PDF)**,
-which shows a sample agreement with the text in the form whether saved or not, and a
-**Version history**: who changed which clauses and when, with the old and new wording. New
-agreements use the latest version; ones already made keep theirs and print their version.
-(These used to be Settings → Agreement terms; old links go here.)
+Every template is a panel, closed until you open it, in two groups: **Agreements** (Supplier
+Agreement, Freight Forwarder Agreement) and **HR letters** (employment confirmation, salary
+confirmation, reference, leaver confirmation). Each panel's header shows the template's name,
+when and by whom it was last edited, and its version. Open it to see the text, **Save as a new
+version** (super admins), **Preview (sample PDF)**, which shows a sample with the text in the
+form whether saved or not, and the **Version history** (for agreements: who changed which
+clauses and when, with the old and new wording).
 
-### HR Management (account menu; super admins only)
+Agreement clauses: one point per line; a line starting with "- " is a sub-point; freight
+clauses can use {route}. New agreements use the latest version; ones already made keep theirs
+(the version is noted in the order's activity, not printed on the agreement). HR letters: one
+paragraph per line, with placeholders such as {name}, {salary} (in the employee's pay
+currency), {employed} ("employed", or "engaged" for a contractor) and {deductions} ("National
+Insurance" in the UK, "other statutory deductions" elsewhere); the page lists them all.
 
-Employees, payslips and employer letters, in their own module. Everything sensitive is
-protected: date of birth, NI number, bank details and right-to-work document references are
-**encrypted** in the database (and so in every backup), HR files are encrypted on disk, and
-these values are **masked** on screen (NI **QQ ** ** ** C**) until you click **Reveal**. Every
-view, change, reveal and download is written to the **access log** (who, when, what; never the
-values themselves); each employee page shows its own.
+### HR Management (account menu; HR and super admins; admins read-only)
+
+Employees, payslips and employer letters, in their own module, for staff in **any country**.
+Everything sensitive is protected: date of birth, national ID and tax ID, NI number, bank
+details and right-to-work document references are **encrypted** in the database (and so in
+every backup), HR files are encrypted on disk, and these values are **masked** on screen (NI
+**QQ ** ** ** C**, IBAN ****6702) until someone allowed to clicks **Reveal**. Every view,
+change, reveal and download is written to the **access log** (who, when, what; never the values
+themselves); each employee page shows its own.
+
+Who can do what: the **HR** role and super admins do everything here (only super admins delete
+leavers). **Admins** can look but not change: sensitive values stay masked with no Reveal, and
+they can't open documents, issued letters or payslip PDFs.
 
 - **Employees**: search, filter active/leavers/department, add, edit (sensitive fields are
   blank on the form: blank keeps what's saved), upload documents (PDF/JPG/PNG, encrypted), and
-  **Archive as leaver**. **Home** shows reminders: probation ending within 30 days, right to
-  work expiring or a follow-up check due within 60 days, contracts ending within 60 days.
+  **Archive as leaver**. Each has a **country of employment**, a **pay currency** (GBP, PKR,
+  EUR, USD…) and is an **employee or a contractor**. Everyone has a full local address, phone,
+  emergency contact, national ID (e.g. CNIC) and tax ID (both optional), bank name, account
+  holder, payment method (bank transfer, Wise, other) and, outside the UK, account number or
+  IBAN and SWIFT/BIC. The **UK-only** details (tax code, NI number and category, student loan,
+  pension and tax relief, sort code and account number, right-to-work check and follow-ups)
+  appear only when the country is the United Kingdom; elsewhere they're hidden and not needed.
+  **Home** shows reminders: probation ending within 30 days, right to work expiring or a
+  follow-up check due within 60 days (UK employees only), contracts ending within 60 days.
 - **Delete permanently** (leavers only, super admins): type the full name. Blocked while payroll
-  records must be kept: 3 years after the end of the tax year (5 April) of the last payslip.
-  The page shows the date it becomes possible.
+  records must be kept: 3 years after the end of the tax year of the last payslip (the tax
+  year of the employee's country). The page shows the date it becomes possible.
 - **Payroll**: choose the month (or week) and payment date; every active employee paid at that
-  frequency gets a draft payslip pre-filled from last time. Enter tax and NI **by hand from
-  Basic PAYE Tools or your payroll provider**; the app adds up gross, deductions and net, keeps
-  year-to-date totals (6 April – 5 April), and can cross-check your software's net pay. **Approve
-  and lock** locks every payslip; corrections are an **adjustment payslip**. Download the PDF,
-  email it (optionally password-protected; tell the employee the password separately), and
-  export the summary (CSV or Excel) for the accountant.
+  frequency gets a draft payslip, **in their own currency**, pre-filled from last time. UK
+  employees have PAYE, NI, pension and student loan lines: enter tax and NI **by hand from
+  Basic PAYE Tools or your payroll provider**. Everyone else has generic lines (income tax,
+  social security, pension, advance repayment, other) from your local adviser; contractors
+  are paid gross. The app adds up gross, deductions and net, keeps year-to-date totals for the
+  **country's tax year** (UK 6 April, Pakistan 1 July; change a country's start under **Tax
+  years by country** on the Payroll page), and can cross-check your software's net pay.
+  **Approve and lock** locks every payslip; corrections are an **adjustment payslip**. Download
+  the PDF, email it (optionally password-protected; tell the employee the password separately),
+  and export the summary (CSV or Excel) for the accountant. The summary totals **each currency
+  separately**; enter the run's exchange rates (1 GBP = how many PKR, say) under **GBP
+  equivalent** to see the whole run's gross, net and cost in pounds.
 - **Letters**: from an employee, **Generate letter** (employment or salary confirmation,
   reference, leaver confirmation), tick "Include salary", add an addressee and purpose, preview,
-  then generate the PDF and Word on letterhead with a reference (HR-LTR-2026-0001). The wording
-  is in **Templates → HR letters**.
+  then generate the PDF and Word on letterhead with a reference (HR-LTR-2026-0001). Salary is
+  in the employee's currency, and there's no UK-only wording for staff abroad. The wording is
+  in **Templates → HR letters**.
 
 #### Setting up the HR encryption key (once per environment)
 
@@ -907,7 +933,7 @@ Drive. If the passphrase file is missing, HR is left out and you're emailed.
 backup's HR part by hand:
 `openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass file:.hr-backup-passphrase -in hr.dump.enc | docker compose exec -T db pg_restore --list | head`
 
-### Settings (account menu; admins and super admins only)
+### Settings (account menu; super admins only)
 
 Open it from your initials in the top right → **Settings**.
 
@@ -916,7 +942,9 @@ Open it from your initials in the top right → **Settings**.
   title). Used as the buyer on Supplier Agreements.
 - **Logo**: upload a PNG, JPG or WebP (up to 2 MB). It replaces the word "Homiely" in the top
   bar and appears in emails. You can remove it again.
-- **Users**: invite people and manage them (see [section 4](#4-users-and-roles)).
+- **Backups**: the last backup, its size and the off-site copy.
+- Users moved to **Access Management** (see [section 4](#4-users-and-roles)); old links to
+  Settings → Users go there.
 - **Amazon sync**: the date your sales history starts on, and the last 10 sync runs, with any
   error messages.
 
@@ -1009,24 +1037,103 @@ The 60 and 90 can be changed with `LEAD_TIME_DAYS` and `TARGET_COVER_DAYS` in `.
 
 ## 4. Users and roles
 
-### The four roles
+### The five roles
 
-| Role | Can do |
+Open your **initials** (top right) → **Access Management**. It has two tabs: **Users** (admins
+and super admins) and **Roles & permissions** (everyone), a table of exactly what each role
+may do. The app checks those same permissions on every page and button, so the table is
+always right; a hidden button is also refused by the server if someone tries it anyway.
+
+| Role | In short |
 |---|---|
-| **Super admin** | Everything, including managing other super admins, approving password resets, moving an order's status in any direction, deleting orders, shipments and suppliers, and the company profile. |
-| **Admin** | Everything except: creating, renaming, changing, disabling or deleting super admins (or making anyone a super admin); moving an order's status backwards; deleting orders, shipments or suppliers; the company profile. Admins can change prices, currency, supplier, incoterm and payments after an order is submitted, cancel orders and shipments, and deactivate suppliers. |
-| **Inventory manager** | Run the whole process on any order (and add and edit tags): start it, Move to production and Submit, Mark ready for shipment, create and edit shipments, mark destinations received (shipments and DDP deliveries), and Mark as completed; edit orders (including DDP delivery destinations) and attach files; add and edit suppliers; open SKU pages. Once an order is submitted they see its unit prices, fees, currency, supplier, incoterm, deposit and payment dates read-only (and can't add or remove SKUs). They don't see the **Products** tab, and can't cancel or delete orders or shipments, use Change status, remove attachments, deactivate or delete suppliers, tick "Show in Stock", archive or restore, or open Settings. These controls are hidden from them, and refused by the server even if someone tries. |
+| **Read-only** | Sees Overview, Stock, Orders, Shipments and Suppliers (and SKU, order and shipment pages). Can't change anything anywhere; no Returns, Products, Reports, HR, Templates, Tags or Settings. The server refuses any change from a Read-only account. They can't be assigned orders. |
+| **HR** | HR Management only, in full: employees, documents, revealing sensitive values, payroll and its approval, letters. No inventory, orders, reports or settings. They start on HR Management after logging in. |
+| **Inventory manager** | Overview, Stock, Orders and Shipments: the whole order and shipment process (create, edit, Move to production and Submit, Mark ready, receive, complete), except changing prices or payments after submission, cancelling, deleting or moving a status backwards. Adds and edits suppliers and tags (no deleting). No Returns, Products, Reports, HR, Templates or Settings. |
+| **Admin** | Everything an inventory manager does, plus Returns, Products, Reports (Profit & Loss and Product costs), changing prices and payments after submission, cancelling orders and shipments, Change status (forwards), deactivating suppliers, HR Management **read-only** (sensitive values stay masked, no Reveal, no documents or payslip PDFs), viewing Templates, and managing users who aren't super admins. No Settings. |
+| **Super admin** | Everything: Settings, Company profile, Backups, deleting orders, shipments, suppliers, tags and leavers, moving statuses backwards, editing Templates, password resets, and managing super admins. |
 
-| **Read-only** | Sees Overview, Stock, Shipments, Orders, Returns, Products, Suppliers and Tags (and SKU, order and shipment pages). Can't create, edit, delete or change the status of anything, anywhere, and has no Settings. No buttons for changes are shown to them, and the server refuses any change from a Read-only account whatever page it comes from. They can't be chosen to find a supplier for an order. |
+The full list (the same as Access Management → Roles & permissions):
+
+| Permission | Read-only | HR | Inventory manager | Admin | Super admin |
+|---|---|---|---|---|---|
+| **Overview** | | | | | |
+| See the Overview dashboard | ✓ | – | ✓ | ✓ | ✓ |
+| **Stock** | | | | | |
+| See Stock, In production and each SKU's page and forecast | ✓ | – | ✓ | ✓ | ✓ |
+| **Products** | | | | | |
+| See Products: the catalogue, listings and eBay | – | – | – | ✓ | ✓ |
+| Add and edit catalogue products and variants, archive and restore them | – | – | – | ✓ | ✓ |
+| Link marketplace listings to products, import listings, connect eBay | – | – | – | ✓ | ✓ |
+| Show SKUs on Overview, archive and unarchive SKUs | – | – | – | ✓ | ✓ |
+| **Orders** | | | | | |
+| See orders, their files and agreements | ✓ | – | ✓ | ✓ | ✓ |
+| Create orders | – | – | ✓ | ✓ | ✓ |
+| Edit orders, attach files, make agreements, retry Asana | – | – | ✓ | ✓ | ✓ |
+| Move to production and submit, mark ready, complete, receive deliveries | – | – | ✓ | ✓ | ✓ |
+| After submission: change prices, currency, supplier, incoterm, deposit and payment dates | – | – | – | ✓ | ✓ |
+| Complete an order although units are missing, with a reason | – | – | – | ✓ | ✓ |
+| Remove files attached to orders | – | – | – | ✓ | ✓ |
+| Cancel orders | – | – | – | ✓ | ✓ |
+| Change an order's status forwards by hand | – | – | – | ✓ | ✓ |
+| Move an order's status backwards, or reopen a cancelled order | – | – | – | – | ✓ |
+| Change status with "Override for testing" (makes a TEST order) | – | – | – | – | ✓ |
+| Delete an order at any status, with its shipments | – | – | – | – | ✓ |
+| **Shipments** | | | | | |
+| See shipments, tracking, files and agreements | ✓ | – | ✓ | ✓ | ✓ |
+| Create shipments | – | – | ✓ | ✓ | ✓ |
+| Edit shipments, tracking and leg status, attach files, make agreements | – | – | ✓ | ✓ | ✓ |
+| Receive shipment legs into stock | – | – | ✓ | ✓ | ✓ |
+| Remove files attached to shipments | – | – | – | ✓ | ✓ |
+| Cancel shipments | – | – | – | ✓ | ✓ |
+| Delete shipments | – | – | – | – | ✓ |
+| **Returns** | | | | | |
+| See Returns | – | – | – | ✓ | ✓ |
+| **Reports** | | | | | |
+| See Reports: Amazon Profit & Loss and Product costs, and export them | – | – | – | ✓ | ✓ |
+| Edit, import and bulk-update product costs | – | – | – | ✓ | ✓ |
+| **Suppliers & Tags** | | | | | |
+| See the Suppliers list | ✓ | – | ✓ | ✓ | ✓ |
+| Add and edit suppliers | – | – | ✓ | ✓ | ✓ |
+| Deactivate and reactivate suppliers | – | – | – | ✓ | ✓ |
+| Delete a supplier no order or shipment uses | – | – | – | – | ✓ |
+| See the Tags page | – | – | ✓ | ✓ | ✓ |
+| Create and edit tags, and tag things | – | – | ✓ | ✓ | ✓ |
+| Delete tags (taken off everything) | – | – | – | – | ✓ |
+| **Templates** | | | | | |
+| See and preview the agreement and HR letter templates | – | – | – | ✓ | ✓ |
+| Edit the agreement clauses and HR letter templates | – | – | – | – | ✓ |
+| **HR** | | | | | |
+| See HR Management: employees (sensitive values masked), letters issued, access log | – | ✓ | – | ✓ | ✓ |
+| Add, edit, archive and restore employees; upload and delete documents | – | ✓ | – | – | ✓ |
+| Open employee documents and issued letters | – | ✓ | – | – | ✓ |
+| Reveal masked values (ID numbers, bank details, date of birth); logged | – | ✓ | – | – | ✓ |
+| Generate employer letters for an employee | – | ✓ | – | – | ✓ |
+| See pay runs and payslips | – | ✓ | – | ✓ | ✓ |
+| Create pay runs, edit payslips, adjustments, payslip PDFs and emails, exports | – | ✓ | – | – | ✓ |
+| Approve and lock pay runs and adjustments | – | ✓ | – | – | ✓ |
+| Permanently delete a leaver after the payroll retention period | – | – | – | – | ✓ |
+| **Users & access** | | | | | |
+| See Access Management → Roles & permissions | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Invite, rename, change the role of, disable and delete users (not super admins) | – | – | – | ✓ | ✓ |
+| Make someone a super admin, and change super admins | – | – | – | – | ✓ |
+| Act on password reset requests | – | – | – | – | ✓ |
+| **Settings & backups** | | | | | |
+| Open Settings: logo and Amazon sync status | – | – | – | – | ✓ |
+| Edit the Company profile (the buyer on agreements, VAT for reports) | – | – | – | – | ✓ |
+| See Settings → Backups | – | – | – | – | ✓ |
 
 Safety rules: nobody can change their own role (so you can't demote yourself), disable or
 delete themselves, and there is always at least one active super admin. Super admins can
-change anyone else's role, other super admins' included, with the **gear** next to their name
-(**Change role**; Read-only is one of the choices).
+change anyone else's role, other super admins' included; admins manage everyone except super
+admins, and can't make anyone a super admin.
+
+To change what a role may do, a developer edits the letters next to that permission in
+`app/services/permissions.py` (one list for the whole app); the table, the menus and the
+server checks all follow.
 
 ### Inviting someone
 
-1. Click your **initials** (top right) → **Settings** → **Users** → **+ Invite someone**.
+1. Click your **initials** (top right) → **Access Management** → **Users** → **+ Invite someone**.
 2. Enter their name, email and role, then **Invite**.
 3. They get an email with a link to choose a password. The link works **once** and expires
    after **72 hours**.
