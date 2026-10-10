@@ -1,0 +1,229 @@
+"""The Freight Forwarding Service Agreement follows the reference document: same sections and
+clauses in the same order, every figure from the shipment, the checklist blocks it until the
+data is complete, and the clauses are edited in Settings → Agreement terms."""
+import io
+from decimal import Decimal as D
+
+import pytest
+from docx import Document
+from sqlalchemy import select
+
+from app.models import CompanyProfile, Shipment, Supplier
+from app.services import agreement, freight, freight_agreement, freight_terms
+
+from .test_shipments import big_order, shipment_form
+from .test_supplier_agreement import company
+
+UK_ADDRESS = "Amazon EU SARL (UK)\nPlot 1, Lyons Park, Sayer Dr\nCoventry CV5 9PF"
+FR_ADDRESS = "XOR1 - Parc d'activité de l'A5\n2449 Rue Denis Papin\n77550 Réau"
+STORE = "16 Robert Road\nCoventry CV7 9GU"
+CARTON = (56.5, 37, 47.5, 12)
+
+
+def tranbay(db):
+    forwarder = Supplier(type="forwarder", name="Tranbay", company="Changsha Tranbay Supply Chain Co., Ltd.",
+                         address="Units 101–102, Baohai E-commerce Logistics Center, Bao'an District", city="Shenzhen",
+                         country="China", phone="+86 18073274678", registration_number="91430100MA4L000000",
+                         representative_name="Simon Bush", representative_title="Sales Manager")
+    db.add(forwarder)
+    db.commit()
+    return forwarder
+
+
+def complete_shipment(client, db, **fields):
+    """Three destinations (45 / 35 / 20 cartons of 56.5 × 37 × 47.5 cm at 12 kg), sea, pickup
+    from the supplier at USD 30, agreed rates per destination."""
+    order, orange, orange_fr = big_order(db)
+    order.supplier.address, order.supplier.city, order.supplier.country = "No. 4 Shafu Road", "Shenzhen", "China"
+    order.lines[1].product_name, order.lines[1].material = "Sacs Orange", "Felt"
+    forwarder = tranbay(db)
+    company(db).phone = "+44 7575 452148"
+    db.commit()
+    legs = [
+        {"destination": "amazon_uk", "units": {orange: 45}, "cartons": [(45, *CARTON)], "fc_code": "BHX4",
+         "address": UK_ADDRESS, "leg_eta": "08/11/2026"},
+        {"destination": "amazon_fr", "units": {orange_fr: 35}, "cartons": [(35, *CARTON)], "fc_code": "XOR1",
+         "fba_shipment_id": "FBA15K2X9QZ2", "address": FR_ADDRESS, "leg_eta": "13/11/2026"},
+        {"destination": "private_uk", "units": {orange: 20}, "cartons": [(20, *CARTON)], "address": STORE,
+         "leg_eta": "08/11/2026"},
+    ]
+    data = shipment_form(order, legs=legs, forwarder_id=str(forwarder.id), transport_mode="sea", vessel="Ever Given",
+                         voyage="025W", dispatch_date="24/07/2026", refined_form="1", pickup_required="yes",
+                         origin_address="Warehouse 101, Building B5, Jingge Technology Park\nShenzhen",
+                         payment_choice="before_shipment", pickup_fee_type="fixed", pickup_fee_value="30",
+                         platform_fee_type="fixed", platform_fee_value="0", platform_fee_base="freight")
+    data.update({"leg-0-rate_per_kg": "1.12", "leg-1-rate_per_kg": "1.21", "leg-2-rate_per_kg": "1.24"})
+    data.update(fields)
+    response = client.post("/shipments/new", data=data, follow_redirects=False)
+    assert response.status_code == 303, response.text
+    return db.get(Shipment, int(response.headers["location"].rsplit("/", 1)[1]))
+
+
+def doc_text(content: bytes) -> str:
+    document = Document(io.BytesIO(content))
+    cells = [cell.text for table in document.tables for row in table.rows for cell in row.cells]
+    return "\n".join([p.text for p in document.paragraphs] + cells)
+
+
+def test_agreement_follows_the_reference_and_reconciles(logged_in, db):
+    s = complete_shipment(logged_in, db)
+    profile = db.get(CompanyProfile, 1)
+    assert freight_agreement.ready(freight_agreement.checklist(s, profile))
+    doc = freight_agreement.build(s, profile, agreement.current_terms(db))
+
+    # Sections and sub-headings in the reference's order.
+    assert [section.title for section in doc.sections] == list(freight_agreement.SECTIONS)
+    assert [b.title for b in doc.sections[1].blocks] == [
+        "Collection of Goods", "Cost", "Goods:", "Cartons", "Charges: As described below", "Shipping Method",
+        "Delivery Addresses", "Payment Terms:", "Export Customs Clearance", "Import Customs Clearance", "Final Delivery"]
+    assert [b.title for b in doc.sections[2].blocks] == [
+        "All-Inclusive Freight Quote", "Payment Terms", "Price Guarantee & No Post-Collection Price Changes"]
+    assert [b.title for b in doc.sections[3].blocks] == ["Incoterms", "Estimated Transit Times", "Tracking & Updates"]
+    assert doc.title == "Freight Forwarding Service Agreement" and doc.subtitle == "China to the UK and France"
+    assert doc.number == s.shipment_number
+
+    # Parties: where it's collected, the Customer (company profile), the forwarder (supplier record).
+    parties = {b.title: dict(b.pairs) for b in doc.sections[0].blocks if b.pairs}
+    assert list(parties) == ["Supplier:", "Customer:", "Freight Forwarder:"]
+    assert parties["Supplier:"]["Address"] == "Warehouse 101, Building B5, Jingge Technology Park, Shenzhen"
+    assert parties["Customer:"]["Business Name"] == "Shopping Centre Limited (trading as Homiely)"
+    assert parties["Customer:"]["Business Registration Number"] == "15760287"
+    assert parties["Freight Forwarder:"]["Business Name"] == "Changsha Tranbay Supply Chain Co., Ltd."
+    assert [(x.party, x.company, x.name) for x in doc.signatories] == [
+        ("Customer", "Shopping Centre Limited", "Sam Owner"),
+        ("Freight Forwarder", "Changsha Tranbay Supply Chain Co., Ltd.", "Simon Bush")]
+
+    # Every number from one source, totals reconciled with the shipment and its costs.
+    costs = freight.summary(s)
+    f = doc.figures
+    assert f["total"] == costs["total"] == f["freight"] + f["pickup"] + f["platform"]
+    assert f["pickup"] == D("30.00") and f["leg_costs"] == [cost.cost for _, cost in costs["legs"]]
+    assert (f["cartons"], f["units"]) == (100, 100) == (s.total_cartons, s.total_units)
+    assert f["gross_kg"] == s.total_weight == D("1200") and f["cbm"] == s.total_cbm
+    charges = next(b for b in doc.sections[1].blocks if b.title.startswith("Charges")).table
+    assert [row[0] for row in charges.rows] == ["Amazon UK (45 Cartons)", "Amazon FR (35 Cartons)", "Private UK (20 Cartons)",
+                                                "Platform fee", "Pickup fee"]
+    assert charges.total == ["Grand Total", "", "", agreement.money("USD", costs["total"])]
+    for row, (leg, cost) in zip(charges.rows, costs["legs"]):
+        assert D(row[3].split()[1].replace(",", "")) == (cost.chargeable * leg.rate_per_kg).quantize(D("0.01"))
+    cartons = next(b for b in doc.sections[1].blocks if b.title == "Cartons").table
+    assert [r[:3] for r in cartons.rows] == [["Amazon UK", "45", "56.5 × 37 × 47.5"], ["Amazon FR", "35", "56.5 × 37 × 47.5"],
+                                             ["Private UK", "20", "56.5 × 37 × 47.5"]]
+    assert cartons.total[1] == "100" and cartons.total[4] == "1200"
+
+    # Destinations with their addresses, FBA IDs and FC codes; dates from the shipment.
+    addresses = next(b for b in doc.sections[1].blocks if b.title == "Delivery Addresses").bullets
+    assert addresses[0].startswith("45 cartons = Amazon UK (FBA shipment ID FBA15K2X9QZ1, FC code BHX4): Amazon EU SARL (UK), Plot 1")
+    assert addresses[1].startswith("35 cartons = Amazon FR (FBA shipment ID FBA15K2X9QZ2, FC code XOR1): XOR1")
+    assert addresses[2] == "20 cartons = Private UK: 16 Robert Road, Coventry CV7 9GU"
+    method = dict(next(b for b in doc.sections[1].blocks if b.title == "Shipping Method").pairs)
+    assert method == {"Transport Mode": "By sea", "Vessel": "Ever Given, voyage 025W", "Shipping Date": "24 July 2026 (Friday)"}
+
+    # The clauses (placeholders filled), and the same words in the Word file and the PDF's HTML.
+    text = doc_text(agreement.docx(doc))
+    html = agreement.html(doc)
+    for phrase in ["from China to the UK and France", "Collection of goods from the Supplier at the address stated above",
+                   "in accordance with the payment terms stated in this Agreement", "Heavy Package",
+                   "arrived in the destination country", "IN WITNESS WHEREOF", "Simon Bush", "Before Shipment",
+                   "Collectively referred to as the"]:
+        assert phrase in text and phrase.replace('"', "&#34;") in html.replace("&quot;", "&#34;"), phrase
+    headings = [p.text for p in Document(io.BytesIO(agreement.docx(doc))).paragraphs if p.style.name == "Heading 1"]
+    assert headings == [f"{n}. {name}" for n, name in enumerate(freight_agreement.SECTIONS, 1)]
+    assert "{" not in text  # every placeholder filled
+    # Every standard clause, in the reference's order.
+    starts = [text.index(default.split("{")[0][:90]) for _, default in freight_terms.TERMS.values()]
+    assert starts == sorted(starts)
+    assert f"{s.shipment_number} · Freight Forwarding Service Agreement · Page" in "\n".join(
+        p.text for p in Document(io.BytesIO(agreement.docx(doc))).sections[0].footer.paragraphs)
+    assert "counter(pages)" in html and s.shipment_number in html
+
+
+def test_checklist_blocks_until_complete(logged_in, db):
+    s = complete_shipment(logged_in, db)
+    profile = db.get(CompanyProfile, 1)
+    s.forwarder.representative_name = None
+    s.legs[0].fc_code = None
+    s.payment_terms = None
+    db.commit()
+    checks = freight_agreement.checklist(s, profile)
+    missing = [c.label for c in checks if not (c.ok or c.warning)]
+    assert missing == ["Forwarder: authorised representative", "Destination 1 (Amazon UK)", "Agreed payment terms"]
+    with pytest.raises(agreement.AgreementError, match="Not ready"):
+        freight_agreement.build(s, profile)
+    page = logged_in.get(f"/shipments/{s.id}").text
+    assert "data-agreement-blocked" in page and f"/shipments/{s.id}/agreement/pdf" not in page
+    refused = logged_in.post(f"/shipments/{s.id}/agreement/docx", follow_redirects=False)
+    assert refused.status_code == 303
+
+
+def test_one_forwarder_per_agreement(logged_in, db):
+    s = complete_shipment(logged_in, db)
+    other = Supplier(type="forwarder", name="Second Freight")
+    db.add(other)
+    db.flush()
+    s.legs[1].forwarder_id = other.id
+    db.commit()
+    db.expire_all()
+    s = db.get(Shipment, s.id)
+    check = next(c for c in freight_agreement.checklist(s, db.get(CompanyProfile, 1)) if c.label.startswith("Every destination"))
+    assert not check.ok and "Second Freight" in check.detail
+
+
+def test_old_forwarder_party_when_the_supplier_delivers_to_one(logged_in, db):
+    s = complete_shipment(logged_in, db, pickup_required="no")
+    old = Supplier(type="forwarder", name="Canyon Cui", address="Warehouse 101, Building B5", city="Shenzhen", country="China",
+                   phone="+86 17665227836")
+    db.add(old)
+    db.flush()
+    s.order.incoterm, s.order.free_delivery_to_forwarder, s.order.forwarder_id = "EXW", True, old.id
+    db.commit()
+    db.expire_all()
+    s = db.get(Shipment, s.id)
+    doc = freight_agreement.build(s, db.get(CompanyProfile, 1))
+    titles = [b.title for b in doc.sections[0].blocks if b.pairs]
+    assert titles == ["Old Freight Forwarder:", "Customer:", "New Freight Forwarder:"]
+    assert dict(doc.sections[0].blocks[0].pairs)["Address"] == "Warehouse 101, Building B5, Shenzhen, China"
+    text = doc_text(agreement.docx(doc))
+    assert "between the New Freight Forwarder and the Customer" in text
+    assert "Collection of goods from the Old Freight Forwarder" in text
+
+
+def test_clauses_are_edited_in_settings(logged_in, db):
+    s = complete_shipment(logged_in, db)
+    page = logged_in.get("/settings").text
+    assert "Freight Forwarding Service Agreement" in page and 'name="ff_price_guarantee"' in page
+    form = {key: text for key, text in agreement.current_terms(db).clauses.items()}
+    form["ff_disputes"] = "Disputes go to arbitration in London."
+    form["form_token"] = "t1"
+    assert logged_in.post("/settings/agreement-terms", data=form, follow_redirects=False).status_code == 303
+    terms = agreement.current_terms(db)
+    assert terms.version == 1 and terms.clauses["ff_disputes"] == "Disputes go to arbitration in London."
+    assert terms.clauses["pricing"] == agreement.TERMS["pricing"][1]  # the supplier clauses are unchanged
+    doc = freight_agreement.build(s, db.get(CompanyProfile, 1), terms)
+    assert doc.terms_version == 1 and "arbitration in London" in doc_text(agreement.docx(doc))
+    with pytest.raises(agreement.AgreementError, match="unknown"):
+        agreement.save_terms(db, {"ff_scope": "Goods from {place}."}, "x")  # supplier placeholders aren't freight ones
+
+
+def test_downloads_are_logged_and_named(logged_in, db):
+    s = complete_shipment(logged_in, db)
+    response = logged_in.post(f"/shipments/{s.id}/agreement/docx", follow_redirects=False)
+    assert response.status_code == 200 and response.content.startswith(b"PK")
+    assert f"Freight%20Forwarder%20Agreement%20{s.shipment_number}.docx" in response.headers["content-disposition"]
+    page = logged_in.get(f"/shipments/{s.id}").text
+    assert "data-agreement-checklist" in page and "data-agreement-blocked" not in page
+
+
+def test_pdf_when_weasyprint_can_run(logged_in, db):
+    try:
+        from weasyprint import HTML  # noqa: F401  (needs Pango, as on the server and in CI)
+    except OSError:
+        pytest.skip("WeasyPrint's system libraries aren't installed here")
+    s = complete_shipment(logged_in, db)
+    assert agreement.pdf(freight_agreement.build(s, db.get(CompanyProfile, 1))).startswith(b"%PDF")
+
+
+def test_every_default_clause_uses_known_placeholders():
+    import re
+    for key, (_, text) in freight_terms.TERMS.items():
+        assert set(re.findall(r"\{(\w+)\}", text)) <= set(freight_terms.PLACEHOLDERS), key

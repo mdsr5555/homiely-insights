@@ -194,14 +194,17 @@
 {# ---------------- Agreement terms (super admins edit; admins read) ---------------- #}
 <section id="agreement-terms" class="mb-10">
   <h2 class="text-lg font-semibold mb-1">Agreement terms</h2>
-  <p class="text-sm text-slate-500 mb-3">The standard clauses in every Supplier Agreement (EXW and FOB orders). One point per line. Only the shipping clause for the order's incoterm is used. Saving makes a new version: new agreements use it, and each agreement says which version it used.
+  <p class="text-sm text-slate-500 mb-3">The standard clauses in every Supplier Agreement (EXW and FOB orders) and Freight Forwarding Service Agreement. One point per line; a line starting with "- " is a sub-point. Only the Supplier Agreement's shipping clause for the order's incoterm is used. Freight clauses can use {route}, {collection_party} and {forwarder_party}. Saving makes a new version: new agreements use it, and each agreement says which version it used.
     <strong class="font-medium text-slate-700">Now: {% if terms.version %}version {{ terms.version }}{% if terms.created_by %}, saved by {{ terms.created_by }}{% endif %}{% if terms.created_at %} on {{ terms.created_at|localtime }}{% endif %}{% else %}the standard wording (version 0, never changed){% endif %}.</strong></p>
   {% set editable = can(me, 'agreement_terms') %}
   <form method="post" action="/settings/agreement-terms" class="rounded-xl bg-white border border-slate-200 p-4 grid gap-4">
-    {% for key, title in term_titles.items() %}
+    {% for group, titles in term_groups %}
+    <h3 class="text-sm font-semibold text-slate-800 {{ 'border-t border-slate-200 pt-4' if not loop.first }}" data-terms-group>{{ group }}</h3>
+    {% for key, title in titles.items() %}
     <label class="block min-w-0"><span class="text-sm font-medium text-slate-700">{{ title }}</span>
       <textarea name="{{ key }}" rows="{{ [terms.clauses[key].count('\n') + 2, 3]|max }}" maxlength="5000" {{ 'readonly' if not editable }} required
                 class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm read-only:bg-slate-50">{{ terms.clauses[key] }}</textarea></label>
+    {% endfor %}
     {% endfor %}
     {% if editable %}<div><button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2.5 hover:bg-emerald-700">Save as a new version</button></div>
     {% else %}<p class="text-xs text-slate-500">Only super admins can change these.</p>{% endif %}

@@ -25,6 +25,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import AgreementTerms, CompanyProfile, PurchaseOrder, PurchaseOrderLine, Supplier
+from app.services import freight_terms
 from app.services.company import missing_labels
 from app.services.labels import barcode_for
 from app.services.logo import find_logo
@@ -100,9 +101,17 @@ CARTONS_TO_CONFIRM = ("Carton quantity, dimensions and gross weight to be confir
 
 PLACEHOLDERS = ("place", "port", "forwarder", "within")
 
+# Every clause in Settings → Agreement terms, saved together as one version: the Supplier
+# Agreement's, then the Freight Forwarding Service Agreement's (services/freight_terms.py).
+ALL_TERMS = {**TERMS, **freight_terms.TERMS}
+
+
+def allowed_placeholders(key: str) -> tuple[str, ...]:
+    return freight_terms.PLACEHOLDERS if key in freight_terms.TERMS else PLACEHOLDERS
+
 
 def fill(text: str, values: dict[str, str]) -> str:
-    """Put the order's details into a clause: {place}, {port}, {forwarder}, {within}."""
+    """Put the order's (or shipment's) details into a clause: {place}, {port}, {route}…"""
     return re.sub(r"\{(\w+)\}", lambda m: values.get(m.group(1), m.group(0)), text)
 
 
@@ -131,7 +140,7 @@ class Terms:
 
 
 def default_terms() -> Terms:
-    return Terms(0, {key: text for key, (_, text) in TERMS.items()})
+    return Terms(0, {key: text for key, (_, text) in ALL_TERMS.items()})
 
 
 def current_terms(db: Session) -> Terms:
@@ -139,23 +148,28 @@ def current_terms(db: Session) -> Terms:
     if latest is None:
         return default_terms()
     saved = json.loads(latest.clauses or "{}")
-    clauses = {key: saved.get(key, text) for key, (_, text) in TERMS.items()}
+    # A version saved before a clause existed uses that clause's standard wording.
+    clauses = {key: saved.get(key, text) for key, (_, text) in ALL_TERMS.items()}
     return Terms(latest.version, clauses, latest.created_by, latest.created_at)
 
 
 def save_terms(db: Session, clauses: dict[str, str], who: str) -> Terms:
-    """Save the clauses as a new version (each clause must have some text)."""
+    """Save the clauses as a new version (each clause must have some text). A clause that
+    isn't sent at all keeps its current wording."""
+    current = current_terms(db).clauses
     cleaned = {}
-    for key, (title, _) in TERMS.items():
-        text = "\n".join(line.rstrip() for line in (clauses.get(key) or "").strip().splitlines())
+    for key, (title, _) in ALL_TERMS.items():
+        raw = clauses[key] if key in clauses else current[key]
+        text = "\n".join(line.rstrip() for line in (raw or "").strip().splitlines())
         if not text.strip():
             raise AgreementError(f"{title}: please write something (each clause appears in every agreement).")
         if len(text) > 5000:
             raise AgreementError(f"{title}: too long (5,000 characters at most).")
-        unknown = sorted({name for name in re.findall(r"\{(\w+)\}", text)} - set(PLACEHOLDERS))
+        allowed = allowed_placeholders(key)
+        unknown = sorted({name for name in re.findall(r"\{(\w+)\}", text)} - set(allowed))
         if unknown:
             raise AgreementError(f"{title}: unknown {', '.join('{' + u + '}' for u in unknown)} "
-                                 f"(you can use {', '.join('{' + p + '}' for p in PLACEHOLDERS)}).")
+                                 f"(you can use {', '.join('{' + p + '}' for p in allowed)}).")
         cleaned[key] = text
     version = (db.scalar(select(func.max(AgreementTerms.version))) or 0) + 1
     db.add(AgreementTerms(version=version, clauses=json.dumps(cleaned), created_by=who))
@@ -270,11 +284,22 @@ class Table:
 
 @dataclass
 class Block:
-    """A titled part of a section: bullets, a key/value table or a table."""
+    """A titled part of a section: opening paragraphs, bullets, a key/value table or a
+    table. A bullet starting with "- " is a sub-point of the bullet above it."""
     title: str
     bullets: list[str] = field(default_factory=list)
     pairs: list[tuple[str, str]] = field(default_factory=list)
     table: Table | None = None
+    intro: list[str] = field(default_factory=list)
+
+    def nested(self) -> list[tuple[str, list[str]]]:
+        items: list[tuple[str, list[str]]] = []
+        for bullet in self.bullets:
+            if bullet.startswith("- ") and items:
+                items[-1][1].append(bullet[2:].strip())
+            else:
+                items.append((bullet[2:].strip() if bullet.startswith("- ") else bullet, []))
+        return items
 
 
 @dataclass
@@ -302,6 +327,7 @@ class Agreement:
     currency: str
     figures: dict  # the reconciled totals (for checks and tests)
     title: str = TITLE
+    subtitle: str = ""  # e.g. "China to the UK and France"
 
 
 def quantity_text(line: PurchaseOrderLine) -> str:
@@ -605,6 +631,10 @@ def docx(doc: Agreement) -> bytes:
 
     title = document.add_paragraph(doc.title, style="Title")
     title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    if doc.subtitle:
+        subtitle = document.add_paragraph(doc.subtitle)
+        subtitle.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        subtitle.runs[0].font.size, subtitle.runs[0].font.bold = Pt(12), True
     meta = document.add_paragraph(f"Agreement No. {doc.number} · Effective date {doc.effective_date}")
     meta.alignment = WD_ALIGN_PARAGRAPH.CENTER
     document.add_paragraph("Contents", style="Heading 2")
@@ -615,7 +645,10 @@ def docx(doc: Agreement) -> bytes:
         if sec.intro:
             document.add_paragraph(sec.intro)
         for block in sec.blocks:
-            document.add_paragraph(block.title, style="Heading 2")
+            if block.title:
+                document.add_paragraph(block.title, style="Heading 2")
+            for paragraph in block.intro:
+                document.add_paragraph(paragraph)
             if block.pairs:
                 table = add_table(None, [[k, v] for k, v in block.pairs], widths=[30, 70])
                 for row in table.rows:
@@ -623,8 +656,10 @@ def docx(doc: Agreement) -> bytes:
                         run.font.bold = True
             if block.table:
                 add_table(block.table.header, block.table.rows, block.table.total, block.table.widths)
-            for bullet in block.bullets:
+            for bullet, subs in block.nested():
                 document.add_paragraph(bullet, style="List Bullet")
+                for sub in subs:
+                    document.add_paragraph(sub, style="List Bullet 2")
     # Signatures
     rows = [["", *[s.party for s in doc.signatories]],
             ["Company", *[s.company for s in doc.signatories]],

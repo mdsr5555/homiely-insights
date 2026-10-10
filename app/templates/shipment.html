@@ -173,8 +173,22 @@
   <p class="text-sm">Freight subtotal {{ '%.2f'|format(freight_summary.freight) }} · Pickup (once) {{ '%.2f'|format(freight_summary.pickup) }} · Platform {{ '%.2f'|format(freight_summary.platform) }}{% if s.platform_fee_type == 'percent' %} ({{ s.platform_fee_value }}% of {{ 'freight' if s.platform_fee_base == 'freight' else 'freight + pickup' }}){% endif %}</p>
   <p class="font-semibold">{{ 'Grand total USD %.2f'|format(freight_summary.total) if freight_summary.complete else 'Grand total pending agreed rates for every destination' }}</p>
   <h3 class="font-medium">Freight Forwarder Agreement</h3>
-  <p class="text-sm text-slate-600">Generated from the saved shipment, agreed costs and service terms.</p>
-  {% if can_edit %}<div class="flex flex-wrap gap-2">
+  {% set blocking = agreement_checks|rejectattr('ok')|rejectattr('warning')|list %}
+  <p class="text-sm text-slate-600">Made from this shipment, its freight forwarder, the order and the company profile, with the clauses in Settings → Agreement terms. Everything below must be filled in first.</p>
+  <ul class="grid gap-1 text-sm" data-agreement-checklist>
+    {% for c in agreement_checks %}
+    <li class="flex items-start gap-2">
+      <span class="w-5 shrink-0 text-center font-bold {{ 'text-emerald-600' if c.ok else ('text-amber-600' if c.warning else 'text-red-600') }}" aria-hidden="true">{{ '✓' if c.ok else ('!' if c.warning else '✗') }}</span>
+      <span class="min-w-0 break-words {{ 'text-slate-600' if c.ok else '' }}" data-check="{{ 'ok' if c.ok else ('warning' if c.warning else 'missing') }}">
+        {{ c.label }}{% if not c.ok %}<span class="sr-only"> ({{ 'warning' if c.warning else 'missing' }})</span>{% if c.detail %}: <span class="{{ 'text-amber-800' if c.warning else 'text-red-700' }}">{{ c.detail }}</span>{% endif %}
+        {% if c.fix and can_edit %} <a href="{{ c.fix }}" class="text-emerald-800 underline">Fix</a>{% endif %}{% endif %}
+      </span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% if blocking %}
+  <p class="text-sm text-red-700 font-medium" data-agreement-blocked>{{ blocking|length }} thing{{ 's' if blocking|length != 1 }} to fill in before the agreement can be made.</p>
+  {% elif can_edit %}<div class="flex flex-wrap gap-2">
     <form method="post" action="/shipments/{{ s.id }}/agreement/pdf"><button class="{{ button }} bg-emerald-600 text-white">Download PDF</button></form>
     <form method="post" action="/shipments/{{ s.id }}/agreement/docx"><button class="{{ button }} border border-slate-300">Download Word (.docx)</button></form>
   </div>{% endif %}

@@ -74,8 +74,10 @@ def test_pickup_validation_custom_terms_and_percentages(logged_in,db):
     assert s.payment_terms=='30 days after delivery'
     assert s.legs[0].agreed_chargeable_weight is None and s.legs[0].volumetric_divisor==6000
     company(db);db.commit()
-    html=agreement.html(freight_agreement.build(s,db.get(CompanyProfile,1)))
-    assert '621.50' in html and '30 days after delivery' in html and 'Freight = USD 550.00' in html
+    # The agreement waits for the forwarder's details and the destination's address and FC code
+    # (the full document is covered in test_freight_agreement).
+    checks=freight_agreement.checklist(s,db.get(CompanyProfile,1))
+    assert not agreement.ready(checks) and 'Destination 1 (Amazon UK)' in [c.label for c in checks if not c.ok]
     assert not s.legs[0].tracking
 
 

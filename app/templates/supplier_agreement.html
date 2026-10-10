@@ -18,6 +18,8 @@
   .page-header { position: running(page-header); }
   .page-header img { height: 11mm; width: auto; }
   h1 { font-size: 20pt; text-align: center; margin: 0 0 2mm; letter-spacing: .3px; }
+  .subtitle { text-align: center; font-size: 12pt; font-weight: bold; margin: 0 0 1mm; }
+  ul.sub { margin: 1mm 0 0; list-style: circle; }
   .meta { text-align: center; color: #334155; margin: 0 0 6mm; }
   h2 { font-size: 12.5pt; margin: 7mm 0 2mm; padding-bottom: 1mm; border-bottom: 1.2px solid #0f172a; text-transform: uppercase; letter-spacing: .4px; }
   h3 { font-size: 10.5pt; margin: 4mm 0 1.5mm; }
@@ -48,6 +50,7 @@
 <div class="page-header">{% if logo %}<img src="{{ logo }}" alt="">{% endif %}</div>
 
 <h1>{{ title }}</h1>
+{% if doc.subtitle %}<p class="subtitle">{{ doc.subtitle }}</p>{% endif %}
 <p class="meta">Agreement No. {{ doc.number }} · Effective date {{ doc.effective_date }}</p>
 
 <h3>Contents</h3>
@@ -55,13 +58,14 @@
   {% for name in contents %}<li><a href="#section-{{ loop.index }}">{{ loop.index }}. {{ name }}</a></li>{% endfor %}
 </ol>
 
-{% set numeric = ["Quantity", "Unit price", "Amount", "Units per carton", "Gross weight (kg)", "Cartons"] %}
+{% set numeric = ["Quantity", "Unit price", "Amount", "Units per carton", "Gross weight (kg)", "Cartons", "Units", "Rate/kg", "Weight (kg)", "Total", "kg / carton", "Gross kg", "CBM"] %}
 {% for section in doc.sections %}
 <h2 id="section-{{ loop.index }}">{{ loop.index }}. {{ section.title }}</h2>
 {% if section.intro %}<p>{{ section.intro }}</p>{% endif %}
 {% for block in section.blocks %}
 <div class="block">
-  <h3>{{ block.title }}</h3>
+  {% if block.title %}<h3>{{ block.title }}</h3>{% endif %}
+  {% for paragraph in block.intro %}<p>{{ paragraph }}</p>{% endfor %}
   {% if block.pairs %}
   <table>
     {% for key, value in block.pairs %}<tr><td class="key">{{ key }}</td><td>{{ value }}</td></tr>{% endfor %}
@@ -78,7 +82,7 @@
     </tbody>
   </table>
   {% endif %}
-  {% if block.bullets %}<ul>{% for b in block.bullets %}<li>{{ b }}</li>{% endfor %}</ul>{% endif %}
+  {% if block.bullets %}<ul>{% for b, subs in block.nested() %}<li>{{ b }}{% if subs %}<ul class="sub">{% for s in subs %}<li>{{ s }}</li>{% endfor %}</ul>{% endif %}</li>{% endfor %}</ul>{% endif %}
 </div>
 {% endfor %}
 {% endfor %}

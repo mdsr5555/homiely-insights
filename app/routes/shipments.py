@@ -352,7 +352,6 @@ def _form_page(
             "amazon_destinations": AMAZON_DESTINATIONS,
             "modes": TRANSPORT_MODES,
             "shipping_methods": freight.METHODS,
-            "default_freight_terms": freight_agreement.DEFAULT_TERMS,
             "pickup_suggestion": pickup_suggestion(order) if not shipment else "",
             "payment_choices": {"before_shipment": "Before Shipment", "against_bl": "Against Copy of Bill of Lading (B/L)", "on_delivery": "On Delivery", "other": "Other"},
             "payment_choice": values.get("_payment_choice") or next((key for key, text in PAYMENT_CHOICES.items() if text == values.get("payment_terms")), "other" if values.get("payment_terms") else "before_shipment"),
@@ -893,7 +892,7 @@ def download_freight_agreement(shipment_id: int, kind: str, request: Request,
         raise HTTPException(status_code=404)
     shipment = _get_shipment(db, shipment_id)
     try:
-        doc = freight_agreement.build(shipment, get_profile(db))
+        doc = freight_agreement.build(shipment, get_profile(db), agreement.current_terms(db))
         content = agreement.pdf(doc) if kind == "pdf" else agreement.docx(doc)
     except agreement.AgreementError as exc:
         flash(request, str(exc), "error")
@@ -901,7 +900,7 @@ def download_freight_agreement(shipment_id: int, kind: str, request: Request,
         flash(request, documents.failure(exc, kind, str(shipment_id)), "error")
     else:
         log(shipment.order, "attachment", f"Freight Forwarder Agreement downloaded ({kind})", user, shipment=shipment)
-        return documents.download(content, f"Freight Forwarder Agreement {shipment.shipment_number}.{kind}", kind)
+        return documents.download(content, freight_agreement.file_name(shipment, kind), kind)
     return RedirectResponse(f"/shipments/{shipment_id}#freight", status_code=303)
 
 
@@ -1005,6 +1004,7 @@ def shipment_page(shipment_id: int, request: Request, db: Session = Depends(get_
         {
             "s": shipment,
             "freight_summary": freight.summary(shipment),
+            "agreement_checks": freight_agreement.checklist(shipment, get_profile(db)),
             "arrival": arrival_note(shipment.eta, today),
             "leg_arrivals": {leg.id: arrival_note(leg.eta, today) for leg in shipment.legs},
             "tracking": {leg.id: [(t.number, tracking_url(leg.courier, t.number)) for t in leg.tracking] for leg in shipment.legs},

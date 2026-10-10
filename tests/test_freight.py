@@ -1,10 +1,8 @@
 """Destination weights, shipment fees, independent documents and Amazon references."""
-import io
 from decimal import Decimal as D
 from types import SimpleNamespace as NS
 
 import pytest
-from docx import Document
 
 from app.models import AmazonInboundShipment, CompanyProfile, Shipment, Sku
 from app.routes.orders import _accepted_sku_ids, _orderable_skus
@@ -61,18 +59,11 @@ def test_multiple_destinations_shared_fees_and_editing(logged_in, db):
     assert 'name="freight_terms"' not in logged_in.get(f'/shipments/{s.id}/edit').text
     company(db)
     db.commit()
-    doc = freight_agreement.build(s, db.get(CompanyProfile,1))
-    assert len(doc.signatories)==3
-    text = '\n'.join(p.text for p in Document(io.BytesIO(agreement.docx(doc))).paragraphs)
-    assert 'Freight Forwarder Agreement' in text and 'Custom agreed draft terms' in text
-    assert 'DRAFT' not in text and 'Freight Forwarder Agreement (Draft)' not in text
-    html = agreement.html(doc)
-    assert '1802.50' in html and 'AMZ-REF-123' in html and 'not been legally approved' in html
-    assert 'Second Freight' in html
-    assert agreement.pdf(doc).startswith(b'%PDF')
+    # Two forwarders on one shipment: one agreement per forwarder, so it's blocked (see test_freight_agreement).
+    with pytest.raises(agreement.AgreementError, match='one agreement per forwarder'):
+        freight_agreement.build(s, db.get(CompanyProfile,1))
     for kind in ['pdf','docx']:
-        result = logged_in.post(f'/shipments/{s.id}/agreement/{kind}', follow_redirects=False)
-        assert result.status_code == 200 and 'attachment' in result.headers['content-disposition']
+        assert logged_in.post(f'/shipments/{s.id}/agreement/{kind}', follow_redirects=False).status_code == 303
     for i, leg in enumerate(s.legs):
         data[f'leg-{i}-id'] = str(leg.id)
     data['leg-0-agreed_chargeable_weight'] = '90'
@@ -80,7 +71,6 @@ def test_multiple_destinations_shared_fees_and_editing(logged_in, db):
     assert response.status_code == 303
     db.expire_all()
     assert freight.summary(db.get(Shipment,s.id))['total'] == D('1745.85')
-    assert '1745.85' in agreement.html(freight_agreement.build(db.get(Shipment,s.id),db.get(CompanyProfile,1)))
 
 
 @pytest.mark.parametrize('type_,value,expected',[('none','100','10.00'),('fixed','5','15.00'),('percent','3','10.30')])
