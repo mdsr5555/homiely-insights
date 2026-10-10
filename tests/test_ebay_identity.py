@@ -51,6 +51,9 @@ def test_cleanup_preserves_links_and_sales_and_archives_conflicts(db,configured,
     db.add(EbayMapping(variation_id=duplicate.id,product_id=other.id,status='confirmed'));db.flush()
     ebay.import_order(db,a,order_data());db.commit()
     before=db.scalar(select(EbayOrderLine));before.variation_id=duplicate.id;db.commit()
+    audit=consolidate(db.connection())
+    assert audit['duplicate_records']==1 and audit['consolidated']==0
+    assert db.scalar(select(func.count()).select_from(EbayVariation))==2
     report=consolidate(db.connection(),apply=True);db.commit();db.expire_all()
     assert report['consolidated']==1 and report['conflicts']==int(conflict)
     assert db.scalar(select(func.count()).select_from(EbayVariation))==1

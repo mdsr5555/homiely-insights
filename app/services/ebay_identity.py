@@ -45,7 +45,6 @@ def consolidate(connection, apply=False):
         products = sorted({row['product_id'] for row in links if row['product_id'] is not None})
         canonical = min(rows, key=lambda row: (not any(m['variation_id'] == row['id'] and m['product_id'] is not None for m in links), row['id']))
         if len(rows) > 1:
-            if archive is None:raise RuntimeError('Consolidation archive is required.')
             report['duplicate_groups'] += 1
             report['duplicate_records'] += len(rows) - 1
             report['conflicts'] += int(len(products) > 1)
