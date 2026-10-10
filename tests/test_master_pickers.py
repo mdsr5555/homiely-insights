@@ -95,3 +95,16 @@ def test_only_mapping_managers_can_ignore(as_manager, db):
     response = as_manager.post(f"/catalogue/skus/{alias.id}/ignore", data={"reason": "x"}, follow_redirects=False)
     assert response.status_code == 403
     assert alias in c.listingless_skus(db)
+
+
+def test_listingless_panel_is_collapsed_at_the_end(logged_in, db):
+    channel_skus(db)
+    page = logged_in.get("/catalogue?view=review").text
+    panel = page[page.index('<details id="listingless"'):]
+    assert panel.startswith('<details id="listingless" class="group') and " open" not in panel[:120]
+    assert "Amazon SKUs without a listing (2)" in panel[:800]
+    # Last on the page: after the listings and just above "Import marketplace listings".
+    assert page.index('id="listingless"') > page.index("Review Links")
+    assert page.index('id="listingless"') < page.index("Import marketplace listings")
+    between = page[page.index("</details>", page.index('id="listingless"')):page.index("Import marketplace listings")]
+    assert "<section" not in between

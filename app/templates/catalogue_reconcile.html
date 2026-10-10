@@ -6,30 +6,6 @@
 {% if inventory_exceptions %}<section class="rounded-xl border border-amber-200 bg-amber-50 p-4 mb-4"><h2 class="font-medium mb-2">Unmapped inventory</h2><ul class="space-y-2 text-sm">{% for sku in inventory_exceptions %}<li class="flex flex-wrap justify-between gap-2"><a href="/skus/{{ sku.id }}" class="font-mono underline">{{ sku.seller_sku }}</a>{% if can(me,'manage_product_mappings') %}<a href="/catalogue/listings/new?source_sku_id={{ sku.id }}" class="text-emerald-800 underline">Review listing identity</a>{% endif %}</li>{% endfor %}</ul></section>{% endif %}
 {% set input="w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white" %}
 {% set editor=can(me,'manage_product_mappings') %}
-{% if listingless %}
-<section id="listingless" class="rounded-xl border border-slate-200 bg-white p-4 mb-4">
-  <h2 class="font-medium">Amazon SKUs without a listing <span class="text-sm font-normal text-slate-500">({{ listingless|length }})</span></h2>
-  <p class="text-sm text-slate-500 mt-1 mb-3">Amazon's inventory report lists these SKUs, but its listings report doesn't. Most are <span class="font-mono">Stickered.MSKU…</span> SKUs that Amazon makes itself when units are relabelled with Amazon barcodes. They're never offered when ordering. Record a listing to link one to a master product, or ignore it. Ignored SKUs move to the Ignored list, and nothing is deleted.</p>
-  <ul class="divide-y divide-slate-100">
-  {% for sku in listingless %}
-    <li class="py-2 flex flex-wrap items-center justify-between gap-2 min-w-0">
-      <div class="min-w-0"><a href="/skus/{{ sku.id }}" class="font-mono text-sm underline break-all">{{ sku.seller_sku }}</a>
-        <p class="text-xs text-slate-500 break-all">{% if sku.asin %}ASIN {{ sku.asin }}{% endif %}{% if sku.fnsku %} · FNSKU {{ sku.fnsku }}{% endif %}{% if sku.title %} · {{ sku.title }}{% endif %}</p></div>
-      {% if editor %}
-      <div class="flex flex-wrap items-center gap-2 min-w-0">
-        <a href="/catalogue/listings/new?source_sku_id={{ sku.id }}" class="text-sm text-emerald-800 underline">Record listing</a>
-        <form method="post" action="/catalogue/skus/{{ sku.id }}/ignore" class="flex flex-wrap gap-2 min-w-0">
-          <input type="hidden" name="form_token" value="{{ form_token() }}">
-          <input name="reason" required maxlength="500" placeholder="Reason" aria-label="Why ignore {{ sku.seller_sku }}" class="rounded-lg border border-slate-300 px-2 py-1 text-sm min-w-0 w-40">
-          <button class="text-sm text-slate-700 underline">Ignore</button>
-        </form>
-      </div>
-      {% endif %}
-    </li>
-  {% endfor %}
-  </ul>
-</section>
-{% endif %}
 <div class="flex flex-wrap items-center justify-between gap-3 mb-3"><h2 class="font-semibold">Review Links</h2>{% if editor %}<a href="/catalogue/listings/new" class="text-sm text-emerald-800 underline">Record a marketplace listing manually</a>{% endif %}</div>
 <p class="text-xs text-slate-500 mb-3">Manual listing records connect an existing marketplace identity to the catalogue; they do not create a master product or publish a listing.</p>
 <p class="text-sm text-slate-500 mb-4">Suggestions need manual confirmation. UNKNOWN regions come from historical merged Amazon data. No changes are sent to marketplaces.</p>
@@ -49,5 +25,34 @@
 </section>{% else %}<p class="text-sm text-slate-500 p-4 rounded-lg bg-white border border-slate-200">{{ 'All marketplace listings are linked.' if mapping_status=='unmapped' and not inventory_exceptions and not q and not provider else 'No listings match these filters.' }} Amazon reports populate observed listings on the next existing sync.</p>{% endfor %}
 </div>
 {% if pages>1 %}<nav class="flex gap-4 text-sm mt-4" aria-label="Reconciliation pages">{% if page>1 %}<a href="{{ previous }}" class="underline text-emerald-800">Previous</a>{% endif %}<span>Page {{ page }} of {{ pages }}</span>{% if page<pages %}<a href="{{ following }}" class="underline text-emerald-800">Next</a>{% endif %}</nav>{% endif %}
+{% if listingless %}
+<details id="listingless" class="group mt-5 rounded-xl border border-slate-200 bg-white">
+  <summary class="flex items-center gap-2 cursor-pointer list-none p-4 font-medium [&::-webkit-details-marker]:hidden">
+    <svg viewBox="0 0 20 20" class="w-4 h-4 shrink-0 text-slate-500 transition-transform group-open:rotate-90" fill="currentColor" aria-hidden="true"><path d="M7.5 5 12.5 10l-5 5z"/></svg>
+    <span>Amazon SKUs without a listing ({{ listingless|length }})</span>
+  </summary>
+  <div class="px-4 pb-4">
+  <p class="text-sm text-slate-500 mb-3">Amazon's inventory report lists these SKUs, but its listings report doesn't. Most are <span class="font-mono">Stickered.MSKU…</span> SKUs that Amazon makes itself when units are relabelled with Amazon barcodes. They're never offered when ordering. Record a listing to link one to a master product, or ignore it. Ignored SKUs move to the Ignored list, and nothing is deleted.</p>
+  <ul class="divide-y divide-slate-100">
+  {% for sku in listingless %}
+    <li class="py-2 flex flex-wrap items-center justify-between gap-2 min-w-0">
+      <div class="min-w-0"><a href="/skus/{{ sku.id }}" class="font-mono text-sm underline break-all">{{ sku.seller_sku }}</a>
+        <p class="text-xs text-slate-500 break-all">{% if sku.asin %}ASIN {{ sku.asin }}{% endif %}{% if sku.fnsku %} · FNSKU {{ sku.fnsku }}{% endif %}{% if sku.title %} · {{ sku.title }}{% endif %}</p></div>
+      {% if editor %}
+      <div class="flex flex-wrap items-center gap-2 min-w-0">
+        <a href="/catalogue/listings/new?source_sku_id={{ sku.id }}" class="text-sm text-emerald-800 underline">Record listing</a>
+        <form method="post" action="/catalogue/skus/{{ sku.id }}/ignore" class="flex flex-wrap gap-2 min-w-0">
+          <input type="hidden" name="form_token" value="{{ form_token() }}">
+          <input name="reason" required maxlength="500" placeholder="Reason" aria-label="Why ignore {{ sku.seller_sku }}" class="rounded-lg border border-slate-300 px-2 py-1 text-sm min-w-0 w-40">
+          <button class="text-sm text-slate-700 underline">Ignore</button>
+        </form>
+      </div>
+      {% endif %}
+    </li>
+  {% endfor %}
+  </ul>
+  </div>
+</details>
+{% endif %}
 {% if editor %}<details class="mt-5 rounded-xl border border-slate-200 bg-white p-4"><summary class="font-medium cursor-pointer">Import marketplace listings (CSV)</summary><p class="text-xs text-slate-500 mt-3 break-words">UTF-8, up to 2 MB / 1,000 rows. Headers: provider, region, seller_account, marketplace_sku, listing_identifier. Optional: variation_identifier, title, observed_gtin, price, currency, listing_status, master_sku. Amazon uses the existing sync. CSV cannot change a confirmed mapping.</p><form method="post" action="/catalogue/listings/import" enctype="multipart/form-data" class="flex flex-wrap gap-3 mt-3"><input type="hidden" name="form_token" value="{{ form_token() }}"><input type="file" name="document" required accept=".csv" class="text-sm max-w-full"><button class="rounded-lg border border-slate-300 px-3 py-2 text-sm">Import CSV</button></form></details>{% endif %}
 {% endblock %}
