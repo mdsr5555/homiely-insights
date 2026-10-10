@@ -128,9 +128,14 @@ def test_refined_weights_inheritance_and_attributes_desktop_mobile(browser_page,
     page=browser_page
     order,sku,_=big_order(db)
     sku.material='Rattan';sku.colour='Natural';sku.size='Large';db.commit()
+    from sqlalchemy import select
+    from app.models import Sku
+    from .test_simple_catalogue import product
+    master=product(db,'RATTAN-L',name='Rattan basket',material='Rattan',colour='Natural',size='Large')
+    local=db.scalar(select(Sku).where(Sku.catalogue_only.is_(True),Sku.master_variant_id==master.id))
     page.goto('http://localhost/orders/new')
     page.locator('[data-picker-button]').first.click()
-    page.locator(f'[data-value="{sku.id}"]').first.click()
+    page.locator(f'[data-value="{local.id}"]').first.click()
     for name in ['name','material','colour','size']:
         assert page.locator(f'[name=line_{name}]').count()==0
     page.goto(f'http://localhost/orders/{order.id}/edit')
