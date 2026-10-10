@@ -1,4 +1,5 @@
 """Templates (account menu): the two agreement templates, their history and sample previews."""
+import re
 from html import unescape
 
 from app.services import agreement, freight_terms
@@ -65,3 +66,23 @@ def test_preview_renders_a_sample_from_unsaved_text(logged_in, as_admin, db):
     # Without ?format=html it's a PDF where WeasyPrint can run, else the printable page.
     pdf = logged_in.post("/templates/freight/preview", data=form)
     assert pdf.status_code == 200 and (pdf.content.startswith(b"%PDF") or b"SAMPLE-SH" in pdf.content)
+
+
+def test_templates_are_collapsed_panels_grouped_with_last_edit(logged_in, db):
+    page = logged_in.get("/templates").text
+    agreements = page.split('data-group="agreements"', 1)[1].split('data-group="hr-letters"', 1)[0]
+    letters_part = page.split('data-group="hr-letters"', 1)[1]
+    assert '<details id="supplier"' in agreements and '<details id="freight"' in agreements
+    for key in ("employment", "salary", "reference", "leaver"):
+        assert f'<details id="letter-{key}"' in letters_part
+    assert re.findall(r'<details id="[\w-]+" class="group[^"]*"[^>]*?\sopen\b', page) == []  # all collapsed
+    assert page.count("Standard wording, not edited yet") == 6
+    supplier = {key: text for key, (_, text) in agreement.TERMS.items()}
+    supplier["defects"] = "Replace or refund defective units."
+    response = logged_in.post("/templates/supplier", data=supplier, follow_redirects=False)
+    assert response.headers["location"] == "/templates#supplier"
+    page = logged_in.get("/templates").text
+    header = page.split('<details id="supplier"', 1)[1].split("</summary>", 1)[0]
+    assert "Last edited" in header and "by Olivia Owner" in header and "version 1" in header
+    freight = page.split('<details id="freight"', 1)[1].split("</summary>", 1)[0]
+    assert "Standard wording, not edited yet" in freight  # only the supplier clauses changed
