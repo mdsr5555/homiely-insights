@@ -8,7 +8,7 @@ STATIC = TEMPLATES.parent / "static"
 
 def test_every_page_loads_the_menu_script_before_the_pickers(logged_in):
     html = logged_in.get("/").text
-    assert html.index('src="/static/menus.js"') < html.index('src="/static/picker.js"')
+    assert html.index('src="/static/menus.js?v=') < html.index('src="/static/picker.js?v=')
     script = logged_in.get("/static/menus.js")
     assert script.status_code == 200 and "window.homielyMenus" in script.text
 

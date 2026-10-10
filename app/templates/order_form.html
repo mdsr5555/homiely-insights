@@ -221,7 +221,7 @@
 
 
 <script type="application/json" id="sku-attributes">{{ sku_attributes|tojson }}</script>
-<script src="/static/order_attributes.js" defer></script>
+<script src="{{ static_url('order_attributes.js') }}" defer></script>
 <script>
 (function () {
   const form = document.getElementById("order-form");

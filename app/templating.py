@@ -1,6 +1,8 @@
 """Jinja2 setup shared by all routes."""
+import hashlib
 import secrets
 from datetime import UTC, date, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -132,3 +134,18 @@ def _ready_text(order) -> str:
 
 
 templates.env.globals["ready_text"] = _ready_text
+
+
+STATIC = Path(__file__).parent / "static"
+
+
+@lru_cache(maxsize=None)
+def static_url(path: str) -> str:
+    """/static/freight.js?v=1a2b3c4d: the file's own content hash, so a browser never keeps
+    an old copy of a script or stylesheet after a deploy (Starlette sends no Cache-Control,
+    so browsers otherwise cache static files by guesswork, possibly for hours)."""
+    digest = hashlib.sha256((STATIC / path).read_bytes()).hexdigest()[:10]
+    return f"/static/{path}?v={digest}"
+
+
+templates.env.globals["static_url"] = static_url

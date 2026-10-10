@@ -13,5 +13,5 @@
 {{ field('reason','Reason if identifiers or attributes conflict',v,input,limit=500) }}
 <div class="sm:col-span-2 flex gap-3"><button class="rounded-lg bg-emerald-600 text-white px-4 py-2">Confirm Link</button><a href="/catalogue/{{ p.id }}" class="rounded-lg border border-slate-300 px-4 py-2">Cancel</a></div>
 </form><p class="text-xs text-slate-500 mt-3">The original marketplace SKU is kept. No changes are sent to {{ 'Amazon' if provider=='amazon' else 'eBay' }}.</p>
-<script src="/static/listing_picker.js" defer></script>
+<script src="{{ static_url('listing_picker.js') }}" defer></script>
 {% endblock %}

@@ -11,11 +11,11 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js"></script>
   {# One menu open at a time (menus.js first: the pickers register with it). #}
-  <script src="/static/menus.js"></script>
-  <script src="/static/picker.js"></script>
+  <script src="{{ static_url('menus.js') }}"></script>
+  <script src="{{ static_url('picker.js') }}"></script>
   {# Date picker for every date field (self-hosted, MIT licence in the same folder). #}
-  <link rel="stylesheet" href="/static/vendor/flatpickr/flatpickr.min.css">
-  <script src="/static/vendor/flatpickr/flatpickr.min.js"></script>
+  <link rel="stylesheet" href="{{ static_url('vendor/flatpickr/flatpickr.min.css') }}">
+  <script src="{{ static_url('vendor/flatpickr/flatpickr.min.js') }}"></script>
   <style>
     summary::-webkit-details-marker { display: none; }
     /* The hidden attribute always wins, even on elements with a display class like "flex". */
@@ -287,6 +287,6 @@
   });
 })();
 </script>
-<script src="/static/forms.js" defer></script>
+<script src="{{ static_url('forms.js') }}" defer></script>
 </body>
 </html>
