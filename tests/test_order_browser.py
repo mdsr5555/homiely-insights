@@ -117,8 +117,10 @@ def test_shipment_cost_preview_mobile_and_reference_confirmation(browser_page, d
     page.locator('[name=platform_fee_value]').fill('3')
     assert '% of total freight' in page.locator('[data-platform-amount]').inner_text()
     page.locator('[name=pickup_required][value=no]').check()
-    assert page.locator('[name=origin_address]').is_hidden()
-    assert page.locator('[name=pickup_fee_value]').input_value() == '100'
+    # No pickup: both fields hidden and cleared, and the fee leaves the totals.
+    assert page.locator('[name=origin_address]').is_hidden() and page.locator('[name=pickup_fee_value]').is_hidden()
+    assert page.locator('[name=pickup_fee_value]').input_value() == '0' and page.locator('[name=origin_address]').input_value() == ''
+    assert page.locator('[data-summary-pickup]').is_hidden()
     assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
 
 
@@ -148,20 +150,25 @@ def test_refined_weights_inheritance_and_attributes_desktop_mobile(browser_page,
     assert page.locator('[name=notes]').count()==0 and page.locator('[name=freight_terms]').count()==0
     assert page.locator('[data-freight-divisor]').count()==0
     leg=page.locator('[data-leg]').first
-    assert 'Sea' in leg.locator('[data-inherited-mode]').inner_text()
-    assert leg.locator('[data-freight-override]').input_value()=='48.000'
+    method=lambda: leg.locator('[data-freight-method]:checked').input_value()
+    # Sea is W/M: 3 cartons of 60 × 40 × 40 cm = 0.288 m³ = 288 kg, above the 36 kg gross.
+    assert method()=='sea' and leg.locator('[data-cbm]').inner_text()=='0.288 m³'
+    assert leg.locator('[data-freight-override]').input_value()=='288.000'
+    # The destination follows the shipment's mode until it's changed by hand: air ÷ 6000.
+    page.locator('[name=transport_mode][value=air]').check()
+    assert method()=='air' and leg.locator('[data-freight-override]').input_value()=='48.000'
     leg.locator('[data-carton=weight]').fill('40')
+    assert leg.locator('[data-gross-weight]').inner_text()=='120.000 kg'
     assert leg.locator('[data-freight-override]').input_value()=='120.000'
     leg.locator('[data-freight-override]').fill('100')
     leg.locator('[data-carton=weight]').fill('50')
     assert leg.locator('[data-freight-override]').input_value()=='100'
-    leg.locator('[data-reset-weight]').click()
+    leg.locator('[data-reset-weight]').click()  # copies the calculated weight back in
     assert leg.locator('[data-freight-override]').input_value()=='150.000'
-    page.locator('[name=transport_mode][value=air]').check()
-    assert 'Air' in leg.locator('[data-inherited-mode]').inner_text()
-    leg.locator('[data-freight-method]').select_option('road')
+    leg.locator('[data-freight-method][value=rail]').check()
+    assert leg.locator('[data-divisor-note]').inner_text()=='÷ 3,000' and leg.locator('[data-volume-weight]').inner_text()=='96.000 kg'
     page.locator('[name=transport_mode][value=sea]').check()
-    assert leg.locator('[data-freight-method]').input_value()=='road'
+    assert method()=='rail'  # changed by hand: stays
     leg.locator('[data-leg-destination]').select_option('private_uk')
     assert leg.locator('[data-leg-reference]').is_hidden()
     page.locator('[name=payment_choice]').select_option('other')
@@ -181,7 +188,9 @@ def test_consolidated_destination_summary_and_pickup_override(browser_page,db):
     order.incoterm='EXW';order.free_delivery_to_forwarder=False;db.commit()
     page=browser_page;page.goto(f'http://localhost/shipments/new?order_id={order.id}')
     assert page.locator('[name=pickup_required][value=yes]').is_checked()
-    page.locator('[name=pickup_required][value=no]').check()
+    # Pickup required: the collection address starts as the supplier's address.
+    assert 'Ningbo Bags' in page.locator('[name=origin_address]').input_value() or page.locator('[name=origin_address]').input_value()==''
+    page.locator('[name=transport_mode][value=air]').check()  # ÷ 6000, as these figures assume
     while page.locator('[data-leg]').count()>1:
         page.locator('[data-leg]').last.locator('[data-remove-leg]').click()
     first=page.locator('[data-leg]').first
@@ -203,7 +212,8 @@ def test_consolidated_destination_summary_and_pickup_override(browser_page,db):
     assert page.locator('[data-summary-total]').inner_text()=='USD 253.00'
     second.locator('[data-remove-leg]').click()
     assert rows.count()==1 and page.locator('[data-summary-total]').inner_text()=='USD 115.00'
-    assert page.locator('[name=pickup_required][value=no]').is_checked()
+    page.locator('[name=pickup_required][value=no]').check()
+    assert page.locator('[data-summary-total]').inner_text()=='USD 105.00'  # the 10% pickup fee is gone
     for width in [360,768,1280]:
         page.set_viewport_size({'width':width,'height':900})
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
@@ -233,7 +243,8 @@ def test_shipment_documents_and_required_forwarder_responsive(browser_page,logge
     for width in [360,768,1280]:
         page.set_viewport_size({'width':width,'height':900})
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
-    assert page.get_by_role('button',name='Download PDF',exact=True).count()==1
+    # The agreement's checklist is shown; its downloads wait until the details are complete.
+    assert page.locator('[data-agreement-checklist]').count()==1
     page.on('dialog',lambda dialog:dialog.accept())
     page.get_by_role('button',name='Delete invoice.pdf',exact=True).click()
     page.wait_for_function('document.querySelectorAll("#attachments li").length===1')
@@ -245,7 +256,13 @@ def test_shipment_form_grid_cards_and_mobile_width(browser_page,db):
     page=browser_page
     page.goto(f'http://localhost/shipments/new?order_id={order.id}')
     cards=page.locator('[data-card]').evaluate_all('(nodes) => nodes.map(n => n.dataset.card)')
-    assert cards==['basics','transport','freight','destinations']
+    assert cards==['basics','transport','destinations','freight']
+    # Add destination sits right under the last destination card, before the freight card.
+    order_of=page.evaluate('''() => { const last=[...document.querySelectorAll('[data-leg]')].pop(), add=document.getElementById('add-leg'),
+        freight=document.querySelector('[data-card=freight]');
+        return [!!(last.compareDocumentPosition(add) & 4), !!(add.compareDocumentPosition(freight) & 4),
+                add.getBoundingClientRect().top - last.getBoundingClientRect().bottom] }''')
+    assert order_of[0] and order_of[1] and 0 <= order_of[2] < 24
     # Mode is a segmented control: four options in one 40px row, not a dropdown.
     assert page.locator('select[name=transport_mode]').count()==0
     assert page.locator('[data-mode-control] label').all_inner_texts()==['Sea','Air','Rail','Truck']

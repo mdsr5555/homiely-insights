@@ -26,7 +26,7 @@
 </div>
 {% endmacro %}
 
-{% macro leg_card(leg, sku_rows, destinations, amazon_destinations, couriers, input, forwarders=[]) %}
+{% macro leg_card(leg, sku_rows, destinations, amazon_destinations, couriers, input, forwarders=[], modes={}, transport_mode="") %}
 {% set i = leg.index %}
 {% set amazon = leg.destination in amazon_destinations %}
 <section class="rounded-xl bg-white border border-slate-200 min-w-0" data-leg data-index="{{ i }}">
@@ -96,7 +96,7 @@
 
     <div class="min-w-0">
       <h4 class="{{ subheading }}">Freight</h4>
-      {{ fields(i, leg.get("freight", {}), forwarders, input, leg, with_reference=false) }}
+      {{ fields(i, leg.get("freight", {}), forwarders, input, leg, with_reference=false, modes=modes, transport_mode=transport_mode) }}
     </div>
 
     <div class="min-w-0">
@@ -117,12 +117,12 @@
 {% endmacro %}
 
 {# A leg that has been received: shown, but its contents can't change any more. #}
-{% macro received_leg(leg, forwarders=[], input="") %}
+{% macro received_leg(leg, forwarders=[], input="", modes={}, transport_mode="") %}
 {% set l = leg.leg %}
 <section class="rounded-xl bg-slate-50 border border-slate-200 p-4 sm:p-5 text-sm grid gap-4 min-w-0" data-received-leg data-units="{{ l.total_units }}" data-destination-label="{{ l.destination_label }}" data-cartons='{{ leg.cartons|tojson }}'>
   <input type="hidden" name="leg-{{ leg.index }}-id" value="{{ leg.id }}">
   <input type="hidden" name="leg-{{ leg.index }}-destination" value="{{ leg.destination }}">
   <p><strong class="font-semibold">{{ l.destination_label }}</strong> · received {{ l.total_units|num }} units shipped. Received destinations can't be changed.</p>
-{{ fields(leg.index, leg.get("freight", {}), forwarders, input, leg) }}
+{{ fields(leg.index, leg.get("freight", {}), forwarders, input, leg, modes=modes, transport_mode=transport_mode) }}
 </section>
 {% endmacro %}

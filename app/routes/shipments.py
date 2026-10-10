@@ -305,6 +305,13 @@ def _sku_rows(order: PurchaseOrder | None, shipment: Shipment | None) -> list[di
     return rows
 
 
+def _supplier_address(order: PurchaseOrder | None) -> str:
+    supplier = order.supplier if order else None
+    if supplier is None:
+        return ""
+    return "\n".join(x.strip() for x in [supplier.company or supplier.name, supplier.address or "", supplier.city or "", supplier.country or ""] if x and x.strip())
+
+
 def pickup_suggestion(order):
     if order and order.incoterm == "EXW" and order.free_delivery_to_forwarder is not None:
         return "no" if order.free_delivery_to_forwarder else "yes"
@@ -352,6 +359,9 @@ def _form_page(
             "amazon_destinations": AMAZON_DESTINATIONS,
             "modes": TRANSPORT_MODES,
             "shipping_methods": freight.METHODS,
+            "divisors": freight.divisors(),
+            # Pickup / collection address suggestion: the order's supplier (editable).
+            "supplier_address": _supplier_address(order),
             "pickup_suggestion": pickup_suggestion(order) if not shipment else "",
             "payment_choices": {"before_shipment": "Before Shipment", "against_bl": "Against Copy of Bill of Lading (B/L)", "on_delivery": "On Delivery", "other": "Other"},
             "payment_choice": values.get("_payment_choice") or next((key for key, text in PAYMENT_CHOICES.items() if text == values.get("payment_terms")), "other" if values.get("payment_terms") else "before_shipment"),
@@ -473,8 +483,12 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
         pickup_required = header["pickup_required"] == "yes"
         if pickup_required and not header.get("origin_address", "").strip():
             raise ShipmentError("Collection Address is required when pickup is selected.")
+        if pickup_required and not header.get("pickup_fee_value", "").strip():
+            raise ShipmentError("Enter the pickup fee (0 if there's no charge) when pickup is selected.")
         if not pickup_required:
+            # No pickup: no collection address and no pickup fee, in totals or the agreement.
             header["origin_address"] = ""
+            header["pickup_fee_value"], header["pickup_fee_type"] = "0", "fixed"
         choice = header.get("_payment_choice")
         if choice == "other":
             if not header.get("_payment_other", "").strip():
@@ -556,8 +570,12 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
             selected_method = values.get("shipping_method", old_leg.shipping_method if old_leg else None)
             mode_for_leg = selected_method or mode
             old_method = (old_leg.shipping_method or shipment.transport_mode) if old_leg else None
-            if mode_for_leg == "sea" and old_method != "sea":
-                values["volumetric_divisor"] = Decimal("6000")
+            # The divisor is the server's, never the browser's: it follows the destination's
+            # own method (freight.divisors()). A saved destination whose method hasn't changed
+            # keeps its divisor, so editing an older shipment never changes its cost by itself.
+            values.pop("volumetric_divisor", None)
+            if old_leg is None or mode_for_leg != old_method or old_leg.volumetric_divisor is None:
+                values["volumetric_divisor"] = freight.divisor_for(mode_for_leg)
         old_leg = existing.get(raw["id"])
         if old_leg and any(t.carton_number is not None for t in old_leg.tracking) and old_leg.status != "received":
             old_sizes = [(c.cartons, c.length_cm, c.width_cm, c.height_cm) for c in old_leg.cartons]

@@ -44,6 +44,13 @@ class Settings(BaseSettings):
     # and how many days a suggested order should last after it arrives.
     lead_time_days: int = 60
     target_cover_days: int = 90
+    # Volumetric weight divisors (kg = L × W × H in cm ÷ divisor) per shipping method. Sea is
+    # W/M: 1 CBM = 1,000 kg, so its divisor is 1,000,000 ÷ 1,000 = 1000.
+    divisor_sea: int = 1000
+    divisor_air: int = 6000
+    divisor_express: int = 5000
+    divisor_rail: int = 3000
+    divisor_truck: int = 3000
 
     # Where uploaded files (the logo) are kept: a Docker volume, never git.
     upload_dir: str = "/data/uploads"

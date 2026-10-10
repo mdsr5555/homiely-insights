@@ -1,11 +1,24 @@
-{# A destination's freight: method, agreed chargeable weight and rate, with the live
-   calculation underneath. Received destinations show their Amazon Reference ID here too. #}
-{% macro fields(i, values, forwarders, input, leg={}, with_reference=true) %}
+{# A destination's freight: its own shipping method (the same Sea · Air · Rail · Truck control as
+   the shipment's mode, which it follows until changed here), the agreed chargeable weight and
+   rate, and the live calculation (static/freight.js; the server recalculates on save).
+   Received destinations show their Amazon Reference ID here too. #}
+{% macro fields(i, values, forwarders, input, leg={}, with_reference=true, modes={}, transport_mode="") %}
 {% set label = "block text-xs font-medium text-slate-600 mb-1" %}
-<div class="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4" data-freight-fields data-divisor="{{ values.get('volumetric_divisor') or 6000 }}" data-basis="{{ leg.get('chargeable_basis', 'total') }}">
-  <label class="block min-w-0"><span class="{{ label }}">Shipping method</span>
-    <select name="leg-{{ i }}-shipping_method" data-freight-method class="{{ input }}"><option value="" data-inherited-mode>Use shipment mode</option>
-    {% for value, text in {'air':'Air','sea':'Sea','road':'Road','rail':'Rail','other':'Other'}.items() %}<option value="{{ value }}" {{ 'selected' if value == values.get('shipping_method') }}>{{ text }}</option>{% endfor %}</select></label>
+{% set saved = values.get('shipping_method', '') %}
+{% set method = 'truck' if saved == 'road' else saved %}
+<div class="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4" data-freight-fields
+     data-divisor="{{ values.get('volumetric_divisor') or '' }}" data-saved-method="{{ method or transport_mode }}"
+     data-method-touched="{{ '1' if method and method != transport_mode else '' }}" data-basis="{{ leg.get('chargeable_basis', 'total') }}">
+  <fieldset class="min-w-0 sm:col-span-2 lg:col-span-1"><legend class="{{ label }}">Shipping method</legend>
+    <div class="grid grid-cols-4 h-10 rounded-lg border border-slate-300 bg-slate-50 p-0.5 gap-0.5" data-method-control>
+      {% for value, text in modes.items() %}
+      <label class="relative block min-w-0">
+        <input type="radio" name="leg-{{ i }}-shipping_method" value="{{ value }}" data-freight-method {{ 'checked' if value == (method or transport_mode) }}
+               class="peer absolute inset-0 z-10 m-0 h-full w-full cursor-pointer opacity-0">
+        <span class="h-full flex items-center justify-center rounded-md text-sm text-slate-600 cursor-pointer select-none hover:text-slate-900 peer-checked:bg-white peer-checked:text-emerald-800 peer-checked:font-medium peer-checked:shadow-sm peer-focus-visible:ring-2 peer-focus-visible:ring-emerald-500">{{ text }}</span>
+      </label>
+      {% endfor %}
+    </div></fieldset>
   <label class="block min-w-0"><span class="{{ label }}">Agreed chargeable weight</span>
     <input type="hidden" name="leg-{{ i }}-weight_manual" value="{{ leg.get('weight_manual', 'no') }}" data-weight-manual>
     <span class="flex h-10 rounded-lg border border-slate-300 bg-white overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500/40 focus-within:border-emerald-500">
@@ -20,9 +33,10 @@
     </span></label>
   <div class="min-w-0"><span class="{{ label }}">Freight cost</span>
     <div class="h-10 rounded-lg bg-emerald-50 px-3 flex items-center text-sm font-semibold text-emerald-800 tabular-nums" data-freight-result>Rate pending</div></div>
-  <dl class="grid grid-cols-3 gap-3 rounded-lg bg-slate-50 px-3 py-2 text-xs tabular-nums sm:col-span-2 lg:col-span-4" aria-live="polite">
+  <dl class="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-lg bg-slate-50 px-3 py-2 text-xs tabular-nums sm:col-span-2 lg:col-span-4" aria-live="polite">
     <div class="min-w-0"><dt class="text-slate-500">Gross weight</dt><dd class="font-medium text-slate-800 mt-0.5" data-gross-weight>—</dd></div>
-    <div class="min-w-0"><dt class="text-slate-500">Volumetric weight</dt><dd class="font-medium text-slate-800 mt-0.5" data-volume-weight>—</dd></div>
+    <div class="min-w-0"><dt class="text-slate-500">Volume</dt><dd class="font-medium text-slate-800 mt-0.5" data-cbm>—</dd></div>
+    <div class="min-w-0"><dt class="text-slate-500">Volumetric weight <span data-divisor-note></span></dt><dd class="font-medium text-slate-800 mt-0.5" data-volume-weight>—</dd></div>
     <div class="min-w-0"><dt class="text-slate-500">Calculated chargeable</dt><dd class="font-medium text-slate-800 mt-0.5" data-calculated-weight>—</dd></div>
   </dl>
   {% if with_reference %}
