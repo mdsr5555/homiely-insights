@@ -2,12 +2,19 @@
 locking, adjustment payslips, the payslip PDF, emailing it, and the summary for the accountant.
 
 Tax and NI figures are never calculated here: they're typed in from Basic PAYE Tools or the
-payroll provider. The app adds up gross pay, deductions and net pay (gross − deductions), keeps
-year-to-date totals for the UK tax year (6 April to 5 April), and checks the net pay against
-the payroll software's figure when one is entered.
+payroll provider (or the local adviser outside the UK). The app adds up gross pay, deductions
+and net pay (gross − deductions), keeps year-to-date totals for the tax year of the employee's
+country (UK: 6 April to 5 April; Pakistan: 1 July to 30 June; see app/hr/countries.py), and
+checks the net pay against the payroll software's figure when one is entered.
+
+Every payslip is in its employee's pay currency. UK employees get the UK lines (PAYE, NI,
+student loan, employer NI); everyone else gets generic ones (income tax, social security).
+The summary adds up each currency separately, with a GBP equivalent at the run's exchange rates.
 """
 import calendar
 import io
+import json
+import re
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -16,7 +23,7 @@ from email.message import EmailMessage
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.hr import audit
+from app.hr import audit, countries
 from app.hr.models import Employee, PayRun, Payslip, PayslipLine
 from app.models import User
 from app.services import dates
@@ -28,7 +35,19 @@ EARNINGS = {"basic": "Basic pay", "overtime": "Overtime", "bonus": "Bonus", "com
 DEDUCTIONS = {"paye": "Income tax (PAYE)", "ni": "Employee NI", "pension": "Employee pension",
               "student_loan": "Student loan", "other": "Other"}
 EMPLOYER = {"er_ni": "Employer NI", "er_pension": "Employer pension"}
-SECTIONS = {"earning": EARNINGS, "deduction": DEDUCTIONS, "employer": EMPLOYER}
+SECTIONS = {"earning": EARNINGS, "deduction": DEDUCTIONS, "employer": EMPLOYER}  # UK employees
+# Everyone employed outside the UK: generic lines.
+GENERIC_EARNINGS = {"basic": "Basic pay", "overtime": "Overtime", "bonus": "Bonus", "commission": "Commission",
+                    "allowance": "Allowance", "holiday": "Holiday pay", "other": "Other"}
+GENERIC_DEDUCTIONS = {"tax": "Income tax", "social_security": "Social security", "pension": "Pension",
+                      "advance": "Advance repayment", "other": "Other"}
+GENERIC_EMPLOYER = {"er_social": "Employer social security", "er_pension": "Employer pension", "er_other": "Other employer cost"}
+GENERIC_SECTIONS = {"earning": GENERIC_EARNINGS, "deduction": GENERIC_DEDUCTIONS, "employer": GENERIC_EMPLOYER}
+
+
+def sections_for(employee: Employee) -> dict:
+    """The line types a payslip offers: the UK's for UK employees, generic ones otherwise."""
+    return SECTIONS if employee.is_uk else GENERIC_SECTIONS
 
 
 class PayrollError(ValueError):
@@ -65,14 +84,19 @@ def totals(payslip: Payslip) -> Totals:
     return Totals(gross, deductions, gross - deductions, employer, by_code)
 
 
-def tax_year(day: date) -> tuple[date, date]:
-    start = date(day.year if day >= date(day.year, 4, 6) else day.year - 1, 4, 6)
-    return start, date(start.year + 1, 4, 5)
+UK_TAX_YEAR = (4, 6)
 
 
-def tax_year_label(day: date) -> str:
-    start, end = tax_year(day)
-    return f"{start.year}/{str(end.year)[-2:]}"
+def tax_year(day: date, start: tuple[int, int] = UK_TAX_YEAR) -> tuple[date, date]:
+    return countries.tax_year(day, start)
+
+
+def tax_year_label(day: date, start: tuple[int, int] = UK_TAX_YEAR) -> str:
+    return countries.tax_year_label(day, start)
+
+
+def tax_year_start(db: Session, payslip: Payslip) -> tuple[int, int]:
+    return countries.tax_year_start(db, payslip.employee.country)
 
 
 @dataclass
@@ -86,27 +110,42 @@ class YearToDate:
     employer_ni: Decimal
     employer_pension: Decimal
     net: Decimal
+    social_security: Decimal = ZERO
+    employer_social: Decimal = ZERO
+
+    def rows(self, uk: bool) -> list[tuple[str, Decimal]]:
+        """What the payslip shows: the UK's figures, or the generic ones."""
+        if uk:
+            return [("Gross pay", self.gross), ("Taxable pay", self.taxable), ("Tax", self.tax), ("Employee NI", self.ni),
+                    ("Employee pension", self.pension), ("Student loan", self.student_loan),
+                    ("Employer NI", self.employer_ni), ("Employer pension", self.employer_pension)]
+        return [("Gross pay", self.gross), ("Income tax", self.tax), ("Social security", self.social_security),
+                ("Pension", self.pension), ("Net pay", self.net), ("Employer social security", self.employer_social),
+                ("Employer pension", self.employer_pension)]
 
 
 def year_to_date(db: Session, payslip: Payslip) -> YearToDate:
-    """This tax year up to and including this payslip: every locked payslip (and adjustment)
-    paid on or before it, plus this one. Taxable pay is gross pay, less the employee's pension
-    under a net pay arrangement."""
+    """This tax year (of the employee's country) up to and including this payslip: every locked
+    payslip (and adjustment) paid on or before it, plus this one. Taxable pay is gross pay, less
+    the employee's pension under a net pay arrangement (UK)."""
     paid = payslip.pay_run.payment_date
-    start, _ = tax_year(paid)
+    start, _ = tax_year(paid, tax_year_start(db, payslip))
     rows = db.scalars(select(Payslip).join(PayRun).where(
         Payslip.employee_id == payslip.employee_id, Payslip.status == "locked",
         PayRun.payment_date >= start, PayRun.payment_date <= paid)).all()
     slips = {s.id: s for s in rows if not (s.pay_run.payment_date == paid and s.id > payslip.id)}
     slips[payslip.id] = payslip
-    net_pay_arrangement = payslip.employee.pension_relief == "net_pay"
-    sums = dict.fromkeys(("gross", "taxable", "tax", "ni", "pension", "student_loan", "employer_ni", "employer_pension", "net"), ZERO)
+    net_pay_arrangement = payslip.employee.is_uk and payslip.employee.pension_relief == "net_pay"
+    sums = dict.fromkeys(("gross", "taxable", "tax", "ni", "pension", "student_loan", "employer_ni", "employer_pension", "net",
+                          "social_security", "employer_social"), ZERO)
     for slip in slips.values():
         t = totals(slip)
         pension = t.code("deduction", "pension")
         sums["gross"] += t.gross
         sums["taxable"] += t.gross - (pension if net_pay_arrangement else ZERO)
-        sums["tax"] += t.code("deduction", "paye")
+        sums["tax"] += t.code("deduction", "paye") + t.code("deduction", "tax")
+        sums["social_security"] += t.code("deduction", "social_security")
+        sums["employer_social"] += t.code("employer", "er_social")
         sums["ni"] += t.code("deduction", "ni")
         sums["pension"] += pension
         sums["student_loan"] += t.code("deduction", "student_loan")
@@ -130,7 +169,8 @@ def problems(payslip: Payslip) -> list[str]:
     if t.gross - t.deductions != t.net:  # the arithmetic check, kept explicit
         found.append("gross − deductions ≠ net")
     if payslip.expected_net is not None and money(payslip.expected_net) != t.net:
-        found.append(f"net pay £{t.net:,.2f} differs from the payroll software's £{money(payslip.expected_net):,.2f}")
+        found.append(f"net pay {countries.money(payslip.currency, t.net)} differs from the payroll software's "
+                     f"{countries.money(payslip.currency, money(payslip.expected_net))}")
     return found
 
 
@@ -154,6 +194,12 @@ def _default_lines(employee: Employee) -> list[tuple[str, str, str, Decimal]]:
         basic = money(weekly_pay * 52 / 12) if monthly else money(weekly_pay)
     else:
         basic = money(Decimal(employee.annual_salary or 0) / (12 if monthly else 52))
+    if not employee.is_uk:
+        # Contractors are paid gross; employees get an income tax line to fill in.
+        lines = [("earning", "basic", GENERIC_EARNINGS["basic"], basic)]
+        if employee.engagement_type != "contractor":
+            lines.append(("deduction", "tax", GENERIC_DEDUCTIONS["tax"], ZERO))
+        return lines
     lines = [("earning", "basic", EARNINGS["basic"], basic),
              ("deduction", "paye", DEDUCTIONS["paye"], ZERO), ("deduction", "ni", DEDUCTIONS["ni"], ZERO)]
     if employee.pension_employee_pct:
@@ -188,9 +234,12 @@ def create_run(db: Session, frequency: str, start: date, payment_date: date, use
         if (employee.start_date and employee.start_date > last) or (employee.end_date and employee.end_date < first):
             continue
         before = previous_payslip(db, employee)
-        payslip = Payslip(employee=employee, kind="regular", status="draft", tax_code=employee.tax_code,
-                          ni_category=employee.ni_category)
-        source = [(l.section, l.code, l.label, money(l.amount)) for l in before.lines] if before else _default_lines(employee)
+        uk = employee.is_uk
+        payslip = Payslip(employee=employee, kind="regular", status="draft", currency=employee.currency or "GBP",
+                          tax_code=employee.tax_code if uk else None, ni_category=employee.ni_category if uk else None)
+        same = before is not None and before.currency == payslip.currency and all(
+            l.code in sections_for(employee).get(l.section, {}) for l in before.lines)
+        source = [(l.section, l.code, l.label, money(l.amount)) for l in before.lines] if same else _default_lines(employee)
         payslip.lines = [PayslipLine(section=s, code=c, label=lbl, amount=a, position=n) for n, (s, c, lbl, a) in enumerate(source)]
         run.payslips.append(payslip)
     db.flush()
@@ -203,35 +252,41 @@ def save_lines(db: Session, payslip: Payslip, form: dict[str, list[str]], user: 
     if payslip.locked:
         raise PayrollError("This payslip is approved and locked: make an adjustment payslip to correct it.")
     sections, codes, labels, amounts = (form.get(k, []) for k in ("line_section", "line_code", "line_label", "line_amount"))
+    allowed = sections_for(payslip.employee)
     lines = []
     for n, (section, code, label, amount) in enumerate(zip(sections, codes, labels, amounts)):
         if not (amount or "").strip():
             continue
-        if section not in SECTIONS or code not in SECTIONS[section]:
+        if section not in allowed or code not in allowed[section]:
             raise PayrollError("Choose a valid type for every line.")
         try:
-            value = money(Decimal(amount.replace(",", "").replace("£", "")))
+            value = money(Decimal(_amount_text(amount)))
         except InvalidOperation:
             raise PayrollError(f"“{amount}” isn't an amount.") from None
         if value < 0 and payslip.kind != "adjustment":
             raise PayrollError("Amounts can't be negative (corrections go on an adjustment payslip).")
-        text = (label or "").strip() or SECTIONS[section][code]
+        text = (label or "").strip() or allowed[section][code]
         if len(text) > 100:
             raise PayrollError("Line labels must be 100 characters or fewer.")
         lines.append(PayslipLine(section=section, code=code, label=text, amount=value, position=n))
     payslip.lines = lines
     for name in ("tax_code", "ni_category", "notes"):
-        if name in form:
+        if name in form and (name == "notes" or payslip.employee.is_uk):
             value = (form[name][0] or "").strip()
             setattr(payslip, name, (value.upper() if name != "notes" else value) or None)
     if "expected_net" in form:
         raw = (form["expected_net"][0] or "").strip()
         try:
-            payslip.expected_net = money(Decimal(raw.replace(",", "").replace("£", ""))) if raw else None
+            payslip.expected_net = money(Decimal(_amount_text(raw))) if raw else None
         except InvalidOperation:
             raise PayrollError("The payroll software's net pay must be an amount.") from None
     db.flush()
     audit.log(db, user, "payslip_update", payslip.employee, f"Edited the {payslip.pay_run.label} payslip")
+
+
+def _amount_text(text: str) -> str:
+    """1,234.50 from "£1,234.50", "PKR 150,000" or "€ 99" (symbols and codes dropped)."""
+    return re.sub(r"[^\d.\-]", "", text or "")
 
 
 def _lock(payslip: Payslip, user: User) -> None:
@@ -267,7 +322,7 @@ def adjust(db: Session, original: Payslip, user: User) -> Payslip:
     if not original.locked:
         raise PayrollError("Edit the draft payslip instead; adjustments are for locked payslips.")
     adjustment = Payslip(pay_run=original.pay_run, employee=original.employee, kind="adjustment", adjusts=original,
-                         status="draft", tax_code=original.tax_code, ni_category=original.ni_category)
+                         status="draft", currency=original.currency, tax_code=original.tax_code, ni_category=original.ni_category)
     db.add(adjustment)
     db.flush()
     audit.log(db, user, "payslip_adjust", original.employee, f"Started an adjustment to the {original.pay_run.label} payslip")
@@ -298,8 +353,10 @@ def pdf(db: Session, payslip: Payslip) -> bytes:
 
     html = templates.env.get_template("hr/payslip_pdf.html").render(
         p=payslip, e=payslip.employee, run=payslip.pay_run, t=totals(payslip), ytd=year_to_date(db, payslip),
-        company=get_profile(db), logo=_logo_data_uri(), fonts=FONTS.as_uri(), tax_year=tax_year_label(payslip.pay_run.payment_date),
-        fmt=dates.fmt, ni=_format_ni(payslip.employee.ni_number))
+        company=get_profile(db), logo=_logo_data_uri(), fonts=FONTS.as_uri(),
+        tax_year=tax_year_label(payslip.pay_run.payment_date, tax_year_start(db, payslip)),
+        fmt=dates.fmt, ni=_format_ni(payslip.employee.ni_number), money=lambda v: countries.money(payslip.currency, v),
+        country=countries.name(payslip.employee.country))
     return HTML(string=html).write_pdf()
 
 
@@ -353,21 +410,77 @@ def email(db: Session, payslip: Payslip, user: User, password: str = "") -> str:
 
 # ---------------------------------------------------------------- summary for the accountant
 
-SUMMARY_COLUMNS = [("number", "Employee number"), ("name", "Name"), ("kind", "Type"), ("status", "Status"),
-                   ("gross", "Gross pay"), ("paye", "PAYE"), ("ni", "Employee NI"), ("pension", "Employee pension"),
-                   ("student_loan", "Student loan"), ("other", "Other deductions"), ("net", "Net pay"),
-                   ("er_ni", "Employer NI"), ("er_pension", "Employer pension"), ("cost", "Total employer cost")]
+# Text columns first, then amounts (each in the payslip's own currency). UK and generic lines
+# share a column: Tax = PAYE or income tax; NI / social security; employer NI / social security.
+TEXT_COLUMNS = [("number", "Employee number"), ("name", "Name"), ("kind", "Type"), ("status", "Status"), ("currency", "Currency")]
+AMOUNT_COLUMNS = [("gross", "Gross pay"), ("tax", "Tax"), ("ni", "NI / social security"), ("pension", "Employee pension"),
+                  ("student_loan", "Student loan"), ("other", "Other deductions"), ("net", "Net pay"),
+                  ("er_ni", "Employer NI / social security"), ("er_pension", "Employer pension"), ("cost", "Total employer cost")]
+SUMMARY_COLUMNS = TEXT_COLUMNS + AMOUNT_COLUMNS
+GBP_COLUMNS = ("gross", "net", "cost")
 
 
-def summary(run: PayRun) -> tuple[list[dict], dict]:
+@dataclass
+class Summary:
+    rows: list[dict]
+    totals: dict[str, dict]  # currency -> {column: amount}
+    rates: dict[str, Decimal]  # currency -> how many of it make 1 GBP (this run's rates)
+    gbp: dict | None  # GBP equivalents of GBP_COLUMNS, across every currency; None if a rate is missing
+    missing_rates: list[str]
+
+
+def rates(run: PayRun) -> dict[str, Decimal]:
+    try:
+        return {code: Decimal(str(value)) for code, value in json.loads(run.fx_rates or "{}").items() if Decimal(str(value)) > 0}
+    except (ValueError, InvalidOperation):
+        return {}
+
+
+def set_rates(db: Session, run: PayRun, posted: dict[str, str], user: User) -> None:
+    """The exchange rates for this run's GBP equivalent: 1 GBP = this many of each currency."""
+    found = {}
+    for code, raw in posted.items():
+        raw = (raw or "").strip()
+        if not raw:
+            continue
+        if code not in countries.CURRENCIES or code == "GBP":
+            raise PayrollError("Unknown currency.")
+        try:
+            value = Decimal(raw.replace(",", ""))
+        except InvalidOperation:
+            raise PayrollError(f"The {code} rate must be a number (how many {code} make 1 GBP).") from None
+        if not Decimal("0") < value < Decimal("1000000"):
+            raise PayrollError(f"The {code} rate must be above zero.")
+        found[code] = str(value)
+    run.fx_rates = json.dumps(found) if found else None
+    audit.log(db, user, "payroll_rates", None, f"Set the exchange rates for {run.label}: "
+              + (", ".join(f"1 GBP = {v} {k}" for k, v in found.items()) or "none"))
+
+
+def summary(run: PayRun) -> Summary:
     rows = []
     for payslip in run.payslips:
         t = totals(payslip)
+        named = {"paye", "tax", "ni", "social_security", "pension", "student_loan"}
         rows.append({"payslip": payslip, "number": payslip.employee.employee_number, "name": payslip.employee.full_name,
                      "kind": "Adjustment" if payslip.kind == "adjustment" else "Regular", "status": payslip.status.title(),
-                     "gross": t.gross, "paye": t.code("deduction", "paye"), "ni": t.code("deduction", "ni"),
+                     "currency": payslip.currency or "GBP", "gross": t.gross,
+                     "tax": t.code("deduction", "paye") + t.code("deduction", "tax"),
+                     "ni": t.code("deduction", "ni") + t.code("deduction", "social_security"),
                      "pension": t.code("deduction", "pension"), "student_loan": t.code("deduction", "student_loan"),
-                     "other": t.code("deduction", "other"), "net": t.net, "er_ni": t.code("employer", "er_ni"),
+                     "other": t.deductions - sum((t.code("deduction", c) for c in named), ZERO), "net": t.net,
+                     "er_ni": t.code("employer", "er_ni") + t.code("employer", "er_social"),
                      "er_pension": t.code("employer", "er_pension"), "cost": t.gross + t.employer})
-    total = {key: sum((r[key] for r in rows), ZERO) for key, _ in SUMMARY_COLUMNS if key not in ("number", "name", "kind", "status")}
-    return rows, total
+    by_currency: dict[str, dict] = {}
+    for row in rows:
+        bucket = by_currency.setdefault(row["currency"], dict.fromkeys((k for k, _ in AMOUNT_COLUMNS), ZERO))
+        for key, _ in AMOUNT_COLUMNS:
+            bucket[key] += row[key]
+    run_rates = rates(run)
+    missing = sorted(code for code in by_currency if code != "GBP" and code not in run_rates)
+    gbp = None
+    if not missing:
+        gbp = {key: money(sum((amounts[key] / (Decimal(1) if code == "GBP" else run_rates[code])
+                               for code, amounts in by_currency.items()), ZERO)) for key in GBP_COLUMNS}
+    order = sorted(by_currency, key=lambda code: (code != "GBP", code))
+    return Summary(rows, {code: by_currency[code] for code in order}, run_rates, gbp, missing)

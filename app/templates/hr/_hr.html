@@ -16,10 +16,6 @@
 </nav>
 {%- endmacro %}
 
-{% macro gbp(value) -%}
-{%- if value is none -%}–{%- else -%}{{ '−' if value < 0 }}£{{ '{:,.2f}'.format(value|abs) }}{%- endif -%}
-{%- endmacro %}
-
 {# A masked sensitive value with a Reveal button (POST, logged) for people allowed to. #}
 {% macro secret(employee, field, masked_value) -%}
 {% if masked_value %}

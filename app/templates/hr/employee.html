@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "hr/_hr.html" import hr_nav, secret, gbp with context %}
+{% from "hr/_hr.html" import hr_nav, secret with context %}
 {% from "_dates.html" import date_input %}
 {% block title %}{{ e.display_name }} · HR Management{% endblock %}
 {% block content %}
@@ -10,7 +10,7 @@
 <div class="flex flex-wrap items-center gap-3 mt-2 mb-4">
   <div class="min-w-0">
     <h2 class="text-xl font-semibold">{{ e.display_name }}{% if e.preferred_name %} <span class="text-sm font-normal text-slate-500">({{ e.full_name }})</span>{% endif %}</h2>
-    <p class="text-sm text-slate-500"><span class="font-mono">{{ e.employee_number }}</span> · {{ e.job_title or 'No job title' }}{{ ' · ' ~ e.department if e.department }}
+    <p class="text-sm text-slate-500"><span class="font-mono">{{ e.employee_number }}</span> · {{ e.job_title or 'No job title' }}{{ ' · ' ~ e.department if e.department }} · <span data-country>{{ country_name(e.country) }}</span>{{ ' · contractor' if e.engagement_type == 'contractor' }} · paid in {{ e.currency }}
       · <span class="{{ 'text-emerald-700' if e.status == 'active' else 'text-slate-600' }}">{{ 'Active' if e.status == 'active' else 'Leaver' }}</span></p>
   </div>
   <span class="ml-auto flex flex-wrap gap-2">
@@ -27,7 +27,7 @@
 {%- elif name == 'line_manager_id' -%}{% if e.line_manager %}<a href="/hr/employees/{{ e.line_manager.id }}" class="text-emerald-800 underline">{{ e.line_manager.display_name }}</a>{% endif %}
 {%- elif name == 'user_id' -%}{{ e.user.name or e.user.email if e.user }}
 {%- elif value.strftime is defined -%}{{ value.strftime('%d/%m/%Y') }}
-{%- elif name in ('annual_salary', 'hourly_rate') -%}{{ gbp(value) }}
+{%- elif name in ('annual_salary', 'hourly_rate') -%}{{ money(e.currency, value) }}
 {%- else -%}<span class="whitespace-pre-line">{{ value }}</span>{%- endif -%}
 {%- endmacro %}
 
@@ -75,7 +75,7 @@
   <ul class="divide-y divide-slate-100 text-sm">
     {% for p in payslips %}
     <li class="py-2 flex flex-wrap items-center gap-x-3"><a href="/hr/payslips/{{ p.id }}" class="text-emerald-800 underline">{{ p.pay_run.label }}{{ ' (adjustment)' if p.kind == 'adjustment' }}</a>
-      <span class="text-xs text-slate-500">paid {{ p.pay_run.payment_date.strftime('%d/%m/%Y') }} · {{ 'Locked' if p.locked else 'Draft' }}{% if p.net is not none %} · net {{ gbp(p.net) }}{% endif %}{% if p.emailed_at %} · emailed {{ p.emailed_at|localtime }}{% endif %}</span></li>
+      <span class="text-xs text-slate-500">paid {{ p.pay_run.payment_date.strftime('%d/%m/%Y') }} · {{ 'Locked' if p.locked else 'Draft' }}{% if p.net is not none %} · net {{ money(p.currency, p.net) }}{% endif %}{% if p.emailed_at %} · emailed {{ p.emailed_at|localtime }}{% endif %}</span></li>
     {% endfor %}
   </ul>
   {% else %}<p class="text-sm text-slate-500">No payslips yet.</p>{% endif %}

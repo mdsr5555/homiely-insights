@@ -48,25 +48,27 @@
 <p class="period">{{ run.label }} · paid {{ fmt(run.payment_date) }} · tax year {{ tax_year }}</p>
 <table class="facts">
   <tr><td class="k">Employee</td><td>{{ e.full_name }}</td><td class="k">Employee number</td><td>{{ e.employee_number }}</td></tr>
-  <tr><td class="k">NI number</td><td>{{ ni or '–' }}</td><td class="k">Tax code</td><td>{{ p.tax_code or '–' }}{{ ' · NI category ' ~ p.ni_category if p.ni_category }}</td></tr>
+  {% if e.is_uk %}<tr><td class="k">NI number</td><td>{{ ni or '–' }}</td><td class="k">Tax code</td><td>{{ p.tax_code or '–' }}{{ ' · NI category ' ~ p.ni_category if p.ni_category }}</td></tr>
+  {% else %}<tr><td class="k">Country</td><td>{{ country }}{{ ' · contractor' if e.engagement_type == 'contractor' }}</td><td class="k">Currency</td><td>{{ p.currency }}</td></tr>{% endif %}
   <tr><td class="k">Pay period</td><td>{{ fmt(run.period_start) }} – {{ fmt(run.period_end) }}</td><td class="k">Payment date</td><td>{{ fmt(run.payment_date) }}</td></tr>
 </table>
 <div class="cols">
   {% for section, title, total in [('earning', 'Earnings', t.gross), ('deduction', 'Deductions', t.deductions)] %}
   <div><h2>{{ title }}</h2>
     <table class="lines">
-      {% for line in p.lines if line.section == section %}<tr><td>{{ line.label }}</td><td class="r">£{{ '{:,.2f}'.format(line.amount) }}</td></tr>
+      {% for line in p.lines if line.section == section %}<tr><td>{{ line.label }}</td><td class="r">{{ money(line.amount) }}</td></tr>
       {% else %}<tr><td colspan="2" style="color:#94a3b8">None</td></tr>{% endfor %}
-      <tr class="total"><td>Total {{ title|lower }}</td><td class="r">£{{ '{:,.2f}'.format(total) }}</td></tr>
+      <tr class="total"><td>Total {{ title|lower }}</td><td class="r">{{ money(total) }}</td></tr>
     </table></div>
   {% endfor %}
 </div>
-<div class="net"><span>Net pay</span><span>£{{ '{:,.2f}'.format(t.net) }}</span></div>
+<div class="net"><span>Net pay</span><span>{{ money(t.net) }}</span></div>
 <table class="ytd">
-  <tr><th>Year to date</th><th>Taxable pay</th><th>Tax</th><th>Employee NI</th><th>Pension</th><th>Gross pay</th></tr>
-  <tr><td></td><td>£{{ '{:,.2f}'.format(ytd.taxable) }}</td><td>£{{ '{:,.2f}'.format(ytd.tax) }}</td><td>£{{ '{:,.2f}'.format(ytd.ni) }}</td><td>£{{ '{:,.2f}'.format(ytd.pension) }}</td><td>£{{ '{:,.2f}'.format(ytd.gross) }}</td></tr>
+  {% set ytd_rows = ytd.rows(e.is_uk)[:6] %}
+  <tr><th>Year to date</th>{% for label, value in ytd_rows %}<th>{{ label }}</th>{% endfor %}</tr>
+  <tr><td></td>{% for label, value in ytd_rows %}<td>{{ money(value) }}</td>{% endfor %}</tr>
 </table>
 {% if t.employer %}<p class="note">Paid by your employer on top of your pay (not deducted):
-  {% for line in p.lines if line.section == 'employer' %}{{ line.label }} £{{ '{:,.2f}'.format(line.amount) }}{{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
+  {% for line in p.lines if line.section == 'employer' %}{{ line.label }} {{ money(line.amount) }}{{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
 </body>
 </html>

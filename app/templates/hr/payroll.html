@@ -30,6 +30,23 @@
     </tbody>
   </table>
 </div>
+<section id="tax-years" class="rounded-xl bg-white border border-slate-200 p-4 sm:p-5 mt-4 scroll-mt-20" data-tax-years>
+  <h2 class="text-sm font-semibold mb-1">Tax years by country</h2>
+  <p class="text-xs text-slate-500 mb-3">When each country's tax year starts, for year-to-date figures on payslips and the payroll retention period. The countries your employees work in are listed.</p>
+  <form method="post" action="/hr/payroll/tax-years" class="grid gap-2 text-sm">
+    {% for code, name, start, default in tax_years %}
+    <div class="flex flex-wrap items-center gap-2" data-country="{{ code }}">
+      <span class="w-48">{{ name }}</span>
+      {% if can(me, 'payroll.manage') %}
+      <select name="day_{{ code }}" class="h-9 rounded-lg border border-slate-300 bg-white px-2 text-sm" aria-label="{{ name }}: day">{% for d in range(1, 32) %}<option value="{{ d }}" {{ 'selected' if d == start[1] }}>{{ d }}</option>{% endfor %}</select>
+      <select name="month_{{ code }}" class="h-9 rounded-lg border border-slate-300 bg-white px-2 text-sm" aria-label="{{ name }}: month">{% for m in month_names %}<option value="{{ loop.index }}" {{ 'selected' if loop.index == start[0] }}>{{ m }}</option>{% endfor %}</select>
+      {% else %}<span>{{ start[1] }} {{ month_names[start[0] - 1] }}</span>{% endif %}
+      {% if start != default %}<span class="text-xs text-amber-700">changed (usually {{ default[1] }} {{ month_names[default[0] - 1] }})</span>{% endif %}
+    </div>
+    {% endfor %}
+    {% if can(me, 'payroll.manage') %}<div><button class="rounded-lg border border-slate-300 px-3 h-9 text-sm hover:bg-slate-50">Save tax years</button></div>{% endif %}
+  </form>
+</section>
 <script>
 (function () {
   const form = document.querySelector('[data-new-run]');

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "hr/_hr.html" import hr_nav, gbp with context %}
+{% from "hr/_hr.html" import hr_nav with context %}
 {% block title %}{{ p.employee.display_name }} · {{ p.pay_run.label }} · Payslip{% endblock %}
 {% block content %}
 {% set input = "block w-full min-w-0 h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-base sm:text-sm" %}
@@ -10,7 +10,7 @@
 <a href="/hr/payroll/{{ p.pay_run_id }}" class="text-sm text-slate-500 hover:underline">← {{ p.pay_run.label }}</a>
 <div class="flex flex-wrap items-center gap-3 mt-2 mb-4">
   <div><h2 class="text-xl font-semibold">{{ e.display_name }} · {{ p.pay_run.label }}{{ ' · adjustment' if p.kind == 'adjustment' }}</h2>
-    <p class="text-sm text-slate-500"><a href="/hr/employees/{{ e.id }}" class="underline">{{ e.employee_number }}</a> · paid {{ p.pay_run.payment_date.strftime('%d/%m/%Y') }} · tax year {{ tax_year }} ·
+    <p class="text-sm text-slate-500"><a href="/hr/employees/{{ e.id }}" class="underline">{{ e.employee_number }}</a> · {{ country_name(e.country) }} · {{ p.currency }} · paid {{ p.pay_run.payment_date.strftime('%d/%m/%Y') }} · tax year {{ tax_year }} ·
       {% if p.locked %}<span class="text-emerald-700" data-locked>locked {{ p.locked_at|localtime }} by {{ p.locked_by }}</span>{% else %}<span class="text-amber-700">draft</span>{% endif %}
       {% if p.adjusts %} · adjusts <a href="/hr/payslips/{{ p.adjusts.id }}" class="underline">the original payslip</a>{% endif %}</p></div>
   <span class="ml-auto flex flex-wrap gap-2">
@@ -24,10 +24,13 @@
 
 <div class="grid gap-4 lg:grid-cols-[1fr_18rem]">
   <form method="post" class="rounded-xl bg-white border border-slate-200 p-4 sm:p-5 grid gap-5 min-w-0" data-payslip-form>
-    <p class="text-xs text-slate-600 rounded-lg bg-slate-50 p-3"><strong class="font-medium">Tax and NI are entered by hand</strong>, from Basic PAYE Tools or your payroll provider; the app doesn't calculate them. It adds up gross pay, deductions and net pay (gross − deductions) and keeps year-to-date totals.</p>
+    {% if e.is_uk %}<p class="text-xs text-slate-600 rounded-lg bg-slate-50 p-3"><strong class="font-medium">Tax and NI are entered by hand</strong>, from Basic PAYE Tools or your payroll provider; the app doesn't calculate them. It adds up gross pay, deductions and net pay (gross − deductions) and keeps year-to-date totals.</p>
+    {% else %}<p class="text-xs text-slate-600 rounded-lg bg-slate-50 p-3"><strong class="font-medium">Amounts in {{ p.currency }}.</strong> Any tax or social security is entered by hand from your local adviser; the app doesn't calculate it. It adds up gross pay, deductions and net pay (gross − deductions) and keeps year-to-date totals for {{ country_name(e.country) }}'s tax year.</p>{% endif %}
     <div class="grid gap-3 sm:grid-cols-3">
+      {% if e.is_uk %}
       <label class="block"><span class="block text-xs text-slate-600 mb-1">Tax code</span><input name="tax_code" value="{{ p.tax_code or '' }}" {{ 'disabled' if ro }} class="{{ input }} font-mono uppercase"></label>
       <label class="block"><span class="block text-xs text-slate-600 mb-1">NI category</span><input name="ni_category" value="{{ p.ni_category or '' }}" maxlength="1" {{ 'disabled' if ro }} class="{{ input }} font-mono uppercase"></label>
+      {% endif %}
       <label class="block"><span class="block text-xs text-slate-600 mb-1">Net pay in the payroll software (to cross-check)</span><input name="expected_net" value="{{ p.expected_net if p.expected_net is not none else '' }}" inputmode="decimal" {{ 'disabled' if ro }} class="{{ input }}" placeholder="optional"></label>
     </div>
     {% for section, codes in line_sections.items() %}
@@ -40,7 +43,7 @@
           <input type="hidden" name="line_section" value="{{ section }}">
           <select name="line_code" {{ 'disabled' if ro }} class="{{ input }}" aria-label="Type">{% for code, text in codes.items() %}<option value="{{ code }}" {{ 'selected' if line and line.code == code }}>{{ text }}</option>{% endfor %}</select>
           <input name="line_label" value="{{ line.label if line else '' }}" maxlength="100" {{ 'disabled' if ro }} class="{{ input }}" placeholder="Label (optional)" aria-label="Label">
-          <input name="line_amount" value="{{ line.amount if line else '' }}" inputmode="decimal" {{ 'disabled' if ro }} class="{{ input }} text-right tabular-nums" placeholder="£" aria-label="Amount" data-amount>
+          <input name="line_amount" value="{{ line.amount if line else '' }}" inputmode="decimal" {{ 'disabled' if ro }} class="{{ input }} text-right tabular-nums" placeholder="{{ p.currency }}" aria-label="Amount" data-amount>
         </div>
         {% endfor %}
       </div>
@@ -56,19 +59,19 @@
     <section class="rounded-xl bg-white border border-slate-200 p-4 text-sm tabular-nums" data-totals>
       <h3 class="text-sm font-semibold mb-2">This payslip</h3>
       <dl class="grid gap-1">
-        <div class="flex justify-between"><dt>Gross pay</dt><dd>{{ gbp(t.gross) }}</dd></div>
-        <div class="flex justify-between"><dt>Deductions</dt><dd>{{ gbp(t.deductions) }}</dd></div>
-        <div class="flex justify-between font-semibold border-t border-slate-200 pt-1 text-emerald-800"><dt>Net pay</dt><dd data-net>{{ gbp(t.net) }}</dd></div>
-        <div class="flex justify-between text-slate-500"><dt>Employer costs</dt><dd>{{ gbp(t.employer) }}</dd></div>
+        <div class="flex justify-between"><dt>Gross pay</dt><dd>{{ money(p.currency, t.gross) }}</dd></div>
+        <div class="flex justify-between"><dt>Deductions</dt><dd>{{ money(p.currency, t.deductions) }}</dd></div>
+        <div class="flex justify-between font-semibold border-t border-slate-200 pt-1 text-emerald-800"><dt>Net pay</dt><dd data-net>{{ money(p.currency, t.net) }}</dd></div>
+        <div class="flex justify-between text-slate-500"><dt>Employer costs</dt><dd>{{ money(p.currency, t.employer) }}</dd></div>
       </dl>
     </section>
     <section class="rounded-xl bg-white border border-slate-200 p-4 text-sm tabular-nums" data-ytd>
       <h3 class="text-sm font-semibold mb-2">Year to date ({{ tax_year }})</h3>
       <dl class="grid gap-1">
-        {% for label, value in [('Gross pay', ytd.gross), ('Taxable pay', ytd.taxable), ('Tax', ytd.tax), ('Employee NI', ytd.ni), ('Employee pension', ytd.pension), ('Student loan', ytd.student_loan), ('Employer NI', ytd.employer_ni), ('Employer pension', ytd.employer_pension)] %}
-        <div class="flex justify-between"><dt>{{ label }}</dt><dd>{{ gbp(value) }}</dd></div>{% endfor %}
+        {% for label, value in ytd.rows(e.is_uk) %}
+        <div class="flex justify-between"><dt>{{ label }}</dt><dd>{{ money(p.currency, value) }}</dd></div>{% endfor %}
       </dl>
-      <p class="text-[11px] text-slate-500 mt-2">Locked payslips (and this one) paid since 6 April.</p>
+      <p class="text-[11px] text-slate-500 mt-2">Locked payslips (and this one) paid since {{ tax_year_from }}.</p>
     </section>
     {% if p.locked and can(me, 'payroll.manage') %}
     <section class="rounded-xl bg-white border border-slate-200 p-4 text-sm" data-email>

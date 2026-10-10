@@ -5,6 +5,10 @@ reference, and the log of issued letters.
 Template text: one paragraph per line, with placeholders:
   {name} {first_name} {job_title} {department} {start_date} {end_date} {contract_type}
   {hours_per_week} {salary} {company} {purpose_sentence} {leaving_reason} {employee_number}
+  {employed} {employment} {deductions} {country}
+Letters adapt to where the person works: {salary} is in their pay currency, {employed} and
+{employment} say "engaged" and "engagement" for contractors, and {deductions} names National
+Insurance only for UK employees.
 """
 import io
 import re
@@ -15,32 +19,33 @@ from decimal import Decimal
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.hr import audit, files
+from app.hr import audit, countries, files
 from app.hr.models import CONTRACT_TYPES, Employee, Letter, LetterTemplate
 from app.models import User
 from app.services import dates
 
 PLACEHOLDERS = ("name", "first_name", "job_title", "department", "start_date", "end_date", "contract_type",
-                "hours_per_week", "salary", "company", "purpose_sentence", "leaving_reason", "employee_number")
+                "hours_per_week", "salary", "company", "purpose_sentence", "leaving_reason", "employee_number",
+                "employed", "employment", "deductions", "country")
 # key -> (title, default body, default salary sentence or None when the letter never shows salary)
 TEMPLATES = {
     "employment": ("Employment confirmation", (
-        "We confirm that {name} is employed by {company} as {job_title}, and has been since {start_date}.\n"
-        "The employment is {contract_type}, working {hours_per_week} hours a week.\n"
+        "We confirm that {name} is {employed} by {company} as {job_title}, and has been since {start_date}.\n"
+        "The {employment} is {contract_type}, working {hours_per_week} hours a week.\n"
         "{purpose_sentence}"
     ), "Their current gross salary is {salary}."),
     "salary": ("Salary confirmation", (
-        "We confirm that {name} is employed by {company} as {job_title}, and has been since {start_date}.\n"
+        "We confirm that {name} is {employed} by {company} as {job_title}, and has been since {start_date}.\n"
         "{purpose_sentence}"
-    ), "Their current gross salary is {salary}, before tax and National Insurance."),
+    ), "Their current gross salary is {salary}, before tax and {deductions}."),
     "reference": ("Reference letter", (
-        "{name} has been employed by {company} as {job_title} since {start_date}{end_date_clause}.\n"
+        "{name} has been {employed} by {company} as {job_title} since {start_date}{end_date_clause}.\n"
         "During this time {first_name} has worked {contract_type}, {hours_per_week} hours a week.\n"
         "This reference is given in good faith and is accurate to the best of our knowledge. {purpose_sentence}"
     ), "Their gross salary is {salary}."),
     "leaver": ("Leaver / end-of-employment confirmation", (
-        "We confirm that {name} was employed by {company} as {job_title} from {start_date} until {end_date}.\n"
-        "{first_name}'s employment ended on {end_date}.\n"
+        "We confirm that {name} was {employed} by {company} as {job_title} from {start_date} until {end_date}.\n"
+        "{first_name}'s {employment} ended on {end_date}.\n"
         "{purpose_sentence}"
     ), "Their final gross salary was {salary}."),
 }
@@ -102,10 +107,11 @@ def save_template(db: Session, key: str, body: str, salary_sentence: str, user: 
 
 
 def salary_text(employee: Employee) -> str:
+    """In the employee's pay currency: £26,000.00 a year, PKR 1,800,000.00 a year, €15.00 an hour."""
     if employee.pay_type == "hourly" and employee.hourly_rate:
-        return f"£{Decimal(employee.hourly_rate):,.2f} an hour"
+        return f"{countries.money(employee.currency, employee.hourly_rate)} an hour"
     if employee.annual_salary:
-        return f"£{Decimal(employee.annual_salary):,.2f} a year"
+        return f"{countries.money(employee.currency, employee.annual_salary)} a year"
     return "not recorded"
 
 
@@ -123,6 +129,10 @@ def values_for(employee: Employee, company_name: str, purpose: str) -> dict[str,
         "purpose_sentence": f"This letter is provided at {first}'s request in connection with {purpose}." if purpose
         else f"This letter is provided at {first}'s request.",
         "end_date_clause": f" until {dates.fmt(employee.end_date)}" if employee.end_date else "",
+        "employed": "engaged" if employee.engagement_type == "contractor" else "employed",
+        "employment": "engagement" if employee.engagement_type == "contractor" else "employment",
+        "deductions": "National Insurance" if employee.is_uk else "other statutory deductions",
+        "country": countries.name(employee.country),
     }
 
 
@@ -259,4 +269,5 @@ def sample_employee() -> Employee:
     """For Templates → Preview: an in-memory example, never saved."""
     return Employee(employee_number="EMP-0000", first_name="Alex", last_name="Sample", job_title="Warehouse Assistant",
                     department="Operations", start_date=date(2024, 3, 4), end_date=None, contract_type="full_time",
-                    hours_per_week=Decimal("37.5"), pay_type="salary", annual_salary=Decimal("26000"), status="active")
+                    hours_per_week=Decimal("37.5"), pay_type="salary", annual_salary=Decimal("26000"), status="active",
+                    country="GB", currency="GBP", engagement_type="employee")

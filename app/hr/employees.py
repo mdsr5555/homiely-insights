@@ -8,23 +8,28 @@ from decimal import Decimal, InvalidOperation
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.hr import audit, crypto, files
+from app.hr import audit, countries, crypto, files
+from app.hr.countries import COUNTRY_CHOICES, CURRENCY_CHOICES, ENGAGEMENT_TYPES, PAYMENT_METHODS, UK
 from app.hr.models import (CONTRACT_TYPES, PAY_FREQUENCIES, PAY_TYPES, PENSION_RELIEF, RTW_CHECKS, STATUSES, STUDENT_LOANS,
                            Employee, Letter, PayRun, Payslip)
 from app.models import User
 from app.services import dates
 
 # name -> (label, kind, extra). Sensitive fields (encrypted, masked, never logged) are marked.
-SENSITIVE = {"date_of_birth": "Date of birth", "ni_number": "NI number", "bank_account_name": "Bank account name",
-             "sort_code": "Sort code", "account_number": "Account number", "rtw_document_ref": "Right-to-work document reference"}
+SENSITIVE = {"date_of_birth": "Date of birth", "national_id": "National ID", "tax_id": "Tax ID", "ni_number": "NI number",
+             "bank_account_name": "Account holder", "sort_code": "Sort code", "account_number": "Account number",
+             "iban": "Account number or IBAN", "swift_bic": "SWIFT/BIC", "rtw_document_ref": "Right-to-work document reference"}
 FIELDS = {
     # Personal
     "first_name": ("First name", "text", 100), "last_name": ("Last name", "text", 100),
     "preferred_name": ("Preferred name", "text", 100), "email": ("Email", "email", 320), "phone": ("Phone", "text", 50),
-    "address": ("Home address", "textarea", 1000), "date_of_birth": ("Date of birth", "date", None),
+    "address": ("Home address (full local address)", "textarea", 1000), "date_of_birth": ("Date of birth", "date", None),
+    "national_id": ("National ID (e.g. CNIC)", "text", 50), "tax_id": ("Tax ID (e.g. NTN)", "text", 50),
     "emergency_name": ("Emergency contact name", "text", 200), "emergency_relation": ("Relation", "text", 100),
     "emergency_phone": ("Emergency contact phone", "text", 50),
     # Employment
+    "country": ("Country of employment", "choice", COUNTRY_CHOICES),
+    "engagement_type": ("Engagement type", "choice", ENGAGEMENT_TYPES),
     "job_title": ("Job title", "text", 200), "department": ("Department", "text", 100),
     "line_manager_id": ("Line manager", "employee", None), "start_date": ("Start date", "date", None),
     "probation_end": ("Probation end date", "date", None), "end_date": ("End date", "date", None),
@@ -32,15 +37,19 @@ FIELDS = {
     "hours_per_week": ("Hours per week", "decimal", (0, 100)), "work_location": ("Work location", "text", 200),
     "user_id": ("App user account", "user", None),
     # Pay
-    "pay_type": ("Pay type", "choice", PAY_TYPES), "annual_salary": ("Annual salary (£)", "decimal", (0, 10_000_000)),
-    "hourly_rate": ("Hourly rate (£)", "decimal", (0, 10_000)), "pay_frequency": ("Pay frequency", "choice", PAY_FREQUENCIES),
+    "currency": ("Pay currency", "choice", CURRENCY_CHOICES),
+    "pay_type": ("Pay type", "choice", PAY_TYPES), "annual_salary": ("Annual salary", "decimal", (0, 1_000_000_000)),
+    "hourly_rate": ("Hourly rate", "decimal", (0, 1_000_000)), "pay_frequency": ("Pay frequency", "choice", PAY_FREQUENCIES),
+    "payment_method": ("Payment method", "choice", PAYMENT_METHODS), "bank_name": ("Bank name", "text", 200),
+    "bank_account_name": ("Account holder", "text", 200), "sort_code": ("Sort code", "sort_code", None),
+    "account_number": ("Account number", "account", None), "iban": ("Account number or IBAN", "iban", None),
+    "swift_bic": ("SWIFT/BIC", "swift", None),
+    # UK tax and pension
     "tax_code": ("Tax code", "tax_code", None), "ni_number": ("NI number", "ni", None),
     "ni_category": ("NI category letter", "ni_category", None), "student_loan": ("Student loan plan", "choice", STUDENT_LOANS),
     "pension_scheme": ("Pension scheme", "text", 200), "pension_employee_pct": ("Employee pension %", "decimal", (0, 100)),
     "pension_employer_pct": ("Employer pension %", "decimal", (0, 100)),
     "pension_relief": ("Pension tax relief", "choice", PENSION_RELIEF),
-    "bank_account_name": ("Bank account name", "text", 200), "sort_code": ("Sort code", "sort_code", None),
-    "account_number": ("Account number", "account", None),
     # Right to work
     "rtw_check_type": ("Check type", "choice", RTW_CHECKS), "rtw_check_date": ("Check date", "date", None),
     "rtw_document_ref": ("Document reference", "text", 100), "rtw_expiry": ("Permission expiry date", "date", None),
@@ -48,14 +57,31 @@ FIELDS = {
 }
 SECTIONS = {
     "Personal": ["first_name", "last_name", "preferred_name", "email", "phone", "address", "date_of_birth",
-                 "emergency_name", "emergency_relation", "emergency_phone"],
-    "Employment": ["job_title", "department", "line_manager_id", "start_date", "probation_end", "contract_type",
-                   "hours_per_week", "work_location", "end_date", "leaving_reason", "user_id"],
-    "Pay": ["pay_type", "annual_salary", "hourly_rate", "pay_frequency", "tax_code", "ni_number", "ni_category",
-            "student_loan", "pension_scheme", "pension_employee_pct", "pension_employer_pct", "pension_relief",
-            "bank_account_name", "sort_code", "account_number"],
+                 "national_id", "tax_id", "emergency_name", "emergency_relation", "emergency_phone"],
+    "Employment": ["country", "engagement_type", "job_title", "department", "line_manager_id", "start_date",
+                   "probation_end", "contract_type", "hours_per_week", "work_location", "end_date", "leaving_reason", "user_id"],
+    "Pay": ["currency", "pay_type", "annual_salary", "hourly_rate", "pay_frequency", "payment_method", "bank_name",
+            "bank_account_name", "sort_code", "account_number", "iban", "swift_bic"],
+    "UK tax and pension": ["tax_code", "ni_number", "ni_category", "student_loan", "pension_scheme",
+                           "pension_employee_pct", "pension_employer_pct", "pension_relief"],
     "Right to work": ["rtw_check_type", "rtw_check_date", "rtw_document_ref", "rtw_expiry", "rtw_follow_up_due"],
 }
+# Only for people employed in the UK (shown, saved and checked only then), and only for everyone else.
+UK_ONLY = set(SECTIONS["UK tax and pension"]) | set(SECTIONS["Right to work"]) | {"sort_code", "account_number"}
+OUTSIDE_UK_ONLY = {"iban", "swift_bic"}
+
+
+def applies(name: str, country: str | None) -> bool:
+    uk = (country or UK) == UK
+    return not ((name in UK_ONLY and not uk) or (name in OUTSIDE_UK_ONLY and uk))
+
+
+def sections_for(country: str | None) -> dict[str, list[str]]:
+    """The employee page's sections for someone employed in `country` (empty ones left out)."""
+    found = {section: [n for n in names if applies(n, country)] for section, names in SECTIONS.items()}
+    return {section: names for section, names in found.items() if names}
+
+
 REQUIRED = ("first_name", "last_name")
 NI_PATTERN = re.compile(r"^[A-Z]{2}\d{6}[A-D]$")  # the shape only (HMRC's own examples start QQ)
 
@@ -70,10 +96,12 @@ def _value(employee: Employee, name: str):
 
 def parse(db: Session, values: dict[str, str], employee: Employee | None = None) -> dict:
     """Checked values for the fields posted. Blank sensitive fields keep their current value
-    (the form never shows them)."""
+    (the form never shows them). Fields that don't apply in the employee's country (the UK-only
+    ones outside the UK) are left as they are, neither checked nor required."""
     clean = {}
+    country = (values.get("country") or "").strip() or (employee.country if employee is not None else UK)
     for name, (label, kind, extra) in FIELDS.items():
-        if name not in values:
+        if name not in values or not applies(name, country):
             continue
         raw = (values.get(name) or "").strip()
         if name in SENSITIVE and not raw and employee is not None:
@@ -111,6 +139,16 @@ def parse(db: Session, values: dict[str, str], employee: Employee | None = None)
             if not NI_PATTERN.fullmatch(ni):
                 raise EmployeeError("NI number: enter it like QQ 12 34 56 C.")
             clean[name] = ni
+        elif kind == "iban":
+            text = re.sub(r"[\s-]", "", raw).upper()
+            if not re.fullmatch(r"[A-Z0-9]{4,34}", text):
+                raise EmployeeError("Account number or IBAN: letters and numbers only (4 to 34), e.g. PK36SCBL0000001123456702.")
+            clean[name] = text
+        elif kind == "swift":
+            text = re.sub(r"\s", "", raw).upper()
+            if not re.fullmatch(r"[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?", text):
+                raise EmployeeError("SWIFT/BIC: 8 or 11 letters and numbers, e.g. SCBLPKKX.")
+            clean[name] = text
         elif kind == "ni_category":
             if not re.fullmatch(r"[A-Z]", raw.upper()):
                 raise EmployeeError("NI category letter: one letter, e.g. A.")
@@ -139,6 +177,11 @@ def parse(db: Session, values: dict[str, str], employee: Employee | None = None)
             if account is None:
                 raise EmployeeError("Choose a valid app user account.")
             clean[name] = account.id
+    if "currency" in values and not clean.get("currency", "x"):
+        clean["currency"] = countries.COUNTRIES[country].currency if country in countries.COUNTRIES else "GBP"
+    for name, default in (("country", UK), ("engagement_type", "employee"), ("payment_method", "bank_transfer")):
+        if name in clean and clean[name] is None:
+            clean[name] = default
     return clean
 
 
@@ -190,6 +233,10 @@ def masked(employee: Employee) -> dict[str, str]:
     """What the employee page shows for each sensitive field until it's revealed."""
     return {
         "date_of_birth": crypto.mask_date(employee.date_of_birth),
+        "national_id": crypto.mask_text(employee.national_id, 3),
+        "tax_id": crypto.mask_text(employee.tax_id, 3),
+        "iban": crypto.mask_account(employee.iban),
+        "swift_bic": crypto.mask_text(employee.swift_bic, 3),
         "ni_number": crypto.mask_ni(employee.ni_number),
         "bank_account_name": crypto.mask_text(employee.bank_account_name, 3),
         "sort_code": crypto.mask_sort_code(employee.sort_code),
@@ -239,15 +286,15 @@ class Reminder:
 
 def reminders(db: Session, today: date | None = None) -> list[Reminder]:
     """Probation ending within 30 days; right to work expiring or follow-up due within 60 days
-    (or already past); contracts ending within 60 days. Active employees only."""
+    (or already past; UK employees only); contracts ending within 60 days. Active employees only."""
     today = today or date.today()
     found = []
     for e in db.scalars(select(Employee).where(Employee.status == "active")):
         if e.probation_end and today <= e.probation_end <= today + timedelta(days=30):
             found.append(Reminder(e, "probation", e.probation_end, "Probation ends"))
-        if e.rtw_expiry and e.rtw_expiry <= today + timedelta(days=60):
+        if e.is_uk and e.rtw_expiry and e.rtw_expiry <= today + timedelta(days=60):
             found.append(Reminder(e, "rtw_expiry", e.rtw_expiry, "Right to work expires" if e.rtw_expiry >= today else "Right to work expired"))
-        if e.rtw_follow_up_due and e.rtw_follow_up_due <= today + timedelta(days=60):
+        if e.is_uk and e.rtw_follow_up_due and e.rtw_follow_up_due <= today + timedelta(days=60):
             found.append(Reminder(e, "rtw_follow_up", e.rtw_follow_up_due, "Right-to-work follow-up check due"))
         if e.end_date and today <= e.end_date <= today + timedelta(days=60):
             found.append(Reminder(e, "contract_end", e.end_date, "Contract ends"))
@@ -257,9 +304,9 @@ def reminders(db: Session, today: date | None = None) -> list[Reminder]:
 # ---------------------------------------------------------------- retention and hard delete
 
 
-def tax_year_end(day: date) -> date:
-    """The 5 April that ends the UK tax year containing `day`."""
-    return date(day.year if day < date(day.year, 4, 6) else day.year + 1, 4, 5)
+def tax_year_end(day: date, start: tuple[int, int] = (4, 6)) -> date:
+    """The last day of the tax year containing `day` (by default the UK's: 5 April)."""
+    return countries.tax_year(day, start)[1]
 
 
 def last_payment_date(db: Session, employee: Employee) -> date | None:
@@ -268,13 +315,14 @@ def last_payment_date(db: Session, employee: Employee) -> date | None:
 
 
 def deletable_from(db: Session, employee: Employee) -> date | None:
-    """Payroll records are kept for 3 years after the end of the tax year of the last payslip;
-    the day after that, the employee may be deleted. None: no payslips, so no payroll hold."""
+    """Payroll records are kept for 3 years after the end of the tax year (of the employee's
+    country) of the last payslip; the day after that, the employee may be deleted. None: no
+    payslips, so no payroll hold."""
     last = last_payment_date(db, employee)
     if last is None:
         return None
-    end = tax_year_end(last)
-    return date(end.year + 3, end.month, end.day) + timedelta(days=1)
+    end = tax_year_end(last, countries.tax_year_start(db, employee.country))
+    return date(end.year + 3, end.month, min(end.day, 28 if end.month == 2 else end.day)) + timedelta(days=1)
 
 
 def hard_delete(db: Session, employee: Employee, typed_name: str, user: User, today: date | None = None) -> None:

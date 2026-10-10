@@ -299,8 +299,8 @@ def test_summary_export_pdf_and_email(logged_in, db, paid, mailbox):
     logged_in.post(f"/hr/payslips/{run.payslips[0].id}",
                    data=lines_form(("earning", "basic", "2000"), ("deduction", "paye", "200"), ("employer", "er_ni", "150")))
     csv_text = logged_in.get(f"/hr/payroll/{run.id}/export.csv").text
-    assert "Employee number,Name" in csv_text and "EMP-0001,Jane Smith,Regular,Draft,2000.0,200.0" in csv_text
-    assert csv_text.strip().splitlines()[-1].startswith("Total,,,,2000.0")
+    assert "Employee number,Name" in csv_text and "EMP-0001,Jane Smith,Regular,Draft,GBP,2000.0,200.0" in csv_text
+    assert csv_text.strip().splitlines()[-1].startswith("Total,,,,GBP,2000.0")
     from openpyxl import load_workbook
     book = load_workbook(io.BytesIO(logged_in.get(f"/hr/payroll/{run.id}/export.xlsx").content))
     assert book.active.cell(book.active.max_row, 1).value == "Total"

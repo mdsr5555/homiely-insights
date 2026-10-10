@@ -47,8 +47,7 @@ def templates_page(request: Request, db: Session = Depends(get_db)):
     return templates.TemplateResponse(request, "templates.html", {
         "terms": terms,
         "kinds": [(kind, name, titles, NOTES[kind], agreement.history(db, titles)) for kind, (name, titles, _) in KINDS.items()],
-        "hr_letters": hr_letters, "hr_placeholders": "{name} {first_name} {job_title} {department} {start_date} {end_date} "
-        "{contract_type} {hours_per_week} {salary} {company} {purpose_sentence} {leaving_reason} {employee_number}",
+        "hr_letters": hr_letters, "hr_placeholders": " ".join("{" + p + "}" for p in letters.PLACEHOLDERS),
     })
 
 

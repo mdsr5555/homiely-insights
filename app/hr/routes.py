@@ -1,5 +1,6 @@
 """HR Management pages (account menu → HR Management). Every page needs hr_view; each action its
 own hr_* permission (services/accounts.py). Every view and change of an employee is logged."""
+import calendar
 import csv
 import io
 from datetime import date
@@ -13,12 +14,12 @@ from sqlalchemy.orm import Session
 
 from app.auth import current_user, require
 from app.db import get_db
-from app.hr import audit, crypto, employees as staff, files, letters, payroll
+from app.hr import audit, countries, crypto, employees as staff, files, letters, payroll
 from app.hr.models import (CONTRACT_TYPES, DOCUMENT_TYPES, PAY_FREQUENCIES, PAY_TYPES, PENSION_RELIEF, RTW_CHECKS,
-                           STUDENT_LOANS, AccessLog, Employee, EmployeeDocument, Letter, PayRun, Payslip)
+                           STUDENT_LOANS, AccessLog, CountrySetting, Employee, EmployeeDocument, Letter, PayRun,
+                           Payslip)
 from app.models import User
 from app.services import dates
-from app.services.accounts import can
 from app.templating import flash, templates
 
 router = APIRouter(prefix="/hr", dependencies=[Depends(require("hr.view"))])
@@ -27,6 +28,7 @@ router = APIRouter(prefix="/hr", dependencies=[Depends(require("hr.view"))])
 def page(request: Request, name: str, context: dict, status_code: int = 200):
     if not crypto.configured():
         return templates.TemplateResponse(request, "hr/not_configured.html", {}, status_code=503)
+    context = {"money": countries.money, "country_name": countries.name, **context}  # money("PKR", 150000) -> PKR 150,000.00
     return templates.TemplateResponse(request, f"hr/{name}", context, status_code=status_code)
 
 
@@ -35,11 +37,6 @@ def _employee(db: Session, employee_id: int) -> Employee:
     if employee is None:
         raise HTTPException(status_code=404, detail="Employee not found")
     return employee
-
-
-def _need(user: User, permission: str) -> None:
-    if not can(user, permission):
-        raise HTTPException(status_code=403)
 
 
 # ---------------------------------------------------------------- home and employees
@@ -80,6 +77,8 @@ def _form_context(db: Session, employee: Employee | None, values: dict, error: s
     others = db.scalars(select(Employee).where(Employee.status == "active").order_by(Employee.last_name)).all()
     return {"employee": employee, "v": values, "error": error, "fields": staff.FIELDS, "field_sections": staff.SECTIONS,
             "sensitive": staff.SENSITIVE, "masked": staff.masked(employee) if employee else {},
+            "uk_only": staff.UK_ONLY, "outside_uk_only": staff.OUTSIDE_UK_ONLY,
+            "country_currency": {code: c.currency for code, c in countries.COUNTRIES.items()},
             "managers": [o for o in others if not employee or o.id != employee.id],
             "users": db.scalars(select(User).where(User.is_active.is_(True)).order_by(User.name)).all()}
 
@@ -98,7 +97,9 @@ def _values(employee: Employee) -> dict:
 def new_employee(request: Request, db: Session = Depends(get_db), user: User = Depends(require("hr.manage"))):
     return page(request, "employee_form.html", _form_context(db, None, {"pay_type": "salary", "pay_frequency": "monthly",
                                                                           "student_loan": "none", "contract_type": "full_time",
-                                                                          "pension_relief": "relief_at_source"}))
+                                                                          "pension_relief": "relief_at_source", "country": "GB",
+                                                                          "currency": "GBP", "engagement_type": "employee",
+                                                                          "payment_method": "bank_transfer"}))
 
 
 @router.post("/employees/new")
@@ -125,13 +126,15 @@ def employee_page(employee_id: int, request: Request, db: Session = Depends(get_
     allowed_from = staff.deletable_from(db, employee)
     return page(request, "employee.html", {
         "e": employee, "masked": staff.masked(employee), "sensitive": staff.SENSITIVE, "fields": staff.FIELDS,
-        "field_sections": staff.SECTIONS, "payslips": payslips, "deletable_from": allowed_from,
+        "field_sections": staff.sections_for(employee.country), "payslips": payslips, "deletable_from": allowed_from,
         "can_delete_now": employee.status == "leaver" and (allowed_from is None or date.today() >= allowed_from),
         "letters": db.scalars(select(Letter).where(Letter.employee_id == employee.id).order_by(Letter.issued_at.desc())).all(),
         "log": db.scalars(select(AccessLog).where(AccessLog.employee_id == employee.id).order_by(AccessLog.id.desc()).limit(100)).all(),
         "document_types": DOCUMENT_TYPES, "templates": letters.TEMPLATES, "labels": {
             "contract_type": CONTRACT_TYPES, "pay_type": PAY_TYPES, "pay_frequency": PAY_FREQUENCIES,
-            "student_loan": STUDENT_LOANS, "pension_relief": PENSION_RELIEF, "rtw_check_type": RTW_CHECKS},
+            "student_loan": STUDENT_LOANS, "pension_relief": PENSION_RELIEF, "rtw_check_type": RTW_CHECKS,
+            "country": countries.COUNTRY_CHOICES, "engagement_type": countries.ENGAGEMENT_TYPES,
+            "payment_method": countries.PAYMENT_METHODS},
     })
 
 
@@ -266,8 +269,47 @@ def delete_document(employee_id: int, document_id: int, request: Request, db: Se
 @router.get("/payroll")
 def payroll_page(request: Request, db: Session = Depends(get_db), user: User = Depends(require("payroll.view"))):
     today = date.today()
+    in_use = sorted({c or countries.UK for c in db.scalars(select(Employee.country).distinct())} | {countries.UK},
+                    key=lambda c: (c != countries.UK, countries.name(c)))
     return page(request, "payroll.html", {"runs": db.scalars(select(PayRun).order_by(PayRun.period_start.desc())).all(),
-                                          "month": today.strftime("%Y-%m"), "today": today, "frequencies": PAY_FREQUENCIES})
+                                          "month": today.strftime("%Y-%m"), "today": today, "frequencies": PAY_FREQUENCIES,
+                                          "tax_years": [(c, countries.name(c), countries.tax_year_start(db, c),
+                                                         countries.COUNTRIES[c].tax_year_start if c in countries.COUNTRIES else (1, 1))
+                                                        for c in in_use],
+                                          "month_names": list(calendar.month_name)[1:]})
+
+
+@router.post("/payroll/tax-years")
+async def save_tax_years(request: Request, db: Session = Depends(get_db), user: User = Depends(require("payroll.manage"))):
+    """When each country's tax year starts (for year-to-date figures and the retention period)."""
+    form = await request.form()
+    changed = []
+    for country in countries.COUNTRIES:
+        month, day = str(form.get(f"month_{country}", "")), str(form.get(f"day_{country}", ""))
+        if not (month and day):
+            continue
+        try:
+            start = date(2025, int(month), int(day))  # not a leap year: no 29 February
+        except ValueError:
+            flash(request, f"{countries.name(country)}: choose a real date for the tax year start.", "error")
+            return RedirectResponse("/hr/payroll#tax-years", status_code=303)
+        row = db.get(CountrySetting, country)
+        if (start.month, start.day) == countries.COUNTRIES[country].tax_year_start:
+            if row is not None:
+                db.delete(row)
+                changed.append(f"{countries.name(country)} back to {start:%d %B}")
+            continue
+        if row is None:
+            row = CountrySetting(country=country)
+            db.add(row)
+        if (row.tax_year_start_month, row.tax_year_start_day) != (start.month, start.day):
+            row.tax_year_start_month, row.tax_year_start_day, row.updated_by = start.month, start.day, user.name or user.email
+            changed.append(f"{countries.name(country)} from {start:%d %B}")
+    if changed:
+        audit.log(db, user, "payroll_tax_years", None, "Tax year starts: " + "; ".join(changed))
+    db.commit()
+    flash(request, "Tax years saved." if changed else "No changes.")
+    return RedirectResponse("/hr/payroll#tax-years", status_code=303)
 
 
 @router.post("/payroll")
@@ -303,10 +345,25 @@ def _run(db: Session, run_id: int) -> PayRun:
 @router.get("/payroll/{run_id}")
 def run_page(run_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("payroll.view"))):
     run = _run(db, run_id)
-    rows, total = payroll.summary(run)
     audit.log(db, user, "payroll_view", None, f"Viewed pay run {run.label}")
-    return page(request, "pay_run.html", {"run": run, "rows": rows, "total": total, "columns": payroll.SUMMARY_COLUMNS,
+    return page(request, "pay_run.html", {"run": run, "s": payroll.summary(run), "columns": payroll.AMOUNT_COLUMNS,
                                           "problems": {p.id: payroll.problems(p) for p in run.payslips}})
+
+
+@router.post("/payroll/{run_id}/rates")
+async def save_rates(run_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("payroll.manage"))):
+    """This run's exchange rates, for the summary's GBP equivalent (1 GBP = x of each currency)."""
+    run = _run(db, run_id)
+    form = await request.form()
+    try:
+        payroll.set_rates(db, run, {k[5:]: str(v) for k, v in form.items() if k.startswith("rate_")}, user)
+        db.commit()
+    except payroll.PayrollError as exc:
+        db.rollback()
+        flash(request, str(exc), "error")
+    else:
+        flash(request, "Exchange rates saved.")
+    return RedirectResponse(f"/hr/payroll/{run_id}#gbp", status_code=303)
 
 
 @router.post("/payroll/{run_id}/approve")
@@ -328,10 +385,16 @@ def export_run(run_id: int, kind: str, db: Session = Depends(get_db), user: User
     if kind not in ("csv", "xlsx"):
         raise HTTPException(status_code=404)
     run = _run(db, run_id)
-    rows, total = payroll.summary(run)
+    s = payroll.summary(run)
     header = [label for _, label in payroll.SUMMARY_COLUMNS]
-    body = [[r[key] if key in ("number", "name", "kind", "status") else float(r[key]) for key, _ in payroll.SUMMARY_COLUMNS] for r in rows]
-    footer = ["Total", "", "", ""] + [float(total[key]) for key, _ in payroll.SUMMARY_COLUMNS[4:]]
+    text_keys = [key for key, _ in payroll.TEXT_COLUMNS]
+    body = [[r[key] if key in text_keys else float(r[key]) for key, _ in payroll.SUMMARY_COLUMNS] for r in s.rows]
+    blanks = [""] * (len(text_keys) - 2)
+    footer = [["Total", *blanks, code] + [float(amounts[key]) for key, _ in payroll.AMOUNT_COLUMNS]
+              for code, amounts in s.totals.items()]
+    if s.gbp is not None and set(s.totals) != {"GBP"}:
+        footer.append(["Total in GBP (at this run's exchange rates)", *blanks, "GBP"]
+                      + [float(s.gbp[key]) if key in s.gbp else "" for key, _ in payroll.AMOUNT_COLUMNS])
     audit.log(db, user, "payroll_export", None, f"Exported pay run {run.label} ({kind})")
     db.commit()
     stem = f"Payroll {run.label}".replace("/", "-")
@@ -339,7 +402,7 @@ def export_run(run_id: int, kind: str, db: Session = Depends(get_db), user: User
         out = io.StringIO()
         writer = csv.writer(out)
         writer.writerow([f"Payroll summary: {run.label}, paid {dates.fmt(run.payment_date)}, status {run.status}"])
-        writer.writerows([header, *body, footer])
+        writer.writerows([header, *body, *footer])
         return Response(out.getvalue(), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{stem}.csv"'})
     from openpyxl import Workbook
     from openpyxl.styles import Font
@@ -351,8 +414,9 @@ def export_run(run_id: int, kind: str, db: Session = Depends(get_db), user: User
     sheet.append(header)
     for row in body:
         sheet.append(row)
-    sheet.append(footer)
-    for cell in [*sheet[2], *sheet[sheet.max_row]]:
+    for row in footer:
+        sheet.append(row)
+    for cell in [*sheet[2], *(c for r in sheet.iter_rows(min_row=sheet.max_row - len(footer) + 1) for c in r)]:
         cell.font = Font(bold=True)
     out = io.BytesIO()
     book.save(out)
@@ -371,9 +435,11 @@ def _payslip(db: Session, payslip_id: int) -> Payslip:
 def payslip_page(payslip_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("payroll.view"))):
     payslip = _payslip(db, payslip_id)
     audit.log(db, user, "payslip_view", payslip.employee, f"Viewed the {payslip.pay_run.label} payslip")
+    start = payroll.tax_year_start(db, payslip)
     return page(request, "payslip.html", {"p": payslip, "t": payroll.totals(payslip), "ytd": payroll.year_to_date(db, payslip),
-                                          "problems": payroll.problems(payslip), "line_sections": payroll.SECTIONS,
-                                          "tax_year": payroll.tax_year_label(payslip.pay_run.payment_date),
+                                          "problems": payroll.problems(payslip), "line_sections": payroll.sections_for(payslip.employee),
+                                          "tax_year": payroll.tax_year_label(payslip.pay_run.payment_date, start),
+                                          "tax_year_from": f"{start[1]} {date(2025, start[0], 1):%B}",
                                           "adjustments": db.scalars(select(Payslip).where(Payslip.adjusts_id == payslip.id)).all()})
 
 

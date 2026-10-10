@@ -1,7 +1,9 @@
 """HR Management tables, all in the PostgreSQL schema "hr" (an attached database on SQLite).
 
-Sensitive fields use EncryptedText: date of birth, NI number, bank account name, sort code and
-account number, and the right-to-work document reference. Files are encrypted on disk.
+Sensitive fields use EncryptedText: date of birth, national ID, tax ID, NI number, the bank
+details (account holder, sort code, account number, IBAN, SWIFT/BIC) and the right-to-work
+document reference. Files are encrypted on disk. Employees can work in any country
+(app/hr/countries.py); the UK-only fields apply when the country is GB.
 """
 import datetime as dt
 from decimal import Decimal
@@ -48,7 +50,11 @@ class Employee(Base):
     emergency_name: Mapped[str | None] = mapped_column(String(200))
     emergency_relation: Mapped[str | None] = mapped_column(String(100))
     emergency_phone: Mapped[str | None] = mapped_column(String(50))
+    national_id: Mapped[str | None] = mapped_column(EncryptedText)  # e.g. a CNIC
+    tax_id: Mapped[str | None] = mapped_column(EncryptedText)  # e.g. an NTN
     # Employment
+    country: Mapped[str] = mapped_column(String(2), default="GB", server_default="GB")
+    engagement_type: Mapped[str] = mapped_column(String(12), default="employee", server_default="employee")
     job_title: Mapped[str | None] = mapped_column(String(200))
     department: Mapped[str | None] = mapped_column(String(100))
     line_manager_id: Mapped[int | None] = mapped_column(ForeignKey(f"{SCHEMA}.employees.id", ondelete="SET NULL"))
@@ -63,6 +69,11 @@ class Employee(Base):
     archived_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     # Pay
+    currency: Mapped[str] = mapped_column(String(3), default="GBP", server_default="GBP")
+    payment_method: Mapped[str] = mapped_column(String(15), default="bank_transfer", server_default="bank_transfer")
+    bank_name: Mapped[str | None] = mapped_column(String(200))
+    iban: Mapped[str | None] = mapped_column(EncryptedText)  # account number or IBAN (outside the UK)
+    swift_bic: Mapped[str | None] = mapped_column(EncryptedText)
     pay_type: Mapped[str] = mapped_column(String(10), default="salary", server_default="salary")
     annual_salary: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     hourly_rate: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
@@ -107,6 +118,10 @@ class Employee(Base):
     @property
     def display_name(self) -> str:
         return f"{self.preferred_name or self.first_name} {self.last_name}".strip()
+
+    @property
+    def is_uk(self) -> bool:
+        return (self.country or "GB") == "GB"
 
     @property
     def contract_label(self) -> str:
@@ -159,6 +174,8 @@ class PayRun(Base):
     period_end: Mapped[dt.date] = mapped_column(Date)
     payment_date: Mapped[dt.date] = mapped_column(Date)
     status: Mapped[str] = mapped_column(String(10), default="draft", server_default="draft")
+    # For the summary's GBP equivalent: {"PKR": "355.20"} means 1 GBP = 355.20 PKR for this run.
+    fx_rates: Mapped[str | None] = mapped_column(Text)
     created_by: Mapped[str | None] = mapped_column(String(320))
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     approved_by: Mapped[str | None] = mapped_column(String(320))
@@ -181,6 +198,7 @@ class Payslip(Base):
     kind: Mapped[str] = mapped_column(String(12), default="regular", server_default="regular")
     adjusts_id: Mapped[int | None] = mapped_column(ForeignKey(f"{SCHEMA}.payslips.id", ondelete="SET NULL"))
     status: Mapped[str] = mapped_column(String(10), default="draft", server_default="draft")
+    currency: Mapped[str] = mapped_column(String(3), default="GBP", server_default="GBP")  # the employee's, when made
     tax_code: Mapped[str | None] = mapped_column(String(20))
     ni_category: Mapped[str | None] = mapped_column(String(2))
     expected_net: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))  # from the payroll software, to cross-check
@@ -221,6 +239,18 @@ class PayslipLine(Base):
     position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
     payslip: Mapped[Payslip] = relationship(back_populates="lines")
+
+
+class CountrySetting(Base):
+    """A country's tax-year start, when it differs from app/hr/countries.py (Payroll page)."""
+    __tablename__ = "country_settings"
+    __table_args__ = ({"schema": SCHEMA},)
+
+    country: Mapped[str] = mapped_column(String(2), primary_key=True)
+    tax_year_start_month: Mapped[int] = mapped_column(Integer)
+    tax_year_start_day: Mapped[int] = mapped_column(Integer)
+    updated_by: Mapped[str | None] = mapped_column(String(320))
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
 class LetterTemplate(Base):
