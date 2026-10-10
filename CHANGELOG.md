@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Reports: main menu is now Stock · Products · Orders · Shipments · Returns · Reports. Reports
+  (super admins and admins) has Amazon, eBay and TikTok Shop reports; eBay and TikTok say
+  Coming soon. Amazon reports has eight tabs with their own addresses; Profit & Loss is built,
+  the other seven say what they'll show.
+- Amazon Profit & Loss from the Finances API (daily sync, 2-year backfill): revenue, every fee
+  type, refunds, reimbursements, ads, COGS, net profit, margin, ROI and profit per unit, with
+  period, marketplace, SKU, grouping, comparison, VAT and allocation filters; KPI cards,
+  waterfall, trend, sortable SKU table with totals, fee breakdown, SKU detail, CSV and Excel
+  export, estimates for orders not posted yet, and reconciliation against settlement reports.
+  EUR converted at the daily ECB rate (recorded). Product costs page (landed GBP unit cost per
+  master SKU from a date, bulk edit, CSV import/export, latest PO price hint). VAT settings in
+  Settings → Company profile. Migration 0036 (additive). New dependency: openpyxl.
+- Phones show the compact section menu below 420px when there are six tabs.
+
 - New professional layout for both agreements (content unchanged): a header band with logo,
   title, agreement number and date; side-by-side party cards; numbered clauses (1, 1.1…);
   light data tables with right-aligned numbers; a footer with "number · title · Page X of Y";

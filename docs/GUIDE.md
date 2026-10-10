@@ -219,6 +219,10 @@ The worker runs these jobs by itself:
 | **backfill_sales** | Only when you run it by hand, normally once | The last 365 days of orders, so the sales figures and forecasts have a full year of history. |
 | **sync_returns** | Every day at 06:30 | Customer returns (FBA and FBM) for **UK and France** from the last 45 days, whatever marketplaces are switched on (`RETURNS_MARKETPLACES`). |
 | **backfill_returns** | Only when you run it by hand, normally once | The last 12 months of returns (about an hour: Amazon allows about one report a minute). |
+| **sync_finances** | Every day at 07:00 | Amazon's financial events (sales, fees, refunds, reimbursements, ads) for the last 7 days, for Profit & Loss. |
+| **backfill_finances** | Only when you run it by hand, normally once | Up to 2 years of financial events (one day at a time, about 1–2 hours). |
+| **sync_settlements** | Every day at 07:20 | Amazon's settlement reports (payouts) from the last 90 days, for reconciliation. |
+| **sync_fee_estimates** | Every day at 07:40 | Product Fees API estimates for SKUs sold in the last 14 days, for orders not posted yet. |
 
 Each run is recorded and shown in **Settings → Amazon sync** (success or failure, and how
 many rows).
@@ -684,6 +688,56 @@ colour, with the pencil); the change shows everywhere and is recorded in the act
 everything using it. Only **super admins** can **delete** a tag: the confirmation says how many
 items use it; it's taken off them (they stay). Tags are built so other things (SKUs, orders)
 can be tagged later the same way.
+
+### Reports (main menu; super admins and admins)
+
+**Reports** is a dropdown: **Amazon reports**, **eBay reports** and **TikTok Shop reports**
+(the last two say "Coming soon"). Amazon reports has eight tabs, each with its own address:
+Profit & Loss, Sales & Traffic, Inventory Health, Lost & Damaged, Advertising, Search & Brand,
+Returns & Quality and Listing Health. Only **Profit & Loss** is built; the others say what
+they'll show. Other roles don't see Reports at all.
+
+**Profit & Loss** works from the money Amazon actually posts (the Finances API), by the day it
+was posted, in GBP (France's euros at the European Central Bank rate of that day; the rate is
+kept with every line):
+
+- **Revenue** = product price + shipping charges + gift wrap − promotions.
+- **Amazon fees** = referral, FBA, closing, digital services, refund admin, storage, aged
+  inventory, inbound placement, low-inventory, removal/disposal, subscription and other fees,
+  with **reimbursements** counted as income.
+- **Refunds** = money returned to customers (the referral fee Amazon gives back is in fees).
+- **Ads** = Sponsored Products charges, excluding the VAT on them.
+- **COGS** = units sold × the product cost valid on the sale day (see Product costs).
+- **Net profit** = revenue − fees − refunds − ads − COGS; also margin %, ROI % and profit per unit.
+
+Filters (all kept in the address, so a view can be bookmarked): period (last 7/30 days, this or
+last month, last 3/6/12 months, year to date, or custom DD/MM/YYYY), marketplace (UK, FR or
+all), SKUs (all, or a searchable list with pictures), group by master SKU or Amazon SKU, compare
+to the previous period or the same period last year, **VAT** excluded (the default, when the
+company is VAT-registered: revenue and refunds ÷ 1 + the VAT rate) or included, and
+**account-level costs** (subscription, ads, storage without SKU detail) as one **Unallocated**
+line or **shared by revenue**. You get KPI cards with the change, a waterfall (revenue → net
+profit), a revenue and profit trend, a sortable and searchable table by SKU with totals, a
+breakdown by fee type, and CSV or Excel exports of what's on screen. Click a SKU for its own
+breakdown, trend and the costs used.
+
+- A SKU without a product cost is flagged in red with **Add cost**, and a banner says COGS and
+  profit leave it out (it's never counted as £0 silently).
+- Orders Amazon hasn't posted fees for yet (the last day or two) are **estimated** from the order
+  price and the Product Fees API, and marked **est.** until the real figures arrive.
+- **Reconciliation**: for each settlement (Amazon's payout), the payout against every money
+  line we hold for the same dates and currency (including VAT and taxes) plus reserve movements.
+  **✓ Matched** means within 5p/5c; otherwise the difference is shown.
+
+**Product costs** (linked from Profit & Loss): the landed cost of one unit of each master product
+in GBP, from a date, so past periods keep the cost valid then. Type costs into the table and save
+them from one date (bulk edit), add notes, or export and import a CSV (`master_sku,
+unit_cost_gbp, effective_from, notes`). The latest purchase-order unit price is shown as a
+hint. Amazon SKUs use their master product's cost through the catalogue links; link unlinked
+SKUs under Products → Review Links.
+
+The VAT settings (VAT-registered, UK and FR rates, both 20% by default) are in **Settings →
+Company profile**.
 
 ### Returns (every role)
 
@@ -1165,6 +1219,24 @@ The first line starts it in the background, so it keeps going even if you close 
 **Ctrl+C** to stop watching (the backfill carries on). Near the end it prints **"Sales history
 now starts on <date>"**: that's how far back Amazon's data actually reached. The same date is
 shown in Settings → Amazon sync. It's safe to run again: it replaces the days it covers.
+
+### Load Amazon money history (Profit & Loss backfill)
+
+Loads up to 2 years of Amazon financial events for the Profit & Loss, once, after the first
+deploy of Reports. It reads one day at a time (Amazon allows about one request every two
+seconds), so 2 years takes **about 1–2 hours**. Safe to run again: each day replaces itself.
+
+```
+nohup docker compose exec -T worker python -m worker.jobs backfill_finances 24 > ~/finances.log 2>&1 &
+tail -f ~/finances.log
+docker compose exec worker python -m worker.jobs sync_settlements
+docker compose exec worker python -m worker.jobs sync_fee_estimates
+```
+
+Then open Reports → Amazon reports → Profit & Loss, choose **Last 3 months**, and check the
+**Reconciliation with Amazon payouts** panel: each settlement should say **✓ Matched**. A
+difference usually means an event type we don't map yet (the worker log names it: "Financial
+events of an unmapped kind skipped") or money posted right on a settlement's boundary.
 
 ### Check the logs
 

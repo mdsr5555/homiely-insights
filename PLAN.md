@@ -851,3 +851,32 @@ remains a server review step.
 
 
 Dev-only unmapped eBay reset: preview/archive/remove unmapped variations and queue a fresh listing snapshot while retaining confirmed mappings and sales. Active summary excludes historical records. See docs/EBAY_SYNC_REVIEW.md for backup and reset commands. No new migration.
+
+## 16. Reports and Amazon Profit & Loss (10 October 2026)
+
+Main menu order: Overview (logo) · Stock · Products · Orders · Shipments · Returns · Reports.
+Reports (super admins and admins; server-enforced, "reports" permission) is a dropdown: Amazon
+reports, eBay reports and TikTok Shop reports (the last two are "Coming soon"). Amazon reports
+has eight tabs with their own URLs (/reports/amazon/<tab>); only Profit & Loss is built.
+
+Data (Amazon-specific tables, migration 0036, per the channel-separation plan):
+amazon_financial_events (one row per money line from listFinancialEvents, read one UTC day at a
+time; category from services/amazon_finance.py; amount as posted and in GBP with the ECB rate),
+amazon_settlements and amazon_settlement_lines (settlement reports, for reconciliation),
+amazon_fx_rates (EUR → GBP), amazon_fee_estimates (Product Fees API). Core: product_costs (landed
+unit cost in GBP per master product from an effective date) and company_profile VAT settings.
+Jobs: sync_finances (daily, last 7 days), backfill_finances (manual, up to 24 months),
+sync_settlements (daily, last 90 days), sync_fee_estimates (daily).
+
+Calculation (services/pnl.py, one function for every view and export): revenue = sales +
+shipping + gift wrap + promotions; Amazon fees net of reimbursements; refunds; ads (base value,
+VAT excluded); COGS = units × cost valid on the posting day; net = revenue + fees + refunds + ads
+− COGS. VAT exclusion divides revenue and refunds by 1 + the marketplace rate. Taxes are
+pass-through (reconciliation only). Account-level costs: one Unallocated row or shared by revenue.
+Orders after the last posted sale day are estimated (orders report + fee estimates) and flagged.
+SKUs without a cost are flagged, never counted as zero silently. Reconciliation compares each
+settlement payout with the money lines in its window and currency plus reserve movements.
+
+Open points: COGS counts units shipped (refunded units are not added back to stock value);
+Amazon fees are shown as posted (VAT on fees isn't separated); events Amazon posts without a
+date (service fees) take the day they were read for.
