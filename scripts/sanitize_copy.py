@@ -38,9 +38,9 @@ def sanitize() -> str:
         session.query(EbayConfiguration).delete()
         session.execute(update(EbaySyncRun).where(EbaySyncRun.status.in_(['queued','running'])).values(status='failed',error='Environment copy: reconnect before syncing.'))
         # HR: never kept in a copy (removing the parent rows cascades to payslips, letters…).
-        from app.hr.models import AccessLog, Employee, LetterTemplate, PayRun
+        from app.hr.models import AccessLog, CountrySetting, Employee, LetterTemplate, PayRun
         hr_rows = session.query(Employee).count()
-        for model in (AccessLog, PayRun, Employee, LetterTemplate):
+        for model in (AccessLog, PayRun, Employee, LetterTemplate, CountrySetting):
             session.query(model).delete()
     return (f"{settings.app_env}: {users} account(s) mail-blocked; {linked} order(s) unlinked from Asana; "
             f"{hr_rows} HR employee record(s) removed.")
