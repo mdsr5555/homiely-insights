@@ -77,6 +77,7 @@ MATRIX = {
     "templates": {S, A},  # Templates: view and preview
     "reports": {S, A},  # Reports: Amazon P&L, Product costs, coming-soon reports
     "agreement_terms": {S},  # Templates: edit the clauses
+    "hr_view": {S}, "hr_edit": {S}, "hr_reveal": {S}, "hr_payroll": {S}, "hr_letters": {S}, "hr_delete": {S},
 }
 
 

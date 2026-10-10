@@ -12,7 +12,23 @@ from app.config import get_settings
 
 @lru_cache
 def get_engine() -> Engine:
-    return create_engine(get_settings().database_url, pool_pre_ping=True)
+    engine = create_engine(get_settings().database_url, pool_pre_ping=True)
+    if engine.dialect.name == "sqlite":
+        _attach_schemas(engine)
+    return engine
+
+
+def _attach_schemas(engine: Engine) -> None:
+    """SQLite (tests) has no schemas: each one (hr, the HR module's) is an attached database
+    file next to the main one, so the same models work on SQLite and PostgreSQL."""
+    from sqlalchemy import event
+
+    database = engine.url.database or ""
+    hr_file = ":memory:" if database in ("", ":memory:") else f"{database}.hr"
+
+    @event.listens_for(engine, "connect")
+    def _attach(dbapi_connection, _record):
+        dbapi_connection.execute(f"ATTACH DATABASE '{hr_file}' AS hr")
 
 
 @lru_cache

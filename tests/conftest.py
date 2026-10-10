@@ -33,6 +33,10 @@ os.environ["MAIL_REDIRECT_TO"] = ""
 os.environ["ALERT_EMAILS"] = ""
 os.environ["SYNC_ENABLED"] = ""
 os.environ["ASANA_ENABLED"] = ""
+# HR Management: a test-only encryption key and a throwaway folder for HR files.
+os.environ["HR_ENCRYPTION_KEY"] = "q8cR2N3ZJkzYb7t4fJ0P1x0xG4uVb6S5r2cE1rT0yHs="
+os.environ["HR_ENCRYPTION_OLD_KEYS"] = ""
+os.environ["HR_UPLOAD_DIR"] = tempfile.mkdtemp(prefix="homiely-test-hr-")
 os.environ["BACKUP_DIR"] = tempfile.mkdtemp(prefix="homiely-test-backups-")
 
 import pytest  # noqa: E402

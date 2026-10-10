@@ -54,6 +54,14 @@ class Settings(BaseSettings):
 
     # Where uploaded files (the logo) are kept: a Docker volume, never git.
     upload_dir: str = "/data/uploads"
+    # HR Management (app/hr): the Fernet key that encrypts sensitive HR fields and HR files.
+    # Generate one with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    # Keep it in .env and in your password manager: without it HR data can't be read.
+    # HR_ENCRYPTION_OLD_KEYS (comma-separated) still decrypts data after the key is rotated.
+    hr_encryption_key: SecretStr = SecretStr("")
+    hr_encryption_old_keys: SecretStr = SecretStr("")
+    # HR files (encrypted) live apart from other uploads; backups encrypt this folder again.
+    hr_upload_dir: str = ""
 
     # Email (invites, password resets). If SMTP_HOST or SMTP_FROM is blank, nothing is
     # emailed: links are shown on screen to the person who created them instead.
@@ -86,6 +94,24 @@ class Settings(BaseSettings):
     @property
     def ebay_oauth_runame(self) -> str:
         return self.ebay_runame or (self.ebay_redirect_uri if '://' not in self.ebay_redirect_uri else '')
+
+    @model_validator(mode="after")
+    def _hr_key(self):
+        """A set HR key must be a valid Fernet key (a wrong one would make HR data unreadable)."""
+        from cryptography.fernet import Fernet
+
+        keys = [self.hr_encryption_key.get_secret_value()] + self.hr_encryption_old_keys.get_secret_value().split(",")
+        for key in (k.strip() for k in keys):
+            if key:
+                try:
+                    Fernet(key.encode())
+                except (ValueError, TypeError):
+                    raise ValueError("HR_ENCRYPTION_KEY (or an HR_ENCRYPTION_OLD_KEYS entry) isn't a valid Fernet key.") from None
+        return self
+
+    @property
+    def hr_files_dir(self) -> str:
+        return self.hr_upload_dir or f"{self.upload_dir.rstrip('/')}/hr"
 
     @model_validator(mode='after')
     def _ebay_credentials(self):

@@ -66,6 +66,14 @@ PERMISSIONS = {
     "templates": {"super_admin", "admin"},  # Templates (account menu): view and preview the agreement templates
     "reports": {"super_admin", "admin"},  # Reports: Amazon Profit & Loss (and its coming-soon tabs), Product costs
     "agreement_terms": {"super_admin"},  # Templates: edit the agreements' standard clauses
+    # HR Management (app/hr). Super admins only for now; each action has its own permission so
+    # an "hr_manager" role can be given some of them later (e.g. everything but hr_delete).
+    "hr_view": {"super_admin"},  # HR pages: employees, payroll, letters (every view is logged)
+    "hr_edit": {"super_admin"},  # add, edit, archive employees; upload documents
+    "hr_reveal": {"super_admin"},  # reveal masked values (NI, bank, date of birth); logged
+    "hr_payroll": {"super_admin"},  # payroll runs, approve and lock, email payslips, exports
+    "hr_letters": {"super_admin"},  # issue employer letters; edit the HR letter templates
+    "hr_delete": {"super_admin"},  # hard-delete a leaver after the payroll retention period
 }
 
 

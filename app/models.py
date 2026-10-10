@@ -1529,3 +1529,4 @@ class ProductCost(Base):
 # Register independent channel models with the shared metadata.
 from app import ebay_models  # noqa: E402,F401
 from app import amazon_finance_models  # noqa: E402,F401
+from app.hr import models as hr_models  # noqa: E402,F401
