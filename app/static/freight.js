@@ -9,14 +9,15 @@
     let subtotal = 0, complete = true;
     const destinations = form.querySelector('[data-summary-destinations]');
     destinations.replaceChildren();
-    const mode = form.elements.transport_mode;
-    const modeLabel = mode.options[mode.selectedIndex]?.text || 'Sea';
+    // The shipment's mode is a segmented control (radio buttons); none may be chosen yet.
+    const mode = form.querySelector('[name=transport_mode]:checked');
+    const modeLabel = mode ? mode.dataset.label : 'Shipment';
     form.querySelectorAll('[data-freight-fields]').forEach(fields => {
       const scope = fields.closest('[data-leg], [data-received-leg]');
       const method = fields.querySelector('[data-freight-method]');
       method.querySelector('[data-inherited-mode]').textContent = modeLabel + ' (shipment default)';
       // Existing saved divisors remain intact; new Sea legs use 6000.
-      const effectiveMethod = method.value || mode.value;
+      const effectiveMethod = method.value || (mode ? mode.value : '');
       if (!('originalMode' in fields.dataset)) fields.dataset.originalMode = effectiveMethod;
       const divisor = effectiveMethod === 'sea' && fields.dataset.originalMode !== 'sea' ? 6000 : Number(fields.dataset.divisor) || 6000;
       const override = fields.querySelector('[data-freight-override]');
@@ -75,6 +76,12 @@
     form.querySelector('[data-platform-amount]').textContent = money(platform) + (platformType === 'percent' ? (legacyBase ? ' · saved basis: freight + pickup' : ' · % of total freight') : '');
     for (const [key,value] of Object.entries({pickup,platform})) form.querySelector(`[data-summary-${key}]`).textContent = money(value);
     form.querySelector('[data-summary-total]').textContent = complete ? money(subtotal + pickup + platform) : 'Rates pending';
+    // Per unit: the grand total over every unit on the shipment's destinations.
+    let units = 0;
+    form.querySelectorAll('[data-leg-units]').forEach(input => { units += number(input); });
+    form.querySelectorAll('[data-received-leg]').forEach(leg => { units += Number(leg.dataset.units) || 0; });
+    const perUnit = form.querySelector('[data-summary-per-unit]');
+    if (perUnit) perUnit.textContent = complete && units > 0 ? `USD ${((subtotal + pickup + platform) / units).toFixed(4)} · ${units.toLocaleString('en-GB')} units` : '–';
   }
   form.addEventListener('input', event => {
     if (event.target.matches('[data-freight-override]')) event.target.closest('[data-freight-fields]').querySelector('[data-weight-manual]').value = event.target.value.trim() ? 'yes' : 'no';

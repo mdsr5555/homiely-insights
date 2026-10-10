@@ -144,7 +144,7 @@ def test_refined_weights_inheritance_and_attributes_desktop_mobile(browser_page,
         page.set_viewport_size({'width':width,'height':900})
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
     page.goto(f'http://localhost/shipments/new?order_id={order.id}')
-    assert page.locator('[name=transport_mode]').input_value()=='sea'
+    assert page.locator('[name=transport_mode]:checked').input_value()=='sea'
     assert page.locator('[name=notes]').count()==0 and page.locator('[name=freight_terms]').count()==0
     assert page.locator('[data-freight-divisor]').count()==0
     leg=page.locator('[data-leg]').first
@@ -157,10 +157,10 @@ def test_refined_weights_inheritance_and_attributes_desktop_mobile(browser_page,
     assert leg.locator('[data-freight-override]').input_value()=='100'
     leg.locator('[data-reset-weight]').click()
     assert leg.locator('[data-freight-override]').input_value()=='150.000'
-    page.locator('[name=transport_mode]').select_option('air')
+    page.locator('[name=transport_mode][value=air]').check()
     assert 'Air' in leg.locator('[data-inherited-mode]').inner_text()
     leg.locator('[data-freight-method]').select_option('road')
-    page.locator('[name=transport_mode]').select_option('sea')
+    page.locator('[name=transport_mode][value=sea]').check()
     assert leg.locator('[data-freight-method]').input_value()=='road'
     leg.locator('[data-leg-destination]').select_option('private_uk')
     assert leg.locator('[data-leg-reference]').is_hidden()
@@ -207,7 +207,8 @@ def test_consolidated_destination_summary_and_pickup_override(browser_page,db):
     for width in [360,768,1280]:
         page.set_viewport_size({'width':width,'height':900})
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
-    assert page.locator('[data-freight-summary]').evaluate('(n) => n.nextElementSibling.querySelector("button").textContent.trim()')=='Create shipment'
+    # The totals sit under the freight cost and payment fields.
+    assert page.locator('[data-card=freight] [data-freight-summary]').count()==1
 
 
 def test_shipment_documents_and_required_forwarder_responsive(browser_page,logged_in,db):
@@ -236,3 +237,42 @@ def test_shipment_documents_and_required_forwarder_responsive(browser_page,logge
     page.on('dialog',lambda dialog:dialog.accept())
     page.get_by_role('button',name='Delete invoice.pdf',exact=True).click()
     page.wait_for_function('document.querySelectorAll("#attachments li").length===1')
+
+
+def test_shipment_form_grid_cards_and_mobile_width(browser_page,db):
+    from .test_shipments import big_order
+    order,_,_=big_order(db)
+    page=browser_page
+    page.goto(f'http://localhost/shipments/new?order_id={order.id}')
+    cards=page.locator('[data-card]').evaluate_all('(nodes) => nodes.map(n => n.dataset.card)')
+    assert cards==['basics','transport','freight','destinations']
+    # Mode is a segmented control: four options in one 40px row, not a dropdown.
+    assert page.locator('select[name=transport_mode]').count()==0
+    assert page.locator('[data-mode-control] label').all_inner_texts()==['Sea','Air','Rail','Truck']
+    page.locator('[data-mode-control] label', has_text='Air').click()
+    assert page.locator('[name=transport_mode]:checked').input_value()=='air'
+    for width in [360,768,1280]:
+        page.set_viewport_size({'width':width,'height':900})
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), width
+        # Every text box, select and the mode control are the same height.
+        heights=page.evaluate('''() => [...document.querySelectorAll(
+            '#shipment-form input:not([type=hidden]):not([type=radio]), #shipment-form select, [data-mode-control]')]
+            .filter(n => n.offsetParent && !n.closest('[data-fees-unit], span.flex'))
+            .map(n => Math.round(n.getBoundingClientRect().height))''')
+        assert set(heights)=={40}, (width,set(heights))
+    page.set_viewport_size({'width':1280,'height':900})
+    def tops(selector):
+        return page.locator(selector).evaluate_all('(nodes) => nodes.map(n => Math.round(n.getBoundingClientRect().top))')
+    # Each card's fields line up on one row at desktop width.
+    assert len(set(tops('[data-card=basics] > .grid > *')))==1
+    assert len(set(tops('[data-card=transport] > .grid > *')))==1
+    leg=page.locator('[data-leg]').first
+    fba=leg.locator('[data-leg-fba]').bounding_box();fc=leg.locator('[data-leg-fc]').bounding_box()
+    address=leg.locator('[data-leg-address]').bounding_box();reference=leg.locator('[data-leg-reference]').bounding_box()
+    assert abs(fba['y']-fc['y'])<1 and fc['x']>fba['x']  # side by side
+    assert address['y']>fc['y'] and abs(address['width']-reference['width'])<1  # full width below
+    header=leg.locator('[data-leg-destination]').bounding_box();remove=leg.locator('[data-remove-leg]').bounding_box()
+    assert abs(header['y']-remove['y'])<1 and remove['x']>header['x']
+    page.set_viewport_size({'width':360,'height':900})
+    fba=leg.locator('[data-leg-fba]').bounding_box();fc=leg.locator('[data-leg-fc]').bounding_box()
+    assert fc['y']>fba['y']  # stacked on a phone
