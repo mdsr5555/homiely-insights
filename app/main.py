@@ -26,6 +26,7 @@ from app.routes import (
     catalogue,
     help,
     ebay,
+    ebay_deletion,
     returns,
     settings,
     shipments,
@@ -76,6 +77,7 @@ app.include_router(stock.router)
 app.include_router(products.router)
 app.include_router(catalogue.router)
 app.include_router(help.router)
+app.include_router(ebay_deletion.router)  # public: eBay calls it
 app.include_router(ebay.router)
 app.include_router(coming_soon.router)
 app.include_router(skus.router)

@@ -83,8 +83,8 @@ def disconnect(request:Request,account_id:int,form_token:str=Form(''),db:Session
 def page(request:Request,q:str='',linked:str='',status:str='active',page:int=1,db:Session=Depends(get_db)):
     q=q[:200]
     try:configured=service.configuration(db).ebay_configured
-    except service.EbayError:
-        configured=False;flash(request,'Secure eBay configuration needs attention. Open connection setup.')
+    except service.EbayError as exc:
+        configured=False;flash(request,get_settings().ebay_blocked or 'Secure eBay configuration needs attention. Open connection setup.')
     statement=select(EbayVariation).join(EbayListing).outerjoin(EbayMapping)
     if q:statement=statement.where(or_(EbayListing.item_id.icontains(q,autoescape=True),EbayListing.title.icontains(q,autoescape=True),EbayVariation.sku.icontains(q,autoescape=True),EbayVariation.attributes.icontains(q,autoescape=True)))
     if linked=='yes':statement=statement.where(EbayMapping.product_id.is_not(None))
@@ -101,6 +101,7 @@ def page(request:Request,q:str='',linked:str='',status:str='active',page:int=1,d
         accounts=list(db.scalars(select(EbayAccount))),configured=configured,
         connection_error=bool(request.session.get('ebay_connection_error')),
         key_hash=service.key_hash(service.configuration(db)) if configured else None,
+        blocked=get_settings().ebay_blocked,
         pending={(r.account_id,r.kind) for r in db.scalars(select(EbaySyncRun).where(EbaySyncRun.status.in_(['queued','running'])))},
         runs=list(db.scalars(select(EbaySyncRun).order_by(EbaySyncRun.id.desc()).limit(10))),
         summaries={r.id:json.loads(r.summary or '{}') for r in db.scalars(select(EbaySyncRun).where(EbaySyncRun.summary.is_not(None)).order_by(EbaySyncRun.id.desc()).limit(10))},

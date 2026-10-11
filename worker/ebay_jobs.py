@@ -7,6 +7,7 @@ from app.ebay_models import EbayAccount, EbaySyncRun
 from app.services.ebay import sync, configuration, enqueue
 
 def process_queue():
+    if get_settings().ebay_blocked:return  # production, before account deletion notifications are set up
     # A session advisory lock survives importer commits. PostgreSQL releases it
     # automatically if a worker dies; a replacement can safely recover its jobs.
     with get_engine().connect() as guard:
@@ -32,7 +33,7 @@ def _process_queue(recover=False):
         db.commit();sync(db,run)
 
 def schedule_syncs():
-    if not get_settings().ebay_sync_enabled:return
+    if not get_settings().ebay_sync_enabled or get_settings().ebay_blocked:return
     with session_scope() as db:
         config=configuration(db)
         if not config.ebay_configured:return

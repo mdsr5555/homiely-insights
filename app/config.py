@@ -90,6 +90,12 @@ class Settings(BaseSettings):
     ebay_token_key: SecretStr = SecretStr("")  # dedicated Fernet encryption key
     ebay_environment: str = "sandbox"
     ebay_sync_enabled: bool = False
+    # Marketplace account deletion notifications (eBay requires them for a production keyset):
+    # the verification token entered in eBay's developer portal (32-80 letters, digits, _ or -)
+    # and this app's exact public endpoint URL (https://…/ebay/account-deletion). In production
+    # eBay stays off until both are set.
+    ebay_verification_token: SecretStr = SecretStr("")
+    ebay_deletion_endpoint: str = ""
 
     @property
     def ebay_oauth_runame(self) -> str:
@@ -129,6 +135,31 @@ class Settings(BaseSettings):
             except (ValueError, TypeError):
                 raise ValueError('Set a valid EBAY_TOKEN_KEY for encrypted eBay storage.') from None
         return self
+
+    @model_validator(mode='after')
+    def _ebay_deletion(self):
+        import re
+
+        token = self.ebay_verification_token.get_secret_value()
+        if token and not re.fullmatch(r"[A-Za-z0-9_-]{32,80}", token):
+            raise ValueError("EBAY_VERIFICATION_TOKEN must be 32-80 letters, digits, underscores or hyphens.")
+        if self.ebay_deletion_endpoint and not self.ebay_deletion_endpoint.startswith("https://"):
+            raise ValueError("EBAY_DELETION_ENDPOINT must be the full https:// URL of /ebay/account-deletion.")
+        return self
+
+    @property
+    def ebay_deletion_ready(self) -> bool:
+        """Account deletion notifications can be answered (the challenge and the notices)."""
+        return bool(self.ebay_verification_token.get_secret_value() and self.ebay_deletion_endpoint)
+
+    @property
+    def ebay_blocked(self) -> str:
+        """Why eBay must stay off here ("" when it may run): in production, until account
+        deletion notifications are set up."""
+        if self.is_prod and not self.ebay_deletion_ready:
+            return ("eBay is off in production until account deletion notifications are set up "
+                    "(EBAY_VERIFICATION_TOKEN and EBAY_DELETION_ENDPOINT; see the guide).")
+        return ""
 
     @field_validator("ebay_environment")
     @classmethod

@@ -58,6 +58,8 @@ def host(environment):
 
 def configuration(db=None):
     settings=get_settings()
+    if settings.ebay_blocked:
+        raise EbayError(settings.ebay_blocked)
     # A server keyset is authoritative, including when old encrypted UI settings exist.
     if settings.ebay_client_id.get_secret_value():
         return settings
