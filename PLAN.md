@@ -877,9 +877,9 @@ Orders after the last posted sale day are estimated (orders report + fee estimat
 SKUs without a cost are flagged, never counted as zero silently. Reconciliation compares each
 settlement payout with the money lines in its window and currency plus reserve movements.
 
-Open points: COGS counts units shipped (refunded units are not added back to stock value);
-Amazon fees are shown as posted (VAT on fees isn't separated); events Amazon posts without a
-date (service fees) take the day they were read for.
+Settled on 11 October 2026 (section 18): COGS counts units shipped and returns never reduce it;
+Amazon fees are shown including VAT, optionally excluding it; manual storage costs per month.
+Events Amazon posts without a date (service fees) take the day they were read for.
 
 ## 17. HR Management (10 October 2026)
 
@@ -941,3 +941,42 @@ logged and kept (encrypted).
   issues). Every query is scoped to `employee.user_id == current user`, with tests that one
   employee can never read another's records. Sensitive fields stay masked for them too, with
   their own reveal.
+
+## 18. Decisions of 11 October 2026
+
+**Profit & Loss.** Returns never reduce COGS (returned units aren't resold): COGS = units
+shipped × cost; a return shows only as its refund. Amazon fees are shown including VAT by
+default, with Filters.fee_vat = "excl" dividing fees (not reimbursements) by 1 + the UK VAT
+rate. Storage = Amazon's storage and aged-inventory fees plus `storage_costs` (one GBP amount per
+month, entered on the P&L page, spread evenly over the month's days, account-level, counted in
+the all-marketplaces view only; permission storage_costs.edit). These close the open points of
+section 16.
+
+**Freight.** Volumetric weight for every method is L × W × H ÷ divisor; DIVISOR_SEA defaults to
+6000. Supplier.volumetric_divisors (JSON, forwarders) overrides per method; the server picks the
+destination's forwarder (or the shipment's) when a destination is new or its method changes.
+
+**HR.** Employee.pension ("none" / "scheme"), "none" by default: pension fields, lines, YTD rows
+and summary columns appear only with "scheme"; PENSION_RELIEF stays for later. Payslips are
+emailed unprotected (the password step and pypdf encryption are gone; pypdf stays for tests).
+HR files stay in HR_UPLOAD_DIR (`<UPLOAD_DIR>/hr`).
+
+**eBay.** Reporting only: units sold, with history from the APIs. eBay sales never feed
+DailySales, so forecasts, days left and reorder suggestions ignore them, and they reduce no
+stock (a separate storage module will come later). Marketplace Account Deletion notifications
+are built (app/services/ebay_deletion.py, /ebay/account-deletion, table ebay_deletion_notices):
+challenge = SHA-256(code + EBAY_VERIFICATION_TOKEN + EBAY_DELETION_ENDPOINT); notices are
+ECDSA-verified with eBay's public key; matching seller accounts are erased and disconnected; we
+hold no buyer data. In production eBay stays off (Settings.ebay_blocked) until both settings
+exist; going live is then the portal registration plus EBAY_SYNC_ENABLED=true.
+
+**First production release.** Release soon, with the usual checks: the full test suite and the
+three GitHub checks green on dev, a rehearsal on dev with live data (`deploy.sh dev dev
+--rehearse`), then the pull request into main, tag and production deploy (GUIDE section 8).
+eBay stays off in production for this release unless the deletion notifications are registered.
+
+**Working together.** Each person or tool has its own GitHub account and branch; changes merge
+into dev one at a time through pull requests; nobody edits dev directly at the same time.
+
+**Not started.** The module restructure (splitting channels into modules) is undecided: revisit
+after eBay is live in production.

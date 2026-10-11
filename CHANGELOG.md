@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Profit & Loss: storage costs entered by hand per month (spread over the month, counted with
+  Amazon's storage fees; migration 0040, permission storage_costs.edit); Amazon fees shown
+  including VAT by default, with an "excluding VAT" option; returns never reduce COGS
+  (documented and tested).
+- Sea freight: L × W × H ÷ 6000 by default (DIVISOR_SEA=6000, was W/M 1000); a freight forwarder
+  can set its own divisors per method. Saved shipments keep their divisor.
+- HR: everyone "No pension" by default, with the pension fields, payslip lines, year-to-date
+  rows and summary columns hidden until a pension is switched on; payslips emailed as normal
+  PDFs (no password step).
+- eBay: Marketplace Account Deletion notifications (/ebay/account-deletion, signed notices,
+  migration 0041); eBay stays off in production until EBAY_VERIFICATION_TOKEN and
+  EBAY_DELETION_ENDPOINT are set. eBay sales stay out of forecasts and stock (tested).
+
 - Access Management (account menu): **Users** (moved from Settings; old links redirect) and
   **Roles & permissions**, a table drawn from the one list of permissions the app enforces
   (app/services/permissions.py, dotted names such as orders.cancel or hr.reveal_sensitive).

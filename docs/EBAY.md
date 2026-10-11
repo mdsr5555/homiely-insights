@@ -471,3 +471,12 @@ Python compilation and Bandit high-severity checks passed. Docker/PostgreSQL/sec
 build checks are run by CI. Live application authentication, seller consent, Inventory/
 Offers retrieval and Fulfillment order retrieval remain pending server execution with
 your existing credentials. No live API pass or connected seller is claimed locally.
+
+## Account deletion notifications (required before production)
+
+Built on 11 October 2026: `/ebay/account-deletion` answers eBay's challenge and handles signed
+Marketplace Account Deletion notices (app/services/ebay_deletion.py, table
+`ebay_deletion_notices`, migration 0041). In production eBay stays off until
+`EBAY_VERIFICATION_TOKEN` and `EBAY_DELETION_ENDPOINT` are set; the portal steps are in the
+guide ("eBay: reporting only, and off in production until deletion notifications are set up").
+eBay is reporting only: its sales don't feed forecasts, days left, reorder suggestions or stock.

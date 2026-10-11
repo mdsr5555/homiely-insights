@@ -40,8 +40,11 @@ destination shows:
 - **Gross weight** = Σ cartons × kg per carton
 - **Volume** (CBM) = Σ cartons × L × W × H cm ÷ 1,000,000
 - **Volumetric weight** = Σ cartons × L × W × H ÷ the divisor for that destination's method:
-  Sea is W/M (1 m³ = 1,000 kg), Air 6000, Rail 3000, Truck 3000 (Express/courier 5000). They're
-  set in `.env` (`DIVISOR_SEA`, `DIVISOR_AIR`, `DIVISOR_EXPRESS`, `DIVISOR_RAIL`, `DIVISOR_TRUCK`).
+  Sea 6000 (L × W × H ÷ 6000, like air), Air 6000, Rail 3000, Truck 3000 (Express/courier 5000).
+  They're set in `.env` (`DIVISOR_SEA`, `DIVISOR_AIR`, `DIVISOR_EXPRESS`, `DIVISOR_RAIL`,
+  `DIVISOR_TRUCK`), and a freight forwarder can have its own: Suppliers → the forwarder →
+  **Volumetric divisors** (Sea, Air, Rail, Truck; blank = the usual one). A destination keeps the
+  divisor it was saved with until its method changes, so older shipments don't change cost.
 - **Calculated chargeable** = the higher of gross and volumetric.
 
 The agreed chargeable weight follows the calculated one until you type your own; **Use
@@ -707,14 +710,24 @@ kept with every line):
   with **reimbursements** counted as income.
 - **Refunds** = money returned to customers (the referral fee Amazon gives back is in fees).
 - **Ads** = Sponsored Products charges, excluding the VAT on them.
-- **COGS** = units sold × the product cost valid on the sale day (see Product costs).
-- **Net profit** = revenue − fees − refunds − ads − COGS; also margin %, ROI % and profit per unit.
+- **Storage** = Amazon's storage and aged-inventory fees **plus the storage costs you enter
+  yourselves**: under the table, **Storage costs entered by hand** has a box per month (GBP).
+  Each month's amount is spread over its days (half a month shows half), sits on the
+  Unallocated line (or is shared by revenue), and is counted only in the all-marketplaces view.
+  Admins and super admins can enter them; a blank or 0 removes a month.
+- **COGS** = units sold × the product cost valid on the sale day (see Product costs). We don't
+  resell returned units, so a **return never reduces COGS**: the returned unit's cost stays in
+  COGS and only the refund shows.
+- **Net profit** = revenue − fees − refunds − ads − storage − COGS; also margin %, ROI % and
+  profit per unit.
 
 Filters (all kept in the address, so a view can be bookmarked): period (last 7/30 days, this or
 last month, last 3/6/12 months, year to date, or custom DD/MM/YYYY), marketplace (UK, FR or
 all), SKUs (all, or a searchable list with pictures), group by master SKU or Amazon SKU, compare
 to the previous period or the same period last year, **VAT** excluded (the default, when the
-company is VAT-registered: revenue and refunds ÷ 1 + the VAT rate) or included, and
+company is VAT-registered: revenue and refunds ÷ 1 + the VAT rate) or included, **Amazon
+  fees** including VAT (the default, as Amazon posts them) or excluding it (each fee, not
+  reimbursements, ÷ 1 + the UK VAT rate, since Amazon charges UK VAT on its fees), and
 **account-level costs** (subscription, ads, storage without SKU detail) as one **Unallocated**
 line or **shared by revenue**. You get KPI cards with the change, a waterfall (revenue → net
 profit), a revenue and profit trend, a sortable and searchable table by SKU with totals, a
@@ -881,8 +894,11 @@ they can't open documents, issued letters or payslip PDFs.
   emergency contact, national ID (e.g. CNIC) and tax ID (both optional), bank name, account
   holder, payment method (bank transfer, Wise, other) and, outside the UK, account number or
   IBAN and SWIFT/BIC. The **UK-only** details (tax code, NI number and category, student loan,
-  pension and tax relief, sort code and account number, right-to-work check and follow-ups)
-  appear only when the country is the United Kingdom; elsewhere they're hidden and not needed.
+  sort code and account number, right-to-work check and follow-ups) appear only when the
+  country is the United Kingdom; elsewhere they're hidden and not needed. **Pension**: everyone
+  is **No pension** (we don't offer one yet); the pension scheme, percentages and tax relief
+  (relief at source or net pay, kept for later) appear only when Pension is set to Workplace
+  pension for that employee.
   **Home** shows reminders: probation ending within 30 days, right to work expiring or a
   follow-up check due within 60 days (UK employees only), contracts ending within 60 days.
 - **Delete permanently** (leavers only, super admins): type the full name. Blocked while payroll
@@ -890,14 +906,14 @@ they can't open documents, issued letters or payslip PDFs.
   year of the employee's country). The page shows the date it becomes possible.
 - **Payroll**: choose the month (or week) and payment date; every active employee paid at that
   frequency gets a draft payslip, **in their own currency**, pre-filled from last time. UK
-  employees have PAYE, NI, pension and student loan lines: enter tax and NI **by hand from
+  employees have PAYE, NI and student loan lines (pension lines only with a pension): enter tax and NI **by hand from
   Basic PAYE Tools or your payroll provider**. Everyone else has generic lines (income tax,
-  social security, pension, advance repayment, other) from your local adviser; contractors
+  social security, advance repayment, other; pension only with a pension) from your local adviser; contractors
   are paid gross. The app adds up gross, deductions and net, keeps year-to-date totals for the
   **country's tax year** (UK 6 April, Pakistan 1 July; change a country's start under **Tax
   years by country** on the Payroll page), and can cross-check your software's net pay.
   **Approve and lock** locks every payslip; corrections are an **adjustment payslip**. Download
-  the PDF, email it (optionally password-protected; tell the employee the password separately),
+  the PDF, email it (a normal PDF attachment),
   and export the summary (CSV or Excel) for the accountant. The summary totals **each currency
   separately**; enter the run's exchange rates (1 GBP = how many PKR, say) under **GBP
   equivalent** to see the whole run's gross, net and cost in pounds.
@@ -1091,6 +1107,7 @@ The full list (the same as Access Management → Roles & permissions):
 | **Reports** | | | | | |
 | See Reports: Amazon Profit & Loss and Product costs, and export them | – | – | – | ✓ | ✓ |
 | Edit, import and bulk-update product costs | – | – | – | ✓ | ✓ |
+| Enter the monthly storage costs counted in Profit & Loss | – | – | – | ✓ | ✓ |
 | **Suppliers & Tags** | | | | | |
 | See the Suppliers list | ✓ | – | ✓ | ✓ | ✓ |
 | Add and edit suppliers | – | – | ✓ | ✓ | ✓ |
@@ -1640,6 +1657,14 @@ docker compose run --rm web python -m scripts.reopen_asana_tasks
 
 ## 8. Development workflow and releases
 
+### Who works where
+
+Each person and each tool (Claude Code, Codex…) uses **its own GitHub account and its own
+branch** (e.g. `feature/ebay-deletion`). Changes reach `dev` **one at a time through a pull
+request** into `dev`, after its checks are green; nobody edits `dev` directly while someone
+else is working on it. After a merge, everyone brings their branch up to date from `dev`
+before carrying on.
+
 ### Branches and environments
 
 - **`main`**: the released, stable versions. **Production** runs a release tag made from it.
@@ -2151,6 +2176,31 @@ marketplace listings still appear in Review Links even with zero stock. Name pre
 ASIN equality never automatically hide positive stock or confirm mappings. The read-only
 mapping diagnostic uses the same nonempty-inventory criterion.
 
+
+### eBay: reporting only, and off in production until deletion notifications are set up
+
+eBay is for **reporting**: units sold (with history pulled in from eBay's APIs) on the Stock
+page. eBay sales are **not** used in forecasts, days left or reorder suggestions, and they
+**don't reduce any stock** (a separate storage module will handle that later).
+
+In **production** eBay stays switched off (no setup, connecting, syncing or background jobs)
+until **Marketplace Account Deletion notifications** are set up, as eBay requires:
+
+1. Make a verification token (32-80 letters, digits, `-` or `_`), e.g. on the server:
+   `openssl rand -hex 24`. Keep it in your password manager.
+2. In the production `.env`: `EBAY_VERIFICATION_TOKEN=<that token>` and
+   `EBAY_DELETION_ENDPOINT=https://inventory.homiely.com/ebay/account-deletion`, then
+   `docker compose up -d` (in `/opt/homiely-insights`).
+3. eBay developer portal → your production keyset → **Alerts & Notifications** →
+   **Marketplace account deletion**: enter the same email, endpoint URL and token, press
+   **Save** (eBay checks the endpoint straight away: it must say it's verified), then **Send
+   Test Notification**.
+4. Only then set `EBAY_SYNC_ENABLED=true` and connect the seller account.
+
+What a notice does: we keep no buyer details (eBay orders are stored as IDs and quantities only),
+so for buyers there's nothing to delete. If it's one of our own seller accounts, its tokens, ID
+and names are erased and it's disconnected. Every notice is recorded once, with only a hash of
+the eBay user ID. Unsigned or altered notices are refused (eBay then retries).
 
 ### eBay sales reporting and compact forms
 
