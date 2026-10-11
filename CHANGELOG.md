@@ -11,9 +11,13 @@
 - HR: everyone "No pension" by default, with the pension fields, payslip lines, year-to-date
   rows and summary columns hidden until a pension is switched on; payslips emailed as normal
   PDFs (no password step).
-- eBay: Marketplace Account Deletion notifications (/ebay/account-deletion, signed notices,
-  migration 0041); eBay stays off in production until EBAY_VERIFICATION_TOKEN and
-  EBAY_DELETION_ENDPOINT are set. eBay sales stay out of forecasts and stock (tested).
+- eBay: no buyer data is ever kept (the production keyset is exempt from account deletion
+  notifications). Orders are stripped to references, SKU, quantity, price and date as they
+  arrive; each order line now keeps its price and currency (migration 0042, which also drops
+  the unused notices table from 0041). Tests fail if a buyer detail is stored or logged; a
+  check-and-clean command (scripts/ebay_privacy_check). The production keyset is refused
+  outside production (dev uses a sandbox keyset or no eBay). eBay sales stay out of
+  forecasts and stock (tested).
 
 - Access Management (account menu): **Users** (moved from Settings; old links redirect) and
   **Roles & permissions**, a table drawn from the one list of permissions the app enforces

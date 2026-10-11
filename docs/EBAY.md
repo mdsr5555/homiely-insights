@@ -472,11 +472,13 @@ build checks are run by CI. Live application authentication, seller consent, Inv
 Offers retrieval and Fulfillment order retrieval remain pending server execution with
 your existing credentials. No live API pass or connected seller is claimed locally.
 
-## Account deletion notifications (required before production)
+## Buyer privacy and the deletion-notification exemption
 
-Built on 11 October 2026: `/ebay/account-deletion` answers eBay's challenge and handles signed
-Marketplace Account Deletion notices (app/services/ebay_deletion.py, table
-`ebay_deletion_notices`, migration 0041). In production eBay stays off until
-`EBAY_VERIFICATION_TOKEN` and `EBAY_DELETION_ENDPOINT` are set; the portal steps are in the
-guide ("eBay: reporting only, and off in production until deletion notifications are set up").
+The production keyset is exempt from Marketplace Account Deletion notifications ("I do not
+persist eBay data"), so none are handled. The app must never keep eBay buyer data (username,
+name, address, email, phone): orders are stripped to a whitelist as they arrive
+(app/services/ebay_privacy.py), and tests/test_ebay_privacy.py fails if anything else is ever
+stored or logged. Check a copy with `python -m scripts.ebay_privacy_check` (`--fix` removes).
+Dev and staging use a separate sandbox keyset or no eBay: a production keyset is refused outside
+production, which replaces "Existing Production keyset: test on dev first" above.
 eBay is reporting only: its sales don't feed forecasts, days left, reorder suggestions or stock.

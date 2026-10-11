@@ -963,17 +963,19 @@ HR files stay in HR_UPLOAD_DIR (`<UPLOAD_DIR>/hr`).
 
 **eBay.** Reporting only: units sold, with history from the APIs. eBay sales never feed
 DailySales, so forecasts, days left and reorder suggestions ignore them, and they reduce no
-stock (a separate storage module will come later). Marketplace Account Deletion notifications
-are built (app/services/ebay_deletion.py, /ebay/account-deletion, table ebay_deletion_notices):
-challenge = SHA-256(code + EBAY_VERIFICATION_TOKEN + EBAY_DELETION_ENDPOINT); notices are
-ECDSA-verified with eBay's public key; matching seller accounts are erased and disconnected; we
-hold no buyer data. In production eBay stays off (Settings.ebay_blocked) until both settings
-exist; going live is then the portal registration plus EBAY_SYNC_ENABLED=true.
+stock (a separate storage module will come later). The production keyset is exempt from
+Marketplace Account Deletion notifications ("I do not persist eBay data"), so no endpoint is
+built (0041's table is dropped by 0042) and buyer data is never kept: app/services/ebay_privacy.py
+strips every order to a whitelist (order/line references, SKU, item, quantity, line price and
+currency, dates, status, refund amounts) in Client.orders and again in import_order;
+tests/test_ebay_privacy.py checks the database (what backups hold) and the logs for planted buyer
+details, and pins the eBay tables' columns; scripts/ebay_privacy_check scans and cleans stored
+data. The production keyset is refused outside APP_ENV=prod (dev uses a sandbox keyset or no
+eBay).
 
 **First production release.** Release soon, with the usual checks: the full test suite and the
 three GitHub checks green on dev, a rehearsal on dev with live data (`deploy.sh dev dev
 --rehearse`), then the pull request into main, tag and production deploy (GUIDE section 8).
-eBay stays off in production for this release unless the deletion notifications are registered.
 
 **Working together.** Each person or tool has its own GitHub account and branch; changes merge
 into dev one at a time through pull requests; nobody edits dev directly at the same time.

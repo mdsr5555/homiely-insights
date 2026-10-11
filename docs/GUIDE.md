@@ -2177,30 +2177,28 @@ ASIN equality never automatically hide positive stock or confirm mappings. The r
 mapping diagnostic uses the same nonempty-inventory criterion.
 
 
-### eBay: reporting only, and off in production until deletion notifications are set up
+### eBay: reporting only, and never any buyer data
 
 eBay is for **reporting**: units sold (with history pulled in from eBay's APIs) on the Stock
 page. eBay sales are **not** used in forecasts, days left or reorder suggestions, and they
 **don't reduce any stock** (a separate storage module will handle that later).
 
-In **production** eBay stays switched off (no setup, connecting, syncing or background jobs)
-until **Marketplace Account Deletion notifications** are set up, as eBay requires:
+**No buyer data, ever.** Our production keyset is exempt from eBay's account deletion
+notifications ("I do not persist eBay data"), so the app must never keep a buyer's username,
+name, address, email or phone, in the database, the logs or the backups. Every eBay order is cut
+down the moment it arrives to: order and line references, SKU / item, quantity, price, date, and
+the status and refund amounts the sales totals need (app/services/ebay_privacy.py). Automatic
+tests fail if any buyer detail is ever stored or logged, or if an eBay table gets a new column
+nobody has checked.
 
-1. Make a verification token (32-80 letters, digits, `-` or `_`), e.g. on the server:
-   `openssl rand -hex 24`. Keep it in your password manager.
-2. In the production `.env`: `EBAY_VERIFICATION_TOKEN=<that token>` and
-   `EBAY_DELETION_ENDPOINT=https://inventory.homiely.com/ebay/account-deletion`, then
-   `docker compose up -d` (in `/opt/homiely-insights`).
-3. eBay developer portal → your production keyset → **Alerts & Notifications** →
-   **Marketplace account deletion**: enter the same email, endpoint URL and token, press
-   **Save** (eBay checks the endpoint straight away: it must say it's verified), then **Send
-   Test Notification**.
-4. Only then set `EBAY_SYNC_ENABLED=true` and connect the seller account.
+To check a copy's data (and remove anything found, which should never happen):
+```
+docker compose exec web python -m scripts.ebay_privacy_check          # report
+docker compose exec web python -m scripts.ebay_privacy_check --fix    # remove
+```
 
-What a notice does: we keep no buyer details (eBay orders are stored as IDs and quantities only),
-so for buyers there's nothing to delete. If it's one of our own seller accounts, its tokens, ID
-and names are erased and it's disconnected. Every notice is recorded once, with only a hash of
-the eBay user ID. Unsigned or altered notices are refused (eBay then retries).
+**Keysets.** Production uses the production keyset. Dev (and staging) use their own **sandbox**
+keyset, or leave eBay off: the app refuses a production keyset anywhere but production.
 
 ### eBay sales reporting and compact forms
 
