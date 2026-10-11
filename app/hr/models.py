@@ -22,7 +22,8 @@ PAY_FREQUENCIES = {"monthly": "Monthly", "weekly": "Weekly"}
 PAY_TYPES = {"salary": "Annual salary", "hourly": "Hourly rate"}
 STUDENT_LOANS = {"none": "None", "plan1": "Plan 1", "plan2": "Plan 2", "plan4": "Plan 4", "plan5": "Plan 5",
                  "postgrad": "Postgraduate"}
-PENSION_RELIEF = {"relief_at_source": "Relief at source", "net_pay": "Net pay arrangement"}
+PENSION_OPTIONS = {"none": "No pension", "scheme": "Workplace pension"}  # "none" for everyone today
+PENSION_RELIEF = {"relief_at_source": "Relief at source", "net_pay": "Net pay arrangement"}  # kept for the future
 RTW_CHECKS = {"share_code": "Online check (share code)", "passport_uk": "UK/Irish passport", "passport_other": "Other passport",
               "brp": "Biometric residence permit", "birth_certificate": "Birth certificate + NI evidence",
               "idsp": "Digital identity check (IDSP)", "other": "Other"}
@@ -82,6 +83,7 @@ class Employee(Base):
     ni_number: Mapped[str | None] = mapped_column(EncryptedText)
     ni_category: Mapped[str | None] = mapped_column(String(2))
     student_loan: Mapped[str] = mapped_column(String(10), default="none", server_default="none")
+    pension: Mapped[str] = mapped_column(String(10), default="none", server_default="none")  # PENSION_OPTIONS
     pension_scheme: Mapped[str | None] = mapped_column(String(200))
     pension_employee_pct: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
     pension_employer_pct: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
@@ -118,6 +120,10 @@ class Employee(Base):
     @property
     def display_name(self) -> str:
         return f"{self.preferred_name or self.first_name} {self.last_name}".strip()
+
+    @property
+    def has_pension(self) -> bool:
+        return self.pension == "scheme"
 
     @property
     def is_uk(self) -> bool:

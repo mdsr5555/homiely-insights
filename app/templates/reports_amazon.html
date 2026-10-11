@@ -71,6 +71,11 @@
       <option value="excl" {{ 'selected' if v.vat == 'excl' }}>Excluding VAT</option>
       <option value="incl" {{ 'selected' if v.vat == 'incl' }}>Including VAT</option>
     </select></label>
+  <label class="block min-w-0"><span class="{{ label }}">Amazon fees</span>
+    <select name="fee_vat" class="{{ input }}">
+      <option value="incl" {{ 'selected' if v.fee_vat == 'incl' }}>Including VAT</option>
+      <option value="excl" {{ 'selected' if v.fee_vat == 'excl' }}>Excluding VAT</option>
+    </select></label>
   <label class="block min-w-0"><span class="{{ label }}">Account-level costs</span>
     <select name="allocate" class="{{ input }}">
       <option value="unallocated" {{ 'selected' if v.allocate == 'unallocated' }}>Show as Unallocated</option>
@@ -89,7 +94,7 @@
 
 <p class="text-xs text-slate-500 mb-3">
   {{ v.start }} to {{ v.end }} · compared with {{ comparison_range[0].strftime('%d/%m/%Y') }} to {{ comparison_range[1].strftime('%d/%m/%Y') }} ·
-  GBP{{ ', excluding VAT' if v.vat == 'excl' and vat_registered else ', including VAT' }} ·
+  GBP{{ ', excluding VAT' if v.vat == 'excl' and vat_registered else ', including VAT' }} · Amazon fees {{ 'excluding' if v.fee_vat == 'excl' else 'including' }} VAT ·
   Last synced: {{ last_synced|localtime if last_synced else 'never (run the finances backfill)' }}
 </p>
 
@@ -230,12 +235,32 @@
   </div>
 </section>
 
+<section id="storage-costs" class="rounded-xl bg-white border border-slate-200 p-4 mb-4 scroll-mt-20" data-storage-costs>
+  <h3 class="text-sm font-semibold mb-1">Storage costs entered by hand</h3>
+  <p class="text-xs text-slate-500 mb-3">Storage you pay for yourselves (outside Amazon), one amount in GBP per month. It's counted in Profit &amp; Loss with Amazon's storage fees, spread over the month's days, in the all-marketplaces view.
+    {% if report.manual_storage %}This period includes {{ gbp(-report.manual_storage) }}.{% endif %}
+    {% if v.marketplace != 'all' %}<span class="text-amber-800">Not included while one marketplace is selected.</span>{% endif %}</p>
+  {% set editable = can(me, 'storage_costs.edit') %}
+  <form method="post" action="/reports/storage-costs" class="grid gap-2 grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 text-sm">
+    <input type="hidden" name="back" value="/reports/amazon/profit-loss?{{ query }}#storage-costs">
+    {% for month, saved in storage_months %}
+    <label class="block min-w-0"><span class="block text-xs text-slate-600 mb-1">{{ month.strftime('%b %Y') }}</span>
+      <input name="storage_{{ month.strftime('%Y-%m') }}" value="{{ '%.2f'|format(saved.amount_gbp) if saved else '' }}" inputmode="decimal" placeholder="£0.00" {{ 'readonly' if not editable }}
+             class="block w-full h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-right tabular-nums read-only:bg-slate-50" data-storage-month="{{ month.strftime('%Y-%m') }}"></label>
+    {% endfor %}
+    {% if editable %}<div class="col-span-2 sm:col-span-4 lg:col-span-6"><button class="rounded-lg border border-slate-300 px-3 h-9 text-sm hover:bg-slate-50">Save storage costs</button></div>{% endif %}
+  </form>
+</section>
+
 <p class="text-xs text-slate-500 max-w-4xl" data-how>
   How this is calculated: from the money Amazon posts (Finances API), by the day it was posted, converted to GBP at the ECB rate of that day.
   Revenue = product price + shipping + gift wrap − promotions. Amazon fees include reimbursements as income. Refunds are money returned to customers.
   Ads are Sponsored Products charges excluding their VAT. COGS = units sold × the product cost valid on the day.
-  Net profit = revenue − fees − refunds − ads − COGS. With "Excluding VAT", revenue and refunds are divided by 1 + the marketplace's VAT rate; fees are shown as Amazon posts them.
-  Account-level costs (subscription, ads, storage without SKU detail) are one Unallocated line or shared by revenue.
+  Returned units aren't resold, so a return never reduces COGS; only the refund shows.
+  Storage = Amazon's storage fees plus the storage costs entered by hand below (each month's amount spread over its days; all marketplaces only).
+  Net profit = revenue − fees − refunds − ads − storage − COGS. With "Excluding VAT", revenue and refunds are divided by 1 + the marketplace's VAT rate.
+  Amazon fees are shown including VAT (as posted); "Amazon fees: Excluding VAT" divides them by 1 + the UK VAT rate (reimbursements are left as they are).
+  Account-level costs (subscription, ads, storage without SKU detail, storage entered by hand) are one Unallocated line or shared by revenue.
 </p>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>

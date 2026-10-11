@@ -57,6 +57,7 @@ CATALOGUE: tuple[Permission, ...] = (
     _p("returns.view", "Returns", "AS", "See Returns", changes=False),
     _p("reports.pl.view", "Reports", "AS", "See Reports: Amazon Profit & Loss and Product costs, and export them", changes=False),
     _p("product_costs.edit", "Reports", "AS", "Edit, import and bulk-update product costs"),
+    _p("storage_costs.edit", "Reports", "AS", "Enter the monthly storage costs counted in Profit & Loss"),
     _p("suppliers.view", "Suppliers & Tags", "RMAS", "See the Suppliers list", changes=False),
     _p("suppliers.edit", "Suppliers & Tags", "MAS", "Add and edit suppliers"),
     _p("suppliers.deactivate", "Suppliers & Tags", "AS", "Deactivate and reactivate suppliers"),

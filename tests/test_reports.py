@@ -472,3 +472,48 @@ def test_vat_settings_in_the_company_profile(logged_in, db):
     logged_in.post("/settings/company", data={"legal_name": "Shopping Centre Limited"})  # older form: VAT unchanged
     db.refresh(profile)
     assert profile.vat_registered is False and profile.vat_rate_fr == D("5.5")
+
+
+def test_returns_never_reduce_cogs(db, shop):
+    """Returned units aren't resold: the refund shows, COGS keeps every unit shipped."""
+    oval = {r.key: r for r in pnl.build(db, filters()).rows}[f"m{shop['oval'].id}"]
+    assert oval.refunded_units == 1 and oval.refunds == D("-12.00")
+    assert oval.cogs == D("65")  # all 15 units shipped, the returned one included
+
+
+def test_amazon_fees_include_vat_by_default_with_an_excluding_option(db, shop):
+    incl = pnl.build(db, filters()).total
+    assert pnl.Filters(date(2026, 9, 1), date(2026, 9, 30)).fee_vat == "incl"
+    excl = pnl.build(db, filters(fee_vat="excl")).total
+    assert incl.referral == D("-18.00") and excl.referral == D("-15.00")  # ÷ 1.20
+    assert excl.fba == D("-20.83") and excl.storage == D("-5.00")
+    assert excl.other - incl.other == D("5.00")  # subscription £30 → £25; the £9 reimbursement unchanged
+    assert excl.revenue == incl.revenue and excl.ads == incl.ads and excl.cogs == incl.cogs
+
+
+def test_manual_storage_costs_count_with_amazons(logged_in, db, shop):
+    from app.models import StorageCost
+
+    page = logged_in.get("/reports/amazon/profit-loss?period=custom&start=01/09/2026&end=30/09/2026").text
+    assert 'data-storage-month="2026-09"' in page
+    response = logged_in.post("/reports/storage-costs", data={"storage_2026-09": "300.00", "storage_2026-08": "",
+                                                               "back": "/reports/amazon/profit-loss"}, follow_redirects=False)
+    assert response.status_code == 303 and db.get(StorageCost, date(2026, 9, 1)).amount_gbp == D("300.00")
+    report = pnl.build(db, filters())
+    unallocated = {r.key: r for r in report.rows}[pnl.UNALLOCATED]
+    assert unallocated.storage == D("-300.00") and report.manual_storage == D("-300.00")
+    assert report.total.storage == D("-306.00")  # with Amazon's £6 storage fee
+    assert ("manual_storage", "Storage costs entered by hand", D("-300.00")) in report.breakdown
+    half = pnl.build(db, filters(start=date(2026, 9, 1), end=date(2026, 9, 15))).manual_storage
+    assert half == D("-150.00")  # spread over the month's days
+    assert pnl.build(db, filters(marketplace="UK")).manual_storage == 0  # all marketplaces only
+    logged_in.post("/reports/storage-costs", data={"storage_2026-09": ""})  # blank removes it
+    db.expire_all()
+    assert db.get(StorageCost, date(2026, 9, 1)) is None
+    assert logged_in.post("/reports/storage-costs", data={"storage_2026-09": "-5"}).status_code in (200, 303)
+    assert db.get(StorageCost, date(2026, 9, 1)) is None
+
+
+def test_only_admins_and_super_admins_enter_storage_costs(as_manager, as_admin, db):
+    assert as_manager.post("/reports/storage-costs", data={"storage_2026-09": "10"}).status_code == 403
+    assert as_admin.post("/reports/storage-costs", data={"storage_2026-09": "10"}, follow_redirects=False).status_code == 303

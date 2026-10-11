@@ -476,6 +476,8 @@ class Supplier(Base):
     # Goods suppliers only.
     default_currency: Mapped[str | None] = mapped_column(String(3))
     default_production_days: Mapped[int | None] = mapped_column(Integer)
+    # Freight forwarders: their own volumetric divisors, JSON {"sea": 5000} (missing = the setting).
+    volumetric_divisors: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -495,6 +497,16 @@ class Supplier(Base):
     @property
     def type_label(self) -> str:
         return SUPPLIER_TYPES.get(self.type, self.type)
+
+    @property
+    def divisor_overrides(self) -> dict[str, int]:
+        import json
+
+        try:
+            data = json.loads(self.volumetric_divisors or "{}")
+        except ValueError:
+            return {}
+        return {k: int(v) for k, v in data.items() if str(v).isdigit() and int(v) > 0}
 
 
 class PurchaseOrder(Base):
@@ -1508,6 +1520,18 @@ class ProductGroup(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(100))
     normalised_name: Mapped[str] = mapped_column(String(100), unique=True)
+
+class StorageCost(Base):
+    """A month's storage cost entered by hand, in GBP (Reports → Amazon Profit & Loss → Storage
+    costs). Counted in the P&L with Amazon's storage fees, spread over the month's days."""
+    __tablename__ = "storage_costs"
+    __table_args__ = (CheckConstraint("amount_gbp >= 0", name="storage_cost_not_negative"),)
+    month: Mapped[dt.date] = mapped_column(Date, primary_key=True)  # the 1st of the month
+    amount_gbp: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    notes: Mapped[str | None] = mapped_column(String(300))
+    updated_by: Mapped[str | None] = mapped_column(String(320))
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
 
 class ProductCost(Base):
     """A master product's landed unit cost in GBP from a date (Reports → Product costs). A

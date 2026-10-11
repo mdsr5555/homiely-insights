@@ -9,11 +9,17 @@ they always agree. From the money lines Amazon posted (amazon_financial_events, 
                    other fees, net of reimbursements (which are income)
     refunds      = money returned to customers (net of fees Amazon gives back, which sit in fees)
     ads          = Sponsored Products charges (excluding the VAT on them)
-    COGS         = units sold × the product's landed cost valid on the sale day
+    storage      = Amazon's storage and aged-inventory fees, plus the storage costs entered by
+                   hand per month (Reports → Storage costs), spread over the month's days
+    COGS         = units sold × the product's landed cost valid on the sale day. Returned units
+                   are never resold, so a return never reduces COGS: only the refund shows.
     net profit   = revenue + Amazon fees + refunds + ads − COGS   (fees, refunds, ads are negative)
 
 VAT: when the company is VAT-registered and "excluding VAT" is chosen, revenue, promotions and
-refunds are divided by 1 + the marketplace's VAT rate. Amazon's fees are shown as posted.
+refunds are divided by 1 + the marketplace's VAT rate. Amazon's fees are shown including VAT
+(as posted) unless "Amazon fees excluding VAT" is chosen: then each fee (not reimbursements) is
+divided by 1 + the UK VAT rate (Amazon charges UK VAT on its fees to a UK business).
+Manual storage costs are counted as entered, and only in the all-marketplaces view.
 Taxes Amazon collects or withholds are pass-through: in reconciliation, not in profit.
 Costs that aren't tied to a SKU (subscription, ads, storage without SKU detail) are one
 "Unallocated" line, or shared across SKUs by revenue. Recent orders Amazon hasn't posted yet
@@ -89,6 +95,7 @@ class Filters:
     compare: str = "previous"  # previous or last_year
     vat: str = "excl"  # excl or incl
     allocate: str = "unallocated"  # unallocated or revenue
+    fee_vat: str = "incl"  # Amazon fees including VAT (as posted) or excluding it
 
 
 @dataclass
@@ -160,6 +167,7 @@ class Report:
     estimated: bool
     missing_costs: list[Row]
     costs_used: dict[str, list] = field(default_factory=dict)
+    manual_storage: Decimal = ZERO  # the storage costs entered by hand counted in this period (negative)
 
 
 def _vat_factors(db: Session, filters: Filters) -> dict[str | None, Decimal]:
@@ -184,6 +192,33 @@ def _bucket(day: date, unit: str) -> tuple[date, str]:
     return first, first.strftime("%b %Y")
 
 
+def _fee_vat_factor(db: Session, filters: Filters) -> Decimal:
+    if filters.fee_vat != "excl":
+        return Decimal("1")
+    company = db.get(CompanyProfile, 1)
+    return 1 + Decimal(company.vat_rate_uk if company and company.vat_rate_uk is not None else 20) / 100
+
+
+FEES_WITH_VAT = tuple(c for c in AMAZON_FEES if c != "reimbursement")
+
+
+def manual_storage_by_day(db: Session, start: date, end: date) -> dict[date, Decimal]:
+    """Storage costs entered by hand (one amount per month), spread evenly over each month's
+    days; the days from `start` to `end`, as positive amounts."""
+    from app.models import StorageCost
+
+    first = start.replace(day=1)
+    found: dict[date, Decimal] = {}
+    for entry in db.scalars(select(StorageCost).where(StorageCost.month >= first, StorageCost.month <= end)):
+        days = calendar.monthrange(entry.month.year, entry.month.month)[1]
+        daily = Decimal(entry.amount_gbp) / days
+        for n in range(days):
+            day = entry.month + timedelta(days=n)
+            if start <= day <= end:
+                found[day] = found.get(day, ZERO) + daily
+    return found
+
+
 def trend_unit(start: date, end: date) -> str:
     days = (end - start).days + 1
     return "day" if days <= 45 else "week" if days <= 200 else "month"
@@ -201,6 +236,7 @@ def build(db: Session, filters: Filters, detail: bool = True) -> Report:
     """The whole report for these filters. `detail=False` skips the trend and breakdown (for
     the comparison period)."""
     vat = _vat_factors(db, filters)
+    fee_vat = _fee_vat_factor(db, filters)
     costs = CostBook.load(db)
     skus = {s.id: s for s in db.scalars(select(Sku))}
     variants = {v.id: v for v in db.scalars(select(ProductVariant))}
@@ -245,6 +281,8 @@ def build(db: Session, filters: Filters, detail: bool = True) -> Report:
         amount = event.amount_gbp
         if category in REVENUE or category == "refund":
             amount = (amount / vat[event.marketplace]).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        elif category in FEES_WITH_VAT and fee_vat != 1:
+            amount = (amount / fee_vat).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         if detail:
             charge_types[category][event.charge_type] += amount
         if category == "tax":
@@ -286,7 +324,21 @@ def build(db: Session, filters: Filters, detail: bool = True) -> Report:
                 b[1] += amount
             b[2] += amount
 
-    estimated = _add_estimates(db, filters, row_for, last_sale, vat, costs, skus, costs_used, bucket if detail else None)
+    # Storage costs entered by hand: account-level, all marketplaces only (they aren't per marketplace).
+    manual = ZERO
+    if filters.marketplace == "all":
+        by_day = manual_storage_by_day(db, filters.start, filters.end)
+        manual = -sum(by_day.values(), ZERO).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if manual:
+            row = row_for(None, None)
+            row.storage += manual
+            row.categories["manual_storage"] += manual
+            if detail:
+                for day, amount in by_day.items():
+                    bucket(day)[2] -= amount
+
+    estimated = _add_estimates(db, filters, row_for, last_sale, vat, costs, skus, costs_used, bucket if detail else None,
+                               fee_vat)
 
     # Account-level costs: one line, or shared across SKUs by revenue.
     if filters.allocate == "revenue" and UNALLOCATED in rows:
@@ -312,6 +364,8 @@ def build(db: Session, filters: Filters, detail: bool = True) -> Report:
         setattr(total, name, sum((getattr(r, name) for r in selected), ZERO))
     breakdown = [(c, label, total.categories.get(c, ZERO)) for c, label in CATEGORIES.items()
                  if c != "tax" and total.categories.get(c)] if detail else []
+    if detail and total.categories.get("manual_storage"):
+        breakdown.append(("manual_storage", "Storage costs entered by hand", total.categories["manual_storage"]))
     tax = sum(charge_types["tax"].values(), ZERO) if detail else ZERO
     if tax:
         breakdown.append(("tax", CATEGORIES["tax"], tax))
@@ -319,10 +373,10 @@ def build(db: Session, filters: Filters, detail: bool = True) -> Report:
     return Report(filters, sorted(selected, key=lambda r: (r.key == UNALLOCATED, -r.revenue)), total, trend_rows, unit,
                   breakdown, {c: sorted(v.items()) for c, v in charge_types.items()}, estimated,
                   [r for r in selected if r.missing_cost],
-                  {k: sorted(v, key=lambda c: c.effective_from) for k, v in costs_used.items()})
+                  {k: sorted(v, key=lambda c: c.effective_from) for k, v in costs_used.items()}, manual)
 
 
-def _add_estimates(db, filters, row_for, last_sale, vat, costs, skus, costs_used, bucket) -> bool:
+def _add_estimates(db, filters, row_for, last_sale, vat, costs, skus, costs_used, bucket, fee_vat=Decimal("1")) -> bool:
     """Orders from the orders report after the last day Amazon posted sales for: revenue
     from the order, fees from the Product Fees API estimate. Flagged as estimated."""
     query = select(DailySales).where(DailySales.channel == "amazon", DailySales.date >= filters.start,
@@ -356,6 +410,7 @@ def _add_estimates(db, filters, row_for, last_sale, vat, costs, skus, costs_used
         row.estimated_units += sale.units
         estimate = estimates.get((sku.seller_sku, sale.marketplace))
         if estimate is not None and estimate.error is None:
+            rate = rate / fee_vat  # treated like posted fees (including VAT unless excluded)
             row.referral -= estimate.referral_fee * rate * sale.units
             row.fba -= estimate.fba_fee * rate * sale.units
             row.other -= estimate.other_fees * rate * sale.units
