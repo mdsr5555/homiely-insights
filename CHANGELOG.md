@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Release preparation for v0.5.0 (docs/RELEASE-v0.5.0.md): Amazon sales sync every 3 hours
+  (was daily at 06:00); eBay syncs at 06:15, 14:15 and 22:15 when switched on (was every 2
+  hours); scripts/catalogue_transfer_dry_run reports (read-only) what the Master Product
+  Catalogue transfer adds, changes and leaves needing mapping; two browser checks updated
+  for the 10 October shipment form redesign.
+
 - Profit & Loss: storage costs entered by hand per month (spread over the month, counted with
   Amazon's storage fees; migration 0040, permission storage_costs.edit); Amazon fees shown
   including VAT by default, with an "excluding VAT" option; returns never reduce COGS
