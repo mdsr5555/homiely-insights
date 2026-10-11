@@ -218,7 +218,7 @@ The worker runs these jobs by itself:
 |---|---|---|
 | **sync_listings** | Every day at 05:00, and when the worker starts | Your full list of Amazon listings (every SKU, active or not, with its title). Then it asks Amazon's catalogue which ASINs are "parents" (so they're hidden) and fetches each product's main image and barcode (GTIN / EAN / UPC). |
 | **sync_inventory** | Every 2 hours, and when the worker starts | Current FBA stock for every SKU: available, reserved, inbound, unfulfillable. |
-| **sync_sales** | Every day at 06:00 | Orders from the last 3 days, totalled into units sold per SKU per day. It re-reads 3 days because orders change after the fact (for example, cancellations). |
+| **sync_sales** | Every 3 hours (00:00, 03:00 … 21:00) | Orders from the last 3 days, totalled into units sold per SKU per day. It re-reads 3 days because orders change after the fact (for example, cancellations). |
 | **backfill_sales** | Only when you run it by hand, normally once | The last 365 days of orders, so the sales figures and forecasts have a full year of history. |
 | **sync_returns** | Every day at 06:30 | Customer returns (FBA and FBM) for **UK and France** from the last 45 days, whatever marketplaces are switched on (`RETURNS_MARKETPLACES`). |
 | **backfill_returns** | Only when you run it by hand, normally once | The last 12 months of returns (about an hour: Amazon allows about one report a minute). |
@@ -1384,7 +1384,7 @@ Loads past sales, going back **up to 5 years** (more history = better seasonal f
 Normally done once, after first setup, or if sales history ever needs rebuilding. It works
 backwards a month at a time, newest first, and stops by itself when Amazon won't give older
 data or after 6 months in a row with no orders. Amazon only allows about one report a minute,
-so 5 years takes **1–2 hours** (less if your history is shorter). Don't start it around 06:00,
+so 5 years takes **1–2 hours** (less if your history is shorter). Don't start it just before a sales sync (on the hour every 3 hours) or around 06:00,
 when the daily sales sync runs.
 
 ```

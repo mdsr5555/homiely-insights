@@ -289,7 +289,7 @@ All jobs work only on the marketplaces in `ENABLED_MARKETPLACES` (UK for now). T
 - Store the MAIN image of the **SKU's own (child) ASIN** for that marketplace in `skus.image_url`: the largest one 200–500px wide; if none, the smallest wider one; otherwise the largest available. Never the parent's image, never another marketplace's. If the catalog has no UK MAIN image for the ASIN, the stored picture is **cleared** (the app shows a placeholder), so an old or wrong picture never lingers.
 - To see where a SKU's picture comes from: `python -m scripts.check_sku_image SELLER-SKU` (read-only). It shows the ASIN, FNSKU, parent, other SKUs sharing them, the stored picture and Amazon's live UK images for the ASIN, and says whether the app or Amazon's catalog is at fault.
 
-**sync_sales**: daily at 06:00 UK time, covering the last 3 days (orders update after the fact)
+**sync_sales**: every 3 hours (00:00, 03:00 … 21:00 UK time; daily at 06:00 before v0.5.0), covering the last 3 days (orders update after the fact). eBay (when EBAY_SYNC_ENABLED): sales at 06:15, 14:15 and 22:15, listings once a day
 - Report `GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL` per enabled marketplace (UK), from midnight UK time 3 days ago until now.
 - Leave out cancelled orders, cancelled order lines, lines with zero quantity, and orders from other sales channels (e.g. "Non-Amazon" multi-channel orders). Total units, distinct orders and revenue per SKU per UK day.
 - **Replace** the **Amazon** rows of `daily_sales` for the days covered (other channels' rows are left alone) (delete, then insert), so a cancellation after the fact removes the sale. Unknown SKUs are added to `skus`.
