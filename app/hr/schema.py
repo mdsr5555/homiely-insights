@@ -3,8 +3,9 @@
     python -m app.hr.schema --before-upgrade
 
 Backups keep the HR tables' structure in the main dump (empty: the HR data is only in the
-encrypted hr.dump.enc), so a restored database normally has its HR tables, at the backup's own
-version, and the upgrade changes them like everything else. Older cases:
+encrypted hr.dump.enc, the whole "hr" schema, which replaces those empty tables when HR is
+restored), so a restored database normally has its HR tables, at the backup's own version, and
+the upgrade changes them like everything else. Older cases:
 
 - a database from before HR existed (version below 0037, e.g. production's v0.4.1 backups):
   nothing to do here, migration 0037 creates the HR tables during the upgrade;
