@@ -9,14 +9,15 @@ Stop at any step that doesn't give the expected result.
 - **Five roles** and **Access Management** (account menu): Users moved here from Settings.
   Read-only users no longer see Products, Returns or Tags; admins lose Settings (logo, Amazon
   sync status) and get HR Management read-only. New **HR** role.
-- **Master Product Catalogue**: every Amazon SKU is copied into the catalogue as an
-  **unmapped** listing. **The main Stock view shows master products only**, so it shows no
-  product cards until SKUs are mapped to master products (Products → Catalogue, or Stock →
-  Unmapped). Overview, sales and forecasts keep working from the SKUs meanwhile. Plan time on
-  release day to create or import the master products for the SKUs that have stock (step 9).
-- **Reports**: Amazon Profit & Loss (needs the finances backfill, step 9), Product costs,
+- **Master Product Catalogue**: the master products, mappings and costs you built on dev are
+  **carried into production** with a catalogue export file (step 2 makes it, step 8 imports it),
+  matched by master SKU, Amazon seller SKU / ASIN and eBay item ID, never by database IDs. The
+  main **Stock view shows master products**, so after the import it shows the same product
+  cards as dev. Production SKUs, orders or shipments the export doesn't cover are listed as
+  **needs mapping** in the import report.
+- **Reports**: Amazon Profit & Loss (needs the finances backfill, step 10), Product costs,
   storage costs entered by hand.
-- **HR Management** (needs the HR key, step 3).
+- **HR Management** (needs the HR key, step 4).
 - **Templates**, new agreement layouts, freight forwarder agreements, shipment form redesign,
   sea freight ÷ 6000.
 - **Amazon sales sync every 3 hours** instead of once a day.
@@ -85,7 +86,36 @@ passphrase (`hr-files.tar.gz.enc`).
 3. Free disk space for the copy and the new image: `df -h /opt /var/lib/docker` (keep at least
    10 GB free).
 
-## Step 2: rehearse on dev with production's data
+## Step 2: export the catalogue from dev (before the rehearsal)
+
+The rehearsal (step 3) replaces **all** of dev's data with production's, so first save dev's
+catalogue to a file, and back dev up. Make sure dev runs the release's code
+(`/opt/homiely-dev/scripts/deploy.sh dev`) and stop editing products on dev from here on.
+
+```
+/opt/homiely-dev/scripts/backup.sh dev
+mkdir -p /opt/homiely-transfer && chmod 700 /opt/homiely-transfer
+cd /opt/homiely-dev
+docker compose exec -T web python -m scripts.catalogue_transfer export > /opt/homiely-transfer/catalogue-export.json
+```
+
+The screen shows what was exported and the file's **SHA-256** (e.g. `Exported 42 master products,
+57 listing mappings, 3 eBay mappings, 40 product costs. SHA-256 3f9a…`): note it. Every import
+checks it and refuses a file that was changed or cut short. Check the file on dev itself (it's
+already all there, so it should create nothing):
+
+```
+docker compose exec -T web python -m scripts.catalogue_transfer dry-run < /opt/homiely-transfer/catalogue-export.json
+```
+
+Expected: "checksum OK", **Master products to create: 0**, **Listing mappings to create: 0**, and
+"Stock view: N of N product cards from dev (all present)". Keep a second copy:
+`cp /opt/homiely-transfer/catalogue-export.json /opt/backups/catalogue-export-$(date +%F).json`.
+
+The file holds product data only (names, SKUs, barcodes, images, attributes, mappings, costs):
+no suppliers, tags, orders, shipments, users, HR, templates or settings, and no eBay buyer data.
+
+## Step 3: rehearse on dev with production's data, then import
 
 This copies a **fresh** production backup into dev (asks you to type `YES`) and runs this
 release's 23 database changes on it, exactly as production will. (The first rehearsal, on
@@ -97,25 +127,51 @@ HR tables." at "Checking the HR tables", and 0037 creates them.)
 /opt/homiely-dev/scripts/deploy.sh dev dev --rehearse
 ```
 
-Expected: it ends with "Deployed dev to dev" and dev answers. Then, on dev:
+Expected: it ends with "Deployed dev to dev" and dev answers. Dev now has production's data and
+no catalogue. Import the export, exactly as production will: the dry run first (read its report:
+that's your go / no-go), then the import:
 
 ```
 cd /opt/homiely-dev
 docker compose exec web alembic current                                   # 0042 (head)
-docker compose exec web python -m scripts.catalogue_transfer_dry_run      # what the catalogue transfer did
-docker compose exec web python -m scripts.catalogue_transfer_dry_run --list > /tmp/catalogue-transfer.txt
+docker compose exec -T web python -m scripts.catalogue_transfer dry-run < /opt/homiely-transfer/catalogue-export.json
+docker compose exec -T web python -m scripts.catalogue_transfer import --yes < /opt/homiely-transfer/catalogue-export.json
+```
+
+The dry run (and the import) report:
+
+- **Master products to create** and **Listing mappings to create** (Amazon, by seller SKU with
+  the ASIN checked; manual eBay links), **Ignored listings**, **eBay mappings** (these wait for
+  eBay to be connected in production: eBay stays off, so they're listed as waiting), **Product
+  costs to add**;
+- **Lines linked**: production's own order lines, shipment lines and daily sales, linked to
+  their master product through their SKU;
+- **NEEDS MAPPING**: export mappings that couldn't be applied (e.g. an Amazon SKU production
+  doesn't have yet, or a different ASIN), production SKUs still without a master product
+  ("has stock at Amazon" marks the ones to do first), and the **orders and shipments** with a
+  line that isn't linked (by PO and shipment number);
+- **Stock view: N of N product cards from dev (all present)**.
+
+Then check on dev:
+
+1. The report says **all present**. Open Stock: the same product cards as dev had (the export's
+   list; compare with a screenshot of dev's Stock taken before step 2 if you like), now with
+   production's stock figures.
+2. Stock → Unmapped and Products → Catalogue → Needs mapping match the report's NEEDS MAPPING
+   lists. Note them: they're the work left after the release.
+3. Run the import **again**: everything reports 0 to create (it's safe to repeat).
+4. The rest: Overview, Orders (open a flagged one), Shipments, Reports, Access Management, and
+
+```
 docker compose exec web python -m scripts.ebay_privacy_check              # No eBay buyer details stored.
 /opt/homiely-dev/scripts/test.sh dev 2>&1 | tail -30                      # all pass; 18 skipped
 ```
 
-`catalogue_transfer_dry_run` says what production will get: **ADDED** (Amazon listings copied
-into the catalogue, one per listed child SKU, all unmapped; no master products are created
-automatically), **CHANGED** (none: only new, empty columns), **SKIPPED** (parent ASINs and SKUs
-with no listing status) and **NEEDS MAPPING** (every transferred listing, and how many have
-stock at Amazon: map those first). Keep the `--list` file for step 9. Then log in to dev and
-check: Overview, Stock (and Stock → Unmapped), Orders, Shipments, Reports, Access Management.
+If the report shows something you'd rather fix on dev's catalogue first: restore dev's backup
+from step 2 (`/opt/homiely-dev/scripts/restore.sh dev <its name>`), fix it, and start again at
+step 2.
 
-## Step 3: production settings (in `/opt/homiely-insights/.env`)
+## Step 4: production settings (in `/opt/homiely-insights/.env`)
 
 Nothing new is required for the app to start, but before the deploy:
 
@@ -129,7 +185,7 @@ Nothing new is required for the app to start, but before the deploy:
 3. **eBay**: leave `EBAY_SYNC_ENABLED` out (or `false`). Don't add eBay keys yet.
 4. Keep a copy of the old file: `cp .env .env.before-v0.5.0`.
 
-## Step 4: date the changelog and open the pull request
+## Step 5: date the changelog and open the pull request
 
 1. On `dev`, the changelog's "Unreleased" section becomes `## v0.5.0 (DD Month 2026)` (ask
    Claude Code, or edit CHANGELOG.md and push to dev). Wait for the three checks to go green.
@@ -137,7 +193,7 @@ Nothing new is required for the app to start, but before the deploy:
    request**, title **Release v0.5.0**, wait for the three checks, press **Merge pull request**
    (keep "Create a merge commit").
 
-## Step 5: tag the release (on a PC with the repository, or ask Claude Code)
+## Step 6: tag the release (on a PC with the repository, or ask Claude Code)
 
 ```
 git checkout main && git pull
@@ -149,7 +205,7 @@ git checkout dev && git merge --ff-only main && git push origin dev
 Then wait for the checks on `main` (GitHub → Actions, the merge commit): the production deploy
 refuses until they're green.
 
-## Step 6: deploy to production
+## Step 7: deploy to production
 
 Pick a quiet time, away from the sales syncs on the hour every 3 hours (for example 10:20).
 
@@ -164,24 +220,48 @@ seconds: production has a few hundred SKUs and no eBay or catalogue rows), start
 `--allow-destructive` flag is needed. If any step fails, the script puts v0.4.1 back by
 itself and prints the restore command: then go to **Rollback**.
 
-## Step 7: check production straight away
+Wait for the worker's first listings sync (it runs when the worker starts), so any new Amazon
+SKUs are there before the import:
 
 ```
 cd /opt/homiely-insights
+docker compose logs -f worker | grep -m 1 -E "sync_listings (finished|failed)"     # then Ctrl+C if it waits
+```
+
+## Step 8: import the catalogue into production
+
+The same file: the dry run first (it should match step 3's report), then the import:
+
+```
+cd /opt/homiely-insights
+docker compose exec -T web python -m scripts.catalogue_transfer dry-run < /opt/homiely-transfer/catalogue-export.json
+docker compose exec -T web python -m scripts.catalogue_transfer import --yes < /opt/homiely-transfer/catalogue-export.json
+docker compose exec -T web python -m scripts.catalogue_transfer dry-run --detail < /opt/homiely-transfer/catalogue-export.json > ~/catalogue-after-import.txt
+```
+
+The dry run should match step 3's report (production's data hasn't changed since the rehearsal
+copy, apart from a few hours of sales). The last line saves the full after-import report (all 0
+to create, and every NEEDS MAPPING item) for step 10. The import never touches suppliers, tags,
+users, HR, templates or settings, or the orders' and shipments' own details: it only links their
+lines to master products.
+
+## Step 9: check production
+
+```
 docker compose exec web alembic current                         # 0042 (head)
 docker compose ps                                               # web, worker, db: running
 docker compose logs --since 10m worker | tail -20               # "Worker started (prod ...)", syncs scheduled
 curl -fsS https://inventory.homiely.com/health                 # {"status":"ok"}
-docker compose exec web python -m scripts.catalogue_transfer_dry_run
 docker compose exec web python -m scripts.ebay_privacy_check
 ```
 
-In the app: log in; Overview; Stock → **Unmapped** lists your SKUs; Orders and an order page;
-Shipments; Reports → Amazon Profit & Loss opens; Access Management → Users shows everyone with
-the right role (check each user's role still suits them under the new rules); HR Management
-opens (with the key set); Settings → Backups.
+In the app: log in; **Stock shows the same product cards as dev** (the report said "all
+present"); Stock → Unmapped lists only the report's NEEDS MAPPING SKUs; Overview; Orders and an
+order page; Shipments; Reports → Amazon Profit & Loss opens (with the imported product costs);
+Access Management → Users shows everyone with the right role (check each user's role still suits
+them under the new rules); HR Management opens (with the key set); Settings → Backups.
 
-## Step 8: the first night
+## Step 10: the first night, and after
 
 - The next **sales sync** runs on the next hour divisible by 3; check
   `docker compose logs worker | grep -i "sales"` afterwards.
@@ -189,15 +269,14 @@ opens (with the key set); Settings → Backups.
   `ls /opt/backups/prod/$(ls /opt/backups/prod | tail -1)` should list them.
 - Until you're happy with the release (a day or two), **don't enter real HR data**: if a
   rollback were needed, it would go back to before HR existed.
-
-## Step 9: after the release
-
-1. **Map the catalogue**: create or import master products for the SKUs with stock first
-   (the `--list` file from step 2), then link the rest. Stock fills in as you go.
-2. **Profit & Loss history** (once, about an hour or two, in the background):
-   `nohup docker compose exec -T worker python -m worker.jobs backfill_finances 24 > ~/finances.log 2>&1 &`
-3. **Product costs**: Reports → Product costs (CSV import), so COGS and profit are complete.
-4. Re-apply any custom shipping clauses on the Templates page (see the release notes).
+- **Map what's left**: the NEEDS MAPPING items in `~/catalogue-after-import.txt` (Products →
+  Catalogue, Stock → Unmapped). If it listed "no Amazon SKU … here yet", run the step 8 import
+  again after the next listings sync (05:00): it picks those up and changes nothing else.
+- **Profit & Loss history** (once, about an hour or two, in the background):
+  `nohup docker compose exec -T worker python -m worker.jobs backfill_finances 24 > ~/finances.log 2>&1 &`
+- Re-apply any custom shipping clauses on the Templates page (see the release notes).
+- Keep `/opt/homiely-transfer/catalogue-export.json` until eBay is switched on in production:
+  importing it again then applies the waiting eBay mappings.
 
 ---
 
@@ -213,7 +292,8 @@ scripts/restore.sh prod <BACKUP-NAME-FROM-STEP-6> --i-understand-prod
 
 **If v0.5.0 runs but must be withdrawn later** (a downgrade isn't enough: 0030–0035 move data),
 go back to v0.4.1's code **and** the pre-deploy backup. Anything entered since the deploy is
-lost from the live app (the restore keeps a safety backup of it first).
+lost from the live app (the restore keeps a safety backup of it first), including the imported
+catalogue: the export file brings it back when v0.5.0 is deployed again (step 8).
 
 ```
 cd /opt/homiely-insights

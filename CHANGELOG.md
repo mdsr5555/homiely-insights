@@ -4,9 +4,15 @@
 
 - Release preparation for v0.5.0 (docs/RELEASE-v0.5.0.md): Amazon sales sync every 3 hours
   (was daily at 06:00); eBay syncs at 06:15, 14:15 and 22:15 when switched on (was every 2
-  hours); scripts/catalogue_transfer_dry_run reports (read-only) what the Master Product
-  Catalogue transfer adds, changes and leaves needing mapping; two browser checks updated
-  for the 10 October shipment form redesign.
+  hours); two browser checks updated for the 10 October shipment form redesign.
+- Catalogue transfer from dev to production (scripts/catalogue_transfer, app/services/
+  catalogue_transfer.py): export dev's master products (attributes, images, identifiers,
+  groups), Amazon and manual listing mappings, ignored listings, eBay mappings and product costs
+  to a JSON file with a SHA-256 checksum; dry-run and import it elsewhere, matched by master
+  SKU, Amazon seller SKU (ASIN checked) and eBay item ID and variation, never database IDs;
+  production's order lines, shipment lines and daily sales are linked through their SKU; what
+  can't be matched is reported as needs mapping; re-running changes nothing. Replaces the
+  read-only transfer report added earlier the same day.
 - Restores of backups from before HR (production's v0.4.1) no longer stop at migration 0037:
   backups now keep the HR tables' structure (no data) in the main dump, the HR data dump is
   data only, and the restore checks the HR tables before upgrading (app/hr/schema.py). Tested
