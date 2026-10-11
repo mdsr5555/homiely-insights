@@ -1,5 +1,7 @@
 """eBay Marketplace Account Deletion notices we've acted on (only a hash of the eBay user ID).
 
+Superseded by 0042 (the production keyset is exempt: we keep no buyer data), which drops it.
+
 Revision ID: 0041
 Revises: 0040
 Create Date: 2026-10-11

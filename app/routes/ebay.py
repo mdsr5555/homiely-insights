@@ -23,8 +23,9 @@ def setup(request:Request,db:Session=Depends(get_db),user=Depends(manage)):
     ready=True
     try:
         service.cipher();config=service.configuration(db)
-    except service.EbayError:
+    except service.EbayError as exc:
         ready=False;config=get_settings()
+        if str(exc)==service.PRODUCTION_KEYSET_ELSEWHERE:flash(request,str(exc))
     return templates.TemplateResponse(request,'ebay_setup.html',dict(
         nonce=request.session['ebay_setup_nonce'],encryption_ready=ready,
         ebay_environment=config.ebay_environment,configured=config.ebay_configured,
@@ -44,7 +45,7 @@ def save_setup(request:Request,client_id:str=Form(''),client_secret:str=Form('')
         raise HTTPException(400,'Setup was already submitted. Open eBay setup again.')
     idempotency.done(db,nonce,'/ebay/setup');db.commit()
     try:
-        service.cipher();old=service.configuration(db)
+        service.cipher();old=service._configuration(db)  # may be a refused production keyset: replacing it is allowed
         data=dict(client_id=client_id.strip() or old.ebay_client_id.get_secret_value(),
             client_secret=client_secret.strip() or old.ebay_client_secret.get_secret_value(),
             runame=runame.strip() or old.ebay_oauth_runame,environment=environment)
@@ -52,6 +53,7 @@ def save_setup(request:Request,client_id:str=Form(''),client_secret:str=Form('')
             if not data[key]:raise service.EbayError(label+' is required.')
             if len(data[key])>2000:raise service.EbayError(label+' is too long.')
         if environment not in ('sandbox','production'):raise service.EbayError('Choose Production or Sandbox.')
+        if environment=='production' and not get_settings().is_prod:raise service.EbayError(service.PRODUCTION_KEYSET_ELSEWHERE)
         changed=(data['client_id']!=old.ebay_client_id.get_secret_value() or data['client_secret']!=old.ebay_client_secret.get_secret_value() or data['environment']!=old.ebay_environment or data['runame']!=old.ebay_oauth_runame)
         row=db.get(EbayConfiguration,1)
         if row is None:row=EbayConfiguration(id=1);db.add(row)
@@ -84,7 +86,7 @@ def page(request:Request,q:str='',linked:str='',status:str='active',page:int=1,d
     q=q[:200]
     try:configured=service.configuration(db).ebay_configured
     except service.EbayError as exc:
-        configured=False;flash(request,get_settings().ebay_blocked or 'Secure eBay configuration needs attention. Open connection setup.')
+        configured=False;flash(request,str(exc) if str(exc)==service.PRODUCTION_KEYSET_ELSEWHERE else 'Secure eBay configuration needs attention. Open connection setup.')
     statement=select(EbayVariation).join(EbayListing).outerjoin(EbayMapping)
     if q:statement=statement.where(or_(EbayListing.item_id.icontains(q,autoescape=True),EbayListing.title.icontains(q,autoescape=True),EbayVariation.sku.icontains(q,autoescape=True),EbayVariation.attributes.icontains(q,autoescape=True)))
     if linked=='yes':statement=statement.where(EbayMapping.product_id.is_not(None))
@@ -101,7 +103,6 @@ def page(request:Request,q:str='',linked:str='',status:str='active',page:int=1,d
         accounts=list(db.scalars(select(EbayAccount))),configured=configured,
         connection_error=bool(request.session.get('ebay_connection_error')),
         key_hash=service.key_hash(service.configuration(db)) if configured else None,
-        blocked=get_settings().ebay_blocked,
         pending={(r.account_id,r.kind) for r in db.scalars(select(EbaySyncRun).where(EbaySyncRun.status.in_(['queued','running'])))},
         runs=list(db.scalars(select(EbaySyncRun).order_by(EbaySyncRun.id.desc()).limit(10))),
         summaries={r.id:json.loads(r.summary or '{}') for r in db.scalars(select(EbaySyncRun).where(EbaySyncRun.summary.is_not(None)).order_by(EbaySyncRun.id.desc()).limit(10))},

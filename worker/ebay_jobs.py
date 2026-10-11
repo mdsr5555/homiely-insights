@@ -4,10 +4,9 @@ from sqlalchemy import select, update, text
 from app.config import get_settings
 from app.db import session_scope, get_engine
 from app.ebay_models import EbayAccount, EbaySyncRun
-from app.services.ebay import sync, configuration, enqueue
+from app.services.ebay import EbayError, sync, configuration, enqueue
 
 def process_queue():
-    if get_settings().ebay_blocked:return  # production, before account deletion notifications are set up
     # A session advisory lock survives importer commits. PostgreSQL releases it
     # automatically if a worker dies; a replacement can safely recover its jobs.
     with get_engine().connect() as guard:
@@ -33,9 +32,10 @@ def _process_queue(recover=False):
         db.commit();sync(db,run)
 
 def schedule_syncs():
-    if not get_settings().ebay_sync_enabled or get_settings().ebay_blocked:return
+    if not get_settings().ebay_sync_enabled:return
     with session_scope() as db:
-        config=configuration(db)
+        try:config=configuration(db)
+        except EbayError:return  # e.g. a production keyset outside production
         if not config.ebay_configured:return
         for account in db.scalars(select(EbayAccount).where(EbayAccount.status=='connected',EbayAccount.environment==config.ebay_environment).with_for_update()):
             for kind in ('listings','sales'):

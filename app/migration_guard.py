@@ -16,8 +16,9 @@ import inspect
 import re
 from types import ModuleType
 
-# Applied in production before the guard: reviewed then.
-REVIEWED = frozenset({"0010", "0013", "0014", "0015"})
+# Applied in production before the guard: reviewed then. 0042 drops only ebay_deletion_notices,
+# added by 0041 days earlier, never released and never used (reviewed 11 October 2026).
+REVIEWED = frozenset({"0010", "0013", "0014", "0015", "0042"})
 
 _SQL_DROP = re.compile(r"\bDROP\s+(TABLE|COLUMN)\b", re.IGNORECASE)
 _OPS = {"drop_table", "drop_column"}

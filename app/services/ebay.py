@@ -5,6 +5,7 @@ import logging
 import re
 import time
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 from xml.etree import ElementTree as ET
 import requests
@@ -15,6 +16,7 @@ from app.config import get_settings
 from app.ebay_models import EbayAccount, EbayListing, EbayVariation, EbayMapping, EbayOrder, EbayOrderLine, EbaySyncRun, EbayConfiguration
 from pydantic import SecretStr
 from app.services.ebay_identity import variation_identity, restore_reset_references
+from app.services.ebay_privacy import strip_order
 
 log = logging.getLogger(__name__)
 INVENTORY_SCOPE = 'https://api.ebay.com/oauth/api_scope/sell.inventory.readonly'
@@ -56,10 +58,21 @@ def unseal(value):
 def host(environment):
     return 'api.ebay.com' if environment=='production' else 'api.sandbox.ebay.com'
 
+PRODUCTION_KEYSET_ELSEWHERE = ('This copy of the app may only use a separate (sandbox) eBay keyset: the production '
+    'keyset is for production only. Use a sandbox keyset here, or leave eBay off.')
+
+
 def configuration(db=None):
+    config=_configuration(db)
+    # The production keyset (exempt from account deletion notifications because we never keep
+    # buyer data) is used by production only; dev and staging use their own sandbox keyset.
+    if config.ebay_environment=='production' and not config.is_prod and config.ebay_client_id.get_secret_value():
+        raise EbayError(PRODUCTION_KEYSET_ELSEWHERE)
+    return config
+
+
+def _configuration(db=None):
     settings=get_settings()
-    if settings.ebay_blocked:
-        raise EbayError(settings.ebay_blocked)
     # A server keyset is authoritative, including when old encrypted UI settings exist.
     if settings.ebay_client_id.get_secret_value():
         return settings
@@ -269,7 +282,8 @@ class Client:
                 yield from self.orders(start,midpoint,modified)
                 yield from self.orders(midpoint,end,modified)
                 return
-            yield from data.get('orders',[])
+            # Buyer details are dropped here, before anything else sees the order (ebay_privacy).
+            yield from (strip_order(order) for order in data.get('orders',[]) if isinstance(order,dict))
             offset+=len(data.get('orders',[]))
             if not data.get('next'):break
             if not data.get('orders') or offset>=10000:raise EbayError('eBay pagination limit reached. Import a smaller date window.')
@@ -346,6 +360,7 @@ def enqueue(db, account, kind):
 
 
 def import_order(db, account, data):
+    data=strip_order(data)  # never keep eBay buyer data, whatever the caller passed
     order=db.scalar(select(EbayOrder).where(EbayOrder.account_id==account.id,EbayOrder.order_id==data['orderId']))
     if order is None:
         order=EbayOrder(account_id=account.id,order_id=data['orderId']);db.add(order)
@@ -379,6 +394,10 @@ def import_order(db, account, data):
         line.variation_id=variation.id if variation else None
         if variation and data_line.get('legacyVariationId'):variation.legacy_variation_id=data_line['legacyVariationId']
         line.marketplace=data_line.get('listingMarketplaceId','EBAY_GB')
+        cost=data_line.get('lineItemCost') or {}
+        try:line.price=Decimal(cost['value']) if cost.get('value') not in (None,'') else None
+        except (InvalidOperation,TypeError):line.price=None
+        line.currency=(cost.get('currency') or '')[:3] or None
         signature=hashlib.sha256(json.dumps([data_line['quantity'],order.status,order.cancellation_status,data_line.get('refunds'),data.get('paymentSummary',{}).get('refunds')],sort_keys=True).encode()).hexdigest()
         reconciled=line.reconciled_signature==signature and signature is not None
         previous=(line.cancelled,line.refunded,line.net)

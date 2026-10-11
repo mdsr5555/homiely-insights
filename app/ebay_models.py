@@ -1,7 +1,8 @@
 """eBay integration data is independent of Amazon and physical inventory."""
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, CheckConstraint, Index
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, CheckConstraint, Index
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models import Base
 if TYPE_CHECKING:
@@ -102,6 +103,8 @@ class EbayOrderLine(Base):
     cancelled: Mapped[int] = mapped_column(Integer, default=0)
     refunded: Mapped[int] = mapped_column(Integer, default=0)
     net: Mapped[int] = mapped_column(Integer)
+    price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))  # the line's total (lineItemCost)
+    currency: Mapped[str | None] = mapped_column(String(3))
     ambiguous: Mapped[bool] = mapped_column(Boolean, default=False)
     evidence_signature: Mapped[str | None] = mapped_column(String(64))
     reconciled_signature: Mapped[str | None] = mapped_column(String(64))
@@ -131,14 +134,3 @@ class EbayIdentityArchive(Base):
     snapshot: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
-
-class EbayDeletionNotice(Base):
-    """An eBay Marketplace Account Deletion notice we've acted on (app/services/ebay_deletion.py).
-    Only a hash of the eBay user ID is kept."""
-    __tablename__ = 'ebay_deletion_notices'
-    id: Mapped[int] = mapped_column(primary_key=True)
-    notification_id: Mapped[str] = mapped_column(String(100), unique=True)
-    user_hash: Mapped[str] = mapped_column(String(64))
-    matched_accounts: Mapped[int] = mapped_column(Integer, default=0)
-    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

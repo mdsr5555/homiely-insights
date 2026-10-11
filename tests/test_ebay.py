@@ -14,9 +14,7 @@ from app.services import ebay, catalogue
 @pytest.fixture
 def configured(monkeypatch):
     settings=get_settings()
-    for key,value in dict(ebay_client_id=SecretStr('test-client'),ebay_client_secret=SecretStr('test-secret'),ebay_runame='',ebay_redirect_uri='test-RuName',ebay_token_key=SecretStr(Fernet.generate_key().decode()),ebay_environment='sandbox',
-        # Tests run as production: eBay there needs account deletion notifications set up.
-        ebay_verification_token=SecretStr('test-verification-token-0123456789abcdef'),ebay_deletion_endpoint='https://example.test/ebay/account-deletion').items():monkeypatch.setattr(settings,key,value)
+    for key,value in dict(ebay_client_id=SecretStr('test-client'),ebay_client_secret=SecretStr('test-secret'),ebay_runame='',ebay_redirect_uri='test-RuName',ebay_token_key=SecretStr(Fernet.generate_key().decode()),ebay_environment='sandbox').items():monkeypatch.setattr(settings,key,value)
     return settings
 
 def account(db):

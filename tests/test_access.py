@@ -13,8 +13,7 @@ from app.services.permissions import CATALOGUE, PERMISSIONS, ROLE_ORDER, role_ca
 from .conftest import log_in, make_user
 
 # Pages anyone may open (logging in, the logo for the login page, the health check).
-PUBLIC = {"/login", "/logout", "/forgot-password", "/set-password", "/logo", "/health",
-          "/ebay/account-deletion"}  # eBay calls it (signed notices)
+PUBLIC = {"/login", "/logout", "/forgot-password", "/set-password", "/logo", "/health"}
 # Any logged-in user: Help and their own notifications; "/" sends roles without Overview to their
 # own start page, and /settings sends admins on to Access Management (both tested below).
 ANY_USER = {"/help", "/notifications", "/", "/settings"}
