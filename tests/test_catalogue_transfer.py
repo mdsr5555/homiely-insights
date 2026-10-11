@@ -200,3 +200,42 @@ def test_dry_run_changes_nothing(exported, monkeypatch, capsys):
     assert command.main(["import", "--yes"]) == 0
     with session_scope() as db:
         assert db.scalar(select(func.count()).select_from(ProductVariant)) == 3
+
+
+def test_empty_export_writes_nothing(db, capsys):
+    assert command.main(["export"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == "" and "NOTHING EXPORTED" in captured.err
+
+
+def test_status_and_content_checksum_match_a_saved_export(db, monkeypatch, capsys):
+    import io
+
+    dev_catalogue(db)
+    db.close()
+    assert command.main(["export"]) == 0
+    saved = capsys.readouterr().out
+    assert command.main(["status"]) == 0
+    status = capsys.readouterr().out.strip()
+    assert status.startswith("products=3 listings=4 ebay=1 costs=2 content=")
+    monkeypatch.setattr("sys.stdin", io.StringIO(saved))
+    assert command.main(["content-sha"]) == 0
+    assert capsys.readouterr().out.strip() == status.split("content=")[1]  # same catalogue, same checksum
+    with session_scope() as session:  # any change to the catalogue changes it
+        session.scalar(select(ProductVariant).where(ProductVariant.master_sku == "BPB-ROUND")).name = "Renamed"
+    assert command.main(["status"]) == 0
+    assert capsys.readouterr().out.strip().split("content=")[1] != status.split("content=")[1]
+
+
+def test_rehearsal_refuses_to_replace_an_unsaved_catalogue():
+    from pathlib import Path
+
+    scripts = Path(__file__).parents[1] / "scripts"
+    refresh = (scripts / "refresh_from_prod.sh").read_text(encoding="utf-8")
+    lib = (scripts / "lib.sh").read_text(encoding="utf-8")
+    deploy = (scripts / "deploy.sh").read_text(encoding="utf-8")
+    # The check runs before production is backed up and before dev's data is replaced.
+    assert refresh.index('require_catalogue_saved "$APP_DIR"') < refresh.index('"$SCRIPTS_DIR/backup.sh" prod')
+    assert refresh.index('require_catalogue_saved "$APP_DIR"') < refresh.index('"$SCRIPTS_DIR/restore.sh"')
+    assert "catalogue_transfer status" in lib and "catalogue_transfer content-sha" in lib and "--discard-dev-catalogue" in lib
+    assert '--discard-dev-catalogue) DISCARD=--discard-dev-catalogue' in deploy and '--fresh $DISCARD' in deploy

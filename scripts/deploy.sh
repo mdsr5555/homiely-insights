@@ -4,7 +4,9 @@
 #   scripts/deploy.sh dev                      the dev branch, to dev
 #   scripts/deploy.sh dev v0.4.0 --rehearse    rehearse a release: refresh dev from production
 #                                              (a fresh backup), then that release with its
-#                                              migrations on real data
+#                                              migrations on real data. Refuses first if dev's
+#                                              catalogue isn't saved in an export file
+#                                              (--discard-dev-catalogue to go ahead anyway)
 #   scripts/deploy.sh prod v0.4.0              a release tag from main, to production
 #
 # Production: the tag's commit must have passed CI on GitHub (all three jobs; asked with the
@@ -15,12 +17,13 @@
 # see docs/GUIDE.md). Logs to /var/log/homiely-deploy-<env>.log.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-usage() { die "Usage: scripts/deploy.sh <prod|dev> [ref] [--rehearse] [--allow-destructive REV]"; }
+usage() { die "Usage: scripts/deploy.sh <prod|dev> [ref] [--rehearse [--discard-dev-catalogue]] [--allow-destructive REV]"; }
 
-ENV="" REF="" REHEARSE=0 ALLOW=""
+ENV="" REF="" REHEARSE=0 ALLOW="" DISCARD=""
 while [[ $# -gt 0 ]]; do
 	case "$1" in
 		--rehearse) REHEARSE=1 ;;
+		--discard-dev-catalogue) DISCARD=--discard-dev-catalogue ;;
 		--allow-destructive) [[ $# -ge 2 ]] || usage; ALLOW=$2; shift ;;
 		-*) usage ;;
 		*) if [[ -z $ENV ]]; then ENV=$1; elif [[ -z $REF ]]; then REF=$1; else usage; fi ;;
@@ -100,7 +103,7 @@ compose_in "$APP_DIR" build --pull
 if [[ $REHEARSE -eq 1 ]]; then
 	# Production's data (backed up now), then this code's migrations on it.
 	trap - ERR
-	ALLOW_DESTRUCTIVE_MIGRATION=$ALLOW "$SCRIPTS_DIR/refresh_from_prod.sh" "$ENV" --fresh \
+	ALLOW_DESTRUCTIVE_MIGRATION=$ALLOW "$SCRIPTS_DIR/refresh_from_prod.sh" "$ENV" --fresh $DISCARD \
 		|| die "The rehearsal failed: fix it before releasing $REF. (dev is on $REF; scripts/deploy.sh dev puts the dev branch back.)"
 	log "Rehearsal ok: $REF upgraded a copy of production's data and is running in $ENV."
 	exit 0

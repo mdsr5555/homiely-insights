@@ -48,6 +48,34 @@ confirm_yes() {
 	[[ $answer == YES ]] || die "Cancelled: nothing was changed."
 }
 
+# Where catalogue export files are kept (scripts/catalogue_transfer export).
+TRANSFER_DIR=${TRANSFER_DIR:-/opt/homiely-transfer}
+
+# Refuse to go on if this environment has a Master Product Catalogue (master products, mappings,
+# product costs) that isn't saved in an export file matching it exactly: replacing its data would
+# lose that work. A file counts if it's in $TRANSFER_DIR or $BACKUP_ROOT/catalogue-export-*.json
+# and its contents equal the catalogue now (scripts/catalogue_transfer status / content-sha).
+require_catalogue_saved() {
+	local dir=$1 status content file
+	status=$(compose_in "$dir" run --rm --no-deps -T web python -m scripts.catalogue_transfer status 2>/dev/null) \
+		|| die "Couldn't read this environment's catalogue (is its database running?). If you're sure it can go, add --discard-dev-catalogue."
+	if [[ $status == "products=0 listings=0 ebay=0 costs=0 "* ]]; then
+		log "No catalogue here to lose (no master products, mappings or costs)."
+		return 0
+	fi
+	content=${status##*content=}
+	for file in "$TRANSFER_DIR"/*.json "$BACKUP_ROOT"/catalogue-export-*.json; do
+		[[ -f $file ]] || continue
+		if [[ $(compose_in "$dir" run --rm --no-deps -T web python -m scripts.catalogue_transfer content-sha <"$file" 2>/dev/null) == "$content" ]]; then
+			log "The catalogue here (${status% content=*}) is saved in $file."
+			return 0
+		fi
+	done
+	die "This environment has a catalogue (${status% content=*}) that isn't saved in an export file, and this would replace it.
+  Save it first:  cd $dir && docker compose exec -T web python -m scripts.catalogue_transfer export > $TRANSFER_DIR/catalogue-export.json
+  (or, if it really can go, add --discard-dev-catalogue). Nothing was changed."
+}
+
 # Backup folders, oldest first (just the names).
 backup_sets() {
 	local dir=$1

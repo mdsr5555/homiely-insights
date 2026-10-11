@@ -61,6 +61,16 @@ def checksum(payload: dict) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
 
 
+def content_checksum(payload: dict) -> str:
+    """The catalogue's contents only (not when or where it was exported): the same for two exports
+    of an unchanged catalogue, so a saved file can be matched against what's in a database now."""
+    return checksum({k: v for k, v in payload.items() if k not in ("exported_at", "source")})
+
+
+def is_empty(payload: dict) -> bool:
+    return not (payload["products"] or payload["listings"] or payload["ebay_mappings"] or payload["product_costs"])
+
+
 # ---------------------------------------------------------------- export (dev)
 
 
