@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% from "_catalogue_fields.html" import field %}
+{% block title %}{{ 'Edit Product' if product else 'Add Product' }} | Homiely{% endblock %}
+{% block content %}
+{% set input="mt-1 w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white" %}
+<a href="/catalogue" class="text-sm text-emerald-800 underline">Products</a>
+<h1 class="text-2xl font-semibold mt-2 mb-4">{{ 'Edit Product' if product else 'Add Product' }}</h1>
+{% if error %}<p role="alert" class="p-3 mb-4 rounded-lg bg-red-50 text-red-800">{{ error }} Nothing was saved.</p>{% endif %}
+{% if source %}<p class="text-sm text-slate-500 mb-4">Confirm this product before linking {{ source.marketplace_sku or source.listing_identifier }}.</p>{% endif %}
+<form method="post" id="catalogue-form" class="rounded-xl border border-slate-200 bg-white p-4 grid gap-4 sm:grid-cols-2">
+<input type="hidden" name="form_token" value="{{ form_token() }}"><input type="hidden" name="version" value="{{ v.get('version','') }}">{% if source %}<input type="hidden" name="source_id" value="{{ source.id }}">{% endif %}
+{{ field('name','Product Name',v,input,true) }}{{ field('master_sku','Homiely Master SKU',v,input,true,limit=100) }}
+{{ field('gtin','GTIN / Barcode',v,input,limit=20) }}
+<label><span class="text-sm text-slate-600">Product Group</span><select name="group_id" class="{{ input }}"><option value="">No group</option>{% for g in groups %}<option value="{{ g.id }}" {{ 'selected' if g.id|string==v.get('group_id','')|string }}>{{ g.name }}</option>{% endfor %}</select></label>
+<div data-new-group>{{ field('new_group','New Product Group (optional)',v,input,limit=100) }}</div>
+{{ field('colour','Colour (optional)',v,input,limit=100) }}
+<div class="grid grid-cols-[1fr_auto] gap-2">{{ field('weight','Weight (optional)',v,input,false,'number') }}<label><span class="text-sm text-slate-600">Unit</span><select name="weight_unit" class="{{ input }}">{% for u in units.weight_unit %}<option {{ 'selected' if u==(v.get('weight_unit') or 'kg') }}>{{ u }}</option>{% endfor %}</select></label></div>
+<div class="grid grid-cols-4 gap-2">{% for key in ['length','width','height'] %}{{ field(key,key|title,v,input,false,'number') }}{% endfor %}<label><span class="text-sm text-slate-600">Unit</span><select name="dimension_unit" class="{{ input }}">{% for u in units.dimension_unit %}<option {{ 'selected' if u==(v.get('dimension_unit') or 'cm') }}>{{ u }}</option>{% endfor %}</select></label></div>
+{{ field('images','Product Image URL (optional)',v,input,limit=2000) }}
+
+<label class="flex items-center gap-2"><input type="hidden" name="show_in_stock" value="no"><input type="checkbox" name="show_in_stock" value="yes" {{ 'checked' if v.get('show_in_stock',true) in [true,'yes','true','1','on'] }} class="h-5 w-5 accent-emerald-600"><span class="text-sm">Show in Stock</span></label>
+{% if product and product.gtin %}<div data-barcode-correction hidden>{{ field('correction_reason','Reason for barcode correction',v,input,limit=500) }}</div>{% endif %}
+{% if source %}{{ field('mapping_reason','Reason if listing barcode conflicts',v,input,limit=500) }}{% endif %}
+<div class="sm:col-span-2 flex gap-3"><button class="rounded-lg bg-emerald-600 px-5 py-2.5 text-white">Save Product</button><a href="/catalogue" class="rounded-lg border border-slate-300 px-4 py-2.5">Cancel</a></div>
+</form>
+<script>(()=>{const f=document.getElementById('catalogue-form');const group=f.elements.group_id;const newGroup=f.querySelector('[data-new-group]');function refresh(){newGroup.hidden=!!group.value;f.elements.new_group.disabled=!!group.value;}group.addEventListener('change',refresh);refresh();const correction=f.querySelector('[data-barcode-correction]');if(correction){const original={{ (product.gtin if product else '')|tojson }};const change=()=>{correction.hidden=f.elements.gtin.value.trim()===original;};f.elements.gtin.addEventListener('input',change);change();}})();</script>
+{% endblock %}

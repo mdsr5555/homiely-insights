@@ -1,4 +1,6 @@
 """Our company profile (Settings -> Company profile): the buyer on purchase agreements."""
+from decimal import Decimal, InvalidOperation
+
 from sqlalchemy.orm import Session
 
 from app.models import CompanyProfile
@@ -40,5 +42,15 @@ def save_profile(session: Session, values: dict[str, str]) -> CompanyProfile:
     profile = get_profile(session)
     for name in FIELDS:
         setattr(profile, name, (values.get(name) or "").strip() or None)
+    if values.get("vat_form") == "1":  # the VAT settings for reports (only when the form has them)
+        profile.vat_registered = values.get("vat_registered") == "yes"
+        for name, label in (("vat_rate_uk", "UK VAT rate"), ("vat_rate_fr", "FR VAT rate")):
+            try:
+                rate = Decimal((values.get(name) or "20").strip())
+            except InvalidOperation:
+                raise ValueError(f"The {label} must be a number, like 20.") from None
+            if not 0 <= rate <= 50:
+                raise ValueError(f"The {label} must be between 0 and 50%.")
+            setattr(profile, name, rate)
     session.add(profile)
     return profile

@@ -33,7 +33,7 @@
     <span class="text-sm text-slate-600">Units per SKU</span>
     <div class="mt-1 grid gap-2 grid-cols-2 sm:grid-cols-4">
       {% for sku in skus %}
-      <label class="block min-w-0"><span class="block text-xs font-mono text-slate-600 truncate" title="{{ sku.seller_sku }}">{{ sku.seller_sku }}</span>
+      <label class="block min-w-0"><span class="block text-xs font-mono text-slate-600 truncate" title="{{ sku.display_sku }}">{{ sku.display_sku }}</span>
         <input name="dest-{{ i }}-units-{{ sku.id }}" value="{{ row.units.get(sku.id|string, '') }}" type="number" min="0" step="1" inputmode="numeric"
                data-ddp-units data-sku="{{ sku.id }}" class="{{ input }} !mt-0.5 tabular-nums">
         <span data-units-hint class="block text-[11px] text-slate-500 tabular-nums"></span></label>
@@ -50,6 +50,6 @@
 <div class="rounded-lg border border-emerald-200 bg-emerald-50/50 p-3 text-sm">
   <p class="font-semibold">{{ d.destination_label }} <span class="ml-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] px-2 py-0.5 font-normal">Received</span></p>
   <p class="text-slate-600 whitespace-pre-line break-words">{{ d.address or '' }}</p>
-  <p class="text-slate-600">{% for line in d.lines %}{{ line.sku.seller_sku }} × {{ line.units|num }}{{ ', ' if not loop.last }}{% endfor %} · received, so it can't change.</p>
+  <p class="text-slate-600">{% for line in d.lines %}{{ line.sku.display_sku }} × {{ line.units|num }}{{ ', ' if not loop.last }}{% endfor %} · received, so it can't change.</p>
 </div>
 {% endmacro %}

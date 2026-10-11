@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}HR Management · Homiely Insights{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold mb-3">HR Management</h1>
+<div class="rounded-xl bg-amber-50 border border-amber-200 p-4 text-sm text-amber-900 max-w-2xl" role="alert" data-hr-not-configured>
+  <p class="font-medium">HR isn't set up yet.</p>
+  <p class="mt-1">HR data is encrypted with a key that only lives in the server's <code>.env</code>. Set <code>HR_ENCRYPTION_KEY</code> there and restart the app (Help &amp; Guide → HR Management explains how, and how to keep the key safe).</p>
+</div>
+{% endblock %}

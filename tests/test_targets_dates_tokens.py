@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import create_engine, func, select
 
 from app.models import PurchaseOrder, Shipment, Supplier, User
-from app.services import agreement, dates
+from app.services import dates
 from app.services.orders import forward_path, orders_for_sku, production_problems, production_units
 from app.services.shipments import storage_units, transit_units
 from scripts.find_duplicate_orders import find_duplicates
@@ -145,8 +145,8 @@ def test_override_for_testing_needs_a_reason_and_makes_a_test_order(logged_in, a
     # Every page copes with the missing details.
     page = unescape(logged_in.get(f"/orders/{order_id}").text)
     assert "TEST" in page and "Test order." in page and "Why: Trying the shipment screens" in page
-    assert "Download agreement" not in page
-    assert logged_in.get(f"/orders/{order_id}/agreement").status_code == 404
+    assert 'href="#agreement"' not in page
+    assert logged_in.get(f"/orders/{order_id}/agreement/preview").status_code == 404
     assert "TEST" in logged_in.get("/orders").text
     assert logged_in.get(f"/orders/{order_id}/edit").status_code == 200
     assert logged_in.get(f"/skus/{orange.id}").status_code == 200
@@ -196,11 +196,9 @@ def test_dates_show_as_dd_mm_yyyy_and_follow_the_rules(logged_in, db):
     order = start_order(logged_in, db, [(orange, 10)])
     submit = f"/orders/{order.id}/submit"
     html = logged_in.get(submit).text
-    assert html.count('placeholder="DD/MM/YYYY"') >= 4 and html.count("data-date-open tabindex") >= 4  # typed, or picked
+    assert html.count('placeholder="DD/MM/YYYY"') >= 3 and html.count("data-date-open tabindex") >= 3
+    assert 'name="expected_ready_date"' not in html
     for fields, message in [
-        ({"order_date": "05/10/2026", "expected_ready_date": "04/10/2026"},
-         "The expected ready date can't be before the order date (05/10/2026)."),
-        ({"order_date": "01/01/2020", "expected_ready_date": "02/01/2020"}, "can't be before the order was created"),
         ({"order_date": "05/10/2026", "deposit_paid_date": "04/10/2026"}, "The deposit paid date can't be before the order date."),
         ({"order_date": "5 October"}, "The order date must be a date like 25/12/2026 (DD/MM/YYYY)."),
     ]:
@@ -208,10 +206,10 @@ def test_dates_show_as_dd_mm_yyyy_and_follow_the_rules(logged_in, db):
         assert response.status_code == 400 and message in unescape(response.text), message
     created = dates.fmt(fresh(db, order.id).created_at)
     response = logged_in.post(submit, data=order_form(supplier, [(orange, 10, "1")], order_date=created,
-                                                       expected_ready_date="01/12/2099"), follow_redirects=False)
+                                                       lead_time_days="30"), follow_redirects=False)
     assert response.status_code == 303, unescape(response.text)
     page = logged_in.get(f"/orders/{order.id}").text
-    assert "01/12/2099" in page and created in page
+    assert dates.fmt(fresh(db, order.id).expected_ready_date) in page and created in page
 
 
 def test_dispatch_not_before_the_order_was_ready(logged_in, db):
@@ -232,7 +230,7 @@ def test_platform_fee_as_a_percent_of_the_goods(logged_in, db):
     order = start_order(logged_in, db, [(orange, 100)])
     submit = f"/orders/{order.id}/submit"
     html = logged_in.get(submit).text
-    assert 'name="platform_fee_type"' in html and 'id="platform-amount"' in html
+    assert 'name="platform_fee_type"' in html and 'id="breakdown-platform"' in html
     response = logged_in.post(submit, data=order_form(supplier, [(orange, 100, "2.50")], platform_fee="101",
                                                        platform_fee_type="percent"))
     assert "The platform fee can't be more than 100% of the goods." in unescape(response.text)
@@ -245,8 +243,6 @@ def test_platform_fee_as_a_percent_of_the_goods(logged_in, db):
     assert order.total_value == Decimal("265.00") and order.deposit_amount == Decimal("79.50")
     page = unescape(logged_in.get(f"/orders/{order.id}").text)
     assert "Platform fee (2% of the goods)" in page and "$5.00" in page and "$265.00" in page and "Platform fee: – → 2%" not in page
-    html = unescape(agreement.agreement_html(order))
-    assert "Platform fee (2% of the goods)" in html and "$265.00" in html
     # Back to an amount.
     logged_in.post(f"/orders/{order.id}/edit", data=order_form(supplier, [(orange, 100, "2.50")], platform_fee="7",
                                                                platform_fee_type="amount", labelling_fee="10"))
@@ -333,8 +329,8 @@ def test_double_submits_of_shipments_suppliers_invites_and_receiving(logged_in, 
     assert db.scalar(select(func.count()).select_from(Supplier).where(Supplier.name == "Twice Co")) == 1
 
     invite = {"name": "Nia New", "email": "nia@example.com", "role": "inventory_manager", "form_token": "tok-invite"}
-    logged_in.post("/settings/users/invite", data=invite)
-    page = unescape(logged_in.post("/settings/users/invite", data=invite).text)
+    logged_in.post("/access/users/invite", data=invite)
+    page = unescape(logged_in.post("/access/users/invite", data=invite).text)
     assert "already" not in page.split("only saved once")[0][-200:]  # no "already exists" error
     assert db.scalar(select(func.count()).select_from(User).where(User.email == "nia@example.com")) == 1
 
@@ -373,7 +369,7 @@ def test_each_destination_has_its_own_eta(logged_in, db):
     assert [leg.eta for leg in shipment.legs] == [date(2026, 12, 1), date(2026, 12, 20)]
     assert shipment.eta == date(2026, 12, 1) and shipment.eta_range == (date(2026, 12, 1), date(2026, 12, 20))
     html = logged_in.get("/shipments").text
-    assert "01/12/2026 – 20/12/2026" in html and "ETA 20/12/2026" in html
+    assert "ETA 01/12/2026" in html and "ETA 20/12/2026" in html
 
 
 def test_new_shipments_prefill_what_is_left(logged_in, db):

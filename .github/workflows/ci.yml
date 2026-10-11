@@ -30,7 +30,9 @@ jobs:
       - name: System libraries for WeasyPrint (as in the Dockerfile)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-dejavu-core
       - run: pip install -r requirements.txt
-      - name: Tests
+      - name: Tests (a progress line every 10%)
+        env:
+          TEST_PROGRESS: "1"
         run: pytest -q -p no:warnings
 
   migrations:
@@ -62,6 +64,10 @@ jobs:
         run: alembic downgrade base
       - name: And up again
         run: alembic upgrade head
+      - name: Concurrent eBay requests, and restoring HR tables, on PostgreSQL
+        env:
+          HOMIELY_TEST_POSTGRES_URL: postgresql+psycopg://homiely:ci-only@localhost:5432/insights
+        run: pytest -q tests/test_ebay_postgres.py tests/test_hr_schema_postgres.py
 
   security:
     name: security

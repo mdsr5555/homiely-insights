@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from app.models import (
     AMAZON_DESTINATIONS,
     LEG_STATUSES,
-    SHIPMENT_DESTINATIONS,
+    SHIPMENT_DESTINATIONS as ORDER_DESTINATIONS,
     SHIPMENT_STATUSES,
     TRANSIT_STATUSES,
     DdpDestination,
@@ -34,6 +34,7 @@ from app.models import (
 )
 from app.services.activity import log
 
+SHIPMENT_DESTINATIONS = {**ORDER_DESTINATIONS, "other": "Other"}
 DEFAULT_TRANSIT_DAYS = 60  # ETA = dispatch date + this, unless changed
 # Orders you can ship from (as long as they still have unshipped units). Not DDP orders.
 SHIPPABLE_ORDER_STATUSES = ("ready_for_shipment",)
@@ -248,7 +249,7 @@ class LegInput:
     fba_shipment_id: str | None = None
     courier: str | None = None
     eta: date | None = None
-    tracking: list[str] = field(default_factory=list)
+    tracking: list[str] | None = field(default_factory=list)
     contents: dict[int, int] = field(default_factory=dict)  # sku_id -> units
     cartons: list[CartonInput] = field(default_factory=list)
     leg_id: int | None = None  # an existing leg being edited
@@ -279,7 +280,7 @@ def check_legs(order: PurchaseOrder, legs: Sequence[LegInput], exclude_id: int |
     if len(legs) > MAX_LEGS:
         raise ShipmentError(f"A shipment can have up to {MAX_LEGS} destinations.")
     remaining = remaining_by_sku(order, exclude_id)
-    names = {line.sku_id: line.sku.seller_sku for line in order.lines}
+    names = {line.sku_id: line.display_sku for line in order.lines}
     totals: dict[int, int] = defaultdict(int, locked or {})
     for n, leg in enumerate(legs, 1):
         if leg.destination not in SHIPMENT_DESTINATIONS:
@@ -332,6 +333,7 @@ def apply_legs(shipment: Shipment, order: PurchaseOrder, legs: Sequence[LegInput
         leg.fba_shipment_id = leg_input.fba_shipment_id
         leg.courier = leg_input.courier
         leg.eta = leg_input.eta or shipment.eta
+        identities = {line.sku_id: line.master_variant_id for line in leg.lines}
         leg.lines.clear()
         line_position = 0
         seen: set[int] = set()
@@ -341,7 +343,8 @@ def apply_legs(shipment: Shipment, order: PurchaseOrder, legs: Sequence[LegInput
             seen.add(sku_id)
             units = leg_input.contents.get(sku_id, 0)
             if units:
-                leg.lines.append(ShipmentLine(position=line_position, sku_id=sku_id, units=units, shipment=shipment))
+                master_id = identities.get(sku_id, next(((line.master_variant_id if line.master_variant_id is not None else line.sku.master_variant_id) for line in order.lines if line.sku_id == sku_id), None))
+                leg.lines.append(ShipmentLine(position=line_position, sku_id=sku_id, units=units, shipment=shipment, master_variant_id=master_id))
                 line_position += 1
         leg.cartons.clear()
         leg.cartons.extend(
@@ -350,8 +353,9 @@ def apply_legs(shipment: Shipment, order: PurchaseOrder, legs: Sequence[LegInput
             )
             for i, c in enumerate(leg_input.cartons)
         )
-        leg.tracking.clear()
-        leg.tracking.extend(ShipmentTracking(position=i, number=n) for i, n in enumerate(leg_input.tracking))
+        if leg_input.tracking is not None:
+            leg.tracking.clear()
+            leg.tracking.extend(ShipmentTracking(position=i, number=n) for i, n in enumerate(leg_input.tracking))
         if leg.id is not None:
             keep.add(leg.id)
     for leg in list(shipment.legs):
@@ -443,12 +447,12 @@ def receive_leg(session: Session, leg: ShipmentLeg, received: Mapping[int, int],
     for line in leg.lines:
         units = received.get(line.id)
         if units is None:
-            raise ShipmentError(f"Enter the units received for {line.sku.seller_sku}.")
+            raise ShipmentError(f"Enter the units received for {line.display_sku}.")
         if units < 0 or units > 10_000_000:
-            raise ShipmentError(f"{line.sku.seller_sku}: enter a number of units from 0 up.")
+            raise ShipmentError(f"{line.display_sku}: enter a number of units from 0 up.")
         line.received_units = units
         if units < line.units:
-            shortfalls.append(f"{line.sku.seller_sku}: {line.units - units:,} short")
+            shortfalls.append(f"{line.display_sku}: {line.units - units:,} short")
         if leg.destination == "private_uk" and units > 0:
             session.add(
                 StorageMovement(

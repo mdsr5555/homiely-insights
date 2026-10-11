@@ -2,11 +2,14 @@
 {% from "_icons.html" import icon %}
 {% block title %}Suppliers · Homiely Insights{% endblock %}
 {% block content %}
+{% set editor = can(me, 'suppliers.edit') %}
 <div class="flex flex-wrap items-center justify-between gap-3 mb-1">
   <h1 class="text-2xl font-semibold">Suppliers</h1>
+  {% if editor %}
   <a href="/suppliers/new{{ '?type=' ~ type if type }}" class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 text-white font-medium px-4 py-2.5 text-sm hover:bg-emerald-700">
     {{ icon('plus', 'w-4 h-4') }} Add supplier
   </a>
+  {% endif %}
 </div>
 <p class="text-sm text-slate-500 mb-4">One list of goods suppliers (who make the products) and freight forwarders (who ship them). Ones used by an order or shipment can't be deleted, only deactivated, so old orders keep their details.</p>
 
@@ -31,7 +34,7 @@
       <option value="all" {{ 'selected' if show == 'all' }}>Include deactivated</option>
     </select></label>
   {# Tags: any of the ticked ones. #}
-  <details class="relative" id="tag-filter">
+  <details class="relative" id="tag-filter" data-menu>
     <summary class="list-none h-10 inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 text-sm cursor-pointer">
       Tags{% if tag_ids %} <span class="rounded-full bg-emerald-600 text-white text-[11px] px-1.5">{{ tag_ids|length }}</span>{% endif %} ▾
     </summary>
@@ -39,10 +42,10 @@
       {% for t, count in tags %}
       <label class="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-slate-50 cursor-pointer">
         <input type="checkbox" name="tag" value="{{ t.id }}" {{ 'checked' if t.id in tag_ids }} class="accent-emerald-600">
-        <span class="flex-1 min-w-0 truncate">{{ t.name }}</span><span class="text-xs text-slate-400 tabular-nums">{{ count }}</span>
+        <span class="flex-1 min-w-0 truncate"><span class="rounded-full px-1.5 {{ tag_chip(t.colour) }}">{{ t.name }}</span></span><span class="text-xs text-slate-400 tabular-nums">{{ count }}</span>
       </label>
       {% else %}
-      <p class="px-2 py-1.5 text-sm text-slate-500">No tags yet: add them on a goods supplier.</p>
+      <p class="px-2 py-1.5 text-sm text-slate-500">No tags yet: add them on a supplier, or on the <a href="/tags" class="underline">Tags</a> page.</p>
       {% endfor %}
     </div>
   </details>
@@ -61,16 +64,16 @@
       <span class="mt-0.5 w-9 h-9 shrink-0 rounded-lg flex items-center justify-center {{ 'bg-emerald-50 text-emerald-700' if s.type == 'goods' else 'bg-sky-50 text-sky-700' }}">{{ icon('factory', 'w-4 h-4') }}</span>
       <div class="min-w-0 flex-1">
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <a href="/suppliers/{{ s.id }}/edit" class="font-semibold hover:underline break-words">{{ s.name }}</a>
+          {% if editor %}<a href="/suppliers/{{ s.id }}/edit" class="font-semibold hover:underline break-words">{{ s.name }}</a>{% else %}<span class="font-semibold break-words">{{ s.name }}</span>{% endif %}
           <span class="rounded-full px-2 py-0.5 text-[11px] font-medium {{ 'bg-emerald-100 text-emerald-800' if s.type == 'goods' else 'bg-sky-100 text-sky-800' }}">{{ s.type_label }}</span>
           {% if not s.active %}<span class="rounded-full bg-slate-200 text-slate-600 text-[11px] px-2 py-0.5">Deactivated</span>{% endif %}
         </div>
         <p class="text-sm text-slate-600 break-words">
           {{ [s.company, s.contact_person, [s.city, s.country]|select|join(', ')]|select|join(' · ') or 'No details yet' }}
         </p>
-        {% if s.type == 'goods' and s.tags %}
+        {% if s.tags %}
         <div class="mt-1 flex flex-wrap gap-1" data-supplier-tags>
-          {% for t in s.tags %}<a href="/suppliers?tag={{ t.id }}" class="rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 text-[11px] hover:bg-emerald-100">{{ t.name }}</a>{% endfor %}
+          {% for t in s.tags %}<a href="/suppliers?tag={{ t.id }}&show=all" class="rounded-full px-2 py-0.5 text-[11px] hover:opacity-80 {{ tag_chip(t.colour) }}">{{ t.name }}</a>{% endfor %}
         </div>
         {% endif %}
         <p class="text-xs text-slate-500 break-words">
@@ -79,8 +82,8 @@
         </p>
       </div>
       <div class="flex shrink-0 items-center gap-1">
-        <a href="/suppliers/{{ s.id }}/edit" class="p-2 rounded-lg text-slate-500 hover:bg-slate-100" title="Edit {{ s.name }}" aria-label="Edit {{ s.name }}">{{ icon('pencil', 'w-4 h-4') }}</a>
-        {% if can(me, 'deactivate_suppliers') %}
+        {% if editor %}<a href="/suppliers/{{ s.id }}/edit" class="p-2 rounded-lg text-slate-500 hover:bg-slate-100" title="Edit {{ s.name }}" aria-label="Edit {{ s.name }}">{{ icon('pencil', 'w-4 h-4') }}</a>{% endif %}
+        {% if can(me, 'suppliers.deactivate') %}
         <form method="post" action="/suppliers/{{ s.id }}/active"
               {# tojson escapes quotes (as ' / \"), so it's safe inside a single-quoted attribute. #}
               {% if s.active %}onsubmit='return confirm({{ ("Deactivate " ~ s.name ~ "? It stays on its existing orders but can't be chosen for new ones.")|tojson }})'{% endif %}>
@@ -88,7 +91,7 @@
           <button class="rounded-lg border px-2.5 py-1.5 text-xs {{ 'border-slate-300 text-slate-600 hover:bg-slate-50' if s.active else 'border-emerald-300 text-emerald-700 hover:bg-emerald-50' }}">{{ 'Deactivate' if s.active else 'Reactivate' }}</button>
         </form>
         {% endif %}
-        {% if can(me, 'delete_suppliers') %}
+        {% if can(me, 'suppliers.delete') %}
         <form method="post" action="/suppliers/{{ s.id }}/delete"
               onsubmit='return confirm({{ ("Delete " ~ s.name ~ " for good? Only possible if no order or shipment uses it.")|tojson }})'>
           <button class="p-2 rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700" title="Delete {{ s.name }}" aria-label="Delete {{ s.name }}">{{ icon('trash', 'w-4 h-4') }}</button>
@@ -101,36 +104,10 @@
   {% else %}
   <div class="rounded-xl bg-white border border-slate-200 p-6 text-center text-slate-500">
     {% if q or type or show == 'all' or tag_ids %}No suppliers match. <a href="/suppliers" class="text-emerald-700 underline">Clear the filters</a>
-    {% else %}No suppliers yet. <a href="/suppliers/new" class="text-emerald-700 underline">Add your first supplier</a>{% endif %}
+    {% else %}No suppliers yet.{% if editor %} <a href="/suppliers/new" class="text-emerald-700 underline">Add your first supplier</a>{% endif %}{% endif %}
   </div>
   {% endif %}
 </div>
 
-{# ---------------- Manage tags ---------------- #}
-<section id="tags" class="mt-6">
-  <h2 class="text-lg font-semibold mb-1">Manage tags</h2>
-  <p class="text-sm text-slate-500 mb-2">Tags label goods suppliers, usually with the products they make. Add them on a supplier's form; rename them here{% if can(me, 'delete_supplier_tags') %} or delete them (the suppliers stay, they just lose the tag){% endif %}.</p>
-  {% if tags %}
-  <ul class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100">
-    {% for t, count in tags %}
-    <li class="flex flex-wrap items-center gap-2 px-3 sm:px-4 py-2" data-tag-row="{{ t.id }}">
-      <form method="post" action="/suppliers/tags/{{ t.id }}/rename" class="flex flex-1 min-w-[14rem] items-center gap-2">
-        <label class="flex-1 min-w-0"><span class="sr-only">Name of the tag {{ t.name }}</span>
-          <input name="name" value="{{ t.name }}" maxlength="100" required class="w-full rounded-lg border border-slate-300 px-3 text-sm bg-white"></label>
-        <button class="rounded-lg border border-slate-300 px-3 text-sm hover:bg-slate-50">Rename</button>
-      </form>
-      <a href="/suppliers?tag={{ t.id }}" class="text-xs text-slate-500 underline tabular-nums">{{ count }} supplier{{ 's' if count != 1 }}</a>
-      {% if can(me, 'delete_supplier_tags') %}
-      <form method="post" action="/suppliers/tags/{{ t.id }}/delete"
-            onsubmit='return confirm({{ ("Delete the tag \"" ~ t.name ~ "\"? " ~ (count ~ " supplier" ~ ("s" if count != 1 else "") ~ " use" ~ ("" if count != 1 else "s") ~ " it; it will be taken off them (the suppliers stay).") )|tojson }})'>
-        <button class="p-2 rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700" title="Delete the tag {{ t.name }}" aria-label="Delete the tag {{ t.name }}">{{ icon('trash', 'w-4 h-4') }}</button>
-      </form>
-      {% endif %}
-    </li>
-    {% endfor %}
-  </ul>
-  {% else %}
-  <p class="rounded-xl bg-white border border-slate-200 p-4 text-sm text-slate-500">No tags yet.</p>
-  {% endif %}
-</section>
+<p class="mt-4 text-sm text-slate-500">Tags are managed in one place: <a href="/tags" class="text-emerald-700 underline">Tags</a> (in the menu under your initials).</p>
 {% endblock %}

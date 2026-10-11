@@ -103,7 +103,7 @@ def test_nav_tabs_and_active_highlight(logged_in, db):
     assert '<a href="/" title="Overview" aria-current=page' in html  # name/logo -> Overview
     assert 'src="/logo' not in html  # no logo uploaded: the name "Homiely" shows instead
     assert ">Overview</a>" not in html  # no Overview tab
-    for tab in ["/stock", "/products", "/shipments", "/orders", "/settings", "/suppliers"]:
+    for tab in ["/stock", "/catalogue", "/shipments", "/orders", "/settings", "/suppliers"]:
         assert f'href="{tab}" aria-current=page' not in html
         page = logged_in.get(tab).text
         assert f'href="{tab}" aria-current=page' in page
@@ -113,9 +113,8 @@ def test_nav_tabs_and_active_highlight(logged_in, db):
 def test_tabs_and_settings_gear(logged_in, db):
     html = logged_in.get("/stock").text
     nav = html.split('aria-label="Main"')[1].split("</nav>")[0]
-    assert [t for t in ["Stock", "Products", "Shipments", "Orders", "Production", "Settings"] if f">{t}</a>" in nav] == [
-        "Stock", "Products", "Shipments", "Orders"
-    ]
+    tabs = ["Stock", "Products", "Shipments", "Returns", "Orders", "Production", "Settings"]
+    assert [t for t in tabs if f">{t}</a>" in nav] == ["Stock", "Products", "Shipments", "Returns", "Orders"]
     assert 'aria-label="Sections"' in html  # compact menu for very narrow phones
     # Settings and Suppliers live in the account menu, above Log out (no gear in the top bar).
     assert 'aria-label="Settings"' not in html
@@ -142,7 +141,7 @@ def test_shipments_tab_and_production_moved_to_orders(logged_in, as_manager, db)
 def test_overview_with_nothing_ticked(logged_in, as_manager, db):
     seed(db)
     html = logged_in.get("/").text
-    assert "Nothing to show yet" in html and 'href="/products"' in html
+    assert "Nothing to show yet" in html and 'href="/catalogue"' in html
     assert "An administrator chooses" in as_manager.get("/").text
 
 
@@ -265,8 +264,8 @@ def add_sales(db, sku, per_day, days):
 def test_stock_tab_with_nothing_ticked_is_friendly(logged_in, db):
     seed(db)
     html = logged_in.get("/stock").text
-    assert "No SKUs on your Stock tab yet" in html
-    assert 'href="/products"' in html
+    assert "No products on your Stock tab yet" in html
+    assert 'href="/catalogue"' in html
 
 
 def test_stock_card_shows_stock_forecast_and_sales(logged_in, db):
@@ -274,9 +273,9 @@ def test_stock_card_shows_stock_forecast_and_sales(logged_in, db):
     add_sales(db, orange, per_day=3, days=100)
     tick(db, orange)
 
-    html = logged_in.get("/stock").text
+    html = logged_in.get("/stock?view=unmapped").text
     assert f'href="/skus/{orange.id}"' in html and "Grow Bags Orange 2 Pack" in html
-    assert "BPB-2P-R" not in html  # not ticked
+    assert "BPB-2P-R" in html  # all unmapped inventory remains available for review
     labels = re.findall(r'uppercase text-slate-500 leading-tight">([^<]+)<', html)
     assert labels[:7] == ["Avail", "Resv", "Inbound", "Unfulf.", "Storage", "Transit", "Production"]
     assert "In prod." not in html and "Units sold in last" not in html
@@ -302,25 +301,25 @@ def test_stock_card_shows_stock_forecast_and_sales(logged_in, db):
 
 def test_stock_search_and_sort(logged_in, db):
     orange, red = _overview_seed(db)  # red: 7 days left, 29 sold in 30 days; orange: 411 days, 87
-    low = logged_in.get("/stock").text
+    low = logged_in.get("/stock?view=unmapped").text
     assert low.index(f'href="/skus/{red.id}"') < low.index(f'href="/skus/{orange.id}"')
     assert 'aria-label="Order now"' in low
-    best = logged_in.get("/stock", params={"sort": "best"}).text
+    best = logged_in.get("/stock", params={"view":"unmapped", "sort": "best"}).text
     assert best.index(f'href="/skus/{orange.id}"') < best.index(f'href="/skus/{red.id}"')
     assert '<option value="best" selected>' in best
 
-    found = logged_in.get("/stock", params={"q": "red 2"}).text
+    found = logged_in.get("/stock", params={"view":"unmapped", "q": "red 2"}).text
     assert f'href="/skus/{red.id}"' in found and f'href="/skus/{orange.id}"' not in found
-    nothing = logged_in.get("/stock", params={"q": "zzz"}).text
+    nothing = logged_in.get("/stock", params={"view":"unmapped", "q": "zzz"}).text
     assert "No SKUs match" in nothing and "No SKUs on your Stock tab yet" not in nothing
-    assert logged_in.get("/stock", params={"sort": "nonsense"}).status_code == 200
+    assert logged_in.get("/stock", params={"view":"unmapped", "sort": "nonsense"}).status_code == 200
 
 
 def test_stock_card_flags_low_confidence(logged_in, db):
     orange, *_ = seed(db)
     add_sales(db, orange, per_day=1, days=10)
     tick(db, orange)
-    assert "Low confidence" in logged_in.get("/stock").text
+    assert "Low confidence" in logged_in.get("/stock?view=unmapped").text
 
 
 # ---------------------------------------------------------------- sku page
@@ -438,7 +437,7 @@ def test_images_with_placeholder_fallback(logged_in, db):
     orange, orange_fr, *_ = seed(db)
     orange.image_url = "https://m.media-amazon.com/images/I/orange._SL500_.jpg"
     tick(db, orange, orange_fr)
-    for path in ["/products", "/stock", f"/skus/{orange.id}"]:
+    for path in ["/products", "/stock?view=unmapped", f"/skus/{orange.id}"]:
         html = logged_in.get(path).text
         assert 'src="https://m.media-amazon.com/images/I/orange._SL500_.jpg"' in html, path
     assert "<rect" in logged_in.get("/products").text  # placeholder for orange_fr
@@ -450,9 +449,9 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 200
 WEBP = b"RIFF\x00\x00\x00\x00WEBPVP8 " + b"\x00" * 200
 
 
-def test_settings_has_logo_users_and_sync_but_no_forecast_form(logged_in, db):
+def test_settings_has_logo_and_sync_but_no_users_or_forecast_form(logged_in, db):
     html = logged_in.get("/settings").text
-    assert "Logo" in html and "Users" in html and "Amazon sync" in html
+    assert "Logo" in html and "Amazon sync" in html and 'action="/access/users/invite"' not in html
     assert 'name="lead_time_days"' not in html and "Forecast settings" not in html
 
 
@@ -577,12 +576,13 @@ def test_units_sold_table_shows_other_channels_in_grey(logged_in, db):
     db.add(DailySales(sku_id=orange.id, channel="tiktok", marketplace="UK", date=local_today(),
                       units=5, orders=5, revenue=0, currency="GBP"))
     db.commit()
-    html = logged_in.get("/stock").text
+    html = logged_in.get("/stock?view=unmapped").text
     table = html.split("Units sold per sales channel")[1].split("</table>")[0]
     assert re.search(r'text-slate-400">\s*<th scope="row" class="[^"]*font-normal">eBay', table)
     tiktok = table.split(">TikTok Shop</th>")[1].split("</tr>")[0]
-    assert tiktok.count(">5</td>") == 5  # sold today, so in every period
-    assert "text-slate-400" not in table.split("TikTok Shop")[0].split("eBay")[1]  # TikTok has sales: not grey
+    assert 'colspan="5"' in tiktok and 'Not configured yet' in tiktok
+    assert db.scalar(select(DailySales.units).where(DailySales.channel=='tiktok'))==5
+
 
 
 def test_trend_bar_for_daily_line_for_weekly(logged_in, db):

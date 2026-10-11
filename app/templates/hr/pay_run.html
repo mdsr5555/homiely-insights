@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% from "hr/_hr.html" import hr_nav with context %}
+{% block title %}{{ run.label }} · Payroll{% endblock %}
+{% block content %}
+{{ hr_nav('payroll') }}
+<a href="/hr/payroll" class="text-sm text-slate-500 hover:underline">← Payroll</a>
+<div class="flex flex-wrap items-center gap-3 mt-2 mb-4">
+  <div><h2 class="text-xl font-semibold">{{ run.label }}</h2>
+    <p class="text-sm text-slate-500">{{ run.period_start.strftime('%d/%m/%Y') }} – {{ run.period_end.strftime('%d/%m/%Y') }} · paid {{ run.payment_date.strftime('%d/%m/%Y') }} ·
+      {% if run.status == 'approved' %}<span class="text-emerald-700">approved and locked by {{ run.approved_by }}</span>{% else %}<span class="text-amber-700">draft</span>{% endif %}</p></div>
+  <span class="ml-auto flex flex-wrap gap-2">
+    {% if can(me, 'payroll.manage') %}<a href="/hr/payroll/{{ run.id }}/export.csv" class="rounded-lg border border-slate-300 px-3 h-9 inline-flex items-center text-sm hover:bg-slate-50">Export CSV</a>
+    <a href="/hr/payroll/{{ run.id }}/export.xlsx" class="rounded-lg border border-slate-300 px-3 h-9 inline-flex items-center text-sm hover:bg-slate-50">Export Excel</a>{% endif %}
+    {% if run.status == 'draft' and can(me, 'payroll.approve') %}<form method="post" action="/hr/payroll/{{ run.id }}/approve" onsubmit="return confirm('Approve and lock every payslip in {{ run.label }}? Locked payslips can only be corrected with an adjustment payslip.')">
+      <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-9 text-sm hover:bg-emerald-700">Approve and lock</button></form>{% endif %}
+  </span>
+</div>
+<p class="text-xs text-slate-500 mb-3">Tax and NI (or local tax and social security) come from Basic PAYE Tools, your payroll provider or local adviser and are entered by hand on each payslip. The app adds up gross pay, deductions and net pay, and checks them before approval. Each payslip is in its employee's currency.</p>
+<div class="rounded-xl bg-white border border-slate-200 overflow-x-auto" data-summary>
+  <table class="w-full text-sm tabular-nums">
+    <thead class="bg-slate-50 text-xs text-slate-600"><tr>
+      <th class="text-left font-medium px-3 py-2">Employee</th>
+      {% for key, label in columns %}<th class="text-right font-medium px-3 py-2 whitespace-nowrap">{{ label }}</th>{% endfor %}
+      <th class="px-3 py-2"></th></tr></thead>
+    <tbody class="divide-y divide-slate-100">
+      {% for r in s.rows %}
+      <tr class="{{ 'bg-amber-50/50' if problems[r.payslip.id] and not r.payslip.locked }}">
+        <td class="px-3 py-2 whitespace-nowrap"><a href="/hr/payslips/{{ r.payslip.id }}" class="text-emerald-800 font-medium hover:underline">{{ r.name }}</a>
+          <span class="block text-xs text-slate-500">{{ r.number }} · {{ r.currency }} · {{ r.kind }} · {{ r.status }}{% if r.payslip.emailed_at %} · emailed{% endif %}</span>
+          {% if problems[r.payslip.id] and not r.payslip.locked %}<span class="block text-[11px] text-amber-800">{{ problems[r.payslip.id]|join(', ') }}</span>{% endif %}</td>
+        {% for key, label in columns %}<td class="px-3 py-2 text-right whitespace-nowrap">{{ money(r.currency, r[key]) }}</td>{% endfor %}
+        <td class="px-3 py-2 text-right whitespace-nowrap">{% if can(me, 'payroll.manage') %}<a href="/hr/payslips/{{ r.payslip.id }}/pdf" target="_blank" class="text-xs text-emerald-800 underline">PDF</a>{% endif %}</td>
+      </tr>
+      {% else %}<tr><td colspan="{{ columns|length + 2 }}" class="px-3 py-6 text-center text-slate-500">No payslips in this run (no active employees paid {{ run.frequency }}).</td></tr>{% endfor %}
+    </tbody>
+    <tfoot class="bg-slate-50 font-semibold border-t border-slate-300">
+      {% for code, amounts in s.totals.items() %}
+      <tr data-currency-total="{{ code }}"><td class="px-3 py-2 whitespace-nowrap">Total {{ code }}</td>
+        {% for key, label in columns %}<td class="px-3 py-2 text-right whitespace-nowrap">{{ money(code, amounts[key]) }}</td>{% endfor %}<td></td></tr>
+      {% endfor %}
+    </tfoot>
+  </table>
+</div>
+
+{% set foreign = s.totals.keys()|reject('equalto', 'GBP')|list %}
+{% if foreign %}
+<section id="gbp" class="rounded-xl bg-white border border-slate-200 p-4 mt-4 text-sm scroll-mt-20" data-gbp>
+  <h3 class="text-sm font-semibold mb-1">GBP equivalent</h3>
+  <p class="text-xs text-slate-500 mb-3">Optional: enter this run's exchange rates (how many of each currency make 1 GBP) to see the whole run in GBP. They're kept with the run.</p>
+  {% if s.gbp %}
+  <dl class="grid gap-1 sm:grid-cols-3 mb-3 tabular-nums" data-gbp-totals>
+    <div><dt class="text-xs text-slate-500">Gross pay</dt><dd class="font-semibold">{{ money('GBP', s.gbp.gross) }}</dd></div>
+    <div><dt class="text-xs text-slate-500">Net pay</dt><dd class="font-semibold">{{ money('GBP', s.gbp.net) }}</dd></div>
+    <div><dt class="text-xs text-slate-500">Total employer cost</dt><dd class="font-semibold">{{ money('GBP', s.gbp.cost) }}</dd></div>
+  </dl>
+  {% else %}<p class="text-xs text-amber-800 mb-3">Enter a rate for {{ s.missing_rates|join(', ') }} to see the GBP equivalent.</p>{% endif %}
+  {% if can(me, 'payroll.manage') %}
+  <form method="post" action="/hr/payroll/{{ run.id }}/rates" class="flex flex-wrap items-end gap-3">
+    {% for code in foreign %}
+    <label class="block"><span class="block text-xs text-slate-600 mb-1">1 GBP =</span>
+      <span class="flex items-center gap-2"><input name="rate_{{ code }}" value="{{ s.rates.get(code, '') }}" inputmode="decimal" class="block w-32 h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-sm text-right tabular-nums" aria-label="{{ code }} per GBP"> {{ code }}</span></label>
+    {% endfor %}
+    <button class="rounded-lg border border-slate-300 px-3 h-9 text-sm hover:bg-slate-50">Save rates</button>
+  </form>
+  {% elif s.rates %}<p class="text-xs text-slate-500">Rates: {% for code, rate in s.rates.items() %}1 GBP = {{ rate }} {{ code }}{{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

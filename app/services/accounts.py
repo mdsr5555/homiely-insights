@@ -1,9 +1,7 @@
 """Users, roles, set-password links and reset requests (PLAN.md section 6).
 
-Roles:
-- super_admin: everything.
-- admin: everything except creating, editing or removing super admins.
-- inventory_manager: read-only Stock, Products and SKU pages.
+Roles (read-only, HR, inventory manager, admin, super admin) and what each may do are in
+app/services/permissions.py; Access Management -> Roles & permissions shows the same list.
 """
 import hashlib
 import secrets
@@ -15,43 +13,13 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.models import ROLE_LABELS, ROLES, Notification, StorageMovement, User, UserToken
+from app.services.permissions import role_can
 
 INVITE_HOURS = 72
 RESET_HOURS = 24
 MIN_PASSWORD_LENGTH = 10
 
-# What each role may do. Pages check these on the server; templates hide the controls.
-PERMISSIONS = {
-    "products": {"super_admin", "admin"},  # the Products tab (SKU pages stay open to everyone)
-    "edit_skus": {"super_admin", "admin"},  # tick "Show in Stock", archive/unarchive
-    "settings": {"super_admin", "admin"},  # open Settings (logo, users, sync)
-    "manage_users": {"super_admin", "admin"},  # invite, rename, change role, disable, delete
-    "handle_resets": {"super_admin"},  # act on password reset requests
-    "backups": {"super_admin"},  # Settings → Backups (last backup, size, off-site copy)
-    # Orders. Everyone runs the whole process on any order: create, Move to production and
-    # Submit, Mark ready for shipment, Mark as completed, edit, attach files, retry Asana.
-    "create_orders": {"super_admin", "admin", "inventory_manager"},
-    "work_orders": {"super_admin", "admin", "inventory_manager"},
-    # After an order is submitted: unit prices, currency, supplier, incoterm, deposit and
-    # payment dates (read-only for inventory managers).
-    "edit_commercials": {"super_admin", "admin"},
-    "cancel_orders": {"super_admin", "admin"},
-    "complete_with_shortfall": {"super_admin", "admin"},  # complete although units are missing, with a reason
-    "remove_attachments": {"super_admin", "admin"},
-    "change_order_status": {"super_admin", "admin"},  # Change status (admins: forwards only)
-    "move_order_backwards": {"super_admin"},  # ...backwards too, or reopen a cancelled order
-    "override_status": {"super_admin"},  # Change status with "Override for testing" (makes a TEST order)
-    "delete_orders": {"super_admin"},  # delete an order at any status (with its shipments)
-    # Shipments: everyone creates, edits and receives them.
-    "edit_shipments": {"super_admin", "admin", "inventory_manager"},
-    "cancel_shipments": {"super_admin", "admin"},
-    "delete_shipments": {"super_admin"},
-    "suppliers": {"super_admin", "admin", "inventory_manager"},  # Suppliers: view, add, edit
-    "deactivate_suppliers": {"super_admin", "admin"},
-    "delete_suppliers": {"super_admin"},  # only if no order or shipment uses it
-    "delete_supplier_tags": {"super_admin"},  # delete a supplier tag (the suppliers stay)
-    "company_profile": {"super_admin"},  # Settings -> Company profile (the buyer on agreements)
-}
+# What each role may do lives in app/services/permissions.py (one list for the whole app).
 
 
 class AccountError(ValueError):
@@ -85,7 +53,7 @@ class Viewer:
 
 
 def can(user: "User | Viewer | None", permission: str) -> bool:
-    return user is not None and user.role in PERMISSIONS[permission]
+    return user is not None and role_can(user.role, permission)
 
 
 def _now() -> datetime:
@@ -110,14 +78,14 @@ def find_user_by_email(session: Session, email: str) -> User | None:
 def check_can_assign(actor: User, role: str) -> None:
     if role not in ROLES:
         raise AccountError("Please choose a role.")
-    if role == "super_admin" and actor.role != "super_admin":
+    if role == "super_admin" and not can(actor, "users.manage_super_admins"):
         raise AccountError("Only a super admin can make someone a super admin.")
 
 
 def check_can_manage(actor: User, target: User) -> None:
-    if not can(actor, "manage_users"):
+    if not can(actor, "users.manage"):
         raise AccountError("You don't have permission to manage users.")
-    if target.role == "super_admin" and actor.role != "super_admin":
+    if target.role == "super_admin" and not can(actor, "users.manage_super_admins"):
         raise AccountError("Only a super admin can change a super admin.")
 
 
@@ -249,7 +217,7 @@ def use_token(session: Session, token: UserToken, password_hash: str) -> User:
 
 def invite_user(session: Session, actor: User, name: str, email: str, role: str) -> tuple[User, str]:
     """Create an invited user. Returns the user and the raw invite token."""
-    if not can(actor, "manage_users"):
+    if not can(actor, "users.manage"):
         raise AccountError("You don't have permission to invite users.")
     name, email = name.strip(), normalise_email(email)
     if not name:
@@ -296,7 +264,7 @@ def request_reset(session: Session, user: User) -> list[User]:
 
 def send_reset(session: Session, actor: User, target: User) -> str:
     """A super admin approves a reset: issue a 24-hour link and resolve the requests."""
-    if not can(actor, "handle_resets"):
+    if not can(actor, "users.reset_passwords"):
         raise AccountError("Only a super admin can reset passwords.")
     if not target.is_active:
         raise AccountError("That account is disabled.")

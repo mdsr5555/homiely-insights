@@ -4,7 +4,9 @@
 #   scripts/deploy.sh dev                      the dev branch, to dev
 #   scripts/deploy.sh dev v0.4.0 --rehearse    rehearse a release: refresh dev from production
 #                                              (a fresh backup), then that release with its
-#                                              migrations on real data
+#                                              migrations on real data. Refuses first if dev's
+#                                              catalogue isn't saved in an export file
+#                                              (--discard-dev-catalogue to go ahead anyway)
 #   scripts/deploy.sh prod v0.4.0              a release tag from main, to production
 #
 # Production: the tag's commit must have passed CI on GitHub (all three jobs; asked with the
@@ -15,12 +17,13 @@
 # see docs/GUIDE.md). Logs to /var/log/homiely-deploy-<env>.log.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-usage() { die "Usage: scripts/deploy.sh <prod|dev> [ref] [--rehearse] [--allow-destructive REV]"; }
+usage() { die "Usage: scripts/deploy.sh <prod|dev> [ref] [--rehearse [--discard-dev-catalogue]] [--allow-destructive REV]"; }
 
-ENV="" REF="" REHEARSE=0 ALLOW=""
+ENV="" REF="" REHEARSE=0 ALLOW="" DISCARD=""
 while [[ $# -gt 0 ]]; do
 	case "$1" in
 		--rehearse) REHEARSE=1 ;;
+		--discard-dev-catalogue) DISCARD=--discard-dev-catalogue ;;
 		--allow-destructive) [[ $# -ge 2 ]] || usage; ALLOW=$2; shift ;;
 		-*) usage ;;
 		*) if [[ -z $ENV ]]; then ENV=$1; elif [[ -z $REF ]]; then REF=$1; else usage; fi ;;
@@ -53,8 +56,10 @@ if [[ $ENV == prod ]]; then
 	git merge-base --is-ancestor "$TARGET" origin/main || die "$REF isn't on main: release it first."
 	# Exactly this commit must have passed CI (branch protection isn't enforced on this plan).
 	command -v python3 >/dev/null || die "python3 is needed for the CI check: apt install python3"
-	python3 "$SCRIPTS_DIR/ci_status.py" "$(git remote get-url origin)" "$TARGET" \
-		|| die "Not deploying $REF: GitHub doesn't show a passed CI run for it (see above). Nothing was changed."
+	ci=0
+	python3 "$SCRIPTS_DIR/ci_status.py" "$(git remote get-url origin)" "$TARGET" || ci=$?
+	[[ $ci -ne 2 ]] || die "Not deploying $REF: couldn't ask GitHub about its CI run (see above). Nothing was changed."
+	[[ $ci -eq 0 ]] || die "Not deploying $REF: it hasn't passed CI on GitHub (see above). Nothing was changed."
 elif git rev-parse -q --verify "refs/remotes/origin/$REF" >/dev/null; then
 	TARGET=$(git rev-parse "refs/remotes/origin/$REF")
 else
@@ -98,7 +103,7 @@ compose_in "$APP_DIR" build --pull
 if [[ $REHEARSE -eq 1 ]]; then
 	# Production's data (backed up now), then this code's migrations on it.
 	trap - ERR
-	ALLOW_DESTRUCTIVE_MIGRATION=$ALLOW "$SCRIPTS_DIR/refresh_from_prod.sh" "$ENV" --fresh \
+	ALLOW_DESTRUCTIVE_MIGRATION=$ALLOW "$SCRIPTS_DIR/refresh_from_prod.sh" "$ENV" --fresh $DISCARD \
 		|| die "The rehearsal failed: fix it before releasing $REF. (dev is on $REF; scripts/deploy.sh dev puts the dev branch back.)"
 	log "Rehearsal ok: $REF upgraded a copy of production's data and is running in $ENV."
 	exit 0

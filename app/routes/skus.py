@@ -5,7 +5,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth import current_user
+from app.auth import require
+from app.config import get_settings
 from app.db import get_db
 from app.models import Sku
 from app.services.forecast import (
@@ -14,6 +15,7 @@ from app.services.forecast import (
     amazon_stock,
     stock_coverage,
 )
+from app.services import returns
 from app.services.orders import orders_for_sku
 from app.services.shipments import arrival_note, shipments_for_sku
 from app.services.sales import (
@@ -27,7 +29,7 @@ from app.services.sales import (
 from app.services.stock import latest_stock, visible
 from app.templating import templates
 
-router = APIRouter(dependencies=[Depends(current_user)])
+router = APIRouter(dependencies=[Depends(require("stock.view"))])
 
 DEFAULT_FORECAST_DAYS = 30
 
@@ -89,6 +91,10 @@ def sku_page(
             "on_the_way": [(s, units, *arrival_note(s.eta, local_today())) for s, units in shipments_for_sku(db, sku.id)],
             "periods": PERIODS,
             "sales_by_channel": sales_by_channel(db, [sku.id], local_today())[sku.id],
+            # Returns: the last 90 days' return rate and the latest returns.
+            "returns": returns.for_sku(db, sku, local_today(), get_settings().returns_marketplace_list),
+            "reason_label": returns.reason_label,
+            "disposition_label": returns.disposition_label,
             "selected_days": days or DEFAULT_FORECAST_DAYS,
             # Without JavaScript the form reloads the page with ?days=...
             "forecast": forecast_context(db, sku, days, local_today()) if days else None,

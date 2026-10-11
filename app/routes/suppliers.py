@@ -1,28 +1,43 @@
 """Suppliers: one master list of goods suppliers and freight forwarders.
 
-Every role can view, add and edit suppliers, and add and rename supplier tags (goods suppliers
-only, usually the products they make). Super admins and admins can deactivate suppliers; only
-super admins can delete one (and only if no order or shipment uses it, otherwise deactivate
-it so old orders keep pointing at it) or delete a tag. The server enforces all of this.
+Every role can view the list (read-only accounts too); the others add and edit suppliers and
+tag them (the shared tags, services/tags.py; managed on the Tags page). Super admins and
+admins can deactivate suppliers; only super admins can delete one (and only if no order or
+shipment uses it, otherwise deactivate it so old orders keep pointing at it). The server
+enforces all of this.
 """
+import json
+
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.auth import current_user, require
+from app.auth import require
 from app.db import get_db
-from app.models import SUPPLIER_TYPES, Supplier, SupplierTag, User
-from app.services import idempotency
+from app.models import SUPPLIER_TYPES, Supplier, Tag, User
+from app.services import freight, idempotency
 from app.services.orders import supplier_in_use, supplier_used_anywhere
-from app.services.supplier_tags import TagError, delete_tag, rename_tag, set_tags, tags_with_counts
+from app.services.tags import SUPPLIER, TagError, chip_class, remove_links, set_tags, tags_with_counts
 from app.templating import flash, templates
 
-router = APIRouter(prefix="/suppliers", dependencies=[Depends(require("suppliers"))])
+router = APIRouter(prefix="/suppliers", dependencies=[Depends(require("suppliers.view"))])
 
-TEXT_FIELDS = ("name", "company", "address", "city", "country", "contact_person", "email", "phone", "website", "notes")
+TEXT_FIELDS = ("name", "company", "address", "city", "country", "contact_person", "email", "phone", "website", "notes",
+               "registration_number", "representative_name", "representative_title")
 # Column sizes (models.Supplier); anything not listed is 200.
-MAX_LENGTHS = {"address": 1000, "city": 100, "country": 100, "email": 320, "phone": 100, "website": 500, "notes": 5000}
+MAX_LENGTHS = {"address": 1000, "city": 100, "country": 100, "email": 320, "phone": 100, "website": 500, "notes": 5000,
+               "registration_number": 50}
+DIVISOR_METHODS = {"sea": "Sea", "air": "Air", "rail": "Rail", "truck": "Truck"}  # a forwarder's own divisors
+USCC_LENGTH = 18  # a Chinese business registration number (Unified Social Credit Code)
+
+
+def _registration_warning(supplier: Supplier) -> str:
+    """A note (not an error) when a registration number isn't a USCC's 18 characters."""
+    reg = (supplier.registration_number or "").strip()
+    if reg and len(reg) != USCC_LENGTH:
+        return f" Check the registration number: it has {len(reg)} characters, but a Chinese USCC has {USCC_LENGTH}."
+    return ""
 SORTS = {"name": "Name (A–Z)", "recent": "Recently added"}
 
 
@@ -47,7 +62,7 @@ def suppliers_page(
     if show == "active":
         stmt = stmt.where(Supplier.active.is_(True))
     if tag:  # any of the chosen tags
-        stmt = stmt.where(Supplier.tags.any(SupplierTag.id.in_(tag)))
+        stmt = stmt.where(Supplier.tags.any(Tag.id.in_(tag)))
     if q.strip():
         like = q.strip()
         stmt = stmt.where(
@@ -78,8 +93,9 @@ def _form_page(request: Request, db: Session, supplier: Supplier | None, error: 
             "v": values or {},
             "error": error,
             "types": SUPPLIER_TYPES,
-            # For the tag field's suggestions.
-            "all_tags": [t.name for t, _ in tags_with_counts(db)],
+            "divisor_methods": DIVISOR_METHODS, "default_divisors": freight.divisors(),
+            # For the tag field's suggestions (with their colours).
+            "all_tags": {t.name: chip_class(t.colour) for t, _ in tags_with_counts(db)},
             "timeline": sorted(supplier.activity, key=lambda a: a.id, reverse=True) if supplier else [],
         },
         status_code=400 if error else 200,
@@ -87,7 +103,7 @@ def _form_page(request: Request, db: Session, supplier: Supplier | None, error: 
 
 
 @router.get("/new")
-def new_supplier_page(request: Request, type: str = "goods", db: Session = Depends(get_db)):
+def new_supplier_page(request: Request, type: str = "goods", db: Session = Depends(get_db), user: User = Depends(require("suppliers.edit"))):
     return _form_page(request, db, None, values={"type": type if type in SUPPLIER_TYPES else "goods", "active": True, "tags": []})
 
 
@@ -107,6 +123,17 @@ def _apply(supplier: Supplier, form: dict) -> None:
     for name in TEXT_FIELDS:
         value = (form.get(name) or "").strip()
         setattr(supplier, name, value or None)
+    # Freight forwarders: their own volumetric divisors (blank: the usual one for that method).
+    own = {}
+    if supplier.type == "forwarder":
+        for method in DIVISOR_METHODS:
+            raw = (form.get(f"divisor_{method}") or "").strip().replace(",", "")
+            if not raw:
+                continue
+            if not raw.isdigit() or not 100 <= int(raw) <= 100000:
+                raise ValueError(f"The {DIVISOR_METHODS[method].lower()} divisor must be a whole number from 100 to 100,000 (e.g. 6000).")
+            own[method] = int(raw)
+    supplier.volumetric_divisors = json.dumps(own) if own else None
 
 
 class SupplierForm:
@@ -125,20 +152,30 @@ class SupplierForm:
         phone: str = Form(""),
         website: str = Form(""),
         notes: str = Form(""),
-        tags: list[str] = Form([]),  # tag names (new ones are made); goods suppliers only
+        tags: list[str] = Form([]),  # tag names (new ones are made)
+        registration_number: str = Form(""),
+        representative_name: str = Form(""),
+        representative_title: str = Form(""),
+        divisor_sea: str = Form(""),
+        divisor_air: str = Form(""),
+        divisor_rail: str = Form(""),
+        divisor_truck: str = Form(""),
         form_token: str = Form(""),
     ):
         self.values = {
             "type": type, "name": name, "company": company, "address": address, "city": city,
             "country": country, "contact_person": contact_person, "email": email, "phone": phone,
             "website": website, "notes": notes, "tags": [t for t in tags if t.strip()],
+            "registration_number": registration_number, "representative_name": representative_name,
+            "representative_title": representative_title, "divisor_sea": divisor_sea, "divisor_air": divisor_air,
+            "divisor_rail": divisor_rail, "divisor_truck": divisor_truck,
         }
         self.token = form_token
 
 
 @router.post("/new")
 def create_supplier(
-    request: Request, f: SupplierForm = Depends(), db: Session = Depends(get_db), user: User = Depends(current_user)
+    request: Request, f: SupplierForm = Depends(), db: Session = Depends(get_db), user: User = Depends(require("suppliers.edit"))
 ):
     if (again := idempotency.claim(db, f.token, user, "supplier:new")) is not None:
         flash(request, idempotency.REPEAT_MESSAGE)
@@ -148,12 +185,13 @@ def create_supplier(
     try:
         _apply(supplier, form)
         db.add(supplier)
-        set_tags(db, supplier, form["tags"], user)
+        db.flush()
+        set_tags(db, SUPPLIER, supplier.id, form["tags"], user, log=False)  # new: its log starts later
     except (ValueError, TagError) as exc:
         db.rollback()
         return _form_page(request, db, None, str(exc), form)
     db.flush()
-    flash(request, f"Added {supplier.name}.")
+    flash(request, f"Added {supplier.name}." + _registration_warning(supplier))
     idempotency.done(db, f.token, "/suppliers")
     return RedirectResponse("/suppliers", status_code=303)
 
@@ -166,17 +204,18 @@ def _get(db: Session, supplier_id: int) -> Supplier:
 
 
 @router.get("/{supplier_id}/edit")
-def edit_supplier_page(supplier_id: int, request: Request, db: Session = Depends(get_db)):
+def edit_supplier_page(supplier_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("suppliers.edit"))):
     supplier = _get(db, supplier_id)
     values = {name: getattr(supplier, name) or "" for name in TEXT_FIELDS}
-    values.update(type=supplier.type, active=supplier.active, tags=[t.name for t in supplier.tags])
+    values.update(type=supplier.type, active=supplier.active, tags=[t.name for t in supplier.tags],
+                  **{f"divisor_{m}": str(n) for m, n in supplier.divisor_overrides.items()})
     return _form_page(request, db, supplier, values=values)
 
 
 @router.post("/{supplier_id}/edit")
 def edit_supplier(
     supplier_id: int, request: Request, f: SupplierForm = Depends(), db: Session = Depends(get_db),
-    user: User = Depends(current_user),
+    user: User = Depends(require("suppliers.edit")),
 ):
     if (again := idempotency.claim(db, f.token, user, "supplier:edit")) is not None:
         flash(request, idempotency.REPEAT_MESSAGE)
@@ -185,11 +224,11 @@ def edit_supplier(
     form = dict(f.values)
     try:
         _apply(supplier, form)
-        set_tags(db, supplier, form["tags"], user)
+        set_tags(db, SUPPLIER, supplier.id, form["tags"], user)
     except (ValueError, TagError) as exc:
         db.rollback()
         return _form_page(request, db, db.get(Supplier, supplier_id), str(exc), form)
-    flash(request, f"Saved {supplier.name}.")
+    flash(request, f"Saved {supplier.name}." + _registration_warning(supplier))
     idempotency.done(db, f.token, "/suppliers")
     return RedirectResponse("/suppliers", status_code=303)
 
@@ -200,7 +239,7 @@ def set_supplier_active(
     request: Request,
     active: bool = Form(...),
     db: Session = Depends(get_db),
-    user: User = Depends(require("deactivate_suppliers")),
+    user: User = Depends(require("suppliers.deactivate")),
 ):
     supplier = _get(db, supplier_id)
     supplier.active = active
@@ -218,50 +257,14 @@ def delete_supplier(
     supplier_id: int,
     request: Request,
     db: Session = Depends(get_db),
-    user: User = Depends(require("delete_suppliers")),
+    user: User = Depends(require("suppliers.delete")),
 ):
     supplier = _get(db, supplier_id)
     if supplier_used_anywhere(db, supplier.id):
         flash(request, f"{supplier.name} is used by an order or shipment, so it can't be deleted. Deactivate it instead.", "error")
         return RedirectResponse("/suppliers?show=all", status_code=303)
+    remove_links(db, SUPPLIER, supplier.id)
     db.delete(supplier)
     flash(request, f"Deleted {supplier.name}.")
     return RedirectResponse("/suppliers", status_code=303)
 
-
-# ---------------------------------------------------------------- tags
-
-
-def _get_tag(db: Session, tag_id: int) -> SupplierTag:
-    tag = db.get(SupplierTag, tag_id)
-    if tag is None:
-        raise HTTPException(status_code=404, detail="Tag not found")
-    return tag
-
-
-@router.post("/tags/{tag_id}/rename")
-def rename_supplier_tag(
-    tag_id: int, request: Request, name: str = Form(""), db: Session = Depends(get_db), user: User = Depends(current_user)
-):
-    """Everyone who can edit suppliers: rename a tag (on every supplier that has it)."""
-    tag = _get_tag(db, tag_id)
-    try:
-        old = rename_tag(db, tag, name, user)
-    except TagError as exc:
-        db.rollback()
-        flash(request, str(exc), "error")
-    else:
-        flash(request, f"Renamed the tag \"{old}\" to \"{tag.name}\".")
-    return RedirectResponse("/suppliers#tags", status_code=303)
-
-
-@router.post("/tags/{tag_id}/delete")
-def delete_supplier_tag(
-    tag_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("delete_supplier_tags"))
-):
-    """Super admins: delete a tag. It's taken off its suppliers, which stay."""
-    tag = _get_tag(db, tag_id)
-    name = tag.name
-    count = delete_tag(db, tag, user)
-    flash(request, f"Deleted the tag \"{name}\"" + (f" and took it off {count} supplier{'s' if count != 1 else ''}." if count else "."))
-    return RedirectResponse("/suppliers#tags", status_code=303)

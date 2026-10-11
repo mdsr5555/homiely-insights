@@ -1,0 +1,7 @@
+{% extends "email/_layout.html" %}
+{% block title %}Your payslip for {{ period }}{% endblock %}
+{% block body %}
+<p style="margin:0 0 12px 0;">Hi {{ name }},</p>
+<p style="margin:0 0 12px 0;">Your payslip for {{ period }} from {{ company }} is attached as a PDF.</p>
+<p style="margin:0;font-size:13px;color:#475569;">If anything on it looks wrong, please reply or speak to us.</p>
+{% endblock %}

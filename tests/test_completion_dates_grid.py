@@ -35,12 +35,13 @@ def test_an_order_completes_only_when_every_unit_is_shipped_and_received(logged_
         "SH-2026-001 → Amazon UK not yet received",
     ]
     page = unescape(logged_in.get(f"/orders/{order.id}").text)
-    assert 'id="completion-problems"' in page and "BPB-2P-O: 40 units not on any shipment" in page
-    assert f'href="/shipments/new?order_id={order.id}"' in page and f'href="/shipments/{uk}#leg-' in page
-    assert "disabled data-keep-disabled" in page  # Mark as completed waits
+    assert 'id="completion-problems"' not in page
+    assert f'href="/shipments/new?order_id={order.id}"' in page
+    assert "disabled data-keep-disabled" not in page
     assert "Complete with shortfall" in page  # super admin
 
     page = unescape(logged_in.post(f"/orders/{order.id}/complete").text)
+    assert 'id="completion-problems"' in page
     assert "PO-2026-001 can't be completed yet: BPB-2P-O: 40 units not on any shipment;" in page
     assert fresh(db, order.id).status == "ready_for_shipment"
     # Change status to Completed follows the same rule.
@@ -148,7 +149,7 @@ def test_every_date_field_has_a_picker_and_no_hint_lines(logged_in, db):
     html = logged_in.get(f"/orders/{order.id}/submit").text
     for hint in ("DD/MM/YYYY</span>", "Not before the order date", "When the supplier says"):
         assert hint not in html, hint
-    assert html.count("data-date-open tabindex") == 4  # order, expected ready, deposit and balance dates
+    assert html.count("data-date-open tabindex") == 3  # order, deposit and balance dates; ready is calculated
 
 
 def test_date_rules_are_checked_live(logged_in, db):
@@ -157,7 +158,7 @@ def test_date_rules_are_checked_live(logged_in, db):
     html = logged_in.get(f"/orders/{order.id}/submit").text
     # A red message under the field and the save button off while a rule is broken.
     assert "window.homielyCheck" in html and "data-live-error" in html and "Fix the fields marked in red first." in html
-    assert "The expected ready date can't be before the order date" in html
+    assert 'id="ready-preview"' in html and "function showReady()" in html
     assert "The balance paid date can't be before the order date or the deposit paid date." in html
     html = logged_in.get("/shipments/new", params={"order_id": shipment_order.id}).text
     assert "when the order was marked ready for shipment" in html  # dispatch vs ready date

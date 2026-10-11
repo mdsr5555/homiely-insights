@@ -1,0 +1,189 @@
+<!doctype html>
+{# Both agreements (Supplier Agreement and Freight Forwarder Agreement) for the PDF, through
+   WeasyPrint. Everything comes from services/agreement.py `Agreement` (built by
+   agreement.build() or freight_agreement.build()): no figures or names are worked out here,
+   so the PDF and the Word file always say the same.
+
+   Page breaks: sections flow freely across pages. Only small units are kept together: a
+   heading with what follows it, single table rows (header rows repeat on a new page), each
+   party card, and the whole signature section. Nothing else is "keep together", which is
+   what used to leave large blank areas. #}
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<title>{{ title }} {{ doc.number }}</title>
+<style>
+  {% for weight, file in [(400, 'Inter-Regular'), (500, 'Inter-Medium'), (600, 'Inter-SemiBold'), (700, 'Inter-Bold')] %}
+  @font-face { font-family: "Inter"; font-weight: {{ weight }}; src: url("{{ fonts }}/{{ file }}.ttf"); }
+  {% endfor %}
+  @page {
+    size: A4;
+    margin: 16mm 17mm 18mm 17mm;
+    @bottom-center {
+      content: "{{ doc.number }} · {{ title }} · Page " counter(page) " of " counter(pages);
+      font-family: "Inter", "DejaVu Sans", sans-serif; font-size: 7.5pt; color: #64748b;
+    }
+  }
+  html { font-family: "Inter", "DejaVu Sans", sans-serif; font-size: 9.2pt; line-height: 1.5; color: #1e293b; }
+  body { margin: 0; }
+  p { margin: 0 0 2mm; orphans: 3; widows: 3; }
+  .num { font-feature-settings: "tnum"; }
+
+  /* Header band */
+  .band { display: flex; align-items: center; gap: 6mm; padding: 5mm 6mm; margin: 0 0 6mm;
+          background: #f1f5f9; border-radius: 2.5mm; border-left: 1.6mm solid #047857; }
+  .band img { height: 12mm; width: auto; }
+  .band .titles { flex: 1; }
+  .band h1 { margin: 0; font-size: 17pt; font-weight: 700; letter-spacing: -0.2pt; color: #0f172a; }
+  .band .subtitle { margin: 0.6mm 0 0; font-size: 10.5pt; font-weight: 500; color: #334155; }
+  .band .meta { text-align: right; font-size: 8.4pt; color: #475569; line-height: 1.6; }
+  .band .meta strong { display: block; font-size: 10pt; color: #0f172a; font-weight: 600; }
+
+  /* Contents */
+  .contents { margin: 0 0 5mm; padding: 0; list-style: none; columns: 2; column-gap: 8mm; font-size: 8.6pt; }
+  .contents li { margin: 0 0 0.8mm; break-inside: avoid; }
+  .contents a { color: #334155; text-decoration: none; }
+  .contents a::after { content: leader('.') target-counter(attr(href), page); color: #94a3b8; }
+
+  /* Numbered sections and clauses */
+  h2 { font-size: 11.5pt; font-weight: 700; color: #0f172a; margin: 7mm 0 2.5mm; padding-bottom: 1.2mm;
+       border-bottom: 0.4mm solid #cbd5e1; break-after: avoid; }
+  h2 .n, h3 .n { color: #047857; font-weight: 700; margin-right: 2mm; }
+  h3 { font-size: 9.8pt; font-weight: 600; color: #0f172a; margin: 4mm 0 1.5mm; break-after: avoid; }
+  .intro { margin-bottom: 2.5mm; }
+  ul { margin: 0 0 2.5mm; padding-left: 5mm; }
+  li { margin: 0 0 1.2mm; orphans: 2; widows: 2; }
+  li::marker { color: #64748b; }
+  ul.sub { margin: 1.2mm 0 0; padding-left: 5mm; list-style: circle; }
+
+  /* Data tables */
+  table { width: 100%; border-collapse: collapse; margin: 1mm 0 3mm; }
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; }
+  th { background: #f1f5f9; color: #334155; font-weight: 600; font-size: 8.4pt; text-align: left;
+       padding: 1.8mm 2.2mm; border-bottom: 0.3mm solid #cbd5e1; }
+  td { padding: 1.7mm 2.2mm; border-bottom: 0.2mm solid #e2e8f0; vertical-align: top; }
+  th.r, td.r { text-align: right; white-space: nowrap; font-feature-settings: "tnum"; }
+  tr.total td { font-weight: 600; border-top: 0.35mm solid #94a3b8; border-bottom: none; background: #f8fafc; }
+  table.kv td.k { width: 30%; color: #64748b; }
+
+  /* Party cards */
+  table.cards { border-collapse: separate; border-spacing: 3mm 0; margin: 1mm -3mm 3mm; width: calc(100% + 6mm); }
+  table.cards > tbody > tr > td { width: 50%; padding: 0; border: none; vertical-align: top; }
+  .card { border: 0.3mm solid #cbd5e1; border-radius: 2mm; padding: 3mm 3.5mm; break-inside: avoid; margin-bottom: 3mm; }
+  .card .role { font-size: 7.6pt; font-weight: 600; text-transform: uppercase; letter-spacing: 0.6pt; color: #047857; margin: 0 0 1mm; }
+  .card .name { font-size: 10pt; font-weight: 600; color: #0f172a; margin: 0 0 2mm; }
+  .card dl { margin: 0; }
+  .card dt { font-size: 7.6pt; color: #64748b; margin-top: 1.4mm; }
+  .card dd { margin: 0; }
+
+  /* Signing area: kept together on one page, and compact (about a quarter of a page) so
+     moving it to a new page never leaves much blank space. */
+  .signing { break-inside: avoid; page-break-inside: avoid; }
+  .signing h2 { margin-top: 3mm; }
+  table.sign { border-collapse: separate; border-spacing: 4mm 0; margin: 1.5mm -4mm 0; width: calc(100% + 8mm); }
+  table.sign > tbody > tr > td { width: 50%; padding: 0; border: none; vertical-align: top; }
+  .panel { border: 0.3mm solid #cbd5e1; border-radius: 2mm; padding: 2.4mm 3.5mm 2.6mm; }
+  .panel .role { font-size: 7.4pt; font-weight: 600; text-transform: uppercase; letter-spacing: 0.6pt; color: #047857; margin: 0; }
+  .panel .company { font-size: 9.6pt; font-weight: 600; margin: 0.3mm 0 1mm; color: #0f172a; line-height: 1.3; }
+  .panel .row { margin: 0; font-size: 8.4pt; line-height: 1.4; }
+  .panel .row span { display: inline-block; width: 27mm; font-size: 7.4pt; color: #64748b; }
+  table.marks { width: 100%; border-collapse: collapse; margin: 0.5mm 0 0; }
+  table.marks td { border: none; padding: 0; vertical-align: bottom; }
+  table.marks td.lines { padding-right: 3mm; }
+  .panel .line { border-bottom: 0.3mm solid #475569; height: 5mm; }
+  .panel .label { font-size: 7pt; color: #64748b; margin: 0.3mm 0 0; line-height: 1.2; }
+  .panel .stamp { width: 26mm; height: 15mm; border: 0.3mm dashed #94a3b8; border-radius: 1.5mm; color: #94a3b8;
+                  font-size: 7pt; text-align: center; vertical-align: middle; }
+  .end { text-align: center; font-weight: 600; margin: 2.5mm 0 0; color: #0f172a; font-size: 8.4pt; }
+</style>
+</head>
+<body>
+{% set numeric = ["Quantity", "Unit price", "Amount", "Units per carton", "Gross weight (kg)", "Cartons", "Units",
+                  "Rate/kg", "Weight (kg)", "Total", "kg / carton", "Gross kg", "CBM"] %}
+<div class="band">
+  {% if logo %}<img src="{{ logo }}" alt="">{% endif %}
+  <div class="titles">
+    <h1>{{ title }}</h1>
+    {% if doc.subtitle %}<p class="subtitle">{{ doc.subtitle }}</p>{% endif %}
+  </div>
+  <div class="meta"><strong>Agreement No. {{ doc.number }}</strong>Effective date {{ doc.effective_date }}</div>
+</div>
+
+<ol class="contents">
+  {% for name in contents %}<li><a href="#section-{{ loop.index }}">{{ loop.index }}. {{ name }}</a></li>{% endfor %}
+</ol>
+
+{% macro pairs_table(pairs) -%}
+<table class="kv">{% for key, value in pairs %}<tr><td class="k">{{ key }}</td><td>{{ value }}</td></tr>{% endfor %}</table>
+{%- endmacro %}
+
+{% macro data_table(t) -%}
+<table>
+  {% if t.widths %}<colgroup>{% for w in t.widths %}<col style="width: {{ w }}%">{% endfor %}</colgroup>{% endif %}
+  <thead><tr>{% for h in t.header %}<th class="{{ 'r' if h in numeric }}">{{ h }}</th>{% endfor %}</tr></thead>
+  <tbody>
+    {% for row in t.rows %}<tr>{% for cell in row %}<td class="{{ 'r' if t.header[loop.index0] in numeric }}">{{ cell }}</td>{% endfor %}</tr>{% endfor %}
+    {% if t.total %}<tr class="total">{% for cell in t.total %}<td class="{{ 'r' if t.header[loop.index0] in numeric }}">{{ cell }}</td>{% endfor %}</tr>{% endif %}
+  </tbody>
+</table>
+{%- endmacro %}
+
+{% macro bullets(block) -%}
+{% if block.bullets %}<ul>{% for b, subs in block.nested() %}<li>{{ b }}{% if subs %}<ul class="sub">{% for s in subs %}<li>{{ s }}</li>{% endfor %}</ul>{% endif %}</li>{% endfor %}</ul>{% endif %}
+{%- endmacro %}
+
+{% for section in doc.sections %}
+{% set n = loop.index %}
+{% if section.layout == 'signatures' %}
+<div class="signing">
+  <h2 id="section-{{ n }}"><span class="n">{{ n }}</span>{{ section.title }}</h2>
+  {% if section.intro %}<p class="intro">{{ section.intro }}</p>{% endif %}
+  <table class="sign"><tr>
+    {% for s in doc.signatories %}
+    <td><div class="panel">
+      <p class="role">{{ s.party }}</p>
+      <p class="company">{{ s.company }}</p>
+      <p class="row"><span>Authorised signatory</span>{{ s.name }}</p>
+      <p class="row"><span>Title</span>{{ s.title }}</p>
+      <table class="marks"><tr>
+        <td class="lines"><div class="line"></div><p class="label">Signature</p><div class="line"></div><p class="label">Date</p></td>
+        <td class="stamp">Company stamp</td>
+      </tr></table>
+    </div></td>
+    {% if loop.index is divisibleby 2 and not loop.last %}</tr><tr>{% endif %}
+    {% endfor %}
+  </tr></table>
+  <p class="end">End of Agreement</p>
+</div>
+{% else %}
+<h2 id="section-{{ n }}"><span class="n">{{ n }}</span>{{ section.title }}</h2>
+{% if section.intro %}<p class="intro">{{ section.intro }}</p>{% endif %}
+{% if section.layout == 'parties' %}
+{% set cards = section.blocks|selectattr('pairs')|list %}
+<table class="cards"><tr>
+  {% for block in cards %}
+  {% set rows = block.pairs %}
+  <td><div class="card">
+    <p class="role">{{ block.title[:-1] if block.title.endswith(':') else block.title }}</p>
+    <p class="name">{{ rows[0][1] }}</p>
+    <dl>{% for key, value in rows[1:] %}<dt>{{ key }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>
+  </div></td>
+  {% if loop.index is divisibleby 2 and not loop.last %}</tr><tr>{% endif %}
+  {% endfor %}
+</tr></table>
+{% for block in section.blocks if not block.pairs %}{% for paragraph in block.intro %}<p>{{ paragraph }}</p>{% endfor %}{{ bullets(block) }}{% endfor %}
+{% else %}
+{% set ns = namespace(m=0) %}
+{% for block in section.blocks %}
+{% if block.title %}{% set ns.m = ns.m + 1 %}<h3><span class="n">{{ n }}.{{ ns.m }}</span>{{ block.title[:-1] if block.title.endswith(':') else block.title }}</h3>{% endif %}
+{% for paragraph in block.intro %}<p>{{ paragraph }}</p>{% endfor %}
+{% if block.pairs %}{{ pairs_table(block.pairs) }}{% endif %}
+{% if block.table %}{{ data_table(block.table) }}{% endif %}
+{{ bullets(block) }}
+{% endfor %}
+{% endif %}
+{% endif %}
+{% endfor %}
+</body>
+</html>

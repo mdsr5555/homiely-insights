@@ -1,5 +1,7 @@
 """Dev / staging / production: the banner, email, Asana, the Amazon syncs, a refreshed copy."""
+from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
+from zoneinfo import ZoneInfo
 
 import pytest
 from pydantic import ValidationError
@@ -110,7 +112,7 @@ def test_scheduled_amazon_syncs_only_where_switched_on(as_env):
     from datetime import datetime
 
     now = datetime(2026, 10, 7, 9)
-    for env, enabled, expected in [("prod", None, 3), ("dev", None, 0), ("dev", True, 3), ("prod", False, 0)]:
+    for env, enabled, expected in [("prod", None, 7), ("dev", None, 0), ("dev", True, 7), ("prod", False, 0)]:
         scheduler = FakeScheduler()
         add_jobs(scheduler, as_env(env, sync_enabled=enabled), now)
         assert len(scheduler.ids) == expected, (env, enabled)
@@ -149,3 +151,23 @@ def test_backup_alerts_go_to_the_super_admins(as_env, db, monkeypatch):
     monkeypatch.setattr(backup_alert, "session_scope", lambda: (_ for _ in ()).throw(RuntimeError("db down")))
     as_env("prod", alert_emails="a@example.com, b@example.com")
     assert backup_alert.recipients() == ["a@example.com", "b@example.com"]
+
+
+def test_production_sync_schedule(as_env):
+    """Amazon sales every 3 hours; eBay three times a day (listings once a day)."""
+    from apscheduler.schedulers.background import BackgroundScheduler
+    from apscheduler.triggers.cron import CronTrigger
+
+    from worker import main as worker_main
+
+    scheduler = BackgroundScheduler(timezone="Europe/London")
+    worker_main.add_jobs(scheduler, as_env("prod", sync_enabled=True), datetime.now(UTC))
+    sales = scheduler.get_job("sync_sales").trigger
+    assert isinstance(sales, CronTrigger)
+    start = datetime(2026, 10, 12, 0, 0, tzinfo=ZoneInfo("Europe/London"))
+    fires, now = [], start
+    for _ in range(9):
+        now = sales.get_next_fire_time(None, now + timedelta(seconds=1) if fires else now)
+        fires.append(now.hour)
+    assert fires == [0, 3, 6, 9, 12, 15, 18, 21, 0]
+    assert worker_main.EBAY_HOURS == "6,14,22"

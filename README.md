@@ -4,7 +4,8 @@ Private stock, sales and forecast dashboard for Homiely's Amazon listings (UK fo
 
 **New here? Start with the [owner's guide](docs/GUIDE.md)**: what the app does, how it
 works, every tab, users and roles, where things live, and a step-by-step runbook.
-See [PLAN.md](PLAN.md) for the full technical plan and [CHANGELOG.md](CHANGELOG.md) for what
+See [PLAN.md](PLAN.md) for the full technical plan, including the authoritative
+[Master Product Catalogue architecture](PLAN.md#14-master-product-catalogue-authoritative-architecture), and [CHANGELOG.md](CHANGELOG.md) for what
 changed in each version.
 
 Everything runs in Docker: database, web app, background worker and Caddy (HTTPS).
@@ -51,7 +52,7 @@ HTTPS for both is the edge proxy's job (`/opt/homiely-edge`, from `deploy/edge`)
 
 | What | Command |
 |---|---|
-| Add people (normal way) | In the app: Settings → Users → Invite |
+| Add people (normal way) | In the app: Access Management → Users → Invite |
 | Create a login or reset a password from the server (first account, or if nobody can log in) | `docker compose exec web python -m scripts.create_user you@example.com --name "Your Name"` (new accounts are super admins unless you add `--role admin` or `--role inventory_manager`) |
 | Change someone's role from the server | `docker compose exec web python -m scripts.set_role someone@example.com admin` (or `super_admin`, `inventory_manager`) |
 | Run an inventory sync now | `docker compose exec worker python -m worker.jobs sync_inventory` |

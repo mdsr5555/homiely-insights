@@ -93,7 +93,12 @@ def shipment_form(order, units=None, destination="amazon_uk", legs=None, **field
     leg_keys = {k: fields.pop(k) for k in list(fields) if k in LEG_FIELDS or k in ("address", "cartons")}
     if legs is None:
         legs = [{"destination": destination, "units": units, **leg_keys}]
-    data = {"order_id": str(order.id), "dispatch_date": "2026-10-05"}
+    from sqlalchemy.orm import object_session
+    db = object_session(order)
+    forwarder = db.scalar(select(Supplier).where(Supplier.type == "forwarder"))
+    if forwarder is None:
+        forwarder = add_forwarder(db)
+    data = {"order_id": str(order.id), "dispatch_date": "2026-10-05", "forwarder_id": str(forwarder.id)}
     for i, leg in enumerate(legs):
         data.update(leg_fields(i, leg))
     data.update(fields)
@@ -269,7 +274,7 @@ def test_shipment_form_checks(logged_in, db):
         ({"fba_shipment_id": "12345"}, "should start with FBA, like FBA15K2X9QZ1"),
         ({"fba_shipment_id": ""}, "Destination 1 (Amazon UK): enter the FBA shipment ID"),
         ({"tracking": "ok123 <script>"}, "doesn't look like a tracking number"),
-        ({"destination": "mars"}, "Destination 1: choose Amazon UK, Amazon FR or Private UK."),
+        ({"destination": "mars"}, "Destination 1: choose Amazon UK, Amazon FR, Private UK or Other."),
         ({"courier": "pigeon"}, "Destination 1 (Amazon UK): choose a courier."),
         ({"destination": "private_uk", "address": "Somewhere nice"}, "The Private UK address needs a UK postcode."),
         ({"destination": "private_uk", "address": " "}, "Enter the full delivery address for Private UK."),
@@ -414,7 +419,7 @@ def test_receiving_adds_private_uk_units_to_storage_and_suggests_completing(logg
     assert fresh(db, PurchaseOrder, order.id).status == "ready_for_shipment"
 
     # Stock card: Storage 38, Transit 0 (the Amazon shipment is in Amazon's Inbound, not here).
-    html = logged_in.get("/stock").text
+    html = logged_in.get("/stock?view=unmapped").text
     assert re.search(r'leading-tight">Storage</div>\s*<div class="[^"]*">38</div>', html)
     assert ">0</div>" in html.split(f'href="/shipments?sku_id={orange.id}&amp;open=1"')[1].split("</a>")[0]
 

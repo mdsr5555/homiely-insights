@@ -30,20 +30,26 @@ def _products_url(q: str = "", ticked: bool = False, archived: bool = False) -> 
 @router.get("/products")
 def products_page(
     request: Request,
-    user: User = Depends(require("products")),
+    user: User = Depends(require("products.view")),
     q: str = "",
     ticked: bool = False,
     archived: bool = False,
     fbm: bool = False,
     db: Session = Depends(get_db),
 ):
+    params=dict(request.query_params);params['view']='amazon'
+    return RedirectResponse('/catalogue?'+urlencode(params),303)
+
+
+def amazon_listings_page(request,q,ticked,archived,fbm,unlinked,db):
     # FBA SKUs only, unless "Show FBM" is ticked.
     skus = listed_skus(db, search=q, only_ticked=ticked, archived=archived, include_fbm=fbm)
+    if unlinked:skus=[s for s in skus if s.master_variant_id is None]
     stock = stock_by_sku(latest_stock(db, [s.id for s in skus]))
     return templates.TemplateResponse(
         request,
         "products.html",
-        {"skus": skus, "stock": stock, "q": q, "ticked": ticked, "archived": archived, "fbm": fbm},
+        {"skus": skus, "stock": stock, "q": q, "ticked": ticked, "archived": archived, "fbm": fbm,"unlinked":unlinked},
     )
 
 
@@ -59,10 +65,16 @@ def set_show_in_overview(
     sku_id: int,
     show: bool = Form(False),
     db: Session = Depends(get_db),
-    user: User = Depends(require("edit_skus")),
+    user: User = Depends(require("products.archive")),
 ):
     """Saves the "Show in Stock" tick box straight away (htmx). Unticked sends nothing."""
-    _get_child_sku(db, sku_id).show_in_overview = show
+    sku=_get_child_sku(db,sku_id)
+    sku.show_in_overview=show
+    if sku.master_product and sku.master_product.show_in_stock!=show:
+        from app.services import catalogue
+        before=catalogue.snapshot(sku.master_product)
+        sku.master_product.show_in_stock=show;sku.master_product.version+=1
+        catalogue.audit(db,'stock_visibility_changed',user,sku.master_product,before=before,after=catalogue.snapshot(sku.master_product))
     return Response(status_code=204)
 
 
@@ -73,7 +85,7 @@ def set_archived(
     archived: bool = Form(...),
     showing_archived: bool = Form(False),
     db: Session = Depends(get_db),
-    user: User = Depends(require("edit_skus")),
+    user: User = Depends(require("products.archive")),
 ):
     """Archive or restore one SKU. With htmx, the row disappears from the current list."""
     sku = _get_child_sku(db, sku_id)

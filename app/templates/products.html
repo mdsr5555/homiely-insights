@@ -1,22 +1,19 @@
 {% extends "base.html" %}
 {% from "_macros.html" import sku_heading %}
+{% from "_icons.html" import icon %}
 {% block title %}Products · Homiely Insights{% endblock %}
 {% block content %}
-{% set editor = can(me, 'edit_skus') %}
-<h1 class="text-2xl font-semibold mb-1">Products</h1>
-<p class="text-sm text-slate-500 mb-4">
-  {% if archived %}Archived SKUs: hidden from Products and Stock until you restore them.
-  {% elif editor %}Every SKU listed on Amazon. Tick <strong>Show in Stock</strong> to put a SKU on the Stock tab; it saves straight away.
-  {% else %}Every SKU listed on Amazon. You can view them; an administrator chooses what's on the Stock tab.{% endif %}
-</p>
-
+{% set editor = can(me, 'products.archive') %}
+{% include "_products_header.html" %}
+<p class="text-sm text-slate-500 mb-4">Original Amazon listings and inventory. Unlinked listings need a verified Master Product connection.</p>
 {# Works without JavaScript (press Enter); with htmx the list updates as you type. #}
-<form method="get" action="/products" class="flex flex-col sm:flex-row sm:items-center gap-3 mb-4"
-      hx-get="/products" hx-trigger="input changed delay:300ms from:#q, change from:#ticked, change from:#archived, change from:#fbm, submit"
+<form method="get" action="/catalogue" class="flex flex-col sm:flex-row sm:items-center gap-3 mb-4"
+      hx-get="/catalogue" hx-trigger="input changed delay:300ms from:#q, change from:#ticked, change from:#archived, change from:#fbm, change from:#unlinked, submit"
       hx-target="#sku-list" hx-select="#sku-list" hx-swap="outerHTML" hx-push-url="true">
+  <input type="hidden" name="view" value="amazon">
   <input id="q" type="search" name="q" value="{{ q }}" placeholder="Search SKU or title…" autocomplete="off"
          class="w-full sm:flex-1 min-w-0 rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white">
-  <div class="flex flex-wrap gap-x-4 gap-y-2">
+  <div class="flex flex-wrap gap-x-4 gap-y-2"><label class="inline-flex items-center gap-2 text-sm"><input type="checkbox" id="unlinked" name="unlinked" value="true" {{ 'checked' if unlinked }}>Unlinked only</label>
     <label class="inline-flex items-center gap-2 text-sm cursor-pointer select-none">
       <input id="ticked" type="checkbox" name="ticked" value="true" {{ 'checked' if ticked }} class="h-5 w-5 accent-emerald-600">
       Show only ticked
@@ -44,27 +41,28 @@
           <span class="inline-block align-[1px] rounded px-1.5 py-px mr-0.5 text-[10px] font-semibold tracking-wide {{ 'bg-sky-100 text-sky-800' if sku.fulfillment_channel == 'FBA' else 'bg-amber-100 text-amber-800' }}"
                 title="{{ 'Fulfilled by Amazon' if sku.fulfillment_channel == 'FBA' else 'Fulfilled by merchant (us)' }}">{{ sku.fulfillment_channel }}</span>
           {% endif %}
-          ASIN <span class="font-mono">{{ sku.asin or '–' }}</span>
+          {% if sku.master_product %}<a href="/catalogue/{{ sku.master_variant_id }}" class="text-emerald-800 underline">{{ sku.master_product.master_sku }}</a>{% else %}<span class="text-amber-700">Unlinked</span>{% endif %} · ASIN <span class="font-mono">{{ sku.asin or '–' }}</span>
           {% for code, levels in stock.get(sku.id, {}).items() %}
           · {{ code }} available <strong class="text-slate-700 tabular-nums">{{ levels.available|num }}</strong>
           {% else %}
           · no FBA stock
           {% endfor %}
-          {% if not editor and sku.show_in_overview and not archived %}
+          {% if not editor and (sku.master_product.show_in_stock if sku.master_product else sku.show_in_overview) and not archived %}
           · <span class="text-emerald-700">on Stock tab</span>
           {% endif %}
         {% endcall %}
       </div>
 
       {% if editor %}
-      <div class="shrink-0 flex items-center gap-1 sm:gap-2">
+      <div class="shrink-0"><details data-menu class="relative"><summary title="Listing settings" aria-label="Listing settings for {{ sku.seller_sku }}" class="list-none cursor-pointer w-9 h-9 rounded-lg flex items-center justify-center hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-emerald-600">{{ icon('settings','w-4 h-4') }}</summary><div class="absolute right-0 z-20 w-52 rounded-xl border border-slate-200 bg-white shadow-lg p-3 space-y-3">
+        {% if sku.master_variant_id %}<a href="/catalogue/{{ sku.master_variant_id }}#marketplace-connections" class="block text-sm text-emerald-800">Manage Marketplace Links</a>{% else %}<a href="/catalogue?view=review&q={{ sku.seller_sku|urlencode }}" class="block text-sm text-emerald-800">Link to Master Product</a>{% endif %}
         {% if not archived %}
         <label class="flex flex-col sm:flex-row items-center gap-0.5 sm:gap-1.5 text-[11px] sm:text-xs text-slate-600 cursor-pointer select-none">
           <input type="checkbox" name="show" value="true" class="h-6 w-6 accent-emerald-600 sm:order-2"
-                 {{ 'checked' if sku.show_in_overview }}
+                 {{ 'checked' if (sku.master_product.show_in_stock if sku.master_product else sku.show_in_overview) }}
                  hx-post="/skus/{{ sku.id }}/show-in-overview" hx-trigger="change" hx-swap="none"
                  hx-on::after-request="if (!event.detail.successful) { this.checked = !this.checked; alert('Could not save. Please refresh the page and try again.'); }">
-          <span class="text-center leading-tight sm:order-1">Show in<br class="sm:hidden"> Stock</span>
+          <span class="text-center leading-tight sm:order-1">Show in<br class="sm:hidden"> {{ 'Stock' if sku.master_variant_id else 'Overview' }}</span>
         </label>
 
         {# Archive: asks first, in a small window. #}
@@ -97,7 +95,7 @@
           </button>
         </form>
         {% endif %}
-      </div>
+      </div></details></div>
       {% endif %}
     </li>
     {% endfor %}

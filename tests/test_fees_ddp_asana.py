@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import create_engine, select
 
 from app.models import CompanyProfile, DdpDestination, PurchaseOrder
-from app.services import agreement, asana
+from app.services import asana
 from app.services.shipments import ShipmentError, required_fba_id
 
 from .test_legs_activity import AMAZON_FR
@@ -46,7 +46,7 @@ def test_fees_add_to_the_order_total_deposit_and_balance(logged_in, db):
     submit = f"/orders/{order.id}/submit"
     html = logged_in.get(submit).text
     assert 'name="labelling_fee" value="0"' in html and 'name="platform_fee" value="0"' in html
-    assert "Rarely used" in html and "Platform fee (e.g. Alibaba)" in html
+    assert "Rarely used" not in html and "Platform fee" in html
 
     for fields, message in [
         ({"labelling_fee": "-1"}, "Labelling fee can't be negative."),
@@ -70,8 +70,6 @@ def test_fees_add_to_the_order_total_deposit_and_balance(logged_in, db):
     for text in ["Labelling fee", "$25.00", "Platform fee", "$12.50", "$287.50", "$86.25", "$201.25",
                  "Labelling fee: 0 → 25", "Platform fee: 0 → 12.5"]:
         assert text in page, text
-    html = unescape(agreement.agreement_html(order))
-    assert "Labelling fee" in html and "Platform fee" in html and "$287.50" in html and "$250.00" in html
 
 
 def test_fee_lines_only_show_when_above_zero(logged_in, db):
@@ -81,8 +79,6 @@ def test_fee_lines_only_show_when_above_zero(logged_in, db):
     db.commit()
     page = logged_in.get(f"/orders/{order.id}").text
     assert "Platform fee" in page and "Labelling fee" not in page
-    html = agreement.agreement_html(fresh(db, order.id))
-    assert "Platform fee" in html and "Labelling fee" not in html and "$205.00" in html
 
 
 def test_fees_are_locked_for_inventory_managers_after_submission(logged_in, as_manager, as_admin, db):
@@ -90,7 +86,7 @@ def test_fees_are_locked_for_inventory_managers_after_submission(logged_in, as_m
     supplier = add_supplier(db)
     order = make_order(db, supplier, orange, 100)  # in production
     html = as_manager.get(f"/orders/{order.id}/edit").text
-    payments = html.split("<h2 class=\"sm:col-span-2 text-lg font-semibold\">Payments</h2>")[0].rsplit("<fieldset", 1)[1]
+    payments = html.split(">Payments</h2>")[0].rsplit("<fieldset", 1)[1]
     assert payments.lstrip().startswith("disabled")  # the Payments box (with the fees) is read-only
     as_manager.post(f"/orders/{order.id}/edit", data=order_form(supplier, [(orange, 100, "2")], labelling_fee="99"))
     assert fresh(db, order.id).labelling_fee == 0
@@ -152,8 +148,8 @@ def test_ddp_delivery_destinations_are_checked(logged_in, db):
     for text in ["Delivery destinations", FR_FBA_ID, "91090 Lisses", "Hams Hall", "DDP destination 1 (Amazon UK) added (60 units)"]:
         assert text in page, text
     assert "Create shipment" not in page and "FBA ID missing" not in page
-    html = unescape(agreement.agreement_html(order))
-    assert "Deliver, with duties paid, to:" in html and FR_FBA_ID in html and "91090 Lisses" in html and "BPB-2P-O × 60" in html
+    # DDP orders get their own agreement template later.
+    assert "DDP agreement template coming soon" in page
 
 
 def test_ddp_destinations_can_be_changed_by_anyone_until_received(logged_in, as_manager, db):
@@ -279,6 +275,21 @@ def calls(fake, key):
     return [data for k, data, _ in fake.calls if k == key]
 
 
+def test_deposit_date_change_sends_calculated_ready_date_to_asana(logged_in, db, asana_on):
+    orange, *_ = seed(db)
+    supplier = add_supplier(db)
+    order = start_order(logged_in, db, [(orange, 100)])
+    data = order_form(supplier, [(orange, 100, "2.5")], lead_time_days="30")
+    assert logged_in.post(f"/orders/{order.id}/submit", data=data, follow_redirects=False).status_code == 303
+    asana_on.calls.clear()
+    data["deposit_paid_date"] = "10/10/2026"
+    assert logged_in.post(f"/orders/{order.id}/edit", data=data, follow_redirects=False).status_code == 303
+    comments = calls(asana_on, "POST /tasks/task99/stories")
+    assert len(comments) == 1
+    assert "Expected ready: 09/11/2026" in comments[0]["text"]
+    assert "estimated" not in comments[0]["text"]
+
+
 def test_one_asana_task_follows_the_order_to_completion(logged_in, db, asana_on):
     orange, *_ = seed(db)
     supplier = add_supplier(db)
@@ -291,7 +302,7 @@ def test_one_asana_task_follows_the_order_to_completion(logged_in, db, asana_on)
     # Submitted: a comment with the details; the task stays open and moves to In production.
     asana_on.calls.clear()
     logged_in.post(f"/orders/{order.id}/submit", data=order_form(
-        supplier, [(orange, 100, "2.5")], expected_ready_date="2026-12-01", labelling_fee="10"))
+        supplier, [(orange, 100, "2.5")], lead_time_days="57", labelling_fee="10"))
     [comment] = asana_on.comments()
     for text in ["PO-2026-001 submitted and now in production (by Olivia Owner).", "Supplier: Ningbo Bags",
                  "Incoterm: FOB", "- BPB-2P-O × 100 at $2.5 = $250.00", "Labelling fee: $10.00",
@@ -356,16 +367,17 @@ def test_one_asana_task_follows_the_order_to_completion(logged_in, db, asana_on)
     assert "Asana task completed" in [a.message for a in order.activity]
 
 
-def test_cancelling_ticks_the_task_off_and_moving_back_reopens_it(logged_in, db, asana_on):
+def test_cancelling_never_ticks_the_task_off(logged_in, db, asana_on):
     orange, *_ = seed(db)
+    asana_on.sections = [{"gid": "s5", "name": "Cancelled"}, {"gid": "s6", "name": "Done"}]
     order = start_order(logged_in, db, [(orange, 10)])
     asana_on.calls.clear()
     logged_in.post(f"/orders/{order.id}/cancel")
     assert asana_on.comments() == ["PO-2026-001: Finding supplier → Cancelled (by Olivia Owner)."]
-    assert calls(asana_on, "PUT /tasks/task99")[-1]["completed"] is True
-    asana_on.calls.clear()
-    logged_in.post(f"/orders/{order.id}/status", data={"status": "finding_supplier"})  # super admin reopens it
     assert calls(asana_on, "PUT /tasks/task99")[-1]["completed"] is False
+    assert calls(asana_on, "POST /sections/s5/addTask") == [{"task": "task99"}]  # its status's section, not Done
+    assert not calls(asana_on, "POST /sections/s6/addTask")
+    assert "Asana task completed" not in [a.message for a in fresh(db, order.id).activity]
 
 
 def test_asana_comments_that_fail_wait_for_retry(logged_in, db, asana_on):

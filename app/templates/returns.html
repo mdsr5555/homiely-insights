@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% from "_macros.html" import sku_image %}
+{% from "_icons.html" import icon %}
+{% block title %}Returns · Homiely Insights{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold mb-1">Returns</h1>
+<p class="text-sm text-slate-500 mb-4">Amazon customer returns (FBA and FBM) for {{ marketplaces|join(' and ') }}, updated every morning{% if synced_at %} (last {{ synced_at|localtime }}){% endif %}. Return rate = units returned ÷ units sold in the same period. No buyer details are kept.</p>
+
+{# ---------------- Summary cards: one per marketplace ---------------- #}
+<div class="grid gap-3 sm:grid-cols-2 mb-6" id="returns-summary">
+  {% for m in marketplaces %}
+  <section class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4 min-w-0" data-returns-card="{{ m }}">
+    <h2 class="font-semibold mb-2">Amazon {{ m }}</h2>
+    <div class="grid grid-cols-3 gap-2 text-center">
+      {% for c in summary[m] %}
+      <div class="rounded-lg bg-slate-50 px-1 py-2 min-w-0">
+        <div class="text-[11px] text-slate-500">Last {{ c.label }}</div>
+        <div class="text-xl font-semibold tabular-nums">{{ c.returned|num }}</div>
+        <div class="text-xs text-slate-600 tabular-nums">
+          {% if c.rate is not none %}{{ c.rate }}% of {{ c.sold|num }} sold{% elif m not in sales_synced %}rate: no {{ m }} sales synced{% else %}no sales{% endif %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
+</div>
+
+{# ---------------- Filters (the rest of the page follows them) ---------------- #}
+<form method="get" action="/returns" role="search" class="flex flex-wrap items-center gap-2 mb-4"
+      hx-get="/returns" hx-trigger="input changed delay:300ms from:#sku, change, submit"
+      hx-target="#returns-body" hx-select="#returns-body" hx-swap="outerHTML" hx-push-url="true">
+  <label><span class="sr-only">Marketplace</span>
+    <select name="market" class="h-10 rounded-full border border-slate-300 bg-white px-3 text-sm">
+      <option value="">UK and FR</option>
+      {% for m in marketplaces %}<option value="{{ m }}" {{ 'selected' if m == market }}>Amazon {{ m }}</option>{% endfor %}
+    </select></label>
+  <label><span class="sr-only">Period</span>
+    <select name="days" class="h-10 rounded-full border border-slate-300 bg-white px-3 text-sm">
+      {% for value, label in periods.items() %}<option value="{{ value }}" {{ 'selected' if value == days }}>Last {{ label }}</option>{% endfor %}
+    </select></label>
+  <label class="relative flex-1 min-w-[10rem]"><span class="sr-only">SKU or ASIN</span>
+    <span class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-slate-400">{{ icon('search', 'w-4 h-4') }}</span>
+    <input id="sku" type="search" name="sku" value="{{ sku }}" placeholder="SKU or ASIN…" autocomplete="off"
+           class="w-full h-10 rounded-full border border-slate-300 bg-white pl-8 pr-3 text-base sm:text-sm"></label>
+  <label><span class="sr-only">Reason</span>
+    <select name="reason" class="h-10 max-w-[12rem] rounded-full border border-slate-300 bg-white px-3 text-sm">
+      <option value="">Every reason</option>
+      {% for r in reason_choices %}<option value="{{ r }}" {{ 'selected' if r == reason }}>{{ r }}</option>{% endfor %}
+    </select></label>
+  <noscript><button class="h-10 rounded-full border border-slate-300 px-4 text-sm">Apply</button></noscript>
+</form>
+
+<div id="returns-body">
+<div class="grid gap-4 lg:grid-cols-2 mb-6">
+  {# ---------------- Top returned SKUs ---------------- #}
+  <section class="min-w-0 lg:col-span-2" id="top-returned">
+    <h2 class="text-lg font-semibold mb-2">Most returned SKUs</h2>
+    {% if top %}
+    <ul class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100 text-sm">
+      {% for t in top %}
+      <li class="flex items-start gap-3 px-3 sm:px-4 py-2.5">
+        {% if t.sku %}{{ sku_image(t.sku, "w-8 h-8") }}{% else %}<span class="w-8 h-8 shrink-0 rounded-lg bg-slate-100 flex items-center justify-center text-slate-400">{{ icon('undo', 'w-4 h-4') }}</span>{% endif %}
+        <div class="min-w-0 flex-1">
+          {% if t.sku %}<a href="/skus/{{ t.sku.id }}" class="font-mono font-semibold hover:underline break-all">{{ t.seller_sku }}</a>{% else %}<span class="font-mono font-semibold break-all">{{ t.seller_sku }}</span>{% endif %}
+          <div class="text-xs text-slate-600 flex flex-wrap gap-x-3">
+            <span><strong class="tabular-nums">{{ t.returned|num }}</strong> returned</span>
+            <span>{% if t.rate is not none %}<strong class="tabular-nums">{{ t.rate }}%</strong> return rate{% else %}no rate (no sales){% endif %}</span>
+            <span class="min-w-0 break-words">Mostly: {{ t.reason }}</span>
+          </div>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="rounded-xl bg-white border border-slate-200 p-4 text-sm text-slate-500">No returns in this period.</p>
+    {% endif %}
+  </section>
+
+  {# ---------------- Breakdowns (simple bars) ---------------- #}
+  {% for title, items, key in [('Reasons', reasons, 'reasons'), ('Condition (disposition)', dispositions, 'dispositions')] %}
+  <section class="min-w-0" id="breakdown-{{ key }}">
+    <h2 class="text-lg font-semibold mb-2">{{ title }}</h2>
+    {% if items %}
+    <ul class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4 grid gap-2 text-sm">
+      {% for b in items %}
+      <li>
+        <div class="flex justify-between gap-2"><span class="min-w-0 break-words">{{ b.label }}</span><span class="tabular-nums text-slate-600 shrink-0">{{ b.units|num }} · {{ b.share }}%</span></div>
+        <div class="mt-1 h-2 rounded-full bg-slate-100 overflow-hidden" aria-hidden="true"><div class="h-full rounded-full {{ 'bg-red-400' if key == 'reasons' else 'bg-sky-400' }}" style="width: {{ [b.share, 1]|max }}%"></div></div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="rounded-xl bg-white border border-slate-200 p-4 text-sm text-slate-500">Nothing to show.</p>
+    {% endif %}
+  </section>
+  {% endfor %}
+</div>
+
+{# ---------------- The returns themselves ---------------- #}
+<section id="returns-list">
+  <h2 class="text-lg font-semibold mb-2">Returns <span class="text-sm font-normal text-slate-500">({{ total_rows|num }}{% if total_rows > rows|length %}, newest {{ rows|length }} shown{% endif %})</span></h2>
+  {% if rows %}
+  <ul class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100 text-sm">
+    {% for r in rows %}
+    <li class="px-3 sm:px-4 py-2.5" data-return-row>
+      <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+        <span class="tabular-nums text-slate-500">{{ r.return_date|shortdate }}</span>
+        <span class="rounded-full bg-slate-100 px-1.5 text-[11px]">{{ r.marketplace }} · {{ r.channel|upper }}</span>
+        {% if r.sku_id %}<a href="/skus/{{ r.sku_id }}" class="font-mono font-semibold hover:underline break-all">{{ r.seller_sku }}</a>{% else %}<span class="font-mono font-semibold break-all">{{ r.seller_sku }}</span>{% endif %}
+        <span class="tabular-nums">× {{ r.quantity }}</span>
+      </div>
+      <div class="text-xs text-slate-600 mt-0.5 break-words">
+        {{ reason_label(r.reason) }} · {{ disposition_label(r.disposition) }}{% if r.status %} · {{ r.status }}{% endif %}
+      </div>
+      {% if r.comment %}<p class="text-xs text-slate-700 mt-0.5 italic break-words">“{{ r.comment }}”</p>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="rounded-xl bg-white border border-slate-200 p-4 text-sm text-slate-500">No returns match.</p>
+  {% endif %}
+</section>
+</div>
+{% endblock %}

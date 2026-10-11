@@ -1,0 +1,218 @@
+"""Admin eBay connection/sync controls and explicit, audited product mappings."""
+import secrets
+import json
+from datetime import UTC, datetime, timedelta
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi.responses import RedirectResponse
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session, selectinload
+from app.auth import require
+from app.config import get_settings
+from app.db import get_db
+from app.ebay_models import EbayAccount, EbayListing, EbayVariation, EbayMapping, EbaySyncRun, EbayOrderLine, EbayConfiguration
+from app.models import ProductVariant
+from app.services import ebay as service, catalogue, idempotency
+from app.templating import templates, flash
+
+router=APIRouter(prefix='/ebay',dependencies=[Depends(require('products.view'))])
+manage=require('products.map_listings')
+
+@router.get('/setup')
+def setup(request:Request,db:Session=Depends(get_db),user=Depends(manage)):
+    request.session['ebay_setup_nonce']=secrets.token_urlsafe(32)
+    ready=True
+    try:
+        service.cipher();config=service.configuration(db)
+    except service.EbayError as exc:
+        ready=False;config=get_settings()
+        if str(exc)==service.PRODUCTION_KEYSET_ELSEWHERE:flash(request,str(exc))
+    return templates.TemplateResponse(request,'ebay_setup.html',dict(
+        nonce=request.session['ebay_setup_nonce'],encryption_ready=ready,
+        ebay_environment=config.ebay_environment,configured=config.ebay_configured,
+        saved_client=bool(config.ebay_client_id.get_secret_value()),
+        saved_secret=bool(config.ebay_client_secret.get_secret_value()),saved_runame=bool(config.ebay_oauth_runame),
+        server_configured=bool(get_settings().ebay_client_id.get_secret_value()),
+        accounts=list(db.scalars(select(EbayAccount)))))
+
+@router.post('/setup')
+def save_setup(request:Request,client_id:str=Form(''),client_secret:str=Form(''),runame:str=Form(''),environment:str=Form('sandbox'),nonce:str=Form(''),db:Session=Depends(get_db),user=Depends(manage)):
+    if get_settings().ebay_client_id.get_secret_value():
+        raise HTTPException(400,'Developer credentials are managed through the server environment.')
+    if request.url.scheme!='https':raise HTTPException(400,'Use the secure HTTPS application address to save eBay configuration.')
+    expected=request.session.pop('ebay_setup_nonce','')
+    if not expected or not secrets.compare_digest(expected,nonce):raise HTTPException(400,'Setup expired. Open eBay setup again.')
+    if idempotency.claim(db,nonce,user,'ebay_setup'):
+        raise HTTPException(400,'Setup was already submitted. Open eBay setup again.')
+    idempotency.done(db,nonce,'/ebay/setup');db.commit()
+    try:
+        service.cipher();old=service._configuration(db)  # may be a refused production keyset: replacing it is allowed
+        data=dict(client_id=client_id.strip() or old.ebay_client_id.get_secret_value(),
+            client_secret=client_secret.strip() or old.ebay_client_secret.get_secret_value(),
+            runame=runame.strip() or old.ebay_oauth_runame,environment=environment)
+        for key,label in [('client_id','eBay Client ID'),('client_secret','eBay Client Secret'),('runame','eBay RuName')]:
+            if not data[key]:raise service.EbayError(label+' is required.')
+            if len(data[key])>2000:raise service.EbayError(label+' is too long.')
+        if environment not in ('sandbox','production'):raise service.EbayError('Choose Production or Sandbox.')
+        if environment=='production' and not get_settings().is_prod:raise service.EbayError(service.PRODUCTION_KEYSET_ELSEWHERE)
+        changed=(data['client_id']!=old.ebay_client_id.get_secret_value() or data['client_secret']!=old.ebay_client_secret.get_secret_value() or data['environment']!=old.ebay_environment or data['runame']!=old.ebay_oauth_runame)
+        row=db.get(EbayConfiguration,1)
+        if row is None:row=EbayConfiguration(id=1);db.add(row)
+        row.credentials=service.seal(data);row.updated_at=datetime.now(UTC)
+        if changed:
+            for account in db.scalars(select(EbayAccount).with_for_update()):
+                account.tokens='';account.status='reconnect_required'
+            for run in db.scalars(select(EbaySyncRun).where(EbaySyncRun.status.in_(['queued','running']))):
+                run.status='failed';run.error='Developer configuration changed. Reconnect before syncing.';run.finished_at=datetime.now(UTC)
+        catalogue.audit(db,'ebay_configuration_updated',user,None,None,{},dict(environment=environment),None)
+        db.commit();flash(request,'Developer configuration saved securely. Continue with seller authorisation.')
+    except service.EbayError as exc:
+        db.rollback();flash(request,str(exc))
+    return RedirectResponse('/ebay/setup',303)
+
+@router.post('/{account_id}/disconnect')
+def disconnect(request:Request,account_id:int,form_token:str=Form(''),db:Session=Depends(get_db),user=Depends(manage)):
+    account=db.scalar(select(EbayAccount).where(EbayAccount.id==account_id).with_for_update())
+    if account is None:raise HTTPException(404)
+    if result:=idempotency.claim(db,form_token,user,'ebay_disconnect'):return RedirectResponse(result,303)
+    account.tokens='';account.status='disconnected'
+    for run in db.scalars(select(EbaySyncRun).where(EbaySyncRun.account_id==account_id,EbaySyncRun.status.in_(['queued','running']))):
+        run.status='failed';run.error='Account disconnected.';run.finished_at=datetime.now(UTC)
+    catalogue.audit(db,'ebay_disconnected',user,None,None,{},dict(account_id=account.id),None)
+    idempotency.done(db,form_token,'/ebay');flash(request,'eBay account disconnected. Stored history and mappings are preserved.')
+    return RedirectResponse('/ebay',303)
+
+@router.get('')
+def page(request:Request,q:str='',linked:str='',status:str='active',page:int=1,db:Session=Depends(get_db)):
+    q=q[:200]
+    try:configured=service.configuration(db).ebay_configured
+    except service.EbayError as exc:
+        configured=False;flash(request,str(exc) if str(exc)==service.PRODUCTION_KEYSET_ELSEWHERE else 'Secure eBay configuration needs attention. Open connection setup.')
+    statement=select(EbayVariation).join(EbayListing).outerjoin(EbayMapping)
+    if q:statement=statement.where(or_(EbayListing.item_id.icontains(q,autoescape=True),EbayListing.title.icontains(q,autoescape=True),EbayVariation.sku.icontains(q,autoescape=True),EbayVariation.attributes.icontains(q,autoescape=True)))
+    if linked=='yes':statement=statement.where(EbayMapping.product_id.is_not(None))
+    elif linked=='no':statement=statement.where(EbayMapping.product_id.is_(None))
+    if status=='active':statement=statement.where(EbayListing.status=='active',EbayVariation.active.is_(True))
+    elif status=='history':statement=statement.where(or_(EbayListing.status!='active',EbayVariation.active.is_(False)))
+    elif status:statement=statement.where(EbayListing.status==status)
+    filtered=statement.subquery()
+    count=db.scalar(select(func.count()).select_from(filtered)) or 0
+    listing_count=db.scalar(select(func.count(func.distinct(filtered.c.listing_id)))) or 0
+    pages=max(1,(count+24)//25);page=min(max(page,1),pages)
+    rows=list(db.scalars(statement.options(selectinload(EbayVariation.listing),selectinload(EbayVariation.mapping).selectinload(EbayMapping.product)).order_by(EbayListing.item_id,EbayVariation.id).offset((page-1)*25).limit(25)))
+    return templates.TemplateResponse(request,'ebay.html',dict(rows=rows,count=count,listing_count=listing_count,page=page,pages=pages,q=q,linked=linked,status=status,
+        accounts=list(db.scalars(select(EbayAccount))),configured=configured,
+        connection_error=bool(request.session.get('ebay_connection_error')),
+        key_hash=service.key_hash(service.configuration(db)) if configured else None,
+        pending={(r.account_id,r.kind) for r in db.scalars(select(EbaySyncRun).where(EbaySyncRun.status.in_(['queued','running'])))},
+        runs=list(db.scalars(select(EbaySyncRun).order_by(EbaySyncRun.id.desc()).limit(10))),
+        summaries={r.id:json.loads(r.summary or '{}') for r in db.scalars(select(EbaySyncRun).where(EbaySyncRun.summary.is_not(None)).order_by(EbaySyncRun.id.desc()).limit(10))},
+        mapped=db.scalar(select(func.count()).select_from(EbayMapping).join(EbayVariation).join(EbayListing).where(EbayListing.status=='active',EbayVariation.active.is_(True),EbayMapping.product_id.is_not(None))),
+        unmapped=db.scalar(select(func.count()).select_from(EbayMapping).join(EbayVariation).join(EbayListing).where(EbayListing.status=='active',EbayVariation.active.is_(True),EbayMapping.product_id.is_(None))),
+        ambiguous=list(db.scalars(select(EbayOrderLine).where(EbayOrderLine.ambiguous.is_(True)).options(selectinload(EbayOrderLine.order)).limit(25))),
+        products=list(db.scalars(select(ProductVariant).where(ProductVariant.status!='archived').order_by(ProductVariant.master_sku)))))
+
+@router.post('/connect')
+def connect(request:Request,account_id:int=Form(0),same_seller:bool=Form(False),new_seller:bool=Form(False),db:Session=Depends(get_db),user=Depends(manage)):
+    config=service.configuration(db)
+    if '://' in config.ebay_redirect_uri and config.ebay_redirect_uri!=str(request.base_url).rstrip('/')+'/ebay/callback':
+        flash(request,'OAuth callback mismatch. Configure EBAY_REDIRECT_URI for this HTTPS application address.')
+        return RedirectResponse('/ebay',303)
+    if account_id:
+        account=db.get(EbayAccount,account_id)
+        if account is None:raise HTTPException(404)
+        if not same_seller:raise HTTPException(400,'Confirm you will authorise the same seller to preserve its history.')
+        if account.environment!=config.ebay_environment:raise HTTPException(400,'Reconnect using the original account environment.')
+    elif db.scalar(select(EbayAccount.id).limit(1)) and not new_seller:
+        raise HTTPException(400,'Select an existing connection to reconnect, or explicitly choose a different seller.')
+    state=secrets.token_urlsafe(32)
+    try:url=service.authorization_url(state,db)
+    except service.EbayError as exc:
+        flash(request,str(exc));return RedirectResponse('/ebay',303)
+    request.session['ebay_oauth']={'state':state,'expires':(datetime.now(UTC)+timedelta(minutes=10)).timestamp(),'user':user.id,'environment':config.ebay_environment,'account_id':account_id,'key_hash':service.key_hash(config)}
+    return RedirectResponse(url,303)
+
+@router.get('/callback')
+def callback(request:Request,code:str='',state:str='',error:str='',db:Session=Depends(get_db),user=Depends(manage)):
+    expected=request.session.pop('ebay_oauth',None)
+    if not expected or expected['user']!=user.id or expected['expires']<datetime.now(UTC).timestamp() or not secrets.compare_digest(state,expected['state']):
+        raise HTTPException(400,'eBay authorisation expired or invalid. Start the connection again.')
+    if error or not code:
+        flash(request,'eBay connection was cancelled.');return RedirectResponse('/ebay',303)
+    # Signed cookies can be replayed; consume the nonce on the server as well.
+    if idempotency.claim(db,expected['state'],user,'ebay_oauth'):
+        raise HTTPException(400,'eBay authorisation was already used. Start the connection again.')
+    idempotency.done(db,expected['state'],'/ebay');db.commit()
+    try:
+        config=service.configuration(db)
+        if expected['environment']!=config.ebay_environment or expected.get('key_hash')!=service.key_hash(config):raise service.EbayError('eBay configuration changed. Start authorisation again.')
+        tokens=service.token_grant(expected['environment'],dict(grant_type='authorization_code',code=code,redirect_uri=config.ebay_oauth_runame),db=db)
+        if not tokens.get('access_token') or not tokens.get('refresh_token'):raise service.EbayError('eBay did not return seller OAuth credentials. Start authorisation again.')
+        temp=EbayAccount(environment=expected['environment'],tokens=service.seal(tokens),token_expires=datetime.now(UTC)+timedelta(seconds=int(tokens['expires_in'])))
+        service.Client(db,temp,attempts=1).verify_seller()
+        account=db.get(EbayAccount,expected['account_id']) if expected['account_id'] else None
+        if expected['account_id'] and account is None:raise service.EbayError('The selected connection no longer exists.')
+        if account is None:account=EbayAccount();db.add(account)
+        account.developer_key_hash=expected['key_hash']
+        account.tokens=temp.tokens;account.token_expires=temp.token_expires;account.environment=temp.environment;account.status='connected';account.scopes=service.SCOPES
+        db.flush()
+        service.enqueue(db,account,'listings');service.enqueue(db,account,'sales')
+        catalogue.audit(db,'ebay_connected',user,None,None,{},dict(account_id=account.id),None)
+        flash(request,'eBay account connected. Listings and available sales history have been queued automatically.')
+        request.session.pop('ebay_connection_error',None)
+    except service.EbayError as exc:
+        db.rollback();request.session['ebay_connection_error']=True;flash(request,str(exc))
+    return RedirectResponse('/ebay',303)
+
+@router.post('/{account_id}/sync')
+def queue(request:Request,account_id:int,kind:str=Form(''),form_token:str=Form(''),db:Session=Depends(get_db),user=Depends(manage)):
+    account=db.scalar(select(EbayAccount).where(EbayAccount.id==account_id).with_for_update())
+    if account is None:raise HTTPException(404)
+    if kind=='backfill':kind='sales'  # Old forms resume automatically instead of restarting history.
+    if kind not in ('listings','sales'):raise HTTPException(400,'Choose listings or sales.')
+    if account.status!='connected':raise HTTPException(400,'Reconnect the eBay account first.')
+    if account.developer_key_hash and account.developer_key_hash!=service.key_hash(service.configuration(db)):
+        raise HTTPException(400,'Developer keyset changed. Reconnect this eBay account before syncing.')
+    if result:=idempotency.claim(db,form_token,user,'ebay_sync'):return RedirectResponse(result,303)
+    _,created=service.enqueue(db,account,kind)
+    flash(request,'eBay sync queued. The worker will process it shortly.' if created else 'This eBay sync is already queued or running.')
+    idempotency.done(db,form_token,'/ebay');return RedirectResponse('/ebay',303)
+
+@router.post('/variations/{variation_id}/map')
+def mapping(request:Request,variation_id:int,product_id:str=Form(''),reason:str=Form(''),form_token:str=Form(''),db:Session=Depends(get_db),user=Depends(manage)):
+    variation=db.scalar(select(EbayVariation).where(EbayVariation.id==variation_id).with_for_update())
+    if variation is None:raise HTTPException(404)
+    product=db.get(ProductVariant,int(product_id)) if product_id.isdigit() else None
+    if product_id and (product is None or product.status=='archived'):raise HTTPException(400,'Choose an available master product.')
+    mapping=variation.mapping
+    if mapping is None:mapping=EbayMapping(variation_id=variation.id);db.add(mapping)
+    if variation.mapping_conflicts and not reason.strip():raise HTTPException(400,'Explain how the conflicting mappings were resolved.')
+    if mapping.product_id and mapping.product_id!=(product.id if product else None) and not reason.strip():raise HTTPException(400,'Explain why this mapping is changed or removed.')
+    if result:=idempotency.claim(db,form_token,user,'ebay_mapping'):return RedirectResponse(result,303)
+    before=dict(product_id=mapping.product_id,conflicts=variation.mapping_conflicts)
+    variation.mapping_conflicts=None
+    mapping.product=product;mapping.status='confirmed' if product else 'unmapped';mapping.updated_by=user.id
+    catalogue.audit(db,'ebay_mapping_changed',user,product,None,before,dict(variation_id=variation.id,product_id=product.id if product else None),reason)
+    idempotency.done(db,form_token,'/ebay');return RedirectResponse('/ebay',303)
+
+@router.post('/lines/{line_id}/reconcile')
+def reconcile(request:Request,line_id:int,cancelled:int=Form(...),refunded:int=Form(...),reason:str=Form(''),db:Session=Depends(get_db),user=Depends(manage)):
+    line=db.scalar(select(EbayOrderLine).where(EbayOrderLine.id==line_id).with_for_update())
+    if line is None:raise HTTPException(404)
+    if not reason.strip() or min(cancelled,refunded)<0 or cancelled+refunded>line.quantity:
+        raise HTTPException(400,'Enter a reason and non-overlapping cancelled/refunded quantities within the sold quantity.')
+    before=dict(cancelled=line.cancelled,refunded=line.refunded,net=line.net)
+    line.cancelled=cancelled;line.refunded=refunded;line.net=line.quantity-cancelled-refunded;line.ambiguous=False;line.reconciled_signature=line.evidence_signature
+    catalogue.audit(db,'ebay_sales_reconciled',user,None,None,before,dict(line_id=line.id,cancelled=cancelled,refunded=refunded,net=line.net),reason)
+    return RedirectResponse('/ebay',303)
+
+
+@router.post('/{account_id}/label')
+def account_label(request:Request,account_id:int,display_name:str=Form(''),form_token:str=Form(''),db:Session=Depends(get_db),user=Depends(manage)):
+    account=db.get(EbayAccount,account_id)
+    if account is None:raise HTTPException(404)
+    if len(display_name.strip())>200:raise HTTPException(400,'Account label must be at most 200 characters.')
+    if result:=idempotency.claim(db,form_token,user,'ebay_label'):return RedirectResponse(result,303)
+    before=dict(display_name=account.display_name)
+    account.display_name=display_name.strip() or None
+    catalogue.audit(db,'ebay_account_label',user,None,None,before,dict(display_name=account.display_name),None)
+    idempotency.done(db,form_token,'/ebay');return RedirectResponse('/ebay',303)

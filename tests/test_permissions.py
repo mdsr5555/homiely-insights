@@ -19,7 +19,7 @@ def test_inventory_manager_is_read_only(as_manager, db):
     orange, *_ = seed(db)
     tick(db, orange)
 
-    nav = as_manager.get("/stock").text
+    nav = as_manager.get("/stock?view=unmapped").text
     assert "Mia Manager" in nav and "Inventory manager" in nav
     assert 'href="/settings"' not in nav  # no Settings tab
     assert "BPB-2P-O" in nav  # can see the Stock tab
@@ -27,7 +27,7 @@ def test_inventory_manager_is_read_only(as_manager, db):
 
     # No Products tab for them, and the server refuses it.
     main_nav = nav.split('aria-label="Main"')[1].split("</nav>")[0]
-    assert 'href="/products"' not in main_nav and 'href="/stock"' in main_nav
+    assert 'href="/catalogue"' not in main_nav and 'href="/stock"' in main_nav
     assert as_manager.get("/products").status_code == 403
     assert as_manager.get("/products", params={"archived": "true"}).status_code == 403
 
@@ -40,7 +40,7 @@ def test_products_tab_is_for_super_admins_and_admins(logged_in, as_admin, db):
     orange, *_ = seed(db)
     for client in (logged_in, as_admin):
         html = client.get("/stock").text
-        assert 'href="/products"' in html.split('aria-label="Main"')[1].split("</nav>")[0]
+        assert 'href="/catalogue"' in html.split('aria-label="Main"')[1].split("</nav>")[0]
         products = client.get("/products")
         assert products.status_code == 200 and "BPB-2P-O" in products.text and "show-in-overview" in products.text
         assert "← Products" in client.get(f"/skus/{orange.id}").text
@@ -53,7 +53,7 @@ def test_inventory_manager_is_blocked_on_the_server(as_manager, db):
     assert "You don't have access" in unescape(as_manager.get("/settings").text)
     assert as_manager.post(f"/skus/{orange.id}/show-in-overview", data={"show": "true"}, headers=htmx).status_code == 403
     assert as_manager.post(f"/skus/{orange.id}/archive", data={"archived": "true"}).status_code == 403
-    assert as_manager.post("/settings/users/invite", data={"name": "X", "email": "x@example.com", "role": "admin"}).status_code == 403
+    assert as_manager.post("/access/users/invite", data={"name": "X", "email": "x@example.com", "role": "admin"}).status_code == 403
     assert as_manager.post("/settings/logo/remove").status_code == 403
     db.expire_all()
     sku = db.get(Sku, orange.id)

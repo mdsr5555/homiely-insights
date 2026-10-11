@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% from "hr/_hr.html" import hr_nav with context %}
+{% block title %}Generate a letter · {{ e.display_name }} · HR Management{% endblock %}
+{% block content %}
+{% set input = "block w-full min-w-0 h-10 rounded-lg border border-slate-300 bg-white px-3 text-base sm:text-sm" %}
+{{ hr_nav('employees') }}
+<a href="/hr/employees/{{ e.id }}" class="text-sm text-slate-500 hover:underline">← {{ e.display_name }}</a>
+<h2 class="text-xl font-semibold mt-2 mb-1">Generate a letter for {{ e.display_name }}</h2>
+<p class="text-sm text-slate-500 mb-4">On company letterhead, signed by the authorised signatory in the Company profile, with a unique reference. Preview first; generating keeps a copy (PDF and Word) on the employee's record. The wording is edited in Templates → HR letters.</p>
+<form method="post" action="/hr/employees/{{ e.id }}/letters" class="rounded-xl bg-white border border-slate-200 p-4 sm:p-5 grid gap-4 max-w-3xl" data-letter-form>
+  <fieldset><legend class="block text-xs font-medium text-slate-600 mb-2">Letter</legend>
+    <div class="grid gap-2 sm:grid-cols-2">
+      {% for key, (title, _, _) in templates.items() %}
+      <label class="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm cursor-pointer has-[:checked]:border-emerald-500 has-[:checked]:bg-emerald-50">
+        <input type="radio" name="template" value="{{ key }}" {{ 'checked' if key == chosen }} class="accent-emerald-600"> {{ title }}</label>
+      {% endfor %}
+    </div></fieldset>
+  <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="include_salary" value="yes" class="w-4 h-4 accent-emerald-600"> Include salary (always included in a salary confirmation)</label>
+  <label class="block"><span class="block text-xs font-medium text-slate-600 mb-1">Addressee (optional, one line each)</span>
+    <textarea name="addressee" rows="3" maxlength="1000" class="{{ input }} h-auto py-2" placeholder="To whom it may concern"></textarea></label>
+  <label class="block"><span class="block text-xs font-medium text-slate-600 mb-1">Purpose (optional)</span>
+    <input name="purpose" maxlength="300" class="{{ input }}" placeholder="e.g. a mortgage application"></label>
+  <div class="flex flex-wrap gap-3">
+    <button formaction="/hr/employees/{{ e.id }}/letters/preview" formtarget="_blank" class="rounded-lg border border-slate-300 px-4 h-10 text-sm hover:bg-slate-50">Preview</button>
+    <button class="rounded-lg bg-emerald-600 text-white font-medium px-5 h-10 hover:bg-emerald-700">Generate PDF and Word</button>
+  </div>
+</form>
+{% endblock %}

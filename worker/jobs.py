@@ -16,6 +16,7 @@ from app.db import session_scope
 from app.models import (
     AMAZON_DESTINATIONS,
     TRANSIT_STATUSES,
+    AmazonReturn,
     DailySales,
     DdpDestination,
     InventorySnapshot,
@@ -25,7 +26,7 @@ from app.models import (
     Sku,
     SyncRun,
 )
-from app.services import amazon, amazon_inbound
+from app.services import amazon, amazon_inbound, returns
 from app.services.shipments import destination_marketplace
 
 log = logging.getLogger(__name__)
@@ -152,7 +153,7 @@ def refresh_catalog(only_unchecked: bool) -> int:
                     sku.gtin, sku.gtin_type = info.gtin, info.gtin_type
                 if info:
                     # Colour and size for the purchase agreement (cleared if Amazon has none).
-                    sku.colour, sku.size = info.colour, info.size
+                    sku.colour, sku.size, sku.material = info.colour, info.size, info.material
                 sku.catalog_checked_at = now
         # Any ASIN that is some SKU's parent is a parent, even if its own lookup failed.
         parents = {s.parent_asin for s in skus if s.parent_asin}
@@ -299,6 +300,15 @@ def _sync_listings() -> int:
     with session_scope() as session:
         _upsert_skus(session, rows, ("asin", "title", "listing_status", "fulfillment_channel"))
     refresh_catalog(only_unchecked=False)
+    # The existing Amazon transaction is committed first. Catalogue mirroring never
+    # alters marketplace listings and cannot roll back or fail the legacy sync.
+    try:
+        from app.services.catalogue import mirror_amazon
+        with session_scope() as session:
+            for marketplace, listings in zip(get_settings().marketplaces, per_marketplace):
+                mirror_amazon(session, listings, marketplace)
+    except Exception as exc:
+        log.warning("Master catalogue mirror skipped (%s)", type(exc).__name__)
     return len(rows)
 
 
@@ -331,6 +341,7 @@ def _store_sales(
         skus = _upsert_skus(
             session, [{"seller_sku": s.seller_sku, "asin": s.asin} for s in sales], (), fill_only=("asin",)
         )
+        previous_identities={(row.sku_id,row.date):row.master_variant_id for row in session.scalars(select(DailySales).where(DailySales.channel=='amazon',DailySales.marketplace==marketplace,DailySales.date>=first_day,DailySales.date<end_day))}
         session.execute(
             delete(DailySales).where(
                 DailySales.channel == "amazon",
@@ -345,6 +356,7 @@ def _store_sales(
                 session.add(
                     DailySales(
                         sku_id=skus[s.seller_sku].id,
+                        master_variant_id=previous_identities.get((skus[s.seller_sku].id,s.day),skus[s.seller_sku].master_variant_id),
                         channel="amazon",
                         marketplace=marketplace,
                         date=s.day,
@@ -355,6 +367,23 @@ def _store_sales(
                     )
                 )
                 rows += 1
+    # Customer-only SKUs can be reviewed even before a listings/inventory report arrives.
+    # This local observation follows the committed sales import and cannot undo it.
+    try:
+        from app.services import catalogue
+        from app.models import MarketplaceListing
+        with session_scope() as session:
+            for sale in {s.seller_sku:s for s in sales if first_day<=s.day<end_day}.values():
+                existing=session.scalar(select(MarketplaceListing.id).where(MarketplaceListing.provider=='amazon',MarketplaceListing.region==marketplace,
+                    MarketplaceListing.seller_account==catalogue.AMAZON_ACCOUNT,MarketplaceListing.listing_key==sale.seller_sku))
+                if existing:continue
+                sku=session.scalar(select(Sku).where(Sku.seller_sku==sale.seller_sku))
+                if sku is None or sku.is_parent or sku.catalogue_only:continue
+                listing=catalogue.upsert_listing(session,dict(provider='amazon',region=marketplace,seller_account=catalogue.AMAZON_ACCOUNT,
+                    marketplace_sku=sale.seller_sku,listing_identifier=sale.asin,title=(sku.title or '')[:500]),observed=True)
+                listing.source_sku_id=sku.id
+    except Exception as exc:
+        log.warning('Customer SKU catalogue observation skipped (%s)',type(exc).__name__)
     return rows
 
 
@@ -445,6 +474,106 @@ def _backfill_sales(
     return rows
 
 
+# ---------------------------------------------------------------- returns
+
+RETURNS_SYNC_DAYS = 45  # returns keep arriving and changing status for weeks: re-read 45 days
+RETURNS_BACKFILL_MONTHS = 12
+
+
+def _store_returns(marketplace: str, channel: str, first_day: date, end_day: date,
+                   rows: list[returns.ReturnRow]) -> int:
+    """Replace this marketplace's and channel's returns for [first_day, end_day) with these.
+    Returns rows written."""
+    with session_scope() as session:
+        matched = returns.match_skus(session, rows)
+        session.execute(delete(AmazonReturn).where(
+            AmazonReturn.marketplace == marketplace, AmazonReturn.channel == channel,
+            AmazonReturn.return_date >= first_day, AmazonReturn.return_date < end_day,
+        ))
+        written = 0
+        for r in rows:
+            if first_day <= r.return_date < end_day:
+                session.add(AmazonReturn(
+                    marketplace=marketplace, channel=channel, return_date=r.return_date,
+                    sku_id=matched.get(r.seller_sku), seller_sku=r.seller_sku, asin=r.asin, quantity=r.quantity,
+                    reason=r.reason, disposition=r.disposition, status=r.status, comment=r.comment,
+                    synced_at=datetime.now(UTC),
+                ))
+                written += 1
+    return written
+
+
+def _sync_returns_range(marketplace: str, first_day: date, end_day: date) -> int:
+    """Both returns reports (FBA, FBM) for local days [first_day, end_day), stored."""
+    tz = get_settings().timezone
+    zone = ZoneInfo(tz)
+    start = datetime.combine(first_day, datetime.min.time(), tzinfo=zone)
+    end = min(datetime.combine(end_day, datetime.min.time(), tzinfo=zone), datetime.now(UTC) - timedelta(minutes=5))
+    written, problems = 0, []
+    for channel, report in returns.REPORTS.items():
+        try:
+            text_ = amazon.fetch_report(marketplace, report, start=start, end=end, empty_if_cancelled=True)
+        except Exception as exc:
+            if channel == "fbm" and "FATAL" in str(exc):
+                # Sellers without FBM listings often get no FBM returns report at all.
+                log.warning("No FBM returns report for %s (%s): skipped", marketplace, exc)
+                continue
+            problems.append(f"{marketplace} {channel.upper()}: {exc}")
+            continue
+        rows = returns.PARSERS[channel](text_, tz)
+        n = _store_returns(marketplace, channel, first_day, end_day, rows)
+        log.info("Returns %s %s %s to %s: %s rows", marketplace, channel.upper(), first_day, end_day - timedelta(days=1), n)
+        written += n
+    if problems:
+        raise RuntimeError("; ".join(problems))
+    return written
+
+
+def _sync_returns() -> int:
+    """The last RETURNS_SYNC_DAYS days, for every RETURNS_MARKETPLACES marketplace."""
+    today = _local_today()
+    written, problems = 0, []
+    for marketplace in get_settings().returns_marketplace_list:
+        try:
+            written += _sync_returns_range(marketplace, today - timedelta(days=RETURNS_SYNC_DAYS), today + timedelta(days=1))
+        except Exception as exc:  # the other marketplace still syncs
+            problems.append(str(exc))
+    if problems:
+        raise RuntimeError("; ".join(problems))
+    return written
+
+
+def _backfill_returns(months: int = RETURNS_BACKFILL_MONTHS, sleep: Callable[[float], None] = time.sleep) -> int:
+    """Load returns going back `months` months (default 12), newest month first, 30 days at
+    a time. Safe to run again: each chunk replaces its days."""
+    months = max(1, min(int(months), 24))
+    today = _local_today()
+    chunks = day_chunks(today - timedelta(days=round(months * 30.5)), today + timedelta(days=1))[::-1]
+    written, problems = 0, []
+    for marketplace in get_settings().returns_marketplace_list:
+        for i, (first_day, end_day) in enumerate(chunks):
+            if i:
+                sleep(BACKFILL_PAUSE_SECONDS)
+            log.info("backfill_returns %s: chunk %s of %s (%s to %s)", marketplace, i + 1, len(chunks),
+                     first_day, end_day - timedelta(days=1))
+            try:
+                written += _sync_returns_range(marketplace, first_day, end_day)
+            except Exception as exc:
+                problems.append(str(exc))
+    print(f"Returns loaded: {written} rows")
+    if problems:
+        raise RuntimeError("; ".join(problems))
+    return written
+
+
+def sync_returns() -> bool:
+    return _run_job("sync_returns", _sync_returns)
+
+
+def backfill_returns(months: int = RETURNS_BACKFILL_MONTHS) -> bool:
+    return _run_job("backfill_returns", lambda: _backfill_returns(months))
+
+
 def sync_inventory() -> bool:
     return _run_job("sync_inventory", _sync_inventory)
 
@@ -494,14 +623,34 @@ JOBS: dict[str, Callable[[], bool]] = {
     "backfill_sales": backfill_sales,  # by hand: up to 5 years, about 1-2 hours
     "sync_inbound": sync_inbound,  # also runs after every sync_inventory
     "sync_fba_shipments": sync_fba_shipments,  # also runs after every sync_inventory
+    "sync_returns": sync_returns,  # daily: the last 45 days of returns (UK and FR)
+    "backfill_returns": backfill_returns,  # by hand: the last 12 months of returns (about an hour)
 }
+
+
+def _finance_jobs() -> dict[str, Callable[[], bool]]:
+    from worker import finance_jobs  # imports this module's _run_job
+
+    return {
+        "sync_finances": finance_jobs.sync_finances,  # daily: the last 7 days of Amazon money data
+        "backfill_finances": finance_jobs.backfill_finances,  # by hand, once: up to 24 months (an hour or two)
+        "sync_settlements": finance_jobs.sync_settlements,  # daily: settlement reports (last 90 days)
+        "sync_fee_estimates": finance_jobs.sync_fee_estimates,  # daily: fee estimates for recent orders
+    }
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     args = sys.argv[1:]
-    if not args or args[0] not in JOBS or (len(args) > 1 and args[0] != "backfill_sales") or len(args) > 2:
-        sys.exit(f"Usage: python -m worker.jobs [{'|'.join(JOBS)}]   (backfill_sales takes an optional number of years, 1-5)")
+    JOBS.update(_finance_jobs())
+    takes_number = ("backfill_sales", "backfill_returns", "backfill_finances")
+    if not args or args[0] not in JOBS or (len(args) > 1 and args[0] not in takes_number) or len(args) > 2:
+        sys.exit(f"Usage: python -m worker.jobs [{'|'.join(JOBS)}]   (backfill_sales takes an optional number of "
+                 "years, 1-5; backfill_returns an optional number of months, default 12; backfill_finances months, default 24)")
     if args[0] == "backfill_sales" and len(args) == 2:
         sys.exit(0 if backfill_sales(int(args[1])) else 1)
+    if args[0] == "backfill_returns" and len(args) == 2:
+        sys.exit(0 if backfill_returns(int(args[1])) else 1)
+    if args[0] == "backfill_finances" and len(args) == 2:
+        sys.exit(0 if JOBS["backfill_finances"](int(args[1])) else 1)
     sys.exit(0 if JOBS[args[0]]() else 1)

@@ -1,0 +1,125 @@
+"""Every permission in the app, in one place: what it allows, its area, and which roles have it.
+
+Pages check these on the server (auth.require) and templates hide the controls (can()); the
+Access Management → Roles & permissions table is drawn from this list, and
+tests/test_access.py checks every route against it for every role. To give a role more or less,
+change its letters here; nothing else checks role names.
+
+Roles, lowest to highest: R read-only, H HR, M inventory manager, A admin, S super admin.
+"""
+from dataclasses import dataclass
+
+# Lowest to highest, as the Roles & permissions table shows them.
+ROLE_ORDER = ("read_only", "hr", "inventory_manager", "admin", "super_admin")
+_LETTERS = {"R": "read_only", "H": "hr", "M": "inventory_manager", "A": "admin", "S": "super_admin"}
+
+
+@dataclass(frozen=True)
+class Permission:
+    name: str
+    area: str
+    description: str
+    roles: frozenset[str]
+    changes: bool  # True: lets someone change something (False: only view)
+
+
+def _p(name: str, area: str, roles: str, description: str, changes: bool = True) -> Permission:
+    return Permission(name, area, description, frozenset(_LETTERS[letter] for letter in roles), changes)
+
+
+CATALOGUE: tuple[Permission, ...] = (
+    _p("overview.view", "Overview", "RMAS", "See the Overview dashboard", changes=False),
+    _p("stock.view", "Stock", "RMAS", "See Stock, In production and each SKU's page and forecast", changes=False),
+    _p("products.view", "Products", "AS", "See Products: the catalogue, listings and eBay", changes=False),
+    _p("products.edit", "Products", "AS", "Add and edit catalogue products and variants, archive and restore them"),
+    _p("products.map_listings", "Products", "AS", "Link marketplace listings to products, import listings, connect eBay"),
+    _p("products.archive", "Products", "AS", "Show SKUs on Overview, archive and unarchive SKUs"),
+    _p("orders.view", "Orders", "RMAS", "See orders, their files and agreements", changes=False),
+    _p("orders.create", "Orders", "MAS", "Create orders"),
+    _p("orders.edit", "Orders", "MAS", "Edit orders, attach files, make agreements, retry Asana"),
+    _p("orders.submit", "Orders", "MAS", "Move to production and submit, mark ready, complete, receive deliveries"),
+    _p("orders.edit_prices_after_submit", "Orders", "AS",
+       "After submission: change prices, currency, supplier, incoterm, deposit and payment dates"),
+    _p("orders.complete_shortfall", "Orders", "AS", "Complete an order although units are missing, with a reason"),
+    _p("orders.remove_attachments", "Orders", "AS", "Remove files attached to orders"),
+    _p("orders.cancel", "Orders", "AS", "Cancel orders"),
+    _p("orders.status_forward", "Orders", "AS", "Change an order's status forwards by hand"),
+    _p("orders.status_backward", "Orders", "S", "Move an order's status backwards, or reopen a cancelled order"),
+    _p("orders.status_override", "Orders", "S", "Change status with \"Override for testing\" (makes a TEST order)"),
+    _p("orders.delete", "Orders", "S", "Delete an order at any status, with its shipments"),
+    _p("shipments.view", "Shipments", "RMAS", "See shipments, tracking, files and agreements", changes=False),
+    _p("shipments.create", "Shipments", "MAS", "Create shipments"),
+    _p("shipments.edit", "Shipments", "MAS", "Edit shipments, tracking and leg status, attach files, make agreements"),
+    _p("shipments.receive", "Shipments", "MAS", "Receive shipment legs into stock"),
+    _p("shipments.remove_attachments", "Shipments", "AS", "Remove files attached to shipments"),
+    _p("shipments.cancel", "Shipments", "AS", "Cancel shipments"),
+    _p("shipments.delete", "Shipments", "S", "Delete shipments"),
+    _p("returns.view", "Returns", "AS", "See Returns", changes=False),
+    _p("reports.pl.view", "Reports", "AS", "See Reports: Amazon Profit & Loss and Product costs, and export them", changes=False),
+    _p("product_costs.edit", "Reports", "AS", "Edit, import and bulk-update product costs"),
+    _p("storage_costs.edit", "Reports", "AS", "Enter the monthly storage costs counted in Profit & Loss"),
+    _p("suppliers.view", "Suppliers & Tags", "RMAS", "See the Suppliers list", changes=False),
+    _p("suppliers.edit", "Suppliers & Tags", "MAS", "Add and edit suppliers"),
+    _p("suppliers.deactivate", "Suppliers & Tags", "AS", "Deactivate and reactivate suppliers"),
+    _p("suppliers.delete", "Suppliers & Tags", "S", "Delete a supplier no order or shipment uses"),
+    _p("tags.view", "Suppliers & Tags", "MAS", "See the Tags page", changes=False),
+    _p("tags.edit", "Suppliers & Tags", "MAS", "Create and edit tags, and tag things"),
+    _p("tags.delete", "Suppliers & Tags", "S", "Delete tags (taken off everything)"),
+    _p("templates.view", "Templates", "AS", "See and preview the agreement and HR letter templates", changes=False),
+    _p("templates.edit", "Templates", "S", "Edit the agreement clauses and HR letter templates"),
+    _p("hr.view", "HR", "HAS", "See HR Management: employees (sensitive values masked), letters issued, access log",
+       changes=False),
+    _p("hr.manage", "HR", "HS", "Add, edit, archive and restore employees; upload and delete documents"),
+    _p("hr.documents", "HR", "HS", "Open employee documents and issued letters"),
+    _p("hr.reveal_sensitive", "HR", "HS", "Reveal masked values (ID numbers, bank details, date of birth); logged"),
+    _p("hr.letters", "HR", "HS", "Generate employer letters for an employee"),
+    _p("payroll.view", "HR", "HAS", "See pay runs and payslips", changes=False),
+    _p("payroll.manage", "HR", "HS", "Create pay runs, edit payslips, adjustments, payslip PDFs and emails, exports"),
+    _p("payroll.approve", "HR", "HS", "Approve and lock pay runs and adjustments"),
+    _p("hr.delete", "HR", "S", "Permanently delete a leaver after the payroll retention period"),
+    _p("access.view", "Users & access", "RHMAS", "See Access Management → Roles & permissions", changes=False),
+    _p("users.manage", "Users & access", "AS", "Invite, rename, change the role of, disable and delete users (not super admins)"),
+    _p("users.manage_super_admins", "Users & access", "S", "Make someone a super admin, and change super admins"),
+    _p("users.reset_passwords", "Users & access", "S", "Act on password reset requests"),
+    _p("settings.manage", "Settings & backups", "S", "Open Settings: logo and Amazon sync status"),
+    _p("company.edit", "Settings & backups", "S", "Edit the Company profile (the buyer on agreements, VAT for reports)"),
+    _p("backups.view", "Settings & backups", "S", "See Settings → Backups"),
+)
+
+AREAS = ("Overview", "Stock", "Products", "Orders", "Shipments", "Returns", "Reports", "Suppliers & Tags",
+         "Templates", "HR", "Users & access", "Settings & backups")
+PERMISSIONS: dict[str, Permission] = {p.name: p for p in CATALOGUE}
+assert len(PERMISSIONS) == len(CATALOGUE) and all(p.area in AREAS for p in CATALOGUE)
+
+
+def role_can(role: str | None, permission: str) -> bool:
+    return role in PERMISSIONS[permission].roles  # KeyError for a misspelt permission, on purpose
+
+
+def changes_anything(role: str | None) -> bool:
+    """False for a role that may only look (read-only): the server then refuses every change."""
+    return any(role in p.roles for p in CATALOGUE if p.changes)
+
+
+def by_area() -> list[tuple[str, list[Permission]]]:
+    return [(area, [p for p in CATALOGUE if p.area == area]) for area in AREAS]
+
+
+# Where each role starts after logging in: the first of these it may open.
+LANDING = (("overview.view", "/"), ("hr.view", "/hr"), ("access.view", "/access"))
+
+
+def landing_page(role: str | None) -> str:
+    return next((path for permission, path in LANDING if role_can(role, permission)), "/help")
+
+
+# One line per role for the Users tab (change role) and the Roles & permissions table.
+ROLE_SUMMARY = {
+    "read_only": "Sees Overview, Stock, Orders, Shipments and Suppliers. Can't change anything.",
+    "hr": "HR Management only: employees, documents, payroll and approval, letters, revealing sensitive values.",
+    "inventory_manager": "Runs orders and shipments (not price changes after submission, cancelling or deleting), "
+                         "adds and edits suppliers and tags.",
+    "admin": "Everything an inventory manager does, plus Returns, Products, Reports, price changes and cancelling, "
+             "HR Management read-only (masked), Templates (view) and managing users other than super admins.",
+    "super_admin": "Everything, including Settings, backups, deleting, and managing super admins.",
+}

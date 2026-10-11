@@ -122,9 +122,14 @@ def order_form(supplier, sku_lines, **header):
     data = {
         "supplier_id": str(supplier.id), "order_date": "2026-10-05", "currency": "USD", "incoterm": "FOB",
         "deposit_type": "percent", "deposit_value": "30",
+        "lead_time_days": "30",
         "line_sku": [str(s.id) for s, _, _ in sku_lines],
         "line_units": [str(u) for _, u, _ in sku_lines],
         "line_price": [str(p) for _, _, p in sku_lines],
+        "line_name": [s.title or "Test product" for s, _, _ in sku_lines],
+        "line_colour": [s.colour or "Natural" for s, _, _ in sku_lines],
+        "line_size": [s.size or "Standard" for s, _, _ in sku_lines],
+        "line_material": [s.material or "Felt" for s, _, _ in sku_lines],
     }
     data.update(header)
     return data
@@ -135,7 +140,8 @@ def make_order(db, supplier, sku, units, status="in_production", shipped=0, year
     order = PurchaseOrder(po_number=format_po_number(year, seq), year=year, seq=seq, supplier_id=supplier.id,
                           order_date=date(year, 10, 1), currency="USD", status=status,
                           expected_ready_date=date(local_today().year, 11, 15))
-    order.lines.append(PurchaseOrderLine(position=0, sku_id=sku.id, units=units, unit_price=2, shipped_units=shipped))
+    order.lines.append(PurchaseOrderLine(position=0, sku_id=sku.id, units=units, unit_price=2, shipped_units=shipped,
+        product_name=sku.title or "Test product", colour=sku.colour or "Natural", size=sku.size or "Standard", material=sku.material or "Felt"))
     db.add(order)
     db.commit()
     return order
@@ -224,6 +230,10 @@ def new_order_form(assignee, sku_lines, **fields):
         "assignee_id": str(assignee.id) if assignee else "",
         "line_sku": [str(s.id) for s, _ in sku_lines],
         "line_units": [str(u) for _, u in sku_lines],
+        "line_name": [s.title or "Test product" for s, _ in sku_lines],
+        "line_colour": [s.colour or "Natural" for s, _ in sku_lines],
+        "line_size": [s.size or "Standard" for s, _ in sku_lines],
+        "line_material": [s.material or "Felt" for s, _ in sku_lines],
     }
     data.update(fields)
     return data
@@ -247,7 +257,8 @@ def po(n):
 def test_new_order_starts_finding_a_supplier(logged_in, db):
     orange, orange_fr, red, *_ = seed(db)
     html = logged_in.get("/orders/new").text
-    assert 'data-value="%d"' % orange.id in html and 'data-value="%d"' % red.id not in html  # active SKUs only
+    # The picker offers master products only, never Amazon channel SKUs (older orders still save theirs).
+    assert 'data-value="%d"' % orange.id not in html and 'data-value="%d"' % red.id not in html
     assert "Olivia Owner (you)" in html and 'name="line_target"' in html and 'name="target_unit_price"' not in html
     assert 'placeholder="DD/MM/YYYY"' in html  # the target date is typed UK-style
     assert 'name="line_price"' not in html and 'name="supplier_id"' not in html  # prices come later
@@ -267,7 +278,7 @@ def test_new_order_starts_finding_a_supplier(logged_in, db):
     for text in [po(1), "Finding supplier", "Move to production", "assigned to", "Olivia Owner", "Retry Asana",
                  "No Asana task", "Target unit price", "Cancel order"]:
         assert text in page, text
-    assert "Download agreement" not in page and "Mark ready for shipment" not in page and "Payments" not in page
+    assert 'href="#agreement"' not in page and "Mark ready for shipment" not in page and "Payments" not in page
 
     assert start_order(logged_in, db, [(orange, 5)]).po_number == po(2)
 
@@ -330,7 +341,7 @@ def test_move_to_production(logged_in, db):
     assert order.status == "in_production" and order.supplier_id == supplier.id and order.currency == "USD"
     assert order.total_units == 140 and order.total_value == Decimal("370")
     assert order.deposit_amount == Decimal("111") and order.balance_amount == Decimal("259")
-    assert order.expected_ready_date is None  # entered on the order (no supplier production days any more)
+    assert order.expected_ready_date == date(2026, 11, 4)  # calculated from the order date plus the required 30-day lead time
     assert order.currency == "USD"  # USD unless changed, whatever the supplier used to default to
     assert [h.to_status for h in order.history] == ["finding_supplier", "in_production"]
     assert [a.filename for a in order.attachments] == ["proforma.pdf"]
@@ -338,7 +349,7 @@ def test_move_to_production(logged_in, db):
     page = unescape(logged_in.get(f"/orders/{order.id}").text)
     for text in ["In production", "Ningbo Bags", "$370.00", "$111.00", "Not paid", "FNSKU labels on every bag",
                  "proforma.pdf", "Finding supplier → ", "Unit price", "Line total",
-                 "Amazon UK 60 · Amazon FR 40 · Private UK 0", "Mark ready for shipment", "Download agreement", "Cancel order"]:
+                 "Amazon UK 60 · Amazon FR 40 · Private UK 0", "Mark ready for shipment", "Supplier Agreement", "Cancel order"]:
         assert text in page, text
     assert "Move to production" not in page
     # It can't be submitted twice.
@@ -354,7 +365,7 @@ def test_submit_needs_supplier_currency_and_prices(logged_in, db):
         (order_form(supplier, [(orange, 10, "")]), "Line 1: enter the unit price."),
         (order_form(supplier, [(orange, 10, "1")], currency=""), "Choose a currency."),
         (order_form(supplier, [(orange, 10, "1")], order_date=""), "Please enter the order date (DD/MM/YYYY)."),
-        (order_form(supplier, [(orange, 10, "1")], supplier_id=""), "Choose a supplier."),
+        (order_form(supplier, [(orange, 10, "1")], supplier_id=""), "Supplier is required before moving this order to Production."),
         (order_form(inactive, [(orange, 10, "1")]), "deactivated"),
         (order_form(supplier, [(orange, 10, "1")], line_uk=["11"]), "Line 1: The planned split (11) is more than the line's 10 units."),
     ]:
@@ -460,7 +471,7 @@ def test_orders_list_search_and_filters(logged_in, db):
 
     html = logged_in.get("/orders").text
     assert html.index("PO-2026-002") < html.index("PO-2026-001")  # newest first
-    assert "$200.00" in html and f"Ready 15/11/{local_today().year}" in html and "In production" in html
+    assert "$200.00" in html and f"Ready ≈ 15/11/{local_today().year}" in html and "In production" in html
     options = html.split('name="status"')[1].split("</select>")[0]
     assert [label for label in ["Finding supplier", "In production", "Ready for shipment", "Shipped", "Completed", "Cancelled", "Draft"]
             if f">{label}</option>" in options] == ["Finding supplier", "In production", "Ready for shipment", "Completed", "Cancelled"]
@@ -499,7 +510,7 @@ def test_production_shows_on_stock_cards_and_counts_in_the_pipeline(logged_in, d
     order = make_order(db, supplier, orange, 100, status="in_production")
     planned = start_order(logged_in, db, [(orange, 500)])  # finding a supplier: not counted
 
-    html = logged_in.get("/stock").text
+    html = logged_in.get("/stock?view=unmapped").text
     box = html.split(f'href="/orders?sku_id={orange.id}&amp;open=1"')[1].split("</a>")[0]
     assert ">100</div>" in box
 
@@ -507,7 +518,7 @@ def test_production_shows_on_stock_cards_and_counts_in_the_pipeline(logged_in, d
     assert "Based on 1,334 units" in page  # 1,234 at Amazon + 100 in production (not the 500 planned)
     open_orders = page.split('id="open-orders"')[1].split("</section>")[0]
     assert f'href="/orders/{order.id}"' in open_orders and "100 units" in open_orders
-    assert "In production" in open_orders and f"Ready 15/11/{local_today().year}" in open_orders
+    assert "In production" in open_orders and f"Ready ≈ 15/11/{local_today().year}" in open_orders
     assert f'href="/orders/{planned.id}"' in open_orders and "Planned (finding supplier)" in open_orders
 
     linked = logged_in.get("/orders", params={"sku_id": orange.id, "open": "true"}).text
@@ -526,7 +537,7 @@ def test_inventory_managers_run_any_order_but_not_its_money_or_deletes(as_manage
     html = as_manager.get("/orders").text
     assert "PO-2026-001" in html and 'href="/orders/new"' in html  # anyone can start an order
     page = as_manager.get(f"/orders/{in_production.id}").text
-    assert "Mark ready for shipment" in page and f"/orders/{in_production.id}/edit" in page and "Attach</button>" in page
+    assert "Mark ready for shipment" in page and f"/orders/{in_production.id}/edit" in page and " Upload</button>" in page
     assert "Cancel order" not in page and "status-dialog" not in page and "delete-dialog" not in page
     assert "Move to production" in as_manager.get(f"/orders/{others.id}").text  # any order, not only theirs
 

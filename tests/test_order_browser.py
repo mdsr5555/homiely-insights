@@ -1,0 +1,295 @@
+"""Optional real-browser checks: BROWSER_TESTS=1, pip install playwright and a browser.
+
+Set HOMIELY_BROWSER_PATH to an existing Chrome/Chromium executable, or run
+playwright install chromium. All app requests use the isolated TestClient database.
+"""
+import os
+
+import pytest
+
+pytestmark = pytest.mark.skipif(os.environ.get("BROWSER_TESTS") != "1", reason="optional browser checks")
+
+
+@pytest.fixture
+def browser_page(logged_in):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=os.environ.get("HOMIELY_BROWSER_PATH"))
+        page = browser.new_page(viewport={"width": 360, "height": 800})
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+
+        def serve(route):
+            request = route.request
+            response = logged_in.request(request.method, request.url.replace("http://localhost", ""),
+                                         content=request.post_data_buffer, headers=request.headers)
+            headers = {k: v for k, v in response.headers.items() if k not in ("content-length", "content-encoding")}
+            route.fulfill(status=response.status_code, headers=headers, body=response.content)
+
+        page.route("http://localhost/**", serve)
+        yield page
+        assert not errors, errors
+        browser.close()
+
+
+def test_upload_selection_removal_validation_and_progress(browser_page, db):
+    from .test_orders import PNG
+    from .test_supplier_agreement import bread_baskets
+
+    order = bread_baskets(db)
+    page = browser_page
+    page.goto(f"http://localhost/orders/{order.id}")
+    assert page.locator('#drop-zone .text-red-600').count()==0
+    page.locator("#upload-input").set_input_files([
+        {"name": "label.png", "mimeType": "image/png", "buffer": PNG},
+        {"name": "other.png", "mimeType": "image/png", "buffer": PNG},
+    ])
+    assert page.locator("#upload-list li").count() == 2
+    page.evaluate("""bytes => {
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([new Uint8Array(bytes)], 'dragged.png', {type: 'image/png'}));
+        document.getElementById('drop-zone').dispatchEvent(new DragEvent('drop', {dataTransfer: transfer, bubbles: true}));
+    }""", list(PNG))
+    assert page.locator("#upload-list li").count() == 3
+    page.get_by_role("button", name="Remove dragged.png", exact=True).click()
+    page.get_by_role("button", name="Remove other.png", exact=True).click()
+    assert page.locator("#upload-list li").count() == 1
+    with page.expect_request("**/attachments"):
+        page.locator("#upload-button").click()
+    page.wait_for_selector("[data-attachment]")
+    assert page.locator("[data-attachment]").count() == 1
+    assert "label.png" in page.locator("[data-attachment]").inner_text()
+    # A valid extension with invalid contents is rejected by the server, preserving selection.
+    page.locator("#upload-input").set_input_files({"name": "fake.pdf", "mimeType": "application/pdf", "buffer": b"bad"})
+    page.locator("#upload-button").click()
+    page.wait_for_function("document.getElementById('upload-problem').textContent.includes(\"isn't a PDF\")")
+    assert page.locator("#upload-list li").count() == 1
+    assert page.locator("#upload-button").is_enabled()
+    page.locator("#upload-input").set_input_files({"name": "bad.exe", "mimeType": "application/octet-stream", "buffer": b"bad"})
+    assert "isn't a PDF, JPG or PNG" in page.locator("#upload-problem").inner_text()
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+def test_ready_preview_and_conditional_delivery(browser_page, db):
+    from .test_supplier_agreement import bread_baskets
+
+    order = bread_baskets(db)
+    page = browser_page
+    page.goto(f"http://localhost/orders/{order.id}/edit")
+    page.locator("#order_date").fill("05/09/2026")
+    page.locator("#lead_time_days").fill("30")
+    assert "≈ 05/10/2026 (estimated, deposit not yet paid)" in page.locator("#ready-preview").inner_text()
+    page.locator("#deposit_paid_date").fill("10/09/2026")
+    assert page.locator("#ready-preview").inner_text() == "10/10/2026"
+    page.locator("#domestic_delivery_days").fill("2-3")
+    page.locator('input[name="free_delivery"][value="no"]').check()
+    assert page.locator("#domestic-field").is_hidden()
+    assert page.locator("#domestic_delivery_days").input_value() == ""
+    page.locator('input[name="free_delivery"][value="yes"]').check()
+    assert page.locator("#domestic-field").is_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+def test_shipment_cost_preview_mobile_and_reference_confirmation(browser_page, db, monkeypatch):
+    from .test_shipments import big_order
+    from app.services import amazon, amazon_reference
+    from types import SimpleNamespace
+
+    order, _, _ = big_order(db)
+    monkeypatch.setattr(amazon, 'fetch_inbound_details', lambda ids, _: {ids[0]: SimpleNamespace(fc_code='BHX4', status='WORKING')})
+    monkeypatch.setattr(amazon_reference, 'lookup', lambda *_: 'API-REFERENCE')
+    page = browser_page
+    page.goto(f'http://localhost/shipments/new?order_id={order.id}')
+    leg = page.locator('[data-leg]').first
+    leg.locator('[data-freight-rate]').fill('5.5')
+    assert 'USD' in leg.locator('[data-freight-result]').inner_text()
+    leg.locator('[data-leg-reference]').fill('MANUAL-REFERENCE')
+    page.on('dialog', lambda dialog: dialog.dismiss())
+    leg.locator('[data-leg-fba]').fill('FBA15K2X9QZ1')
+    leg.locator('[data-fba-lookup]').click()
+    page.wait_for_function("document.querySelector('[data-fba-message]').textContent.includes('reference found')")
+    assert leg.locator('[data-leg-reference]').input_value() == 'MANUAL-REFERENCE'
+    page.locator('[name=pickup_required][value=yes]').check()
+    assert page.locator('[name=origin_address]').is_visible()
+    page.locator('[name=pickup_fee_value]').fill('100')
+    page.locator('[name=platform_fee_type]').select_option('percent')
+    page.locator('[name=platform_fee_value]').fill('3')
+    assert '% of total freight' in page.locator('[data-platform-amount]').inner_text()
+    page.locator('[name=pickup_required][value=no]').check()
+    # No pickup: both fields hidden and cleared, and the fee leaves the totals.
+    assert page.locator('[name=origin_address]').is_hidden() and page.locator('[name=pickup_fee_value]').is_hidden()
+    assert page.locator('[name=pickup_fee_value]').input_value() == '0' and page.locator('[name=origin_address]').input_value() == ''
+    assert page.locator('[data-summary-pickup]').is_hidden()
+    assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+
+
+def test_refined_weights_inheritance_and_attributes_desktop_mobile(browser_page, db):
+    from .test_shipments import big_order
+
+    page=browser_page
+    order,sku,_=big_order(db)
+    sku.material='Rattan';sku.colour='Natural';sku.size='Large';db.commit()
+    from sqlalchemy import select
+    from app.models import Sku
+    from .test_simple_catalogue import product
+    master=product(db,'RATTAN-L',name='Rattan basket',material='Rattan',colour='Natural',size='Large')
+    local=db.scalar(select(Sku).where(Sku.catalogue_only.is_(True),Sku.master_variant_id==master.id))
+    page.goto('http://localhost/orders/new')
+    page.locator('[data-picker-button]').first.click()
+    page.locator(f'[data-value="{local.id}"]').first.click()
+    for name in ['name','material','colour','size']:
+        assert page.locator(f'[name=line_{name}]').count()==0
+    page.goto(f'http://localhost/orders/{order.id}/edit')
+    assert page.locator('[name=line_material]').evaluate_all('(fields)=>fields.every(field=>field.required)')
+    for width in [360,1280]:
+        page.set_viewport_size({'width':width,'height':900})
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+    page.goto(f'http://localhost/shipments/new?order_id={order.id}')
+    assert page.locator('[name=transport_mode]:checked').input_value()=='sea'
+    assert page.locator('[name=notes]').count()==0 and page.locator('[name=freight_terms]').count()==0
+    assert page.locator('[data-freight-divisor]').count()==0
+    leg=page.locator('[data-leg]').first
+    method=lambda: leg.locator('[data-freight-method]:checked').input_value()
+    # Sea ÷ 6000: 3 cartons of 60 × 40 × 40 cm = 0.288 m³ = 48 kg, above the 36 kg gross.
+    assert method()=='sea' and leg.locator('[data-cbm]').inner_text()=='0.288 m³'
+    assert leg.locator('[data-freight-override]').input_value()=='48.000'
+    # The destination follows the shipment's mode until it's changed by hand: air ÷ 6000.
+    page.locator('[name=transport_mode][value=air]').check()
+    assert method()=='air' and leg.locator('[data-freight-override]').input_value()=='48.000'
+    leg.locator('[data-carton=weight]').fill('40')
+    assert leg.locator('[data-gross-weight]').inner_text()=='120.000 kg'
+    assert leg.locator('[data-freight-override]').input_value()=='120.000'
+    leg.locator('[data-freight-override]').fill('100')
+    leg.locator('[data-carton=weight]').fill('50')
+    assert leg.locator('[data-freight-override]').input_value()=='100'
+    leg.locator('[data-reset-weight]').click()  # copies the calculated weight back in
+    assert leg.locator('[data-freight-override]').input_value()=='150.000'
+    leg.locator('[data-freight-method][value=rail]').check()
+    assert leg.locator('[data-divisor-note]').inner_text()=='÷ 3,000' and leg.locator('[data-volume-weight]').inner_text()=='96.000 kg'
+    page.locator('[name=transport_mode][value=sea]').check()
+    assert method()=='rail'  # changed by hand: stays
+    leg.locator('[data-leg-destination]').select_option('private_uk')
+    assert leg.locator('[data-leg-reference]').is_hidden()
+    page.locator('[name=payment_choice]').select_option('other')
+    assert page.locator('[name=payment_other]').is_visible()
+    for width in [360,1280]:
+        page.set_viewport_size({'width':width,'height':900})
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+    # Production header fields occupy the same row at desktop width.
+    page.goto(f'http://localhost/orders/{order.id}/edit')
+    boxes=page.locator('form[method=post] > section').first.locator(':scope > div, :scope > label').evaluate_all('(nodes) => nodes.map(n => Math.round(n.getBoundingClientRect().top))')
+    assert len(boxes)==4 and len(set(boxes))==1
+
+
+def test_consolidated_destination_summary_and_pickup_override(browser_page,db):
+    from .test_shipments import big_order
+    order,_,_=big_order(db)
+    order.incoterm='EXW';order.free_delivery_to_forwarder=False;db.commit()
+    page=browser_page;page.goto(f'http://localhost/shipments/new?order_id={order.id}')
+    assert page.locator('[name=pickup_required][value=yes]').is_checked()
+    # Pickup required: the collection address starts as the supplier's address.
+    assert 'Ningbo Bags' in page.locator('[name=origin_address]').input_value() or page.locator('[name=origin_address]').input_value()==''
+    page.locator('[name=transport_mode][value=air]').check()  # ÷ 6000, as these figures assume
+    while page.locator('[data-leg]').count()>1:
+        page.locator('[data-leg]').last.locator('[data-remove-leg]').click()
+    first=page.locator('[data-leg]').first
+    first.locator('[data-freight-rate]').fill('2')
+    page.locator('#add-leg').click()
+    second=page.locator('[data-leg]').nth(1)
+    second.locator('[data-leg-destination]').select_option('private_uk')
+    for key,value in {'count':'2','length':'60','width':'40','height':'50','weight':'10'}.items():
+        second.locator(f'[data-carton={key}]').fill(value)
+    second.locator('[data-freight-rate]').fill('3')
+    page.locator('[name=pickup_fee_value]').fill('10')
+    page.locator('[name=pickup_fee_type]').select_option('percent')
+    page.locator('[name=platform_fee_value]').fill('5')
+    page.locator('[name=platform_fee_type]').select_option('percent')
+    rows=page.locator('[data-summary-destinations] > div')
+    assert rows.count()==2 and 'Amazon UK' in rows.nth(0).inner_text() and 'Private UK' in rows.nth(1).inner_text()
+    assert page.locator('[data-summary-total]').inner_text()=='USD 248.40'
+    first.locator('[data-freight-override]').fill('50')
+    assert page.locator('[data-summary-total]').inner_text()=='USD 253.00'
+    second.locator('[data-remove-leg]').click()
+    assert rows.count()==1 and page.locator('[data-summary-total]').inner_text()=='USD 115.00'
+    page.locator('[name=pickup_required][value=no]').check()
+    assert page.locator('[data-summary-total]').inner_text()=='USD 105.00'  # the 10% pickup fee is gone
+    for width in [360,768,1280]:
+        page.set_viewport_size({'width':width,'height':900})
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+    # The totals sit under the freight cost and payment fields.
+    assert page.locator('[data-card=freight] [data-freight-summary]').count()==1
+
+
+def test_shipment_documents_and_required_forwarder_responsive(browser_page,logged_in,db):
+    from .test_shipments import big_order
+    from .test_refined_forms import refined_form, save
+    page=browser_page;order,sku,_=big_order(db)
+    page.goto(f'http://localhost/shipments/new?order_id={order.id}')
+    forwarder=page.locator('[name=forwarder_id]')
+    assert forwarder.get_attribute('required') is not None
+    assert forwarder.evaluate('(n)=>n.checkValidity()') is False
+    assert forwarder.evaluate('(n)=>n.validationMessage')=='Please select a freight forwarder.'
+    sid=save(logged_in,refined_form(order,sku))
+    page.goto(f'http://localhost/shipments/{sid}')
+    assert page.locator('#attachments').count()==1
+    assert page.get_by_role('button',name='Upload Attachment',exact=True).count()==1
+    page.locator('[name=attachments]').set_input_files([
+        {'name':'signed-agreement.pdf','mimeType':'application/pdf','buffer':b'%PDF-1.4 signed'},
+        {'name':'invoice.pdf','mimeType':'application/pdf','buffer':b'%PDF-1.4 invoice'}])
+    page.get_by_role('button',name='Upload Attachment',exact=True).click()
+    page.wait_for_selector('#attachments li a:text-is("invoice.pdf")')
+    assert page.locator('#attachments li').count()==2
+    for width in [360,768,1280]:
+        page.set_viewport_size({'width':width,'height':900})
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+    # The agreement's checklist is shown; its downloads wait until the details are complete.
+    assert page.locator('[data-agreement-checklist]').count()==1
+    page.on('dialog',lambda dialog:dialog.accept())
+    page.get_by_role('button',name='Delete invoice.pdf',exact=True).click()
+    page.wait_for_function('document.querySelectorAll("#attachments li").length===1')
+
+
+def test_shipment_form_grid_cards_and_mobile_width(browser_page,db):
+    from .test_shipments import big_order
+    order,_,_=big_order(db)
+    page=browser_page
+    page.goto(f'http://localhost/shipments/new?order_id={order.id}')
+    cards=page.locator('[data-card]').evaluate_all('(nodes) => nodes.map(n => n.dataset.card)')
+    assert cards==['basics','transport','destinations','freight']
+    # Add destination sits right under the last destination card, before the freight card.
+    order_of=page.evaluate('''() => { const last=[...document.querySelectorAll('[data-leg]')].pop(), add=document.getElementById('add-leg'),
+        freight=document.querySelector('[data-card=freight]');
+        return [!!(last.compareDocumentPosition(add) & 4), !!(add.compareDocumentPosition(freight) & 4),
+                add.getBoundingClientRect().top - last.getBoundingClientRect().bottom] }''')
+    assert order_of[0] and order_of[1] and 0 <= order_of[2] < 24
+    # Mode is a segmented control: four options in one 40px row, not a dropdown.
+    assert page.locator('select[name=transport_mode]').count()==0
+    assert page.locator('[data-mode-control] label').all_inner_texts()==['Sea','Air','Rail','Truck']
+    page.locator('[data-mode-control] label', has_text='Air').click()
+    assert page.locator('[name=transport_mode]:checked').input_value()=='air'
+    for width in [360,768,1280]:
+        page.set_viewport_size({'width':width,'height':900})
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), width
+        # Every text box, select and the mode control are the same height.
+        heights=page.evaluate('''() => [...document.querySelectorAll(
+            '#shipment-form input:not([type=hidden]):not([type=radio]), #shipment-form select, [data-mode-control]')]
+            .filter(n => n.offsetParent && !n.closest('[data-fees-unit], span.flex'))
+            .map(n => Math.round(n.getBoundingClientRect().height))''')
+        assert set(heights)=={40}, (width,set(heights))
+    page.set_viewport_size({'width':1280,'height':900})
+    def tops(selector):
+        return page.locator(selector).evaluate_all('(nodes) => nodes.map(n => Math.round(n.getBoundingClientRect().top))')
+    # Each card's fields line up on one row at desktop width.
+    assert len(set(tops('[data-card=basics] > .grid > *')))==1
+    assert len(set(tops('[data-card=transport] > .grid > *')))==1
+    leg=page.locator('[data-leg]').first
+    fba=leg.locator('[data-leg-fba]').bounding_box();fc=leg.locator('[data-leg-fc]').bounding_box()
+    address=leg.locator('[data-leg-address]').bounding_box();reference=leg.locator('[data-leg-reference]').bounding_box()
+    assert abs(fba['y']-fc['y'])<1 and fc['x']>fba['x']  # side by side
+    assert address['y']>fc['y'] and abs(address['width']-reference['width'])<1  # full width below
+    header=leg.locator('[data-leg-destination]').bounding_box();remove=leg.locator('[data-remove-leg]').bounding_box()
+    assert abs(header['y']-remove['y'])<1 and remove['x']>header['x']
+    page.set_viewport_size({'width':360,'height':900})
+    fba=leg.locator('[data-leg-fba]').bounding_box();fc=leg.locator('[data-leg-fc]').bounding_box()
+    assert fc['y']>fba['y']  # stacked on a phone

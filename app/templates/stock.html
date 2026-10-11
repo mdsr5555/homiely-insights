@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import sync_status, sku_heading, market, confidence_badge, status_dot, channel_sales_table %}
+{% from "_macros.html" import sync_status, sku_heading, market, confidence_badge, status_dot, channel_sales_table with context %}
 {% from "_icons.html" import icon %}
 {% block title %}Stock · Homiely Insights{% endblock %}
 {% block content %}
@@ -15,20 +15,22 @@
 <div class="min-w-0 rounded-lg bg-slate-50 px-2 py-1.5" title="{{ full }}">{{ inner }}</div>
 {% endif %}
 {%- endmacro %}
-{% set editor = can(me, 'edit_skus') %}
+{% set editor = can(me, 'products.archive') %}
 <div class="flex flex-wrap items-baseline justify-between gap-2 mb-4">
-  <h1 class="text-2xl font-semibold">Stock</h1>
+  <h1 class="text-2xl font-semibold">{{ "Unmapped inventory" if exceptions else "Stock" }}</h1>
   {{ sync_status(sync) }}
 </div>
 
+{% if exceptions %}<p class="text-sm text-amber-800 mb-4">Unmapped marketplace SKUs. Inventory is retained and continues to synchronise. <a href="/stock" class="underline">Back to Stock</a>{% if can(me,'products.map_listings') %} | <a href="/catalogue?view=review" class="underline">Review mappings</a>{% endif %}</p>{% elif unmapped_count %}<p class="text-sm text-amber-800 mb-4"><a href="/stock?view=unmapped" class="underline">{{ unmapped_count }} unmapped inventory SKU(s)</a> need review.</p>{% endif %}
+{% if pool_conflicts %}<p class="text-sm text-red-700 mb-4">{{ pool_conflicts }} shared stock pool(s) have conflicting product mappings. Quantities are counted once; review marketplace links.</p>{% endif %}
 {% if not any_ticked %}
 <div class="rounded-xl bg-white border border-slate-200 p-6 sm:p-8 text-center">
-  <p class="text-lg font-medium mb-1">No SKUs on your Stock tab yet</p>
+  <p class="text-lg font-medium mb-1">No products on your Stock tab yet</p>
   {% if editor %}
-  <p class="text-slate-500 mb-5">Tick the SKUs you want to keep an eye on, and they'll appear here.</p>
-  <a href="/products" class="inline-block rounded-lg bg-emerald-600 text-white px-5 py-3 font-medium hover:bg-emerald-700">Choose SKUs on the Products tab</a>
+  <p class="text-slate-500 mb-5">Enable Show in Stock on the products you want to see.</p>
+  <a href="/catalogue" class="inline-block rounded-lg bg-emerald-600 text-white px-5 py-3 font-medium hover:bg-emerald-700">Choose Products</a>
   {% else %}
-  <p class="text-slate-500">An administrator chooses which SKUs appear here.</p>
+  <p class="text-slate-500">An administrator chooses which products appear here.</p>
   {% endif %}
 </div>
 {% else %}
@@ -38,6 +40,7 @@
 <form method="get" action="/stock" role="search" class="flex items-center gap-2 mb-4"
       hx-get="/stock" hx-trigger="input changed delay:300ms from:#q, change from:#sort, submit"
       hx-target="#stock-cards" hx-select="#stock-cards" hx-swap="outerHTML" hx-push-url="true">
+  {% if exceptions %}<input type="hidden" name="view" value="unmapped">{% endif %}
   <label class="relative flex-1 min-w-0">
     <span class="sr-only">Search</span>
     <span class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-slate-400">{{ icon('search', 'w-4 h-4') }}</span>
@@ -56,7 +59,9 @@
   <noscript><button class="h-10 rounded-full border border-slate-300 px-4 text-sm">Apply</button></noscript>
 </form>
 
+
 <div id="stock-cards">
+{% if ebay_warning %}<p class="text-xs text-amber-800 mb-3">{{ ebay_warning }}</p>{% endif %}
   {% if not cards %}
   <p class="rounded-xl bg-white border border-slate-200 p-6 text-center text-slate-500">No SKUs match. <a href="/stock" class="text-emerald-700 underline">Clear the search</a></p>
   {% endif %}
@@ -67,7 +72,7 @@
     <section class="min-w-0 rounded-xl bg-white border border-slate-200 p-3 sm:p-4 {{ 'opacity-70' if sku.listing_status == 'inactive' }}">
       <div class="flex items-start gap-2 mb-3">
         {% call sku_heading(sku) %}
-          ASIN <span class="font-mono">{{ sku.asin or '–' }}</span>
+          {% if not card.master %}Unmapped | ASIN <span class="font-mono">{{ sku.asin or '–' }}</span>{% endif %}
           {% if sku.fnsku in shared %}
           · <span title="Same barcode (FNSKU), same stock">shares stock with {{ shared[sku.fnsku]|reject('equalto', sku.seller_sku)|join(', ') }}</span>
           {% endif %}
@@ -76,20 +81,22 @@
         <span class="mt-1">{{ status_dot(st, "w-3.5 h-3.5") }}</span>
       </div>
 
+
       {% for code, s in card.stock.items() %}
-      <h3 class="text-xs font-medium text-slate-500 mb-1.5">Stock{% if card.stock|length > 1 %} · {{ market(code) }}{% endif %}</h3>
+      {% if card.stock|length > 1 %}<h3 class="text-xs font-medium text-slate-500 mb-1.5">{{ market(code) }}</h3>{% endif %}
       <div class="grid grid-cols-3 sm:grid-cols-4 gap-1.5 mb-3">
         {{ figure("Avail", "Available", s.available|num, strong=true) }}
         {{ figure("Resv", "Reserved", s.reserved|num) }}
         {{ figure("Inbound", "Inbound: Amazon's own figure (working, shipped and receiving), exactly as Amazon reports it", s.inbound|num) }}
         {{ figure("Unfulf.", "Unfulfillable", s.unfulfillable|num, warn=s.unfulfillable > 0) }}
-        {{ figure("Storage", "In our storage unit (received shipments to Private UK)", card.storage|num, muted=not card.storage) }}
-        {{ figure("Transit", "On their way to our storage unit (Private UK shipment destinations and DDP deliveries), not yet received. Amazon-bound units are in Inbound instead. Click to see the shipments.", card.transit|num, href="/shipments?sku_id=" ~ sku.id ~ "&open=1") }}
-        {{ figure("Production", "On in-production and ready-for-shipment purchase orders, not yet on a shipment destination (or DDP delivery destination). Orders still finding a supplier don't count. Click to see the orders.", card.production|num, href="/orders?sku_id=" ~ sku.id ~ "&open=1") }}
       </div>
       {% endfor %}
-
-      <h3 class="text-xs font-medium text-slate-500 mb-1.5">Forecast ({{ forecast_days }} days)<a href="#forecast-note" class="text-slate-400 no-underline" title="How this is worked out">*</a></h3>
+      <div class="grid grid-cols-3 gap-1.5 mb-3">
+        {{ figure("Storage", "In our storage unit (received shipments to Private UK)", card.storage|num, muted=not card.storage) }}
+        {{ figure("Transit", "On their way to our storage unit (Private UK shipment destinations and DDP deliveries), not yet received. Amazon-bound units are in Inbound instead. Click to see the shipments.", card.transit|num, href=("/shipments?master_product_id=" ~ card.master.id ~ "&open=1") if card.master else ("/shipments?sku_id=" ~ sku.id ~ "&open=1")) }}
+        {{ figure("Production", "On in-production and ready-for-shipment purchase orders, not yet on a shipment destination (or DDP delivery destination). Orders still finding a supplier don't count. Click to see the orders.", card.production|num, href=("/orders?master_product_id=" ~ card.master.id ~ "&open=1") if card.master else ("/orders?sku_id=" ~ sku.id ~ "&open=1")) }}
+      </div>
+      <h3 class="text-xs font-medium text-slate-500 mb-1.5">Forecast ({{ forecast_days }} days)<a href="/help#forecast" class="text-slate-400 no-underline" title="How this is worked out">*</a></h3>
       <div class="flex flex-wrap items-center gap-x-2 gap-y-1 mb-3">
         <span class="text-lg font-semibold tabular-nums">{{ card.forecast.units|num }}</span>
         <span class="text-sm text-slate-600">units expected to sell</span>
@@ -97,16 +104,13 @@
       </div>
 
       <h3 class="text-xs font-medium text-slate-500 mb-1">Units sold</h3>
-      {{ channel_sales_table(sales_by_channel[sku.id]) }}
+      {{ channel_sales_table(card.channel_sales if card.channel_sales is defined else sales_by_channel[sku.id], channel_states) }}
     </section>
     {% endfor %}
   </div>
 </div>
 {% if editor %}
-<p class="text-sm text-slate-500 mt-4"><a href="/products?ticked=true" class="text-emerald-700 underline">Change which SKUs are shown</a></p>
+<p class="text-sm text-slate-500 mt-4"><a href="/catalogue" class="text-emerald-700 underline">Change Show in Stock</a></p>
 {% endif %}
-<div id="forecast-note" class="mt-6 text-xs text-slate-500 leading-relaxed">
-  <span class="font-medium">*</span> {% include "_forecast_note.html" %}
-</div>
 {% endif %}
 {% endblock %}

@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% from "hr/_hr.html" import hr_nav with context %}
+{% from "_dates.html" import date_input %}
+{% block title %}Payroll · HR Management{% endblock %}
+{% block content %}
+{% set input = "block w-full min-w-0 h-10 rounded-lg border border-slate-300 bg-white px-3 text-base sm:text-sm" %}
+{{ hr_nav('payroll') }}
+{% if can(me, 'payroll.manage') %}
+<section class="rounded-xl bg-white border border-slate-200 p-4 sm:p-5 mb-4">
+  <h2 class="text-sm font-semibold mb-1">Run payroll</h2>
+  <p class="text-xs text-slate-500 mb-3">Creates a draft payslip for every active employee paid at that frequency, pre-filled from their last payslip (or their pay details). Check and edit each one, then approve the run to lock them.</p>
+  <form method="post" class="grid gap-3 sm:grid-cols-4 items-end" data-new-run>
+    <label class="block"><span class="block text-xs text-slate-600 mb-1">Frequency</span><select name="frequency" class="{{ input }}" data-frequency>{% for value, text in frequencies.items() %}<option value="{{ value }}">{{ text }}</option>{% endfor %}</select></label>
+    <label class="block" data-monthly><span class="block text-xs text-slate-600 mb-1">Month</span><input type="month" name="month" value="{{ month }}" class="{{ input }}"></label>
+    <label class="block" data-weekly hidden><span class="block text-xs text-slate-600 mb-1">Week starting</span>{{ date_input('week_start', '', input) }}</label>
+    <label class="block"><span class="block text-xs text-slate-600 mb-1">Payment date</span>{{ date_input('payment_date', '', input, required=true) }}</label>
+    <div><button class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-10 hover:bg-emerald-700">Create pay run</button></div>
+  </form>
+</section>
+{% endif %}
+<div class="rounded-xl bg-white border border-slate-200 overflow-x-auto">
+  <table class="w-full text-sm">
+    <thead class="bg-slate-50 text-xs text-slate-600"><tr><th class="text-left font-medium px-3 py-2">Period</th><th class="text-left font-medium px-3 py-2">Paid</th><th class="text-left font-medium px-3 py-2">Payslips</th><th class="text-left font-medium px-3 py-2">Status</th></tr></thead>
+    <tbody class="divide-y divide-slate-100">
+      {% for run in runs %}
+      <tr><td class="px-3 py-2"><a href="/hr/payroll/{{ run.id }}" class="text-emerald-800 font-medium hover:underline">{{ run.label }}</a> <span class="text-xs text-slate-500">{{ run.frequency }}</span></td>
+        <td class="px-3 py-2 tabular-nums">{{ run.payment_date.strftime('%d/%m/%Y') }}</td><td class="px-3 py-2">{{ run.payslips|length }}</td>
+        <td class="px-3 py-2"><span class="rounded-full px-2 py-0.5 text-xs {{ 'bg-emerald-50 text-emerald-800' if run.status == 'approved' else 'bg-amber-50 text-amber-800' }}">{{ 'Approved and locked' if run.status == 'approved' else 'Draft' }}</span></td></tr>
+      {% else %}<tr><td colspan="4" class="px-3 py-6 text-center text-slate-500">No pay runs yet.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+<section id="tax-years" class="rounded-xl bg-white border border-slate-200 p-4 sm:p-5 mt-4 scroll-mt-20" data-tax-years>
+  <h2 class="text-sm font-semibold mb-1">Tax years by country</h2>
+  <p class="text-xs text-slate-500 mb-3">When each country's tax year starts, for year-to-date figures on payslips and the payroll retention period. The countries your employees work in are listed.</p>
+  <form method="post" action="/hr/payroll/tax-years" class="grid gap-2 text-sm">
+    {% for code, name, start, default in tax_years %}
+    <div class="flex flex-wrap items-center gap-2" data-country="{{ code }}">
+      <span class="w-48">{{ name }}</span>
+      {% if can(me, 'payroll.manage') %}
+      <select name="day_{{ code }}" class="h-9 rounded-lg border border-slate-300 bg-white px-2 text-sm" aria-label="{{ name }}: day">{% for d in range(1, 32) %}<option value="{{ d }}" {{ 'selected' if d == start[1] }}>{{ d }}</option>{% endfor %}</select>
+      <select name="month_{{ code }}" class="h-9 rounded-lg border border-slate-300 bg-white px-2 text-sm" aria-label="{{ name }}: month">{% for m in month_names %}<option value="{{ loop.index }}" {{ 'selected' if loop.index == start[0] }}>{{ m }}</option>{% endfor %}</select>
+      {% else %}<span>{{ start[1] }} {{ month_names[start[0] - 1] }}</span>{% endif %}
+      {% if start != default %}<span class="text-xs text-amber-700">changed (usually {{ default[1] }} {{ month_names[default[0] - 1] }})</span>{% endif %}
+    </div>
+    {% endfor %}
+    {% if can(me, 'payroll.manage') %}<div><button class="rounded-lg border border-slate-300 px-3 h-9 text-sm hover:bg-slate-50">Save tax years</button></div>{% endif %}
+  </form>
+</section>
+<script>
+(function () {
+  const form = document.querySelector('[data-new-run]');
+  if (!form) return;
+  const sync = () => { const weekly = form.querySelector('[data-frequency]').value === 'weekly';
+    form.querySelector('[data-weekly]').hidden = !weekly; form.querySelector('[data-monthly]').hidden = weekly; };
+  form.querySelector('[data-frequency]').addEventListener('change', sync); sync();
+})();
+</script>
+{% endblock %}

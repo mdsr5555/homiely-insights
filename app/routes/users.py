@@ -1,4 +1,4 @@
-"""Settings → Users: invite, resend invite, rename, change role, disable/enable, delete.
+"""Access Management → Users: invite, resend invite, rename, change role, disable/enable, delete.
 
 Super admins can do everything; admins can't create, change or disable super admins.
 """
@@ -26,9 +26,9 @@ from app.services.accounts import (
 from app.services.email import EmailError, send_email, smtp_configured
 from app.templating import flash
 
-router = APIRouter(prefix="/settings/users")
+router = APIRouter(prefix="/access/users")
 
-BACK = "/settings#users"
+BACK = "/access/users"
 
 
 def deliver_link(request: Request, user: User, raw_token: str, purpose: str, done: str) -> None:
@@ -77,7 +77,7 @@ def invite(
     role: str = Form(""),
     form_token: str = Form(""),
     db: Session = Depends(get_db),
-    me: User = Depends(require("manage_users")),
+    me: User = Depends(require("users.manage")),
 ):
     if (again := idempotency.claim(db, form_token, me, "user:invite")) is not None:
         flash(request, idempotency.REPEAT_MESSAGE)
@@ -98,7 +98,7 @@ def resend(
     user_id: int,
     request: Request,
     db: Session = Depends(get_db),
-    me: User = Depends(require("manage_users")),
+    me: User = Depends(require("users.manage")),
 ):
     target = _target(db, user_id)
     try:
@@ -116,7 +116,7 @@ def update_role(
     request: Request,
     role: str = Form(""),
     db: Session = Depends(get_db),
-    me: User = Depends(require("manage_users")),
+    me: User = Depends(require("users.manage")),
 ):
     target = _target(db, user_id)
     try:
@@ -133,7 +133,7 @@ def disable(
     user_id: int,
     request: Request,
     db: Session = Depends(get_db),
-    me: User = Depends(require("manage_users")),
+    me: User = Depends(require("users.manage")),
 ):
     target = _target(db, user_id)
     try:
@@ -150,7 +150,7 @@ def enable(
     user_id: int,
     request: Request,
     db: Session = Depends(get_db),
-    me: User = Depends(require("manage_users")),
+    me: User = Depends(require("users.manage")),
 ):
     target = _target(db, user_id)
     try:
@@ -168,7 +168,7 @@ def rename(
     request: Request,
     name: str = Form(""),
     db: Session = Depends(get_db),
-    me: User = Depends(require("manage_users")),
+    me: User = Depends(require("users.manage")),
 ):
     target = _target(db, user_id)
     try:
@@ -185,7 +185,7 @@ def delete(
     user_id: int,
     request: Request,
     db: Session = Depends(get_db),
-    me: User = Depends(require("manage_users")),
+    me: User = Depends(require("users.manage")),
 ):
     target = _target(db, user_id)
     name = target.display_name
@@ -203,7 +203,7 @@ def send_reset_link(
     user_id: int,
     request: Request,
     db: Session = Depends(get_db),
-    me: User = Depends(require("handle_resets")),
+    me: User = Depends(require("users.reset_passwords")),
 ):
     """Super admins: approve a password reset (from the bell's notification)."""
     target = _target(db, user_id)

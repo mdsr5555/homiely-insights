@@ -10,7 +10,7 @@
 {% if not skus %}
 <div class="rounded-xl bg-white border border-slate-200 p-6 sm:p-8 text-center">
   <p class="text-lg font-medium mb-1">Nothing to show yet</p>
-  {% if can(me, 'edit_skus') %}
+  {% if can(me, 'products.archive') %}
   <p class="text-slate-500 mb-5">The Overview covers the SKUs on your Stock tab. Tick the ones you want to keep an eye on.</p>
   <a href="/products" class="inline-block rounded-lg bg-emerald-600 text-white px-5 py-3 font-medium hover:bg-emerald-700">Choose SKUs on the Products tab</a>
   {% else %}
@@ -74,7 +74,6 @@
     <ul class="thin-scroll flex-1 min-h-0 overflow-y-auto divide-y divide-slate-100">
       {% for r in amazon_rows %}
       {% set s = r.shipment %}
-      {% set top = r.issues[0] if r.issues else none %}
       {% set red = r.severity == 1 %}{% set orange = r.severity == 2 %}
       <li class="flex items-start gap-3 px-3 sm:px-4 py-2.5 text-sm" data-amazon-row="{{ s.fba_id }}">
         <span class="w-8 h-8 shrink-0 rounded-lg flex items-center justify-center bg-slate-100 text-slate-600" aria-hidden="true">{{ icon('truck', 'w-4 h-4') }}</span>
@@ -82,17 +81,17 @@
           <div class="flex items-center gap-2 min-w-0">
             <span class="w-2.5 h-2.5 shrink-0 rounded-full {{ 'bg-red-500' if red else ('bg-amber-500' if orange else 'bg-slate-400') }}" aria-hidden="true"></span>
             <a href="{{ r.seller_central_url }}" target="_blank" rel="noopener noreferrer" class="font-mono font-semibold text-emerald-800 underline truncate" title="{{ s.name or '' }}">{{ s.fba_id }}</a>
-            {% if top %}
-            {# The most severe issue's pill, "+N" for the others; tap or hover for the full list. #}
-            <details class="relative ml-auto shrink-0" data-issue-pill>
-              <summary class="list-none cursor-pointer whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium {{ 'bg-red-100 text-red-800' if top.severity == 1 else ('bg-amber-100 text-amber-800' if top.severity == 2 else 'bg-slate-100 text-slate-700') }}"
-                       title="{{ r.issues|map(attribute='text')|join(' · ') }}">{{ top.label or top.text }}{% if r.issues|length > 1 %} +{{ r.issues|length - 1 }}{% endif %}</summary>
-              <ul class="absolute right-0 z-20 mt-1 w-64 max-w-[80vw] rounded-lg border border-slate-200 bg-white shadow-lg p-2 grid gap-1 text-xs">
-                {% for issue in r.issues %}<li class="{{ 'text-red-700' if issue.severity == 1 else ('text-amber-800' if issue.severity == 2 else 'text-slate-700') }}">{{ issue.text }}</li>{% endfor %}
-              </ul>
-            </details>
-            {% endif %}
           </div>
+          {% if r.issues %}
+          {# Every issue its own pill (most serious first); they wrap on a phone. Hover or
+             long-press a pill for the full explanation. #}
+          <ul class="mt-1 flex flex-wrap gap-1" data-issue-pills>
+            {% for issue in r.issues %}
+            <li class="whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium {{ 'bg-red-100 text-red-800' if issue.severity == 1 else ('bg-amber-100 text-amber-800' if issue.severity == 2 else 'bg-slate-100 text-slate-700') }}"
+                title="{{ issue.text }}">{{ issue.label or issue.text }}<span class="sr-only">: {{ issue.text }}</span></li>
+            {% endfor %}
+          </ul>
+          {% endif %}
           <p class="text-xs text-slate-500 mt-0.5 truncate tabular-nums">
             {{ (s.status or '–')|replace('_', ' ')|lower|capitalize }}{% if s.fc_code %} → {{ s.fc_code }}{% endif %}
             · Units shipped {{ s.units_shipped|num }} · received {{ s.units_received|num }}{% if r.eta %} · our ETA {{ r.eta|shortdate }}{% endif %}

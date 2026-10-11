@@ -95,9 +95,17 @@ def test_every_migration_has_a_real_downgrade():
         tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
         downgrade = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "downgrade")
         body = [n for n in downgrade.body if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]
-        assert body and not all(isinstance(n, ast.Pass) for n in body), revision
+        # A data-only migration may say why there's nothing to undo (DOWNGRADE_NOOP = "reason").
+        if not getattr(module, "DOWNGRADE_NOOP", ""):
+            assert body and not all(isinstance(n, ast.Pass) for n in body), revision
         raises = [n for n in ast.walk(downgrade) if isinstance(n, ast.Raise)]
-        assert not raises, f"{revision}: downgrade raises instead of undoing the upgrade"
+        if revision == '0035':
+            # Empty schema roundtrips are tested. A populated consolidation must
+            # refuse to discard archived links: restore its pre-upgrade backup.
+            assert module.DOWNGRADE_GUARD_REASON
+            assert len(raises)==1 and any(isinstance(n,ast.If) and raises[0] in list(ast.walk(n)) for n in downgrade.body)
+        else:
+            assert not raises, f"{revision}: downgrade raises instead of undoing the upgrade"
 
 
 def test_the_guard_stops_drops_unless_allowed(tmp_path):
@@ -141,7 +149,7 @@ def bash(script: str, env: dict | None = None) -> subprocess.CompletedProcess:
 
 @needs_bash
 def test_scripts_are_valid_bash():
-    for script in ("lib.sh", "backup.sh", "restore.sh", "refresh_from_prod.sh", "deploy.sh"):
+    for script in ("lib.sh", "backup.sh", "restore.sh", "refresh_from_prod.sh", "deploy.sh", "test.sh"):
         result = bash(f"bash -n scripts/{script}")
         assert result.returncode == 0, (script, result.stderr)
 

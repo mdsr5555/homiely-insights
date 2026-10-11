@@ -19,6 +19,11 @@ SHORT_TITLE = 45  # characters of the Amazon title to show
 def barcode_for(sku: Sku) -> str | None:
     """"FNSKU X002OJ4FTP" when the FNSKU differs from the ASIN (Amazon's own barcode),
     otherwise "EAN 5061234567890" (or GTIN / UPC), or None when we have neither."""
+    if getattr(sku,'catalogue_only',False) and sku.master_product:
+        known={barcode_for(link.source_sku) for link in sku.master_product.listings if link.provider=='amazon' and link.source_sku and not link.source_sku.catalogue_only}
+        known.discard(None)
+        if len(known)==1:return next(iter(known))
+        if len(known)>1:return None  # destination-specific barcodes need an explicit choice
     if sku.fnsku and sku.fnsku != sku.asin:
         return f"FNSKU {sku.fnsku}"
     if sku.gtin:
@@ -36,7 +41,7 @@ def short_title(title: str | None) -> str | None:
 def label_line(sku: Sku) -> str:
     """- BPB-2P-O · Grow Bags Orange 2 Pack · Orange / 45 Litres · FNSKU X002OJ4FTP"""
     parts = [
-        sku.seller_sku,
+        getattr(sku,"display_sku",sku.seller_sku),
         short_title(sku.title),
         " / ".join(p for p in (sku.colour, sku.size) if p) or None,
         barcode_for(sku) or "barcode: ask us",

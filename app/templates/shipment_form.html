@@ -4,7 +4,12 @@
 {% from "_dates.html" import date_input %}
 {% block title %}{{ shipment.shipment_number if shipment else 'New shipment' }} · Homiely Insights{% endblock %}
 {% block content %}
-{% set input = "mt-1 w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white" %}
+{# One look for every field: labels above, 40px inputs, the same 4-column grid in each card. #}
+{% set input = "block w-full min-w-0 h-10 rounded-lg border border-slate-300 bg-white px-3 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-500" %}
+{% set label = "block text-xs font-medium text-slate-600 mb-1" %}
+{% set card = "rounded-xl bg-white border border-slate-200 p-4 sm:p-5" %}
+{% set grid = "grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4" %}
+{% set heading = "text-sm font-semibold text-slate-800 mb-4" %}
 <a href="{{ '/shipments/' ~ shipment.id if shipment else '/shipments' }}" class="text-sm text-slate-500 hover:underline">← {{ shipment.shipment_number if shipment else 'Shipments' }}</a>
 <h1 class="text-2xl font-semibold mt-2 mb-4">{{ 'Edit ' ~ shipment.shipment_number if shipment else 'New shipment' }}</h1>
 
@@ -12,89 +17,150 @@
 
 {% if not order %}
 {# Step 1 (new shipments): choose the order. Works without JavaScript. #}
-<form method="get" action="/shipments/new" class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 max-w-xl">
-  <label class="block min-w-0"><span class="text-sm text-slate-600">Order</span>
+<form method="get" action="/shipments/new" class="{{ card }} grid gap-4 max-w-xl">
+  <label class="block min-w-0"><span class="{{ label }}">Order</span>
     <select name="order_id" required class="{{ input }}">
       <option value="">Choose an order…</option>
       {% for o in orders %}<option value="{{ o.id }}">{{ o.po_number }} · {{ o.supplier.name }} · {{ o.remaining_units|num }} units left</option>{% endfor %}
     </select></label>
   {% if not orders %}<p class="text-sm text-slate-500">No orders ready for shipment have units left to put on a shipment. Use <strong class="font-medium">Mark ready for shipment</strong> on an order first.</p>{% endif %}
-  <div><button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2.5 hover:bg-emerald-700" {{ 'disabled' if not orders }}>Continue</button></div>
+  <div><button class="rounded-lg bg-emerald-600 text-white font-medium px-5 h-10 hover:bg-emerald-700" {{ 'disabled' if not orders }}>Continue</button></div>
 </form>
 {% else %}
 
-<form id="shipment-form" method="post" action="{{ '/shipments/' ~ shipment.id ~ '/edit' if shipment else '/shipments/new' }}" class="grid gap-4">
+<form id="shipment-form" method="post" action="{{ '/shipments/' ~ shipment.id ~ '/edit' if shipment else '/shipments/new' }}" class="grid gap-4 max-w-5xl min-w-0" data-divisors='{{ divisors|tojson }}' data-forwarder-divisors='{{ forwarder_divisors|tojson }}'>
   <input type="hidden" name="form_token" value="{{ form_token() }}">
   <input type="hidden" name="order_id" value="{{ order.id }}">
+  <input type="hidden" name="refined_form" value="1">
+  <input type="hidden" name="platform_fee_base" value="{{ v.get('platform_fee_base') or 'freight' }}">
 
-  {# ---------------- Shared details ---------------- #}
-  <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
-    <div class="min-w-0">
-      <span class="text-sm text-slate-600">Shipment number</span>
-      <div class="mt-1 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 h-10 flex items-center font-mono text-sm text-slate-700">{{ shipment.shipment_number if shipment else 'SH-… (given when saved)' }}</div>
-    </div>
-    <div class="min-w-0">
-      <span class="text-sm text-slate-600">Order</span>
-      <div class="mt-1 flex items-center gap-2 rounded-lg bg-slate-50 border border-slate-200 px-3 h-10 text-sm">
-        <a href="/orders/{{ order.id }}" class="font-mono font-medium text-emerald-800 underline">{{ order.po_number }}</a>
-        <span class="truncate text-slate-500">{{ order.supplier.name }}</span>
-        {% if not shipment %}<a href="/shipments/new" class="ml-auto text-xs text-slate-500 underline">change</a>{% endif %}
+  {# ---------------- Basics ---------------- #}
+  <section class="{{ card }}" data-card="basics">
+    <h2 class="{{ heading }}">Basics</h2>
+    <div class="{{ grid }}">
+      <div class="min-w-0">
+        <span class="{{ label }}">Shipment number</span>
+        <div class="h-10 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 flex items-center font-mono text-sm text-slate-700 truncate">{{ shipment.shipment_number if shipment else 'SH-… (given when saved)' }}</div>
       </div>
+      <div class="min-w-0">
+        <span class="{{ label }}">Order</span>
+        <div class="h-10 rounded-lg border border-slate-200 bg-slate-50 px-3 flex items-center gap-2 text-sm min-w-0">
+          <a href="/orders/{{ order.id }}" class="font-mono font-medium text-emerald-800 underline shrink-0">{{ order.po_number }}</a>
+          <span class="truncate text-slate-500">{{ order.supplier.name }}</span>
+          {% if not shipment %}<a href="/shipments/new" class="ml-auto shrink-0 text-xs text-slate-500 underline">change</a>{% endif %}
+        </div>
+      </div>
+      <label class="block min-w-0"><span class="{{ label }}">Freight forwarder{% if forwarder_required %} <span class="text-red-600">*</span>{% endif %}</span>
+        <select name="forwarder_id" {{ 'required' if forwarder_required }} oninvalid="this.setCustomValidity('Please select a freight forwarder.')" onchange="this.setCustomValidity('')" class="{{ input }}">
+          <option value="">None / not yet</option>
+          {% for f in forwarders %}<option value="{{ f.id }}" {{ 'selected' if f.id|string == v.forwarder_id }}>{{ f.name }}{{ ' (deactivated)' if not f.active }}</option>{% endfor %}
+        </select></label>
+      <label class="block min-w-0"><span class="{{ label }}">Forwarder reference</span>
+        <input name="forwarder_ref" value="{{ v.forwarder_ref }}" maxlength="100" placeholder="e.g. J10080025" autocomplete="off" class="{{ input }}"></label>
     </div>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Freight forwarder</span>
-      <select name="forwarder_id" class="{{ input }}">
-        <option value="">None / not yet</option>
-        {% for f in forwarders %}<option value="{{ f.id }}" {{ 'selected' if f.id|string == v.forwarder_id }}>{{ f.name }}{{ ' (deactivated)' if not f.active }}</option>{% endfor %}
-      </select></label>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Forwarder reference</span>
-      <input name="forwarder_ref" value="{{ v.forwarder_ref }}" maxlength="100" placeholder="e.g. J10080025" autocomplete="off" class="{{ input }}"></label>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Mode</span>
-      <select name="transport_mode" class="{{ input }}">
-        <option value="">–</option>
-        {% for value, label in modes.items() %}<option value="{{ value }}" {{ 'selected' if value == v.transport_mode }}>{{ label }}</option>{% endfor %}
-      </select></label>
-    <div class="grid grid-cols-2 gap-2 min-w-0">
-      <label class="block min-w-0"><span class="text-sm text-slate-600">Vessel</span>
+  </section>
+
+  {# ---------------- Transport ---------------- #}
+  <section class="{{ card }}" data-card="transport">
+    <h2 class="{{ heading }}">Transport</h2>
+    <div class="{{ grid }}">
+      <fieldset class="min-w-0"><legend class="{{ label }}">Mode</legend>
+        <div class="grid grid-cols-4 h-10 rounded-lg border border-slate-300 bg-slate-50 p-0.5 gap-0.5" data-mode-control>
+          {% for value, text in modes.items() %}
+          <label class="relative block min-w-0">
+            <input type="radio" name="transport_mode" value="{{ value }}" data-label="{{ text }}" {{ 'checked' if value == v.transport_mode }} class="peer absolute inset-0 z-10 m-0 h-full w-full cursor-pointer opacity-0">
+            <span class="h-full flex items-center justify-center rounded-md text-sm text-slate-600 cursor-pointer select-none hover:text-slate-900 peer-checked:bg-white peer-checked:text-emerald-800 peer-checked:font-medium peer-checked:shadow-sm peer-focus-visible:ring-2 peer-focus-visible:ring-emerald-500">{{ text }}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </fieldset>
+      <label class="block min-w-0"><span class="{{ label }}">Vessel</span>
         <input name="vessel" value="{{ v.vessel }}" maxlength="200" autocomplete="off" class="{{ input }}"></label>
-      <label class="block min-w-0"><span class="text-sm text-slate-600">Voyage</span>
+      <label class="block min-w-0"><span class="{{ label }}">Voyage</span>
         <input name="voyage" value="{{ v.voyage }}" maxlength="100" autocomplete="off" class="{{ input }}"></label>
+      <label class="block min-w-0"><span class="{{ label }}">Dispatch date</span>
+        {{ date_input("dispatch_date", v.dispatch_date, input, id="dispatch_date") }}</label>
     </div>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Dispatch date</span>
-      {{ date_input("dispatch_date", v.dispatch_date, input, id="dispatch_date") }}</label>
-    <label class="block min-w-0 sm:col-span-2 lg:col-span-1"><span class="text-sm text-slate-600">Notes</span>
-      <textarea name="notes" rows="2" maxlength="5000" class="{{ input }}">{{ v.notes }}</textarea></label>
   </section>
 
   {# ---------------- Destinations ---------------- #}
-  <div id="legs" class="grid gap-4">
-    {% for leg in legs %}
-    {% if leg.get('received') %}{{ received_leg(leg) }}{% else %}{{ leg_card(leg, sku_rows, destinations, amazon_destinations, couriers, input) }}{% endif %}
-    {% endfor %}
-  </div>
-  <template id="leg-template">{{ leg_card({'index': '__i__', 'id': '', 'destination': 'amazon_uk', 'address': '', 'fc_code': '', 'fba': '', 'courier': '', 'eta': default_leg_eta, 'tracking': '', 'units': {}, 'cartons': [{'count': '', 'length': '', 'width': '', 'height': '', 'weight': ''}]}, sku_rows, destinations, amazon_destinations, couriers, input) }}</template>
-  <template id="carton-template">{{ carton_row('__i__', {'count': '', 'length': '', 'width': '', 'height': '', 'weight': ''}) }}</template>
-
-  <section class="rounded-xl bg-white border border-slate-200 p-4 grid gap-2">
-    <div class="flex flex-wrap items-center gap-3">
-      <button type="button" id="add-leg" class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 text-sm text-emerald-700 hover:bg-emerald-50">{{ icon('plus', 'w-4 h-4') }} Add destination</button>
-      <p class="ml-auto text-sm tabular-nums" id="shipment-totals"></p>
+  <section class="grid gap-4 min-w-0" data-card="destinations">
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <h2 class="text-sm font-semibold text-slate-800">Destinations</h2>
+      <p class="ml-auto text-sm text-slate-600 tabular-nums" id="shipment-totals"></p>
     </div>
-    <ul class="text-sm grid gap-1" id="allocation">
-      {% for row in sku_rows %}
-      <li data-allocation="{{ row.sku.id }}" data-remaining="{{ row.remaining }}" class="flex flex-wrap gap-x-2">
-        <span class="font-mono">{{ row.sku.seller_sku }}</span>
-        <span class="tabular-nums" data-allocation-text>{{ row.remaining|num }} left to ship</span>
-      </li>
+    <div id="legs" class="grid gap-4 min-w-0">
+      {% for leg in legs %}
+      {% if leg.get('received') %}{{ received_leg(leg, forwarders, input, modes=modes, transport_mode=v.transport_mode) }}{% else %}{{ leg_card(leg, sku_rows, destinations, amazon_destinations, couriers, input, forwarders, modes=modes, transport_mode=v.transport_mode) }}{% endif %}
       {% endfor %}
-    </ul>
+    </div>
+    <template id="leg-template">{{ leg_card({'index': '__i__', 'id': '', 'destination': 'amazon_uk', 'address': '', 'fc_code': '', 'fba': '', 'courier': '', 'eta': default_leg_eta, 'tracking': '', 'units': {}, 'cartons': [{'count': '', 'length': '', 'width': '', 'height': '', 'weight': ''}]}, sku_rows, destinations, amazon_destinations, couriers, input, forwarders, modes=modes, transport_mode=v.transport_mode) }}</template>
+    <template id="carton-template">{{ carton_row('__i__', {'count': '', 'length': '', 'width': '', 'height': '', 'weight': ''}, input) }}</template>
+
+    <div class="-mt-1">
+      <button type="button" id="add-leg" class="inline-flex items-center gap-1.5 h-10 rounded-lg border border-dashed border-slate-300 bg-white px-3 text-sm text-emerald-700 hover:bg-emerald-50">{{ icon('plus', 'w-4 h-4') }} Add destination</button>
+    </div>
+    <div class="{{ card }} grid gap-3">
+      <h3 class="text-xs font-medium text-slate-600">Left to ship on {{ order.po_number }}</h3>
+      <ul class="text-sm grid gap-1" id="allocation">
+        {% for row in sku_rows %}
+        <li data-allocation="{{ row.sku.id }}" data-remaining="{{ row.remaining }}" class="flex flex-wrap gap-x-2">
+          <span class="font-mono">{{ row.sku.display_sku }}</span>
+          <span class="tabular-nums" data-allocation-text>{{ row.remaining|num }} left to ship</span>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </section>
+
+
+  {# ---------------- Freight cost and payment ---------------- #}
+  <section class="{{ card }}" data-card="freight">
+    <h2 class="{{ heading }}">Freight cost and payment</h2>
+    <div class="{{ grid }}">
+      <fieldset class="min-w-0"><legend class="{{ label }}">Pickup required? <span class="text-red-600" aria-hidden="true">*</span></legend>
+        <div class="grid grid-cols-2 h-10 rounded-lg border border-slate-300 bg-slate-50 p-0.5 gap-0.5">
+          {% for value,text in {'yes':'Yes','no':'No'}.items() %}<label class="relative block min-w-0"><input type="radio" name="pickup_required" required value="{{ value }}" {{ 'checked' if value == v.get('pickup_required') }} class="peer absolute inset-0 z-10 m-0 h-full w-full cursor-pointer opacity-0"><span class="h-full flex items-center justify-center rounded-md text-sm text-slate-600 cursor-pointer select-none peer-checked:bg-white peer-checked:text-emerald-800 peer-checked:font-medium peer-checked:shadow-sm peer-focus-visible:ring-2 peer-focus-visible:ring-emerald-500">{{ text }}</span></label>{% endfor %}
+        </div>
+        {% if pickup_suggestion %}<p class="text-xs text-slate-500 mt-1">Suggested from the supplier's delivery terms.</p>{% elif not shipment %}<p class="text-xs text-slate-500 mt-1">Supplier delivery terms are unclear; choose whether collection is needed.</p>{% endif %}
+      </fieldset>
+      {% set pickup_on = v.get('pickup_required') == 'yes' %}
+      {% for key,text in {'platform':'Platform fee','pickup':'Pickup fee'}.items() %}
+      {% if key == 'pickup' %}<label class="block min-w-0" data-pickup-only {{ 'hidden' if not pickup_on }}><span class="{{ label }}">{{ text }} <span class="text-red-600">*</span></span>
+      {% else %}<label class="block min-w-0"><span class="{{ label }}">{{ text }}</span>{% endif %}
+        <span class="flex h-10 rounded-lg border border-slate-300 bg-white overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500/40 focus-within:border-emerald-500">
+          <input name="{{ key }}_fee_value" value="{{ v.get(key ~ '_fee_value') or ('' if key == 'pickup' else '0') }}" {{ 'data-pickup-required' if key == 'pickup' }} {{ 'required' if key == 'pickup' and pickup_on }} {{ 'disabled' if key == 'pickup' and not pickup_on }} type="number" min="0" step="0.0001" inputmode="decimal" class="w-full min-w-0 px-3 text-base sm:text-sm border-0 tabular-nums focus:outline-none">
+          <select name="{{ key }}_fee_type" aria-label="{{ text }} unit" class="w-20 shrink-0 px-2 text-base sm:text-sm bg-slate-50 border-0 border-l border-slate-300 focus:outline-none"><option value="fixed" {{ 'selected' if v.get(key ~ '_fee_type') != 'percent' }}>USD</option><option value="percent" {{ 'selected' if v.get(key ~ '_fee_type') == 'percent' }}>%</option></select>
+        </span><span class="block text-xs text-slate-500 mt-1 tabular-nums" data-{{ key }}-amount></span>
+      </label>
+      {% endfor %}
+      <label class="block min-w-0"><span class="{{ label }}">Agreed payment terms</span>
+        <select name="payment_choice" data-payment-choice class="{{ input }}">{% for value,text in payment_choices.items() %}<option value="{{ value }}" {{ 'selected' if value == payment_choice }}>{{ text }}</option>{% endfor %}</select></label>
+      <label class="block min-w-0 sm:col-span-2 lg:col-span-3" data-pickup-only data-collection-field {{ 'hidden' if not pickup_on }}><span class="{{ label }}">Pickup / collection address <span class="text-red-600">*</span></span>
+        <textarea name="origin_address" rows="2" maxlength="10000" data-pickup-required data-default="{{ supplier_address }}" {{ 'required' if pickup_on else 'disabled' }} class="{{ input }} h-auto py-2">{{ v.get('origin_address', '') }}</textarea></label>
+      <label class="block min-w-0 sm:col-span-2" data-payment-other {{ 'hidden' if payment_choice != 'other' }}><span class="{{ label }}">Custom payment terms <span class="text-red-600">*</span></span>
+        <input name="payment_other" value="{{ v.get('_payment_other', v.get('payment_terms', '')) if payment_choice == 'other' else '' }}" maxlength="10000" {{ 'required' if payment_choice == 'other' }} class="{{ input }}"></label>
+    </div>
+
+    <div class="mt-5 border-t border-slate-100 pt-4" aria-live="polite" data-freight-summary>
+      <h3 class="text-xs font-medium text-slate-600 mb-2">Shipment Cost Summary <span class="font-normal text-slate-400">all destinations</span></h3>
+      <dl class="text-sm tabular-nums grid gap-1.5">
+        <div data-summary-destinations class="grid gap-1.5"></div>
+        <div class="flex justify-between gap-3" data-summary-pickup-row {{ 'hidden' if not pickup_on }}><dt>Pickup Fee</dt><dd data-summary-pickup>USD 0.00</dd></div>
+        <div class="flex justify-between gap-3"><dt>Platform Fee</dt><dd data-summary-platform>USD 0.00</dd></div>
+        <div class="flex justify-between gap-3 border-t border-slate-200 pt-2 mt-1 font-semibold text-emerald-800"><dt>Grand Total (USD)</dt><dd data-summary-total>Rates pending</dd></div>
+        <div class="flex justify-between gap-3 text-xs text-slate-500"><dt>Per unit</dt><dd data-summary-per-unit>–</dd></div>
+      </dl>
+    </div>
   </section>
 
   <div class="flex flex-wrap items-center gap-3">
-    <button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2.5 hover:bg-emerald-700">{{ 'Save shipment' if shipment else 'Create shipment' }}</button>
-    <a href="{{ '/shipments/' ~ shipment.id if shipment else '/shipments' }}" class="rounded-lg border border-slate-300 px-4 py-2.5 text-slate-700 hover:bg-slate-50">Cancel</a>
+    <button class="rounded-lg bg-emerald-600 text-white font-medium px-5 h-10 hover:bg-emerald-700">{{ 'Save shipment' if shipment else 'Create shipment' }}</button>
+    <a href="{{ '/shipments/' ~ shipment.id if shipment else '/shipments' }}" class="inline-flex items-center h-10 rounded-lg border border-slate-300 px-4 text-slate-700 hover:bg-slate-50">Cancel</a>
   </div>
 </form>
 
+<script src="{{ static_url('freight.js') }}" defer></script>
 <script>
 (function () {
   const form = document.getElementById("shipment-form");
@@ -154,7 +220,7 @@
       leg.querySelector("[data-leg-totals]").textContent =
         fmt(units, 0) + " units · " + fmt(t.cartons, 0) + " cartons · " + fmt(t.kg, 1) + " kg · " + fmt(t.cbm, 3) + " m³";
       const isAmazon = amazon.includes(leg.querySelector("[data-leg-destination]").value);
-      leg.querySelector("[data-amazon-only]").hidden = !isAmazon;
+      leg.querySelectorAll("[data-amazon-only]").forEach(field => { field.hidden = !isAmazon; });
       leg.querySelector("[data-leg-fba]").required = isAmazon;  // required for Amazon destinations
     });
     document.getElementById("shipment-totals").textContent =
@@ -197,27 +263,45 @@
       if (legsBox.querySelectorAll("[data-leg]").length + legsBox.querySelectorAll("[data-received-leg]").length > 1) leg.remove();
       refresh();
     });
+    leg.querySelector("[data-leg-fba]").addEventListener("change", () => { if (leg.querySelector("[data-leg-fba]").value.trim()) leg.querySelector("[data-fba-lookup]").click(); });
     leg.querySelector("[data-fba-lookup]").addEventListener("click", async () => {
+      const lookup = leg.querySelector("[data-fba-lookup]");
+      if (lookup.disabled) return;
+      lookup.disabled = true;
       const message = leg.querySelector("[data-fba-message]");
       const fba = leg.querySelector("[data-leg-fba]").value.trim();
+      const destination = leg.querySelector("[data-leg-destination]").value;
       message.textContent = "Asking Amazon…";
       try {
-        const params = new URLSearchParams({ fba_id: fba, destination: leg.querySelector("[data-leg-destination]").value });
+        const params = new URLSearchParams({ fba_id: fba, destination });
         const response = await fetch("/shipments/fba-lookup?" + params, { headers: { Accept: "application/json" } });
         const data = await response.json();
+        if (leg.querySelector("[data-leg-fba]").value.trim().toUpperCase() !== fba.toUpperCase() || leg.querySelector("[data-leg-destination]").value !== destination) {
+          message.textContent = "The shipment ID or destination changed. Look up again to refresh its details.";
+          return;
+        }
         if (!response.ok) throw new Error(data.error || "Couldn't look it up.");
+        const ref = leg.querySelector("[data-leg-reference]");
+        if (data.amazon_reference_id && (!ref.value.trim() || ref.value.trim() === data.amazon_reference_id || confirm("Replace the entered Amazon Reference ID with the value returned by Amazon?"))) ref.value = data.amazon_reference_id;
         if (data.fc_code) leg.querySelector("[data-leg-fc]").value = data.fc_code;
         const address = leg.querySelector("[data-leg-address]");
         if (data.address && !address.value.trim()) address.value = data.address;
-        message.textContent = "Amazon: " + (data.status || "found") + (data.fc_code ? ", going to " + data.fc_code : "") +
+        message.textContent = (data.reference_message || "Amazon reference found. ") + " Amazon: " + (data.status || "found") + (data.fc_code ? ", going to " + data.fc_code : "") +
           (data.address ? ". Address filled in from an earlier shipment to " + data.fc_code + "." : ". Enter the warehouse address (Amazon doesn't give it).");
       } catch (err) {
         message.textContent = err.message;
+      } finally {
+        lookup.disabled = false;
       }
     });
   }
 
   legsBox.querySelectorAll("[data-leg]").forEach(wire);
+  legsBox.querySelectorAll("[data-leg]").forEach(leg => {
+    if (leg.querySelector("[data-leg-fba]").value.trim() && !leg.querySelector("[data-leg-reference]").value.trim()) {
+      leg.querySelector("[data-fba-lookup]").click();
+    }
+  });
   legsBox.addEventListener("click", (e) => {
     const remove = e.target.closest("[data-remove-carton]");
     if (remove) { remove.closest("[data-carton-row]").remove(); refresh(); }

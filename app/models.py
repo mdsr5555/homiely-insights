@@ -18,6 +18,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -59,8 +60,12 @@ class Product(Base):
 
 class Sku(Base):
     __tablename__ = "skus"
+    __table_args__ = (Index("uq_local_master_sku","master_variant_id",unique=True,sqlite_where=text("catalogue_only=true"),postgresql_where=text("catalogue_only=true")),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    master_variant_id: Mapped[int | None] = mapped_column(ForeignKey("product_variants.id"), index=True)
+    catalogue_only: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    master_product: Mapped["ProductVariant | None"] = relationship(foreign_keys=[master_variant_id])
     product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"))
     seller_sku: Mapped[str] = mapped_column(String(100), unique=True)
     asin: Mapped[str | None] = mapped_column(String(20))
@@ -85,6 +90,8 @@ class Sku(Base):
     # Colour and size from the Catalog Items API attributes (for the purchase agreement).
     colour: Mapped[str | None] = mapped_column(String(100))
     size: Mapped[str | None] = mapped_column(String(100))
+    # From the catalog's material attribute (pre-fills the order line's material).
+    material: Mapped[str | None] = mapped_column(String(200))
     # "FBA" (Amazon ships it) or "FBM" (we ship it), from the listings report.
     fulfillment_channel: Mapped[str | None] = mapped_column(String(3))
     # Ticked on the Products tab: the SKU appears on the Overview.
@@ -95,6 +102,16 @@ class Sku(Base):
     archived: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
     product: Mapped[Product | None] = relationship(back_populates="skus")
+
+    @property
+    def display_sku(self):
+        return self.master_product.master_sku if self.master_product else self.seller_sku
+
+    @property
+    def display_name(self):
+        return self.master_product.name if self.master_product else self.title
+
+
 
 
 class ForecastSettings(Base):
@@ -150,6 +167,7 @@ class DailySales(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     sku_id: Mapped[int] = mapped_column(ForeignKey("skus.id"))
+    master_variant_id: Mapped[int | None] = mapped_column(ForeignKey("product_variants.id"), index=True)
     # Where the sale happened. Only Amazon is synced so far; eBay and TikTok Shop come later.
     channel: Mapped[str] = mapped_column(String(10), default="amazon", server_default="amazon")
     marketplace: Mapped[str] = mapped_column(String(2))
@@ -160,11 +178,14 @@ class DailySales(Base):
     currency: Mapped[str] = mapped_column(String(3))
 
 
-ROLES = ("super_admin", "admin", "inventory_manager")
+# Lowest to highest. What each may do: app/services/permissions.py.
+ROLES = ("read_only", "hr", "inventory_manager", "admin", "super_admin")
 ROLE_LABELS = {
-    "super_admin": "Super admin",
-    "admin": "Admin",
+    "read_only": "Read-only",
+    "hr": "HR",
     "inventory_manager": "Inventory manager",
+    "admin": "Admin",
+    "super_admin": "Super admin",
 }
 
 
@@ -333,6 +354,12 @@ INCOTERMS = {
     "FOB": "FOB: the supplier delivers to the China port and we arrange freight",
     "DDP": "DDP: the supplier delivers to our destination with duties paid",
 }
+# When the balance is due (Move to production; the Supplier Agreement's payment terms).
+BALANCE_TERMS = {
+    "before_shipment": "Before shipment",
+    "against_bl": "Against a copy of the B/L",
+    "on_delivery": "On delivery",
+}
 
 
 def order_status_label(status: str | None) -> str | None:
@@ -379,24 +406,42 @@ AMAZON_INBOUND_STATUSES = ("SHIPPED", "IN_TRANSIT", "DELIVERED", "CHECKED_IN", "
 
 
 # Which tags each goods supplier has (many-to-many).
-supplier_tag_links = Table(
-    "supplier_tag_links",
-    Base.metadata,
-    Column("supplier_id", ForeignKey("suppliers.id", ondelete="CASCADE"), primary_key=True),
-    Column("tag_id", ForeignKey("supplier_tags.id", ondelete="CASCADE"), primary_key=True),
-)
+# Tags: one shared list, usable on anything (goods suppliers and freight forwarders now; SKUs,
+# orders… later) through tag_links (tag, entity type, entity id). Migration 0021 moved the old
+# supplier_tags / supplier_tag_links here (those tables stay until a later release drops them).
+TAG_COLOURS = {
+    "slate": "Grey", "red": "Red", "orange": "Orange", "amber": "Amber", "green": "Green",
+    "emerald": "Emerald", "teal": "Teal", "sky": "Sky", "blue": "Blue", "indigo": "Indigo",
+    "violet": "Violet", "pink": "Pink",
+}
+DEFAULT_TAG_COLOUR = "emerald"
+# What can be tagged: entity type -> label. Add a type here (and where its pages show tags).
+TAGGABLE = {"supplier": "Suppliers"}
 
 
-class SupplierTag(Base):
-    """A label for goods suppliers, usually a product they make ("Bread proofing basket")."""
+class Tag(Base):
+    """A label, e.g. a product a supplier makes ("Bread proofing basket")."""
 
-    __tablename__ = "supplier_tags"
+    __tablename__ = "tags"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(100), unique=True)
+    colour: Mapped[str] = mapped_column(String(20), default=DEFAULT_TAG_COLOUR, server_default=DEFAULT_TAG_COLOUR)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
-    suppliers: Mapped[list["Supplier"]] = relationship(secondary=supplier_tag_links, back_populates="tags")
+
+class TagLink(Base):
+    """One tag on one thing: (tag, "supplier", supplier id). No foreign key to the thing, so
+    any type can be tagged; deleting a thing removes its links (services/tags.py)."""
+
+    __tablename__ = "tag_links"
+    __table_args__ = (Index("ix_tag_links_entity", "entity_type", "entity_id"),)
+
+    tag_id: Mapped[int] = mapped_column(ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True)
+    entity_type: Mapped[str] = mapped_column(String(20), primary_key=True)
+    entity_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+
+    tag: Mapped[Tag] = relationship()
 
 
 class Supplier(Base):
@@ -422,16 +467,28 @@ class Supplier(Base):
     phone: Mapped[str | None] = mapped_column(String(100))  # phone or WeChat
     website: Mapped[str | None] = mapped_column(String(500))  # website or Alibaba link
     notes: Mapped[str | None] = mapped_column(Text)
+    # For the Supplier Agreement: the business registration number (in China the USCC, 18
+    # characters) and who signs for them.
+    registration_number: Mapped[str | None] = mapped_column(String(50))
+    representative_name: Mapped[str | None] = mapped_column(String(200))
+    representative_title: Mapped[str | None] = mapped_column(String(200))
     active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     # Goods suppliers only.
     default_currency: Mapped[str | None] = mapped_column(String(3))
     default_production_days: Mapped[int | None] = mapped_column(Integer)
+    # Freight forwarders: their own volumetric divisors, JSON {"sea": 5000} (missing = the setting).
+    volumetric_divisors: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
 
-    tags: Mapped[list[SupplierTag]] = relationship(
-        secondary=supplier_tag_links, back_populates="suppliers", order_by="SupplierTag.name"
+    # Read-only view of the shared tags on this supplier (set them with services/tags.py).
+    tags: Mapped[list[Tag]] = relationship(
+        secondary="tag_links",
+        primaryjoin="and_(Supplier.id == foreign(TagLink.entity_id), TagLink.entity_type == 'supplier')",
+        secondaryjoin="Tag.id == foreign(TagLink.tag_id)",
+        viewonly=True,
+        order_by="Tag.name",
     )
     activity: Mapped[list["Activity"]] = relationship(
         back_populates="supplier", cascade="all, delete-orphan", order_by="Activity.id"
@@ -440,6 +497,16 @@ class Supplier(Base):
     @property
     def type_label(self) -> str:
         return SUPPLIER_TYPES.get(self.type, self.type)
+
+    @property
+    def divisor_overrides(self) -> dict[str, int]:
+        import json
+
+        try:
+            data = json.loads(self.volumetric_divisors or "{}")
+        except ValueError:
+            return {}
+        return {k: int(v) for k, v in data.items() if str(v).isdigit() and int(v) > 0}
 
 
 class PurchaseOrder(Base):
@@ -478,6 +545,16 @@ class PurchaseOrder(Base):
     incoterm: Mapped[str | None] = mapped_column(String(3))  # EXW / FOB / DDP
     free_delivery_to_forwarder: Mapped[bool | None] = mapped_column(Boolean)  # EXW only
     customisation: Mapped[str | None] = mapped_column(Text)  # logo, inserts, custom packaging
+    # For the Supplier Agreement (migration 0023): our forwarder in China (EXW with free
+    # delivery to it), the port of loading (FOB), production days from the deposit, domestic
+    # delivery time to the forwarder in business days ("2-3"), when the balance is due, and
+    # the sample cost (None: N/A; added to the order total like the fees).
+    forwarder_id: Mapped[int | None] = mapped_column(ForeignKey("suppliers.id", ondelete="SET NULL"))
+    port_of_loading: Mapped[str | None] = mapped_column(String(100))
+    lead_time_days: Mapped[int | None] = mapped_column(Integer)
+    domestic_delivery_days: Mapped[str | None] = mapped_column(String(20))
+    balance_terms: Mapped[str] = mapped_column(String(20), default="before_shipment", server_default="before_shipment")
+    sample_cost: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     # DDP orders have no shipments: the supplier delivers to the order's delivery
     # destinations (ddp_destinations). Dates are set when marked Ready for shipment.
     ddp_dispatch_date: Mapped[dt.date | None] = mapped_column(Date)
@@ -488,6 +565,7 @@ class PurchaseOrder(Base):
     balance_paid_date: Mapped[dt.date | None] = mapped_column(Date)
     # Extra charges on top of the goods, in the order currency (rarely used). The order
     # total, and so the deposit and balance, include them.
+    labelling_fee_type: Mapped[str] = mapped_column(String(10), default='amount', server_default='amount')
     labelling_fee: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), server_default="0")
     # The platform fee is a fixed amount or a % of the goods total (platform_fee_type).
     platform_fee: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), server_default="0")
@@ -502,6 +580,8 @@ class PurchaseOrder(Base):
     # received (a JSON list of {"sku", "not_shipped", "not_received"}).
     shortfall: Mapped[str | None] = mapped_column(Text)
     shortfall_reason: Mapped[str | None] = mapped_column(Text)
+    # Worked out on saving, never typed: deposit paid date + lead_time_days (or, until the
+    # deposit is paid, order date + lead time, shown as an estimate). services/orders.ready_date
     expected_ready_date: Mapped[dt.date | None] = mapped_column(Date)
     notes: Mapped[str | None] = mapped_column(Text)
     packaging_notes: Mapped[str | None] = mapped_column(Text)
@@ -514,7 +594,8 @@ class PurchaseOrder(Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
-    supplier: Mapped[Supplier | None] = relationship()
+    supplier: Mapped[Supplier | None] = relationship(foreign_keys=[supplier_id])
+    forwarder: Mapped[Supplier | None] = relationship(foreign_keys=[forwarder_id])
     assignee: Mapped["User | None"] = relationship(foreign_keys=[assignee_id])
     lines: Mapped[list["PurchaseOrderLine"]] = relationship(
         back_populates="order", cascade="all, delete-orphan", order_by="PurchaseOrderLine.position"
@@ -562,8 +643,18 @@ class PurchaseOrder(Base):
         return sum(line.remaining_units for line in self.lines)
 
     @property
+    def ready_is_estimate(self) -> bool:
+        """The expected ready date counts from the order date: the deposit isn't paid yet."""
+        return self.expected_ready_date is not None and self.deposit_paid_date is None
+
+    @property
     def goods_total(self) -> Decimal:
         return sum((line.line_total for line in self.lines), Decimal("0"))
+
+    @property
+    def labelling_fee_amount(self) -> Decimal:
+        value = self.labelling_fee or Decimal("0")
+        return (self.goods_total * value / 100).quantize(Decimal("0.01")) if self.labelling_fee_type == "percent" else value
 
     @property
     def platform_fee_amount(self) -> Decimal:
@@ -575,7 +666,8 @@ class PurchaseOrder(Base):
 
     @property
     def fees_total(self) -> Decimal:
-        return (self.labelling_fee or Decimal("0")) + self.platform_fee_amount
+        """Labelling and platform fees, and the sample cost (if there is one)."""
+        return self.labelling_fee_amount + self.platform_fee_amount + (self.sample_cost or Decimal("0"))
 
     @property
     def total_value(self) -> Decimal:
@@ -624,6 +716,7 @@ class PurchaseOrderLine(Base):
     order_id: Mapped[int] = mapped_column(ForeignKey("purchase_orders.id", ondelete="CASCADE"))
     position: Mapped[int] = mapped_column(Integer, default=0)
     sku_id: Mapped[int] = mapped_column(ForeignKey("skus.id"))
+    master_variant_id: Mapped[int | None] = mapped_column(ForeignKey("product_variants.id"), index=True)
     units: Mapped[int] = mapped_column(Integer)
     unit_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))  # set when moving to production
     units_per_carton: Mapped[int | None] = mapped_column(Integer)
@@ -637,11 +730,22 @@ class PurchaseOrderLine(Base):
     split_private_uk: Mapped[int | None] = mapped_column(Integer)
     # What we hoped to pay (USD), set on the New order form; compared with the agreed price.
     target_unit_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
+    # For the Supplier Agreement (pre-filled from the SKU, editable on the form): a short
+    # product name ("10" Oval Bread Basket"), material, colour and size.
+    product_name: Mapped[str | None] = mapped_column(String(200))
+    material: Mapped[str | None] = mapped_column(String(200))
+    colour: Mapped[str | None] = mapped_column(String(100))
+    size: Mapped[str | None] = mapped_column(String(100))
     # Units on this order's shipments (not cancelled), kept in step by the app.
     shipped_units: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
     order: Mapped[PurchaseOrder] = relationship(back_populates="lines")
     sku: Mapped[Sku] = relationship()
+    master_product: Mapped["ProductVariant | None"] = relationship(foreign_keys=[master_variant_id])
+
+    @property
+    def display_sku(self):
+        return self.master_product.master_sku if self.master_product else self.sku.display_sku
 
     @property
     def line_total(self) -> Decimal:
@@ -820,6 +924,8 @@ class PurchaseOrderAttachment(Base):
         DateTime(timezone=True), server_default=func.now()
     )
 
+    uploader: Mapped["User | None"] = relationship()
+
 
 # ---------------------------------------------------------------- shipments
 
@@ -833,6 +939,7 @@ class Shipment(Base):
     to one or more destinations ("legs"): Amazon UK / FR warehouses or our storage unit."""
 
     __tablename__ = "shipments"
+    attachments: Mapped[list["ShipmentAttachment"]] = relationship(cascade="all, delete-orphan", order_by="ShipmentAttachment.created_at, ShipmentAttachment.id")
     __table_args__ = (
         CheckConstraint(_in("status", tuple(SHIPMENT_STATUSES)), name="status_valid"),
         CheckConstraint(
@@ -852,6 +959,16 @@ class Shipment(Base):
     order_id: Mapped[int] = mapped_column(ForeignKey("purchase_orders.id"))
     forwarder_id: Mapped[int | None] = mapped_column(ForeignKey("suppliers.id"))
     forwarder_ref: Mapped[str | None] = mapped_column(String(100))
+    origin_address: Mapped[str | None] = mapped_column(Text)
+    payment_terms: Mapped[str | None] = mapped_column(Text)
+    freight_terms: Mapped[str | None] = mapped_column(Text)
+    pickup_fee: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    pickup_required: Mapped[bool | None] = mapped_column(Boolean)
+    pickup_fee_type: Mapped[str | None] = mapped_column(String(10))
+    pickup_fee_value: Mapped[Decimal | None] = mapped_column(Numeric(14, 4))
+    platform_fee_base: Mapped[str | None] = mapped_column(String(20))
+    platform_fee_type: Mapped[str | None] = mapped_column(String(10))
+    platform_fee_value: Mapped[Decimal | None] = mapped_column(Numeric(14, 4))
     transport_mode: Mapped[str | None] = mapped_column(String(10))
     vessel: Mapped[str | None] = mapped_column(String(200))
     voyage: Mapped[str | None] = mapped_column(String(100))
@@ -955,7 +1072,7 @@ class ShipmentLeg(Base):
     __tablename__ = "shipment_legs"
     __table_args__ = (
         CheckConstraint(_in("status", tuple(LEG_STATUSES)), name="leg_status_valid"),
-        CheckConstraint(_in("destination", tuple(SHIPMENT_DESTINATIONS)), name="leg_destination_valid"),
+        CheckConstraint(_in("destination", (*SHIPMENT_DESTINATIONS, "other")), name="leg_destination_valid"),
         CheckConstraint(f"courier IS NULL OR {_in('courier', tuple(COURIERS))}", name="leg_courier_valid"),
         Index("ix_shipment_legs_shipment", "shipment_id"),
     )
@@ -967,6 +1084,15 @@ class ShipmentLeg(Base):
     address: Mapped[str | None] = mapped_column(Text)  # full warehouse address with postcode
     fc_code: Mapped[str | None] = mapped_column(String(10))  # Amazon fulfilment centre, e.g. BHX4
     fba_shipment_id: Mapped[str | None] = mapped_column(String(20))
+    amazon_reference_id: Mapped[str | None] = mapped_column(String(1024))
+    forwarder_id: Mapped[int | None] = mapped_column(ForeignKey("suppliers.id"))
+    shipping_method: Mapped[str | None] = mapped_column(String(10))
+    volumetric_divisor: Mapped[Decimal | None] = mapped_column(Numeric(14, 3))
+    agreed_chargeable_weight: Mapped[Decimal | None] = mapped_column(Numeric(14, 3))
+    rate_per_kg: Mapped[Decimal | None] = mapped_column(Numeric(14, 4))
+    shipping_cost: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    chargeable_basis: Mapped[str | None] = mapped_column(String(12))
+    forwarder: Mapped[Supplier | None] = relationship()
     # Amazon's own status for the FBA shipment (Fulfillment Inbound API), checked each sync.
     amazon_status: Mapped[str | None] = mapped_column(String(30))
     amazon_checked_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
@@ -988,7 +1114,7 @@ class ShipmentLeg(Base):
 
     @property
     def destination_label(self) -> str:
-        return SHIPMENT_DESTINATIONS.get(self.destination, self.destination)
+        return SHIPMENT_DESTINATIONS.get(self.destination, "Other" if self.destination == "other" else self.destination)
 
     @property
     def status_label(self) -> str:
@@ -1073,6 +1199,7 @@ class ShipmentLine(Base):
     shipment_id: Mapped[int] = mapped_column(ForeignKey("shipments.id", ondelete="CASCADE"))
     leg_id: Mapped[int | None] = mapped_column(ForeignKey("shipment_legs.id", ondelete="CASCADE"))
     position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    master_variant_id: Mapped[int | None] = mapped_column(ForeignKey("product_variants.id"), index=True)
     sku_id: Mapped[int] = mapped_column(ForeignKey("skus.id"))
     units: Mapped[int] = mapped_column(Integer)
     received_units: Mapped[int | None] = mapped_column(Integer)  # set when the leg is received
@@ -1080,6 +1207,11 @@ class ShipmentLine(Base):
     shipment: Mapped[Shipment] = relationship()
     leg: Mapped[ShipmentLeg | None] = relationship(back_populates="lines")
     sku: Mapped[Sku] = relationship()
+    master_product: Mapped["ProductVariant | None"] = relationship(foreign_keys=[master_variant_id])
+
+    @property
+    def display_sku(self):
+        return self.master_product.master_sku if self.master_product else self.sku.display_sku
 
     @property
     def shortfall(self) -> int:
@@ -1093,13 +1225,18 @@ class ShipmentTracking(Base):
     """One courier tracking number on a leg (a leg can have many)."""
 
     __tablename__ = "shipment_tracking"
-    __table_args__ = (Index("ix_shipment_tracking_number", "number"),)
+    __table_args__ = (
+        Index("ix_shipment_tracking_number", "number"),
+        UniqueConstraint("leg_id", "carton_number", name="uq_tracking_leg_carton"),
+        CheckConstraint("carton_number IS NULL OR carton_number > 0", name="tracking_carton_positive"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     shipment_id: Mapped[int | None] = mapped_column(ForeignKey("shipments.id", ondelete="CASCADE"))  # before legs
     leg_id: Mapped[int | None] = mapped_column(ForeignKey("shipment_legs.id", ondelete="CASCADE"))
     position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     number: Mapped[str] = mapped_column(String(60))
+    carton_number: Mapped[int | None] = mapped_column(Integer)  # null = historical leg-level tracking
 
 
 # ---------------------------------------------------------------- company profile
@@ -1127,6 +1264,11 @@ class CompanyProfile(Base):
     website: Mapped[str | None] = mapped_column(String(500))
     signatory_name: Mapped[str | None] = mapped_column(String(200))
     signatory_title: Mapped[str | None] = mapped_column(String(200))
+    # VAT, for reports: sales and refunds are shown excluding VAT at these rates (percent)
+    # when the company is VAT-registered.
+    vat_registered: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    vat_rate_uk: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("20"), server_default="20")
+    vat_rate_fr: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("20"), server_default="20")
     updated_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
@@ -1162,6 +1304,253 @@ class AmazonInboundShipment(Base):
     units_shipped: Mapped[int | None] = mapped_column(Integer)
     units_received: Mapped[int | None] = mapped_column(Integer)
     plan_id: Mapped[str | None] = mapped_column(String(80))  # 2024-03-20 inbound plan
+    api_shipment_id: Mapped[str | None] = mapped_column(String(80))
+    amazon_reference_id: Mapped[str | None] = mapped_column(String(1024))
     source: Mapped[str] = mapped_column(String(12))  # "2024-03-20" or "v0"
     updated_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))  # Amazon's last change
     checked_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
+
+
+RETURN_CHANNELS = ("fba", "fbm")
+
+
+class AmazonReturn(Base):
+    """One customer return from Amazon's returns reports (FBA and FBM), synced daily for the
+    RETURNS_MARKETPLACES. No buyer details are kept: no name, address or order number, only
+    what was returned, when, why, its condition and the customer's comment."""
+
+    __tablename__ = "amazon_returns"
+    __table_args__ = (
+        Index("ix_amazon_returns_date", "marketplace", "return_date"),
+        Index("ix_amazon_returns_sku", "sku_id"),
+        CheckConstraint(_in("marketplace", MARKETPLACES), name="return_marketplace_valid"),
+        CheckConstraint(_in("channel", RETURN_CHANNELS), name="return_channel_valid"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    marketplace: Mapped[str] = mapped_column(String(2))
+    channel: Mapped[str] = mapped_column(String(3))  # fba / fbm
+    return_date: Mapped[dt.date] = mapped_column(Date)  # local (UK) day
+    # Our SKU when it matches (by seller SKU, else ASIN); the report's SKU is always kept.
+    sku_id: Mapped[int | None] = mapped_column(ForeignKey("skus.id", ondelete="SET NULL"))
+    seller_sku: Mapped[str] = mapped_column(String(100))
+    asin: Mapped[str | None] = mapped_column(String(20))
+    quantity: Mapped[int] = mapped_column(Integer, default=1)
+    reason: Mapped[str | None] = mapped_column(String(200))  # Amazon's code (FBA) or text (FBM)
+    disposition: Mapped[str | None] = mapped_column(String(40))  # SELLABLE, DEFECTIVE… (FBA only)
+    status: Mapped[str | None] = mapped_column(String(100))
+    comment: Mapped[str | None] = mapped_column(Text)  # the customer's own words
+    synced_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    sku: Mapped["Sku | None"] = relationship()
+
+
+class AgreementTerms(Base):
+    """One saved version of the Supplier Agreement's standard clauses (Settings → Agreement
+    terms, super admins). Every save is a new version; the newest is used, and each generated
+    agreement says which version it used. Without any, the defaults in services/agreement.py."""
+
+    __tablename__ = "agreement_terms"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, unique=True)
+    clauses: Mapped[str] = mapped_column(Text)  # JSON: {clause key: text, one bullet per line}
+    created_by: Mapped[str | None] = mapped_column(String(200))
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ShipmentAttachment(Base):
+    """Private shipment document using the shared uploads volume."""
+    __tablename__ = "shipment_attachments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shipment_id: Mapped[int] = mapped_column(ForeignKey("shipments.id", ondelete="CASCADE"))
+    document_type: Mapped[str | None] = mapped_column(String(60))
+    filename: Mapped[str] = mapped_column(String(255))
+    stored_name: Mapped[str] = mapped_column(String(100))
+    content_type: Mapped[str] = mapped_column(String(50))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    uploaded_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    uploader: Mapped["User | None"] = relationship()
+
+
+# Marketplace-independent catalogue. Existing Product/Sku inventory records are retained.
+class MasterProduct(Base):
+    __tablename__ = "master_products"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    brand: Mapped[str | None] = mapped_column(String(100))
+    category: Mapped[str | None] = mapped_column(String(100), index=True)
+    subcategory: Mapped[str | None] = mapped_column(String(100))
+    description: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    variants: Mapped[list["ProductVariant"]] = relationship(back_populates="family")
+
+
+class ProductVariant(Base):
+    __tablename__ = "product_variants"
+
+    @property
+    def amazon_status(self):
+        listings=[l for l in self.listings if l.provider=='amazon' and l.mapping_status=='confirmed']
+        if not listings:return 'Not Listed'
+        statuses=[(l.listing_status or '').lower() for l in listings]
+        if 'active' in statuses:return 'Active'
+        if all(status=='inactive' for status in statuses):return 'Inactive'
+        return 'Not Available'
+    __table_args__ = (
+        CheckConstraint("master_sku = upper(master_sku)", name="master_sku_uppercase"),
+        CheckConstraint("pack_qty > 0", name="variant_pack_positive"),
+        CheckConstraint("status IN ('active','inactive','archived','draft')", name="variant_status_valid"),
+        CheckConstraint("weight_unit IN ('g','kg','lb','oz')", name="variant_weight_unit"),
+        CheckConstraint("dimension_unit IN ('mm','cm','m','in')", name="variant_dimension_unit"),
+        CheckConstraint("packaging_weight_unit IN ('g','kg','lb','oz')", name="packaging_weight_unit"),
+        CheckConstraint("packaging_dimension_unit IN ('mm','cm','m','in')", name="packaging_dimension_unit"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    family_id: Mapped[int | None] = mapped_column(ForeignKey("master_products.id"), index=True)
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("product_groups.id"), index=True)
+    group: Mapped["ProductGroup | None"] = relationship()
+    barcode: Mapped[str | None] = mapped_column(String(20))
+    barcode_canonical: Mapped[str | None] = mapped_column(String(14), unique=True)
+    show_in_stock: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    ebay_mappings: Mapped[list["EbayMapping"]] = relationship("EbayMapping", back_populates="product")
+    master_sku: Mapped[str] = mapped_column(String(100), unique=True)
+    name: Mapped[str] = mapped_column(String(200))
+    colour: Mapped[str | None] = mapped_column(String(100))
+    size: Mapped[str | None] = mapped_column(String(100))
+    material: Mapped[str | None] = mapped_column(String(200))
+    pack_qty: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    status: Mapped[str] = mapped_column(String(10), default="draft", server_default="draft", index=True)
+    weight: Mapped[Decimal | None] = mapped_column(Numeric(14,4))
+    weight_unit: Mapped[str] = mapped_column(String(4), default="kg", server_default="kg")
+    length: Mapped[Decimal | None] = mapped_column(Numeric(14,4))
+    width: Mapped[Decimal | None] = mapped_column(Numeric(14,4))
+    height: Mapped[Decimal | None] = mapped_column(Numeric(14,4))
+    dimension_unit: Mapped[str] = mapped_column(String(4), default="cm", server_default="cm")
+    packaging_weight: Mapped[Decimal | None] = mapped_column(Numeric(14,4))
+    packaging_weight_unit: Mapped[str] = mapped_column(String(4), default="kg", server_default="kg")
+    packaging_length: Mapped[Decimal | None] = mapped_column(Numeric(14,4))
+    packaging_width: Mapped[Decimal | None] = mapped_column(Numeric(14,4))
+    packaging_height: Mapped[Decimal | None] = mapped_column(Numeric(14,4))
+    packaging_dimension_unit: Mapped[str] = mapped_column(String(4), default="cm", server_default="cm")
+    identifier_reason: Mapped[str | None] = mapped_column(String(500))
+    images: Mapped[str] = mapped_column(Text, default="[]", server_default="[]")
+    attributes: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    family: Mapped[MasterProduct | None] = relationship(back_populates="variants")
+    identifiers: Mapped[list["ProductIdentifier"]] = relationship(back_populates="variant", cascade="all, delete-orphan")
+    listings: Mapped[list["MarketplaceListing"]] = relationship(back_populates="variant")
+
+    @property
+    def gtin(self):
+        return self.barcode or next((i.value for i in self.identifiers if i.kind == "GTIN"), "")
+
+    @property
+    def image_urls(self):
+        return json.loads(self.images)
+
+
+class ProductIdentifier(Base):
+    __tablename__ = "product_identifiers"
+    __table_args__ = (
+        UniqueConstraint("kind","namespace","canonical", name="uq_identifier_identity"),
+        UniqueConstraint("variant_id","kind","namespace", name="uq_variant_identifier_kind"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    variant_id: Mapped[int] = mapped_column(ForeignKey("product_variants.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(20), default="GTIN")
+    namespace: Mapped[str] = mapped_column(String(100), default="", server_default="")
+    value: Mapped[str] = mapped_column(String(100))
+    canonical: Mapped[str] = mapped_column(String(100))
+    variant: Mapped[ProductVariant] = relationship(back_populates="identifiers")
+
+
+class MarketplaceListing(Base):
+    __tablename__ = "marketplace_listings"
+    __table_args__ = (
+        UniqueConstraint("provider","region","seller_account","listing_key", name="uq_marketplace_listing_identity"),
+        CheckConstraint("mapping_status IN ('unmapped','confirmed','rejected')", name="mapping_status_valid"),
+        CheckConstraint("(mapping_status='confirmed' AND variant_id IS NOT NULL) OR (mapping_status!='confirmed' AND variant_id IS NULL)", name="mapping_consistent"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    variant_id: Mapped[int | None] = mapped_column(ForeignKey("product_variants.id"), index=True)
+    source_sku_id: Mapped[int | None] = mapped_column(ForeignKey("skus.id", ondelete="SET NULL"), index=True)
+    provider: Mapped[str] = mapped_column(String(30))
+    region: Mapped[str] = mapped_column(String(30))
+    seller_account: Mapped[str] = mapped_column(String(100))
+    listing_key: Mapped[str] = mapped_column(String(250))
+    marketplace_sku: Mapped[str] = mapped_column(String(100))
+    listing_identifier: Mapped[str | None] = mapped_column(String(100))
+    variation_identifier: Mapped[str] = mapped_column(String(100), default="", server_default="")
+    parent_identifier: Mapped[str | None] = mapped_column(String(100))
+    title: Mapped[str | None] = mapped_column(String(500))
+    price: Mapped[Decimal | None] = mapped_column(Numeric(14,4))
+    currency: Mapped[str | None] = mapped_column(String(3))
+    listing_status: Mapped[str | None] = mapped_column(String(30))
+    fulfillment: Mapped[str | None] = mapped_column(String(10))
+    observed_gtin: Mapped[str | None] = mapped_column(String(20))
+    last_synced_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    mapping_status: Mapped[str] = mapped_column(String(10), default="unmapped", server_default="unmapped", index=True)
+    variant: Mapped[ProductVariant | None] = relationship(back_populates="listings")
+    source_sku: Mapped[Sku | None] = relationship(foreign_keys=[source_sku_id])
+
+
+class ProductMappingHistory(Base):
+    __tablename__ = "product_mapping_history"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    variant_id: Mapped[int | None] = mapped_column(ForeignKey("product_variants.id"), index=True)
+    listing_id: Mapped[int | None] = mapped_column(ForeignKey("marketplace_listings.id"), index=True)
+    action: Mapped[str] = mapped_column(String(40))
+    previous: Mapped[str] = mapped_column(Text, default="{}")
+    current: Mapped[str] = mapped_column(Text, default="{}")
+    reason: Mapped[str | None] = mapped_column(String(500))
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    user_name: Mapped[str] = mapped_column(String(320))
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ProductGroup(Base):
+    """An optional organisational label; no shared product attributes or hierarchy."""
+    __tablename__ = "product_groups"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    normalised_name: Mapped[str] = mapped_column(String(100), unique=True)
+
+class StorageCost(Base):
+    """A month's storage cost entered by hand, in GBP (Reports → Amazon Profit & Loss → Storage
+    costs). Counted in the P&L with Amazon's storage fees, spread over the month's days."""
+    __tablename__ = "storage_costs"
+    __table_args__ = (CheckConstraint("amount_gbp >= 0", name="storage_cost_not_negative"),)
+    month: Mapped[dt.date] = mapped_column(Date, primary_key=True)  # the 1st of the month
+    amount_gbp: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    notes: Mapped[str | None] = mapped_column(String(300))
+    updated_by: Mapped[str | None] = mapped_column(String(320))
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class ProductCost(Base):
+    """A master product's landed unit cost in GBP from a date (Reports → Product costs). A
+    period uses the cost valid at the time: the newest one effective on or before the day."""
+    __tablename__ = "product_costs"
+    __table_args__ = (UniqueConstraint("variant_id", "effective_from", name="uq_product_cost_variant_date"),
+                      CheckConstraint("unit_cost_gbp >= 0", name="product_cost_not_negative"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    variant_id: Mapped[int] = mapped_column(ForeignKey("product_variants.id", ondelete="CASCADE"), index=True)
+    unit_cost_gbp: Mapped[Decimal] = mapped_column(Numeric(12, 4))
+    effective_from: Mapped[dt.date] = mapped_column(Date)
+    notes: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[str | None] = mapped_column(String(320))
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    variant: Mapped[ProductVariant] = relationship()
+
+
+# Register independent channel models with the shared metadata.
+from app import ebay_models  # noqa: E402,F401
+from app import amazon_finance_models  # noqa: E402,F401
+from app.hr import models as hr_models  # noqa: E402,F401

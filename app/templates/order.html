@@ -37,7 +37,7 @@
     {% if can_work and order.status == 'ready_for_shipment' %}
     <form method="post" action="/orders/{{ order.id }}/complete" onsubmit="return confirm('Mark {{ order.po_number }} as completed?')">
       {# Only when every unit is on a shipment (DDP: a delivery destination) and all are received. #}
-      <button {{ 'disabled data-keep-disabled' if completion_problems }} {% if completion_problems %}title="Not yet: see what's missing below"{% endif %}
+      <button
               class="{{ button }} border border-emerald-300 text-emerald-800 hover:bg-emerald-50 disabled:opacity-50 disabled:cursor-not-allowed">Mark as completed</button>
     </form>
     {% if can_shortfall and completion_problems %}
@@ -45,11 +45,7 @@
     {% endif %}
     {% endif %}
     {% if has_agreement %}
-    <a href="/orders/{{ order.id }}/agreement" class="{{ button }} border {{ 'border-amber-300' if company_missing else 'border-slate-300' }} hover:bg-slate-50"
-       {% if company_missing %}title="The company profile (Settings) is incomplete: {{ company_missing|join(', ') }}. The agreement shows placeholders for these."{% endif %}>
-      {{ icon('file', 'w-4 h-4') }} Download agreement
-      {% if company_missing %}<span class="text-amber-700" aria-label="Company profile incomplete">{{ icon('alert', 'w-4 h-4') }}</span>{% endif %}
-    </a>
+    <a href="#agreement" class="{{ button }} border border-slate-300 hover:bg-slate-50">{{ icon('file', 'w-4 h-4') }} Supplier Agreement</a>
     {% endif %}
     {% if can_work and order.status in ('finding_supplier', 'in_production', 'ready_for_shipment') %}
     <a href="/orders/{{ order.id }}/edit" class="{{ button }} border border-slate-300 hover:bg-slate-50">{{ icon('pencil', 'w-4 h-4') }} Edit</a>
@@ -98,7 +94,7 @@
 </div>
 {% endif %}
 
-{% if completion_problems and can_work %}
+{% if completion_problems and can_work and show_completion_problems %}
 <div class="mb-4 rounded-lg px-4 py-3 text-sm bg-amber-50 text-amber-900 border border-amber-200" id="completion-problems">
   <p class="font-medium">Can't be completed yet: every unit must be on {{ 'a delivery destination' if order.is_ddp else 'a shipment' }}, and all of them received.</p>
   <ul class="mt-1 grid gap-0.5">
@@ -134,7 +130,7 @@
   <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Assigned to</dt><dd class="font-medium truncate">{{ (order.assignee.name or order.assignee.email) if order.assignee else '–' }}</dd></div>
   {% else %}
   <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Order date</dt><dd class="font-medium">{{ order.order_date|shortdate }}</dd></div>
-  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Expected ready</dt><dd class="font-medium">{{ order.expected_ready_date|shortdate if order.expected_ready_date else '–' }}</dd></div>
+  <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Expected ready</dt><dd class="font-medium" data-ready>{{ ready_text(order) or '–' }}</dd></div>
   <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Units</dt><dd class="font-semibold tabular-nums">{{ order.total_units|num }}</dd></div>
   <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Order total</dt><dd class="font-semibold tabular-nums">{{ money(order.total_value, c) }}</dd></div>
   <div class="min-w-0 rounded-lg bg-white border border-slate-200 p-3"><dt class="text-xs text-slate-500">Currency</dt><dd class="font-medium">{{ c or '–' }}</dd></div>
@@ -148,6 +144,9 @@
   <h2 class="text-lg font-semibold mb-1">Delivery terms</h2>
   {% if order.incoterm %}<p><strong class="font-semibold">{{ order.incoterm }}</strong>: {{ incoterms[order.incoterm].split(': ', 1)[1] }}.</p>{% endif %}
   {% if order.incoterm == 'EXW' and order.free_delivery_to_forwarder is not none %}<p>Free delivery to our freight forwarder in China: <strong class="font-medium">{{ 'Yes' if order.free_delivery_to_forwarder else 'No' }}</strong></p>{% endif %}
+  {% if order.incoterm == 'EXW' and order.free_delivery_to_forwarder %}<p>Our freight forwarder: <strong class="font-medium">{{ order.forwarder.name if order.forwarder else 'to be advised' }}</strong></p>{% endif %}
+  {% if order.incoterm == 'FOB' and order.port_of_loading %}<p>Port of loading: <strong class="font-medium">{{ order.port_of_loading }}</strong></p>{% endif %}
+  {% if order.lead_time_days %}<p>Production lead time: <strong class="font-medium">{{ order.lead_time_days }} days from the deposit</strong>{% if order.domestic_delivery_days %} · domestic delivery {{ order.domestic_delivery_days }} business days{% endif %}</p>{% endif %}
   {% if order.is_ddp and order.ddp_dispatch_date %}<p>Dispatched {{ order.ddp_dispatch_date|shortdate }} · ETA {{ order.ddp_eta|shortdate }}{% if ddp_arrival and order.status == 'ready_for_shipment' %} · <span class="{{ 'text-red-700 font-medium' if ddp_arrival[1] }}">{{ ddp_arrival[0] }}</span>{% endif %}</p>{% endif %}
   {% if order.is_ddp %}<p class="text-xs text-slate-500">The supplier delivers (DDP): no shipments to create. See <a href="#deliveries" class="underline">Delivery destinations</a>.</p>{% endif %}
   {% if order.customisation %}<div class="mt-1"><span class="text-xs text-slate-500">Customisation</span><p class="whitespace-pre-line break-words">{{ order.customisation }}</p></div>{% endif %}
@@ -163,7 +162,7 @@
       <div class="flex items-start gap-3">
         {{ sku_image(line.sku, "w-12 h-12") }}
         <div class="min-w-0 flex-1">
-          <a href="/skus/{{ line.sku.id }}" class="font-mono font-semibold hover:underline break-all">{{ line.sku.seller_sku }}</a>
+          <a href="/skus/{{ line.sku.id }}" class="font-mono font-semibold hover:underline break-all">{{ line.display_sku }}</a>
           <p class="text-sm text-slate-500 truncate">{{ line.sku.title or '' }}</p>
           {# Columns by stage: finding a supplier = units and target; in production adds the
              price and line total; ready for shipment and later add shipped and remaining. #}
@@ -221,7 +220,7 @@
       <p class="whitespace-pre-line break-words text-slate-700">{{ d.address or '–' }}</p>
       {% if d.is_amazon %}<p>FBA shipment: {% if d.fba_shipment_id %}<span class="font-mono">{{ d.fba_shipment_id }}</span>{% if d.fc_code %} · {{ d.fc_code }}{% endif %}{% if d.amazon_status %} · Amazon: <strong class="font-medium">{{ d.amazon_status|replace('_', ' ')|lower|capitalize }}</strong>{% endif %}{% else %}<span class="text-amber-800">missing: add it with Edit</span>{% endif %}</p>{% endif %}
       <ul class="text-slate-700">
-        {% for line in d.lines %}<li><span class="font-mono">{{ line.sku.seller_sku }}</span> × {{ line.units|num }}{% if d.received %} · received {{ (line.received_units or 0)|num }}{% if (line.received_units or 0) < line.units %} <span class="text-red-700 font-medium">({{ (line.units - (line.received_units or 0))|num }} short)</span>{% endif %}{% endif %}</li>{% endfor %}
+        {% for line in d.lines %}<li><span class="font-mono">{{ line.display_sku }}</span> × {{ line.units|num }}{% if d.received %} · received {{ (line.received_units or 0)|num }}{% if (line.received_units or 0) < line.units %} <span class="text-red-700 font-medium">({{ (line.units - (line.received_units or 0))|num }} short)</span>{% endif %}{% endif %}</li>{% endfor %}
       </ul>
       {% if can_receive_ddp and not d.received and d.lines %}
       <form method="post" action="/orders/{{ order.id }}/deliveries/{{ d.id }}/receive" class="mt-1 grid gap-2 rounded-lg bg-slate-50 p-2"
@@ -229,7 +228,7 @@
         <input type="hidden" name="form_token" value="{{ form_token() }}">
         <span class="text-xs text-slate-600">Units that arrived</span>
         {% for line in d.lines %}
-        <label class="flex items-center gap-2"><span class="font-mono text-xs flex-1 truncate">{{ line.sku.seller_sku }}</span>
+        <label class="flex items-center gap-2"><span class="font-mono text-xs flex-1 truncate">{{ line.display_sku }}</span>
           <input type="hidden" name="line_id" value="{{ line.id }}">
           <input name="received" value="{{ line.units }}" type="number" min="0" step="1" inputmode="numeric" required class="w-24 rounded-lg border border-slate-300 px-2 py-1 text-base sm:text-sm tabular-nums bg-white"></label>
         {% endfor %}
@@ -278,8 +277,9 @@
   {% if order.labelling_fee or order.platform_fee_amount %}
   <dl class="mb-3 rounded-lg bg-slate-50 px-3 py-2 text-sm tabular-nums grid gap-0.5">
     <div class="flex justify-between gap-2"><dt>Goods</dt><dd>{{ money(order.goods_total, c) }}</dd></div>
-    {% if order.labelling_fee %}<div class="flex justify-between gap-2"><dt>Labelling fee</dt><dd>{{ money(order.labelling_fee, c) }}</dd></div>{% endif %}
+    {% if order.labelling_fee %}<div class="flex justify-between gap-2"><dt>Labelling fee</dt><dd>{{ money(order.labelling_fee_amount, c) }}</dd></div>{% endif %}
     {% if order.platform_fee_amount %}<div class="flex justify-between gap-2"><dt>Platform fee{% if order.platform_fee_type == 'percent' %} ({{ order.platform_fee|plain }}% of the goods){% endif %}</dt><dd>{{ money(order.platform_fee_amount, c) }}</dd></div>{% endif %}
+    {% if order.sample_cost is not none %}<div class="flex justify-between gap-2"><dt>Sample cost</dt><dd>{{ money(order.sample_cost, c) }}</dd></div>{% endif %}
     <div class="flex justify-between gap-2 font-semibold border-t border-slate-200 pt-0.5"><dt>Order total</dt><dd>{{ money(order.total_value, c) }}</dd></div>
   </dl>
   {% endif %}
@@ -295,7 +295,7 @@
       </dd>
     </div>
     <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2">
-      <dt>Balance</dt>
+      <dt>Balance <span class="text-xs text-slate-500">(due {{ balance_terms.get(order.balance_terms, 'before shipment')|lower }})</span></dt>
       <dd class="flex items-center gap-2">
         <span class="font-semibold tabular-nums">{{ money(order.balance_amount, c) }}</span>
         {% if order.balance_paid_date %}<span class="rounded-full bg-emerald-100 text-emerald-800 text-[11px] px-2 py-0.5">Paid {{ order.balance_paid_date|shortdate }}</span>
@@ -319,37 +319,184 @@
 {% endif %}
 
 {# ---------------- Attachments ---------------- #}
+{# ---------------- The Supplier Agreement (EXW / FOB): checklist, preview, generate ---------------- #}
+{% if has_agreement %}
+<section id="agreement" class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
+  <h2 class="text-lg font-semibold mb-1">Supplier Agreement</h2>
+  {% if not agreement_applies %}
+  {% if order.is_ddp %}
+  <p class="text-sm text-slate-600" data-ddp-agreement>DDP agreement template coming soon: a separate agreement for DDP orders (manufacturing plus delivery) will follow. The Supplier Agreement here is for EXW and FOB orders.</p>
+  {% else %}
+  <p class="text-sm text-slate-600">Choose the incoterm (EXW or FOB) with <strong>Edit</strong> first.</p>
+  {% endif %}
+  {% else %}
+  {% set blocking = agreement_checks|rejectattr('ok')|rejectattr('warning')|list %}
+  <p class="text-sm text-slate-500 mb-2">Made entirely from this order, its supplier, the SKUs and the company profile, so there's nothing to type. Everything below must be filled in first.</p>
+  <ul class="grid gap-1 text-sm mb-3" data-agreement-checklist>
+    {% for c in agreement_checks %}
+    <li class="flex items-start gap-2">
+      <span class="w-5 shrink-0 text-center font-bold {{ 'text-emerald-600' if c.ok else ('text-amber-600' if c.warning else 'text-red-600') }}" aria-hidden="true">{{ '✓' if c.ok else ('!' if c.warning else '✗') }}</span>
+      <span class="min-w-0 break-words {{ 'text-slate-600' if c.ok else '' }}" data-check="{{ 'ok' if c.ok else ('warning' if c.warning else 'missing') }}">
+        {{ c.label }}{% if not c.ok %}<span class="sr-only"> ({{ 'warning' if c.warning else 'missing' }})</span>{% if c.detail %}: <span class="{{ 'text-amber-800' if c.warning else 'text-red-700' }}">{{ c.detail }}</span>{% endif %}
+        {% if c.fix and can_work %} <a href="{{ c.fix }}" class="text-emerald-800 underline">Fix</a>{% endif %}{% endif %}
+      </span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% if blocking %}
+  <p class="text-sm text-red-700 font-medium" data-agreement-blocked>{{ blocking|length }} thing{{ 's' if blocking|length != 1 }} to fill in before the agreement can be made.</p>
+  {% else %}
+  <div class="flex flex-wrap items-center gap-2">
+    <a href="/orders/{{ order.id }}/agreement/preview" target="_blank" rel="noopener" class="{{ button }} border border-slate-300 hover:bg-slate-50">Preview</a>
+    {% if can_work %}
+    <form method="post" action="/orders/{{ order.id }}/agreement/pdf">
+      <button class="{{ button }} bg-emerald-600 text-white font-medium hover:bg-emerald-700" data-generate-agreement>{{ icon('file', 'w-4 h-4') }} Download PDF</button>
+    </form>
+    <form method="post" action="/orders/{{ order.id }}/agreement/docx">
+      <button class="{{ button }} border border-slate-300 hover:bg-slate-50" data-generate-agreement>{{ icon('file', 'w-4 h-4') }} Download Word (.docx)</button>
+    </form>
+    {% endif %}
+  </div>
+  {% endif %}
+  {% if agreement_files %}
+  <p class="text-xs text-slate-500 mt-3">Made so far (newest last; also in the attachments):</p>
+  <ul class="text-sm mt-1 grid gap-0.5">
+    {% for a in agreement_files %}<li><a href="/orders/{{ order.id }}/attachments/{{ a.id }}" class="text-emerald-800 underline break-all">{{ a.filename }}</a></li>{% endfor %}
+  </ul>
+  {% endif %}
+  {% endif %}
+</section>
+{% endif %}
+
+{% if order.status in ["in_production", "ready_for_shipment", "completed"] or (order.status == "cancelled" and order.order_date) %}
 <section id="attachments" class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
-  <h2 class="text-lg font-semibold mb-3">Attachments</h2>
+  <h2 class="flex items-center gap-2 text-lg font-semibold mb-3">{{ icon('paperclip', 'w-5 h-5', 'text-slate-500') }} Attachments</h2>
+  {% if can_work %}
+  {# Drop files on the box or choose them; they're listed (with ×) before Upload. Without
+     JavaScript it's a normal file field and button. #}
+  <form method="post" action="/orders/{{ order.id }}/attachments" enctype="multipart/form-data" id="upload-form" class="grid gap-2">
+    <input type="hidden" name="form_token" value="{{ form_token() }}">
+    <label id="drop-zone" class="flex flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center text-sm text-slate-600 cursor-pointer hover:border-emerald-400 hover:bg-emerald-50/50">
+      <span class="text-slate-400">{{ icon('upload', 'w-6 h-6') }}</span>
+      <span>Drag files here or <span class="font-medium text-emerald-700 underline">Choose files</span></span>
+      <span class="text-xs text-slate-500">PDF, JPG, PNG; max 10 MB each</span>
+      <input type="file" name="attachments" id="upload-input" multiple required accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" class="sr-only">
+    </label>
+    <ul id="upload-list" class="grid gap-1 text-sm" hidden></ul>
+    <p id="upload-problem" class="text-sm text-red-700" aria-live="polite"></p>
+    <div class="flex flex-wrap items-center gap-3">
+      <button id="upload-button" class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 text-white font-medium px-4 py-2 text-sm hover:bg-emerald-700 disabled:opacity-50">{{ icon('upload', 'w-4 h-4') }} Upload</button>
+      <div id="upload-progress" class="flex-1 min-w-[8rem] hidden" aria-live="polite">
+        <div class="h-2 rounded-full bg-slate-100 overflow-hidden"><div id="upload-bar" class="h-full w-0 rounded-full bg-emerald-500 transition-all"></div></div>
+        <span id="upload-percent" class="text-xs text-slate-500 tabular-nums">0%</span>
+      </div>
+    </div>
+  </form>
+  <script>
+  (function () {
+    const form = document.getElementById("upload-form");
+    const input = document.getElementById("upload-input");
+    const zone = document.getElementById("drop-zone");
+    const list = document.getElementById("upload-list");
+    const problem = document.getElementById("upload-problem");
+    const button = document.getElementById("upload-button");
+    const progress = document.getElementById("upload-progress");
+    const bar = document.getElementById("upload-bar");
+    const percent = document.getElementById("upload-percent");
+    const MAX = 10 * 1024 * 1024, TYPES = /\.(pdf|jpe?g|png)$/i;
+    let files = [];
+    const size = (n) => n < 1024 * 1024 ? Math.ceil(n / 1024) + " KB" : (n / 1024 / 1024).toFixed(1) + " MB";
+    function sync() {  // the chosen files back into the input, and the list
+      const dt = new DataTransfer();
+      files.forEach((f) => dt.items.add(f));
+      input.files = dt.files;
+      list.innerHTML = "";
+      files.forEach((f, i) => {
+        const li = document.createElement("li");
+        li.className = "flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-1.5";
+        const name = document.createElement("span"); name.className = "min-w-0 flex-1 truncate"; name.textContent = f.name;
+        const kb = document.createElement("span"); kb.className = "text-xs text-slate-500 tabular-nums"; kb.textContent = size(f.size);
+        const x = document.createElement("button"); x.type = "button"; x.textContent = "×";
+        x.className = "w-7 h-7 !min-h-0 rounded-full text-slate-500 hover:bg-red-50 hover:text-red-700"; x.setAttribute("aria-label", "Remove " + f.name);
+        x.addEventListener("click", () => { files.splice(i, 1); sync(); });
+        li.append(name, kb, x);
+        list.append(li);
+      });
+      list.hidden = !files.length;
+    }
+    function add(chosen) {
+      problem.textContent = "";
+      const bad = [];
+      Array.from(chosen).forEach((f) => {
+        if (!TYPES.test(f.name)) bad.push(f.name + " isn't a PDF, JPG or PNG");
+        else if (f.size > MAX) bad.push(f.name + " is over 10 MB");
+        else if (!files.some((g) => g.name === f.name && g.size === f.size)) files.push(f);
+      });
+      problem.textContent = bad.join("; ");
+      sync();
+    }
+    input.addEventListener("change", () => add(input.files));
+    ["dragenter", "dragover"].forEach((e) => zone.addEventListener(e, (ev) => { ev.preventDefault(); zone.classList.add("border-emerald-500"); }));
+    ["dragleave", "drop"].forEach((e) => zone.addEventListener(e, (ev) => { ev.preventDefault(); zone.classList.remove("border-emerald-500"); }));
+    zone.addEventListener("drop", (ev) => add(ev.dataTransfer.files));
+    form.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      if (!files.length) { problem.textContent = "Choose a file first."; return; }
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", form.action);
+      xhr.setRequestHeader("X-Requested-With", "XMLHttpRequest");
+      xhr.timeout = 120000;
+      xhr.upload.addEventListener("progress", (e) => {
+        if (!e.lengthComputable) return;
+        const p = Math.round(100 * e.loaded / e.total);
+        bar.style.width = p + "%"; percent.textContent = p + "%";
+      });
+      function failed(message) {
+        problem.textContent = message; button.disabled = false;
+        progress.classList.add("hidden");
+      }
+      xhr.addEventListener("load", () => {
+        let result;
+        try { result = JSON.parse(xhr.responseText); } catch (_) {}
+        if (xhr.status >= 200 && xhr.status < 300 && result && result.uploaded) {
+          window.location.hash = "attachments"; window.location.reload();
+        } else failed((result && result.error) || "The upload didn't go through. Check your login and try again.");
+      });
+      xhr.addEventListener("error", () => failed("The upload didn't go through. Try again."));
+      xhr.addEventListener("timeout", () => failed("The upload timed out. Try again."));
+      button.disabled = true;
+      bar.style.width = "0%"; percent.textContent = "0%";
+      progress.classList.remove("hidden");
+      xhr.send(new FormData(form));
+    });
+  })();
+  </script>
+  {% endif %}
   {% if order.attachments %}
-  <ul class="divide-y divide-slate-100 mb-3">
+  <ul class="rounded-lg border border-slate-200 divide-y divide-slate-100 mt-3" data-attachment-list>
     {% for a in order.attachments %}
-    <li class="flex items-center gap-3 py-2">
-      <span class="text-slate-400">{{ icon('file', 'w-5 h-5') }}</span>
-      <a href="/orders/{{ order.id }}/attachments/{{ a.id }}" target="_blank" rel="noopener" class="min-w-0 flex-1 truncate text-emerald-800 underline">{{ a.filename }}</a>
-      <span class="text-xs text-slate-500 whitespace-nowrap">{{ (a.size_bytes / 1024)|round(0, 'ceil')|int|num }} KB</span>
+    {% set is_image = a.content_type.startswith('image/') %}
+    <li class="flex items-center gap-3 px-3 py-2 text-sm" data-attachment>
+      <span class="w-9 h-9 shrink-0 rounded-lg flex items-center justify-center {{ 'bg-sky-50 text-sky-700' if is_image else 'bg-red-50 text-red-700' if a.content_type == 'application/pdf' else 'bg-blue-50 text-blue-700' }}" aria-hidden="true">{{ icon('image' if is_image else 'file-text', 'w-4 h-4') }}</span>
+      <div class="min-w-0 flex-1">
+        <a href="/orders/{{ order.id }}/attachments/{{ a.id }}" target="_blank" rel="noopener" class="block truncate font-medium text-slate-800 hover:underline">{{ a.filename }}</a>
+        <div class="text-xs text-slate-500 truncate">{{ a.size_bytes|filesize }}{% if a.uploader %} · {{ a.uploader.name or a.uploader.email }}{% endif %}{% if a.created_at %} · {{ a.created_at|localtime }}{% endif %}</div>
+      </div>
+      <a href="/orders/{{ order.id }}/attachments/{{ a.id }}" download="{{ a.filename }}" class="p-2 rounded-lg text-slate-500 hover:bg-slate-100" title="Download {{ a.filename }}" aria-label="Download {{ a.filename }}">{{ icon('download', 'w-4 h-4') }}</a>
       {% if can_remove_attachments %}
       <form method="post" action="/orders/{{ order.id }}/attachments/{{ a.id }}/delete" onsubmit='return confirm({{ ("Remove " ~ a.filename ~ "?")|tojson }})'>
-        <button class="p-1.5 rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700" title="Remove {{ a.filename }}" aria-label="Remove {{ a.filename }}">{{ icon('trash', 'w-4 h-4') }}</button>
+        <button class="p-2 rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-700" title="Remove {{ a.filename }}" aria-label="Remove {{ a.filename }}">{{ icon('trash', 'w-4 h-4') }}</button>
       </form>
       {% endif %}
     </li>
     {% endfor %}
   </ul>
   {% else %}
-  <p class="text-sm text-slate-500 mb-3">No files attached.</p>
-  {% endif %}
-  {% if can_work %}
-  <form method="post" action="/orders/{{ order.id }}/attachments" enctype="multipart/form-data" class="flex flex-col sm:flex-row sm:items-center gap-2">
-    <input type="hidden" name="form_token" value="{{ form_token() }}">
-    <input type="file" name="attachments" multiple required accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
-           class="w-full sm:w-auto min-w-0 max-w-full text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-4 file:py-2 file:text-sm hover:file:bg-slate-200">
-    <button class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50 sm:ml-auto">{{ icon('paperclip', 'w-4 h-4') }} Attach</button>
-  </form>
-  <p class="text-xs text-slate-500 mt-1">PDF, JPG or PNG, up to 10 MB each.</p>
+  <p class="text-sm text-slate-500 mt-3">No files yet.</p>
   {% endif %}
 </section>
 
+{% endif %}
 {# ---------------- Activity ---------------- #}
 {{ activity_timeline(timeline, timeline_shown, show_shipment=true) }}
 

@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Marketplace reconciliation | Homiely Insights{% endblock %}
+{% from "_macros.html" import panel_summary %}
+{% block content %}
+{% include "_products_header.html" %}
+<p class="text-sm text-slate-500 mb-4">Review new unmapped marketplace listings. Link to an existing product or create one after verification. Existing confirmed connections remain unchanged.</p>
+{% if inventory_exceptions %}<section class="rounded-xl border border-amber-200 bg-amber-50 p-4 mb-4"><h2 class="font-medium mb-2">Unmapped inventory</h2><ul class="space-y-2 text-sm">{% for sku in inventory_exceptions %}<li class="flex flex-wrap justify-between gap-2"><a href="/skus/{{ sku.id }}" class="font-mono underline">{{ sku.seller_sku }}</a>{% if can(me,'products.map_listings') %}<a href="/catalogue/listings/new?source_sku_id={{ sku.id }}" class="text-emerald-800 underline">Review listing identity</a>{% endif %}</li>{% endfor %}</ul></section>{% endif %}
+{% set input="w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white" %}
+{% set editor=can(me,'products.map_listings') %}
+<div class="flex flex-wrap items-center justify-between gap-3 mb-3"><h2 class="font-semibold">Review Links</h2>{% if editor %}<a href="/catalogue/listings/new" class="text-sm text-emerald-800 underline">Record a marketplace listing manually</a>{% endif %}</div>
+<p class="text-xs text-slate-500 mb-3">Manual listing records connect an existing marketplace identity to the catalogue; they do not create a master product or publish a listing.</p>
+<p class="text-sm text-slate-500 mb-4">Suggestions need manual confirmation. UNKNOWN regions come from historical merged Amazon data. No changes are sent to marketplaces.</p>
+<form method="get" data-auto-filters class="grid gap-2 sm:grid-cols-4 mb-4"><input type="hidden" name="view" value="review"><input name="q" value="{{ q }}" placeholder="Search SKU, title or listing ID" aria-label="Search listings" class="{{ input }}"><select name="provider" aria-label="Provider" class="{{ input }}"><option value="">All marketplaces</option>{% for value in ['amazon','ebay'] %}<option value="{{ value }}" {{ 'selected' if provider==value }}>{{ value|title }}</option>{% endfor %}</select><select name="mapping_status" aria-label="Mapping status" class="{{ input }}"><option value="">All mapping states</option>{% for value,label in [('unmapped','Unmapped'),('confirmed','Confirmed'),('rejected','Ignored')] %}<option value="{{ value }}" {{ 'selected' if mapping_status==value }}>{{ label }}</option>{% endfor %}</select><button class="rounded-lg bg-slate-100 px-3 py-2 text-sm">Apply</button></form>
+<p class="text-xs text-slate-500 mb-2">{{ count }} listing{{ 's' if count!=1 }}</p>
+<div class="grid gap-3">
+{% for l in rows %}<section class="rounded-xl bg-white border border-slate-200 p-4 min-w-0">
+<div class="flex flex-wrap justify-between gap-2"><h2 class="font-medium break-all">{{ l.marketplace_sku or l.listing_identifier }} <span class="text-xs text-slate-500">{{ l.provider|title }}{% if l.region|lower not in ['unknown','n/a'] %} / {{ l.region }}{% endif %}{% if l.seller_account!='configured-amazon' %} / {{ l.seller_account }}{% endif %}</span></h2><span class="text-xs text-slate-500">{{ 'Ignored' if l.mapping_status=='rejected' else l.mapping_status|title }}</span></div>
+<p class="text-sm text-slate-600 break-words mt-1">{{ l.title or 'No listing title' }}</p><p class="text-xs text-slate-500 mt-1 break-all">{% if l.listing_identifier %}{{ 'ASIN' if l.provider=='amazon' else 'Item ID' }}: {{ l.listing_identifier }} | {% endif %}{% if l.variation_identifier %}Variation: {{ l.variation_identifier }} | {% endif %}{% if l.observed_gtin or (l.source_sku and l.source_sku.gtin) %}GTIN: {{ l.observed_gtin or l.source_sku.gtin }} | {% endif %}{{ l.fulfillment if l.fulfillment in ['FBA','FBM'] else '' }} {{ l.listing_status or '' }}</p>
+{% if l.variant %}<p class="text-sm mt-2">Confirmed: <a href="/catalogue/{{ l.variant.id }}" class="underline text-emerald-800">{{ l.variant.master_sku }}</a></p>{% endif %}
+{% if suggested[l.id] %}<ul class="text-sm text-slate-600 mt-2">{% for candidate,rank,reason in suggested[l.id] %}<li><a class="text-emerald-800 underline" href="/catalogue/{{ candidate.id }}">{{ candidate.master_sku }}</a> - {{ reason }}{% if candidate.gtin and l.observed_gtin and candidate.gtin.zfill(14)!=l.observed_gtin.zfill(14) %}<span class="text-red-700"> | Conflicting GTIN: an override reason is required.</span>{% endif %}</li>{% endfor %}</ul>{% elif not l.variant %}<p class="text-xs text-slate-500 mt-2">{{ 'Ignored; select a product to map it, or restore it to unmapped.' if l.mapping_status=='rejected' else 'No clear match; select a product or create one.' }}</p>{% endif %}
+{% if duplicates[l.id] %}<p class="text-xs text-amber-800 mt-2">{{ duplicates[l.id]|length }} other listing(s) share this identifier; review whether they represent the same physical product.</p>{% endif %}
+{% if editor %}
+<form method="post" action="/catalogue/listings/{{ l.id }}/connect" class="grid gap-2 sm:grid-cols-[1fr_1fr_auto] mt-3"><input type="hidden" name="form_token" value="{{ form_token() }}"><input type="hidden" name="previous_variant" value="{{ l.variant_id or '' }}"><select name="variant_id" required aria-label="Master product for {{ l.marketplace_sku }}" class="{{ input }}"><option value="">Select master product</option>{% for p in variants %}<option value="{{ p.id }}" {{ 'selected' if l.variant_id==p.id }}>{{ p.master_sku }} - {{ p.name }}</option>{% endfor %}</select><input name="reason" maxlength="500" placeholder="Change / conflict override reason" aria-label="Mapping reason" class="{{ input }}"><button class="rounded-lg bg-emerald-600 text-white px-3 py-2 text-sm">Confirm mapping</button></form>
+<div class="flex flex-wrap gap-3 mt-2 items-center">{% if not l.variant %}<a href="/catalogue/new?source_id={{ l.id }}" class="text-sm text-emerald-800 underline">Create product from listing</a>{% endif %}<form method="post" action="/catalogue/listings/{{ l.id }}/{{ 'disconnect' if l.variant or l.mapping_status=='rejected' else 'reject' }}" class="flex flex-wrap gap-2 min-w-0"><input type="hidden" name="form_token" value="{{ form_token() }}"><input type="hidden" name="previous_variant" value="{{ l.variant_id or '' }}"><input name="reason" required maxlength="500" placeholder="Reason" aria-label="Removal reason" class="rounded-lg border border-slate-300 px-2 py-1 text-sm min-w-0"><button class="text-sm text-red-700 underline">{{ 'Disconnect' if l.variant else 'Restore to unmapped' if l.mapping_status=='rejected' else 'Ignore' }}</button></form></div>
+{% endif %}
+</section>{% else %}<p class="text-sm text-slate-500 p-4 rounded-lg bg-white border border-slate-200">{{ 'All marketplace listings are linked.' if mapping_status=='unmapped' and not inventory_exceptions and not q and not provider else 'No listings match these filters.' }} Amazon reports populate observed listings on the next existing sync.</p>{% endfor %}
+</div>
+{% if pages>1 %}<nav class="flex gap-4 text-sm mt-4" aria-label="Reconciliation pages">{% if page>1 %}<a href="{{ previous }}" class="underline text-emerald-800">Previous</a>{% endif %}<span>Page {{ page }} of {{ pages }}</span>{% if page<pages %}<a href="{{ following }}" class="underline text-emerald-800">Next</a>{% endif %}</nav>{% endif %}
+{% if listingless %}
+<details id="listingless" class="group mt-5 rounded-xl border border-slate-200 bg-white">
+  {{ panel_summary('Amazon SKUs without a listing (' ~ listingless|length ~ ')', 'alert') }}
+  <div class="px-4 pb-4">
+  <p class="text-sm text-slate-500 mb-3">Amazon's inventory report lists these SKUs, but its listings report doesn't. Most are <span class="font-mono">Stickered.MSKU…</span> SKUs that Amazon makes itself when units are relabelled with Amazon barcodes. They're never offered when ordering. Record a listing to link one to a master product, or ignore it. Ignored SKUs move to the Ignored list, and nothing is deleted.</p>
+  <ul class="divide-y divide-slate-100">
+  {% for sku in listingless %}
+    <li class="py-2 flex flex-wrap items-center justify-between gap-2 min-w-0">
+      <div class="min-w-0"><a href="/skus/{{ sku.id }}" class="font-mono text-sm underline break-all">{{ sku.seller_sku }}</a>
+        <p class="text-xs text-slate-500 break-all">{% if sku.asin %}ASIN {{ sku.asin }}{% endif %}{% if sku.fnsku %} · FNSKU {{ sku.fnsku }}{% endif %}{% if sku.title %} · {{ sku.title }}{% endif %}</p></div>
+      {% if editor %}
+      <div class="flex flex-wrap items-center gap-2 min-w-0">
+        <a href="/catalogue/listings/new?source_sku_id={{ sku.id }}" class="text-sm text-emerald-800 underline">Record listing</a>
+        <form method="post" action="/catalogue/skus/{{ sku.id }}/ignore" class="flex flex-wrap gap-2 min-w-0">
+          <input type="hidden" name="form_token" value="{{ form_token() }}">
+          <input name="reason" required maxlength="500" placeholder="Reason" aria-label="Why ignore {{ sku.seller_sku }}" class="rounded-lg border border-slate-300 px-2 py-1 text-sm min-w-0 w-40">
+          <button class="text-sm text-slate-700 underline">Ignore</button>
+        </form>
+      </div>
+      {% endif %}
+    </li>
+  {% endfor %}
+  </ul>
+  </div>
+</details>
+{% endif %}
+{% if editor %}<details id="import-listings" class="group mt-5 rounded-xl border border-slate-200 bg-white">{{ panel_summary('Import marketplace listings (CSV)', 'upload') }}<div class="px-4 pb-4"><p class="text-xs text-slate-500 break-words">UTF-8, up to 2 MB / 1,000 rows. Headers: provider, region, seller_account, marketplace_sku, listing_identifier. Optional: variation_identifier, title, observed_gtin, price, currency, listing_status, master_sku. Amazon uses the existing sync. CSV cannot change a confirmed mapping.</p><form method="post" action="/catalogue/listings/import" enctype="multipart/form-data" class="flex flex-wrap gap-3 mt-3"><input type="hidden" name="form_token" value="{{ form_token() }}"><input type="file" name="document" required accept=".csv" class="text-sm max-w-full"><button class="rounded-lg border border-slate-300 px-3 py-2 text-sm">Import CSV</button></form></div></details>{% endif %}
+{% endblock %}

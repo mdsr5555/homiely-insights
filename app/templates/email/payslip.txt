@@ -1,0 +1,5 @@
+Hi {{ name }},
+
+Your payslip for {{ period }} from {{ company }} is attached as a PDF.
+
+If anything on it looks wrong, please reply or speak to us.

@@ -21,6 +21,11 @@ os.environ["APP_BASE_URL"] = "https://inventory.example.com"
 os.environ["ASANA_PAT"] = ""
 os.environ["ASANA_WORKSPACE_GID"] = ""
 os.environ["ASANA_PROJECT_GID"] = ""
+# Server test commands must not consume a real eBay keyset from .env either.
+for _ebay_key in ("EBAY_CLIENT_ID", "EBAY_CLIENT_SECRET", "EBAY_RUNAME", "EBAY_REDIRECT_URI", "EBAY_TOKEN_KEY"):
+    os.environ[_ebay_key] = ""
+os.environ["EBAY_ENVIRONMENT"] = "sandbox"
+os.environ["EBAY_SYNC_ENABLED"] = "false"
 # Tests behave like production (the dev / staging differences have their own tests), with
 # no email redirect and their own empty backups folder.
 os.environ["APP_ENV"] = "prod"
@@ -28,6 +33,10 @@ os.environ["MAIL_REDIRECT_TO"] = ""
 os.environ["ALERT_EMAILS"] = ""
 os.environ["SYNC_ENABLED"] = ""
 os.environ["ASANA_ENABLED"] = ""
+# HR Management: a test-only encryption key and a throwaway folder for HR files.
+os.environ["HR_ENCRYPTION_KEY"] = "q8cR2N3ZJkzYb7t4fJ0P1x0xG4uVb6S5r2cE1rT0yHs="
+os.environ["HR_ENCRYPTION_OLD_KEYS"] = ""
+os.environ["HR_UPLOAD_DIR"] = tempfile.mkdtemp(prefix="homiely-test-hr-")
 os.environ["BACKUP_DIR"] = tempfile.mkdtemp(prefix="homiely-test-backups-")
 
 import pytest  # noqa: E402
@@ -38,6 +47,14 @@ from app.db import get_engine, session_scope  # noqa: E402
 from app.models import Base, User  # noqa: E402
 
 PASSWORD = "a-long-test-password"
+
+
+def pytest_configure(config):
+    # scripts/test.sh: a live progress bar instead of dots (tests/progress.py).
+    if os.environ.get("TEST_PROGRESS") == "1":
+        from tests.progress import Progress
+
+        config.pluginmanager.register(Progress(config), "homiely-progress")
 
 
 @pytest.fixture(autouse=True)

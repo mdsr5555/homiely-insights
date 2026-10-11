@@ -9,6 +9,7 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+pytest-cache-files-*/
 .venv/
 venv/
 
@@ -28,3 +29,5 @@ Thumbs.db
 # Server-only files of the edge proxy
 deploy/edge/.env
 deploy/edge/auth/*.caddy
+# HR backup passphrase (server-only)
+.hr-backup-passphrase

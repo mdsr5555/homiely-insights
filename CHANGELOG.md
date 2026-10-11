@@ -1,5 +1,380 @@
 # Changelog
 
+## v0.5.0 (11 October 2026)
+
+- Catalogue safety: a rehearsal (refresh from production) refuses to replace dev's catalogue
+  unless it's saved in an export file matching it exactly (--discard-dev-catalogue to go ahead
+  anyway); an export with nothing in it writes no file. scripts/inspect_backup.sh reports what a
+  backup holds and can export its catalogue from a temporary database, never touching dev or
+  production.
+- HR backups hold the whole "hr" schema again (no circular foreign-key warnings on employees and
+  payslips); a restore replaces the empty HR tables with it, so the data goes in before the
+  constraints.
+
+- Release preparation for v0.5.0 (docs/RELEASE-v0.5.0.md): Amazon sales sync every 3 hours
+  (was daily at 06:00); eBay syncs at 06:15, 14:15 and 22:15 when switched on (was every 2
+  hours); two browser checks updated for the 10 October shipment form redesign.
+- Catalogue transfer from dev to production (scripts/catalogue_transfer, app/services/
+  catalogue_transfer.py): export dev's master products (attributes, images, identifiers,
+  groups), Amazon and manual listing mappings, ignored listings, eBay mappings and product costs
+  to a JSON file with a SHA-256 checksum; dry-run and import it elsewhere, matched by master
+  SKU, Amazon seller SKU (ASIN checked) and eBay item ID and variation, never database IDs;
+  production's order lines, shipment lines and daily sales are linked through their SKU; what
+  can't be matched is reported as needs mapping; re-running changes nothing. Replaces the
+  read-only transfer report added earlier the same day.
+- Restores of backups from before HR (production's v0.4.1) no longer stop at migration 0037:
+  backups now keep the HR tables' structure (no data) in the main dump, the HR data dump is
+  data only, and the restore checks the HR tables before upgrading (app/hr/schema.py). Tested
+  on PostgreSQL in GitHub's migrations job.
+
+- Profit & Loss: storage costs entered by hand per month (spread over the month, counted with
+  Amazon's storage fees; migration 0040, permission storage_costs.edit); Amazon fees shown
+  including VAT by default, with an "excluding VAT" option; returns never reduce COGS
+  (documented and tested).
+- Sea freight: L × W × H ÷ 6000 by default (DIVISOR_SEA=6000, was W/M 1000); a freight forwarder
+  can set its own divisors per method. Saved shipments keep their divisor.
+- HR: everyone "No pension" by default, with the pension fields, payslip lines, year-to-date
+  rows and summary columns hidden until a pension is switched on; payslips emailed as normal
+  PDFs (no password step).
+- eBay: no buyer data is ever kept (the production keyset is exempt from account deletion
+  notifications). Orders are stripped to references, SKU, quantity, price and date as they
+  arrive; each order line now keeps its price and currency (migration 0042, which also drops
+  the unused notices table from 0041). Tests fail if a buyer detail is stored or logged; a
+  check-and-clean command (scripts/ebay_privacy_check). The production keyset is refused
+  outside production (dev uses a sandbox keyset or no eBay). eBay sales stay out of
+  forecasts and stock (tested).
+
+- Access Management (account menu): **Users** (moved from Settings; old links redirect) and
+  **Roles & permissions**, a table drawn from the one list of permissions the app enforces
+  (app/services/permissions.py, dotted names such as orders.cancel or hr.reveal_sensitive).
+  Every page and button checks a permission, never a role name, and tests/test_access.py checks
+  every route for every role. Five roles: Read-only, HR (new, migration 0038; HR Management
+  only, starting there after login), Inventory manager, Admin, Super admin. Changes for
+  existing roles: Read-only no longer sees Products, Returns or Tags; Admins lose Settings
+  (logo, Amazon sync) and gain HR Management read-only (masked) and their own Users tab.
+- HR Management for staff in any country (migration 0039): country of employment, pay
+  currency, employee or contractor, payment method, national and tax IDs and international
+  bank details (encrypted); UK-only fields and right-to-work reminders only for UK staff;
+  payslips in the employee's currency with generic lines outside the UK; year to date by each
+  country's tax year (configurable; Pakistan 1 July); summary totals per currency with a GBP
+  equivalent at the run's exchange rates; letters in the employee's currency without UK-only
+  wording.
+- Templates: every template is a collapsed panel grouped Agreements / HR letters, showing when
+  and by whom it was last edited; the HR letter templates moved here from HR Management.
+- The Supplier and Freight Forwarder Agreements no longer print "Standard terms version"; the
+  version stays in the order's activity and on the Templates page.
+
+- HR Management (phase 1), a separate module (app/hr, schema "hr", migration 0037), super
+  admins only (hr_* permissions ready for an HR manager role): employees with encrypted
+  sensitive fields (date of birth, NI, bank details, right-to-work reference) masked on screen
+  with logged Reveal, encrypted documents, reminders, archive and a retention-blocked hard
+  delete; payroll runs with hand-entered tax and NI, totals, net and YTD checks, approve and
+  lock, adjustment payslips, payslip PDF, email with optional password, summary CSV/Excel;
+  employer letters (four templates on the Templates page, PDF and Word, references, log). An
+  access log of every view and change. Backups write HR only encrypted (hr.dump.enc,
+  hr-files.tar.gz.enc); restore decrypts it; dev refreshes leave it out. New settings:
+  HR_ENCRYPTION_KEY, HR_ENCRYPTION_OLD_KEYS, HR_UPLOAD_DIR, HR_BACKUP_PASSPHRASE_FILE. New
+  dependency: pypdf.
+
+- Reports: main menu is now Stock · Products · Orders · Shipments · Returns · Reports. Reports
+  (super admins and admins) has Amazon, eBay and TikTok Shop reports; eBay and TikTok say
+  Coming soon. Amazon reports has eight tabs with their own addresses; Profit & Loss is built,
+  the other seven say what they'll show.
+- Amazon Profit & Loss from the Finances API (daily sync, 2-year backfill): revenue, every fee
+  type, refunds, reimbursements, ads, COGS, net profit, margin, ROI and profit per unit, with
+  period, marketplace, SKU, grouping, comparison, VAT and allocation filters; KPI cards,
+  waterfall, trend, sortable SKU table with totals, fee breakdown, SKU detail, CSV and Excel
+  export, estimates for orders not posted yet, and reconciliation against settlement reports.
+  EUR converted at the daily ECB rate (recorded). Product costs page (landed GBP unit cost per
+  master SKU from a date, bulk edit, CSV import/export, latest PO price hint). VAT settings in
+  Settings → Company profile. Migration 0036 (additive). New dependency: openpyxl.
+- Phones show the compact section menu below 420px when there are six tabs.
+
+- New professional layout for both agreements (content unchanged): a header band with logo,
+  title, agreement number and date; side-by-side party cards; numbered clauses (1, 1.1…);
+  light data tables with right-aligned numbers; a footer with "number · title · Page X of Y";
+  and signing panels (company, authorised signatory, title, signature and date lines, company
+  stamp space) kept together on one page. One font family (Inter, bundled under
+  app/static/vendor/fonts, SIL Open Font Licence). Fixes the large blank areas: every block
+  and long table used to be "keep together", so whole sections jumped to the next page; now
+  sections flow and only headings with what follows, table rows and the signatures stay
+  together (table headers repeat). The Word version follows the same design using Word
+  styles. The freight document's header and footer now say "Freight Forwarder Agreement".
+  Sample PDFs (sample data only) are in docs/samples/; regenerate with
+  `python -m scripts.make_sample_agreements`.
+- Review Links: both panels (Amazon SKUs without a listing, Import marketplace listings) use
+  one shared collapsible header with an icon, the title and the chevron on the right, as do
+  the product page's Shipments and Activity history and the Templates version history.
+
+- Fix the shipment form's live weights and "Use calculated weight": browsers kept an old cached
+  freight.js after the redesign. Every script and stylesheet now loads with a content hash
+  (`?v=`), so a deploy always serves the current file.
+- Shipment form order: Basics, Transport, Destinations (+ Add destination under the last card),
+  then Freight cost and payment (summary across destinations). Each destination has its own
+  Sea/Air/Rail/Truck method, following the Transport mode until changed by hand. Live gross,
+  CBM, volumetric (sea W/M, 1 m³ = 1,000 kg; air 6000; rail and truck 3000; express 5000;
+  configurable with DIVISOR_* in .env) and chargeable weights per destination; the server
+  sets divisors and recalculates on save. Pickup fee and Pickup / collection address only
+  when pickup is Yes (required, address pre-filled from the supplier); No clears both and
+  drops the fee from totals and the agreement. New sea destinations use W/M instead of
+  divisor 6000, so their chargeable weight can be higher; saved destinations keep their
+  divisor unless their method changes.
+- Review Links: "Amazon SKUs without a listing (n)" is a collapsed panel above Import.
+- Templates (account menu) replaces Settings → Agreement terms: Supplier Agreement and
+  Freight Forwarder Agreement, each with its clauses, version history and a sample PDF
+  preview. Super admins edit; admins view and preview. Old links redirect.
+- Freight Forwarder Agreement follows the updated reference: two parties only (Customer and
+  Freight Forwarder); the old/new freight forwarder is removed.
+
+- New order and Move to production pickers list master products only (thumbnail, master SKU,
+  name). Amazon/eBay channel SKUs are no longer offered; existing order lines keep theirs.
+  Review Links now lists Amazon SKUs without a listing record (e.g. Amazon's Stickered.MSKU
+  inventory aliases) with Record listing and Ignore (reason required, audited, reversible);
+  "Rejected" listings are shown as "Ignored". Nothing is deleted. No migration.
+
+- Products without an image show a grey box placeholder of the same size everywhere,
+  including the Products list and product page.
+
+- Redesigned shipment form: Basics, Transport, Freight cost and payment, Destinations cards on
+  one grid; Sea/Air/Rail/Truck segmented mode; fees with their unit inside the field; cost
+  summary with per-unit cost; tidy destination cards. Same fields and rules.
+
+- Freight Forwarder Agreement rebuilt on the reference document (same sections, clauses and
+  order), filled from the shipment, forwarder and Company profile, with an accuracy checklist
+  that blocks generation, reconciled totals and the Supplier Agreement styling. Its clauses
+  are edited in Settings → Agreement terms (versioned with the supplier clauses). One
+  agreement per forwarder. Adds docs/reference/freight-forwarder-agreement-example.docx.
+
+- Default eBay Products to active listings, count unique listings separately from variations, and retain historical records behind explicit filters. Sales imports no longer activate historical variations. Preserve mappings and sales; refresh listings once after deployment. No new migration.
+
+- Fix eBay identities across SKU changes; migration 0035 archives exact duplicate consolidation, preserves sales references and flags conflicting mappings. Add sync summaries, automatic resumable history, unique pending jobs, worker recovery and paused quota retries. Keep two sync actions, administrator account labels and Products Review Links tab. Retain the manual listing form with clear wording. See docs/EBAY_SYNC_REVIEW.md.
+
+- Reuse the existing eBay Production keyset with REST-only read-only connectivity probes:
+  Inventory/Offers listings and Fulfillment orders. Add sell.inventory.readonly consent,
+  retain old token scopes during refresh, and allow individually selected diagnostic checks.
+  OAuth grants and callback verification make one attempt; authentication/quota failures
+  stop immediately. Legacy listing imports, mappings, sales and other channels are preserved.
+  No additional migration; existing migration 0034 remains required. Live tests need server
+  credentials; no production configuration changes or restarts were performed.
+
+- Verify seller OAuth using a one-order REST Fulfillment read, removing mandatory Trading
+  GetUser and its 518 quota blocker. Server keysets override saved UI credentials;
+  EBAY_RUNAME is distinct from an optional HTTPS EBAY_REDIRECT_URI callback. Configuration
+  validates at startup. Explicit reconnection preserves mappings/history without guessing
+  seller identity; migration 0034 allows absent identity and records a keyset fingerprint.
+  Add bounded A–F read-only diagnostics, safe error codes and no auth/quota retry loops.
+  New keysets require seller consent again. Production deployment and live API acceptance
+  remain pending; exact dev tests, production preparation and rollback are in docs/EBAY.md.
+
+- Capture requested eBay Trading error fields in server-side JSON diagnostics:
+  ErrorCode, ShortMessage, LongMessage, SeverityCode and optional CorrelationID.
+  Browser errors remain compact; unrelated XML response fields are excluded.
+
+- eBay Trading failures now identify the failing call and numeric API error codes.
+  Seller identity errors are no longer mislabelled as listing failures; raw response
+  messages, tokens and seller details are excluded from diagnostics.
+
+- Correct order planning to omit specification inputs; retain production requirements.
+  Use combined amount/unit payment controls, persist percentage labelling fees, and validate
+  deposits (including explicit zero) and lead time with specific messages. Fix Incoterm and
+  attachment required markers. Restore all five Stock sales columns and channel status rows.
+- Administrator eBay setup wizard: HTTPS-only encrypted developer configuration, masked
+  editing, official OAuth continuation and reconnect/disconnect preserving history. Migration
+  0033 adds encrypted configuration and an amount-defaulted order labelling fee mode.
+  Server-only encryption key and live seller authorisation remain required; see docs/EBAY.md.
+
+- Automatic Products search/filters; compact shipment and order fees; product specifications
+  optional during planning and required/prefilled at production; planning attachments hidden;
+  required supplier marker, field-specific browser validation and safe server error fallback.
+- Separate UK eBay reporting integration (migration 0032): encrypted OAuth, Products tab,
+  explicit audited mappings, durable sync queue, historical/incremental order imports and
+  net-sales reporting across all five Stock periods. Ambiguous refund quantities require
+  reconciliation; incomplete or unmapped sales show Unavailable. No physical stock deductions.
+  See docs/EBAY.md for credentials, developer setup, API limitations and live acceptance.
+
+
+- **Empty inventory aliases**: zero-quantity historical snapshots no longer trigger Stock
+  unmapped warnings or inventory exceptions. Reserved, inbound and unfulfillable quantities
+  still require review; zero-stock unlinked live listings remain in Review Links. Historical
+  records and confirmed mappings are preserved; diagnostic counts use the same criterion.
+
+- **Products/Stock refinements**: remove the Amazon Listings tab, add confirmed FBA/FBM
+  filtering, derive displayed status from Amazon, remove editable lifecycle status and
+  retain separate archive/restore. Manually maintained products and mappings are preserved.
+- **Consistent inventory reconciliation**: read-only scoped link/physical-pool resolution
+  fixes missing legacy-bridge warnings; only real unresolved inventory counts. Review Links
+  includes corresponding inventory exceptions. No guessed or automatically persisted links.
+- **Cleaner Stock and help**: Master SKUs link directly to products; redundant labels/links
+  and forecast footer removed. Help & Guide is available in the signed-in profile menu.
+  A read-only saved-data/count diagnostic supports deployment validation. No schema changes.
+
+- **Unified Products UI**: one Products navigation destination, a compact Master Product
+  list and retained Amazon listing view (FBA/FBM, unlinked, inventory and archive controls).
+  Existing Amazon Products URLs redirect with filters preserved. Row/detail actions use
+  one gear menu with Stock visibility and accessible hover/focus tooltip.
+- **Searchable marketplace selectors**: paginated SKU/ASIN/Item ID/name/GTIN search,
+  meaningful fulfilment/marketplace labels, keyboard selection and loading/empty states.
+  Unknown/internal account placeholders are omitted. Native fallback remains available.
+- **Mapping review**: validated GTIN suggestions precede ASIN-context and SKU suggestions;
+  identifier/attribute conflicts require an audited reason. Confirmed links and hard
+  inventory-pool protections remain. No stock calculation, Amazon API or schema changes.
+
+- **Simpler Master Products**: independent products, optional Product Groups, compact
+  creation/editing and direct Amazon/eBay link/unlink actions replace family/category/
+  variant interfaces. Barcode integrity and audit history remain; old metadata is retained.
+- **Master stock visibility and identity**: Show in Stock belongs to the master product;
+  Stock displays Master SKUs with original Amazon quantities and deduplicated physical pools.
+  Unmapped inventory remains available for review. Existing Amazon retrieval is unchanged.
+- **Master-only orders and shipments**: stable local references reuse existing workflows,
+  capture product identity and preserve historic SKU references. Amazon customer-sales
+  refreshes retain captured product identity and original marketplace SKU fields.
+- **Migration 0031**: adds groups/barcodes/visibility, optional legacy family relationship,
+  operational references and PO/sales product snapshots, with safe retained-data rollback.
+  PLAN.md section 14 documents the simplified architecture and remaining manual mapping.
+
+- **Master Product Catalogue**: Products dropdown opens the central catalogue or the
+  existing Amazon Products page. Families, sellable variants, unique Master SKUs,
+  validated GTINs/exemptions, measurements, image URLs and additional attributes;
+  searchable/filterable/paginated listing, product editing and non-destructive archiving.
+- **Marketplace reconciliation**: scoped Amazon/eBay listing identities, explicit mapping,
+  conflict reasons, suggested matches, rejection and before/after audit history. Existing
+  Amazon sync feeds a separate local mirror without external writes or overwriting mappings;
+  eBay supports manual entry and transactional CSV import, with no live API claimed.
+- **Catalogue migration `0030`**: five new tables, nullable SKU and shipment-line master
+  references, historical child Amazon listings copied as unmapped with UNKNOWN regions.
+  Existing inventory pools and references stay intact; new shipment lines capture confirmed
+  identity and preserve it on edit. PLAN.md section 14 is the architectural source of truth.
+
+- **Inventory Manager permissions**: Returns navigation hidden and direct requests denied;
+  other roles and modules retain their permissions.
+- **Required shipment forwarder**: new shipments require a forwarder with an explicit
+  validation message; assigned forwarders cannot be cleared. Historical records without
+  one remain editable and accessible.
+- **General shipment attachments**: multiple private PDF, Word, Excel and image documents,
+  optional type, uploader/date, view/download and authorised deletion replace dedicated
+  signed uploads. Migration `0029` preserves signed documents and their storage paths;
+  freight agreement generation remains available. Types/content and 10 MB limits are checked.
+
+- **Shipment cost summary**: one live breakdown below all destination cards, with actual
+  destination names and shared fees counted once. Details costs move below destinations;
+  redundant top cards and the listing's aggregate ETA are removed, retaining destination ETAs.
+- **Pickup suggestions**: structured EXW/free-delivery and FOB order terms suggest collection
+  requirements; unclear terms require a choice, users can override, and edits retain their choice.
+- **Freight agreements**: Download PDF/Word and document titles no longer say Draft. Private
+  signed-document uploads (PDF/JPG/PNG, 10 MB) show filename/date and upload status; confirmed
+  replacement rejects stale forms. Migration `0028` adds metadata without changing historical
+  shipments. Existing authenticated shipment viewing/editing permissions apply.
+
+- **Refined order forms**: four equal desktop production fields; mandatory product name,
+  colour, size and material, with editable catalogue prefills and server validation.
+- **Refined shipment creation**: Sea default and inherited destination methods; shared
+  forwarder, compact pickup radios/address, payment choices with required Other wording,
+  and USD/percentage fee controls. Both new percentage fees use freight only. Notes,
+  tracking, divisor and agreement service-terms inputs are removed from creation.
+- **Automatic freight weights**: carton group totals, destination max(total gross, total
+  volumetric), automatic agreed weight until manually overridden, reset control and live
+  costs. Sea uses 6000; historical calculations and overrides remain preserved.
+- **Tracking per carton**: add/edit after saving, tracked/missing indicators, pagination,
+  existing permissions and preserved historical tracking. Carton count/size changes require
+  removing assigned tracking first. Migration `0027` adds nullable fields and constraints;
+  existing fees, notes, terms, destination forwarders and statuses stay intact.
+- **Validation**: desktop/mobile browser checks, catalogue attributes, pickup/payment rules,
+  fees, tracking, weight overrides, historical data migration and agreement rendering.
+
+- **Independent agreement downloads**: separate Supplier Agreement PDF and Word buttons,
+  rendered in memory without uploads-volume writes. Failures show actionable messages and
+  log only exception types and call locations. A read-only diagnostic checks both renderers
+  inside the deployed container; the reported production error still needs deployment verification.
+- **Order fixes**: inactive and unlisted internal child SKUs can be ordered without changing
+  inventory filters. Completion warnings appear after attempted completion; Mark ready leads
+  to Create shipment and actual completion still enforces allocation and receipt checks.
+- **Shipment freight**: destination forwarders and Air/Sea/Road/Rail/Other methods, per-carton
+  volumetric and chargeable weights (default divisor 6000), agreed overrides, USD/kg rates and
+  persisted freight charges. Pickup is charged once; platform fees are None, fixed USD or a
+  percentage of freight plus pickup. Other destinations do not add Storage.
+- **Amazon Reference ID**: stored separately from the FBA Shipment ID; refresh uses Amazon's
+  2024 API and cached plan identifiers. Missing identifiers/API failures allow manual entry
+  and retry. The form confirms replacement of entered values.
+- **Freight Forwarder Agreement (Draft)**: editable shipment-specific service/payment terms,
+  independent PDF and Word downloads, destination goods/cartons/weights/rates, shared fees
+  once, and signatures for all forwarders. Migration `0026` adds nullable fields and Other
+  destinations without inventing historical charges or changing existing statuses.
+
+- **Expected ready date is calculated**: deposit paid date + production lead time; before payment,
+  an approximate date from the order date is marked estimated. Live preview on the production/edit
+  form, updated dates on order and SKU pages, the agreement and Asana. Migration `0024` fills missing
+  lead times from existing dates without changing those dates.
+- **Domestic delivery** appears and is saved only for EXW with free delivery to the forwarder Yes.
+  Payments keep the Balance due dropdown (default Before shipment), with fewer helper lines.
+- **Attachments**: paperclip heading, drag/choose drop zone, removable selected files, Upload button
+  and progress, metadata rows and download/delete icons. Failed uploads keep selected files and show
+  the server's validation error; deletion permissions remain unchanged.
+- **Agreement cartons are optional**: missing details are to be confirmed by the Supplier in writing
+  before shipment; the 60 cm maximum and heavy-package labels above 15 kg remain. Shipments still need
+  complete carton details, prefilled where available.
+- **Shipping wording** covers EXW collection, EXW free delivery to the nominated forwarder, and FOB.
+  Shipping responsibilities uses the same wording. Migration `0025` creates a new saved terms version
+  with these shipping clauses, preserving other clauses and historical versions. Payment wording uses
+  the agreed Balance due rule; Balance paid on remains the actual date.
+
+- **Supplier Agreement** for EXW and FOB orders replaces the old purchase agreement: modelled
+  on the reference agreement (same sections and style), made entirely from the app's data so
+  nothing is typed by hand. Parties (supplier record, company profile, and for EXW with free
+  delivery the freight forwarder or "To be advised by the Buyer in writing"); product details
+  per line (short name, colour, size, material, quantity, multi-packs as sets × pack =
+  pieces); prices, fees, sample cost and order total; payment terms written out from the
+  deposit and balance; lead time, shipping terms, domestic delivery time and delivery address;
+  cartons and a barcode instruction per SKU; the standard terms with only the shipping clause
+  for the incoterm; and a signature table. Every page has "PO-… · Supplier Agreement · Page X
+  of Y" and the logo. **PDF** (to sign) and **Word** (to edit) from the same data, stored as
+  timestamped order attachments and logged. A **checklist** on the order page blocks it until
+  everything it needs is filled in, and the totals are checked to add up. **DDP** orders show
+  "DDP agreement template coming soon".
+- **Settings → Agreement terms** (super admins edit, admins read): the standard clauses,
+  saved as numbered versions; each agreement prints the version it used.
+- **Suppliers**: business registration number (warns if it isn't a USCC's 18 characters),
+  authorised representative and designation.
+- **Move to production**: our freight forwarder in China (EXW with free delivery), port of
+  loading (FOB), production lead time (pre-filled from the dates), domestic delivery time,
+  when the balance is due, the sample cost (N/A or an amount, added to the order total), and
+  per line a short product name, material (from Amazon's catalogue where known), colour and
+  size.
+- Migration `0023`.
+- **Returns tab** (after Shipments, every role): Amazon customer returns (FBA and FBM) for UK
+  and France, whatever marketplaces are switched on (`RETURNS_MARKETPLACES`, default UK,FR).
+  Summary cards per marketplace (returned in the last 7 / 30 / 90 days and the return rate:
+  units returned ÷ units sold in the same period), the most returned SKUs with thumbnails,
+  rate and most common reason, reasons and condition bars, and the list with filters
+  (marketplace, period, SKU, reason). SKU pages get a Returns section. Synced daily at 06:30
+  (last 45 days); `python -m worker.jobs backfill_returns` loads 12 months once. No buyer
+  details are kept.
+- **Tags** in the account menu: one place for every tag, with its colour and how many goods
+  suppliers and freight forwarders use it. Add, rename and recolour (anyone who edits
+  suppliers); delete (super admins, the confirmation says how many items use it). Tags are
+  shared and generic (`tags`, `tag_links` with an entity type), so freight forwarders can be
+  tagged too, and SKUs or orders later. Existing supplier tags were moved across (migration
+  `0021`; the old tables stay until a later release). The supplier filter works for both types.
+- **Read-only role**: sees Overview, Stock, Shipments, Orders, Returns, Products, Suppliers and
+  Tags, with no buttons for changes and no Settings; the server refuses any change from it.
+  In the role picker; can't be an order's assignee. Super admins change anyone's role (other
+  super admins too), never their own, and there's always a super admin.
+- **Amazon shipments panel**: every issue is its own pill (wrapping on a phone) instead of one
+  pill and "+1"; a shipment not yet shipped and without tracking shows both "Not shipped" and
+  "Missing tracking IDs" (with tracking: only "Not shipped"). The dot takes the most serious
+  colour.
+- **One menu open at a time** everywhere (`static/menus.js`): opening a menu, dropdown, picker
+  or calendar closes any other; an outside click or Escape closes it.
+- **Asana**: the task is ticked off and moved to the Done section (`ASANA_DONE_SECTION`, or a
+  section called "Done" or "Completed") only when the order is Completed with everything
+  received or a recorded shortfall. Before, it was also ticked off when an order was
+  cancelled or forced to Completed for testing, and it moved to a section named like the
+  status ("Completed"), so a "Done" section was never used.
+- **Tests show live progress**: `scripts/test.sh <env>` runs the suite with a progress bar
+  (percentage, count, current file) that moves as each test finishes.
+- The deploy script says when it couldn't ask GitHub about CI (e.g. no token) rather than
+  that CI failed.
+- Migrations `0020` (Read-only role), `0021` (shared tags), `0022` (`amazon_returns`).
+
 ## v0.4.1 (2026-10-07)
 
 - **Production deploys check CI**: `scripts/deploy.sh prod` asks GitHub whether exactly the
@@ -405,3 +780,6 @@ Foundation and inventory sync.
   marketplace; SKUs are grouped into variants by ASIN (`- Fr` SKUs are French listings);
   marketplaces with no stock are hidden.
 - Fixed: `alembic upgrade head` failing with "No module named 'app'".
+
+
+Dev-only unmapped eBay reset: preview/archive/remove unmapped variations and queue a fresh listing snapshot while retaining confirmed mappings and sales. Active summary excludes historical records. See docs/EBAY_SYNC_REVIEW.md for backup and reset commands. No new migration.

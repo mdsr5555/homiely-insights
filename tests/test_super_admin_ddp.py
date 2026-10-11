@@ -6,7 +6,7 @@ from html import unescape
 from sqlalchemy import select
 
 from app.models import CompanyProfile, PurchaseOrder, Shipment, StorageMovement, Supplier, User
-from app.services import agreement, amazon
+from app.services import amazon
 from app.services.sales import local_today
 from app.services.shipments import storage_units, transit_units
 from app.services.orders import production_units
@@ -267,8 +267,6 @@ def test_exw_asks_about_free_delivery_and_incoterm_is_required(logged_in, db):
     assert order.incoterm == "EXW" and order.free_delivery_to_forwarder is True and order.customisation == "Logo on the bag"
     page = unescape(logged_in.get(f"/orders/{order.id}").text)
     assert "Free delivery to our freight forwarder in China:" in page and "Logo on the bag" in page
-    html = unescape(agreement.agreement_html(order))
-    assert "Incoterm: " in html and "EXW" in html and "Logo on the bag" in html and "Customisation" in html
 
 
 # ---------------------------------------------------------------- currency
@@ -281,7 +279,7 @@ def test_usd_is_the_default_currency_and_prices_show_their_symbol(logged_in, db)
     order = start_order(logged_in, db, [(orange, 10)])
     html = logged_in.get(f"/orders/{order.id}/submit").text
     assert '<option value="USD" selected' in html  # still editable
-    assert "data-currency-symbol" in html and "data-deposit-unit" in html and "symbolsUpdate" in html
+    assert "data-currency-symbol" in html and 'name="deposit_type"' in html and "data-deposit-unit" not in html and "symbolsUpdate" in html
     add_supplier(db)
     logged_in.post(f"/orders/{order.id}/submit", data=order_form(
         db.scalar(select(Supplier)), [(orange, 10, "1.5")], currency="CNY"))
@@ -293,8 +291,11 @@ def test_usd_is_the_default_currency_and_prices_show_their_symbol(logged_in, db)
 
 def test_company_profile_fills_the_agreement(logged_in, as_admin, db):
     order = make_order(db, add_supplier(db), seed(db)[0], 10)
+    order.incoterm = "EXW"
+    db.commit()
     page = unescape(logged_in.get(f"/orders/{order.id}").text)
-    assert "The company profile (Settings) is incomplete" in page  # warning on Download agreement
+    company_check = page.split("Company profile (the Buyer)")[0].rsplit("data-check=", 1)[1]
+    assert company_check.startswith('"missing"')  # on the Supplier Agreement checklist
     assert 'id="company"' in logged_in.get("/settings").text
     assert 'id="company"' not in as_admin.get("/settings").text
     data = {"legal_name": "Shopping Centre Limited", "trading_name": "Homiely", "company_number": "12345678",
@@ -305,12 +306,8 @@ def test_company_profile_fills_the_agreement(logged_in, as_admin, db):
     logged_in.post("/settings/company", data=data)
     profile = db.get(CompanyProfile, 1)
     assert profile.complete and profile.legal_name == "Shopping Centre Limited"
-    assert "is incomplete" not in logged_in.get(f"/orders/{order.id}").text
-    html = unescape(agreement.agreement_html(order, profile))
-    for text in ["Shopping Centre Limited (Homiely)", "1 High Street", "Coventry, CV1 1AA, United Kingdom",
-                 "Company number: 12345678", "VAT GB123456789", "Sam Owner, Director", "For the buyer: Shopping Centre Limited"]:
-        assert text in html, text
-    assert "[Company number]" not in html and "[Registered address]" not in html
+    page = unescape(logged_in.get(f"/orders/{order.id}").text)
+    assert page.split("Company profile (the Buyer)")[0].rsplit("data-check=", 1)[1].startswith('"ok"')
 
 
 # ---------------------------------------------------------------- colour and size
@@ -330,11 +327,13 @@ def test_catalog_colour_and_size():
     assert amazon.parse_catalog_item({"asin": "B0X"}, "UK").colour is None
 
 
-def test_agreement_shows_colour_and_size(db):
+def test_order_lines_take_colour_size_and_material_from_the_sku(logged_in, db):
     orange, *_ = seed(db)
-    orange.colour, orange.size = "Orange", "45 Litres"
+    orange.colour, orange.size, orange.material = "Orange", "45 Litres", "Felt"
     order = make_order(db, add_supplier(db), orange, 10)
-    assert "Orange / 45 Litres" in unescape(agreement.agreement_html(order))
+    form = logged_in.get(f"/orders/{order.id}/edit").text
+    for name, value in (("line_colour", "Orange"), ("line_size", "45 Litres"), ("line_material", "Felt")):
+        assert f'name="{name}" value="{value}"' in form, name
 
 
 def test_assignee_dropdown_only_active_users(logged_in, db):

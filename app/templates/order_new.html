@@ -47,6 +47,8 @@
   </div>
 </form>
 
+<script type="application/json" id="sku-attributes">{{ sku_attributes|tojson }}</script>
+<script src="{{ static_url('order_attributes.js') }}" defer></script>
 <script>
 (function () {
   const lines = document.getElementById("lines");

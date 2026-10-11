@@ -2,9 +2,9 @@
 from fastapi import APIRouter, Depends
 from fastapi.responses import RedirectResponse
 
-from app.auth import current_user
+from app.auth import require
 
-router = APIRouter(dependencies=[Depends(current_user)])
+router = APIRouter(dependencies=[Depends(require("stock.view"))])
 
 
 @router.get("/production")

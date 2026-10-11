@@ -1,7 +1,7 @@
 """Worker entry point: runs scheduled jobs (PLAN.md section 7).
 
     python -m worker.main          run the schedule (the worker container)
-    python -m worker.main --once   one sync now (listings, stock, sales), then stop; works
+    python -m worker.main --once   one sync now (listings, stock, sales, returns), then stop; works
                                    anywhere, e.g. in dev where the schedule is off
 
 The Amazon syncs only run on a schedule where SYNC_ENABLED says so (by default production
@@ -21,6 +21,10 @@ from worker import jobs
 log = logging.getLogger("worker")
 
 
+SALES_HOURS = "*/3"  # Amazon sales: every 3 hours
+EBAY_HOURS = "6,14,22"  # eBay: three times a day
+
+
 def add_jobs(scheduler, settings: Settings, now: datetime) -> list[str]:
     """Schedule the Amazon syncs if they're on here. Returns the job ids."""
     if not settings.syncs_scheduled:
@@ -28,14 +32,23 @@ def add_jobs(scheduler, settings: Settings, now: datetime) -> list[str]:
     # Both also run once at startup: listings first, so every SKU exists.
     scheduler.add_job(jobs.sync_listings, "cron", hour=5, minute=0, id="sync_listings", next_run_time=now)
     scheduler.add_job(jobs.sync_inventory, "interval", hours=2, id="sync_inventory", next_run_time=now)
-    # Sales for the last 3 days, every morning. (The one-year backfill is run by hand.)
-    scheduler.add_job(jobs.sync_sales, "cron", hour=6, minute=0, id="sync_sales")
-    return ["sync_listings", "sync_inventory", "sync_sales"]
+    # Sales for the last 3 days, every 3 hours (00:00, 03:00 … 21:00): one orders report per
+    # marketplace each time. (The one-year backfill is run by hand.)
+    scheduler.add_job(jobs.sync_sales, "cron", hour=SALES_HOURS, minute=0, id="sync_sales")
+    # Returns (UK and FR) for the last 45 days, every morning.
+    scheduler.add_job(jobs.sync_returns, "cron", hour=6, minute=30, id="sync_returns")
+    # Money for the Profit & Loss report: financial events, settlements, fee estimates.
+    from worker import finance_jobs
+    scheduler.add_job(finance_jobs.sync_finances, "cron", hour=7, minute=0, id="sync_finances")
+    scheduler.add_job(finance_jobs.sync_settlements, "cron", hour=7, minute=20, id="sync_settlements")
+    scheduler.add_job(finance_jobs.sync_fee_estimates, "cron", hour=7, minute=40, id="sync_fee_estimates")
+    return ["sync_listings", "sync_inventory", "sync_sales", "sync_returns", "sync_finances", "sync_settlements",
+            "sync_fee_estimates"]
 
 
 def run_once() -> bool:
     """One sync of everything, in order. True if all of it worked."""
-    results = [jobs.sync_listings(), jobs.sync_inventory(), jobs.sync_sales()]
+    results = [jobs.sync_listings(), jobs.sync_inventory(), jobs.sync_sales(), jobs.sync_returns()]
     return all(results)
 
 
@@ -52,9 +65,13 @@ def main(argv: list[str]) -> int:
     # One job at a time, so two syncs never add the same new SKU at once.
     scheduler = BlockingScheduler(
         timezone=tz,
-        executors={"default": ThreadPoolExecutor(1)},
+        executors={"default": ThreadPoolExecutor(1), "ebay": ThreadPoolExecutor(1)},
         job_defaults={"coalesce": True, "max_instances": 1, "misfire_grace_time": 3600},
     )
+    from worker import ebay_jobs
+    scheduler.add_job(ebay_jobs.process_queue, "interval", seconds=30, id="ebay_queue",executor="ebay")
+    # eBay sales three times a day (listings once a day), when EBAY_SYNC_ENABLED is on.
+    scheduler.add_job(ebay_jobs.schedule_syncs, "cron", hour=EBAY_HOURS, minute=15, id="ebay_schedule", executor="ebay")
     if add_jobs(scheduler, settings, datetime.now(tz)):
         log.info("Worker started (%s, marketplaces: %s)", settings.app_env, ", ".join(settings.marketplaces))
     else:

@@ -11,7 +11,8 @@ from sqlalchemy import create_engine, select
 
 from app.models import CompanyProfile, PurchaseOrder, Shipment, Sku
 from app.services import amazon
-from app.services.accounts import PERMISSIONS, can
+from app.services.accounts import can
+from app.services.permissions import PERMISSIONS
 from app.services.activity import changes, order_changes, show
 from app.services.addresses import address_problem, company_address
 from app.services.labels import LABEL_HEADER, PACKAGING_NOTES, barcode_for, label_line, label_notes
@@ -41,37 +42,51 @@ def fresh(db, model, id_):
 
 # ---------------------------------------------------------------- permissions matrix
 
-S, A, M = "super_admin", "admin", "inventory_manager"
+S, A, M, H, R = "super_admin", "admin", "inventory_manager", "hr", "read_only"
+VIEWERS = {S, A, M, R}  # Overview, Stock, Orders, Shipments, Suppliers
+# The agreed rules (Access Management), written out independently of app/services/permissions.py.
+# Read-only (R) only ever views; HR (H) only has HR Management (and the Roles & permissions tab).
 MATRIX = {
-    "create_orders": {S, A, M},
-    "work_orders": {S, A, M},  # Move to production, Submit, Mark ready, Mark completed, edit, attach
-    "edit_shipments": {S, A, M},  # create, edit, change leg status, receive
-    "suppliers": {S, A, M},  # view, add, edit
-    "edit_commercials": {S, A},  # prices, currency, supplier, incoterm, payments once submitted
-    "cancel_orders": {S, A},
-    "complete_with_shortfall": {S, A},
-    "remove_attachments": {S, A},
-    "change_order_status": {S, A},
-    "cancel_shipments": {S, A},
-    "deactivate_suppliers": {S, A},
-    "products": {S, A},  # the Products tab; SKU pages stay open to all
-    "move_order_backwards": {S},
-    "override_status": {S},  # Change status with "Override for testing"
-    "delete_orders": {S},
-    "delete_shipments": {S},
-    "delete_suppliers": {S},
-    "backups": {S},  # Settings → Backups
-    "delete_supplier_tags": {S},  # Suppliers → Manage tags: delete (anyone who edits suppliers renames)
-    "company_profile": {S},
+    "overview.view": VIEWERS, "stock.view": VIEWERS, "orders.view": VIEWERS, "shipments.view": VIEWERS,
+    "suppliers.view": VIEWERS,
+    "products.view": {S, A}, "products.edit": {S, A}, "products.map_listings": {S, A}, "products.archive": {S, A},
+    "orders.create": {S, A, M}, "orders.edit": {S, A, M}, "orders.submit": {S, A, M},
+    "orders.edit_prices_after_submit": {S, A}, "orders.complete_shortfall": {S, A}, "orders.remove_attachments": {S, A},
+    "orders.cancel": {S, A}, "orders.status_forward": {S, A},
+    "orders.status_backward": {S}, "orders.status_override": {S}, "orders.delete": {S},
+    "shipments.create": {S, A, M}, "shipments.edit": {S, A, M}, "shipments.receive": {S, A, M},
+    "shipments.remove_attachments": {S, A}, "shipments.cancel": {S, A}, "shipments.delete": {S},
+    "returns.view": {S, A}, "reports.pl.view": {S, A}, "product_costs.edit": {S, A}, "storage_costs.edit": {S, A},
+    "suppliers.edit": {S, A, M}, "suppliers.deactivate": {S, A}, "suppliers.delete": {S},
+    "tags.view": {S, A, M}, "tags.edit": {S, A, M}, "tags.delete": {S},
+    "templates.view": {S, A}, "templates.edit": {S},
+    "hr.view": {S, A, H}, "payroll.view": {S, A, H},  # admins: read-only, masked
+    "hr.manage": {S, H}, "hr.documents": {S, H}, "hr.reveal_sensitive": {S, H}, "hr.letters": {S, H},
+    "payroll.manage": {S, H}, "payroll.approve": {S, H}, "hr.delete": {S},
+    "access.view": {S, A, M, H, R}, "users.manage": {S, A}, "users.manage_super_admins": {S},
+    "users.reset_passwords": {S},
+    "settings.manage": {S}, "company.edit": {S}, "backups.view": {S},
 }
+
+
+def test_every_permission_is_in_the_matrix():
+    assert set(PERMISSIONS) == set(MATRIX)
 
 
 @pytest.mark.parametrize("permission", sorted(MATRIX))
 def test_permissions_matrix(permission):
-    assert PERMISSIONS[permission] == MATRIX[permission]
-    for role in (S, A, M):
+    assert PERMISSIONS[permission].roles == MATRIX[permission]
+    for role in (S, A, M, H, R):
         assert can(SimpleNamespace(role=role), permission) is (role in MATRIX[permission])
     assert not can(None, permission)
+
+
+def test_read_only_only_views_and_hr_only_has_hr():
+    for name, permission in PERMISSIONS.items():
+        if R in permission.roles:
+            assert not permission.changes, name
+        if H in permission.roles:
+            assert name.split(".")[0] in ("hr", "payroll", "access"), name
 
 
 # ---------------------------------------------------------------- Shipped -> Ready for shipment
@@ -195,7 +210,7 @@ def test_order_activity_logs_who_changed_what(logged_in, db):
     supplier = add_supplier(db)
     order = make_order(db, supplier, orange, 100)
     data = order_form(supplier, [(orange, 120, "2.5"), (orange_fr, 10, "3")], currency="CNY", order_date="2026-10-01",
-                      expected_ready_date="2026-11-15", deposit_value="", notes="Thicker fabric")
+                      expected_ready_date="2026-11-15", deposit_value="0", notes="Thicker fabric")
     response = logged_in.post(f"/orders/{order.id}/edit", data=data, follow_redirects=False)
     assert response.status_code == 303, unescape(response.text)
     logged_in.post(f"/orders/{order.id}/attachments", files=[("attachments", ("label.png", PNG, "image/png"))])
@@ -385,7 +400,9 @@ def test_fba_lookup_fills_the_fc_code_and_a_known_address(logged_in, db, monkeyp
 
     monkeypatch.setattr(amazon, "fetch_inbound_details", fetch)
     found = logged_in.get("/shipments/fba-lookup", params={"fba_id": FBA_ID.lower(), "destination": "amazon_uk"}).json()
-    assert found == {"fba_id": FBA_ID, "fc_code": "BHX4", "status": "WORKING", "address": AMAZON_UK}
+    assert found == {"fba_id": FBA_ID, "fc_code": "BHX4", "status": "WORKING", "address": AMAZON_UK,
+                     "amazon_reference_id": None,
+                     "reference_message": "Amazon reference unavailable. Enter it manually, or retry after the next Amazon sync."}
     response = logged_in.get("/shipments/fba-lookup", params={"fba_id": FBA_ID, "destination": "amazon_fr"})
     assert response.status_code == 404 and "doesn't know" in response.json()["error"]
     assert logged_in.get("/shipments/fba-lookup", params={"fba_id": "nope!"}).status_code == 400

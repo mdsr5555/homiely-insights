@@ -16,35 +16,42 @@ DDP orders list their delivery destinations (address, FBA shipment ID, units per
 same form; each is received on the order page. The order's Asana task gets a comment at
 every stage (services/asana.py).
 """
+import re
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.auth import current_user, require
+from app.config import get_settings
 from app.db import get_db
 from app.models import (
     AMAZON_DESTINATIONS,
+    BALANCE_TERMS,
     CURRENCIES,
     CURRENCY_SYMBOLS,
     INCOTERMS,
     ORDER_STATUSES,
     PRODUCTION_STATUSES,
+    ROLES,
     SHIPMENT_DESTINATIONS,
     PurchaseOrder,
     PurchaseOrderAttachment,
     PurchaseOrderLine,
     Sku,
+    ProductVariant,
     Supplier,
     User,
     is_backwards,
 )
 from app.routes.shipments import posted_form
-from app.services import agreement, asana, dates, ddp, idempotency
+from app.services import agreement, asana, dates, ddp, documents, idempotency
 from app.services.accounts import can
+from app.services.permissions import role_can
 from app.services.activity import log, order_changes, order_snapshot
 from app.services.addresses import company_address
 from app.services.company import get_profile, missing_labels
@@ -70,13 +77,15 @@ from app.services.orders import (
     parse_lines,
     plain_number,
     production_problems,
+    ready_date,
     ready_problems,
     save_attachment,
     set_status,
+    store_file,
 )
 from app.services.sales import local_today
-from app.services.supplier_tags import option as supplier_option
-from app.services.supplier_tags import picker_options, tags_with_counts
+from app.services.tags import option as supplier_option
+from app.services.tags import picker_options, tags_with_counts
 from app.services.shipments import (
     SHIPPABLE_ORDER_STATUSES,
     all_received,
@@ -85,19 +94,20 @@ from app.services.shipments import (
     reverse_order_storage,
     shipped_by_sku,
 )
-from app.services.skus import listed_skus
 from app.templating import flash, templates
 
-router = APIRouter(prefix="/orders", dependencies=[Depends(current_user)])
+router = APIRouter(prefix="/orders", dependencies=[Depends(require("orders.view"))])
 
 HEADER_FIELDS = (
     "supplier_id", "order_date", "currency", "deposit_type", "deposit_value",
-    "deposit_paid_date", "balance_paid_date", "expected_ready_date", "notes", "packaging_notes",
+    "deposit_paid_date", "balance_paid_date", "notes", "packaging_notes",
     "label_notes", "incoterm", "free_delivery", "customisation", "labelling_fee", "platform_fee",
-    "platform_fee_type",
+    "platform_fee_type", "forwarder_id", "port_of_loading", "lead_time_days", "domestic_delivery_days",
+    "balance_terms", "sample_cost", "labelling_fee_type",
 )
 LINE_FIELDS = (
     "sku", "units", "price", "per_carton", "length", "width", "height", "weight", "uk", "fr", "private", "target",
+    "name", "material", "colour", "size",
 )
 NEW_FIELDS = ("assignee_id", "target_date", "notes")
 MIN_JUSTIFICATION = 10  # characters, for "Override for testing"
@@ -120,7 +130,6 @@ class OrderForm:
         deposit_value: str = Form(""),
         deposit_paid_date: str = Form(""),
         balance_paid_date: str = Form(""),
-        expected_ready_date: str = Form(""),
         notes: str = Form(""),
         packaging_notes: str = Form(""),
         label_notes: str = Form(""),
@@ -128,8 +137,15 @@ class OrderForm:
         free_delivery: str = Form(""),
         customisation: str = Form(""),
         labelling_fee: str = Form(""),
+        labelling_fee_type: str = Form("amount"),
         platform_fee: str = Form(""),
         platform_fee_type: str = Form("amount"),
+        forwarder_id: str = Form(""),
+        port_of_loading: str = Form(""),
+        lead_time_days: str = Form(""),
+        domestic_delivery_days: str = Form(""),
+        balance_terms: str = Form("before_shipment"),
+        sample_cost: str = Form(""),
         form_token: str = Form(""),
         line_sku: list[str] = Form([]),
         line_units: list[str] = Form([]),
@@ -143,22 +159,29 @@ class OrderForm:
         line_fr: list[str] = Form([]),
         line_private: list[str] = Form([]),
         line_target: list[str] = Form([]),
+        line_name: list[str] = Form([]),
+        line_material: list[str] = Form([]),
+        line_colour: list[str] = Form([]),
+        line_size: list[str] = Form([]),
         attachments: list[UploadFile] = File([]),
     ):
         self.header = {
             "supplier_id": supplier_id, "order_date": order_date, "currency": currency,
             "deposit_type": deposit_type, "deposit_value": deposit_value,
             "deposit_paid_date": deposit_paid_date, "balance_paid_date": balance_paid_date,
-            "expected_ready_date": expected_ready_date, "notes": notes, "packaging_notes": packaging_notes,
+            "notes": notes, "packaging_notes": packaging_notes,
             "label_notes": label_notes, "incoterm": incoterm, "free_delivery": free_delivery,
-            "customisation": customisation, "labelling_fee": labelling_fee, "platform_fee": platform_fee,
-            "platform_fee_type": platform_fee_type,
+            "customisation": customisation, "labelling_fee": labelling_fee, "labelling_fee_type": labelling_fee_type, "platform_fee": platform_fee,
+            "platform_fee_type": platform_fee_type, "forwarder_id": forwarder_id, "port_of_loading": port_of_loading,
+            "lead_time_days": lead_time_days, "domestic_delivery_days": domestic_delivery_days,
+            "balance_terms": balance_terms, "sample_cost": sample_cost,
         }
         self.token = form_token
         self.lines = LineForm(
             sku=line_sku, units=line_units, price=line_price, per_carton=line_per_carton,
             length=line_length, width=line_width, height=line_height, weight=line_weight,
             uk=line_uk, fr=line_fr, private=line_private, target=line_target,
+            name=line_name, material=line_material, colour=line_colour, size=line_size,
         )
         # Browsers send an empty file part when nothing was chosen.
         self.files = [f for f in attachments if f.filename]
@@ -185,11 +208,15 @@ class NewOrderForm:
         line_sku: list[str] = Form([]),
         line_units: list[str] = Form([]),
         line_target: list[str] = Form([]),
+        line_name: list[str] = Form([]),
+        line_material: list[str] = Form([]),
+        line_colour: list[str] = Form([]),
+        line_size: list[str] = Form([]),
     ):
         self.values = {"assignee_id": assignee_id, "target_date": target_date, "notes": notes}
         self.token = form_token
         # Each line: SKU, units and (optionally) the target unit price in USD.
-        self.lines = LineForm(sku=line_sku, units=line_units, target=line_target)
+        self.lines = LineForm(sku=line_sku, units=line_units, target=line_target, name=line_name, material=line_material, colour=line_colour, size=line_size)
 
     def line_rows(self) -> list[dict[str, str]]:
         count = max(len(self.lines.sku), len(self.lines.units), len(self.lines.target))
@@ -198,7 +225,7 @@ class NewOrderForm:
             return values[i] if i < len(values) else ""
 
         return [
-            {"sku": cell(self.lines.sku, i), "units": cell(self.lines.units, i), "target": cell(self.lines.target, i)}
+            {"sku": cell(self.lines.sku, i), "units": cell(self.lines.units, i), "target": cell(self.lines.target, i), **{name: cell(getattr(self.lines, name), i) for name in ("name", "material", "colour", "size")}}
             for i in range(count)
         ]
 
@@ -207,18 +234,39 @@ class NewOrderForm:
 
 
 def _orderable_skus(db: Session, include_ids: set[int] = frozenset()) -> list[Sku]:
-    """Active, non-archived listed SKUs, plus any already on the order (so editing still works)."""
-    skus = {s.id: s for s in listed_skus(db) if s.listing_status == "active"}
-    missing = include_ids - skus.keys()
+    """What the order pickers offer: master products from the catalogue only (each through
+    its local order reference), never Amazon or eBay channel SKUs. SKUs already on the order
+    (`include_ids`) stay, so older orders remain editable."""
+    chosen = {
+        s.id: s for s in db.scalars(
+            select(Sku).where(Sku.catalogue_only.is_(True), Sku.archived.is_(False), Sku.master_variant_id.is_not(None))
+        )
+    }
+    missing = set(include_ids) - chosen.keys()
     if missing:
-        skus.update({s.id: s for s in db.scalars(select(Sku).where(Sku.id.in_(missing)))})
-    return sorted(skus.values(), key=lambda s: s.seller_sku)
+        chosen.update({s.id: s for s in db.scalars(select(Sku).where(Sku.id.in_(missing)))})
+    return sorted(chosen.values(), key=lambda s: s.display_sku)
+
+
+def _accepted_sku_ids(db: Session, include_ids: set[int] = frozenset()) -> set[int]:
+    """What a saved order line may use: the pickers' master products plus, for orders made
+    before the catalogue, unmapped legacy SKUs (never offered in the pickers any more)."""
+    legacy = db.scalars(select(Sku.id).where(Sku.is_parent.is_(False), Sku.archived.is_(False),
+                                             Sku.catalogue_only.is_(False), Sku.master_variant_id.is_(None)))
+    return {s.id for s in _orderable_skus(db, include_ids)} | set(legacy)
+
+
+_WORKER_ROLES = [role for role in ROLES if role_can(role, "orders.edit")]
 
 
 def _assignable_users(db: Session, include_id: int | None = None) -> list[User]:
-    """Active users who can log in (plus the current assignee, so editing still works)."""
+    """Active users who can log in and work on orders (plus the current assignee, so
+    editing still works). Only roles that can edit orders can be assigned."""
     stmt = select(User).where(
-        or_(User.is_active.is_(True) & User.password_hash.is_not(None), User.id == (include_id or -1))
+        or_(
+            User.is_active.is_(True) & User.password_hash.is_not(None) & User.role.in_(_WORKER_ROLES),
+            User.id == (include_id or -1),
+        )
     )
     return sorted(db.scalars(stmt), key=lambda u: (u.name or u.email).lower())
 
@@ -267,7 +315,6 @@ def _header_values(db: Session, order: PurchaseOrder) -> dict[str, str]:
         "deposit_value": plain_number(order.deposit_value),
         "deposit_paid_date": dates.fmt(order.deposit_paid_date),
         "balance_paid_date": dates.fmt(order.balance_paid_date),
-        "expected_ready_date": dates.fmt(order.expected_ready_date),
         "notes": order.notes or "",
         # Pre-filled until someone writes their own (the form keeps label notes in step with the lines).
         "packaging_notes": order.packaging_notes or PACKAGING_NOTES,
@@ -276,10 +323,24 @@ def _header_values(db: Session, order: PurchaseOrder) -> dict[str, str]:
         "free_delivery": {True: "yes", False: "no"}.get(order.free_delivery_to_forwarder, ""),
         "customisation": order.customisation or "",
         "labelling_fee": plain_number(order.labelling_fee) or "0",
+        "labelling_fee_type": order.labelling_fee_type or "amount",
         "platform_fee": plain_number(order.platform_fee) or "0",
         "platform_fee_type": order.platform_fee_type or "amount",
+        "forwarder_id": text(order.forwarder_id),
+        "port_of_loading": order.port_of_loading or "",
+        # Pre-filled from the expected ready date and the order date until someone sets it.
+        "lead_time_days": text(order.lead_time_days or _days_between(order.order_date, order.expected_ready_date)),
+        "domestic_delivery_days": order.domestic_delivery_days or "",
+        "balance_terms": order.balance_terms or "before_shipment",
+        "sample_cost": plain_number(order.sample_cost),  # blank: N/A
     }
     return values
+
+
+def _days_between(first: date | None, last: date | None) -> int | None:
+    if first and last and last > first:
+        return (last - first).days
+    return None
 
 
 def _ddp_rows(db: Session, order: PurchaseOrder) -> list[dict]:
@@ -296,6 +357,11 @@ def _line_values(order: PurchaseOrder) -> list[dict[str, str]]:
             "weight": plain_number(line.carton_weight_kg), "uk": plain_number(line.split_amazon_uk),
             "fr": plain_number(line.split_amazon_fr), "private": plain_number(line.split_private_uk),
             "target": plain_number(line.target_unit_price),
+            # The agreement's product details: the line's own, else pre-filled from the SKU.
+            "name": line.product_name or (_sku_specs(line.sku)["name"] if line.sku else ""),
+            "material": line.material or (_sku_specs(line.sku)["material"] if line.sku else ""),
+            "colour": line.colour or (_sku_specs(line.sku)["colour"] if line.sku else ""),
+            "size": line.size or (_sku_specs(line.sku)["size"] if line.sku else ""),
         }
         for line in order.lines
     ]
@@ -308,25 +374,13 @@ def check_shipped_units(order: PurchaseOrder, lines) -> None:
     new_units: dict[int, int] = {}
     for line in lines:
         new_units[line.sku_id] = new_units.get(line.sku_id, 0) + line.units
-    names = {line.sku_id: line.sku.seller_sku for line in order.lines}
+    names = {line.sku_id: line.display_sku for line in order.lines}
     for sku_id, shipped in shipped_by_sku(order).items():
         if new_units.get(sku_id, 0) < shipped:
             raise OrderError(
                 f"{names.get(sku_id, 'A SKU')}: {shipped:,} units are already on shipments, "
                 "so the order can't have fewer."
             )
-
-
-def check_ready_date(order: PurchaseOrder, order_date: date, ready: date | None) -> None:
-    """The expected ready date can't be before the order date, or before the order was created."""
-    if ready is None:
-        return
-    if ready < order_date:
-        raise OrderError(f"The expected ready date can't be before the order date ({dates.fmt(order_date)}).")
-    if order.created_at and ready < dates.local_date(order.created_at):
-        raise OrderError(
-            f"The expected ready date can't be before the order was created ({dates.fmt(order.created_at)})."
-        )
 
 
 def _details_page(
@@ -372,11 +426,15 @@ def _details_page(
             "h": header,
             "lines": lines or [dict.fromkeys(LINE_FIELDS, "")],
             "skus": skus,
+            "sku_attributes": {s.id: _sku_specs(s) for s in skus},
             "sku_labels": {s.id: label_line(s) for s in skus},
             "label_header": LABEL_HEADER,
             # The supplier picker: the chosen one (even if deactivated since) and the tags to filter by.
             "current_supplier": supplier_option(chosen) if chosen else None,
             "supplier_tags": [tag for tag, _ in tags_with_counts(db)],
+            # For the Supplier Agreement: our freight forwarders in China, and when the balance is due.
+            "forwarders": db.scalars(select(Supplier).where(Supplier.type == "forwarder", Supplier.active.is_(True)).order_by(Supplier.name)).all(),
+            "balance_terms": BALANCE_TERMS,
             "currencies": CURRENCIES,
             "symbols": CURRENCY_SYMBOLS,
             "error": error,
@@ -395,6 +453,7 @@ def _new_page(
 ):
     """The short form: a new order, or changing one that's still finding a supplier."""
     sku_ids = {int(line["sku"]) for line in lines if line.get("sku", "").isdigit()}
+    skus = _orderable_skus(db, sku_ids)
     assignee_id = int(values["assignee_id"]) if values.get("assignee_id", "").isdigit() else None
     return templates.TemplateResponse(
         request,
@@ -403,12 +462,32 @@ def _new_page(
             "order": order,
             "v": values,
             "lines": lines or [{"sku": "", "units": "", "target": ""}],
-            "skus": _orderable_skus(db, sku_ids),
+            "skus": skus,
+            "sku_attributes": {s.id: _sku_specs(s) for s in skus},
             "users": _assignable_users(db, assignee_id),
             "error": error,
         },
         status_code=400 if error else 200,
     )
+
+
+def _sku_specs(sku):
+    master=sku.master_product
+    return {name: ((getattr(master, 'name' if name=='name' else name, None) if master else None)
+                   or ((sku.title or '')[:200] if name=='name' else getattr(sku,name)) or '')
+            for name in ('name','material','colour','size')}
+
+
+def _required_product_details(db, lines, required=True):
+    skus = {s.id: s for s in db.scalars(select(Sku).where(Sku.id.in_({line.sku_id for line in lines})))}
+    for n, line in enumerate(lines, 1):
+        sku = skus[line.sku_id]
+        for name in ("product_name", "material", "colour", "size"):
+            fallback = _sku_specs(sku)['name' if name=='product_name' else name]
+            value = (getattr(line, name) or fallback or "").strip()
+            if not value and required:
+                raise OrderError(f"Line {n}: enter {name.replace('_', ' ')} before moving to Production.")
+            setattr(line, name, value or None)
 
 
 def _save_new(db: Session, order: PurchaseOrder, form: NewOrderForm, user: User) -> None:
@@ -419,7 +498,7 @@ def _save_new(db: Session, order: PurchaseOrder, form: NewOrderForm, user: User)
         raise OrderError("Choose who will find the supplier.")
     if assignee.id != order.assignee_id and not (assignee.is_active and assignee.password_hash):
         raise OrderError(f"{assignee.name or assignee.email} can't log in, so can't be assigned.")
-    allowed = {s.id for s in _orderable_skus(db, {line.sku_id for line in order.lines})}
+    allowed = _accepted_sku_ids(db, {line.sku_id for line in order.lines})
     lines = parse_lines(form.lines, allowed, require_price=False)
     check_shipped_units(order, lines)
     target_date = _date(v["target_date"], "target date")
@@ -434,11 +513,12 @@ def _save_new(db: Session, order: PurchaseOrder, form: NewOrderForm, user: User)
             for name in vars(line):
                 if name not in ("sku_id", "units", "target_unit_price") and getattr(line, name) is None:
                     setattr(line, name, getattr(old, name))
+    _required_product_details(db, lines, required=False)
     order.assignee_id = assignee.id
     order.assignee = assignee
     order.target_date = target_date
     order.notes = v["notes"].strip() or None
-    apply_lines(order, lines)
+    apply_lines(order, lines, db)
 
 
 def _save_details(
@@ -452,11 +532,11 @@ def _save_details(
     destinations (ddp.read_rows). Returns the checked attachment files.
     """
     h = form.header
-    allowed = {s.id for s in _orderable_skus(db, {line.sku_id for line in order.lines})}
+    allowed = _accepted_sku_ids(db, {line.sku_id for line in order.lines})
     if commercial:
         supplier = db.get(Supplier, int(h["supplier_id"])) if h["supplier_id"].isdigit() else None
         if supplier is None or supplier.type != "goods":
-            raise OrderError("Choose a supplier.")
+            raise OrderError("Supplier is required before moving this order to Production.")
         if not supplier.active and supplier.id != order.supplier_id:
             raise OrderError(f"{supplier.name} is deactivated; choose an active supplier.")
         currency = h["currency"]
@@ -472,10 +552,15 @@ def _save_details(
         deposit_paid = _date(h["deposit_paid_date"], "deposit paid date")
         balance_paid = _date(h["balance_paid_date"], "balance paid date")
         labelling_fee = _decimal(h["labelling_fee"], "Labelling fee") or Decimal("0")
+        labelling_fee_type = "percent" if h["labelling_fee_type"] == "percent" else "amount"
+        if labelling_fee_type == "percent" and labelling_fee > 100:
+            raise OrderError("Labelling fee cannot exceed 100% of the goods.")
         platform_fee = _decimal(h["platform_fee"], "Platform fee") or Decimal("0")
         platform_fee_type = "percent" if h["platform_fee_type"] == "percent" else "amount"
         if platform_fee_type == "percent" and platform_fee > 100:
             raise OrderError("The platform fee can't be more than 100% of the goods.")
+        balance_terms = h["balance_terms"] if h["balance_terms"] in BALANCE_TERMS else "before_shipment"
+        sample_cost = _decimal(h["sample_cost"], "Sample cost")  # blank: N/A
     else:
         supplier, currency, incoterm = order.supplier, order.currency, order.incoterm
         free_delivery = order.free_delivery_to_forwarder
@@ -483,6 +568,8 @@ def _save_details(
         deposit_paid, balance_paid = order.deposit_paid_date, order.balance_paid_date
         labelling_fee, platform_fee = order.labelling_fee or Decimal("0"), order.platform_fee or Decimal("0")
         platform_fee_type = order.platform_fee_type or "amount"
+        labelling_fee_type = order.labelling_fee_type or "amount"
+        balance_terms, sample_cost = order.balance_terms or "before_shipment", order.sample_cost
         lines = parse_lines(form.lines, allowed, require_price=False)
         prices = {line.sku_id: line.unit_price for line in order.lines}
         if {line.sku_id for line in lines} != set(prices):
@@ -493,16 +580,39 @@ def _save_details(
     targets = {line.sku_id: line.target_unit_price for line in order.lines}
     for line in lines:
         line.target_unit_price = targets.get(line.sku_id)
+    _required_product_details(db, lines)
+    # Delivery details for the agreement (anyone who works on orders).
+    exw_free = incoterm == "EXW" and free_delivery is True
+    forwarder = None
+    if exw_free and h["forwarder_id"].isdigit():
+        forwarder = db.get(Supplier, int(h["forwarder_id"]))
+        if forwarder is None or forwarder.type != "forwarder":
+            raise OrderError("Choose a freight forwarder from the list (or none for now).")
+    port = " ".join(h["port_of_loading"].split()) if incoterm == "FOB" else ""
+    if len(port) > 100:
+        raise OrderError("Port of loading: too long.")
+    lead_time = _int(h["lead_time_days"], "Production lead time", minimum=1)
+    if lead_time is None:
+        raise OrderError("Production lead time is required.")
+    if lead_time > 365:
+        raise OrderError("Production lead time: at most 365 days.")
+    # Only for EXW with free delivery to the forwarder; otherwise cleared.
+    domestic = h["domestic_delivery_days"].replace(" ", "").replace("–", "-") if exw_free else ""
+    if domestic and not re.fullmatch(r"\d{1,2}(-\d{1,2})?", domestic):
+        raise OrderError("Domestic delivery time: business days, e.g. 3 or 2-3.")
     order_date = _date(h["order_date"], "order date", required=True)
     check_shipped_units(order, lines)
     # The order total includes the fees, so the deposit and balance do too.
     goods = sum((line.units * line.unit_price for line in lines), start=Decimal("0"))
     platform_amount = (goods * platform_fee / 100).quantize(Decimal("0.01")) if platform_fee_type == "percent" else platform_fee
-    total = goods + labelling_fee + platform_amount
+    labelling_amount = (goods * labelling_fee / 100).quantize(Decimal("0.01")) if labelling_fee_type == "percent" else labelling_fee
+    total = goods + labelling_amount + platform_amount + (sample_cost or Decimal("0"))
+    if commercial and deposit_value is None:
+        raise OrderError("Deposit amount or percentage is required before generating the Supplier Agreement.")
     check_deposit(deposit_type, deposit_value, total)
     check_payment_dates(order_date, deposit_paid, balance_paid)
-    ready = _date(h["expected_ready_date"], "expected ready date")
-    check_ready_date(order, order_date, ready)
+    # Worked out, never typed: deposit paid date (or, until then, the order date) + lead time.
+    ready = ready_date(order_date, deposit_paid, lead_time)
     for name, label in (("customisation", "Customisation"), ("notes", "Notes"),
                         ("packaging_notes", "Packaging notes"), ("label_notes", "Label notes")):
         if len(h[name]) > MAX_TEXT:
@@ -518,7 +628,7 @@ def _save_details(
         ordered: dict[int, int] = {}
         for line in lines:
             ordered[line.sku_id] = ordered.get(line.sku_id, 0) + line.units
-        names = {s.id: s.seller_sku for s in db.scalars(select(Sku).where(Sku.id.in_(sku_ids)))}
+        names = {s.id: s.display_sku for s in db.scalars(select(Sku).where(Sku.id.in_(sku_ids)))}
         ddp.check_destinations(ordered, names, destinations, ddp.received_units_by_sku(order))
     elif any(d.received for d in order.ddp_destinations):
         raise OrderError("Some delivery destinations have been received, so the incoterm can't change from DDP.")
@@ -545,9 +655,17 @@ def _save_details(
     order.free_delivery_to_forwarder = free_delivery
     order.customisation = h["customisation"].strip() or None
     order.labelling_fee = labelling_fee
+    order.labelling_fee_type = labelling_fee_type
     order.platform_fee = platform_fee
     order.platform_fee_type = platform_fee_type
-    apply_lines(order, lines)
+    order.balance_terms = balance_terms
+    order.sample_cost = sample_cost
+    order.forwarder_id = forwarder.id if forwarder else None
+    order.forwarder = forwarder
+    order.port_of_loading = port or None
+    order.lead_time_days = lead_time
+    order.domestic_delivery_days = domestic or None
+    apply_lines(order, lines, db)
     if destinations is not None:
         ddp.apply_destinations(order, destinations)
     else:
@@ -571,6 +689,7 @@ def orders_page(
     status: str = "",
     supplier: str = "",
     sku_id: int | None = None,
+    master_product_id: int | None = None,
     open: bool = False,
     db: Session = Depends(get_db),
 ):
@@ -588,7 +707,7 @@ def orders_page(
         stmt = stmt.where(
             or_(
                 PurchaseOrder.po_number.icontains(like, autoescape=True),
-                PurchaseOrder.lines.any(PurchaseOrderLine.sku.has(Sku.seller_sku.icontains(like, autoescape=True))),
+                PurchaseOrder.lines.any(PurchaseOrderLine.sku.has(or_(Sku.seller_sku.icontains(like, autoescape=True),Sku.master_product.has(ProductVariant.master_sku.icontains(like,autoescape=True))))),
             )
         )
     if status in ORDER_STATUSES:
@@ -598,6 +717,8 @@ def orders_page(
     sku = db.get(Sku, sku_id) if sku_id else None
     if sku:
         stmt = stmt.where(PurchaseOrder.lines.any(PurchaseOrderLine.sku_id == sku.id))
+    if master_product_id is not None:
+        stmt=stmt.where(PurchaseOrder.lines.any(or_(PurchaseOrderLine.master_variant_id==master_product_id,PurchaseOrderLine.master_variant_id.is_(None)&PurchaseOrderLine.sku.has(Sku.master_variant_id==master_product_id))))
     if open:
         stmt = stmt.where(PurchaseOrder.status.in_(PRODUCTION_STATUSES))
     return templates.TemplateResponse(
@@ -622,7 +743,7 @@ def orders_page(
 
 @router.get("/supplier-options")
 def supplier_options(
-    q: str = "", tag: str = "", db: Session = Depends(get_db), user: User = Depends(require("work_orders"))
+    q: str = "", tag: str = "", db: Session = Depends(get_db), user: User = Depends(require("orders.edit"))
 ):
     """For the production form's supplier picker: active goods suppliers whose name or company
     contains `q`, with the tag `tag` if one is chosen (the first 50, and how many match)."""
@@ -631,7 +752,7 @@ def supplier_options(
 
 
 @router.get("/new")
-def new_order_page(request: Request, db: Session = Depends(get_db), user: User = Depends(require("create_orders"))):
+def new_order_page(request: Request, db: Session = Depends(get_db), user: User = Depends(require("orders.create"))):
     return _new_page(request, db, None, dict.fromkeys(NEW_FIELDS, ""), [])
 
 
@@ -640,7 +761,7 @@ def create_order(
     request: Request,
     form: NewOrderForm = Depends(),
     db: Session = Depends(get_db),
-    user: User = Depends(require("create_orders")),
+    user: User = Depends(require("orders.create")),
 ):
     # A double click (or a resent request) must not make a second order.
     if (again := idempotency.claim(db, form.token, user, "order:new")) is not None:
@@ -657,7 +778,7 @@ def create_order(
     order.created_by = user.id
     # Logged before the first flush: the status column's default would otherwise make
     # set_status think nothing changed.
-    skus = ", ".join(f"{db.get(Sku, line.sku_id).seller_sku} × {line.units:,}" for line in order.lines)
+    skus = ", ".join(f"{db.get(Sku, line.sku_id).display_sku} × {line.units:,}" for line in order.lines)
     assignee = db.get(User, order.assignee_id)
     log(order, "created", f"Order created: {skus}; {assignee.name or assignee.email} to find the supplier", user)
     set_status(db, order, "finding_supplier", user)
@@ -678,7 +799,7 @@ def create_order(
 
 
 @router.get("/{order_id}/submit")
-def submit_order_page(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def submit_order_page(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("orders.submit"))):
     order = _get_order(db, order_id)
     if not can_submit(user, order):
         raise _forbidden()
@@ -711,7 +832,7 @@ def submit_order(
     form: OrderForm = Depends(),
     posted: dict = Depends(posted_form),
     db: Session = Depends(get_db),
-    user: User = Depends(current_user),
+    user: User = Depends(require("orders.submit")),
 ):
     if (again := idempotency.claim(db, form.token, user, "order:submit")) is not None:
         flash(request, idempotency.REPEAT_MESSAGE)
@@ -742,7 +863,7 @@ def submit_order(
 
 @router.get("/{order_id}/edit")
 def edit_order_page(
-    order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("work_orders"))
+    order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("orders.edit"))
 ):
     order = _get_order(db, order_id)
     if order.status == "finding_supplier":
@@ -751,7 +872,7 @@ def edit_order_page(
             "target_date": dates.fmt(order.target_date),
             "notes": order.notes or "",
         }
-        rows = [{"sku": str(x.sku_id), "units": str(x.units), "target": plain_number(x.target_unit_price)} for x in order.lines]
+        rows = _line_values(order)
         return _new_page(request, db, order, values, rows)
     if order.status not in EDITABLE_DETAIL_STATUSES:
         flash(request, f"{order.status_label} orders can't be edited.", "error")
@@ -768,7 +889,7 @@ def edit_order(
     form: OrderForm = Depends(),
     posted: dict = Depends(posted_form),
     db: Session = Depends(get_db),
-    user: User = Depends(require("work_orders")),
+    user: User = Depends(require("orders.edit")),
 ):
     """Changing an order's details once it's in production or ready for shipment."""
     order = _get_order(db, order_id)
@@ -789,7 +910,13 @@ def edit_order(
         )
     _log_changes(db, order, before, user)
     _attach(order, files, user)
-    warning = _asana(order, None, user) if order.is_ddp else None  # keeps the task's Deliveries up to date
+    comment = None
+    if (before["Expected ready date"] != order.expected_ready_date
+            or before["Deposit paid date"] != order.deposit_paid_date):
+        comment = (f"Expected ready: {dates.fmt(order.expected_ready_date) or 'not set'}"
+                   + (" (estimated, deposit not yet paid)" if order.ready_is_estimate else "")
+                   + f" (updated by {_who(user)}).")
+    warning = _asana(order, comment, user) if comment or order.is_ddp else None
     _done(request, f"Saved {order.po_number}.", warning)
     idempotency.done(db, form.token, f"/orders/{order.id}")
     return RedirectResponse(f"/orders/{order.id}", status_code=303)
@@ -801,7 +928,7 @@ def edit_new_order(
     request: Request,
     form: NewOrderForm = Depends(),
     db: Session = Depends(get_db),
-    user: User = Depends(require("work_orders")),
+    user: User = Depends(require("orders.edit")),
 ):
     order = _get_order(db, order_id)
     if order.status != "finding_supplier":
@@ -831,7 +958,7 @@ def order_page(order_id: int, request: Request, db: Session = Depends(get_db), u
     today = local_today()
     company = get_profile(db)
     timeline = sorted(order.activity, key=lambda a: (a.created_at is not None, a.created_at, a.id), reverse=True)
-    backwards_ok = can(user, "move_order_backwards")
+    backwards_ok = can(user, "orders.status_backward")
     return templates.TemplateResponse(
         request,
         "order.html",
@@ -839,12 +966,12 @@ def order_page(order_id: int, request: Request, db: Session = Depends(get_db), u
             "order": order,
             "symbols": CURRENCY_SYMBOLS,
             "today": today,
-            "can_work": can(user, "work_orders"),
-            "can_cancel": can(user, "cancel_orders"),
-            "can_change_status": can(user, "change_order_status"),
-            "can_delete": can(user, "delete_orders"),
-            "can_remove_attachments": can(user, "remove_attachments"),
-            "can_ship_orders": can(user, "edit_shipments"),
+            "can_work": can(user, "orders.edit"),
+            "can_cancel": can(user, "orders.cancel"),
+            "can_change_status": can(user, "orders.status_forward"),
+            "can_delete": can(user, "orders.delete"),
+            "can_remove_attachments": can(user, "orders.remove_attachments"),
+            "can_ship_orders": can(user, "shipments.create"),
             # Change status: admins forwards only (and to Cancelled); super admins anywhere.
             "status_choices": {
                 k: v for k, v in ORDER_STATUSES.items() if backwards_ok or not is_backwards(order.status, k)
@@ -854,7 +981,7 @@ def order_page(order_id: int, request: Request, db: Session = Depends(get_db), u
             "can_submit": can_submit(user, order),
             # Retry Asana: no task yet, or something that didn't reach it.
             "asana_waiting": len(asana.pending_comments(order)),
-            "can_retry_asana": can(user, "work_orders") and (
+            "can_retry_asana": can(user, "orders.edit") and (
                 not order.asana_task_url or bool(order.asana_error) or bool(order.asana_pending)
             ),
             # DDP: the supplier delivers, so there are no shipments to create.
@@ -862,14 +989,20 @@ def order_page(order_id: int, request: Request, db: Session = Depends(get_db), u
             "all_received": order.status == "ready_for_shipment" and (
                 order.ddp_all_received if order.is_ddp else all_received(order)
             ),
-            "can_receive_ddp": can(user, "work_orders") and order.status in ("ready_for_shipment", "completed"),
+            "can_receive_ddp": can(user, "orders.submit") and order.status in ("ready_for_shipment", "completed"),
             # An order moved on with "Override for testing" may lack a supplier etc.: no agreement then.
+            # The Supplier Agreement panel: EXW / FOB orders in production or later.
             "has_agreement": order.status in AGREEMENT_STATUSES and not _agreement_missing(order),
+            "agreement_applies": agreement.applies(order),
+            "balance_terms": BALANCE_TERMS,
+            "agreement_checks": agreement.checklist(order, company) if agreement.applies(order) else [],
+            "agreement_files": [a for a in order.attachments if a.filename.startswith(agreement.TITLE)],
             "company_missing": missing_labels(company),
-            "can_override": can(user, "override_status"),
+            "can_override": can(user, "orders.status_override"),
             # Mark as completed: only when every unit is on a shipment / destination, all received.
             "completion_problems": completion_problems(order) if order.status == "ready_for_shipment" else [],
-            "can_shortfall": can(user, "complete_with_shortfall") and order.status == "ready_for_shipment",
+            "show_completion_problems": request.query_params.get("completion_check") == "1",
+            "can_shortfall": can(user, "orders.complete_shortfall") and order.status == "ready_for_shipment",
             "min_reason": MIN_REASON,
             "shortfall_text": describe(order.shortfall_items, order.is_ddp) if order.shortfall else "",
             "min_justification": MIN_JUSTIFICATION,
@@ -893,7 +1026,7 @@ def _action(request: Request, db: Session, order_id: int, action: str, user: Use
         problems = completion_problems(order)
         if problems:
             flash(request, f"{order.po_number} can't be completed yet: " + "; ".join(p.text for p in problems) + ".", "error")
-            return RedirectResponse(f"/orders/{order.id}", status_code=303)
+            return RedirectResponse(f"/orders/{order.id}?completion_check=1", status_code=303)
     try:
         move(order, action, user)
     except OrderError as exc:
@@ -905,7 +1038,7 @@ def _action(request: Request, db: Session, order_id: int, action: str, user: Use
     else:
         comment = asana.status_comment(order, old, _who(user))
     warning = _asana(order, comment, user)
-    if not warning and order.asana_task_gid and order.status in asana.DONE_STATUSES:
+    if not warning and order.asana_task_gid and asana.task_done(order):
         log(order, "asana", "Asana task completed", user)
     _done(request, done.format(po=order.po_number), warning)
     return RedirectResponse(f"/orders/{order.id}", status_code=303)
@@ -917,7 +1050,7 @@ def complete_with_shortfall(
     request: Request,
     reason: str = Form(""),
     db: Session = Depends(get_db),
-    user: User = Depends(require("complete_with_shortfall")),
+    user: User = Depends(require("orders.complete_shortfall")),
 ):
     """Admins: complete an order whose units aren't all shipped / received (a genuine short
     delivery). The missing units are recorded per SKU with the reason, and the order
@@ -941,7 +1074,7 @@ def complete_with_shortfall(
     log(order, "change", f"Completed with shortfall ({missing}). Reason: {reason}", user)
     comment = asana.completed_comment(order, _who(user)) + f"\nCompleted with shortfall: {missing}. Reason: {reason}"
     warning = _asana(order, comment, user)
-    if not warning and order.asana_task_gid:
+    if not warning and order.asana_task_gid and asana.task_done(order):
         log(order, "asana", "Asana task completed", user)
     _done(request, f"{order.po_number} is completed with a shortfall ({missing}).", warning)
     return back
@@ -954,7 +1087,7 @@ def mark_ready(
     ddp_dispatch_date: str = Form(""),
     ddp_eta: str = Form(""),
     db: Session = Depends(get_db),
-    user: User = Depends(require("work_orders")),
+    user: User = Depends(require("orders.submit")),
 ):
     """Mark ready for shipment. A DDP order also needs the supplier's dispatch date and the ETA."""
     order = _get_order(db, order_id)
@@ -983,12 +1116,12 @@ def mark_ready(
 
 
 @router.post("/{order_id}/complete")
-def mark_completed(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("work_orders"))):
+def mark_completed(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("orders.submit"))):
     return _action(request, db, order_id, "complete", user, "{po} is completed.")
 
 
 @router.post("/{order_id}/cancel")
-def cancel_order(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("cancel_orders"))):
+def cancel_order(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("orders.cancel"))):
     return _action(request, db, order_id, "cancel", user, "{po} is cancelled.")
 
 
@@ -1022,7 +1155,7 @@ def _forward_checks(request: Request, order: PurchaseOrder, old: str, new: str) 
             if problems:
                 flash(request, f"{order.po_number} can't be completed yet: " + "; ".join(p.text for p in problems)
                                + ". Fix them, use Complete with shortfall, or Override for testing.", "error")
-                return RedirectResponse(f"/orders/{order.id}", status_code=303)
+                return RedirectResponse(f"/orders/{order.id}?completion_check=1", status_code=303)
     return None
 
 
@@ -1034,7 +1167,7 @@ def change_status(
     override: str = Form(""),
     justification: str = Form(""),
     db: Session = Depends(get_db),
-    user: User = Depends(require("change_order_status")),
+    user: User = Depends(require("orders.status_forward")),
 ):
     """Change status: admins forwards (or to Cancelled), super admins any way. All data is kept.
 
@@ -1059,7 +1192,7 @@ def change_status(
     reason = justification.strip()
     overriding = override in ("1", "on", "true", "yes")
     if overriding:
-        if not can(user, "override_status"):
+        if not can(user, "orders.status_override"):
             raise _forbidden()
         if len(reason) < MIN_JUSTIFICATION:
             flash(request, f"To override for testing, write why (at least {MIN_JUSTIFICATION} characters). Nothing was changed.", "error")
@@ -1090,7 +1223,7 @@ def receive_delivery(
     received: list[str] = Form([]),
     form_token: str = Form(""),
     db: Session = Depends(get_db),
-    user: User = Depends(require("work_orders")),
+    user: User = Depends(require("orders.submit")),
 ):
     """DDP: mark one delivery destination received (units per SKU). Private UK goes into storage."""
     if (again := idempotency.claim(db, form_token, user, "order:receive")) is not None:
@@ -1130,7 +1263,7 @@ def receive_delivery(
 
 
 @router.post("/{order_id}/asana/retry")
-def retry_asana(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("work_orders"))):
+def retry_asana(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("orders.edit"))):
     """Make the task if there isn't one, send any comments that didn't go, and bring it up to date."""
     order = _get_order(db, order_id)
     made, problem = asana.retry(order)
@@ -1150,20 +1283,81 @@ def _agreement_missing(order: PurchaseOrder) -> bool:
     return order.supplier_id is None or order.order_date is None or not order.currency
 
 
-@router.get("/{order_id}/agreement")
-def download_agreement(order_id: int, db: Session = Depends(get_db)):
-    """The purchase agreement as a PDF (orders in production or later)."""
-    order = _get_order(db, order_id)
+def _agreement_doc(db: Session, order: PurchaseOrder) -> agreement.Agreement:
+    """The order's Supplier Agreement, or 404 / 409 with the reason."""
     if order.status not in AGREEMENT_STATUSES or _agreement_missing(order):
         raise HTTPException(status_code=404, detail="No agreement until the order is in production with a supplier, order date and currency")
-    return Response(
-        agreement.agreement_pdf(order, get_profile(db)),
-        media_type="application/pdf",
-        headers={
-            "Content-Disposition": f'attachment; filename="Agreement {order.po_number}.pdf"',
-            "Cache-Control": "private, no-store",
-        },
-    )
+    try:
+        return agreement.build(order, get_profile(db), agreement.current_terms(db))
+    except agreement.AgreementError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.get("/{order_id}/agreement")
+def agreement_panel(order_id: int):
+    """Old links: the agreement lives in a panel on the order page now."""
+    return RedirectResponse(f"/orders/{order_id}#agreement", status_code=303)
+
+
+@router.get("/{order_id}/agreement/preview")
+def preview_agreement(order_id: int, request: Request, db: Session = Depends(get_db)):
+    """The agreement as a web page, to read through before generating it."""
+    doc = _agreement_doc(db, _get_order(db, order_id))
+    try:
+        return HTMLResponse(agreement.html(doc))
+    except Exception as exc:
+        flash(request, documents.failure(exc, "preview", str(order_id)), "error")
+        return RedirectResponse(f"/orders/{order_id}#agreement", status_code=303)
+
+
+@router.post("/{order_id}/agreement")
+def generate_agreement(
+    order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("orders.edit"))
+):
+    """Make the Supplier Agreement (PDF for signing, Word for small changes) from the order's
+    data and keep both as attachments, timestamped, with an activity entry."""
+    order = _get_order(db, order_id)
+    back = RedirectResponse(f"/orders/{order.id}#agreement", status_code=303)
+    try:
+        doc = _agreement_doc(db, order)
+    except HTTPException as exc:
+        flash(request, f"The agreement wasn't made: {exc.detail}", "error")
+        return back
+    stamp = datetime.now(UTC).astimezone(ZoneInfo(get_settings().timezone)).strftime("%Y-%m-%d %H%M")
+    stem = agreement.file_stem(doc, stamp)
+    try:
+        pdf_content, word_content = agreement.pdf(doc), agreement.docx(doc)
+        store_file(order, f"{stem}.pdf", pdf_content, "pdf", user)
+        store_file(order, f"{stem}.docx", word_content, "docx", user)
+    except Exception as exc:
+        db.rollback()
+        flash(request, documents.failure(exc, "pdf", str(order_id)), "error")
+        return back
+    log(order, "attachment", f"Supplier Agreement generated (standard terms version {doc.terms_version}): "
+                             f"{stem}.pdf and {stem}.docx", user)
+    flash(request, f"Made the Supplier Agreement: {stem} (PDF and Word), in the attachments below.")
+    return back
+
+
+@router.post("/{order_id}/agreement/{kind}")
+def download_agreement(
+    order_id: int, kind: str, request: Request, db: Session = Depends(get_db),
+    user: User = Depends(require("orders.edit")),
+):
+    if kind not in {"pdf", "docx"}:
+        raise HTTPException(status_code=404)
+    order = _get_order(db, order_id)
+    try:
+        doc = _agreement_doc(db, order)
+        content = agreement.pdf(doc) if kind == "pdf" else agreement.docx(doc)
+    except HTTPException as exc:
+        flash(request, f"The agreement wasn't made: {exc.detail}", "error")
+    except Exception as exc:
+        flash(request, documents.failure(exc, kind, str(order_id)), "error")
+    else:
+        log(order, "attachment", f"Supplier Agreement downloaded ({kind}; standard terms version {doc.terms_version})", user)
+        return documents.download(content, f"Supplier Agreement {order.po_number}.{kind}", kind)
+    return RedirectResponse(f"/orders/{order_id}#agreement", status_code=303)
 
 
 @router.post("/{order_id}/delete")
@@ -1172,7 +1366,7 @@ def delete_order(
     request: Request,
     confirm: str = Form(""),
     db: Session = Depends(get_db),
-    user: User = Depends(require("delete_orders")),
+    user: User = Depends(require("orders.delete")),
 ):
     """Super admins: delete an order at any status, with its shipments, attachments and Asana
     task. Units its shipments (or DDP completion) added to storage are reversed in the ledger."""
@@ -1212,7 +1406,7 @@ def add_attachments(
     attachments: list[UploadFile] = File([]),
     form_token: str = Form(""),
     db: Session = Depends(get_db),
-    user: User = Depends(require("work_orders")),
+    user: User = Depends(require("orders.edit")),
 ):
     if (again := idempotency.claim(db, form_token, user, "order:attach")) is not None:
         flash(request, idempotency.REPEAT_MESSAGE)
@@ -1228,11 +1422,16 @@ def add_attachments(
         if not checked:
             raise OrderError("Choose a file to attach.")
     except OrderError as exc:
+        if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+            db.rollback()
+            return JSONResponse({"error": str(exc)}, status_code=400)
         flash(request, str(exc), "error")
     else:
         _attach(order, checked, user)
         flash(request, f"Attached {len(checked)} file{'s' if len(checked) != 1 else ''}.")
         idempotency.done(db, form_token, f"/orders/{order.id}#attachments")
+        if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+            return JSONResponse({"uploaded": len(checked)})
     return RedirectResponse(f"/orders/{order.id}#attachments", status_code=303)
 
 
@@ -1264,7 +1463,7 @@ def delete_attachment(
     attachment_id: int,
     request: Request,
     db: Session = Depends(get_db),
-    user: User = Depends(require("remove_attachments")),
+    user: User = Depends(require("orders.remove_attachments")),
 ):
     attachment = _get_attachment(db, order_id, attachment_id)
     order = _get_order(db, order_id)

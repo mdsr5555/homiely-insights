@@ -5,6 +5,7 @@ from datetime import date
 from decimal import Decimal
 
 from app.models import (
+    BALANCE_TERMS,
     COURIERS,
     INCOTERMS,
     SHIPMENT_DESTINATIONS,
@@ -99,7 +100,15 @@ def order_snapshot(order: PurchaseOrder) -> dict[str, object]:
         "Label notes": order.label_notes,
         "Customisation": order.customisation,
     }
+    # For the Supplier Agreement.
+    snap["Freight forwarder"] = order.forwarder.name if order.forwarder else None
+    snap["Port of loading"] = order.port_of_loading
+    snap["Production lead time (days)"] = order.lead_time_days
+    snap["Domestic delivery (business days)"] = order.domestic_delivery_days
+    snap["Balance due"] = BALANCE_TERMS.get(order.balance_terms) if order.balance_terms else None
+    snap["Sample cost"] = order.sample_cost
     snap["Labelling fee"] = order.labelling_fee
+    snap["Labelling fee mode"] = order.labelling_fee_type
     snap["Platform fee"] = (
         f"{show(order.platform_fee)}%" if order.platform_fee_type == "percent" else order.platform_fee
     )
@@ -109,7 +118,7 @@ def order_snapshot(order: PurchaseOrder) -> dict[str, object]:
         snap[f"{name} address"] = d.address
         snap[f"{name} FBA shipment ID"] = d.fba_shipment_id
         for line in d.lines:
-            snap[f"{name} {line.sku.seller_sku if line.sku else line.sku_id}"] = line.units
+            snap[f"{name} {getattr(line.sku,"display_sku",line.sku.seller_sku) if line.sku else line.sku_id}"] = line.units
     snap["DDP dispatch date"] = order.ddp_dispatch_date
     snap["DDP ETA"] = order.ddp_eta
     lines = _line_snapshot(order)
@@ -121,7 +130,11 @@ def _line_keys(sku: str) -> list[str]:
     """The keys one order line adds to a snapshot (besides "Line <SKU>")."""
     return [f"{sku} units", f"{sku} unit price", f"{sku} target unit price"] + [
         f"{sku} planned for {label}" for label in SHIPMENT_DESTINATIONS.values()
-    ]
+    ] + [f"{sku} {detail}" for detail in LINE_DETAILS.values()]
+
+
+# The agreement's product details on each line: attribute -> label.
+LINE_DETAILS = {"product_name": "product name", "material": "material", "colour": "colour", "size": "size"}
 
 
 def _line_snapshot(order: PurchaseOrder) -> dict[str, object]:
@@ -129,14 +142,19 @@ def _line_snapshot(order: PurchaseOrder) -> dict[str, object]:
     price and planned split as separate keys."""
     snap: dict[str, object] = {}
     for line in order.lines:
-        sku = line.sku.seller_sku if line.sku else f"SKU {line.sku_id}"
+        sku = getattr(line.sku,"display_sku",line.sku.seller_sku) if line.sku else f"SKU {line.sku_id}"
         snap[f"Line {sku}"] = f"{line.units:,} units"
-        units_key, price_key, target_key, *planned_keys = _line_keys(sku)
+        keys = _line_keys(sku)
+        units_key, price_key, target_key = keys[:3]
+        planned_keys = keys[3:3 + len(SHIPMENT_DESTINATIONS)]
+        detail_keys = keys[3 + len(SHIPMENT_DESTINATIONS):]
         snap[units_key] = line.units
         snap[price_key] = line.unit_price
         snap[target_key] = line.target_unit_price
         for key, destination in zip(planned_keys, SHIPMENT_DESTINATIONS):
             snap[key] = line.planned_for(destination)
+        for key, attribute in zip(detail_keys, LINE_DETAILS):
+            snap[key] = getattr(line, attribute)
     return snap
 
 
@@ -163,18 +181,32 @@ def shipment_snapshot(shipment: Shipment) -> dict[str, object]:
         "Dispatch date": shipment.dispatch_date,
         "ETA": shipment.eta,
         "Notes": shipment.notes,
+        "Origin": shipment.origin_address,
+        "Freight payment terms": shipment.payment_terms,
+        "Draft freight terms": shipment.freight_terms,
+        "Pickup fee USD": shipment.pickup_fee,
+        "Pickup required": shipment.pickup_required,
+        "Pickup fee unit": shipment.pickup_fee_type,
+        "Pickup fee value": shipment.pickup_fee_value,
+        "Platform fee basis": shipment.platform_fee_base,
+        "Platform fee type": shipment.platform_fee_type,
+        "Platform fee value": shipment.platform_fee_value,
     }
     for n, leg in enumerate(shipment.legs, 1):
         name = f"Leg {n} ({leg.destination_label})"
         snap[name] = f"{leg.total_units:,} units"
         snap[f"{name} address"] = leg.address
         snap[f"{name} FBA shipment ID"] = leg.fba_shipment_id
+        snap[f"{name} Amazon reference ID"] = leg.amazon_reference_id
+        for field in ("forwarder_id", "shipping_method", "volumetric_divisor", "chargeable_basis", "agreed_chargeable_weight", "rate_per_kg", "shipping_cost"):
+            snap[f"{name} {field.replace('_', ' ')}"] = getattr(leg, field)
+        snap[f"{name} carton sizes"] = "; ".join(f"{c.cartons} x {c.length_cm}/{c.width_cm}/{c.height_cm} cm, {c.weight_kg} kg" for c in leg.cartons)
         snap[f"{name} courier"] = COURIERS.get(leg.courier) if leg.courier else None
         snap[f"{name} ETA"] = leg.eta
         snap[f"{name} cartons"] = leg.total_cartons or None
         snap[f"{name} tracking"] = ", ".join(t.number for t in leg.tracking) or None
         for line in leg.lines:
-            snap[f"{name} {line.sku.seller_sku if line.sku else line.sku_id}"] = line.units
+            snap[f"{name} {getattr(line.sku,"display_sku",line.sku.seller_sku) if line.sku else line.sku_id}"] = line.units
     return snap
 
 

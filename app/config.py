@@ -1,7 +1,7 @@
 """Settings read from environment variables (see .env.example)."""
 from functools import lru_cache
 
-from pydantic import SecretStr, field_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.models import MARKETPLACES
@@ -24,7 +24,7 @@ ENVIRONMENTS = ("dev", "staging", "prod")
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     database_url: str
     # Required: dev, staging or prod (see ENVIRONMENTS). Each copy has its own .env.
@@ -37,14 +37,31 @@ class Settings(BaseSettings):
     timezone: str = "Europe/London"
     # Comma-separated, e.g. "UK" or "UK,FR". Only these are synced and shown.
     enabled_marketplaces: str = "UK"
+    # Returns are synced for these, whatever ENABLED_MARKETPLACES says (the Returns tab).
+    returns_marketplaces: str = "UK,FR"
     # Stock status (PLAN.md section 8). Lead time: red below this many days of stock, and
     # the gap between "order by" and "run out". Target cover: orange below this many days,
     # and how many days a suggested order should last after it arrives.
     lead_time_days: int = 60
     target_cover_days: int = 90
+    # Volumetric weight divisors (kg = L × W × H in cm ÷ divisor) per shipping method; a
+    # freight forwarder can override any of them (Suppliers → the forwarder → Volumetric divisors).
+    divisor_sea: int = 6000
+    divisor_air: int = 6000
+    divisor_express: int = 5000
+    divisor_rail: int = 3000
+    divisor_truck: int = 3000
 
     # Where uploaded files (the logo) are kept: a Docker volume, never git.
     upload_dir: str = "/data/uploads"
+    # HR Management (app/hr): the Fernet key that encrypts sensitive HR fields and HR files.
+    # Generate one with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    # Keep it in .env and in your password manager: without it HR data can't be read.
+    # HR_ENCRYPTION_OLD_KEYS (comma-separated) still decrypts data after the key is rotated.
+    hr_encryption_key: SecretStr = SecretStr("")
+    hr_encryption_old_keys: SecretStr = SecretStr("")
+    # HR files (encrypted) live apart from other uploads; backups encrypt this folder again.
+    hr_upload_dir: str = ""
 
     # Email (invites, password resets). If SMTP_HOST or SMTP_FROM is blank, nothing is
     # emailed: links are shown on screen to the person who created them instead.
@@ -65,6 +82,65 @@ class Settings(BaseSettings):
     # The Amazon syncs on a schedule (worker). Default: on in production only. A one-off
     # sync works anywhere: python -m worker.main --once
     sync_enabled: bool | None = None
+    # Separate, opt-in eBay reporting integration. Dev defaults to sandbox.
+    ebay_client_id: SecretStr = SecretStr("")
+    ebay_client_secret: SecretStr = SecretStr("")
+    ebay_runame: str = ""
+    ebay_redirect_uri: str = ""  # HTTPS callback URL; legacy RuName still accepted
+    ebay_token_key: SecretStr = SecretStr("")  # dedicated Fernet encryption key
+    ebay_environment: str = "sandbox"
+    ebay_sync_enabled: bool = False
+
+    @property
+    def ebay_oauth_runame(self) -> str:
+        return self.ebay_runame or (self.ebay_redirect_uri if '://' not in self.ebay_redirect_uri else '')
+
+    @model_validator(mode="after")
+    def _hr_key(self):
+        """A set HR key must be a valid Fernet key (a wrong one would make HR data unreadable)."""
+        from cryptography.fernet import Fernet
+
+        keys = [self.hr_encryption_key.get_secret_value()] + self.hr_encryption_old_keys.get_secret_value().split(",")
+        for key in (k.strip() for k in keys):
+            if key:
+                try:
+                    Fernet(key.encode())
+                except (ValueError, TypeError):
+                    raise ValueError("HR_ENCRYPTION_KEY (or an HR_ENCRYPTION_OLD_KEYS entry) isn't a valid Fernet key.") from None
+        return self
+
+    @property
+    def hr_files_dir(self) -> str:
+        return self.hr_upload_dir or f"{self.upload_dir.rstrip('/')}/hr"
+
+    @model_validator(mode='after')
+    def _ebay_credentials(self):
+        values=(self.ebay_client_id.get_secret_value(), self.ebay_client_secret.get_secret_value(), self.ebay_oauth_runame)
+        if any(values) and not all(values):
+            raise ValueError('Set EBAY_CLIENT_ID, EBAY_CLIENT_SECRET and EBAY_RUNAME together.')
+        if '://' in self.ebay_runame:
+            raise ValueError('EBAY_RUNAME must be the eBay redirect URL name, not a URL.')
+        if '://' in self.ebay_redirect_uri and not self.ebay_redirect_uri.startswith('https://'):
+            raise ValueError('EBAY_REDIRECT_URI must be an HTTPS callback URL.')
+        if all(values):
+            from cryptography.fernet import Fernet
+            try:
+                Fernet(self.ebay_token_key.get_secret_value().encode())
+            except (ValueError, TypeError):
+                raise ValueError('Set a valid EBAY_TOKEN_KEY for encrypted eBay storage.') from None
+        return self
+
+    @field_validator("ebay_environment")
+    @classmethod
+    def _ebay_environment(cls, value: str) -> str:
+        if value not in ("sandbox", "production"):
+            raise ValueError("EBAY_ENVIRONMENT must be sandbox or production")
+        return value
+
+    @property
+    def ebay_configured(self) -> bool:
+        return bool(self.ebay_client_id.get_secret_value() and self.ebay_client_secret.get_secret_value()
+                    and self.ebay_oauth_runame and self.ebay_token_key.get_secret_value())
     # Where the server's backups of this environment are mounted (read-only), for
     # Settings → Backups.
     backup_dir: str = "/backups"
@@ -74,6 +150,9 @@ class Settings(BaseSettings):
     asana_pat: SecretStr = SecretStr("")  # a personal access token
     asana_workspace_gid: str = ""
     asana_project_gid: str = ""
+    # The project section a finished order's task moves to. Blank: one called "Done" or
+    # "Completed" (ignoring case), if the project has one.
+    asana_done_section: str = ""
     # Default: on in production only. Elsewhere set ASANA_ENABLED=true and a sandbox
     # project's ASANA_PROJECT_GID, so a test copy never touches the real tasks.
     asana_enabled: bool | None = None
@@ -128,7 +207,7 @@ class Settings(BaseSettings):
     def base_url(self) -> str:
         return (self.app_base_url or f"https://{self.app_domain}").rstrip("/")
 
-    @field_validator("enabled_marketplaces")
+    @field_validator("enabled_marketplaces", "returns_marketplaces")
     @classmethod
     def _check_marketplaces(cls, value: str) -> str:
         parse_marketplaces(value)
@@ -138,7 +217,11 @@ class Settings(BaseSettings):
     def marketplaces(self) -> tuple[str, ...]:
         return parse_marketplaces(self.enabled_marketplaces)
 
+    @property
+    def returns_marketplace_list(self) -> tuple[str, ...]:
+        return parse_marketplaces(self.returns_marketplaces)
+
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    return Settings()  # type: ignore[call-arg]  # BaseSettings reads required values from the environment.

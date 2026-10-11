@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Carton tracking · {{ s.shipment_number }}{% endblock %}
+{% block content %}
+<a href="/shipments/{{ s.id }}#leg-{{ leg.id }}" class="text-sm text-emerald-800 underline">← {{ s.shipment_number }}</a>
+<h1 class="text-2xl font-semibold mt-3">Carton tracking</h1>
+<p class="text-sm text-slate-500 mt-1 mb-4">{{ leg.destination_label }} · {{ leg.total_cartons }} cartons. Add tracking as the forwarder provides it.</p>
+{% if historical %}<p class="rounded-lg bg-slate-50 p-3 text-sm mb-4 break-words">Historical tracking (not assigned to cartons): {{ historical|join(', ') }}</p>{% endif %}
+<form method="post" class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 max-w-3xl">
+  <input type="hidden" name="page" value="{{ page }}">
+  {% for row in rows %}
+  <label class="grid gap-2 sm:grid-cols-[1fr_1fr] items-center border-b border-slate-100 pb-3">
+    <span class="text-sm min-w-0"><strong>Carton {{ row.number }}</strong>
+      <span class="ml-2 text-xs {{ 'text-emerald-700' if row.tracking else 'text-amber-700' }}">{{ 'Tracked' if row.tracking else 'Tracking missing' }}</span>
+      <span class="block text-xs text-slate-500 mt-1">{{ row.group.length_cm|plain }} × {{ row.group.width_cm|plain }} × {{ row.group.height_cm|plain }} cm · {{ row.group.weight_kg|plain }} kg</span></span>
+    <input name="carton-{{ row.number }}" value="{{ row.tracking }}" maxlength="60" placeholder="Tracking number (optional)" aria-label="Carton {{ row.number }} tracking" {{ 'readonly' if not can_edit }} class="w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm font-mono">
+  </label>
+  {% else %}<p class="text-sm text-slate-500">No cartons recorded.</p>{% endfor %}
+  {% if can_edit and rows %}<div><button class="rounded-lg bg-emerald-600 text-white font-medium px-4 py-2">Save tracking</button></div>{% endif %}
+</form>
+{% if pages > 1 %}<nav class="flex flex-wrap items-center gap-4 text-sm mt-4" aria-label="Carton pages">
+  {% if page > 1 %}<a href="?page={{ page - 1 }}" class="text-emerald-800 underline">Previous</a>{% endif %}
+  <span>Page {{ page }} of {{ pages }}</span>
+  {% if page < pages %}<a href="?page={{ page + 1 }}" class="text-emerald-800 underline">Next</a>{% endif %}
+</nav>{% endif %}
+{% endblock %}

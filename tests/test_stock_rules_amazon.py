@@ -170,6 +170,10 @@ def test_shipment_issue_rules():
     assert issues(ship("RECEIVING", units_shipped=10, units_received=12)) == ["Received 12 units, more than the 10 shipped."]
     both = shipment_issues(ship("WORKING"), TODAY - timedelta(days=2), TODAY)
     assert [(i.severity, i.label) for i in both] == [(1, "Not shipped"), (2, "Overdue")]  # red first
+    # Not shipped and no tracking: both; tracking entered but not shipped: only "Not shipped".
+    labels = lambda s: [i.label for i in shipment_issues(s, None, TODAY)]  # noqa: E731
+    assert sorted(labels(ship("WORKING", tracking_kind="spd", has_tracking=False))) == ["Missing tracking IDs", "Not shipped"]
+    assert labels(ship("WORKING", tracking_kind="spd", has_tracking=True)) == ["Not shipped"]
 
 
 # ---------------------------------------------------------------- Amazon shipments: the panel
@@ -181,7 +185,7 @@ def test_needing_attention_links_our_shipments_and_sorts_by_severity(logged_in, 
     now = datetime(2026, 10, 10, 8, tzinfo=UTC)
     store(db, "UK", [
         FbaShipment(FBA_ID, "UK", "Bags 1", "BHX4", "SHIPPED", "spd", True, 60, 0, "wf1"),  # ours: overdue
-        FbaShipment("FBA00000001", "UK", "Socks", "LTN1", "WORKING", source="v0"),  # not shipped
+        FbaShipment("FBA00000001", "UK", "Socks", "LTN1", "WORKING", "spd", False),  # not shipped, no tracking
         FbaShipment("FBA00000002", "UK", "Pots", "MAN1", "SHIPPED", "spd", False),  # missing tracking
         FbaShipment("FBA00000003", "UK", "Fine", "MAN1", "RECEIVING", "spd", True, 10, 5),  # fine
         FbaShipment("FBA00000004", "UK", "Gone", "MAN1", "CANCELLED"),  # not kept
@@ -203,8 +207,11 @@ def test_needing_attention_links_our_shipments_and_sorts_by_severity(logged_in, 
         assert text in panel, text
     assert panel.index("FBA00000001") < panel.index("FBA00000002") < panel.index(FBA_ID)
     # Pills: red for missing tracking / not shipped, orange for overdue; the full text on tap.
-    assert ">Missing tracking IDs</summary>" in panel and ">Not shipped</summary>" in panel and ">Overdue</summary>" in panel
-    assert panel.count("bg-red-100") == 2 and panel.count("bg-amber-100") == 1
+    assert ">Missing tracking IDs<span" in panel and ">Not shipped<span" in panel and ">Overdue<span" in panel
+    assert panel.count("bg-red-100") == 3 and panel.count("bg-amber-100") == 1
+    # Every issue its own pill: the Working shipment without tracking has both.
+    socks = panel.split('data-amazon-row="FBA00000001"')[1].split("data-amazon-row=")[0]
+    assert ">Not shipped<span" in socks and ">Missing tracking IDs<span" in socks and "+1" not in socks
     assert html.count('class="action-panel min-w-0"') == 2 and "thin-scroll" in html
     assert 'id="action-stock"' in html and "lg:grid-cols-2" in html  # two panels, stacked on phones
 

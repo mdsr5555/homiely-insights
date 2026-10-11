@@ -1,6 +1,8 @@
 """Jinja2 setup shared by all routes."""
+import hashlib
 import secrets
 from datetime import UTC, date, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -14,6 +16,7 @@ from app.services.accounts import can
 from app.services.forecast import PERIODS
 from app.services.logo import logo_url
 from app.services.orders import plain_number
+from app.services.tags import chip_class
 
 
 def flash(request: Request, message: str, kind: str = "ok", link: str | None = None) -> None:
@@ -118,3 +121,31 @@ def _environment() -> dict[str, Any]:
 
 templates.env.filters["filesize"] = _filesize
 templates.env.globals["environment"] = _environment
+# Tag chips in their colour, anywhere: {{ tag_chip(t.colour) }}
+templates.env.globals["tag_chip"] = chip_class
+
+
+def _ready_text(order) -> str:
+    """"01/12/2026", or "≈ 01/12/2026 (estimated, deposit not yet paid)", or ""."""
+    if order is None or order.expected_ready_date is None:
+        return ""
+    text = _shortdate(order.expected_ready_date)
+    return f"≈ {text} (estimated, deposit not yet paid)" if order.ready_is_estimate else text
+
+
+templates.env.globals["ready_text"] = _ready_text
+
+
+STATIC = Path(__file__).parent / "static"
+
+
+@lru_cache(maxsize=None)
+def static_url(path: str) -> str:
+    """/static/freight.js?v=1a2b3c4d: the file's own content hash, so a browser never keeps
+    an old copy of a script or stylesheet after a deploy (Starlette sends no Cache-Control,
+    so browsers otherwise cache static files by guesswork, possibly for hours)."""
+    digest = hashlib.sha256((STATIC / path).read_bytes()).hexdigest()[:10]
+    return f"/static/{path}?v={digest}"
+
+
+templates.env.globals["static_url"] = static_url

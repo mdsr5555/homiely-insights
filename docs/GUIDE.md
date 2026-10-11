@@ -1,5 +1,143 @@
 # Homiely Insights: owner's guide
 
+Use **Sync Listings** for listing updates and **Sync Sales** for automatic available history and incremental updates. SKU corrections retain mappings. Resolve flagged mapping conflicts with a reason. Set an administrator account label if needed. Review Links is the third Products tab; the manual listing action records a marketplace identity without creating a product or publishing to eBay. See [migration, audit and dev review](EBAY_SYNC_REVIEW.md).
+
+## Order and shipment updates
+
+The SKU pickers on **New order** and **Move to production** list master products from the
+catalogue only (thumbnail, master SKU and name, with search). Amazon and eBay channel SKUs are
+never offered; add or map a master product first. Lines already on an order keep their SKU and
+stay editable, and archived master products aren't offered.
+
+Anywhere a product has no image (Products, product pages, Stock, Orders, Shipments, pickers)
+a grey box placeholder of the same size is shown instead, so lists stay aligned. Mark ready leads to Create shipment. The completion warning appears only after
+trying to complete an order, and completion still requires allocated, received units.
+
+Supplier Agreements have separate **Download PDF** and **Download Word (.docx)** buttons.
+Both contain the same existing clauses and details. Downloads are generated in memory;
+they no longer depend on writing new files to the uploads volume. Previous saved attachments
+remain available. If PDF fails, Word can still be downloaded separately.
+
+Initial order planning does not show Product name, colour, size or material inputs.
+These are required when moving to Production or editing production specifications.
+The catalogue fills these where available; you can edit them and complete missing details.
+Move to production shows PO number, supplier, order date and currency in one desktop row.
+
+The shipment form's cards, in order: **Basics** (shipment number, order, forwarder,
+reference), **Transport** (mode as a Sea · Air · Rail · Truck switch, vessel, voyage, dispatch
+date), **Destinations** (with **+ Add destination** right under the last one) and, last,
+**Freight cost and payment** (pickup, fees with their unit inside the box, payment terms, then
+the cost summary across all destinations, with a per-unit cost). Each destination card has its
+type and a remove × at the top, then FBA shipment ID and FC code side by side, the warehouse
+address, contents, carton groups, freight, and delivery and tracking.
+
+New shipments default to Sea. Each destination has its own shipping method, using the same
+Sea · Air · Rail · Truck switch: it follows the Transport mode (also when that changes) until
+you change it on that destination. Historical destination forwarders remain preserved. An
+Other destination needs its full address and does not add stock to the Coventry storage
+ledger. Record carton counts, dimensions and gross kg per carton. As you type, each
+destination shows:
+- **Gross weight** = Σ cartons × kg per carton
+- **Volume** (CBM) = Σ cartons × L × W × H cm ÷ 1,000,000
+- **Volumetric weight** = Σ cartons × L × W × H ÷ the divisor for that destination's method:
+  Sea 6000 (L × W × H ÷ 6000, like air), Air 6000, Rail 3000, Truck 3000 (Express/courier 5000).
+  They're set in `.env` (`DIVISOR_SEA`, `DIVISOR_AIR`, `DIVISOR_EXPRESS`, `DIVISOR_RAIL`,
+  `DIVISOR_TRUCK`), and a freight forwarder can have its own: Suppliers → the forwarder →
+  **Volumetric divisors** (Sea, Air, Rail, Truck; blank = the usual one). A destination keeps the
+  divisor it was saved with until its method changes, so older shipments don't change cost.
+- **Calculated chargeable** = the higher of gross and volumetric.
+
+The agreed chargeable weight follows the calculated one until you type your own; **Use
+calculated weight** copies the calculated weight back in. The USD/kg rate gives the
+destination's freight, rounded to cents. The server recalculates every weight and cost when
+you save (divisors are always the server's), and a saved destination keeps its divisor unless
+its method changes, so editing an older shipment doesn't change its cost by itself.
+
+Pickup required is suggested from the linked order: EXW free delivery or FOB suggests **No**;
+EXW without free delivery suggests **Yes**. Unclear terms leave the choice blank. You can
+override the suggestion, and editing retains your selection. **Pickup fee** and **Pickup /
+collection address** appear only when pickup is **Yes**, and both are required then; the
+address starts as the supplier's address (editable). Switching to **No** hides and clears both,
+and the fee leaves the totals and the agreement.
+Pickup and platform fees each accept USD or a percentage; both percentages apply to **freight
+only**, once per shipment. For example, USD 550 freight + 10% pickup (USD 55) + 3% platform
+(USD 16.50) = USD 621.50. Existing shipments retain their original per-carton chargeable
+calculation and freight-plus-pickup platform basis. Missing historical rates leave totals
+pending. Received destination contents stay locked, but their agreed costs can be recorded.
+Payment terms offer Before Shipment, Against Copy of Bill of Lading, On Delivery or Other;
+Other requires custom wording.
+
+Tracking is entered after saving, using **Add/edit carton tracking** on each destination.
+Every carton shows Tracked or Tracking missing, with 50 cartons per page. Existing unassigned
+tracking numbers remain visible. Remove assigned tracking before changing carton counts or
+sizes; changing gross weight does not remove tracking. Creation has no tracking inputs.
+
+The **Amazon Reference ID** is separate from the FBA Shipment ID. Entering an FBA ID or
+clicking Lookup asks Amazon for the available reference using plan identifiers cached by
+the normal Amazon sync. If Amazon does not return a reference, enter it manually or retry
+after the next sync. The form asks before replacing an entered reference with an API value.
+
+The **Freight Forwarder Agreement** (titled *Freight Forwarding Service Agreement*) follows
+`docs/reference/freight-forwarder-agreement-example.docx`: the same sections and clauses in the
+same order. It's filled from the shipment (number, mode, vessel, dispatch date, destinations
+with addresses, FBA IDs and FC codes, goods, cartons, weights, CBM, charges and payment terms),
+the forwarder's supplier record and the Company profile. It's between two parties: the
+**Customer** (us, from the Company profile) and the **Freight Forwarder** chosen on the
+shipment. The pickup / collection address appears under Collection of Goods when pickup is
+required, and the pickup fee only then.
+The shipment page shows a checklist; downloads stay hidden until everything required is filled
+in (warnings, such as a missing registration number, don't block). Every figure comes from
+one calculation and the totals are checked. One agreement covers one forwarder: a shipment
+whose destinations use different forwarders is blocked. PDF and Word are separate downloads
+with the Supplier Agreement's styling. The standard clauses are edited in **Templates →
+Freight Forwarder Agreement**. Older shipments' saved per-shipment service terms aren't used any more.
+
+The **Shipment Cost Summary** below all destination cards lists each destination's freight,
+pickup and platform fees once, and the live grand total. Shipment details show costs and the
+agreement below the destinations; the listing keeps destination ETAs without a duplicate ETA.
+
+Freight forwarders are required for new shipments and cannot be cleared on an existing
+shipment that already has one. Historical shipments without a forwarder remain viewable
+and editable; assign one when available.
+
+Use **Download PDF** or **Download Word** to generate the freight agreement. The single
+**Attachments** section accepts multiple shipment documents: signed agreements, quotations,
+invoices, packing lists, Bills of Lading and tracking documents. Choose files, optionally
+select a document type, then **Upload Attachment**. PDF, DOC/DOCX, XLS/XLSX, JPG, PNG, GIF and
+WebP are supported, up to 10 MB each and ten files per upload. File contents are checked;
+macro-enabled Office files are not supported. Files stay in the private uploads volume.
+Rows show filename, type, size, upload date and uploader, with view/download controls.
+Shipment editors upload; only Admins and Super Admins delete, following existing attachment
+permissions. Read-only users can view/download. Existing signed agreements are preserved.
+
+Inventory Managers do not have the Returns tab or direct access to its endpoint. Admins,
+Super Admins and read-only users retain access; other module permissions are unchanged.
+
+Migration `0026` adds optional freight/reference fields and the Other shipment destination.
+Migration `0027` adds nullable fee, weight-basis and per-carton tracking fields while preserving
+historical fees, tracking, notes, terms and statuses.
+Migration `0028` adds the private signed-agreement metadata table. Migration `0029` converts
+it into multiple shipment attachments, preserving metadata and file paths. The previous
+metadata table is retained for rollback compatibility; the upgrade drops no tables or columns. Keep the existing uploads
+volume writable and included in backups. No new environment variables or dependencies are required. On the server, deploy and test
+**dev only** using the existing backup/build/migration workflow:
+
+```bash
+/opt/homiely-dev/scripts/deploy.sh dev
+/opt/homiely-dev/scripts/test.sh dev
+cd /opt/homiely-dev
+docker compose exec web python -m scripts.check_documents
+docker compose exec web alembic current
+```
+
+The document diagnostic renders dummy PDF/Word files in memory using the container's actual
+libraries and logo access. It prints library versions and safe success/failure details.
+After deployment, download both Supplier Agreement formats and both freight draft formats
+from real dev records. Verify a split shipment, the USD 621.50 example, an override, carton tracking, and manual
+Amazon reference retention. The reported production Internal Server Error cannot be assigned
+a confirmed cause from that message alone; production rendering still requires verification
+in the production container after a separately approved release.
+
 This guide explains what the app does, how it works, and how to look after it. It's written
 for someone who isn't a developer. Every command is given in full, so you can copy and paste it.
 
@@ -80,8 +218,14 @@ The worker runs these jobs by itself:
 |---|---|---|
 | **sync_listings** | Every day at 05:00, and when the worker starts | Your full list of Amazon listings (every SKU, active or not, with its title). Then it asks Amazon's catalogue which ASINs are "parents" (so they're hidden) and fetches each product's main image and barcode (GTIN / EAN / UPC). |
 | **sync_inventory** | Every 2 hours, and when the worker starts | Current FBA stock for every SKU: available, reserved, inbound, unfulfillable. |
-| **sync_sales** | Every day at 06:00 | Orders from the last 3 days, totalled into units sold per SKU per day. It re-reads 3 days because orders change after the fact (for example, cancellations). |
+| **sync_sales** | Every 3 hours (00:00, 03:00 … 21:00) | Orders from the last 3 days, totalled into units sold per SKU per day. It re-reads 3 days because orders change after the fact (for example, cancellations). |
 | **backfill_sales** | Only when you run it by hand, normally once | The last 365 days of orders, so the sales figures and forecasts have a full year of history. |
+| **sync_returns** | Every day at 06:30 | Customer returns (FBA and FBM) for **UK and France** from the last 45 days, whatever marketplaces are switched on (`RETURNS_MARKETPLACES`). |
+| **backfill_returns** | Only when you run it by hand, normally once | The last 12 months of returns (about an hour: Amazon allows about one report a minute). |
+| **sync_finances** | Every day at 07:00 | Amazon's financial events (sales, fees, refunds, reimbursements, ads) for the last 7 days, for Profit & Loss. |
+| **backfill_finances** | Only when you run it by hand, normally once | Up to 2 years of financial events (one day at a time, about 1–2 hours). |
+| **sync_settlements** | Every day at 07:20 | Amazon's settlement reports (payouts) from the last 90 days, for reconciliation. |
+| **sync_fee_estimates** | Every day at 07:40 | Product Fees API estimates for SKUs sold in the last 14 days, for orders not posted yet. |
 
 Each run is recorded and shown in **Settings → Amazon sync** (success or failure, and how
 many rows).
@@ -98,7 +242,10 @@ The top bar has:
 - your **logo** (click it for the Overview);
 - the tabs **Stock · Products · Shipments · Orders** (inventory managers don't have Products);
 - a **bell** for notifications;
-- your **initials**: click for your name and role, **Settings** and **Suppliers** (admins only) and **Log out**.
+- your **initials**: click for your name and role, **Settings** (admins only), **Suppliers**, **Tags** and **Log out**.
+
+Menus, dropdowns, pickers and calendars: only **one is open at a time** (opening one closes the
+others), and a click or tap anywhere else, or the **Escape** key, closes it.
 
 On a narrow phone the tabs sit on their own row, or fold into a small menu.
 
@@ -133,10 +280,13 @@ Everyone can see it.
     first (then the oldest). Each row has the FBA shipment ID (a link to it in Seller Central),
     its name, destination fulfilment centre, Amazon's status, what's wrong in plain English,
     units shipped and received, and our shipment number if one of our shipments has that FBA
-    ID. A coloured dot before the ID and a pill at the top right show what's wrong; if there's
-    more than one problem the pill says "+1" (or more): tap or hover over it to see them all.
-    - Red: **Missing tracking IDs** (shipped or in transit with no carrier tracking numbers for
-      parcels, or no PRO / bill of lading number for freight), **Not shipped** (still Working in
+    ID. A coloured dot before the ID shows the most serious problem's colour, and **every**
+    problem gets its own pill underneath (they wrap onto more lines on a phone; hover or
+    long-press one for the full explanation). A shipment that isn't marked as shipped and has
+    no tracking shows both **Not shipped** and **Missing tracking IDs**; once tracking is
+    entered, only **Not shipped**.
+    - Red: **Missing tracking IDs** (not shipped yet, shipped or in transit with no carrier
+      tracking numbers for parcels, or no PRO / bill of lading number for freight), **Not shipped** (still Working in
       Seller Central) and **Discrepancy** (Amazon received a different number of units than were
       shipped once it's closed, or more than were shipped);
     - Orange: **Overdue** (past the ETA on our shipment and Amazon hasn't started receiving) and
@@ -163,8 +313,11 @@ The Action needed, Top movers and Best sellers lists show a small picture of eac
 
 ### Stock
 
-One card for each SKU that has been ticked **Show in Stock** on the Products tab (archived
-SKUs never appear here). At the top, one compact row:
+One card for each Master Product with **Show in Stock = Yes**, excluding archived products.
+Linked Amazon listings supply the actual inventory figures; regions and physical pools remain
+distinct. **Review unmapped inventory** keeps unlinked Amazon observations accessible, including
+archived listings with inventory, without adding them to the normal Master Product view.
+At the top, one compact row:
 - a **search box** with a magnifier (SKU or title);
 - a **sort** pill: **Low stock first** (fewest days left) or **Best selling first** (most units sold in the last 30 days).
 
@@ -188,8 +341,10 @@ Each card shows:
 - **Forecast (90 days)**: units expected to sell in the next 90 days, allowing for the season,
   with a **High / Medium / Low confidence** badge (explained below).
 - **Units sold**: a small table with a row per sales channel (Amazon, eBay, TikTok Shop)
-  and columns 7d · 30d · 3m · 6m · 1y (today included). eBay and TikTok Shop show 0 in grey
-  until they're connected. All channels together drive the forecast and status.
+  and all five columns 7D · 30D · 3M · 6M · 1Y visible together (today included).
+  Unconnected channels show **Not configured yet**; connected eBay accounts awaiting their
+  first sales import show **Not synced yet**. Incomplete or ambiguous eBay periods show a
+  dash, not zero. Amazon calculations and forecasts retain their existing rules.
 
 There are deliberately no totals across SKUs, because adding up different products doesn't
 mean anything useful. Hover over (or press and hold) any small label to see its full name.
@@ -198,20 +353,28 @@ English.
 
 ### Products
 
-Super admins and admins only: inventory managers don't see this tab (the server refuses it
-too). They still open a SKU's page from its Stock card, an order or a shipment.
+The default Products view is the Master Product list, with optional group filters and a
+settings gear for editing, marketplace links, Stock visibility and archive. Product readers
+can view; administrators manage products. Inventory managers have no Products access.
+They still open a SKU's page from its Stock card, an order or a shipment.
+
+Amazon listings remain in marketplace settings/linking. Old Amazon Products URLs retain
+the following legacy listing controls for compatibility; there is no separate listings tab.
 
 Every SKU listed on Amazon UK, active or inactive (inactive ones are greyed out and marked).
 One row per SKU: picture, SKU, Amazon title, an **FBA** (Amazon ships it) or **FBM** (you ship
 it) tag from the listings report, ASIN and UK available stock.
 
 - **Search** by SKU or title (the list updates as you type).
-- **Show only ticked**: just the SKUs on the Stock tab.
+- **Show only ticked**: the original watched Amazon SKU filter (kept for compatibility).
+- **Unlinked only**: listings awaiting a Master Product connection.
 - **Show archived**: just the archived SKUs.
 - **Show FBM**: by default only **FBA** SKUs are listed (the count says "FBA only"); tick this
   to include FBM ones too.
-- **Show in Stock** tick box: puts the SKU on the Stock tab (and the Overview). It saves
-  immediately.
+- **Listing settings gear**: contains marketplace links and the original archive/restore
+  controls. For mapped listings, **Show in Stock** updates the Master Product visibility.
+  For unlinked listings, **Show in Overview** controls the original watched-SKU setting;
+  link to a Master Product before including it in the normal Stock view.
 - **Archive icon** (box): asks "Archive [SKU]? It will be hidden from Products and Stock. You
   can restore it from Show archived." Archiving is for SKUs you no longer care about.
 - **Restore icon** (circular arrow, in Show archived): brings it back straight away, with its
@@ -277,12 +440,17 @@ open the order.
 - the **supplier**: tap it, then type part of the name or company, or pick a tag at the top
   right to see only those suppliers (each shows its company, city / country and tags; only
   active goods suppliers are listed). New suppliers are added from the Suppliers menu.
-- the **order date** (today), **currency** (USD unless you change it) and **expected ready
-  date** (type the date the supplier gives you). Every price shows its currency symbol inside
+- the **order date** (today), **currency** (USD unless you change it) and calculated **expected ready
+  date**. This is the deposit paid date plus production lead time. Until the deposit is paid,
+  it shows approximately the order date plus lead time, marked as estimated. Entering the deposit
+  date updates the preview immediately; saving updates the order, SKU pages and Asana. Every price shows its currency symbol inside
   the box;
 - the **lines**: SKU, units and **unit price** for each, plus optional carton details and the
   **planned split** between Amazon UK, Amazon FR and Private UK (it can't add up to more than
-  the line's units; what's left shows as "unallocated"). You can add or remove SKUs;
+  the line's units; what's left shows as "unallocated"). You can add or remove SKUs. For the
+  Supplier Agreement each line also has a short **product name** (e.g. "10" Oval Bread Basket",
+  not the long Amazon title), **material**, **colour** and **size**; material, colour and size
+  are filled in from Amazon's catalogue where it has them, and you can change them;
 - **payments**: a **labelling fee** (an amount) and a **platform fee** (e.g. Alibaba: a fixed
   amount or, with the small toggle next to it, a **%** of the goods total; the amount it comes
   to shows underneath), both 0 unless the supplier or platform charges one (rarely used); the
@@ -290,11 +458,19 @@ open the order.
   date you paid it; the balance (order total minus deposit) and the date you paid it. The
   **order total** is the goods plus the fees, and the deposit and balance are worked out on
   that total (the form shows the breakdown). Payment dates can't be before the order date,
-  and the balance can't be paid before the deposit;
+  and the balance can't be paid before the deposit. Also: a **sample cost** (blank means N/A;
+  otherwise added to the order total like the fees) and when the **balance is due** (before
+  shipment, against a copy of the B/L, or on delivery);
+- **production lead time** in days from the deposit (enter the supplier's agreed number of days).
+  The optional **domestic delivery time to forwarder** in business days (e.g. 2-3) appears only
+  for EXW with free delivery Yes. Choosing No or another incoterm clears it;
 - **delivery terms**: the **incoterm** (required):
   - **EXW**: we collect from the supplier and arrange freight. Also asks whether the supplier
-    delivers free to our freight forwarder in China;
-  - **FOB**: the supplier delivers to the China port and we arrange freight;
+    delivers free to our freight forwarder in China; if so, choose **our freight forwarder in
+    China** from the forwarders in Suppliers (or leave it for later: the agreement then says
+    "To be advised by the Buyer in writing");
+  - **FOB**: the supplier delivers to the China port and we arrange freight: type the **port
+    of loading** (e.g. Ningbo);
   - **DDP**: the supplier delivers to our destination with duties paid (see below). A
     **Delivery destinations** section appears, with a row for each destination in the planned
     split (they follow the split as you type it, until you change a row yourself; **+ Add
@@ -335,7 +511,7 @@ suggests **Mark as completed**.
 
 **4. Mark as completed** (on a Ready for shipment order). Only when every unit is accounted for:
 every SKU's ordered units on shipments (DDP: on delivery destinations), and every one of those
-received. Until then the button is greyed out and the order page lists what's missing, each
+received. If you try to complete it earlier, the order page lists what's missing, each
 with a link to fix it, e.g. "BPB-2P-R: 100 units not on any shipment · Create shipment" or
 "SH-2026-003 → Amazon UK not yet received · Open shipment". Change status to Completed follows
 the same rule.
@@ -352,6 +528,8 @@ admins can still change them, inventory managers see them read-only (and can't a
 SKUs, since a new SKU would need a price). Everything else (units, split, cartons, dates,
 notes, DDP delivery destinations) anyone can change. A delivery destination that's been
 received can't change.
+
+**Attachments**: drag PDF, JPG or PNG files into the drop zone, or press **Choose files** (up to 10 MB each). Check the selected names and sizes, remove unwanted files with ×, then press **Upload**. A progress bar shows the transfer. Uploaded rows show file type, name, size, uploaded by/date, and a download icon. Admins and super admins also see the delete icon. Validation errors keep your selection for correction and retry.
 
 **Cancel order** (admins and super admins) works on orders finding a supplier or in production
 with no shipments.
@@ -389,20 +567,27 @@ the fees (if any) and whether the deposit and balance are paid, the DDP **delive
 destinations** (with Mark received), its **shipments**, notes, label notes, attachments and
 the **activity log**.
 
-**Asana**: each order has one task, from Finding supplier until it's completed. It isn't ticked
-off on Submit any more; it stays open and gets a comment at every step:
+**Asana**: each order has one task, from Finding supplier until it's completed. It stays open
+and gets a comment at every step:
 - submitted: supplier, incoterm, lines with units and prices, fees, total, ready date and a link;
 - ready for shipment: a short note (DDP: dispatch date and ETA);
 - each shipment created or changed: number, mode, vessel, dispatch date, and per destination the
   address, FBA ID, units per SKU, cartons, tracking numbers and ETA;
 - each destination received: the units received and any shortfall;
-- completed: a summary, then the task is ticked off (cancelling ticks it off too; a super
-  admin moving the order back re-opens it).
+- completed: a summary.
+
+The task is **ticked off and moved to the project's Done section only when the order is
+really finished**: Completed, with every shipment (DDP: delivery) received, or completed with
+a recorded shortfall. Never at an earlier step: not on Submit, Ready for shipment or
+receiving, not for a cancelled order, and not for an order forced to Completed with
+"Override for testing". If a super admin moves the order back, the task is re-opened. The
+Done section is the one named in `ASANA_DONE_SECTION`, or else one called **Done** or
+**Completed** (any capitals).
 
 The task's description keeps a **Shipments** section (DDP: **Deliveries**) up to date. If the
 Asana project has sections named like the statuses (**Finding supplier**, **In production**,
-**Ready for shipment**, **Completed**, **Cancelled**), the task moves to the matching section
-each time the status changes; without them it simply stays where it is. If Asana doesn't
+**Ready for shipment**, **Cancelled**), the task moves to the matching section
+each time the status changes (and to Done, as above, when it's finished); without them it simply stays where it is. If Asana doesn't
 answer, nothing in the app stops: the order page shows a warning ("2 updates waiting to be
 sent") and **Retry Asana** sends them.
 
@@ -412,49 +597,186 @@ when: creation, status changes, every changed field as old → new ("Currency: U
 files added or removed. The latest few show; **Show all** opens the rest. A shipment's entries
 also appear on its order.
 
-**Download agreement** (In production or later): a PDF purchase agreement with your logo, your
-company as the buyer (from **Settings → Company profile**), the supplier's details, the PO
-number and date, the lines (with each SKU's colour and size from Amazon) and totals, the
-fees (only those above 0), deposit and balance, the incoterm (and the DDP delivery
-destinations with their FBA IDs and units), the expected ready date,
-the customisation, packaging and label notes, the terms and signature blocks for both sides (yours with the authorised signatory).
-If the company profile is missing something, the button shows a small warning; hover over it
-to see what.
+**Supplier Agreement** (EXW and FOB orders, In production or later): a professional agreement
+for the supplier to sign, made **entirely from the app's data**, so nothing is typed by hand
+and no figure can be mistyped. On the order page, **Supplier Agreement** (top) jumps to its
+panel:
 
-*To change the agreement's wording or layout*, edit `app/templates/agreement.html` in the
-repository (it's plain HTML; the comment at the top lists what you can use). Your company's
-details come from the company profile; replace the **[terms]** placeholders with your real
-terms. Then deploy as usual; the next download uses the new
-version.
+1. **The checklist** shows everything the agreement needs, with a **Fix** link to where each
+   one is filled in: the supplier's business registration number, address and authorised
+   representative (on the supplier's form); the **company profile** (Settings); the product
+   name, colour, size and material of every line; unit prices;
+   the deposit; the production lead time; and for FOB the port
+   of loading. **Generate** stays off until all are done. Warnings (a registration number
+   that isn't a Chinese USCC's 18 characters, a SKU without a known barcode) are shown but
+   don't block.
+2. **Preview** opens the agreement as a page, to read through.
+3. **Download PDF** makes the signing copy; **Download Word (.docx)** makes an editable copy
+   independently. Both use the same order details and clauses. Each download is recorded in
+   the activity log. Download again after changing the order; previous saved attachments stay.
+
+What's in it, in the same order as the reference agreement: the title, agreement number (the
+PO number), effective date (the order date) and contents; the **Parties** (the supplier from
+its record, your company from the company profile, and for EXW with free delivery the freight
+forwarder, or "To be advised by the Buyer in writing"); **Product details** (per line the SKU,
+short name, colour, size, material and quantity; multi-packs as e.g. "150 sets × 2 = 300
+pieces", from the SKU's pack quantity; then the customisation); **Pricing and payment** (unit
+prices, line totals, any fees above 0, the sample cost or N/A, the order total, then the
+payment terms written out, e.g. "50% deposit (USD 1,170.00) payable on signing this Agreement;
+balance (USD 1,170.00) payable before shipment."); **Manufacturing and delivery** (lead time,
+shipping terms for the incoterm, domestic delivery time, delivery address); **Packaging and
+labelling** (your packaging notes, per SKU the units per carton, carton size, gross weight and
+number of cartons, the carton rules, and a barcode instruction per SKU, e.g. "Affix the
+BPB-2P-O barcode (FNSKU X00…) to each of the 600 units of …", using the same FNSKU / GTIN rule
+as the label notes); **General terms and conditions** (only the shipping clause for this
+incoterm); and **Signatures** (your authorised signatory and the supplier's representative,
+with blank signature / stamp and date boxes). Every page has "PO-… · Supplier Agreement · Page
+X of Y" at the bottom and your logo at the top. The app checks the totals add up (line totals
+and fees make the order total; deposit and balance make the total) before making it, and
+every amount shows the currency and two decimals.
+
+**DDP orders** show "DDP agreement template coming soon": a separate DDP agreement
+(manufacturing plus delivery) will follow, and later one for freight forwarders.
+
+**To change the standard wording** (pricing and adjustments, the EXW and FOB shipping
+clauses, quality control, defects, disputes, amendments, governing law, and the carton rules):
+your initials → **Templates** → **Supplier Agreement** (super admins edit; admins view and
+preview). One point per line. **Save as a new version**: new agreements use it, ones already made keep the
+wording they had, and every agreement prints which version it used. Until anyone saves, the
+standard wording (version 0) is used. The layout itself is `app/templates/agreement_document.html`
+(PDF) and `app/services/agreement.py` (Word), changed by a developer.
 
 **How orders feed the Stock tab**: units on **In production** and **Ready for shipment** orders that
 aren't on a shipment yet appear in the **Production** box on the Stock card (tap it to see
 those orders) and count towards days left and the stock status. Once units are on a shipment
 they count as **Transit** instead.
 
-### Suppliers (account menu; everyone)
+Carton details are optional on orders and never block the agreement. Missing details say: "Carton quantity, dimensions and gross weight to be confirmed by the Supplier in writing before shipment." Shipments still require complete carton details. The maximum side of 60 cm and heavy-package labels above 15 kg remain.
+
+Shipping wording covers EXW collection, EXW with free delivery to the nominated forwarder in China, and FOB at the named port. Shipping responsibilities repeats the same wording. Balance due controls the payment sentence (Before shipment by default, Against copy of B/L, or On delivery); Balance paid on is the actual date. Migration 0025 saves a new shipping terms version, retaining other clauses and historical versions.
+
+### Suppliers (account menu; every role but HR can view)
 
 Your initials (top right) → **Suppliers**. One list of **goods suppliers** (who make the
 products) and **freight forwarders** (who ship them). Filter by type, search by name,
 company, contact, city or country.
 
 **Add supplier** asks for the type and name (required) and, optionally, company, address, city,
-country, contact person, email, phone / WeChat, website / Alibaba link and notes. Goods
+country, contact person, email, phone / WeChat, website / Alibaba link and notes, and for the
+Supplier Agreement the **business registration number** (in China the USCC: the form warns if
+it isn't 18 characters, but still saves), the **authorised representative** who signs, and
+their **designation**. Goods
 suppliers no longer have a default currency or production days: new orders start in USD and
-you type the expected ready date on the order.
+you enter production lead time on the order; the expected ready date is calculated.
 
-Everyone can view, add and edit suppliers. Admins and super admins can **deactivate** one: it
+Read-only accounts can view the list; inventory managers, admins and super admins can add and edit suppliers.
+Admins and super admins can **deactivate** one: it
 stays on its old orders but can't be chosen for new ones (**Reactivate** brings it back).
 Only super admins can **delete** a supplier, and only one that no order or shipment uses;
 otherwise the app says to deactivate it instead.
 
-**Tags** (goods suppliers only) label suppliers, usually with what they make ("Rugs",
-"Cushions"). A supplier can have several. On the supplier form, type in the Tags box: pick an
-existing tag or press **+ Create tag**. On the list, tags show under each supplier; tap one, or
-use the **Tags** filter, to see suppliers with any of the ticked tags. **Sort** by name (A–Z) or
-most recently added. **Manage tags** at the bottom of the page: everyone can rename a tag; only
-super admins can delete one (the suppliers keep everything else). Tag changes are recorded in
-the supplier's activity, shown at the bottom of its form.
+**Tags** label goods suppliers and freight forwarders alike, usually with what they make or
+handle ("Rugs", "Sea freight"). Something can have several. On the supplier form, type in the
+Tags box: pick an existing tag or press **+ Create tag**. On the list, tags show under each
+supplier in their colour; tap one, or use the **Tags** filter, to see suppliers with any of the
+ticked tags (both types). **Sort** by name (A–Z) or most recently added. Tag changes are
+recorded in the supplier's activity, shown at the bottom of its form.
+
+### Tags (account menu; inventory managers, admins and super admins)
+
+Your initials (top right) → **Tags**: every tag in one list, in its colour, with how many
+goods suppliers and freight forwarders use it (tap a count to see them). Everyone who can edit
+suppliers can **add** a tag (name and colour) and **edit** one (rename it or change its
+colour, with the pencil); the change shows everywhere and is recorded in the activity of
+everything using it. Only **super admins** can **delete** a tag: the confirmation says how many
+items use it; it's taken off them (they stay). Tags are built so other things (SKUs, orders)
+can be tagged later the same way.
+
+### Reports (main menu; super admins and admins)
+
+**Reports** is a dropdown: **Amazon reports**, **eBay reports** and **TikTok Shop reports**
+(the last two say "Coming soon"). Amazon reports has eight tabs, each with its own address:
+Profit & Loss, Sales & Traffic, Inventory Health, Lost & Damaged, Advertising, Search & Brand,
+Returns & Quality and Listing Health. Only **Profit & Loss** is built; the others say what
+they'll show. Other roles don't see Reports at all.
+
+**Profit & Loss** works from the money Amazon actually posts (the Finances API), by the day it
+was posted, in GBP (France's euros at the European Central Bank rate of that day; the rate is
+kept with every line):
+
+- **Revenue** = product price + shipping charges + gift wrap − promotions.
+- **Amazon fees** = referral, FBA, closing, digital services, refund admin, storage, aged
+  inventory, inbound placement, low-inventory, removal/disposal, subscription and other fees,
+  with **reimbursements** counted as income.
+- **Refunds** = money returned to customers (the referral fee Amazon gives back is in fees).
+- **Ads** = Sponsored Products charges, excluding the VAT on them.
+- **Storage** = Amazon's storage and aged-inventory fees **plus the storage costs you enter
+  yourselves**: under the table, **Storage costs entered by hand** has a box per month (GBP).
+  Each month's amount is spread over its days (half a month shows half), sits on the
+  Unallocated line (or is shared by revenue), and is counted only in the all-marketplaces view.
+  Admins and super admins can enter them; a blank or 0 removes a month.
+- **COGS** = units sold × the product cost valid on the sale day (see Product costs). We don't
+  resell returned units, so a **return never reduces COGS**: the returned unit's cost stays in
+  COGS and only the refund shows.
+- **Net profit** = revenue − fees − refunds − ads − storage − COGS; also margin %, ROI % and
+  profit per unit.
+
+Filters (all kept in the address, so a view can be bookmarked): period (last 7/30 days, this or
+last month, last 3/6/12 months, year to date, or custom DD/MM/YYYY), marketplace (UK, FR or
+all), SKUs (all, or a searchable list with pictures), group by master SKU or Amazon SKU, compare
+to the previous period or the same period last year, **VAT** excluded (the default, when the
+company is VAT-registered: revenue and refunds ÷ 1 + the VAT rate) or included, **Amazon
+  fees** including VAT (the default, as Amazon posts them) or excluding it (each fee, not
+  reimbursements, ÷ 1 + the UK VAT rate, since Amazon charges UK VAT on its fees), and
+**account-level costs** (subscription, ads, storage without SKU detail) as one **Unallocated**
+line or **shared by revenue**. You get KPI cards with the change, a waterfall (revenue → net
+profit), a revenue and profit trend, a sortable and searchable table by SKU with totals, a
+breakdown by fee type, and CSV or Excel exports of what's on screen. Click a SKU for its own
+breakdown, trend and the costs used.
+
+- A SKU without a product cost is flagged in red with **Add cost**, and a banner says COGS and
+  profit leave it out (it's never counted as £0 silently).
+- Orders Amazon hasn't posted fees for yet (the last day or two) are **estimated** from the order
+  price and the Product Fees API, and marked **est.** until the real figures arrive.
+- **Reconciliation**: for each settlement (Amazon's payout), the payout against every money
+  line we hold for the same dates and currency (including VAT and taxes) plus reserve movements.
+  **✓ Matched** means within 5p/5c; otherwise the difference is shown.
+
+**Product costs** (linked from Profit & Loss): the landed cost of one unit of each master product
+in GBP, from a date, so past periods keep the cost valid then. Type costs into the table and save
+them from one date (bulk edit), add notes, or export and import a CSV (`master_sku,
+unit_cost_gbp, effective_from, notes`). The latest purchase-order unit price is shown as a
+hint. Amazon SKUs use their master product's cost through the catalogue links; link unlinked
+SKUs under Products → Review Links.
+
+The VAT settings (VAT-registered, UK and FR rates, both 20% by default) are in **Settings →
+Company profile**.
+
+### Returns (admins and super admins)
+
+Amazon customer returns for **UK and France** (FBA and FBM), synced every morning; France is
+included even while its stock and sales aren't shown. No buyer details are kept (no name,
+address or order number): only what came back, when, why, its condition, Amazon's status
+and the customer's comment.
+
+- **Summary cards** (Amazon UK, Amazon FR): units returned in the last 7, 30 and 90 days, and
+  the **return rate**: units returned ÷ units sold in the same period. A marketplace whose
+  sales aren't synced (France while `ENABLED_MARKETPLACES` is UK only) shows no rate.
+- **Most returned SKUs** (with pictures): units returned, return rate and the most common
+  reason, for the chosen period.
+- **Reasons** and **Condition** (Amazon's disposition: sellable, defective, damaged…): simple
+  bars. FBM returns don't report a condition.
+- **The returns**, newest first, with filters: marketplace, period (7 days to 1 year), SKU or
+  ASIN, and reason.
+
+Each **SKU page** has a **Returns** section: its return rate over the last 90 days and its
+latest returns.
+
+To load the last 12 months of returns once (about an hour), on the server:
+
+```
+docker compose exec worker python -m worker.jobs backfill_returns
+```
 
 ### Shipments
 
@@ -534,16 +856,111 @@ suggests **Mark as completed**.
 the order as not shipped, and anything its received Private UK destinations added to storage is
 taken back out.
 
-### Settings (account menu; admins and super admins only)
+### Templates (account menu; super admins edit, admins view)
+
+Every template is a panel, closed until you open it, in two groups: **Agreements** (Supplier
+Agreement, Freight Forwarder Agreement) and **HR letters** (employment confirmation, salary
+confirmation, reference, leaver confirmation). Each panel's header shows the template's name,
+when and by whom it was last edited, and its version. Open it to see the text, **Save as a new
+version** (super admins), **Preview (sample PDF)**, which shows a sample with the text in the
+form whether saved or not, and the **Version history** (for agreements: who changed which
+clauses and when, with the old and new wording).
+
+Agreement clauses: one point per line; a line starting with "- " is a sub-point; freight
+clauses can use {route}. New agreements use the latest version; ones already made keep theirs
+(the version is noted in the order's activity, not printed on the agreement). HR letters: one
+paragraph per line, with placeholders such as {name}, {salary} (in the employee's pay
+currency), {employed} ("employed", or "engaged" for a contractor) and {deductions} ("National
+Insurance" in the UK, "other statutory deductions" elsewhere); the page lists them all.
+
+### HR Management (account menu; HR and super admins; admins read-only)
+
+Employees, payslips and employer letters, in their own module, for staff in **any country**.
+Everything sensitive is protected: date of birth, national ID and tax ID, NI number, bank
+details and right-to-work document references are **encrypted** in the database (and so in
+every backup), HR files are encrypted on disk, and these values are **masked** on screen (NI
+**QQ ** ** ** C**, IBAN ****6702) until someone allowed to clicks **Reveal**. Every view,
+change, reveal and download is written to the **access log** (who, when, what; never the values
+themselves); each employee page shows its own.
+
+Who can do what: the **HR** role and super admins do everything here (only super admins delete
+leavers). **Admins** can look but not change: sensitive values stay masked with no Reveal, and
+they can't open documents, issued letters or payslip PDFs.
+
+- **Employees**: search, filter active/leavers/department, add, edit (sensitive fields are
+  blank on the form: blank keeps what's saved), upload documents (PDF/JPG/PNG, encrypted), and
+  **Archive as leaver**. Each has a **country of employment**, a **pay currency** (GBP, PKR,
+  EUR, USD…) and is an **employee or a contractor**. Everyone has a full local address, phone,
+  emergency contact, national ID (e.g. CNIC) and tax ID (both optional), bank name, account
+  holder, payment method (bank transfer, Wise, other) and, outside the UK, account number or
+  IBAN and SWIFT/BIC. The **UK-only** details (tax code, NI number and category, student loan,
+  sort code and account number, right-to-work check and follow-ups) appear only when the
+  country is the United Kingdom; elsewhere they're hidden and not needed. **Pension**: everyone
+  is **No pension** (we don't offer one yet); the pension scheme, percentages and tax relief
+  (relief at source or net pay, kept for later) appear only when Pension is set to Workplace
+  pension for that employee.
+  **Home** shows reminders: probation ending within 30 days, right to work expiring or a
+  follow-up check due within 60 days (UK employees only), contracts ending within 60 days.
+- **Delete permanently** (leavers only, super admins): type the full name. Blocked while payroll
+  records must be kept: 3 years after the end of the tax year of the last payslip (the tax
+  year of the employee's country). The page shows the date it becomes possible.
+- **Payroll**: choose the month (or week) and payment date; every active employee paid at that
+  frequency gets a draft payslip, **in their own currency**, pre-filled from last time. UK
+  employees have PAYE, NI and student loan lines (pension lines only with a pension): enter tax and NI **by hand from
+  Basic PAYE Tools or your payroll provider**. Everyone else has generic lines (income tax,
+  social security, advance repayment, other; pension only with a pension) from your local adviser; contractors
+  are paid gross. The app adds up gross, deductions and net, keeps year-to-date totals for the
+  **country's tax year** (UK 6 April, Pakistan 1 July; change a country's start under **Tax
+  years by country** on the Payroll page), and can cross-check your software's net pay.
+  **Approve and lock** locks every payslip; corrections are an **adjustment payslip**. Download
+  the PDF, email it (a normal PDF attachment),
+  and export the summary (CSV or Excel) for the accountant. The summary totals **each currency
+  separately**; enter the run's exchange rates (1 GBP = how many PKR, say) under **GBP
+  equivalent** to see the whole run's gross, net and cost in pounds.
+- **Letters**: from an employee, **Generate letter** (employment or salary confirmation,
+  reference, leaver confirmation), tick "Include salary", add an addressee and purpose, preview,
+  then generate the PDF and Word on letterhead with a reference (HR-LTR-2026-0001). Salary is
+  in the employee's currency, and there's no UK-only wording for staff abroad. The wording is
+  in **Templates → HR letters**.
+
+#### Setting up the HR encryption key (once per environment)
+
+1. Generate a key on the server, in that environment's folder:
+   `docker compose run --rm --no-deps web python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
+2. Put it in that environment's `.env` as `HR_ENCRYPTION_KEY=...` (dev and production get
+   **different** keys), and save it in your password manager **straight away**: without it the
+   HR data and its backups can't be read.
+3. Create the backup passphrase file (a long random phrase), readable only by root:
+   `openssl rand -base64 48 > .hr-backup-passphrase && chmod 600 .hr-backup-passphrase`
+   (in `/opt/homiely-insights` or `/opt/homiely-dev`). Save this passphrase in the password
+   manager too: it's needed to restore HR from a backup.
+4. Restart: `docker compose up -d`. HR Management then works.
+
+Never put either secret in git, an email or a chat. To rotate the key later: put the new key in
+HR_ENCRYPTION_KEY and the old one in HR_ENCRYPTION_OLD_KEYS (old data stays readable).
+
+#### Backups and restores of HR data
+
+The nightly backup writes the business data as before (without HR), plus `hr.dump.enc` and
+`hr-files.tar.gz.enc`, encrypted with the passphrase file **before** anything is copied to Google
+Drive. If the passphrase file is missing, HR is left out and you're emailed.
+`scripts/restore.sh` decrypts and restores them when the passphrase file is present
+(`--no-hr` leaves HR out). A dev refresh from production never copies HR data. To check a
+backup's HR part by hand:
+`openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass file:.hr-backup-passphrase -in hr.dump.enc | docker compose exec -T db pg_restore --list | head`
+
+### Settings (account menu; super admins only)
 
 Open it from your initials in the top right → **Settings**.
 
 - **Company profile** (super admins only): your legal company name, trading name, company and
   VAT numbers, registered address, contact details, and who signs agreements (name and job
-  title). Used as the buyer on purchase agreements.
+  title). Used as the buyer on Supplier Agreements.
 - **Logo**: upload a PNG, JPG or WebP (up to 2 MB). It replaces the word "Homiely" in the top
   bar and appears in emails. You can remove it again.
-- **Users**: invite people and manage them (see [section 4](#4-users-and-roles)).
+- **Backups**: the last backup, its size and the off-site copy.
+- Users moved to **Access Management** (see [section 4](#4-users-and-roles)); old links to
+  Settings → Users go there.
 - **Amazon sync**: the date your sales history starts on, and the last 10 sync runs, with any
   error messages.
 
@@ -636,20 +1053,104 @@ The 60 and 90 can be changed with `LEAD_TIME_DAYS` and `TARGET_COVER_DAYS` in `.
 
 ## 4. Users and roles
 
-### The three roles
+### The five roles
 
-| Role | Can do |
+Open your **initials** (top right) → **Access Management**. It has two tabs: **Users** (admins
+and super admins) and **Roles & permissions** (everyone), a table of exactly what each role
+may do. The app checks those same permissions on every page and button, so the table is
+always right; a hidden button is also refused by the server if someone tries it anyway.
+
+| Role | In short |
 |---|---|
-| **Super admin** | Everything, including managing other super admins, approving password resets, moving an order's status in any direction, deleting orders, shipments and suppliers, and the company profile. |
-| **Admin** | Everything except: creating, renaming, changing, disabling or deleting super admins (or making anyone a super admin); moving an order's status backwards; deleting orders, shipments or suppliers; the company profile. Admins can change prices, currency, supplier, incoterm and payments after an order is submitted, cancel orders and shipments, and deactivate suppliers. |
-| **Inventory manager** | Run the whole process on any order: start it, Move to production and Submit, Mark ready for shipment, create and edit shipments, mark destinations received (shipments and DDP deliveries), and Mark as completed; edit orders (including DDP delivery destinations) and attach files; add and edit suppliers; open SKU pages. Once an order is submitted they see its unit prices, fees, currency, supplier, incoterm, deposit and payment dates read-only (and can't add or remove SKUs). They don't see the **Products** tab, and can't cancel or delete orders or shipments, use Change status, remove attachments, deactivate or delete suppliers, tick "Show in Stock", archive or restore, or open Settings. These controls are hidden from them, and refused by the server even if someone tries. |
+| **Read-only** | Sees Overview, Stock, Orders, Shipments and Suppliers (and SKU, order and shipment pages). Can't change anything anywhere; no Returns, Products, Reports, HR, Templates, Tags or Settings. The server refuses any change from a Read-only account. They can't be assigned orders. |
+| **HR** | HR Management only, in full: employees, documents, revealing sensitive values, payroll and its approval, letters. No inventory, orders, reports or settings. They start on HR Management after logging in. |
+| **Inventory manager** | Overview, Stock, Orders and Shipments: the whole order and shipment process (create, edit, Move to production and Submit, Mark ready, receive, complete), except changing prices or payments after submission, cancelling, deleting or moving a status backwards. Adds and edits suppliers and tags (no deleting). No Returns, Products, Reports, HR, Templates or Settings. |
+| **Admin** | Everything an inventory manager does, plus Returns, Products, Reports (Profit & Loss and Product costs), changing prices and payments after submission, cancelling orders and shipments, Change status (forwards), deactivating suppliers, HR Management **read-only** (sensitive values stay masked, no Reveal, no documents or payslip PDFs), viewing Templates, and managing users who aren't super admins. No Settings. |
+| **Super admin** | Everything: Settings, Company profile, Backups, deleting orders, shipments, suppliers, tags and leavers, moving statuses backwards, editing Templates, password resets, and managing super admins. |
 
-Safety rules: nobody can change their own role, disable or delete themselves, and there is
-always at least one active super admin.
+The full list (the same as Access Management → Roles & permissions):
+
+| Permission | Read-only | HR | Inventory manager | Admin | Super admin |
+|---|---|---|---|---|---|
+| **Overview** | | | | | |
+| See the Overview dashboard | ✓ | – | ✓ | ✓ | ✓ |
+| **Stock** | | | | | |
+| See Stock, In production and each SKU's page and forecast | ✓ | – | ✓ | ✓ | ✓ |
+| **Products** | | | | | |
+| See Products: the catalogue, listings and eBay | – | – | – | ✓ | ✓ |
+| Add and edit catalogue products and variants, archive and restore them | – | – | – | ✓ | ✓ |
+| Link marketplace listings to products, import listings, connect eBay | – | – | – | ✓ | ✓ |
+| Show SKUs on Overview, archive and unarchive SKUs | – | – | – | ✓ | ✓ |
+| **Orders** | | | | | |
+| See orders, their files and agreements | ✓ | – | ✓ | ✓ | ✓ |
+| Create orders | – | – | ✓ | ✓ | ✓ |
+| Edit orders, attach files, make agreements, retry Asana | – | – | ✓ | ✓ | ✓ |
+| Move to production and submit, mark ready, complete, receive deliveries | – | – | ✓ | ✓ | ✓ |
+| After submission: change prices, currency, supplier, incoterm, deposit and payment dates | – | – | – | ✓ | ✓ |
+| Complete an order although units are missing, with a reason | – | – | – | ✓ | ✓ |
+| Remove files attached to orders | – | – | – | ✓ | ✓ |
+| Cancel orders | – | – | – | ✓ | ✓ |
+| Change an order's status forwards by hand | – | – | – | ✓ | ✓ |
+| Move an order's status backwards, or reopen a cancelled order | – | – | – | – | ✓ |
+| Change status with "Override for testing" (makes a TEST order) | – | – | – | – | ✓ |
+| Delete an order at any status, with its shipments | – | – | – | – | ✓ |
+| **Shipments** | | | | | |
+| See shipments, tracking, files and agreements | ✓ | – | ✓ | ✓ | ✓ |
+| Create shipments | – | – | ✓ | ✓ | ✓ |
+| Edit shipments, tracking and leg status, attach files, make agreements | – | – | ✓ | ✓ | ✓ |
+| Receive shipment legs into stock | – | – | ✓ | ✓ | ✓ |
+| Remove files attached to shipments | – | – | – | ✓ | ✓ |
+| Cancel shipments | – | – | – | ✓ | ✓ |
+| Delete shipments | – | – | – | – | ✓ |
+| **Returns** | | | | | |
+| See Returns | – | – | – | ✓ | ✓ |
+| **Reports** | | | | | |
+| See Reports: Amazon Profit & Loss and Product costs, and export them | – | – | – | ✓ | ✓ |
+| Edit, import and bulk-update product costs | – | – | – | ✓ | ✓ |
+| Enter the monthly storage costs counted in Profit & Loss | – | – | – | ✓ | ✓ |
+| **Suppliers & Tags** | | | | | |
+| See the Suppliers list | ✓ | – | ✓ | ✓ | ✓ |
+| Add and edit suppliers | – | – | ✓ | ✓ | ✓ |
+| Deactivate and reactivate suppliers | – | – | – | ✓ | ✓ |
+| Delete a supplier no order or shipment uses | – | – | – | – | ✓ |
+| See the Tags page | – | – | ✓ | ✓ | ✓ |
+| Create and edit tags, and tag things | – | – | ✓ | ✓ | ✓ |
+| Delete tags (taken off everything) | – | – | – | – | ✓ |
+| **Templates** | | | | | |
+| See and preview the agreement and HR letter templates | – | – | – | ✓ | ✓ |
+| Edit the agreement clauses and HR letter templates | – | – | – | – | ✓ |
+| **HR** | | | | | |
+| See HR Management: employees (sensitive values masked), letters issued, access log | – | ✓ | – | ✓ | ✓ |
+| Add, edit, archive and restore employees; upload and delete documents | – | ✓ | – | – | ✓ |
+| Open employee documents and issued letters | – | ✓ | – | – | ✓ |
+| Reveal masked values (ID numbers, bank details, date of birth); logged | – | ✓ | – | – | ✓ |
+| Generate employer letters for an employee | – | ✓ | – | – | ✓ |
+| See pay runs and payslips | – | ✓ | – | ✓ | ✓ |
+| Create pay runs, edit payslips, adjustments, payslip PDFs and emails, exports | – | ✓ | – | – | ✓ |
+| Approve and lock pay runs and adjustments | – | ✓ | – | – | ✓ |
+| Permanently delete a leaver after the payroll retention period | – | – | – | – | ✓ |
+| **Users & access** | | | | | |
+| See Access Management → Roles & permissions | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Invite, rename, change the role of, disable and delete users (not super admins) | – | – | – | ✓ | ✓ |
+| Make someone a super admin, and change super admins | – | – | – | – | ✓ |
+| Act on password reset requests | – | – | – | – | ✓ |
+| **Settings & backups** | | | | | |
+| Open Settings: logo and Amazon sync status | – | – | – | – | ✓ |
+| Edit the Company profile (the buyer on agreements, VAT for reports) | – | – | – | – | ✓ |
+| See Settings → Backups | – | – | – | – | ✓ |
+
+Safety rules: nobody can change their own role (so you can't demote yourself), disable or
+delete themselves, and there is always at least one active super admin. Super admins can
+change anyone else's role, other super admins' included; admins manage everyone except super
+admins, and can't make anyone a super admin.
+
+To change what a role may do, a developer edits the letters next to that permission in
+`app/services/permissions.py` (one list for the whole app); the table, the menus and the
+server checks all follow.
 
 ### Inviting someone
 
-1. Click your **initials** (top right) → **Settings** → **Users** → **+ Invite someone**.
+1. Click your **initials** (top right) → **Access Management** → **Users** → **+ Invite someone**.
 2. Enter their name, email and role, then **Invite**.
 3. They get an email with a link to choose a password. The link works **once** and expires
    after **72 hours**.
@@ -716,7 +1217,7 @@ homiely-insights/
       shipments.py         shipment numbers, what's left to ship, receiving, Transit and Storage
       asana.py             the Asana task for each order: comments at every stage, sections
       ddp.py               DDP delivery destinations: checks, saving, receiving
-      agreement.py         the purchase agreement PDF
+      agreement.py         the Supplier Agreement (checklist, PDF and Word)
       trends.py            top movers and best sellers (Overview)
       accounts.py          roles, invites, password links, reset requests
       email.py             sending email
@@ -724,7 +1225,7 @@ homiely-insights/
       logo.py              the uploaded logo
       skus.py              which SKUs are shown
     templates/           the page designs (HTML); templates/email/ = the emails;
-                         _icons.html = the icons (Lucide); agreement.html = the purchase agreement
+                         _icons.html = the icons (Lucide); agreement_document.html = both agreements (PDF)
     static/picker.js     the SKU picker with pictures and search
   worker/
     main.py              the timetable (which job runs when)
@@ -829,16 +1330,32 @@ To see which version the database is at: `docker compose exec web alembic curren
 
 ### Run the tests
 
+One command, for any environment (usually dev):
+
 ```
-docker compose build web
-docker compose run --rm web pytest -q 2>&1 | tail -30
+/opt/homiely-dev/scripts/test.sh dev
 ```
 
-The first line rebuilds the app with the latest code; the tests run inside it, so after a
-deploy they'd otherwise test the old code (GitHub also runs them on every push: section 8). The tests use a throwaway database and
-never send email, so they're always safe. The last
-line should say `N passed`. If anything says `failed`, don't release; send the output to
-your developer.
+It rebuilds that environment's app from its current code (so the latest code is what's
+tested), then runs every test with a live progress bar that moves as each test finishes:
+
+```
+██████████████████░░░░░░░░░░░░  57%  228/400  tests/test_orders.py   (0 failed)
+```
+
+The bar shows how far it's got, how many tests of how many, and the file being tested now.
+A failing test is named straight away above the bar. At the end comes the usual summary;
+the last line should say `N passed`. If anything says `failed`, don't release: send the
+output to your developer. A whole run takes about 4 minutes.
+
+You can pipe the output on, e.g. `/opt/homiely-dev/scripts/test.sh dev | tail -30` to keep just
+the end: the bar still moves on your screen while the tests run. The build step at the start
+shows Docker's own progress.
+
+To run just some tests, add them after the environment, e.g.
+`/opt/homiely-dev/scripts/test.sh dev tests/test_orders.py`. The tests use a throwaway
+database and never send email or contact Amazon or Asana, so they're always safe, and the
+running app isn't touched. GitHub also runs them on every push (section 8).
 
 ### Run a sync now (instead of waiting)
 
@@ -849,11 +1366,13 @@ your developer.
 | Just the FBA shipment check | `docker compose exec worker python -m worker.jobs sync_inbound` |
 | Just the Amazon shipments panel (Overview) | `docker compose exec worker python -m worker.jobs sync_fba_shipments` |
 | Last 3 days of sales | `docker compose exec worker python -m worker.jobs sync_sales` |
+| Returns (UK and FR, last 45 days) | `docker compose exec worker python -m worker.jobs sync_returns` |
+| **Once:** the last 12 months of returns (about an hour) | `docker compose exec worker python -m worker.jobs backfill_returns` |
 
 Each one prints what it did, and the result also shows in Settings → Amazon sync.
 
 **In dev** the timetable is off (dev has the same Amazon keys, but only syncs when asked).
-For one sync of everything (listings, stock, sales), in `/opt/homiely-dev`:
+For one sync of everything (listings, stock, sales, returns), in `/opt/homiely-dev`:
 
 ```
 docker compose run --rm worker python -m worker.main --once
@@ -865,7 +1384,7 @@ Loads past sales, going back **up to 5 years** (more history = better seasonal f
 Normally done once, after first setup, or if sales history ever needs rebuilding. It works
 backwards a month at a time, newest first, and stops by itself when Amazon won't give older
 data or after 6 months in a row with no orders. Amazon only allows about one report a minute,
-so 5 years takes **1–2 hours** (less if your history is shorter). Don't start it around 06:00,
+so 5 years takes **1–2 hours** (less if your history is shorter). Don't start it just before a sales sync (on the hour every 3 hours) or around 06:00,
 when the daily sales sync runs.
 
 ```
@@ -878,6 +1397,24 @@ The first line starts it in the background, so it keeps going even if you close 
 **Ctrl+C** to stop watching (the backfill carries on). Near the end it prints **"Sales history
 now starts on <date>"**: that's how far back Amazon's data actually reached. The same date is
 shown in Settings → Amazon sync. It's safe to run again: it replaces the days it covers.
+
+### Load Amazon money history (Profit & Loss backfill)
+
+Loads up to 2 years of Amazon financial events for the Profit & Loss, once, after the first
+deploy of Reports. It reads one day at a time (Amazon allows about one request every two
+seconds), so 2 years takes **about 1–2 hours**. Safe to run again: each day replaces itself.
+
+```
+nohup docker compose exec -T worker python -m worker.jobs backfill_finances 24 > ~/finances.log 2>&1 &
+tail -f ~/finances.log
+docker compose exec worker python -m worker.jobs sync_settlements
+docker compose exec worker python -m worker.jobs sync_fee_estimates
+```
+
+Then open Reports → Amazon reports → Profit & Loss, choose **Last 3 months**, and check the
+**Reconciliation with Amazon payouts** panel: each settlement should say **✓ Matched**. A
+difference usually means an event type we don't map yet (the worker log names it: "Financial
+events of an unmapped kind skipped") or money posted right on a settlement's boundary.
 
 ### Check the logs
 
@@ -1119,6 +1656,14 @@ docker compose run --rm web python -m scripts.reopen_asana_tasks
 ---
 
 ## 8. Development workflow and releases
+
+### Who works where
+
+Each person and each tool (Claude Code, Codex…) uses **its own GitHub account and its own
+branch** (e.g. `feature/ebay-deletion`). Changes reach `dev` **one at a time through a pull
+request** into `dev`, after its checks are green; nobody edits `dev` directly while someone
+else is working on it. After a merge, everyone brings their branch up to date from `dev`
+before carrying on.
 
 ### Branches and environments
 
@@ -1532,3 +2077,162 @@ python3 /opt/homiely-insights/scripts/ci_status.py "$(git -C /opt/homiely-insigh
 The last line should say `CI check: CI passed on …`. If the token has expired or is wrong,
 deploys stop with "GitHub refused the token": make a new one and run the two middle lines
 again. To revoke it: the same GitHub page → the token → **Delete**.
+
+## Master Product Catalogue
+
+Open **Products** for the Master Product list. The **Amazon Listings** tab has been removed. Use **All Products / FBA / FBM** to filter
+Master Products by verified Amazon connections. Products connected to both types appear
+in both filters; products with no Amazon connection remain in All Products.
+Unmapped listings are marked **Unlinked**; use **Unlinked only** to review them.
+Old Amazon Products URLs redirect to this view with their filters preserved.
+Each Master SKU is an independent product; Product Groups are optional labels only.
+
+**Add Product** asks for name, unique Master SKU, optional barcode, group, colour,
+weight/dimensions, image URL, Show in Stock. There is no manual product status control. Create a group in the
+same form or select an existing one; selecting a group does not share or overwrite product
+attributes. Supplied barcodes are validated and leading zeros preserved. Changing/removing
+an existing barcode asks for an audit reason. Archive retains records; use Restore Product in the settings gear to restore.
+Old family/category/packaging metadata is preserved but removed from the normal interface.
+
+Open the row's **Product Settings** gear, then **Manage Marketplace Links**. Choose
+**Link Amazon**, search by SKU, ASIN, product name or GTIN and select an existing listing.
+Options show meaningful marketplace and FBA/FBM information, with loading/empty states,
+scrolling and **Load more**. Confirm the link after verifying product identity.
+Amazon seller SKUs can differ from the Master SKU. FBA- prefix matches are suggestions only.
+Choose **Link eBay**, enter the actual SKU, Item ID, variation if applicable, site and seller
+account, or select an imported listing. Multiple listings can connect to the same product.
+Unlink keeps the listing, inventory and history. Conflicting identifiers require an override
+reason. ASIN equality alone does not prove identity: check seller SKU, account, region and
+fulfilment context. Source-ASIN and attribute differences are also flagged for review;
+a listing or known Amazon physical pool cannot quietly map to different products.
+
+**Show in Stock** is saved on the Master Product and managed in its settings gear or
+Stock Visibility section. The table keeps this control inside the gear to avoid clutter.
+Normal Stock uses Master SKUs and original Amazon quantities, counting shared barcode pools
+once per region. Private storage remains separate. Disabling visibility never stops sync or
+removes history. The Amazon listing settings checkbox changes the same visibility after mapping.
+Unmapped quantities stay available from the **unmapped inventory** link on Stock; administrators
+can review and confirm their links via **Review links**. Mapping is always manual.
+
+Purchase orders and their inbound freight shipments can select products with no marketplace
+listing. Their internal operational references are shown as Master SKUs. Existing orders,
+shipments and original marketplace SKU fields are retained; new product identity snapshots
+survive edits and mapping changes. Material/colour/size, commercial terms and carton checks
+remain on the existing order/shipment forms. These are supplier orders, not customer orders.
+Amazon customer-sales aggregates also capture the mapped product while retaining original
+SKU/date/channel information; separate eBay API ingestion is now implemented (see EBAY.md), with live seller authorisation still required.
+
+Migration **0031** preserves prior catalogue data, introduces groups and master visibility,
+and creates compatible operational references. Historical family names become optional
+groups; watch flags initialise mapped-product visibility. Review actual links and visibility
+following deployment. Existing UNKNOWN Amazon observations cannot reveal a historical region
+that the old sync merged; run the normal listings sync for known regional observations.
+
+Manual eBay CSV import remains available under Review links: UTF-8, 2 MB/1,000 rows;
+required headers `provider,region,seller_account,marketplace_sku,listing_identifier`;
+optional `variation_identifier,title,observed_gtin,price,currency,listing_status,master_sku`.
+Invalid rows roll back the whole import; CSV cannot replace confirmed links. These legacy manual tools do not write to marketplaces. Separate eBay API sync and secure
+developer setup are now available under eBay Products; image binary uploads and stock
+publishing remain future work. Administrators manage products/links; read-only users view;
+Inventory Manager access to other modules is unchanged and Returns remains restricted.
+
+The authoritative architecture is [PLAN.md section 14](../PLAN.md#14-master-product-catalogue-authoritative-architecture).
+
+
+### Products and Stock refinements
+
+Your saved product names, Master SKUs, GTINs, groups, visibility and confirmed connections
+are preserved. Status is derived from Amazon listing data: any active connection means
+Active (no badge); all inactive means Inactive; missing status means Not Available; no
+Amazon connection means Not Listed. Archive is a separate internal action.
+
+Review Links is for new, unlinked marketplace observations. When none exist it says
+**All marketplace listings are linked.** Unresolved actual inventory appears there too,
+including observations not yet present in a listings report. Inventory identity uses
+confirmed scoped seller-SKU links and known physical pools; it never guesses from FBA-
+prefixes or names. Stock warnings count genuine unresolved inventory SKUs, rather than
+all legacy unbridged listing/sales records.
+
+Click a Master SKU on Stock to open its product; inventory managers retain their existing
+read-only SKU access. Card quantities and forecasts remain unchanged. Find forecast,
+confidence and stock-status explanations in **Help & Guide** in your avatar/profile menu.
+This page contains application guidance, independently of legal terms/privacy policies.
+
+For a read-only deployment check, run `docker compose exec web python -m
+scripts.check_product_mapping` in the dev environment. It prints counts and a saved-data
+fingerprint, without listing product details. This refinement needs no database migration.
+
+
+Unmapped inventory warnings and inventory exceptions require nonzero available, reserved,
+inbound or unfulfillable quantities in at least one enabled marketplace. Empty historical
+snapshots (including Stickered.MSKU aliases absent from listings reports) remain stored and
+accessible on SKU detail pages, but do not require inventory allocation. They're never
+hidden: at the end of Review Links, just above Import, a panel **Amazon SKUs without a
+listing (n)** (closed until you open it) lists every Amazon SKU without a listing record, with **Record listing** and **Ignore** (a reason is required and logged).
+Ignored SKUs move to the **Ignored** filter, where **Restore to unmapped** undoes it; nothing is
+deleted. Stickered.MSKU SKUs are created by Amazon itself, not this app: they come only from
+the FBA inventory report. Live unlinked
+marketplace listings still appear in Review Links even with zero stock. Name prefixes and
+ASIN equality never automatically hide positive stock or confirm mappings. The read-only
+mapping diagnostic uses the same nonempty-inventory criterion.
+
+
+### eBay: reporting only, and never any buyer data
+
+eBay is for **reporting**: units sold (with history pulled in from eBay's APIs) on the Stock
+page. eBay sales are **not** used in forecasts, days left or reorder suggestions, and they
+**don't reduce any stock** (a separate storage module will handle that later).
+
+**No buyer data, ever.** Our production keyset is exempt from eBay's account deletion
+notifications ("I do not persist eBay data"), so the app must never keep a buyer's username,
+name, address, email or phone, in the database, the logs or the backups. Every eBay order is cut
+down the moment it arrives to: order and line references, SKU / item, quantity, price, date, and
+the status and refund amounts the sales totals need (app/services/ebay_privacy.py). Automatic
+tests fail if any buyer detail is ever stored or logged, or if an eBay table gets a new column
+nobody has checked.
+
+To check a copy's data (and remove anything found, which should never happen):
+```
+docker compose exec web python -m scripts.ebay_privacy_check          # report
+docker compose exec web python -m scripts.ebay_privacy_check --fix    # remove
+```
+
+**Keysets.** Production uses the production keyset. Dev (and staging) use their own **sandbox**
+keyset, or leave eBay off: the app refuses a production keyset anywhere but production.
+
+### eBay sales reporting and compact forms
+
+See [eBay setup, mapping, reporting accuracy and live acceptance](EBAY.md). Products filters
+apply automatically. Initial orders can omit final specifications; production requires them.
+Planning hides attachments without deleting records. eBay reporting uses separate integration
+tables and never deducts physical stock.
+
+### eBay REST connection and server keysets
+
+Server `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET` and `EBAY_RUNAME` override stored UI developer
+settings. `EBAY_REDIRECT_URI` can hold the actual HTTPS callback URL and is distinct from
+the RuName. Preserve `EBAY_TOKEN_KEY`. Connect starts OAuth directly when configured and
+verifies seller access with REST Fulfillment (limit 1); Trading GetUser is not required.
+Reconnect the selected existing connection as the same seller to retain its history; a
+new connection has no fabricated seller identity. Migration 0034 preserves existing data
+and permits absent identity. See [exact secure dev probes and approval-gated production
+preparation/rollback](EBAY.md#existing-production-keyset-test-on-dev-first). Live tests remain
+pending without real seller credentials; application authentication alone is insufficient.
+
+The eBay REST diagnostics reuse the existing Production keyset. Request base, fulfillment
+read-only and inventory read-only scopes; reauthorise the same seller once for the additional
+Inventory scope. Select individual checks with `--checks A`, `--checks D`, or `--checks E F`
+to avoid repeating probes. Listings use REST Inventory/Offers in diagnostics; an empty
+Inventory response does not mean legacy listings are absent. Existing import mappings and
+history remain intact. OAuth grants and connection verification use a single attempt.
+
+
+The eBay Products page opens with Active listings selected. Its totals count
+unique eBay item IDs separately from variations. Choose Historical / inactive
+to review old sales references or removed variations, or All records to see
+every stored record. Historical mappings still contribute to sales reporting.
+After deploying the active-view correction, Sync Listings once to reconcile
+existing active flags; do not delete history or reconnect the verified seller.
+
+
+Dev-only unmapped eBay reset: preview/archive/remove unmapped variations and queue a fresh listing snapshot while retaining confirmed mappings and sales. Active summary excludes historical records. See docs/EBAY_SYNC_REVIEW.md for backup and reset commands. No new migration.

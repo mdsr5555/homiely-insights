@@ -5,14 +5,17 @@ Based on SKUs ticked "Show in Stock" and not archived. Visible to every role.
 from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth import current_user
+from app.auth import current_user, require
 from app.config import get_settings
 from app.db import get_db
-from app.models import Sku, SyncRun
+from app.models import Sku, SyncRun, User
+from app.services.accounts import can
 from app.services.amazon_inbound import last_checked, needing_attention
+from app.services.permissions import landing_page
 from app.services.forecast import GREEN, ORANGE, RED
 from app.services.sales import daily_series, local_today, sku_statuses, units_between
 from app.services.skus import listed_skus
@@ -79,7 +82,11 @@ def overview(
     period: int = DEFAULT_PERIOD,
     product: str = "all",
     db: Session = Depends(get_db),
+    user: User = Depends(current_user),
 ):
+    if not can(user, "overview.view"):
+        # The home page after login: roles without Overview (HR) start on their own page.
+        return RedirectResponse(landing_page(user.role), status_code=303)
     skus = listed_skus(db, only_ticked=True)
     if not skus:
         return templates.TemplateResponse(request, "overview.html", {"skus": []})
@@ -126,7 +133,7 @@ def overview(
     )
 
 
-@router.get("/overview/trend")
+@router.get("/overview/trend", dependencies=[Depends(require("overview.view"))])
 def trend(
     request: Request,
     metric: str = DEFAULT_METRIC,

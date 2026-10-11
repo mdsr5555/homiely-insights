@@ -32,19 +32,25 @@
 {% endif %}
 {% endmacro %}
 
-{# The SKU's Amazon image in a square, or a placeholder if there's none (or it fails). #}
+{# The SKU's image in a square, or the grey placeholder if there's none (or it fails). #}
 {% macro sku_image(sku, size) -%}
-<div class="{{ size }} shrink-0 rounded-lg bg-white border border-slate-200 flex items-center justify-center overflow-hidden text-slate-300">
-  {% if sku.image_url %}
-  <img src="{{ sku.image_url }}" alt="" loading="lazy" referrerpolicy="no-referrer" class="w-full h-full object-contain"
-       onerror="this.replaceWith(this.nextElementSibling.content.cloneNode(true))">
+{{ thumb(sku.master_product.image_urls[0] if sku.catalogue_only and sku.master_product.image_urls else sku.image_url, size) }}
+{%- endmacro %}
+
+{# Any product thumbnail: the image in a square, or a neutral grey box of the same size and
+   shape when there's no image (or it fails to load), so lists stay aligned. #}
+{% macro thumb(image, size, alt="") -%}
+<div class="{{ size }} shrink-0 rounded-lg border border-slate-200 flex items-center justify-center overflow-hidden {{ 'bg-white' if image else 'bg-slate-100' }} text-slate-400" data-thumb>
+  {% if image %}
+  <img src="{{ image }}" alt="{{ alt }}" loading="lazy" referrerpolicy="no-referrer" class="w-full h-full object-contain"
+       onerror="this.parentElement.classList.replace('bg-white','bg-slate-100');this.replaceWith(this.nextElementSibling.content.cloneNode(true))">
   <template>{{ placeholder_icon() }}</template>
   {% else %}{{ placeholder_icon() }}{% endif %}
 </div>
 {%- endmacro %}
 
 {% macro placeholder_icon() -%}
-<svg viewBox="0 0 24 24" class="w-1/2 h-1/2" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 17-5-5-9 8"/></svg>
+<svg viewBox="0 0 24 24" class="w-1/2 h-1/2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true" data-placeholder><path d="M21 7.5 12 3 3 7.5v9L12 21l9-4.5v-9Z"/><path d="m3 7.5 9 4.5 9-4.5"/><path d="M12 12v9"/></svg>
 {%- endmacro %}
 
 {# Square image (or placeholder), seller SKU (bold), Amazon title (grey, one line), then
@@ -53,7 +59,7 @@
 <div class="flex items-start gap-3 min-w-0 flex-1">
   {{ sku_image(sku, "w-12 h-12 sm:w-14 sm:h-14") }}
   <div class="min-w-0 flex-1">
-    <a href="/skus/{{ sku.id }}" class="font-semibold font-mono break-all hover:underline">{{ sku.seller_sku }}</a>
+    <a href="{{ sku.product_url if sku.product_url and can(me,'products.view') else ('/skus/' ~ sku.id) }}" class="font-semibold font-mono break-all hover:underline">{{ sku.seller_sku }}</a>
     {% if sku.listing_status == 'inactive' %}<span class="ml-1 align-middle inline-block rounded-full bg-slate-200 text-slate-600 text-[11px] px-2 py-0.5">Inactive</span>{% endif %}
     <p class="text-sm text-slate-500 truncate" title="{{ sku.title or '' }}">{{ sku.title or 'No title' }}</p>
     <div class="text-xs text-slate-500 mt-0.5">{{ caller() }}</div>
@@ -76,24 +82,26 @@
 
 {# Units sold per channel and period: rows Amazon / eBay / TikTok Shop, columns 7d … 1y.
    A channel with no sales at all (not connected yet) is shown in grey. Fits 360px. #}
-{% macro channel_sales_table(by_channel) -%}
+{% macro channel_sales_table(by_channel, states=none) -%}
 <table class="w-full table-fixed text-xs tabular-nums">
   <caption class="sr-only">Units sold per sales channel</caption>
   <thead>
     <tr class="text-slate-500">
       <th scope="col" class="w-[30%] text-left font-normal py-1"><span class="sr-only">Channel</span></th>
       {% for days, short in PERIOD_SHORT.items() %}
-      <th scope="col" class="text-right font-normal py-1" title="Last {{ PERIOD_LABELS[days] }}">{{ short }}</th>
+      <th scope="col" data-sales-days="{{ days }}" class="text-right font-normal py-1" title="Last {{ PERIOD_LABELS[days] }}">{{ short|upper }}</th>
       {% endfor %}
     </tr>
   </thead>
   <tbody>
     {% for channel, label in CHANNEL_LABELS.items() %}
     {% set row = by_channel[channel] %}
-    {% set idle = row.values()|sum == 0 and channel != 'amazon' %}
+    {% set idle = row.values()|select("number")|sum == 0 and channel != 'amazon' %}
     <tr class="border-t border-slate-100 {{ 'text-slate-400' if idle }}">
       <th scope="row" class="text-left py-1.5 truncate {{ 'font-normal' if idle else 'font-medium' }}">{{ label }}</th>
-      {% for days in PERIOD_SHORT %}<td class="text-right py-1.5 truncate">{{ row[days]|num }}</td>{% endfor %}
+      {% set state = states.get(channel, '') if states else ('Not configured yet' if channel=='tiktok' else '') %}
+      {% if state %}<td colspan="5" class="py-1.5 text-center text-slate-500">{{ state }}</td>
+      {% else %}{% for days in PERIOD_SHORT %}<td data-sales-days="{{ days }}" class="text-right py-1.5" title="{{ 'Not synced or incomplete' if row[days] is none else 'Net units sold' }}">{{ row[days]|num if row[days] is not none else '—' }}</td>{% endfor %}{% endif %}
     </tr>
     {% endfor %}
   </tbody>
@@ -122,7 +130,7 @@
           class="w-full min-w-0 rounded-lg border border-slate-300 px-2 py-2 text-sm bg-white">
     {% if all_label %}<option value="all" {{ 'selected' if selected == 'all' }}>{{ all_label }}</option>
     {% else %}<option value="">{{ placeholder }}</option>{% endif %}
-    {% for sku in skus %}<option value="{{ sku.id }}" {{ 'selected' if sku.id|string == selected }}>{{ sku.seller_sku }}</option>{% endfor %}
+    {% for sku in skus %}<option value="{{ sku.id }}" {{ 'selected' if sku.id|string == selected }}>{{ sku.display_sku }}</option>{% endfor %}
   </select>
   <button type="button" data-picker-button hidden aria-haspopup="listbox" aria-expanded="false"
           class="w-full min-w-0 flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm text-left hover:border-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500">
@@ -149,7 +157,7 @@
       </li>
       {% endif %}
       {% for sku in skus %}
-      <li role="option" data-value="{{ sku.id }}" data-search="{{ (sku.seller_sku ~ ' ' ~ (sku.title or ''))|lower }}"
+      <li role="option" data-value="{{ sku.id }}" data-search="{{ (sku.display_sku ~ ' ' ~ (sku.display_name or ''))|lower }}"
           aria-selected="{{ 'true' if sku.id|string == selected else 'false' }}"
           class="flex items-center gap-2 px-2 py-2 rounded-lg cursor-pointer aria-selected:bg-emerald-50 data-[active]:bg-slate-100">
         <span data-picker-display class="min-w-0 flex-1 flex items-center gap-2">{{ _picker_sku(sku) }}</span>
@@ -164,8 +172,9 @@
 {% macro _picker_sku(sku) -%}
 {{ sku_image(sku, "w-8 h-8") }}
 <span class="min-w-0 flex-1">
-  <span class="block text-sm font-mono font-medium truncate">{{ sku.seller_sku }}</span>
-  <span class="block text-xs text-slate-500 truncate">{{ sku.title or '' }}</span>
+  <span class="block text-sm font-mono font-medium truncate">{{ sku.display_sku }}</span>
+  <span class="block text-xs text-slate-500 truncate">{{ sku.display_name or '' }}</span>
+  {% if not sku.master_variant_id %}<span class="block text-xs text-amber-700">Unmapped marketplace product</span>{% endif %}
 </span>
 {%- endmacro %}
 
@@ -230,4 +239,15 @@
   </div>
   <div class="text-xs text-slate-500">{{ a.user_name or 'someone' }} · {{ a.created_at|localtime if a.created_at else '' }}</div>
 </li>
+{%- endmacro %}
+
+{# The header of every collapsible card panel (<details class="group …">): a Lucide icon, the
+   title, and the expand/collapse chevron on the right, which turns when the panel is open. #}
+{% macro panel_summary(title, icon_name) -%}
+{% from "_icons.html" import icon %}
+<summary class="flex items-center gap-2 cursor-pointer list-none p-4 [&::-webkit-details-marker]:hidden" data-panel-summary>
+  {{ icon(icon_name, 'w-4 h-4', 'text-slate-500') }}
+  <span class="font-medium text-slate-800">{{ title }}</span>
+  {{ icon('chevron-down', 'w-4 h-4', 'ml-auto text-slate-400 transition-transform group-open:rotate-180') }}
+</summary>
 {%- endmacro %}

@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Help & Guide | Homiely<section id="ebay" class="rounded-xl border border-slate-200 bg-white p-5 mt-4 text-sm leading-relaxed"><h2 class="font-semibold text-lg mb-2">eBay sales reporting</h2><p>Administrators connect the seller account from Products &rarr; eBay Products, refresh listings, confirm mappings and import full available sales history. Developer credentials and the callback URL must be configured on the server first.</p><p class="mt-2">Stock uses one sales period selector for both Amazon and eBay, defaulting to 30D. eBay history is limited by its API retention window and authorisation. Missing coverage, unmapped sales and ambiguous refund quantities show Unavailable; administrators can confirm refund quantities with supporting evidence. Current-day values are through the last successful sync. Sales reporting does not deduct physical stock.</p></section>
+{% endblock %}
+{% block content %}
+<style>#forecast strong { display:block; margin-top:1rem; font-size:1rem; }</style>
+<h1 class="text-2xl font-semibold mb-2">Help &amp; Guide</h1>
+<p class="text-sm text-slate-500 mb-5">Understanding stock, forecasts and marketplace connections.</p>
+<section id="forecast" class="rounded-xl border border-slate-200 bg-white p-5 text-sm leading-relaxed space-y-4">
+  <h2 class="font-semibold text-lg">Forecast, confidence and stock status</h2>
+  {% include "_forecast_note.html" %}
+</section>
+<section class="rounded-xl border border-slate-200 bg-white p-5 mt-4 text-sm leading-relaxed">
+  <h2 class="font-semibold text-lg mb-2">Products and marketplace listings</h2>
+  <p>Master SKUs identify your products. Amazon seller SKUs and ASINs identify marketplace listings; several verified FBA or FBM listings can reference one product. Shared Amazon barcodes represent physical inventory pools and are counted once per marketplace.</p>
+  <p class="mt-2">Show in Stock controls visibility; Amazon continues to synchronise inventory. Review Links helps administrators connect new listings without changing existing confirmed connections. Unmapped inventory remains available for review.</p>
+</section>
+<section id="ebay" class="rounded-xl border border-slate-200 bg-white p-5 mt-4 text-sm leading-relaxed"><h2 class="font-semibold text-lg mb-2">eBay sales reporting</h2><p>Administrators connect the seller account from Products &rarr; eBay Products, refresh listings, confirm mappings and import full available sales history. Developer credentials and the callback URL must be configured on the server first.</p><p class="mt-2">Stock uses one sales period selector for both Amazon and eBay, defaulting to 30D. eBay history is limited by its API retention window and authorisation. Missing coverage, unmapped sales and ambiguous refund quantities show Unavailable; administrators can confirm refund quantities with supporting evidence. Current-day values are through the last successful sync. Sales reporting does not deduct physical stock.</p></section>
+{% endblock %}

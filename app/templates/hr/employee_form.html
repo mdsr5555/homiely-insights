@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% from "hr/_hr.html" import hr_nav with context %}
+{% from "_dates.html" import date_input %}
+{% block title %}{{ 'Edit ' ~ employee.display_name if employee else 'Add employee' }} · HR Management{% endblock %}
+{% block content %}
+{% set input = "block w-full min-w-0 h-10 rounded-lg border border-slate-300 bg-white px-3 text-base sm:text-sm" %}
+{% set label_class = "block text-xs font-medium text-slate-600 mb-1" %}
+{{ hr_nav('employees') }}
+<a href="{{ '/hr/employees/' ~ employee.id if employee else '/hr/employees' }}" class="text-sm text-slate-500 hover:underline">← {{ employee.display_name if employee else 'Employees' }}</a>
+<h2 class="text-xl font-semibold mt-2 mb-1">{{ 'Edit ' ~ employee.display_name if employee else 'Add employee' }}</h2>
+<p class="text-sm text-slate-500 mb-4">Date of birth, ID and tax numbers, NI number, bank details and the right-to-work document reference are encrypted. UK-only details (tax code, NI, student loan, pension, right to work) appear when the country is the United Kingdom.{% if employee %} They're never shown here: leave them blank to keep what's saved.{% endif %} The employee number is given automatically.</p>
+{% if error %}<div class="mb-4 rounded-lg px-4 py-3 text-sm bg-red-50 text-red-800 border border-red-200" role="alert">{{ error }} Nothing was saved.</div>{% endif %}
+<form method="post" class="grid gap-4 max-w-4xl" autocomplete="off" data-employee-form>
+  {% for section, names in field_sections.items() %}
+  {% set uk_section = names|reject('in', uk_only)|list|length == 0 %}
+  <section class="rounded-xl bg-white border border-slate-200 p-4 sm:p-5" {{ 'data-uk-only' if uk_section }}>
+    <h3 class="text-sm font-semibold mb-3">{{ section }}{{ ' (UK)' if section == 'Right to work' }}</h3>
+    <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {% for name in names %}
+      {% set label, kind, extra = fields[name] %}
+      {% set required = name in ('first_name', 'last_name') %}
+      <label class="block min-w-0 {{ 'sm:col-span-2 lg:col-span-3' if kind == 'textarea' }}" {{ 'data-uk-only' if name in uk_only and not uk_section }}{{ 'data-outside-uk' if name in outside_uk_only }} {{ 'data-pension-only' if name in pension_only }}>
+        <span class="{{ label_class }}">{{ label }}{% if required %} <span class="text-red-600">*</span>{% endif %}{% if name in sensitive %} <span class="font-normal text-slate-400">encrypted</span>{% endif %}</span>
+        {% if name in sensitive and employee %}
+          {% set saved = masked.get(name) %}
+          {% if kind == 'date' %}{{ date_input(name, '', input) }}{% else %}<input name="{{ name }}" value="" class="{{ input }} font-mono" autocomplete="off" placeholder="{{ 'Saved: ' ~ saved ~ ' (blank keeps it)' if saved else 'Not set' }}">{% endif %}
+          {% if saved and kind == 'date' %}<span class="block text-[11px] text-slate-500 mt-0.5">Saved: {{ saved }} (blank keeps it)</span>{% endif %}
+        {% elif kind == 'textarea' %}<textarea name="{{ name }}" rows="2" maxlength="{{ extra }}" class="{{ input }} h-auto py-2">{{ v.get(name, '') }}</textarea>
+        {% elif kind == 'date' %}{{ date_input(name, v.get(name, ''), input) }}
+        {% elif kind == 'choice' %}<select name="{{ name }}" class="{{ input }}">{% if name not in ('pay_type', 'pay_frequency', 'student_loan', 'pension_relief', 'country', 'currency', 'engagement_type', 'payment_method', 'pension') %}<option value="">–</option>{% endif %}{% for value, text in extra.items() %}<option value="{{ value }}" {{ 'selected' if v.get(name) == value }}>{{ text }}</option>{% endfor %}</select>
+        {% elif kind == 'employee' %}<select name="{{ name }}" class="{{ input }}"><option value="">None</option>{% for m in managers %}<option value="{{ m.id }}" {{ 'selected' if v.get(name) == m.id|string }}>{{ m.display_name }} ({{ m.employee_number }})</option>{% endfor %}</select>
+        {% elif kind == 'user' %}<select name="{{ name }}" class="{{ input }}"><option value="">Not linked</option>{% for u in users %}<option value="{{ u.id }}" {{ 'selected' if v.get(name) == u.id|string }}>{{ u.name or u.email }}</option>{% endfor %}</select>
+        {% else %}<input name="{{ name }}" value="{{ v.get(name, '') }}" {{ 'required' if required }} {% if kind == 'email' %}type="email"{% elif kind == 'decimal' %}inputmode="decimal"{% endif %} class="{{ input }} {{ 'font-mono uppercase' if kind in ('ni', 'tax_code', 'sort_code', 'account', 'ni_category', 'iban', 'swift') }}" placeholder="{{ {'ni': 'QQ 12 34 56 C', 'tax_code': '1257L', 'sort_code': '12-34-56', 'account': '12345678', 'ni_category': 'A', 'iban': 'PK36SCBL0000001123456702', 'swift': 'SCBLPKKX'}.get(kind, '') }}">
+        {% endif %}
+      </label>
+      {% endfor %}
+    </div>
+    {% if section == 'Pay' %}<p class="text-xs text-slate-500 mt-3">Payslips are in the pay currency. Tax (and, in the UK, NI) figures are entered by hand from Basic PAYE Tools, your payroll provider or local adviser; these details pre-fill new payslips.</p>{% endif %}
+    {% if section == 'Right to work' %}<p class="text-xs text-slate-500 mt-3">Upload the check evidence on the employee page (Documents, type "Right to work").</p>{% endif %}
+  </section>
+  {% endfor %}
+  <div class="flex gap-3">
+    <button class="rounded-lg bg-emerald-600 text-white font-medium px-5 h-10 hover:bg-emerald-700">{{ 'Save' if employee else 'Add employee' }}</button>
+    <a href="{{ '/hr/employees/' ~ employee.id if employee else '/hr/employees' }}" class="inline-flex items-center h-10 rounded-lg border border-slate-300 px-4 text-slate-700 hover:bg-slate-50">Cancel</a>
+  </div>
+</form>
+<script>
+/* UK-only details show (and are sent) only when the country is the United Kingdom; the IBAN and
+   SWIFT/BIC only elsewhere. Changing the country suggests its currency. */
+(function () {
+  const form = document.querySelector('[data-employee-form]');
+  const country = form.querySelector('select[name=country]');
+  const currency = form.querySelector('select[name=currency]');
+  const currencies = {{ country_currency|tojson }};
+  const pension = form.querySelector('select[name=pension]');
+  function sync() {
+    const uk = country.value === 'GB';
+    const hasPension = pension.value === 'scheme';
+    form.querySelectorAll('[data-uk-only]').forEach((el) => { el.hidden = !uk; el.style.display = uk ? '' : 'none'; el.querySelectorAll('input, select, textarea').forEach((i) => { i.disabled = !uk; }); });
+    form.querySelectorAll('[data-outside-uk]').forEach((el) => { el.hidden = uk; el.style.display = uk ? 'none' : ''; el.querySelectorAll('input, select, textarea').forEach((i) => { i.disabled = uk; }); });
+    // Pension details: only with a pension (and the tax-relief choice only in the UK).
+    form.querySelectorAll('[data-pension-only]').forEach((el) => {
+      const show = hasPension && !(el.hasAttribute('data-uk-only') && !uk);
+      el.hidden = !show; el.style.display = show ? '' : 'none';
+      el.querySelectorAll('input, select, textarea').forEach((i) => { i.disabled = !show; });
+    });
+  }
+  pension.addEventListener('change', sync);
+  country.addEventListener('change', () => { if (currencies[country.value]) currency.value = currencies[country.value]; sync(); });
+  sync();
+})();
+</script>
+{% endblock %}

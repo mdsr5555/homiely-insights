@@ -8,7 +8,7 @@ import secrets
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -27,6 +27,8 @@ from app.models import (
     PurchaseOrderAttachment,
     PurchaseOrderLine,
     Shipment,
+    ShipmentLeg,
+    Sku,
     User,
     is_backwards,
     order_status_label,
@@ -36,6 +38,8 @@ from app.services.activity import log
 
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 ATTACHMENT_TYPES = {"pdf": "application/pdf", "jpg": "image/jpeg", "png": "image/png"}
+# Files the app makes itself (the Supplier Agreement): uploads stay PDF / JPG / PNG.
+GENERATED_TYPES = {**ATTACHMENT_TYPES, "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
 OPEN_STATUSES = ("finding_supplier", "in_production", "ready_for_shipment")  # not completed or cancelled
 
 
@@ -115,6 +119,10 @@ class LineInput:
     split_amazon_fr: int | None = None
     split_private_uk: int | None = None
     target_unit_price: Decimal | None = None  # USD, set on the New order form
+    product_name: str | None = None
+    material: str | None = None
+    colour: str | None = None
+    size: str | None = None
 
 
 @dataclass
@@ -133,6 +141,18 @@ class LineForm:
     fr: list[str] = field(default_factory=list)
     private: list[str] = field(default_factory=list)
     target: list[str] = field(default_factory=list)  # target unit price (USD)
+    # For the Supplier Agreement: short product name, material, colour, size.
+    name: list[str] = field(default_factory=list)
+    material: list[str] = field(default_factory=list)
+    colour: list[str] = field(default_factory=list)
+    size: list[str] = field(default_factory=list)
+
+
+def _text(value: str, label: str, limit: int) -> str | None:
+    value = " ".join((value or "").split())
+    if len(value) > limit:
+        raise OrderError(f"{label}: too long ({limit} characters at most).")
+    return value or None
 
 
 def parse_lines(form: LineForm, allowed_sku_ids: set[int], require_price: bool = True) -> list[LineInput]:
@@ -176,6 +196,10 @@ def parse_lines(form: LineForm, allowed_sku_ids: set[int], require_price: bool =
             split_amazon_fr=_int(cell(form.fr, i), f"Line {n}: Amazon FR units"),
             split_private_uk=_int(cell(form.private, i), f"Line {n}: Private UK units"),
             target_unit_price=_decimal(cell(form.target, i), f"Line {n}: target unit price"),
+            product_name=_text(cell(form.name, i), f"Line {n}: product name", 200),
+            material=_text(cell(form.material, i), f"Line {n}: material", 200),
+            colour=_text(cell(form.colour, i), f"Line {n}: colour", 100),
+            size=_text(cell(form.size, i), f"Line {n}: size", 100),
         )
         problem = split_problem(line.units, line.split_amazon_uk, line.split_amazon_fr, line.split_private_uk)
         if problem:
@@ -184,6 +208,15 @@ def parse_lines(form: LineForm, allowed_sku_ids: set[int], require_price: bool =
     if not lines:
         raise OrderError("Add at least one line (a SKU, units and a unit price).")
     return lines
+
+
+def ready_date(order_date: date | None, deposit_paid: date | None, lead_days: int | None) -> date | None:
+    """The expected ready date: the deposit paid date plus the production lead time, or, while
+    the deposit isn't paid, an estimate from the order date. None without a lead time."""
+    if not lead_days:
+        return None
+    start = deposit_paid or order_date
+    return start + timedelta(days=lead_days) if start else None
 
 
 def check_deposit(deposit_type: str, value: Decimal | None, total: Decimal) -> None:
@@ -208,8 +241,11 @@ def check_payment_dates(order_date: date, deposit_paid: date | None, balance_pai
 # ---------------------------------------------------------------- saving
 
 
-def apply_lines(order: PurchaseOrder, lines: Sequence[LineInput]) -> None:
+def apply_lines(order: PurchaseOrder, lines: Sequence[LineInput], db: Session | None = None) -> None:
     """Replace the order's lines. Shipped units on existing lines for the same SKU are kept."""
+    from sqlalchemy.orm import object_session
+    db = db or object_session(order)
+    identities = {old.sku_id: old.master_variant_id for old in order.lines}
     shipped = defaultdict(int)
     for old in order.lines:
         shipped[old.sku_id] += old.shipped_units or 0
@@ -218,6 +254,7 @@ def apply_lines(order: PurchaseOrder, lines: Sequence[LineInput]) -> None:
         order.lines.append(
             PurchaseOrderLine(
                 position=position,
+                master_variant_id=identities.get(line.sku_id, db.get(Sku,line.sku_id).master_variant_id if db else None),
                 shipped_units=min(shipped.pop(line.sku_id, 0), line.units),
                 **vars(line),
             )
@@ -268,7 +305,7 @@ def check_status_change(user, order: PurchaseOrder, status: str) -> None:
     super admins any way, including backwards and reopening a cancelled order."""
     if status not in ORDER_STATUSES:
         raise OrderError("Choose a status.")
-    if is_backwards(order.status, status) and not can(user, "move_order_backwards"):
+    if is_backwards(order.status, status) and not can(user, "orders.status_backward"):
         raise OrderError("Only super admins can move an order back to an earlier status.")
 
 
@@ -286,6 +323,8 @@ def production_problems(order: PurchaseOrder) -> list[str]:
         missing.append("an incoterm")
     if not order.lines or any(line.unit_price is None for line in order.lines):
         missing.append("a unit price on every line")
+    if any(not all((getattr(line, name) or "").strip() for name in ("product_name", "colour", "size", "material")) for line in order.lines):
+        missing.append("product name, colour, size and material on every line")
     if order.incoterm == "DDP":
         if not order.ddp_destinations:
             missing.append("its DDP delivery destinations")
@@ -313,13 +352,13 @@ def forward_path(old: str, new: str) -> list[str]:
 
 def can_submit(user, order: PurchaseOrder) -> bool:
     """The Stage 2 form (Move to production): anyone who works on orders, on any order."""
-    return user is not None and order.status == "finding_supplier" and can(user, "work_orders")
+    return user is not None and order.status == "finding_supplier" and can(user, "orders.submit")
 
 
 def can_edit_commercials(user, order: PurchaseOrder) -> bool:
     """Prices, currency, supplier, incoterm, deposit and payment dates: anyone before the order
     is submitted; afterwards super admins and admins only."""
-    return not order.submitted or can(user, "edit_commercials")
+    return not order.submitted or can(user, "orders.edit_prices_after_submit")
 
 
 def supplier_in_use(session: Session, supplier_id: int) -> bool:
@@ -333,7 +372,13 @@ def supplier_used_anywhere(session: Session, supplier_id: int) -> bool:
     used_by_shipment = session.scalar(
         select(func.count()).select_from(Shipment).where(Shipment.forwarder_id == supplier_id)
     )
-    return supplier_in_use(session, supplier_id) or bool(used_by_shipment)
+    used_by_leg = session.scalar(
+        select(func.count()).select_from(ShipmentLeg).where(ShipmentLeg.forwarder_id == supplier_id)
+    )
+    used_as_order_forwarder = session.scalar(
+        select(func.count()).select_from(PurchaseOrder).where(PurchaseOrder.forwarder_id == supplier_id)
+    )
+    return supplier_in_use(session, supplier_id) or bool(used_by_shipment or used_by_leg or used_as_order_forwarder)
 
 
 # ---------------------------------------------------------------- production (Stock tab)
@@ -433,7 +478,11 @@ def check_attachment(filename: str, data: bytes) -> str:
 
 def save_attachment(order: PurchaseOrder, filename: str, data: bytes, user: User | None) -> PurchaseOrderAttachment:
     """Check and store one file (PDF / JPG / PNG, up to 10 MB) for the order (which needs an id)."""
-    kind = check_attachment(filename, data)
+    return store_file(order, filename, data, check_attachment(filename, data), user)
+
+
+def store_file(order: PurchaseOrder, filename: str, data: bytes, kind: str, user: User | None) -> PurchaseOrderAttachment:
+    """Store a checked upload, or a file the app made (kind "pdf", "docx"…), as an attachment."""
     name = os.path.basename(filename or "").strip() or "file"
     stored = f"{secrets.token_hex(16)}.{kind}"
     folder = _attachment_dir(order.id)
@@ -442,7 +491,7 @@ def save_attachment(order: PurchaseOrder, filename: str, data: bytes, user: User
     attachment = PurchaseOrderAttachment(
         filename=name[:255],
         stored_name=stored,
-        content_type=ATTACHMENT_TYPES[kind],
+        content_type=GENERATED_TYPES[kind],
         size_bytes=len(data),
         uploaded_by=user.id if user else None,
     )
