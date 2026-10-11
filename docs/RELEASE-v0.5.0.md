@@ -92,6 +92,15 @@ The rehearsal (step 3) replaces **all** of dev's data with production's, so firs
 catalogue to a file, and back dev up. Make sure dev runs the release's code
 (`/opt/homiely-dev/scripts/deploy.sh dev`) and stop editing products on dev from here on.
 
+The rehearsal now **refuses to start** while dev has a catalogue that isn't saved in an export
+file matching it exactly (in `/opt/homiely-transfer/` or `/opt/backups/catalogue-export-*.json`),
+and the export refuses to write a file when there's nothing to export. (Only if you're sure
+dev's catalogue can go: `--discard-dev-catalogue`.)
+
+**11 October:** dev's catalogue was replaced by the first rehearsal, before these checks existed.
+If dev's Stock and Catalogue are empty, get the file from the protected backup instead
+(**Recovering the catalogue from a backup**, below), then carry on at step 3.
+
 ```
 /opt/homiely-dev/scripts/backup.sh dev
 mkdir -p /opt/homiely-transfer && chmod 700 /opt/homiely-transfer
@@ -121,7 +130,9 @@ This copies a **fresh** production backup into dev (asks you to type `YES`) and 
 release's 23 database changes on it, exactly as production will. (The first rehearsal, on
 11 October, stopped at 0037: the restore created the HR tables before the upgrade. Fixed: a
 backup from before HR now says "Backup from before HR (version 0019): the upgrade creates the
-HR tables." at "Checking the HR tables", and 0037 creates them.)
+HR tables." at "Checking the HR tables", and 0037 creates them. HR backups now hold the whole
+"hr" schema, so pg_dump no longer warns about circular foreign keys on employees and payslips,
+and a restore puts the data back before the constraints.)
 
 ```
 /opt/homiely-dev/scripts/deploy.sh dev dev --rehearse
@@ -170,6 +181,35 @@ docker compose exec web python -m scripts.ebay_privacy_check              # No e
 If the report shows something you'd rather fix on dev's catalogue first: restore dev's backup
 from step 2 (`/opt/homiely-dev/scripts/restore.sh dev <its name>`), fix it, and start again at
 step 2.
+
+## Recovering the catalogue from a backup
+
+This never touches dev or production: the backup is loaded into a temporary database in its own
+container (removed afterwards). First update dev's code so the scripts exist (this doesn't change
+dev's data):
+
+```
+/opt/homiely-dev/scripts/deploy.sh dev
+```
+
+1. **What's in the backup** (counts, the database version and the first master SKUs):
+   ```
+   /opt/homiely-dev/scripts/inspect_backup.sh /opt/backups/SAFE-dev-2026-10-10_163737
+   ```
+   A backup from 10 October 16:37 is at database version 0035 or earlier: it has master
+   products and mappings, but **no product costs** (that table came later that evening), and
+   nothing created on dev after 16:37.
+2. **Export the catalogue from it** (the copy is brought up to the release's database version
+   inside the temporary container first):
+   ```
+   mkdir -p /opt/homiely-transfer && chmod 700 /opt/homiely-transfer
+   /opt/homiely-dev/scripts/inspect_backup.sh /opt/backups/SAFE-dev-2026-10-10_163737 --export /opt/homiely-transfer/catalogue-export.json
+   cp /opt/homiely-transfer/catalogue-export.json /opt/backups/catalogue-export-$(date +%F).json
+   ```
+   The screen shows "Exported N master products, N listing mappings, … SHA-256 …": note it.
+3. Re-enter on dev afterwards (after step 3's import) anything made after 16:37 on 10 October,
+   and the product costs (Reports → Product costs, CSV import), then export again (step 2's
+   command) so the file production gets is complete.
 
 ## Step 4: production settings (in `/opt/homiely-insights/.env`)
 

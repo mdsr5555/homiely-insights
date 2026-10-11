@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Catalogue safety: a rehearsal (refresh from production) refuses to replace dev's catalogue
+  unless it's saved in an export file matching it exactly (--discard-dev-catalogue to go ahead
+  anyway); an export with nothing in it writes no file. scripts/inspect_backup.sh reports what a
+  backup holds and can export its catalogue from a temporary database, never touching dev or
+  production.
+- HR backups hold the whole "hr" schema again (no circular foreign-key warnings on employees and
+  payslips); a restore replaces the empty HR tables with it, so the data goes in before the
+  constraints.
+
 - Release preparation for v0.5.0 (docs/RELEASE-v0.5.0.md): Amazon sales sync every 3 hours
   (was daily at 06:00); eBay syncs at 06:15, 14:15 and 22:15 when switched on (was every 2
   hours); two browser checks updated for the 10 October shipment form redesign.
