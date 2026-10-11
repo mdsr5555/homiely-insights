@@ -46,9 +46,9 @@ def test_shipment_fees_collection_and_order_payment_layout(browser_page,db):
         page.locator('[name=pickup_required][value=yes]').check()
         address=page.locator('[name=origin_address]')
         assert address.is_visible() and address.get_attribute('required') is not None
-        assert address.evaluate('(el)=>el.getBoundingClientRect().height')<60
+        assert address.evaluate('(el)=>el.getBoundingClientRect().height')<80  # two lines since the 10/10 redesign, not a big box
         fee=page.locator('[name=pickup_fee_value]')
-        assert fee.evaluate('(el)=>el.getBoundingClientRect().width')<230
+        assert fee.evaluate('(el)=>el.getBoundingClientRect().width')<300  # a card column since the 10/10 redesign (257px on a tablet)
         page.locator('[name=pickup_required][value=no]').check()
         assert address.is_hidden() and address.get_attribute('required') is None
         assert page.evaluate('document.documentElement.scrollWidth<=window.innerWidth')
