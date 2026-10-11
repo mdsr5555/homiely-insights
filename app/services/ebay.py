@@ -10,7 +10,7 @@ from urllib.parse import urlencode
 from xml.etree import ElementTree as ET
 import requests
 from cryptography.fernet import Fernet
-from sqlalchemy import select, func
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from app.config import get_settings
 from app.ebay_models import EbayAccount, EbayListing, EbayVariation, EbayMapping, EbayOrder, EbayOrderLine, EbaySyncRun, EbayConfiguration
@@ -483,29 +483,116 @@ def sync(db, run, client=None):
         return False
     return True
 
+NOT_TRACKED = 'not_tracked'  # an eBay listing we never link (discontinued, eBay-only): its sales stay out of product figures
+
+
+def _accounts(db):
+    environment=configuration(db).ebay_environment
+    return list(db.scalars(select(EbayAccount).where(EbayAccount.environment==environment)))
+
+
+def product_links(db, accounts):
+    """eBay variation -> master product, and the variations marked Not tracked.
+
+    A variation is linked by its synced eBay mapping (Products -> eBay), or else by a confirmed
+    manual eBay link on the catalogue (Products -> Catalogue: item ID, with the variation ID or
+    SKU when the item has several variations). Unlinked variations never block anything: their
+    sales are simply left out of product figures (see unlinked())."""
+    from app.models import MarketplaceListing
+
+    account_ids=[a.id for a in accounts] or [-1]
+    variations=list(db.execute(select(EbayVariation.id,EbayListing.item_id,EbayVariation.sku,EbayVariation.legacy_variation_id,
+        EbayMapping.status,EbayMapping.product_id).join(EbayListing).outerjoin(EbayMapping,EbayMapping.variation_id==EbayVariation.id)
+        .where(EbayListing.account_id.in_(account_ids))))
+    manual={}
+    for link in db.scalars(select(MarketplaceListing).where(MarketplaceListing.provider=='ebay',MarketplaceListing.mapping_status=='confirmed',
+                                                            MarketplaceListing.variant_id.is_not(None))):
+        manual.setdefault(link.listing_identifier or '',[]).append(link)
+    per_item={}
+    for row in variations:per_item[row.item_id]=per_item.get(row.item_id,0)+1
+    links,not_tracked={},set()
+    for row in variations:
+        if row.status=='confirmed' and row.product_id:
+            links[row.id]=row.product_id;continue
+        if row.status==NOT_TRACKED:
+            not_tracked.add(row.id);continue
+        candidates=manual.get(row.item_id,[])
+        exact=[l for l in candidates if (l.variation_identifier and l.variation_identifier==(row.legacy_variation_id or ''))
+               or (l.marketplace_sku and row.sku and l.marketplace_sku==row.sku)]
+        chosen={l.variant_id for l in exact} or ({l.variant_id for l in candidates} if per_item[row.item_id]==1 else set())
+        if len(chosen)==1:links[row.id]=next(iter(chosen))
+    return links,not_tracked
+
+
 def sales(db, product_ids, today, periods):
+    """Net eBay units per master product and period (UK site). A linked product's figures show
+    whatever other listings are unlinked; None means not linked to eBay, not fully synced, or
+    with sales still needing reconciliation (a warning says which)."""
     result={p:{days:None for days in periods} for p in product_ids}
-    try:environment=configuration(db).ebay_environment
+    try:accounts=_accounts(db)
     except EbayError:return result,'eBay secure configuration needs attention. Ask an administrator to open eBay setup.'
-    accounts=list(db.scalars(select(EbayAccount).where(EbayAccount.environment==environment)))
     if not accounts:return result, 'eBay not synced. Connect an account and import sales.'
-    linked_products=set(db.scalars(select(EbayMapping.product_id).join(EbayVariation).join(EbayListing).where(EbayListing.account_id.in_([a.id for a in accounts]),EbayMapping.product_id.in_(product_ids))))
+    links,_=product_links(db,accounts)
+    linked_products=set(links.values())
     boundary=datetime.combine(today+timedelta(days=1),datetime.min.time(),tzinfo=UTC)
-    rows=list(db.execute(select(EbayOrderLine,EbayOrder.order_date,EbayMapping.product_id).join(EbayOrder).outerjoin(EbayMapping,EbayMapping.variation_id==EbayOrderLine.variation_id).where(EbayOrderLine.marketplace=='EBAY_GB',EbayOrder.account_id.in_([a.id for a in accounts]),EbayOrder.order_date>=boundary-timedelta(days=max(periods)),EbayOrder.order_date<boundary)))
+    rows=list(db.execute(select(EbayOrderLine,EbayOrder.order_date).join(EbayOrder).where(EbayOrderLine.marketplace=='EBAY_GB',
+        EbayOrder.account_id.in_([a.id for a in accounts]),EbayOrder.order_date>=boundary-timedelta(days=max(periods)),EbayOrder.order_date<boundary)))
     warnings=set()
     for days in periods:
         start=boundary-timedelta(days=days)
         # Current day can be partial up to the latest successful sync, stated in the UI.
         complete=all(a.status=='connected' and a.coverage_start and utc(a.coverage_start)<=start and a.sales_synced_at and a.coverage_end and utc(a.coverage_end)>=boundary-timedelta(days=1) for a in accounts)
-        unknown=any(not product and (line.net>0 or line.ambiguous) for line,day,product in rows if utc(day)>=start)
         if not complete:warnings.add('Some eBay periods are not fully synced; current-day totals are through the last successful sync.')
-        if unknown:warnings.add('Unmapped eBay sales need product mapping; totals are unavailable until resolved.')
         for product in product_ids:
-            relevant=[line for line,day,p in rows if p==product and utc(day)>=start]
-            if complete and not unknown and product in linked_products and not any(line.ambiguous for line in relevant):result[product][days]=sum(line.net for line in relevant)
-            elif product not in linked_products:warnings.add('Products without confirmed eBay mappings show Unavailable.')
-            elif any(line.ambiguous for line in relevant):warnings.add('Refund or cancellation quantities require reconciliation; affected totals are unavailable.')
+            if product not in linked_products or not complete:continue
+            relevant=[line for line,day in rows if links.get(line.variation_id)==product and utc(day)>=start]
+            if any(line.ambiguous for line in relevant):
+                warnings.add('Refund or cancellation quantities require reconciliation; affected totals are unavailable.')
+                continue
+            result[product][days]=sum(line.net for line in relevant)
     return result,' '.join(sorted(warnings))
+
+
+def unlinked(db, today, days=365):
+    """eBay listings (variations) not linked to a product nor marked Not tracked: how many (those
+    with sales or still active), and their net units in the last `days`. Left out of every
+    product figure, so any eBay total says so."""
+    try:accounts=_accounts(db)
+    except EbayError:return dict(listings=0,units=0,not_tracked=0)
+    if not accounts:return dict(listings=0,units=0,not_tracked=0)
+    links,not_tracked=product_links(db,accounts)
+    account_ids=[a.id for a in accounts]
+    candidates=set(db.scalars(select(EbayVariation.id).join(EbayListing).where(EbayListing.account_id.in_(account_ids),
+        or_(EbayVariation.active.is_(True),EbayVariation.id.in_(select(EbayOrderLine.variation_id).where(EbayOrderLine.variation_id.is_not(None)))))))
+    open_ids=candidates-set(links)-not_tracked
+    boundary=datetime.combine(today+timedelta(days=1),datetime.min.time(),tzinfo=UTC)
+    units=sum(line.net for line,_ in db.execute(select(EbayOrderLine,EbayOrder.order_date).join(EbayOrder).where(
+        EbayOrder.account_id.in_(account_ids),EbayOrderLine.marketplace=='EBAY_GB',EbayOrder.order_date>=boundary-timedelta(days=days),
+        EbayOrder.order_date<boundary,or_(EbayOrderLine.variation_id.is_(None),EbayOrderLine.variation_id.in_(open_ids or {-1})))))
+    return dict(listings=len(open_ids),units=units,not_tracked=len(not_tracked))
+
+
+def set_tracking(db, variation_ids, tracked, user, reason=''):
+    """Mark unlinked eBay variations Not tracked (or track them again). Linked ones are left as
+    they are. Sales stay stored; only product figures leave them out. Returns how many changed."""
+    from app.services import catalogue
+
+    changed=0
+    for variation in db.scalars(select(EbayVariation).where(EbayVariation.id.in_(list(variation_ids) or [-1])).with_for_update()):
+        mapping=variation.mapping
+        if mapping is None:
+            mapping=EbayMapping(variation_id=variation.id,status='unmapped');db.add(mapping);db.flush()
+        if mapping.status=='confirmed':continue
+        target='unmapped' if tracked else NOT_TRACKED
+        if mapping.status==target:continue
+        before=dict(variation_id=variation.id,status=mapping.status)
+        mapping.status,mapping.product_id=target,None
+        mapping.updated_by=user.id if user else None
+        catalogue.audit(db,'ebay_tracked' if tracked else 'ebay_not_tracked',user,None,None,before,dict(variation_id=variation.id,status=target),reason or None)
+        changed+=1
+    db.flush()
+    return changed
+
 
 def reporting_status(db):
     try:environment=configuration(db).ebay_environment

@@ -68,7 +68,7 @@ class EbayVariation(Base):
 
 class EbayMapping(Base):
     __tablename__ = 'ebay_product_mappings'
-    __table_args__ = (CheckConstraint("(status='confirmed' AND product_id IS NOT NULL) OR (status='unmapped' AND product_id IS NULL)", name='ebay_mapping_consistent'),)
+    __table_args__ = (CheckConstraint("(status='confirmed' AND product_id IS NOT NULL) OR (status IN ('unmapped','not_tracked') AND product_id IS NULL)", name='ebay_mapping_consistent'),)
     id: Mapped[int] = mapped_column(primary_key=True)
     variation_id: Mapped[int] = mapped_column(ForeignKey('ebay_listing_variations.id'), unique=True)
     product_id: Mapped[int | None] = mapped_column(ForeignKey('product_variants.id'), index=True)

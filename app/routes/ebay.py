@@ -2,6 +2,7 @@
 import secrets
 import json
 from datetime import UTC, datetime, timedelta
+from urllib.parse import urlencode
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import func, or_, select
@@ -81,19 +82,37 @@ def disconnect(request:Request,account_id:int,form_token:str=Form(''),db:Session
     idempotency.done(db,form_token,'/ebay');flash(request,'eBay account disconnected. Stored history and mappings are preserved.')
     return RedirectResponse('/ebay',303)
 
+def _manual_links(db):
+    """Variation id -> product id for variations linked only by a manual catalogue eBay link."""
+    try:accounts=service._accounts(db)
+    except service.EbayError:return {}
+    links,_=service.product_links(db,accounts)
+    synced=set(db.scalars(select(EbayMapping.variation_id).where(EbayMapping.status=='confirmed')))
+    return {v:p for v,p in links.items() if v not in synced}
+
+
+def _filtered(db,q='',linked='',status='active'):
+    """The eBay page's variations for these filters. Linked: by eBay mapping or manual catalogue
+    link. Unlinked: neither, and not marked Not tracked. Not tracked: marked so."""
+    statement=select(EbayVariation).join(EbayListing).outerjoin(EbayMapping)
+    if q:statement=statement.where(or_(EbayListing.item_id.icontains(q,autoescape=True),EbayListing.title.icontains(q,autoescape=True),EbayVariation.sku.icontains(q,autoescape=True),EbayVariation.attributes.icontains(q,autoescape=True)))
+    manual=list(_manual_links(db)) or [-1]
+    if linked=='yes':statement=statement.where(or_(EbayMapping.product_id.is_not(None),EbayVariation.id.in_(manual)))
+    elif linked=='no':statement=statement.where(EbayMapping.product_id.is_(None),or_(EbayMapping.status.is_(None),EbayMapping.status!=service.NOT_TRACKED),EbayVariation.id.not_in(manual))
+    elif linked=='not_tracked':statement=statement.where(EbayMapping.status==service.NOT_TRACKED)
+    if status=='active':statement=statement.where(EbayListing.status=='active',EbayVariation.active.is_(True))
+    elif status=='history':statement=statement.where(or_(EbayListing.status!='active',EbayVariation.active.is_(False)))
+    elif status:statement=statement.where(EbayListing.status==status)
+    return statement
+
+
 @router.get('')
 def page(request:Request,q:str='',linked:str='',status:str='active',page:int=1,db:Session=Depends(get_db)):
     q=q[:200]
     try:configured=service.configuration(db).ebay_configured
     except service.EbayError as exc:
         configured=False;flash(request,str(exc) if str(exc)==service.PRODUCTION_KEYSET_ELSEWHERE else 'Secure eBay configuration needs attention. Open connection setup.')
-    statement=select(EbayVariation).join(EbayListing).outerjoin(EbayMapping)
-    if q:statement=statement.where(or_(EbayListing.item_id.icontains(q,autoescape=True),EbayListing.title.icontains(q,autoescape=True),EbayVariation.sku.icontains(q,autoescape=True),EbayVariation.attributes.icontains(q,autoescape=True)))
-    if linked=='yes':statement=statement.where(EbayMapping.product_id.is_not(None))
-    elif linked=='no':statement=statement.where(EbayMapping.product_id.is_(None))
-    if status=='active':statement=statement.where(EbayListing.status=='active',EbayVariation.active.is_(True))
-    elif status=='history':statement=statement.where(or_(EbayListing.status!='active',EbayVariation.active.is_(False)))
-    elif status:statement=statement.where(EbayListing.status==status)
+    statement=_filtered(db,q,linked,status)
     filtered=statement.subquery()
     count=db.scalar(select(func.count()).select_from(filtered)) or 0
     listing_count=db.scalar(select(func.count(func.distinct(filtered.c.listing_id)))) or 0
@@ -107,7 +126,8 @@ def page(request:Request,q:str='',linked:str='',status:str='active',page:int=1,d
         runs=list(db.scalars(select(EbaySyncRun).order_by(EbaySyncRun.id.desc()).limit(10))),
         summaries={r.id:json.loads(r.summary or '{}') for r in db.scalars(select(EbaySyncRun).where(EbaySyncRun.summary.is_not(None)).order_by(EbaySyncRun.id.desc()).limit(10))},
         mapped=db.scalar(select(func.count()).select_from(EbayMapping).join(EbayVariation).join(EbayListing).where(EbayListing.status=='active',EbayVariation.active.is_(True),EbayMapping.product_id.is_not(None))),
-        unmapped=db.scalar(select(func.count()).select_from(EbayMapping).join(EbayVariation).join(EbayListing).where(EbayListing.status=='active',EbayVariation.active.is_(True),EbayMapping.product_id.is_(None))),
+        unlinked_summary=service.unlinked(db,datetime.now(UTC).date()) if configured else dict(listings=0,units=0,not_tracked=0),
+        manual_links=_manual_links(db),
         ambiguous=list(db.scalars(select(EbayOrderLine).where(EbayOrderLine.ambiguous.is_(True)).options(selectinload(EbayOrderLine.order)).limit(25))),
         products=list(db.scalars(select(ProductVariant).where(ProductVariant.status!='archived').order_by(ProductVariant.master_sku)))))
 
@@ -193,6 +213,28 @@ def mapping(request:Request,variation_id:int,product_id:str=Form(''),reason:str=
     mapping.product=product;mapping.status='confirmed' if product else 'unmapped';mapping.updated_by=user.id
     catalogue.audit(db,'ebay_mapping_changed',user,product,None,before,dict(variation_id=variation.id,product_id=product.id if product else None),reason)
     idempotency.done(db,form_token,'/ebay');return RedirectResponse('/ebay',303)
+
+@router.post('/variations/tracking')
+async def tracking(request:Request,db:Session=Depends(get_db),user=Depends(manage)):
+    """Mark unlinked eBay listings Not tracked (discontinued, eBay-only) or track them again: the
+    ticked ones, or every one matching the page's filters. Linked listings are never changed."""
+    form=await request.form()
+    action=str(form.get('action',''))
+    if action not in ('not_tracked','track'):raise HTTPException(400,'Choose Not tracked or Track again.')
+    if form.get('all_matching')=='yes':
+        ids=list(db.scalars(_filtered(db,str(form.get('q',''))[:200],str(form.get('linked','')),str(form.get('status','')))
+                            .with_only_columns(EbayVariation.id)))
+    else:
+        ids=[int(v) for v in form.getlist('variation_ids') if str(v).isdigit()]
+    if not ids:
+        flash(request,'Tick at least one eBay listing first.')
+    else:
+        changed=service.set_tracking(db,ids,action=='track',user,str(form.get('reason',''))[:500])
+        db.commit()
+        flash(request,(f'{changed} eBay listing{"s" if changed!=1 else ""} marked Not tracked: their sales are left out of product figures.' if action=='not_tracked'
+                       else f'{changed} eBay listing{"s" if changed!=1 else ""} tracked again.')+(' Linked listings were left as they are.' if changed<len(ids) else ''))
+    back='/ebay?'+urlencode({k:str(form.get(k,''))[:200] for k in ('q','linked','status')})
+    return RedirectResponse(back,303)
 
 @router.post('/lines/{line_id}/reconcile')
 def reconcile(request:Request,line_id:int,cancelled:int=Form(...),refunded:int=Form(...),reason:str=Form(''),db:Session=Depends(get_db),user=Depends(manage)):

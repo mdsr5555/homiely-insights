@@ -145,7 +145,9 @@ def test_coverage_zero_vs_unknown_and_unmapped_sales(db,configured):
     totals,_=ebay.sales(db,[p.id],today,[30]);assert totals[p.id][30] is None
     cover(a);db.commit();totals,_=ebay.sales(db,[p.id],today,[30]);assert totals[p.id][30]==0
     ebay.import_order(db,a,order_data());db.commit()
-    totals,warning=ebay.sales(db,[p.id],today,[30]);assert totals[p.id][30] is None and 'Unmapped' in warning
+    # An unlinked listing's sales never hide a linked product's figures; they're counted apart.
+    totals,warning=ebay.sales(db,[p.id],today,[30]);assert totals[p.id][30]==0 and 'Unmapped' not in warning
+    assert ebay.unlinked(db,today)['listings']==1 and ebay.unlinked(db,today)['units']==10
     variation=db.scalar(select(EbayVariation).where(EbayVariation.sku=="EBAY-SKU"));variation.mapping.product_id=p.id;variation.mapping.status="confirmed";db.commit()
     totals,_=ebay.sales(db,[p.id],today,[30]);assert totals[p.id][30]==10
     a.coverage_start=datetime.now(UTC)-timedelta(days=60);db.commit()
@@ -282,7 +284,8 @@ def test_active_page_counts_listings_separately_and_preserves_history(db,configu
     assert '49 active listings &middot; 97 variations' in logged_in.get('/ebay?page=2').text
     assert variants[0].mapping.product_id==p.id and listing.synced_at is None
     assert db.scalar(select(func.count()).select_from(EbayVariation))==99
-    assert 'Active variations: 0 linked' in page and '97 unmapped' in page
+    unlinked=ebay.unlinked(db,datetime.now(UTC).date())['listings']
+    assert 'Active variations: 0 linked by eBay mapping' in page and f'{unlinked} unlinked</a>' in page and unlinked>=97
 
 def test_dev_reset_archives_unmapped_preserves_sales_mappings_and_queues_refresh(db,configured,monkeypatch):
     from scripts.ebay_reset_listings import reset
