@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.5.0 (11 October 2026)
 
 - Catalogue safety: a rehearsal (refresh from production) refuses to replace dev's catalogue
   unless it's saved in an export file matching it exactly (--discard-dev-catalogue to go ahead
