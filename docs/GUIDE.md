@@ -345,6 +345,18 @@ Each card shows:
   Unconnected channels show **Not configured yet**; connected eBay accounts awaiting their
   first sales import show **Not synced yet**. Incomplete or ambiguous eBay periods show a
   dash, not zero. Amazon calculations and forecasts retain their existing rules.
+  The **eBay** row counts a product's sales from every eBay listing linked to it (by eBay
+  mapping on Products → eBay, or by an eBay link on Products → Catalogue). It shows straight
+  away, whatever other listings are unlinked. A small note under the cards says how many eBay
+  listings aren't linked to a product and how many units the figures leave out because of them
+  (last year), with a link to the list. eBay stays out of forecasts, days left, reorder
+  suggestions and stock.
+- **eBay listings you'll never link** (discontinued, eBay-only): on Products → eBay, filter
+  **Unlinked (needs linking)**, then **Not tracked** on a row, or tick rows (or **Select all on
+  this page**, or **All N matching these filters**) and **Mark Not tracked**. They leave the
+  unlinked count and the note; their sales stay stored but aren't counted for any product.
+  **Not tracked** (filter) → **Track again** brings them back. Linked listings are never
+  changed by this.
 
 There are deliberately no totals across SKUs, because adding up different products doesn't
 mean anything useful. Hover over (or press and hold) any small label to see its full name.

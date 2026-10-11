@@ -150,6 +150,7 @@ def stock_page(request:Request,q:str='',sort:str='low',view:str='',db:Session=De
     from app.services import ebay
     from datetime import datetime, UTC
     ebay_sales,ebay_warning=ebay.sales(db,product_ids,datetime.now(UTC).date(),PERIODS)
+    ebay_unlinked=ebay.unlinked(db,datetime.now(UTC).date())
     for p in products:
         sources=by_product[p.id];source_ids=[s.id for s in sources]
         representative=next((s for s in sources if not s.catalogue_only),sources[0] if sources else None)
@@ -171,4 +172,4 @@ def stock_page(request:Request,q:str='',sort:str='low',view:str='',db:Session=De
     if sort=='best':cards.sort(key=lambda card:(-sum((v[BEST_SELLING_DAYS] or 0) for v in master_sales[card['master'].id].values()),card['sku'].seller_sku))
     else:cards.sort(key=lambda card:(card['status'].days_left is None,card['status'].days_left or 0,card['sku'].seller_sku))
     return templates.TemplateResponse(request,'stock.html',dict(cards=cards,sales_by_channel=master_sales,forecast_days=STOCK_TAB_FORECAST_DAYS,
-        shared={},channel_states=channel_states(db),ebay_warning=ebay_warning,sync=last_sync(db),q=q,sort=sort,sorts=SORTS,any_ticked=bool(products) or bool(q),exceptions=False,unmapped_count=len(unmapped_skus(db)),pool_conflicts=len(conflicts)))
+        shared={},channel_states=channel_states(db),ebay_warning=ebay_warning,ebay_unlinked=ebay_unlinked,sync=last_sync(db),q=q,sort=sort,sorts=SORTS,any_ticked=bool(products) or bool(q),exceptions=False,unmapped_count=len(unmapped_skus(db)),pool_conflicts=len(conflicts)))

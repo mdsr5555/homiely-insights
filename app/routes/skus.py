@@ -66,6 +66,19 @@ def forecast_context(db: Session, sku: Sku, days: int, today: date) -> dict:
         "coverage": stock_coverage(stock, pool_rate, days, today),
     }
 
+def _with_ebay(db, sku, by_channel):
+    """eBay units for the SKU's master product (eBay sales are recorded per product, not per
+    Amazon SKU); "—" when it isn't linked to a master product or to eBay."""
+    from datetime import UTC, datetime
+
+    from app.services import ebay
+
+    if sku.master_variant_id is None:
+        return {**by_channel, "ebay": dict.fromkeys(by_channel["ebay"], None)}
+    figures, _ = ebay.sales(db, [sku.master_variant_id], datetime.now(UTC).date(), list(by_channel["ebay"]))
+    return {**by_channel, "ebay": figures[sku.master_variant_id]}
+
+
 @router.get("/skus/{sku_id}")
 def sku_page(
     sku_id: int, request: Request, days: int | None = None, db: Session = Depends(get_db)
@@ -90,7 +103,7 @@ def sku_page(
             "open_orders": orders_for_sku(db, sku.id),
             "on_the_way": [(s, units, *arrival_note(s.eta, local_today())) for s, units in shipments_for_sku(db, sku.id)],
             "periods": PERIODS,
-            "sales_by_channel": sales_by_channel(db, [sku.id], local_today())[sku.id],
+            "sales_by_channel": _with_ebay(db, sku, sales_by_channel(db, [sku.id], local_today())[sku.id]),
             # Returns: the last 90 days' return rate and the latest returns.
             "returns": returns.for_sku(db, sku, local_today(), get_settings().returns_marketplace_list),
             "reason_label": returns.reason_label,

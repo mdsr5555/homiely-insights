@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.5.1 (11 October 2026)
+
+- eBay figures are no longer hidden by unlinked listings: a product linked to eBay shows its
+  units sold (7D to 1Y) on Stock cards and SKU pages straight away. The blocking banner is now a
+  small note: "N eBay listings aren't linked to a product. Their sales aren't included", with
+  the units the figures leave out in the last year and a link to the list.
+- eBay listings can be marked **Not tracked** (discontinued, eBay-only) on Products → eBay, one
+  at a time or in bulk (select all on the page, or every listing matching the filters), and
+  tracked again. Their sales stay stored but are left out of product figures and the unlinked
+  count (migration 0043: a new eBay mapping status). Linked listings are never changed.
+- A product's eBay figures also count listings linked by a manual eBay link on Products →
+  Catalogue, not only synced eBay mappings, so the eBay row agrees with the catalogue's eBay
+  column.
+- eBay stays out of forecasts, days left, reorder suggestions and stock.
+
 ## v0.5.0 (11 October 2026)
 
 - Catalogue safety: a rehearsal (refresh from production) refuses to replace dev's catalogue

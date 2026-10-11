@@ -62,6 +62,7 @@
 
 <div id="stock-cards">
 {% if ebay_warning %}<p class="text-xs text-amber-800 mb-3">{{ ebay_warning }}</p>{% endif %}
+{% if ebay_unlinked and ebay_unlinked.listings %}<p class="text-xs text-slate-500 mb-3" data-ebay-unlinked>{% if ebay_unlinked.listings == 1 %}1 eBay listing isn't{% else %}{{ ebay_unlinked.listings|num }} eBay listings aren't{% endif %} linked to a product. Their sales aren't included{% if ebay_unlinked.units %} (eBay figures exclude {{ ebay_unlinked.units|num }} unmapped unit{{ 's' if ebay_unlinked.units != 1 }} in the last year){% endif %}. {% if can(me, 'products.view') %}<a href="/ebay?linked=no&status=" class="underline">Link them or mark them Not tracked</a>.{% endif %}</p>{% endif %}
   {% if not cards %}
   <p class="rounded-xl bg-white border border-slate-200 p-6 text-center text-slate-500">No SKUs match. <a href="/stock" class="text-emerald-700 underline">Clear the search</a></p>
   {% endif %}
