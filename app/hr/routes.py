@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.auth import current_user, require
 from app.db import get_db
 from app.hr import audit, countries, crypto, employees as staff, files, letters, payroll
-from app.hr.models import (CONTRACT_TYPES, DOCUMENT_TYPES, PAY_FREQUENCIES, PAY_TYPES, PENSION_RELIEF, RTW_CHECKS,
+from app.hr.models import (CONTRACT_TYPES, DOCUMENT_TYPES, PAY_FREQUENCIES, PAY_TYPES, PENSION_OPTIONS, PENSION_RELIEF, RTW_CHECKS,
                            STUDENT_LOANS, AccessLog, CountrySetting, Employee, EmployeeDocument, Letter, PayRun,
                            Payslip)
 from app.models import User
@@ -77,7 +77,7 @@ def _form_context(db: Session, employee: Employee | None, values: dict, error: s
     others = db.scalars(select(Employee).where(Employee.status == "active").order_by(Employee.last_name)).all()
     return {"employee": employee, "v": values, "error": error, "fields": staff.FIELDS, "field_sections": staff.SECTIONS,
             "sensitive": staff.SENSITIVE, "masked": staff.masked(employee) if employee else {},
-            "uk_only": staff.UK_ONLY, "outside_uk_only": staff.OUTSIDE_UK_ONLY,
+            "uk_only": staff.UK_ONLY, "outside_uk_only": staff.OUTSIDE_UK_ONLY, "pension_only": staff.PENSION_ONLY,
             "country_currency": {code: c.currency for code, c in countries.COUNTRIES.items()},
             "managers": [o for o in others if not employee or o.id != employee.id],
             "users": db.scalars(select(User).where(User.is_active.is_(True)).order_by(User.name)).all()}
@@ -97,7 +97,7 @@ def _values(employee: Employee) -> dict:
 def new_employee(request: Request, db: Session = Depends(get_db), user: User = Depends(require("hr.manage"))):
     return page(request, "employee_form.html", _form_context(db, None, {"pay_type": "salary", "pay_frequency": "monthly",
                                                                           "student_loan": "none", "contract_type": "full_time",
-                                                                          "pension_relief": "relief_at_source", "country": "GB",
+                                                                          "pension_relief": "relief_at_source", "pension": "none", "country": "GB",
                                                                           "currency": "GBP", "engagement_type": "employee",
                                                                           "payment_method": "bank_transfer"}))
 
@@ -126,13 +126,14 @@ def employee_page(employee_id: int, request: Request, db: Session = Depends(get_
     allowed_from = staff.deletable_from(db, employee)
     return page(request, "employee.html", {
         "e": employee, "masked": staff.masked(employee), "sensitive": staff.SENSITIVE, "fields": staff.FIELDS,
-        "field_sections": staff.sections_for(employee.country), "payslips": payslips, "deletable_from": allowed_from,
+        "field_sections": staff.sections_for(employee.country, employee.pension), "payslips": payslips, "deletable_from": allowed_from,
         "can_delete_now": employee.status == "leaver" and (allowed_from is None or date.today() >= allowed_from),
         "letters": db.scalars(select(Letter).where(Letter.employee_id == employee.id).order_by(Letter.issued_at.desc())).all(),
         "log": db.scalars(select(AccessLog).where(AccessLog.employee_id == employee.id).order_by(AccessLog.id.desc()).limit(100)).all(),
         "document_types": DOCUMENT_TYPES, "templates": letters.TEMPLATES, "labels": {
             "contract_type": CONTRACT_TYPES, "pay_type": PAY_TYPES, "pay_frequency": PAY_FREQUENCIES,
             "student_loan": STUDENT_LOANS, "pension_relief": PENSION_RELIEF, "rtw_check_type": RTW_CHECKS,
+            "pension": PENSION_OPTIONS,
             "country": countries.COUNTRY_CHOICES, "engagement_type": countries.ENGAGEMENT_TYPES,
             "payment_method": countries.PAYMENT_METHODS},
     })
@@ -346,7 +347,7 @@ def _run(db: Session, run_id: int) -> PayRun:
 def run_page(run_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("payroll.view"))):
     run = _run(db, run_id)
     audit.log(db, user, "payroll_view", None, f"Viewed pay run {run.label}")
-    return page(request, "pay_run.html", {"run": run, "s": payroll.summary(run), "columns": payroll.AMOUNT_COLUMNS,
+    return page(request, "pay_run.html", {"run": run, "s": payroll.summary(run), "columns": payroll.amount_columns(run),
                                           "problems": {p.id: payroll.problems(p) for p in run.payslips}})
 
 
@@ -386,15 +387,17 @@ def export_run(run_id: int, kind: str, db: Session = Depends(get_db), user: User
         raise HTTPException(status_code=404)
     run = _run(db, run_id)
     s = payroll.summary(run)
-    header = [label for _, label in payroll.SUMMARY_COLUMNS]
+    columns = payroll.TEXT_COLUMNS + payroll.amount_columns(run)
+    header = [label for _, label in columns]
     text_keys = [key for key, _ in payroll.TEXT_COLUMNS]
-    body = [[r[key] if key in text_keys else float(r[key]) for key, _ in payroll.SUMMARY_COLUMNS] for r in s.rows]
+    body = [[r[key] if key in text_keys else float(r[key]) for key, _ in columns] for r in s.rows]
     blanks = [""] * (len(text_keys) - 2)
-    footer = [["Total", *blanks, code] + [float(amounts[key]) for key, _ in payroll.AMOUNT_COLUMNS]
+    amounts_columns = payroll.amount_columns(run)
+    footer = [["Total", *blanks, code] + [float(amounts[key]) for key, _ in amounts_columns]
               for code, amounts in s.totals.items()]
     if s.gbp is not None and set(s.totals) != {"GBP"}:
         footer.append(["Total in GBP (at this run's exchange rates)", *blanks, "GBP"]
-                      + [float(s.gbp[key]) if key in s.gbp else "" for key, _ in payroll.AMOUNT_COLUMNS])
+                      + [float(s.gbp[key]) if key in s.gbp else "" for key, _ in amounts_columns])
     audit.log(db, user, "payroll_export", None, f"Exported pay run {run.label} ({kind})")
     db.commit()
     stem = f"Payroll {run.label}".replace("/", "-")
@@ -509,19 +512,19 @@ def payslip_pdf(payslip_id: int, db: Session = Depends(get_db), user: User = Dep
 
 
 @router.post("/payslips/{payslip_id}/email")
-def email_payslip(payslip_id: int, request: Request, password: str = Form(""), db: Session = Depends(get_db),
+def email_payslip(payslip_id: int, request: Request, db: Session = Depends(get_db),
                   user: User = Depends(require("payroll.manage"))):
     from app.services.email import EmailError
 
     payslip = _payslip(db, payslip_id)
     try:
-        address = payroll.email(db, payslip, user, password.strip())
+        address = payroll.email(db, payslip, user)
         db.commit()
     except (payroll.PayrollError, EmailError) as exc:
         db.rollback()
         flash(request, str(exc), "error")
     else:
-        flash(request, f"Payslip emailed to {address}" + (" (password-protected: tell them the password separately)." if password.strip() else "."))
+        flash(request, f"Payslip emailed to {address}.")
     return RedirectResponse(request.headers.get("referer") or f"/hr/payslips/{payslip_id}", status_code=303)
 
 

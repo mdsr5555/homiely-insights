@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.hr import audit, countries, crypto, files
 from app.hr.countries import COUNTRY_CHOICES, CURRENCY_CHOICES, ENGAGEMENT_TYPES, PAYMENT_METHODS, UK
-from app.hr.models import (CONTRACT_TYPES, PAY_FREQUENCIES, PAY_TYPES, PENSION_RELIEF, RTW_CHECKS, STATUSES, STUDENT_LOANS,
+from app.hr.models import (CONTRACT_TYPES, PAY_FREQUENCIES, PAY_TYPES, PENSION_OPTIONS, PENSION_RELIEF, RTW_CHECKS, STATUSES, STUDENT_LOANS,
                            Employee, Letter, PayRun, Payslip)
 from app.models import User
 from app.services import dates
@@ -44,9 +44,11 @@ FIELDS = {
     "bank_account_name": ("Account holder", "text", 200), "sort_code": ("Sort code", "sort_code", None),
     "account_number": ("Account number", "account", None), "iban": ("Account number or IBAN", "iban", None),
     "swift_bic": ("SWIFT/BIC", "swift", None),
-    # UK tax and pension
+    # UK tax
     "tax_code": ("Tax code", "tax_code", None), "ni_number": ("NI number", "ni", None),
     "ni_category": ("NI category letter", "ni_category", None), "student_loan": ("Student loan plan", "choice", STUDENT_LOANS),
+    # Pension (none today: the details show only when a pension is switched on)
+    "pension": ("Pension", "choice", PENSION_OPTIONS),
     "pension_scheme": ("Pension scheme", "text", 200), "pension_employee_pct": ("Employee pension %", "decimal", (0, 100)),
     "pension_employer_pct": ("Employer pension %", "decimal", (0, 100)),
     "pension_relief": ("Pension tax relief", "choice", PENSION_RELIEF),
@@ -62,23 +64,27 @@ SECTIONS = {
                    "probation_end", "contract_type", "hours_per_week", "work_location", "end_date", "leaving_reason", "user_id"],
     "Pay": ["currency", "pay_type", "annual_salary", "hourly_rate", "pay_frequency", "payment_method", "bank_name",
             "bank_account_name", "sort_code", "account_number", "iban", "swift_bic"],
-    "UK tax and pension": ["tax_code", "ni_number", "ni_category", "student_loan", "pension_scheme",
-                           "pension_employee_pct", "pension_employer_pct", "pension_relief"],
+    "UK tax": ["tax_code", "ni_number", "ni_category", "student_loan"],
+    "Pension": ["pension", "pension_scheme", "pension_employee_pct", "pension_employer_pct", "pension_relief"],
     "Right to work": ["rtw_check_type", "rtw_check_date", "rtw_document_ref", "rtw_expiry", "rtw_follow_up_due"],
 }
 # Only for people employed in the UK (shown, saved and checked only then), and only for everyone else.
-UK_ONLY = set(SECTIONS["UK tax and pension"]) | set(SECTIONS["Right to work"]) | {"sort_code", "account_number"}
+UK_ONLY = set(SECTIONS["UK tax"]) | set(SECTIONS["Right to work"]) | {"sort_code", "account_number", "pension_relief"}
 OUTSIDE_UK_ONLY = {"iban", "swift_bic"}
+PENSION_ONLY = {"pension_scheme", "pension_employee_pct", "pension_employer_pct", "pension_relief"}
 
 
-def applies(name: str, country: str | None) -> bool:
+def applies(name: str, country: str | None, pension: str | None = "scheme") -> bool:
     uk = (country or UK) == UK
+    if name in PENSION_ONLY and pension != "scheme":
+        return False
     return not ((name in UK_ONLY and not uk) or (name in OUTSIDE_UK_ONLY and uk))
 
 
-def sections_for(country: str | None) -> dict[str, list[str]]:
-    """The employee page's sections for someone employed in `country` (empty ones left out)."""
-    found = {section: [n for n in names if applies(n, country)] for section, names in SECTIONS.items()}
+def sections_for(country: str | None, pension: str | None = "none") -> dict[str, list[str]]:
+    """The employee page's sections for someone employed in `country`, with the pension details
+    only when they have a pension (empty sections left out)."""
+    found = {section: [n for n in names if applies(n, country, pension)] for section, names in SECTIONS.items()}
     return {section: names for section, names in found.items() if names}
 
 
@@ -100,8 +106,9 @@ def parse(db: Session, values: dict[str, str], employee: Employee | None = None)
     ones outside the UK) are left as they are, neither checked nor required."""
     clean = {}
     country = (values.get("country") or "").strip() or (employee.country if employee is not None else UK)
+    pension = (values.get("pension") or "").strip() or (employee.pension if employee is not None else "none")
     for name, (label, kind, extra) in FIELDS.items():
-        if name not in values or not applies(name, country):
+        if name not in values or not applies(name, country, pension):
             continue
         raw = (values.get(name) or "").strip()
         if name in SENSITIVE and not raw and employee is not None:
@@ -179,7 +186,8 @@ def parse(db: Session, values: dict[str, str], employee: Employee | None = None)
             clean[name] = account.id
     if "currency" in values and not clean.get("currency", "x"):
         clean["currency"] = countries.COUNTRIES[country].currency if country in countries.COUNTRIES else "GBP"
-    for name, default in (("country", UK), ("engagement_type", "employee"), ("payment_method", "bank_transfer")):
+    for name, default in (("country", UK), ("engagement_type", "employee"), ("payment_method", "bank_transfer"),
+                          ("pension", "none")):
         if name in clean and clean[name] is None:
             clean[name] = default
     return clean

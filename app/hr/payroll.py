@@ -12,7 +12,6 @@ student loan, employer NI); everyone else gets generic ones (income tax, social 
 The summary adds up each currency separately, with a GBP equivalent at the run's exchange rates.
 """
 import calendar
-import io
 import json
 import re
 from dataclasses import dataclass
@@ -45,9 +44,16 @@ GENERIC_EMPLOYER = {"er_social": "Employer social security", "er_pension": "Empl
 GENERIC_SECTIONS = {"earning": GENERIC_EARNINGS, "deduction": GENERIC_DEDUCTIONS, "employer": GENERIC_EMPLOYER}
 
 
+PENSION_CODES = {("deduction", "pension"), ("employer", "er_pension")}
+
+
 def sections_for(employee: Employee) -> dict:
-    """The line types a payslip offers: the UK's for UK employees, generic ones otherwise."""
-    return SECTIONS if employee.is_uk else GENERIC_SECTIONS
+    """The line types a payslip offers: the UK's for UK employees, generic ones otherwise; the
+    pension lines only for someone with a pension."""
+    base = SECTIONS if employee.is_uk else GENERIC_SECTIONS
+    if employee.has_pension:
+        return base
+    return {section: {c: t for c, t in codes.items() if (section, c) not in PENSION_CODES} for section, codes in base.items()}
 
 
 class PayrollError(ValueError):
@@ -113,15 +119,17 @@ class YearToDate:
     social_security: Decimal = ZERO
     employer_social: Decimal = ZERO
 
-    def rows(self, uk: bool) -> list[tuple[str, Decimal]]:
-        """What the payslip shows: the UK's figures, or the generic ones."""
+    def rows(self, uk: bool, pension: bool = False) -> list[tuple[str, Decimal]]:
+        """What the payslip shows: the UK's figures, or the generic ones (pension rows only with a pension)."""
         if uk:
-            return [("Gross pay", self.gross), ("Taxable pay", self.taxable), ("Tax", self.tax), ("Employee NI", self.ni),
-                    ("Employee pension", self.pension), ("Student loan", self.student_loan),
-                    ("Employer NI", self.employer_ni), ("Employer pension", self.employer_pension)]
-        return [("Gross pay", self.gross), ("Income tax", self.tax), ("Social security", self.social_security),
-                ("Pension", self.pension), ("Net pay", self.net), ("Employer social security", self.employer_social),
-                ("Employer pension", self.employer_pension)]
+            found = [("Gross pay", self.gross), ("Taxable pay", self.taxable), ("Tax", self.tax), ("Employee NI", self.ni),
+                     ("Employee pension", self.pension), ("Student loan", self.student_loan),
+                     ("Employer NI", self.employer_ni), ("Employer pension", self.employer_pension)]
+        else:
+            found = [("Gross pay", self.gross), ("Income tax", self.tax), ("Social security", self.social_security),
+                     ("Pension", self.pension), ("Net pay", self.net), ("Employer social security", self.employer_social),
+                     ("Employer pension", self.employer_pension)]
+        return [(label, value) for label, value in found if pension or "ension" not in label]
 
 
 def year_to_date(db: Session, payslip: Payslip) -> YearToDate:
@@ -135,7 +143,7 @@ def year_to_date(db: Session, payslip: Payslip) -> YearToDate:
         PayRun.payment_date >= start, PayRun.payment_date <= paid)).all()
     slips = {s.id: s for s in rows if not (s.pay_run.payment_date == paid and s.id > payslip.id)}
     slips[payslip.id] = payslip
-    net_pay_arrangement = payslip.employee.is_uk and payslip.employee.pension_relief == "net_pay"
+    net_pay_arrangement = payslip.employee.is_uk and payslip.employee.has_pension and payslip.employee.pension_relief == "net_pay"
     sums = dict.fromkeys(("gross", "taxable", "tax", "ni", "pension", "student_loan", "employer_ni", "employer_pension", "net",
                           "social_security", "employer_social"), ZERO)
     for slip in slips.values():
@@ -199,15 +207,19 @@ def _default_lines(employee: Employee) -> list[tuple[str, str, str, Decimal]]:
         lines = [("earning", "basic", GENERIC_EARNINGS["basic"], basic)]
         if employee.engagement_type != "contractor":
             lines.append(("deduction", "tax", GENERIC_DEDUCTIONS["tax"], ZERO))
+        if employee.has_pension and employee.pension_employee_pct:
+            lines.append(("deduction", "pension", GENERIC_DEDUCTIONS["pension"], money(basic * employee.pension_employee_pct / 100)))
+        if employee.has_pension and employee.pension_employer_pct:
+            lines.append(("employer", "er_pension", GENERIC_EMPLOYER["er_pension"], money(basic * employee.pension_employer_pct / 100)))
         return lines
     lines = [("earning", "basic", EARNINGS["basic"], basic),
              ("deduction", "paye", DEDUCTIONS["paye"], ZERO), ("deduction", "ni", DEDUCTIONS["ni"], ZERO)]
-    if employee.pension_employee_pct:
+    if employee.has_pension and employee.pension_employee_pct:
         lines.append(("deduction", "pension", DEDUCTIONS["pension"], money(basic * employee.pension_employee_pct / 100)))
     if employee.student_loan not in (None, "none"):
         lines.append(("deduction", "student_loan", DEDUCTIONS["student_loan"], ZERO))
     lines.append(("employer", "er_ni", EMPLOYER["er_ni"], ZERO))
-    if employee.pension_employer_pct:
+    if employee.has_pension and employee.pension_employer_pct:
         lines.append(("employer", "er_pension", EMPLOYER["er_pension"], money(basic * employee.pension_employer_pct / 100)))
     return lines
 
@@ -365,24 +377,14 @@ def _format_ni(value):
     return format_ni(value)
 
 
-def protect(data: bytes, password: str) -> bytes:
-    """The same PDF, opening only with `password` (AES-256)."""
-    from pypdf import PdfReader, PdfWriter
-
-    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(data)))
-    writer.encrypt(user_password=password, owner_password=None, algorithm="AES-256")
-    out = io.BytesIO()
-    writer.write(out)
-    return out.getvalue()
-
-
 def file_name(payslip: Payslip) -> str:
     kind = " adjustment" if payslip.kind == "adjustment" else ""
     return f"Payslip {payslip.employee.employee_number} {payslip.pay_run.label}{kind}.pdf".replace("/", "-")
 
 
-def email(db: Session, payslip: Payslip, user: User, password: str = "") -> str:
-    """Email the payslip PDF to the employee (dev and staging redirect as usual). Returns the address."""
+def email(db: Session, payslip: Payslip, user: User) -> str:
+    """Email the payslip PDF (a normal, unprotected attachment) to the employee (dev and staging
+    redirect as usual). Returns the address."""
     from app.services import email as mail
     from app.services.company import get_profile
 
@@ -391,20 +393,15 @@ def email(db: Session, payslip: Payslip, user: User, password: str = "") -> str:
         raise PayrollError("Approve the payslip before emailing it.")
     if not employee.email:
         raise PayrollError(f"{employee.display_name} has no email address.")
-    if password and len(password) < 8:
-        raise PayrollError("Use a password of at least 8 characters (tell the employee separately, never by email).")
     data = pdf(db, payslip)
-    if password:
-        data = protect(data, password)
     company = get_profile(db)
     message = mail.build_message(employee.email, f"Your payslip for {payslip.pay_run.label}", "payslip", {
         "name": employee.preferred_name or employee.first_name, "period": payslip.pay_run.label,
-        "company": company.trading_name or company.legal_name or "us", "protected": bool(password)})
+        "company": company.trading_name or company.legal_name or "us"})
     message.add_attachment(data, maintype="application", subtype="pdf", filename=file_name(payslip))
     mail.send(message)
-    payslip.emailed_at, payslip.emailed_to, payslip.emailed_protected = datetime.now(UTC), employee.email, bool(password)
-    audit.log(db, user, "payslip_email", employee,
-              f"Emailed the {payslip.pay_run.label} payslip{' (password-protected)' if password else ''}")
+    payslip.emailed_at, payslip.emailed_to, payslip.emailed_protected = datetime.now(UTC), employee.email, False
+    audit.log(db, user, "payslip_email", employee, f"Emailed the {payslip.pay_run.label} payslip")
     return employee.email
 
 
@@ -418,6 +415,13 @@ AMOUNT_COLUMNS = [("gross", "Gross pay"), ("tax", "Tax"), ("ni", "NI / social se
                   ("er_ni", "Employer NI / social security"), ("er_pension", "Employer pension"), ("cost", "Total employer cost")]
 SUMMARY_COLUMNS = TEXT_COLUMNS + AMOUNT_COLUMNS
 GBP_COLUMNS = ("gross", "net", "cost")
+
+
+def amount_columns(run: PayRun) -> list[tuple[str, str]]:
+    """The summary's amount columns: the pension ones only if someone in the run has a pension
+    (or a pension line)."""
+    pension = any(p.employee.has_pension or any((l.section, l.code) in PENSION_CODES for l in p.lines) for p in run.payslips)
+    return [c for c in AMOUNT_COLUMNS if pension or c[0] not in ("pension", "er_pension")]
 
 
 @dataclass

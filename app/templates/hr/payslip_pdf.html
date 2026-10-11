@@ -64,7 +64,7 @@
 </div>
 <div class="net"><span>Net pay</span><span>{{ money(t.net) }}</span></div>
 <table class="ytd">
-  {% set ytd_rows = ytd.rows(e.is_uk)[:6] %}
+  {% set ytd_rows = ytd.rows(e.is_uk, e.has_pension)[:6] %}
   <tr><th>Year to date</th>{% for label, value in ytd_rows %}<th>{{ label }}</th>{% endfor %}</tr>
   <tr><td></td>{% for label, value in ytd_rows %}<td>{{ money(value) }}</td>{% endfor %}</tr>
 </table>

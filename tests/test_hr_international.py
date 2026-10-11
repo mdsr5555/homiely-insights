@@ -22,7 +22,7 @@ def pakistan_form(**changes):
                          bank_account_name="AYESHA KHAN", **UK_ONLY_POSTED)
     data.update({"country": "PK", "currency": "PKR", "engagement_type": "employee", "national_id": "35202-1234567-1",
                  "tax_id": "1234567-8", "bank_name": "Standard Chartered Pakistan", "iban": "PK36 SCBL 0000 0011 2345 6702",
-                 "swift_bic": "SCBLPKKX", "payment_method": "wise"})
+                 "swift_bic": "SCBLPKKX", "payment_method": "wise", "pension": "none"})
     data.update(changes)
     return data
 
@@ -35,7 +35,7 @@ def test_pakistan_employee_skips_uk_fields_and_encrypts_ids(logged_in, db):
     raw = db.execute(text("SELECT national_id, tax_id, iban, swift_bic FROM hr.employees")).one()
     assert all(value and value.startswith("gAAAA") for value in raw)  # ciphertext only
     page = logged_in.get(f"/hr/employees/{e.id}").text
-    assert 'data-section="UK tax and pension"' not in page and 'data-section="Right to work"' not in page
+    assert 'data-section="UK tax"' not in page and 'data-section="Right to work"' not in page
     assert "Pakistan" in page and "PKR 1,800,000.00" in page and "****6702" in page and "35202-1234567-1" not in page
     assert logged_in.post(f"/hr/employees/{e.id}/reveal/iban").json()["value"] == "PK36SCBL0000001123456702"
     # The form marks the UK-only fields so they hide outside the UK.
@@ -50,7 +50,7 @@ def test_uk_employees_keep_uk_fields_and_get_no_iban(logged_in, db):
     e = add_employee(logged_in, db, iban="GB00TEST", swift_bic="NOTASWIFT")  # not UK fields: ignored
     assert e.country == "GB" and e.currency == "GBP" and e.ni_number == "QQ123456C" and e.iban is None
     page = logged_in.get(f"/hr/employees/{e.id}").text
-    assert 'data-section="UK tax and pension"' in page and 'data-section="Right to work"' in page
+    assert 'data-section="UK tax"' in page and 'data-section="Right to work"' in page
     assert staff.applies("ni_number", "GB") and not staff.applies("ni_number", "PK") and not staff.applies("iban", "GB")
 
 

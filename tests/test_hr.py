@@ -26,7 +26,7 @@ def employee_form(**changes):
             "probation_end": "", "contract_type": "full_time", "hours_per_week": "37.5", "pay_type": "salary",
             "annual_salary": "26000", "pay_frequency": "monthly", "tax_code": "1257L", "ni_number": "QQ 12 34 56 C",
             "ni_category": "A", "student_loan": "none", "pension_employee_pct": "5", "pension_employer_pct": "3",
-            "pension_relief": "relief_at_source", "bank_account_name": "J SMITH", "sort_code": "12-34-56",
+            "pension": "scheme", "pension_relief": "relief_at_source", "bank_account_name": "J SMITH", "sort_code": "12-34-56",
             "account_number": "12345678", "rtw_check_type": "passport_uk", "rtw_check_date": "20/02/2024",
             "rtw_document_ref": "123456789"}
     data.update(changes)
@@ -312,16 +312,17 @@ def test_summary_export_pdf_and_email(logged_in, db, paid, mailbox):
         pytest.skip("WeasyPrint's system libraries aren't installed here")
     pdf = logged_in.get(f"/hr/payslips/{run.payslips[0].id}/pdf")
     assert pdf.content.startswith(b"%PDF")
-    response = logged_in.post(f"/hr/payslips/{run.payslips[0].id}/email", data={"password": "Sept-2026-ok"}, follow_redirects=True)
+    assert 'name="password"' not in logged_in.get(f"/hr/payslips/{run.payslips[0].id}").text  # no password step
+    response = logged_in.post(f"/hr/payslips/{run.payslips[0].id}/email", data={}, follow_redirects=True)
     assert "emailed to jane@example.com" in response.text
     message = mailbox[-1]
     attachment = next(part for part in message.iter_attachments())
     from pypdf import PdfReader
     reader = PdfReader(io.BytesIO(attachment.get_content()))
-    assert reader.is_encrypted and reader.decrypt("Sept-2026-ok")
+    assert not reader.is_encrypted and len(reader.pages) == 1  # a normal PDF
     db.expire_all()
     slip = db.get(Payslip, run.payslips[0].id)
-    assert slip.emailed_to == "jane@example.com" and slip.emailed_protected
+    assert slip.emailed_to == "jane@example.com" and not slip.emailed_protected
 
 
 # ---------------------------------------------------------------- letters
@@ -411,3 +412,30 @@ def test_sanitized_copies_drop_hr_data(logged_in, db, monkeypatch):
     assert "1 HR employee record(s) removed" in sanitize()
     db.expire_all()
     assert db.scalar(select(Employee)) is None
+
+
+# ---------------------------------------------------------------- pensions (none by default)
+
+
+def test_no_pension_by_default_hides_pension_fields_and_lines(logged_in, db):
+    company(db)
+    form = employee_form()
+    del form["pension"]  # not chosen: "No pension"
+    response = logged_in.post("/hr/employees/new", data=form, follow_redirects=False)
+    e = db.get(Employee, int(response.headers["location"].rsplit("/", 1)[1]))
+    assert e.pension == "none" and e.pension_employee_pct is None  # the % aren't saved without a pension
+    page = logged_in.get(f"/hr/employees/{e.id}").text
+    assert "Employee pension %" not in page and "Pension tax relief" not in page and "No pension" in page
+    assert 'data-pension-only' in logged_in.get("/hr/employees/new").text
+    logged_in.post("/hr/payroll", data={"frequency": "monthly", "month": "2026-09", "payment_date": "30/09/2026"})
+    run = db.scalar(select(PayRun))
+    slip = run.payslips[0]
+    assert {l.code for l in slip.lines} == {"basic", "paye", "ni", "er_ni"}  # no pension lines
+    page = logged_in.get(f"/hr/payslips/{slip.id}").text
+    assert 'value="pension"' not in page and 'value="er_pension"' not in page and "Employee pension" not in page
+    assert [c for c, _ in payroll.amount_columns(run)] == ["gross", "tax", "ni", "student_loan", "other", "net", "er_ni", "cost"]
+    # Switching a pension on brings the fields and lines back (relief options kept for later).
+    logged_in.post(f"/hr/employees/{e.id}/edit", data={**employee_form(), "pension": "scheme"})
+    db.expire_all()
+    assert e.pension == "scheme" and e.pension_employee_pct == D("5")
+    assert "pension" in payroll.sections_for(e)["deduction"]

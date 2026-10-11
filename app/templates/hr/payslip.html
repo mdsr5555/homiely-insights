@@ -68,7 +68,7 @@
     <section class="rounded-xl bg-white border border-slate-200 p-4 text-sm tabular-nums" data-ytd>
       <h3 class="text-sm font-semibold mb-2">Year to date ({{ tax_year }})</h3>
       <dl class="grid gap-1">
-        {% for label, value in ytd.rows(e.is_uk) %}
+        {% for label, value in ytd.rows(e.is_uk, e.has_pension) %}
         <div class="flex justify-between"><dt>{{ label }}</dt><dd>{{ money(p.currency, value) }}</dd></div>{% endfor %}
       </dl>
       <p class="text-[11px] text-slate-500 mt-2">Locked payslips (and this one) paid since {{ tax_year_from }}.</p>
@@ -79,8 +79,6 @@
       {% if p.emailed_at %}<p class="text-xs text-slate-600 mb-2">Sent {{ p.emailed_at|localtime }} to {{ p.emailed_to }}{{ ' (password-protected)' if p.emailed_protected }}.</p>{% endif %}
       {% if e.email %}
       <form method="post" action="/hr/payslips/{{ p.id }}/email" class="grid gap-2">
-        <label class="block"><span class="block text-xs text-slate-600 mb-1">PDF password (optional, 8+ characters)</span><input name="password" type="password" autocomplete="new-password" class="{{ input }}"></label>
-        <p class="text-[11px] text-slate-500">Tell the employee the password separately (in person or by text), never by email.</p>
         <button class="rounded-lg border border-slate-300 px-3 h-9 text-sm hover:bg-slate-50">Email to {{ e.email }}</button>
       </form>
       {% else %}<p class="text-xs text-slate-500">Add an email address to {{ e.display_name }}'s record to email payslips.</p>{% endif %}
