@@ -3,9 +3,11 @@
 For each destination: gross kg = Σ cartons × kg per carton; CBM = Σ cartons × L × W × H cm ÷
 1,000,000; volumetric kg = Σ cartons × L × W × H ÷ the divisor for the destination's own
 shipping method; chargeable kg = the higher of gross and volumetric (or the agreed weight a
-person typed). Sea is W/M: 1 CBM = 1,000 kg, i.e. divisor 1000. Divisors are configurable
-(DIVISOR_SEA, DIVISOR_AIR, … in .env). The browser shows the same sums live (static/freight.js);
-the server recalculates everything when a shipment is saved.
+person typed). Every method, sea included, uses L × W × H ÷ its divisor (sea 6000 by default).
+Divisors are configurable per method (DIVISOR_SEA, DIVISOR_AIR, … in .env) and per freight
+forwarder (Supplier.volumetric_divisors, which wins). A destination keeps the divisor it was
+saved with while its method is unchanged. The browser shows the same sums live
+(static/freight.js); the server recalculates everything when a shipment is saved.
 """
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
@@ -31,8 +33,10 @@ def divisors() -> dict[str, int]:
             "truck": s.divisor_truck, "road": s.divisor_truck, "other": s.divisor_air}
 
 
-def divisor_for(method: str | None) -> Decimal:
-    return Decimal(divisors().get(method or "", get_settings().divisor_air))
+def divisor_for(method: str | None, forwarder=None) -> Decimal:
+    """The divisor for this method: the forwarder's own, if it has one, else the setting."""
+    own = forwarder.divisor_overrides.get(method or "") if forwarder is not None else None
+    return Decimal(own or divisors().get(method or "", get_settings().divisor_air))
 
 
 @dataclass(frozen=True)

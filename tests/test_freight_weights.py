@@ -1,4 +1,4 @@
-"""Destination weights: gross, CBM, volumetric by each destination's own method (sea W/M),
+"""Destination weights: gross, CBM, volumetric by each destination's own method (sea ÷ 6000),
 chargeable, server recalculation on save, pickup on/off, and fresh static scripts."""
 import hashlib
 import re
@@ -7,8 +7,9 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
+from sqlalchemy import select
 
-from app.models import Shipment
+from app.models import Shipment, Supplier
 from app.services import freight
 
 from .test_refined_forms import refined_form, save
@@ -25,7 +26,7 @@ def leg(method, *cartons, rate="2"):
 
 
 @pytest.mark.parametrize("method,divisor,volumetric", [
-    ("sea", 1000, D("480")),   # W/M: 0.48 m³ = 480 kg
+    ("sea", 6000, D("80")),    # L × W × H ÷ 6000, like air
     ("air", 6000, D("80")),
     ("rail", 3000, D("160")),
     ("truck", 3000, D("160")),
@@ -66,12 +67,12 @@ def test_the_server_recalculates_weights_and_ignores_posted_figures(logged_in, d
     assert logged_in.post(f"/shipments/{s.id}/edit", data=data, follow_redirects=False).status_code == 303
     db.expire_all()
     first = db.get(Shipment, s.id).legs[0]
-    assert first.volumetric_divisor == 1000 and first.shipping_cost == D("1320.00")  # 264 kg (W/M) × 5
-    first.volumetric_divisor = D("6000")  # as saved by an older version
+    assert first.volumetric_divisor == 6000 and first.shipping_cost == D("550.00")  # 44 kg volumetric < 110 gross
+    first.volumetric_divisor = D("1000")  # as saved by an older version (sea W/M)
     db.commit()
     assert logged_in.post(f"/shipments/{s.id}/edit", data=data, follow_redirects=False).status_code == 303
     db.expire_all()
-    assert db.get(Shipment, s.id).legs[0].volumetric_divisor == 6000
+    assert db.get(Shipment, s.id).legs[0].volumetric_divisor == 1000  # an unchanged method keeps its divisor
 
 
 def test_pickup_fee_and_address_only_when_pickup_is_required(logged_in, db):
@@ -103,3 +104,23 @@ def test_scripts_are_versioned_by_their_content(logged_in, db):
     assert f'src="/static/freight.js?v={digest}"' in page
     assert re.search(r'src="/static/(menus|picker|forms)\.js"', page) is None  # never unversioned
     assert logged_in.get(f"/static/freight.js?v={digest}").status_code == 200
+
+
+def test_a_forwarders_own_divisor_wins(logged_in, db):
+    order, sku, _ = big_order(db)
+    from .test_shipments import add_forwarder
+
+    forwarder = db.scalar(select(Supplier).where(Supplier.type == "forwarder")) or add_forwarder(db)
+    page = logged_in.get(f"/suppliers/{forwarder.id}/edit").text
+    assert 'name="divisor_sea"' in page and 'placeholder="6000"' in page
+    form = {"type": "forwarder", "name": forwarder.name, "divisor_sea": "5000", "divisor_air": ""}
+    assert logged_in.post(f"/suppliers/{forwarder.id}/edit", data=form, follow_redirects=False).status_code == 303
+    db.expire_all()
+    assert db.get(Supplier, forwarder.id).divisor_overrides == {"sea": 5000}
+    assert freight.divisor_for("sea", db.get(Supplier, forwarder.id)) == 5000 and freight.divisor_for("sea") == 6000
+    bad = logged_in.post(f"/suppliers/{forwarder.id}/edit", data={**form, "divisor_sea": "12"})
+    assert bad.status_code == 400 and "divisor" in bad.text
+    data = refined_form(order, sku, transport_mode="sea", forwarder_id=str(forwarder.id))
+    s = db.get(Shipment, save(logged_in, data))
+    assert s.legs[0].volumetric_divisor == 5000
+    assert '"sea": 5000' in logged_in.get(f"/shipments/new?order_id={order.id}").text

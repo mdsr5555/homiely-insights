@@ -360,6 +360,8 @@ def _form_page(
             "modes": TRANSPORT_MODES,
             "shipping_methods": freight.METHODS,
             "divisors": freight.divisors(),
+            "forwarder_divisors": {str(f.id): f.divisor_overrides for f in db.scalars(select(Supplier).where(
+                Supplier.type == "forwarder", Supplier.volumetric_divisors.is_not(None)))},
             # Pickup / collection address suggestion: the order's supplier (editable).
             "supplier_address": _supplier_address(order),
             "pickup_suggestion": pickup_suggestion(order) if not shipment else "",
@@ -575,7 +577,8 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
             # keeps its divisor, so editing an older shipment never changes its cost by itself.
             values.pop("volumetric_divisor", None)
             if old_leg is None or mode_for_leg != old_method or old_leg.volumetric_divisor is None:
-                values["volumetric_divisor"] = freight.divisor_for(mode_for_leg)
+                leg_forwarder = db.get(Supplier, values["forwarder_id"]) if values.get("forwarder_id") else forwarder
+                values["volumetric_divisor"] = freight.divisor_for(mode_for_leg, leg_forwarder)
         old_leg = existing.get(raw["id"])
         if old_leg and any(t.carton_number is not None for t in old_leg.tracking) and old_leg.status != "received":
             old_sizes = [(c.cartons, c.length_cm, c.width_cm, c.height_cm) for c in old_leg.cartons]

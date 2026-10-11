@@ -28,7 +28,7 @@
 </form>
 {% else %}
 
-<form id="shipment-form" method="post" action="{{ '/shipments/' ~ shipment.id ~ '/edit' if shipment else '/shipments/new' }}" class="grid gap-4 max-w-5xl min-w-0" data-divisors='{{ divisors|tojson }}'>
+<form id="shipment-form" method="post" action="{{ '/shipments/' ~ shipment.id ~ '/edit' if shipment else '/shipments/new' }}" class="grid gap-4 max-w-5xl min-w-0" data-divisors='{{ divisors|tojson }}' data-forwarder-divisors='{{ forwarder_divisors|tojson }}'>
   <input type="hidden" name="form_token" value="{{ form_token() }}">
   <input type="hidden" name="order_id" value="{{ order.id }}">
   <input type="hidden" name="refined_form" value="1">

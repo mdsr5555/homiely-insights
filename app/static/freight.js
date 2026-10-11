@@ -4,12 +4,13 @@
      gross kg      = Σ cartons × kg per carton
      CBM           = Σ cartons × L × W × H cm ÷ 1,000,000
      volumetric kg = Σ cartons × L × W × H ÷ the divisor for the destination's own method
-                     (sea is W/M: 1 CBM = 1,000 kg, divisor 1000)
+                     (or the forwarder's own divisor for that method; sea 6000 by default)
      chargeable kg = the higher of gross and volumetric, unless an agreed weight is typed. */
 (() => {
   const form = document.getElementById('shipment-form');
   if (!form) return;
   const DIVISORS = JSON.parse(form.dataset.divisors || '{}');
+  const OWN = JSON.parse(form.dataset.forwarderDivisors || '{}');  // a forwarder's own divisors
   const round = x => Math.round((x + Number.EPSILON) * 100) / 100;
   const number = el => Number(el?.value || 0);
   const money = x => 'USD ' + x.toFixed(2);
@@ -30,7 +31,8 @@
     const method = legMethod(fields);
     // A saved destination keeps its saved divisor while its method is unchanged.
     if (fields.dataset.divisor && method === fields.dataset.savedMethod) return Number(fields.dataset.divisor);
-    return DIVISORS[method] || DIVISORS.air || 6000;
+    const own = OWN[form.querySelector('[name=forwarder_id]')?.value || ''] || {};
+    return own[method] || DIVISORS[method] || DIVISORS.air || 6000;
   }
 
   function cartons(scope) {
@@ -67,7 +69,7 @@
     show('gross-weight', kg(gross));
     show('cbm', cbm.toFixed(3) + ' m³');
     show('volume-weight', kg(volumetric));
-    show('divisor-note', legMethod(fields) === 'sea' ? 'W/M: 1 m³ = 1,000 kg' : `÷ ${divisor.toLocaleString('en-GB')}`);
+    show('divisor-note', `÷ ${divisor.toLocaleString('en-GB')}`);
     show('calculated-weight', kg(calculated));
     show('freight-result', cost === null ? 'Rate pending' : money(cost));
     const destination = scope.querySelector('[data-leg-destination]');

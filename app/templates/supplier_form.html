@@ -56,6 +56,17 @@
     {{ field("representative_title", "Designation", hint="e.g. Director, Sales Manager.") }}
   </fieldset>
 
+  {# Freight forwarders: their own volumetric divisors (blank = the usual one for that method). #}
+  <fieldset class="sm:col-span-2 grid gap-4 grid-cols-2 sm:grid-cols-4 rounded-lg border border-slate-200 p-3" id="forwarder-divisors" data-forwarder-only>
+    <legend class="px-1 text-sm font-medium text-slate-700">Volumetric divisors (freight forwarders)</legend>
+    {% for method, label in divisor_methods.items() %}
+    <label class="block min-w-0"><span class="text-sm text-slate-600">{{ label }}</span>
+      <input name="divisor_{{ method }}" value="{{ v.get('divisor_' ~ method, '') }}" inputmode="numeric" placeholder="{{ default_divisors[method] }}"
+             class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white tabular-nums"></label>
+    {% endfor %}
+    <span class="col-span-2 sm:col-span-4 block text-xs text-slate-500 -mt-2">Volumetric kg = L × W × H (cm) ÷ divisor. Leave blank for the usual divisor (shown faded). Used for new shipments, and when a destination's method changes.</span>
+  </fieldset>
+
   {# Tags (goods suppliers only): type to search the existing ones, or create a new one. #}
   <div class="sm:col-span-2 min-w-0 relative" id="tags-field">
     <span class="text-sm text-slate-600" id="tags-label">Tags</span>
@@ -91,6 +102,13 @@
 {% endif %}
 
 <script>
+// The divisors only apply to freight forwarders.
+(function () {
+  const box = document.getElementById("forwarder-divisors");
+  const sync = () => { const f = document.querySelector("[data-supplier-type]:checked")?.value === "forwarder"; box.style.display = f ? "" : "none"; };
+  document.querySelectorAll("[data-supplier-type]").forEach((r) => r.addEventListener("change", sync));
+  sync();
+})();
 // A Chinese USCC has 18 characters: say so (it's only a warning, the form still saves).
 (function () {
   const reg = document.getElementById("registration_number");

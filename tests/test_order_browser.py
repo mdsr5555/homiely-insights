@@ -151,9 +151,9 @@ def test_refined_weights_inheritance_and_attributes_desktop_mobile(browser_page,
     assert page.locator('[data-freight-divisor]').count()==0
     leg=page.locator('[data-leg]').first
     method=lambda: leg.locator('[data-freight-method]:checked').input_value()
-    # Sea is W/M: 3 cartons of 60 × 40 × 40 cm = 0.288 m³ = 288 kg, above the 36 kg gross.
+    # Sea ÷ 6000: 3 cartons of 60 × 40 × 40 cm = 0.288 m³ = 48 kg, above the 36 kg gross.
     assert method()=='sea' and leg.locator('[data-cbm]').inner_text()=='0.288 m³'
-    assert leg.locator('[data-freight-override]').input_value()=='288.000'
+    assert leg.locator('[data-freight-override]').input_value()=='48.000'
     # The destination follows the shipment's mode until it's changed by hand: air ÷ 6000.
     page.locator('[name=transport_mode][value=air]').check()
     assert method()=='air' and leg.locator('[data-freight-override]').input_value()=='48.000'

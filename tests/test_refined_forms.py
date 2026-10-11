@@ -67,13 +67,13 @@ def test_pickup_validation_custom_terms_and_percentages(logged_in,db):
     shipment_id=save(logged_in,data)
     db.expire_all();s=db.get(Shipment,shipment_id)
     costs=freight.summary(s)
-    # Sea is W/M: 0.264 m³ = 264 kg, more than the 110 kg gross.
-    assert costs['legs'][0][1].calculated==264 and costs['legs'][0][1].cbm==D('0.264')
-    assert costs['freight']==D('1320.00')
-    assert costs['pickup']==D('132.00') and costs['platform']==D('39.60') and costs['total']==D('1491.60')
-    assert s.pickup_fee==D('132.00') and s.pickup_required is True
+    # Sea ÷ 6000: 0.264 m³ = 44 kg volumetric, less than the 110 kg gross.
+    assert costs['legs'][0][1].calculated==110 and costs['legs'][0][1].cbm==D('0.264')
+    assert costs['freight']==D('550.00')
+    assert costs['pickup']==D('55.00') and costs['platform']==D('16.50') and costs['total']==D('621.50')
+    assert s.pickup_fee==D('55.00') and s.pickup_required is True
     assert s.payment_terms=='30 days after delivery'
-    assert s.legs[0].agreed_chargeable_weight is None and s.legs[0].volumetric_divisor==1000
+    assert s.legs[0].agreed_chargeable_weight is None and s.legs[0].volumetric_divisor==6000
     company(db);db.commit()
     # The agreement waits for the forwarder's details and the destination's address and FC code
     # (the full document is covered in test_freight_agreement).
@@ -102,7 +102,7 @@ def test_pickup_no_and_manual_weight_survive_edit(logged_in,db):
     data['leg-0-shipping_method']=''
     assert logged_in.post(f'/shipments/{shipment_id}/edit',data=data,follow_redirects=False).status_code==303
     db.expire_all();s=db.get(Shipment,shipment_id)
-    assert s.legs[0].shipping_method is None and s.legs[0].volumetric_divisor==1000
+    assert s.legs[0].shipping_method is None and s.legs[0].volumetric_divisor==6000
 
 
 def test_carton_tracking_added_later_and_preserved_on_edit(logged_in,db):

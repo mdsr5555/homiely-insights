@@ -6,6 +6,8 @@ admins can deactivate suppliers; only super admins can delete one (and only if n
 shipment uses it, otherwise deactivate it so old orders keep pointing at it). The server
 enforces all of this.
 """
+import json
+
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import or_, select
@@ -14,7 +16,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.auth import require
 from app.db import get_db
 from app.models import SUPPLIER_TYPES, Supplier, Tag, User
-from app.services import idempotency
+from app.services import freight, idempotency
 from app.services.orders import supplier_in_use, supplier_used_anywhere
 from app.services.tags import SUPPLIER, TagError, chip_class, remove_links, set_tags, tags_with_counts
 from app.templating import flash, templates
@@ -26,6 +28,7 @@ TEXT_FIELDS = ("name", "company", "address", "city", "country", "contact_person"
 # Column sizes (models.Supplier); anything not listed is 200.
 MAX_LENGTHS = {"address": 1000, "city": 100, "country": 100, "email": 320, "phone": 100, "website": 500, "notes": 5000,
                "registration_number": 50}
+DIVISOR_METHODS = {"sea": "Sea", "air": "Air", "rail": "Rail", "truck": "Truck"}  # a forwarder's own divisors
 USCC_LENGTH = 18  # a Chinese business registration number (Unified Social Credit Code)
 
 
@@ -90,6 +93,7 @@ def _form_page(request: Request, db: Session, supplier: Supplier | None, error: 
             "v": values or {},
             "error": error,
             "types": SUPPLIER_TYPES,
+            "divisor_methods": DIVISOR_METHODS, "default_divisors": freight.divisors(),
             # For the tag field's suggestions (with their colours).
             "all_tags": {t.name: chip_class(t.colour) for t, _ in tags_with_counts(db)},
             "timeline": sorted(supplier.activity, key=lambda a: a.id, reverse=True) if supplier else [],
@@ -119,6 +123,17 @@ def _apply(supplier: Supplier, form: dict) -> None:
     for name in TEXT_FIELDS:
         value = (form.get(name) or "").strip()
         setattr(supplier, name, value or None)
+    # Freight forwarders: their own volumetric divisors (blank: the usual one for that method).
+    own = {}
+    if supplier.type == "forwarder":
+        for method in DIVISOR_METHODS:
+            raw = (form.get(f"divisor_{method}") or "").strip().replace(",", "")
+            if not raw:
+                continue
+            if not raw.isdigit() or not 100 <= int(raw) <= 100000:
+                raise ValueError(f"The {DIVISOR_METHODS[method].lower()} divisor must be a whole number from 100 to 100,000 (e.g. 6000).")
+            own[method] = int(raw)
+    supplier.volumetric_divisors = json.dumps(own) if own else None
 
 
 class SupplierForm:
@@ -141,6 +156,10 @@ class SupplierForm:
         registration_number: str = Form(""),
         representative_name: str = Form(""),
         representative_title: str = Form(""),
+        divisor_sea: str = Form(""),
+        divisor_air: str = Form(""),
+        divisor_rail: str = Form(""),
+        divisor_truck: str = Form(""),
         form_token: str = Form(""),
     ):
         self.values = {
@@ -148,7 +167,8 @@ class SupplierForm:
             "country": country, "contact_person": contact_person, "email": email, "phone": phone,
             "website": website, "notes": notes, "tags": [t for t in tags if t.strip()],
             "registration_number": registration_number, "representative_name": representative_name,
-            "representative_title": representative_title,
+            "representative_title": representative_title, "divisor_sea": divisor_sea, "divisor_air": divisor_air,
+            "divisor_rail": divisor_rail, "divisor_truck": divisor_truck,
         }
         self.token = form_token
 
@@ -187,7 +207,8 @@ def _get(db: Session, supplier_id: int) -> Supplier:
 def edit_supplier_page(supplier_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("suppliers.edit"))):
     supplier = _get(db, supplier_id)
     values = {name: getattr(supplier, name) or "" for name in TEXT_FIELDS}
-    values.update(type=supplier.type, active=supplier.active, tags=[t.name for t in supplier.tags])
+    values.update(type=supplier.type, active=supplier.active, tags=[t.name for t in supplier.tags],
+                  **{f"divisor_{m}": str(n) for m, n in supplier.divisor_overrides.items()})
     return _form_page(request, db, supplier, values=values)
 
 
