@@ -397,11 +397,11 @@ def test_masks_and_key_rotation(monkeypatch):
 
 def test_backups_encrypt_hr_and_restores_document_it():
     backup = Path("scripts/backup.sh").read_text(encoding="utf-8")
-    assert "--exclude-schema=hr" in backup and "--exclude=./hr" in backup
+    assert "--exclude-table-data='hr.*'" in backup and "--exclude=./hr" in backup and "-n hr --data-only" in backup
     assert "openssl enc" in backup and "hr.dump.enc" in backup and "hr-files.tar.gz.enc" in backup
     assert "HR data NOT backed up" in backup  # left out (never copied in the clear) without a passphrase
     restore = Path("scripts/restore.sh").read_text(encoding="utf-8")
-    assert "--no-hr" in restore and "openssl enc -d" in restore and "python -m app.hr.schema" in restore
+    assert "--no-hr" in restore and "openssl enc -d" in restore and "python -m app.hr.schema --before-upgrade" in restore and "--data-only --disable-triggers" in restore
     assert "--no-hr" in Path("scripts/refresh_from_prod.sh").read_text(encoding="utf-8")
 
 

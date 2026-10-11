@@ -37,9 +37,10 @@ Stop at any step that doesn't give the expected result.
 | Browser tests (14, not run on GitHub or the server) | 14 passed on a PC with Chrome |
 | eBay buyer data check on dev | none stored |
 
-The 15 skipped tests: 14 browser tests (they need Chrome; run with `BROWSER_TESTS=1`) and
-`test_ebay_postgres.py::test_concurrent_requests_queue_one_operation`, which needs its own
-PostgreSQL database and runs in GitHub's **migrations** job instead (green).
+The skipped tests (18 from 11 October; 15 before): 14 browser tests (they need Chrome; run with
+`BROWSER_TESTS=1`) and 4 PostgreSQL tests that need their own database and run in GitHub's
+**migrations** job instead: `test_ebay_postgres.py` (eBay concurrency) and
+`test_hr_schema_postgres.py` (restoring HR tables, 3 tests).
 
 ## Sync schedule in production and API calls
 
@@ -87,7 +88,10 @@ passphrase (`hr-files.tar.gz.enc`).
 ## Step 2: rehearse on dev with production's data
 
 This copies a **fresh** production backup into dev (asks you to type `YES`) and runs this
-release's 23 database changes on it, exactly as production will:
+release's 23 database changes on it, exactly as production will. (The first rehearsal, on
+11 October, stopped at 0037: the restore created the HR tables before the upgrade. Fixed: a
+backup from before HR now says "Backup from before HR (version 0019): the upgrade creates the
+HR tables." at "Checking the HR tables", and 0037 creates them.)
 
 ```
 /opt/homiely-dev/scripts/deploy.sh dev dev --rehearse
@@ -101,7 +105,7 @@ docker compose exec web alembic current                                   # 0042
 docker compose exec web python -m scripts.catalogue_transfer_dry_run      # what the catalogue transfer did
 docker compose exec web python -m scripts.catalogue_transfer_dry_run --list > /tmp/catalogue-transfer.txt
 docker compose exec web python -m scripts.ebay_privacy_check              # No eBay buyer details stored.
-/opt/homiely-dev/scripts/test.sh dev 2>&1 | tail -30                      # all pass except the 15 skipped
+/opt/homiely-dev/scripts/test.sh dev 2>&1 | tail -30                      # all pass; 18 skipped
 ```
 
 `catalogue_transfer_dry_run` says what production will get: **ADDED** (Amazon listings copied

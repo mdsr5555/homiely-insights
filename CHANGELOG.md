@@ -7,6 +7,10 @@
   hours); scripts/catalogue_transfer_dry_run reports (read-only) what the Master Product
   Catalogue transfer adds, changes and leaves needing mapping; two browser checks updated
   for the 10 October shipment form redesign.
+- Restores of backups from before HR (production's v0.4.1) no longer stop at migration 0037:
+  backups now keep the HR tables' structure (no data) in the main dump, the HR data dump is
+  data only, and the restore checks the HR tables before upgrading (app/hr/schema.py). Tested
+  on PostgreSQL in GitHub's migrations job.
 
 - Profit & Loss: storage costs entered by hand per month (spread over the month, counted with
   Amazon's storage fees; migration 0040, permission storage_costs.edit); Amazon fees shown

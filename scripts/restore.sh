@@ -14,7 +14,7 @@
 # --no-hr (leave HR data out: dev copies of production never get it).
 # HR data is only in the backup encrypted (hr.dump.enc, hr-files.tar.gz.enc); it's decrypted with
 # the passphrase file HR_BACKUP_PASSPHRASE_FILE (default <app dir>/.hr-backup-passphrase). Without
-# HR in the backup, the HR schema is created empty.
+# HR data, the HR tables are left empty.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 usage() { die "Usage: scripts/restore.sh <env> <backup name or path> [--i-understand-prod] [--skip-safety-backup]"; }
@@ -87,7 +87,12 @@ else
 	gunzip -c "$SRC" | compose_in "$APP_DIR" exec -T db psql -U homiely -d insights -v ON_ERROR_STOP=1 -q
 	log "(An old database-only backup: the uploaded files were left as they were.)"
 fi
-# HR data: decrypted here (on the server) and restored, unless left out.
+# The HR tables: normally in the main dump (structure only, at the backup's version); a backup
+# from before HR gets them from the upgrade below (app/hr/schema.py explains the cases).
+log "Checking the HR tables"
+compose_in "$APP_DIR" run --rm --no-deps -T web python -m app.hr.schema --before-upgrade \
+	|| die "The HR tables can't be prepared for this backup (see the message above): nothing was upgraded."
+# HR data: decrypted here (on the server) and loaded into those tables, unless left out.
 if [[ -d $SRC && -f "$SRC/hr.dump.enc" && $RESTORE_HR -eq 1 ]]; then
 	HR_KEY_FILE=$(env_value "$APP_DIR" HR_BACKUP_PASSPHRASE_FILE)
 	HR_KEY_FILE=${HR_KEY_FILE:-$APP_DIR/.hr-backup-passphrase}
@@ -96,7 +101,8 @@ if [[ -d $SRC && -f "$SRC/hr.dump.enc" && $RESTORE_HR -eq 1 ]]; then
 	log "Restoring the HR data (decrypting)"
 	openssl enc -d "${HR_CIPHER[@]}" -pass "file:$HR_KEY_FILE" -in "$SRC/hr.dump.enc" \
 		| compose_in "$APP_DIR" exec -T db sh -c 'cat >/tmp/hr.dump' || die "Couldn't decrypt hr.dump.enc (wrong passphrase?)"
-	compose_in "$APP_DIR" exec -T db pg_restore -U homiely -d insights --no-owner --role=homiely --exit-on-error /tmp/hr.dump
+	compose_in "$APP_DIR" exec -T db pg_restore -U homiely -d insights --no-owner --role=homiely --exit-on-error \
+		--data-only --disable-triggers /tmp/hr.dump
 	compose_in "$APP_DIR" exec -T db rm -f /tmp/hr.dump
 	if [[ -f "$SRC/hr-files.tar.gz.enc" ]]; then
 		openssl enc -d "${HR_CIPHER[@]}" -pass "file:$HR_KEY_FILE" -in "$SRC/hr-files.tar.gz.enc" \
@@ -105,9 +111,6 @@ if [[ -d $SRC && -f "$SRC/hr.dump.enc" && $RESTORE_HR -eq 1 ]]; then
 elif [[ -d $SRC && -f "$SRC/hr.dump.enc" ]]; then
 	log "HR data left out (--no-hr)."
 fi
-log "Making sure the HR schema exists (empty if HR wasn't restored)"
-compose_in "$APP_DIR" run --rm --no-deps -T web python -m app.hr.schema
-
 log "Bringing the database up to this code's version"
 compose_in "$APP_DIR" run --rm --no-deps -T -e ALLOW_DESTRUCTIVE_MIGRATION="${ALLOW_DESTRUCTIVE_MIGRATION:-}" web alembic upgrade head
 

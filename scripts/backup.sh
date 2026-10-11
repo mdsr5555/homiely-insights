@@ -6,7 +6,8 @@
 # Writes /opt/backups/<env>/<YYYY-MM-DD_HHMMSS>/ with db.dump, uploads.tar.gz and SHA256SUMS,
 # plus the HR data (the "hr" schema and HR files) only as encrypted files, hr.dump.enc and
 # hr-files.tar.gz.enc (AES-256, passphrase from HR_BACKUP_PASSPHRASE_FILE, by default
-# <app dir>/.hr-backup-passphrase). db.dump and uploads.tar.gz never contain HR data. Without the
+# <app dir>/.hr-backup-passphrase). db.dump and uploads.tar.gz never contain HR data (db.dump
+# keeps only the HR tables' structure, empty, so a restore has them at the backup's version). Without the
 # passphrase file HR is left out (never copied unencrypted) and the super admins are emailed.
 # Then (if the environment's .env has BACKUP_REMOTE, production's does) copies it off-site with
 # rclone, e.g. to Google Drive. Keeps the newest backup of each of the last 14 days and of each
@@ -72,7 +73,7 @@ write_attempt null ""
 mkdir -p "$TMP"
 
 # Database: custom format (compressed; pg_restore can restore all or part of it), without HR.
-compose_in "$APP_DIR" exec -T db pg_dump -U homiely -d insights -Fc -Z 6 --exclude-schema=hr >"$TMP/db.dump" \
+compose_in "$APP_DIR" exec -T db pg_dump -U homiely -d insights -Fc -Z 6 --exclude-table-data='hr.*' >"$TMP/db.dump" \
 	|| fail "pg_dump failed (is the database running?)"
 compose_in "$APP_DIR" exec -T db pg_restore --list <"$TMP/db.dump" >/dev/null \
 	|| fail "the database dump can't be read back"
@@ -93,7 +94,7 @@ HR_CIPHER=(-aes-256-cbc -pbkdf2 -iter 600000 -salt)
 if compose_in "$APP_DIR" exec -T db psql -U homiely -d insights -tAc \
 	"SELECT 1 FROM information_schema.schemata WHERE schema_name = 'hr'" | grep -q 1; then
 	if [[ -s $HR_KEY_FILE ]]; then
-		compose_in "$APP_DIR" exec -T db pg_dump -U homiely -d insights -Fc -Z 6 -n hr \
+		compose_in "$APP_DIR" exec -T db pg_dump -U homiely -d insights -Fc -Z 6 -n hr --data-only \
 			| openssl enc "${HR_CIPHER[@]}" -pass "file:$HR_KEY_FILE" -out "$TMP/hr.dump.enc" \
 			|| fail "the encrypted HR dump failed"
 		openssl enc -d "${HR_CIPHER[@]}" -pass "file:$HR_KEY_FILE" -in "$TMP/hr.dump.enc" \

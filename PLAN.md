@@ -899,11 +899,15 @@ HR_ENCRYPTION_KEY; HR_ENCRYPTION_OLD_KEYS for rotation): only ciphertext in the 
 dumps. HR files (documents, issued letters) are encrypted on disk in HR_UPLOAD_DIR (default
 `<UPLOAD_DIR>/hr`). The screen masks them (NI QQ ** ** ** C, **-**-56, ****5678, **/**/1990);
 Reveal is a logged POST. `hr.access_log` records every view, list, change (field names, never
-sensitive values), reveal, download, payroll and letter action. Backups: the main dump excludes
-schema `hr` and the uploads archive excludes `hr/`; HR is written only as `hr.dump.enc` and
+sensitive values), reveal, download, payroll and letter action. Backups: the main dump keeps the
+`hr` tables' structure but none of their data (--exclude-table-data, since 11 October 2026, so a
+restore has the HR tables at the backup's version) and the uploads archive excludes `hr/`; HR
+data is written only as `hr.dump.enc` (data only) and
 `hr-files.tar.gz.enc` (openssl AES-256-CBC, PBKDF2 600,000 iterations, passphrase from
 HR_BACKUP_PASSPHRASE_FILE). No passphrase: HR is left out and the super admins are alerted.
-Restore decrypts on the server (`--no-hr` to skip); dev refreshes always use `--no-hr`, and
+Restore checks the HR tables first (`python -m app.hr.schema --before-upgrade`: a backup from
+before HR leaves them to migration 0037), then decrypts and loads the HR data (`--no-hr` to skip)
+before upgrading; dev refreshes always use `--no-hr`, and
 sanitize_copy removes any HR rows. **Retention**: leavers are archived. Hard delete (hr_delete):
 archived only, typing the full name, and not before the day after 5 April of the third year
 after the tax year of the last payslip (`employees.deletable_from`), shown on the page.

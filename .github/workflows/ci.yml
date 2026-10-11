@@ -64,10 +64,10 @@ jobs:
         run: alembic downgrade base
       - name: And up again
         run: alembic upgrade head
-      - name: Concurrent eBay requests in an isolated PostgreSQL schema
+      - name: Concurrent eBay requests, and restoring HR tables, on PostgreSQL
         env:
           HOMIELY_TEST_POSTGRES_URL: postgresql+psycopg://homiely:ci-only@localhost:5432/insights
-        run: pytest -q tests/test_ebay_postgres.py
+        run: pytest -q tests/test_ebay_postgres.py tests/test_hr_schema_postgres.py
 
   security:
     name: security
