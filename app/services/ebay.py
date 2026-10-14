@@ -355,6 +355,79 @@ def enqueue(db, account, kind):
     return run,True
 
 
+def order_created(variation):
+    """A placeholder variation made from an order line whose variation wasn't known yet (the
+    listing's variations had no SKU or variation ID to match)."""
+    try:attrs=json.loads(variation.attributes or '{}')
+    except ValueError:return False
+    return isinstance(attrs,dict) and set(attrs)=={'eBay variation ID'}
+
+
+def _specifics(attrs):
+    """Variation specifics compared without case or spacing: {'colour': ['red'], 'pack': ['4']}."""
+    return {str(k).strip().lower():sorted(str(x).strip().lower() for x in (v if isinstance(v,list) else [v]))
+            for k,v in attrs.items() if k!='eBay variation ID'}
+
+
+def line_specifics(data_line):
+    """An order line's variationAspects ([{name, value}]) in the same form."""
+    out={}
+    for aspect in data_line.get('variationAspects') or []:
+        if isinstance(aspect,dict) and aspect.get('name'):out.setdefault(aspect['name'],[]).append(aspect.get('value',''))
+    return _specifics(out)
+
+
+def _variations(db, listing_id):
+    # Queried, not listing.variations: that list can be stale in a session that just added some.
+    return list(db.scalars(select(EbayVariation).where(EbayVariation.listing_id==listing_id).order_by(EbayVariation.id)))
+
+
+def match_variation(db, listing, data_line):
+    """The listing variation an order line sold, or None. Tried in turn: the same SKU, the same
+    eBay variation ID, the same specifics (Colour: Red...), a placeholder with that variation
+    ID, the only variation. A real listing variation is preferred to a placeholder."""
+    sku=data_line.get('sku');legacy=data_line.get('legacyVariationId');aspects=line_specifics(data_line)
+    variations=_variations(db,listing.id)
+    def attrs(v):
+        try:return json.loads(v.attributes or '{}')
+        except ValueError:return None
+    def same_id(v):return not legacy or not v.legacy_variation_id or v.legacy_variation_id==legacy
+    rules=(lambda v:sku and v.sku==sku and same_id(v),
+           lambda v:legacy and v.legacy_variation_id==legacy and not order_created(v),
+           lambda v:aspects and isinstance(attrs(v),dict) and _specifics(attrs(v))==aspects and same_id(v),
+           lambda v:legacy and v.legacy_variation_id==legacy,
+           lambda v:not legacy and not aspects and attrs(v)=={} and len([x for x in variations if x.active])==1)
+    for rule in rules:
+        matches=[v for v in variations if rule(v)]
+        real=[v for v in matches if not order_created(v)]
+        if len(real)==1:return real[0]
+        if len(matches)==1:return matches[0]
+    return None
+
+
+def adopt_placeholders(db, variation):
+    """Once an order shows which listing variation a placeholder stood for (same eBay variation
+    ID), a link made on the placeholder moves to the listing variation, so it's in one place.
+    A different link already on the listing variation is left for a person (the diagnostic
+    lists it)."""
+    if order_created(variation) or not variation.legacy_variation_id:return
+    from app.services import catalogue
+    for stub in [v for v in _variations(db,variation.listing_id) if v.id!=variation.id and order_created(v)
+                 and v.legacy_variation_id==variation.legacy_variation_id]:
+        old=stub.mapping
+        if old is None or old.status!='confirmed':continue
+        mine=variation.mapping
+        if mine is None:
+            mine=EbayMapping(variation_id=variation.id,status='unmapped');db.add(mine);db.flush()
+        if mine.status=='confirmed' and mine.product_id!=old.product_id:continue
+        product_id=old.product_id
+        mine.status,mine.product_id='confirmed',product_id
+        old.status,old.product_id='unmapped',None
+        catalogue.audit(db,'ebay_link_moved',None,None,None,dict(variation_id=stub.id,product_id=product_id),
+                        dict(variation_id=variation.id,product_id=product_id),'The order showed which listing variation the placeholder was.')
+    db.flush()
+
+
 def import_order(db, account, data):
     data=strip_order(data)  # never keep eBay buyer data, whatever the caller passed
     order=db.scalar(select(EbayOrder).where(EbayOrder.account_id==account.id,EbayOrder.order_id==data['orderId']))
@@ -377,18 +450,18 @@ def import_order(db, account, data):
         variation=None
         if item_id:
             listing=db.scalar(select(EbayListing).where(EbayListing.account_id==account.id,EbayListing.item_id==item_id))
-            if listing:
-                matches=[v for v in listing.variations if (data_line.get('sku') and v.sku==data_line['sku'] and (not data_line.get('legacyVariationId') or not v.legacy_variation_id or v.legacy_variation_id==data_line['legacyVariationId'])) or (data_line.get('legacyVariationId') and v.legacy_variation_id==data_line['legacyVariationId']) or (not data_line.get('legacyVariationId') and json.loads(v.attributes)=={} and len([x for x in listing.variations if x.active])==1)]
-                if len(matches)==1:variation=matches[0]
+            if listing:variation=match_variation(db,listing,data_line)
             if variation is None and line.variation_id:
                 previous=db.get(EbayVariation,line.variation_id)
                 if previous and listing and previous.listing_id==listing.id:variation=previous
-            if variation is None and (listing is None or data_line.get('legacyVariationId') or len(listing.variations)<=1):
+            if variation is None and (listing is None or data_line.get('legacyVariationId') or len(_variations(db,listing.id))<=1):
                 attrs={'eBay variation ID':data_line['legacyVariationId']} if data_line.get('legacyVariationId') else {}
                 _,variations=upsert_listing(db,account,dict(item_id=item_id,title=data_line.get('title','') if listing is None else listing.title,marketplace=data_line.get('listingMarketplaceId','EBAY_GB'),variations=[dict(sku=data_line.get('sku'),attributes=attrs)]),synced=False)
                 variation=variations[0]
         line.variation_id=variation.id if variation else None
-        if variation and data_line.get('legacyVariationId'):variation.legacy_variation_id=data_line['legacyVariationId']
+        if variation and data_line.get('legacyVariationId'):
+            variation.legacy_variation_id=data_line['legacyVariationId']
+            adopt_placeholders(db,variation)
         line.marketplace=data_line.get('listingMarketplaceId','EBAY_GB')
         cost=data_line.get('lineItemCost') or {}
         try:line.price=Decimal(cost['value']) if cost.get('value') not in (None,'') else None
@@ -417,6 +490,10 @@ def import_order(db, account, data):
         else:previous.ambiguous=True
     db.flush()
 
+RESYNC = 'resync'
+RESYNC_DAYS = 400  # a little over the Stock page's longest period (1 year)
+
+
 def sync(db, run, client=None):
     account=db.get(EbayAccount,run.account_id)
     now=datetime.now(UTC);run.status='running';db.commit()
@@ -443,7 +520,18 @@ def sync(db, run, client=None):
                     for v in row.variations:v.active=False
                     summary['updated']+=1
             db.flush();restore_reset_references(db,account.id)
+            from app.services import ebay_links
+            ebay_links.consolidate(db,apply=True)  # catalogue links waiting for this listing
             account.listings_synced_at=now
+        elif run.kind==RESYNC:
+            # Re-read recent orders by creation date (e.g. after a matching fix) so their lines
+            # land on the right variation. Coverage isn't changed; resumes from its checkpoint.
+            start=utc(datetime.fromisoformat(run.checkpoint)) if run.checkpoint else now-timedelta(days=RESYNC_DAYS)
+            while start<now:
+                end=min(start+timedelta(days=30),now)
+                for order in client.orders(start,end):
+                    import_order(db,account,order);run.records+=1;summary['updated']+=1
+                run.checkpoint=end.isoformat();run.summary=json.dumps(summary);db.commit();start=end
         else:
             earliest=now.replace(year=now.year-2) if not (now.month==2 and now.day==29) else now.replace(year=now.year-2,day=28)
             earliest+=timedelta(minutes=5)  # remain inside the API retention limit as time advances
@@ -490,63 +578,132 @@ def _accounts(db):
 def product_links(db, accounts):
     """eBay variation -> master product, and the variations marked Not tracked.
 
-    A variation is linked by its synced eBay mapping (Products -> eBay), or else by a confirmed
-    manual eBay link on the catalogue (Products -> Catalogue: item ID, with the variation ID or
-    SKU when the item has several variations). Unlinked variations never block anything: their
-    sales are simply left out of product figures (see unlinked())."""
-    from app.models import MarketplaceListing
-
+    One store: the eBay links (ebay_product_mappings), made on Products -> eBay or on a master
+    product's page. Unlinked variations never block anything: their sales are simply left out of
+    product figures (see unlinked())."""
     account_ids=[a.id for a in accounts] or [-1]
-    variations=list(db.execute(select(EbayVariation.id,EbayListing.item_id,EbayVariation.sku,EbayVariation.legacy_variation_id,
-        EbayMapping.status,EbayMapping.product_id).join(EbayListing).outerjoin(EbayMapping,EbayMapping.variation_id==EbayVariation.id)
-        .where(EbayListing.account_id.in_(account_ids))))
-    manual={}
-    for link in db.scalars(select(MarketplaceListing).where(MarketplaceListing.provider=='ebay',MarketplaceListing.mapping_status=='confirmed',
-                                                            MarketplaceListing.variant_id.is_not(None))):
-        manual.setdefault(link.listing_identifier or '',[]).append(link)
-    per_item={}
-    for row in variations:per_item[row.item_id]=per_item.get(row.item_id,0)+1
     links,not_tracked={},set()
-    for row in variations:
-        if row.status=='confirmed' and row.product_id:
-            links[row.id]=row.product_id;continue
-        if row.status==NOT_TRACKED:
-            not_tracked.add(row.id);continue
-        candidates=manual.get(row.item_id,[])
-        exact=[l for l in candidates if (l.variation_identifier and l.variation_identifier==(row.legacy_variation_id or ''))
-               or (l.marketplace_sku and row.sku and l.marketplace_sku==row.sku)]
-        chosen={l.variant_id for l in exact} or ({l.variant_id for l in candidates} if per_item[row.item_id]==1 else set())
-        if len(chosen)==1:links[row.id]=next(iter(chosen))
+    for variation_id,status,product_id in db.execute(select(EbayMapping.variation_id,EbayMapping.status,EbayMapping.product_id)
+            .join(EbayVariation,EbayVariation.id==EbayMapping.variation_id).join(EbayListing).where(EbayListing.account_id.in_(account_ids))):
+        if status=='confirmed' and product_id:links[variation_id]=product_id
+        elif status==NOT_TRACKED:not_tracked.add(variation_id)
     return links,not_tracked
 
 
+def variation_label(variation):
+    """How a variation is shown: its specifics (Colour: Red, Pack: 4), else SKU or variation ID."""
+    try:attrs=json.loads(variation.attributes or '{}')
+    except ValueError:attrs={}
+    specifics=', '.join(f"{k}: {'/'.join(map(str,v)) if isinstance(v,list) else v}" for k,v in sorted(attrs.items()) if k!='eBay variation ID')
+    if specifics:return specifics
+    if variation.sku:return 'SKU '+variation.sku
+    if variation.legacy_variation_id:return 'eBay variation ID '+variation.legacy_variation_id
+    return 'Single listing'
+
+
+def _history(accounts):
+    """(where the synced sales history starts, how far it runs, accounts with history)."""
+    synced=[a for a in accounts if a.coverage_start and a.coverage_end]
+    if not synced:return None,None,[]
+    return max(utc(a.coverage_start) for a in synced),min(utc(a.coverage_end) for a in synced),synced
+
+
+def _sales_rows(db, accounts, boundary, days):
+    return list(db.execute(select(EbayOrderLine,EbayOrder.order_date).join(EbayOrder).where(EbayOrderLine.marketplace=='EBAY_GB',
+        EbayOrder.account_id.in_([a.id for a in accounts] or [-1]),EbayOrder.order_date>=boundary-timedelta(days=days),EbayOrder.order_date<boundary)))
+
+
 def sales(db, product_ids, today, periods):
-    """Net eBay units per master product and period (UK site). A linked product's figures show
-    whatever other listings are unlinked; None means not linked to eBay, not fully synced, or
-    with sales still needing reconciliation (a warning says which)."""
+    """Net eBay units per master product and period (UK site), from the eBay links. Figures run to
+    the last sales sync (a note says when that's before today) and include sales whose refund or
+    cancellation is still to confirm (counted as sold, with a note). None means the product isn't
+    linked to eBay, or the period starts before the synced history does."""
     result={p:{days:None for days in periods} for p in product_ids}
     try:accounts=_accounts(db)
     except EbayError:return result,'eBay secure configuration needs attention. Ask an administrator to open eBay setup.'
     if not accounts:return result, 'eBay not synced. Connect an account and import sales.'
+    history_start,through,synced=_history(accounts)
+    if not synced:return result,'eBay sales not synced yet: use Sync Sales on Products -> eBay.'
     links,_=product_links(db,accounts)
     linked_products=set(links.values())
     boundary=datetime.combine(today+timedelta(days=1),datetime.min.time(),tzinfo=UTC)
-    rows=list(db.execute(select(EbayOrderLine,EbayOrder.order_date).join(EbayOrder).where(EbayOrderLine.marketplace=='EBAY_GB',
-        EbayOrder.account_id.in_([a.id for a in accounts]),EbayOrder.order_date>=boundary-timedelta(days=max(periods)),EbayOrder.order_date<boundary)))
+    rows=_sales_rows(db,synced,boundary,max(periods))
     warnings=set()
+    if len(synced)<len(accounts):warnings.add("An eBay account has no synced sales yet: its sales aren't included.")
+    if through<boundary-timedelta(days=1):
+        warnings.add(f"eBay figures run to the last sales sync ({through:%d %b %Y %H:%M} UTC): newer sales aren't included yet.")
+    elif any(a.status!='connected' for a in synced):warnings.add('An eBay account needs reconnecting: figures run to its last sync.')
+    ambiguous=set()
     for days in periods:
         start=boundary-timedelta(days=days)
-        # Current day can be partial up to the latest successful sync, stated in the UI.
-        complete=all(a.status=='connected' and a.coverage_start and utc(a.coverage_start)<=start and a.sales_synced_at and a.coverage_end and utc(a.coverage_end)>=boundary-timedelta(days=1) for a in accounts)
-        if not complete:warnings.add('Some eBay periods are not fully synced; current-day totals are through the last successful sync.')
+        if history_start>start:
+            warnings.add(f"eBay sales history starts {history_start:%d %b %Y}: longer periods aren't shown.")
+            continue
+        if through<=start:continue  # nothing synced in this period yet (the note above says to when)
         for product in product_ids:
-            if product not in linked_products or not complete:continue
+            if product not in linked_products:continue
             relevant=[line for line,day in rows if links.get(line.variation_id)==product and utc(day)>=start]
-            if any(line.ambiguous for line in relevant):
-                warnings.add('Refund or cancellation quantities require reconciliation; affected totals are unavailable.')
-                continue
+            ambiguous.update(line.id for line in relevant if line.ambiguous)
             result[product][days]=sum(line.net for line in relevant)
+    if ambiguous:
+        warnings.add(f"{len(ambiguous)} eBay sale{'s have' if len(ambiguous)!=1 else ' has'} a refund or cancellation to confirm on Products -> eBay: counted as sold until then.")
     return result,' '.join(sorted(warnings))
+
+
+def explain(db, product_id, today, periods):
+    """What scripts/ebay_sales_diagnostic.py prints for one master product: its eBay links, and per
+    period every eBay order line that could be its, counted or not and why. Order and listing
+    references only: no buyer data is stored, so none can be shown."""
+    from app.models import ProductVariant
+    product=db.get(ProductVariant,product_id)
+    every=list(db.scalars(select(EbayAccount).order_by(EbayAccount.id)))
+    try:in_use={a.id for a in _accounts(db)}
+    except EbayError:in_use=set()
+    links,not_tracked=product_links(db,every)
+    mine={v for v,p in links.items() if p==product_id}
+    listing_ids=set(db.scalars(select(EbayVariation.listing_id).where(EbayVariation.id.in_(mine or {-1}))))
+    sku=product.master_sku if product else ''
+    related=set(db.scalars(select(EbayVariation.id).join(EbayListing).where(or_(EbayVariation.listing_id.in_(listing_ids or {-1}),
+        func.upper(EbayVariation.sku)==sku,func.upper(EbayListing.sku)==sku))))|mine
+    boundary=datetime.combine(today+timedelta(days=1),datetime.min.time(),tzinfo=UTC)
+    rows=list(db.execute(select(EbayOrderLine,EbayOrder,EbayVariation,EbayListing).join(EbayOrder)
+        .join(EbayVariation,EbayVariation.id==EbayOrderLine.variation_id).join(EbayListing,EbayListing.id==EbayVariation.listing_id)
+        .where(EbayOrderLine.variation_id.in_(related or {-1}),EbayOrder.order_date>=boundary-timedelta(days=max(periods)),EbayOrder.order_date<boundary)
+        .order_by(EbayOrder.order_date.desc())))
+    history_start,through,_=_history([a for a in every if a.id in in_use])
+    names={p.id:p.master_sku for p in db.scalars(select(ProductVariant).where(ProductVariant.id.in_(set(links.values()) or {-1})))}
+    def reason(line,order,variation):
+        if order.account_id not in in_use:return "another eBay account or environment, not the one in use"
+        if line.marketplace!='EBAY_GB':return f"sold on {line.marketplace}: only eBay UK counts"
+        if variation.id in not_tracked:return "the variation is marked Not tracked"
+        other=links.get(variation.id)
+        if other and other!=product_id:return f"the variation is linked to {names.get(other,'another product')}"
+        if not other and order_created(variation):
+            return ("the sale didn't match a listing variation, so it sits on a placeholder (eBay variation ID "
+                    f"{variation.legacy_variation_id or '?'}) that isn't linked: re-read orders with --reread")
+        if not other:return "the variation isn't linked to a product"
+        if history_start and utc(order.order_date)<history_start:return "before the synced sales history"
+        if line.net==0:return f"cancelled or refunded ({line.cancelled} cancelled, {line.refunded} refunded)"
+        return ''
+    periods_out={}
+    for days in periods:
+        start=boundary-timedelta(days=days)
+        counted,excluded=[],[]
+        for line,order,variation,listing in rows:
+            if utc(order.order_date)<start:continue
+            entry=dict(order=order.order_id,date=utc(order.order_date),item=listing.item_id,variation=variation_label(variation),
+                       quantity=line.quantity,net=line.net,note='refund or cancellation to confirm (counted as sold)' if line.ambiguous else '')
+            why=reason(line,order,variation)
+            if why:excluded.append({**entry,'reason':why})
+            else:counted.append(entry)
+        periods_out[days]=dict(units=sum(e['net'] for e in counted),counted=counted,excluded=excluded,
+                               shown=history_start is not None and history_start<=start)
+    figures,warning=sales(db,[product_id],today,list(periods))
+    linked=[dict(item=v.listing.item_id,variation=variation_label(v),title=v.listing.title,status=v.listing.status,active=v.active,
+                 placeholder=order_created(v)) for v in db.scalars(select(EbayVariation).where(EbayVariation.id.in_(mine or {-1})))]
+    return dict(product=product,accounts=[dict(id=a.id,name=a.display_name or a.seller_name or f'Account {a.id}',status=a.status,in_use=a.id in in_use,
+                    sales_synced_at=a.sales_synced_at,coverage_start=a.coverage_start,coverage_end=a.coverage_end) for a in every],
+                linked=linked,periods=periods_out,figures=figures[product_id],warning=warning,through=through)
 
 
 def unlinked(db, today, days=365):
