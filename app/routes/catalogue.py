@@ -49,7 +49,9 @@ def page_query(db,q="",category="",status="",marketplace="",sort="updated",page=
         elif status=='not-listed':statement=statement.where(~ProductVariant.listings.any(amazon))
         elif status=='not-available':statement=statement.where(ProductVariant.listings.any(amazon),~active,~inactive)
     # eBay links live in one store (ebay_product_mappings, app/services/ebay_links.py).
-    ebay_linked=ProductVariant.ebay_mappings.any(EbayMapping.status=='confirmed')
+    from app.ebay_models import EbayListing
+    from app.services.ebay_accounts import kept_accounts
+    ebay_linked=ProductVariant.ebay_mappings.any((EbayMapping.status=='confirmed')&EbayMapping.variation.has(EbayVariation.listing.has(EbayListing.account_id.in_(kept_accounts()))))
     if marketplace=='none':statement=statement.where(~ProductVariant.listings.any(MarketplaceListing.provider=='amazon'),~ebay_linked)
     elif marketplace=='ebay':statement=statement.where(ebay_linked)
     elif marketplace:statement=statement.where(ProductVariant.listings.any(MarketplaceListing.provider==marketplace))
@@ -271,6 +273,7 @@ async def visibility(variant_id:int,request:Request,db:Session=Depends(get_db),u
     return RedirectResponse(result,303)
 
 
+UNKNOWN_REGIONS={'','UNKNOWN','N/A'}
 AMAZON_DOMAINS={'UK':'co.uk','GB':'co.uk','DE':'de','FR':'fr','IT':'it','ES':'es','NL':'nl','SE':'se','PL':'pl','BE':'com.be','IE':'ie','US':'com'}
 
 
@@ -279,7 +282,8 @@ def ebay_choices(db,q=''):
     says where it's linked). The same store as Products -> eBay."""
     from app.ebay_models import EbayListing
     from app.services import ebay
-    statement=select(EbayVariation).join(EbayListing).outerjoin(EbayMapping).where(or_(EbayMapping.status.is_(None),EbayMapping.status!=ebay.NOT_TRACKED))
+    from app.services.ebay_accounts import kept_accounts
+    statement=select(EbayVariation).join(EbayListing).outerjoin(EbayMapping).where(EbayListing.account_id.in_(kept_accounts()),or_(EbayMapping.status.is_(None),EbayMapping.status!=ebay.NOT_TRACKED))
     if q:statement=statement.where(or_(EbayListing.item_id.icontains(q,autoescape=True),EbayListing.title.icontains(q,autoescape=True),EbayVariation.sku.icontains(q,autoescape=True),EbayVariation.attributes.icontains(q,autoescape=True)))
     return list(db.scalars(statement.options(selectinload(EbayVariation.listing),selectinload(EbayVariation.mapping).selectinload(EbayMapping.product))
         .order_by(EbayMapping.product_id.is_not(None),EbayListing.status!='active',EbayListing.item_id,EbayVariation.id).limit(50)))
@@ -391,9 +395,22 @@ def product_details(variant_id:int,request:Request,db:Session=Depends(get_db)):
     history=db.scalars(select(ProductMappingHistory).where(or_(ProductMappingHistory.variant_id==row.id,ProductMappingHistory.listing_id.in_([l.id for l in row.listings]),ProductMappingHistory.listing_id.in_(historical_listings))).order_by(ProductMappingHistory.id.desc()).limit(100)).all()
     from app.services import ebay, ebay_links
     # Every link, from the one store per marketplace: Amazon listings, and eBay links.
-    ebay_linked=sorted((m.variation for m in row.ebay_mappings if m.status=='confirmed'),key=lambda v:(v.listing.status!='active',v.listing.item_id,v.id))
+    from app.services.ebay_accounts import REPLACED
+    from app.ebay_models import EbayAccount
+    replaced=set(db.scalars(select(EbayAccount.id).where(EbayAccount.status==REPLACED)))
+    shown={}
+    for m in row.ebay_mappings:  # one entry per listing variation, even if recorded under two connections
+        v=m.variation
+        if m.status=='confirmed' and v.listing.account_id not in replaced:shown.setdefault((v.listing.item_id,v.identity),v)
+    ebay_linked=sorted(shown.values(),key=lambda v:(v.listing.status!='active',v.listing.item_id,v.id))
+    # Amazon: an older record without a region (merged before regions were recorded) is the
+    # same listing as its regional twin: shown once.
+    amazon=[l for l in row.listings if l.provider=='amazon']
+    regional={(l.seller_account,l.marketplace_sku,l.listing_identifier) for l in amazon if (l.region or '').upper() not in UNKNOWN_REGIONS}
+    amazon_shown=[l for l in amazon if (l.region or '').upper() not in UNKNOWN_REGIONS or (l.seller_account,l.marketplace_sku,l.listing_identifier) not in regional]
+    amazon_older={(l.seller_account,l.marketplace_sku,l.listing_identifier) for l in amazon if l not in amazon_shown}
     return templates.TemplateResponse(request,'catalogue_detail.html',dict(p=row,skus=skus,stock=stock,storage=storage_units(db,ids),shipments=shipments,history=history,attributes=json.loads(row.attributes),
-        ebay_linked=ebay_linked,ebay_waiting=ebay_links.catalogue_links(db,row.id),variation_label=ebay.variation_label,amazon_domains=AMAZON_DOMAINS))
+        ebay_linked=ebay_linked,ebay_waiting=ebay_links.catalogue_links(db,row.id),amazon_shown=amazon_shown,amazon_older=amazon_older,unknown_regions=UNKNOWN_REGIONS,variation_label=ebay.variation_label,amazon_domains=AMAZON_DOMAINS))
 
 
 @router.post('/{variant_id}/restore')

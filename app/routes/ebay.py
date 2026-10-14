@@ -14,6 +14,7 @@ from app.db import get_db
 from app.ebay_models import EbayAccount, EbayListing, EbayVariation, EbayMapping, EbaySyncRun, EbayOrderLine, EbayConfiguration
 from app.models import ProductVariant
 from app.services import ebay as service, catalogue, ebay_links, idempotency, manual_sync
+from app.services.ebay_accounts import REPLACED, kept_accounts
 from app.templating import templates, flash
 
 router=APIRouter(prefix='/ebay',dependencies=[Depends(require('products.view'))])
@@ -84,7 +85,7 @@ def disconnect(request:Request,account_id:int,form_token:str=Form(''),db:Session
 def _filtered(db,q='',linked='',status='active'):
     """The eBay page's variations for these filters. Linked: by its eBay link (one store, also
     written from a product's page). Unlinked: not linked, and not marked Not tracked."""
-    statement=select(EbayVariation).join(EbayListing).outerjoin(EbayMapping)
+    statement=select(EbayVariation).join(EbayListing).outerjoin(EbayMapping).where(EbayListing.account_id.in_(kept_accounts()))  # not replaced connections
     if q:statement=statement.where(or_(EbayListing.item_id.icontains(q,autoescape=True),EbayListing.title.icontains(q,autoescape=True),EbayVariation.sku.icontains(q,autoescape=True),EbayVariation.attributes.icontains(q,autoescape=True)))
     if linked=='yes':statement=statement.where(EbayMapping.product_id.is_not(None))
     elif linked=='no':statement=statement.where(EbayMapping.product_id.is_(None),or_(EbayMapping.status.is_(None),EbayMapping.status!=service.NOT_TRACKED))
@@ -115,7 +116,7 @@ def page(request:Request,q:str='',linked:str|None=None,status:str='active',page:
         pending={(r.account_id,r.kind) for r in db.scalars(select(EbaySyncRun).where(EbaySyncRun.status.in_(['queued','running'])))},
         runs=list(db.scalars(select(EbaySyncRun).order_by(EbaySyncRun.id.desc()).limit(10))),
         summaries={r.id:json.loads(r.summary or '{}') for r in db.scalars(select(EbaySyncRun).where(EbaySyncRun.summary.is_not(None)).order_by(EbaySyncRun.id.desc()).limit(10))},
-        mapped=db.scalar(select(func.count()).select_from(EbayMapping).join(EbayVariation).join(EbayListing).where(EbayListing.status=='active',EbayVariation.active.is_(True),EbayMapping.product_id.is_not(None))),
+        mapped=db.scalar(select(func.count()).select_from(EbayMapping).join(EbayVariation).join(EbayListing).where(EbayListing.account_id.in_(kept_accounts()),EbayListing.status=='active',EbayVariation.active.is_(True),EbayMapping.product_id.is_not(None))),
         unlinked_summary=service.unlinked(db,datetime.now(UTC).date()) if configured else dict(listings=0,units=0,not_tracked=0),
         ambiguous=list(db.scalars(select(EbayOrderLine).where(EbayOrderLine.ambiguous.is_(True)).options(selectinload(EbayOrderLine.order)).limit(25))),
         products=list(db.scalars(select(ProductVariant).where(ProductVariant.status!='archived').order_by(ProductVariant.master_sku)))))
@@ -129,6 +130,7 @@ def connect(request:Request,account_id:int=Form(0),same_seller:bool=Form(False),
     if account_id:
         account=db.get(EbayAccount,account_id)
         if account is None:raise HTTPException(404)
+        if account.status==REPLACED:raise HTTPException(400,'This connection was combined into another: reconnect that one.')
         if not same_seller:raise HTTPException(400,'Confirm you will authorise the same seller to preserve its history.')
         if account.environment!=config.ebay_environment:raise HTTPException(400,'Reconnect using the original account environment.')
     elif db.scalar(select(EbayAccount.id).limit(1)) and not new_seller:

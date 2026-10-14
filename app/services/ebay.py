@@ -499,6 +499,11 @@ def sync(db, run, client=None):
     now=datetime.now(UTC);run.status='running';db.commit()
     try:
         client=client or Client(db,account)
+        from app.services import ebay_accounts
+        def not_twice():
+            try:ebay_accounts.check_not_duplicate(db,account)
+            except ebay_accounts.SameSellerError as exc:raise EbayError(str(exc)) from None
+        if run.kind!='listings':not_twice()  # before importing any order
         summary=json.loads(run.summary) if run.summary else dict(added=0,updated=0,unchanged=0,failed=0)
         summary['failed']=0
         if run.kind=='listings':
@@ -514,6 +519,7 @@ def sync(db, run, client=None):
                 # Completed items survive a later page failure. Unseen listings
                 # are only made inactive after the complete snapshot succeeds.
                 run.summary=json.dumps(summary);db.commit()
+            not_twice()  # the same seller as another connection: stop before changing anything else
             for row in db.scalars(select(EbayListing).where(EbayListing.account_id==account.id,EbayListing.status=='active')):
                 if row.id not in seen:
                     row.status='inactive'
@@ -571,8 +577,25 @@ NOT_TRACKED = 'not_tracked'  # an eBay listing we never link (discontinued, eBay
 
 
 def _accounts(db):
+    """The connections figures use: this keyset's environment, not replaced by another
+    (app/services/ebay_accounts.py), the most recently synced first."""
     environment=configuration(db).ebay_environment
-    return list(db.scalars(select(EbayAccount).where(EbayAccount.environment==environment)))
+    rows=db.scalars(select(EbayAccount).where(EbayAccount.environment==environment,EbayAccount.status!='replaced'))
+    return sorted(rows,key=lambda a:(a.status=='connected',utc(a.sales_synced_at) if a.sales_synced_at else datetime.min.replace(tzinfo=UTC),-a.id),reverse=True)
+
+
+def _once(rows, links, accounts):
+    """Each eBay order line once, even if the same seller is connected twice and both
+    connections imported it: the linked copy, else the most recently synced connection's.
+    rows are (line, order_date, order reference, account id)."""
+    rank={a.id:n for n,a in enumerate(accounts)}
+    best={}
+    for row in rows:
+        line,_,reference,account_id=row
+        score=(line.variation_id in links,-rank.get(account_id,len(rank)))
+        key=(reference,line.line_id)
+        if key not in best or score>best[key][0]:best[key]=(score,row)
+    return [row for _,row in best.values()]
 
 
 def product_links(db, accounts):
@@ -608,9 +631,9 @@ def _history(accounts):
     return max(utc(a.coverage_start) for a in synced),min(utc(a.coverage_end) for a in synced),synced
 
 
-def _sales_rows(db, accounts, boundary, days):
-    return list(db.execute(select(EbayOrderLine,EbayOrder.order_date).join(EbayOrder).where(EbayOrderLine.marketplace=='EBAY_GB',
-        EbayOrder.account_id.in_([a.id for a in accounts] or [-1]),EbayOrder.order_date>=boundary-timedelta(days=days),EbayOrder.order_date<boundary)))
+def _sales_rows(db, accounts, boundary, days, links):
+    return _once(db.execute(select(EbayOrderLine,EbayOrder.order_date,EbayOrder.order_id,EbayOrder.account_id).join(EbayOrder).where(EbayOrderLine.marketplace=='EBAY_GB',
+        EbayOrder.account_id.in_([a.id for a in accounts] or [-1]),EbayOrder.order_date>=boundary-timedelta(days=days),EbayOrder.order_date<boundary)),links,accounts)
 
 
 def sales(db, product_ids, today, periods):
@@ -627,7 +650,7 @@ def sales(db, product_ids, today, periods):
     links,_=product_links(db,accounts)
     linked_products=set(links.values())
     boundary=datetime.combine(today+timedelta(days=1),datetime.min.time(),tzinfo=UTC)
-    rows=_sales_rows(db,synced,boundary,max(periods))
+    rows=_sales_rows(db,synced,boundary,max(periods),links)
     warnings=set()
     if len(synced)<len(accounts):warnings.add("An eBay account has no synced sales yet: its sales aren't included.")
     if through<boundary-timedelta(days=1):
@@ -642,7 +665,7 @@ def sales(db, product_ids, today, periods):
         if through<=start:continue  # nothing synced in this period yet (the note above says to when)
         for product in product_ids:
             if product not in linked_products:continue
-            relevant=[line for line,day in rows if links.get(line.variation_id)==product and utc(day)>=start]
+            relevant=[line for line,day,_,_ in rows if links.get(line.variation_id)==product and utc(day)>=start]
             ambiguous.update(line.id for line in relevant if line.ambiguous)
             result[product][days]=sum(line.net for line in relevant)
     if ambiguous:
@@ -657,8 +680,9 @@ def explain(db, product_id, today, periods):
     from app.models import ProductVariant
     product=db.get(ProductVariant,product_id)
     every=list(db.scalars(select(EbayAccount).order_by(EbayAccount.id)))
-    try:in_use={a.id for a in _accounts(db)}
-    except EbayError:in_use=set()
+    try:using=_accounts(db)
+    except EbayError:using=[]
+    in_use={a.id for a in using}
     links,not_tracked=product_links(db,every)
     mine={v for v,p in links.items() if p==product_id}
     listing_ids=set(db.scalars(select(EbayVariation.listing_id).where(EbayVariation.id.in_(mine or {-1}))))
@@ -672,8 +696,11 @@ def explain(db, product_id, today, periods):
         .order_by(EbayOrder.order_date.desc())))
     history_start,through,_=_history([a for a in every if a.id in in_use])
     names={p.id:p.master_sku for p in db.scalars(select(ProductVariant).where(ProductVariant.id.in_(set(links.values()) or {-1})))}
+    kept={row[0].id for row in _once([(line,order.order_date,order.order_id,order.account_id) for line,order,_,_ in rows if order.account_id in in_use],
+                                     product_links(db,using)[0],using)}
     def reason(line,order,variation):
-        if order.account_id not in in_use:return "another eBay account or environment, not the one in use"
+        if order.account_id not in in_use:return "another eBay connection or environment, not one in use (e.g. replaced)"
+        if line.id not in kept:return "the same eBay order is on another connection of this seller: counted once"
         if line.marketplace!='EBAY_GB':return f"sold on {line.marketplace}: only eBay UK counts"
         if variation.id in not_tracked:return "the variation is marked Not tracked"
         other=links.get(variation.id)
@@ -700,7 +727,8 @@ def explain(db, product_id, today, periods):
                                shown=history_start is not None and history_start<=start)
     figures,warning=sales(db,[product_id],today,list(periods))
     linked=[dict(item=v.listing.item_id,variation=variation_label(v),title=v.listing.title,status=v.listing.status,active=v.active,
-                 placeholder=order_created(v)) for v in db.scalars(select(EbayVariation).where(EbayVariation.id.in_(mine or {-1})))]
+                 placeholder=order_created(v),account=v.listing.account_id) for v in db.scalars(select(EbayVariation).join(EbayListing)
+                 .where(EbayVariation.id.in_(mine or {-1}),EbayListing.account_id.in_(in_use or {-1})))]
     return dict(product=product,accounts=[dict(id=a.id,name=a.display_name or a.seller_name or f'Account {a.id}',status=a.status,in_use=a.id in in_use,
                     sales_synced_at=a.sales_synced_at,coverage_start=a.coverage_start,coverage_end=a.coverage_end) for a in every],
                 linked=linked,periods=periods_out,figures=figures[product_id],warning=warning,through=through)
@@ -719,10 +747,10 @@ def unlinked(db, today, days=365):
         or_(EbayVariation.active.is_(True),EbayVariation.id.in_(select(EbayOrderLine.variation_id).where(EbayOrderLine.variation_id.is_not(None)))))))
     open_ids=candidates-set(links)-not_tracked
     boundary=datetime.combine(today+timedelta(days=1),datetime.min.time(),tzinfo=UTC)
-    units=sum(line.net for line,_ in db.execute(select(EbayOrderLine,EbayOrder.order_date).join(EbayOrder).where(
-        EbayOrder.account_id.in_(account_ids),EbayOrderLine.marketplace=='EBAY_GB',EbayOrder.order_date>=boundary-timedelta(days=days),
-        EbayOrder.order_date<boundary,or_(EbayOrderLine.variation_id.is_(None),EbayOrderLine.variation_id.in_(open_ids or {-1})))))
-    return dict(listings=len(open_ids),units=units,not_tracked=len(not_tracked))
+    units=sum(line.net for line,_,_,_ in _sales_rows(db,accounts,boundary,days,links) if line.variation_id is None or line.variation_id in open_ids)
+    # The same listing under two connections is one listing.
+    listings=len(set(db.execute(select(EbayListing.item_id,EbayVariation.identity).join(EbayListing).where(EbayVariation.id.in_(open_ids or {-1})))))
+    return dict(listings=listings,units=units,not_tracked=len(not_tracked))
 
 
 def set_tracking(db, variation_ids, tracked, user, reason=''):

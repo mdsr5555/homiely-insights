@@ -132,7 +132,9 @@ def find_variation(db: Session, item_id: str, variation_id: str = "", sku: str =
 
     accounts = _accounts(db) if accounts is None else accounts
     item, wanted_id, wanted_sku = (item_id or "").strip(), (variation_id or "").strip(), (sku or "").strip()
-    listings = list(db.scalars(select(EbayListing).where(EbayListing.item_id == item)))
+    from app.services.ebay_accounts import kept_accounts
+
+    listings = list(db.scalars(select(EbayListing).where(EbayListing.item_id == item, EbayListing.account_id.in_(kept_accounts()))))
     if len(listings) > 1:
         return None, "the item is in more than one eBay account"
     listing = listings[0] if listings else None
