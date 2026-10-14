@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- **Shipment form:**
+  - **Look:** the same as the order's Move to production form (cards, plain section titles,
+    fields, buttons); the numbered badges are gone.
+  - **Summary:** at the bottom of Carton distribution (carton types, cartons, units per SKU "of"
+    the units in this shipment, gross weight, CBM). The chargeable weight is shown with each
+    destination and in the Freight cost and payment summary. The bar at the top is gone.
+  - **Errors only on Save:** while typing, hints are neutral ("140 of 150", "15 of 37 left").
+    Save lists every problem at the top, each linking to its field; a field filled in wrongly
+    says so when you leave it.
+  - **Fixed:** "N cartons of type A not yet allocated" stayed after the cartons were allocated.
+    It was a browser validity message on the carton type's own field, which was only cleared
+    when that same field changed. The packing checks now run on Save, and their list rebuilds
+    on every change after that.
+- **Mixed cartons:** a carton type's SKU can be **Mixed SKUs**, with what one carton holds
+  (SKU and units, + Add SKU), e.g. "C · Mixed (10× RUG-FF-WH-L + 10× RUG-FF-GR-L) · 40×40×60".
+  - Each SKU's units count towards its total and each destination's units.
+  - They're shown on the shipment page, in the Freight Forwarder Agreement's packing list, in
+    Asana and in the activity log.
+  - Migration 0049 (shipment_carton_items).
+
 - **The New / Edit shipment form is built around a carton packing list.** Five numbered
   sections: 1 Basics, 2 Transport, 3 Carton distribution, 4 Destinations, 5 Freight cost and
   payment. A summary bar (cartons, units, gross weight, CBM, chargeable weight) stays in view on

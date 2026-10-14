@@ -29,7 +29,16 @@ def packing_form(order, types, legs, ship=None, **fields):
     columns = {k: [] for k in ("key", "id", "sku", "length", "width", "height", "weight", "cartons", "upc")}
     packed = {}
     for n, (sku, l, w, h, kg, cartons, upc) in enumerate(types):
-        for k, v in zip(columns, (packing.letter(n), "", sku.id, l, w, h, kg, cartons, upc)):
+        key = packing.letter(n)
+        if sku == "mixed":  # upc: [(sku, units in one carton)]
+            for k, v in zip(columns, (key, "", "mixed", l, w, h, kg, cartons, "")):
+                columns[k].append(str(v))
+            data[f"ctmix-{key}-sku"] = [str(s.id) for s, _ in upc]
+            data[f"ctmix-{key}-qty"] = [str(q) for _, q in upc]
+            for s, q in upc:
+                packed[s.id] = packed.get(s.id, 0) + cartons * q
+            continue
+        for k, v in zip(columns, (key, "", sku.id, l, w, h, kg, cartons, upc)):
             columns[k].append(str(v))
         packed[sku.id] = packed.get(sku.id, 0) + cartons * upc
     data.update({f"ct-{k}": v for k, v in columns.items()})
@@ -208,32 +217,148 @@ def test_the_form_live_checks_and_layout(browser_page, db):
     second = rows.nth(1)
     second.locator("[data-type=height]").fill("35")
     assert page.locator("[data-packing-summary]").inner_text().startswith("2 carton types · 38 cartons")
-    # Not packed: shown, and saving waits.
+    # Not packed: a neutral count while typing; the error only on Save.
     second.locator("[data-type=upc]").fill("0")
-    assert status.inner_text() == "740 of 750: 10 units not packed"
-    assert not page.evaluate("document.getElementById('shipment-form').checkValidity()")
+    assert status.inner_text() == "740 of 750" and "text-red" not in status.get_attribute("class")
+    assert page.locator("[data-problems]").is_hidden()
     second.locator("[data-type=upc]").fill("10")
     # Split type A across two destinations: "N of 37 left", live.
     leg = page.locator("[data-leg]").first
     leg.locator("[data-content-cartons]").first.fill("22")
     assert leg.locator("[data-content-left]").first.inner_text() == "15 of 37 left"
     assert "15 cartons of type A not yet allocated" in page.locator("[data-allocation-status]").inner_text()
-    assert not page.evaluate("document.getElementById('shipment-form').checkValidity()")
+    assert page.locator("[data-card=cartons] [data-check-note]").count() == 0  # nothing in Carton distribution
+    # Save now: the problems listed at the top, each linking to its field; nothing was sent.
+    page.locator("#shipment-form button:not([type=button])").last.click()
+    problems = page.locator("[data-problems]")
+    assert problems.is_visible() and "15 cartons of type A not yet allocated to a destination." in problems.inner_text()
+    assert page.url.endswith(f"order_id={order.id}")
+    # Allocating them clears it straight away (the counts follow the form, not the first look).
     page.locator("#add-leg").click()
     new_leg = page.locator("[data-leg]").nth(1)
     assert new_leg.locator("[data-content-cartons]").input_value() == "15"  # the cartons still left
     assert leg.locator("[data-content-left]").first.inner_text() == "0 of 37 left"
     assert page.locator("[data-allocation-status]").inner_text() == "Every carton is allocated ✓"
+    assert "not yet allocated" not in problems.inner_text()
     new_leg.locator("[data-content-cartons]").fill("16")
-    assert "too many" in new_leg.locator("[data-content-left]").inner_text()
+    assert new_leg.locator("[data-content-left]").inner_text() == "1 more than its 37"  # neutral hint
+    assert "Carton type A: 38 cartons across the destinations, but it has 37." in problems.inner_text()  # after a Save: live
     new_leg.locator("[data-content-cartons]").fill("15")
-    assert page.locator("[data-sum-cartons]").inner_text() == "38" and page.locator("[data-sum-units]").inner_text() == "750"
-    # The summary bar stays in view while scrolling (desktop) and folds on a phone; no sideways scroll.
-    page.locator("[data-card=freight]").scroll_into_view_if_needed()
-    assert page.locator("[data-summary-bar]").evaluate("e => e.getBoundingClientRect().top") <= 1
+    assert "Carton type A" not in problems.inner_text()
+    summary = page.locator("[data-packing-summary]").inner_text()
+    assert summary.startswith("2 carton types · 38 cartons") and "kg" in summary and "m³" in summary
+    assert page.locator("[data-summary-bar]").count() == 0  # no bar at the top any more
+    assert page.locator("[data-card=freight] [data-sum-chargeable]").inner_text().endswith("kg")  # with the freight
     for width in (360, 1280):
         page.set_viewport_size({"width": width, "height": 900})
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), width
-    page.set_viewport_size({"width": 360, "height": 800})
+
+
+def rugs_order(db):
+    """150 grey + 150 white rugs (as RUG-FF-GR-L and RUG-FF-WH-L)."""
+    grey, white, *_ = seed(db)
+    order = make_order(db, add_supplier(db), grey, 150, status="ready_for_shipment")
+    order.lines.append(PurchaseOrderLine(position=1, sku_id=white.id, units=150, unit_price=2))
+    db.commit()
+    return order, grey, white
+
+
+RUGS = lambda grey, white, mix=None: [(grey, "40", "60", "40", "10", 7, 20), (white, "40", "60", "40", "10", 7, 20),  # noqa: E731
+                                      ("mixed", "40", "40", "60", "10", 1, mix or [(white, 10), (grey, 10)])]
+
+
+def test_the_rugs_mixed_carton_example(logged_in, db):
+    order, grey, white = rugs_order(db)
+    # The mixed carton goes to Private UK with 2 grey cartons; the rest to Amazon UK.
+    data = packing_form(order, RUGS(grey, white), [("amazon_uk", [("A", 5), ("B", 7)]), ("private_uk", [("A", 2), ("C", 1)])])
+    response = logged_in.post("/shipments/new", data=data, follow_redirects=False)
+    assert response.status_code == 303, unescape(response.text)[:600]
+    shipment = fresh(db, Shipment, int(response.headers["location"].rsplit("/", 1)[1]))
+    mixed = shipment.carton_types[2]
+    assert mixed.mixed and mixed.sku_id is None and mixed.units == 20
+    assert mixed.label == f"C · Mixed (10× {white.display_sku} + 10× {grey.display_sku}) · 40×40×60"
+    assert shipment.total_cartons == 15 and shipment.total_units == 300
+    uk, private = shipment.legs
+    assert {l.sku_id: l.units for l in uk.lines} == {grey.id: 100, white.id: 140}
+    assert {l.sku_id: l.units for l in private.lines} == {grey.id: 50, white.id: 10}  # 2 x 20 grey + the mixed carton's share
+    page = logged_in.get(f"/shipments/{shipment.id}").text
+    assert f"Mixed: 10× {white.display_sku} + 10× {grey.display_sku}" in unescape(page)
+    from app.services import asana
+    comment = asana.shipment_comment(shipment, "Olivia", created=True)
+    assert f"1 × C · Mixed (10× {white.display_sku} + 10× {grey.display_sku}) · 40×40×60 (20 units)" in comment
+    form = logged_in.get(f"/shipments/{shipment.id}/edit").text
+    assert '<option value="mixed" selected>Mixed SKUs</option>' in form and f'name="ctmix-t{mixed.id}-qty" value="10"' in form
+
+
+def test_mixed_cartons_count_towards_each_sku_and_are_checked(logged_in, db):
+    order, grey, white = rugs_order(db)
+    short = RUGS(grey, white, [(white, 10), (grey, 5)])
+    response = logged_in.post("/shipments/new", data=packing_form(order, short, [("amazon_uk", [("A", 7), ("B", 7), ("C", 1)])],
+                                                                  ship={grey.id: 150, white.id: 150}))
+    assert response.status_code == 400 and f"{grey.display_sku}: 145 of 150 units packed: 5 units not packed." in unescape(response.text)
+    twice = RUGS(grey, white, [(grey, 10), (grey, 10)])
+    response = logged_in.post("/shipments/new", data=packing_form(order, twice, [("amazon_uk", [("A", 7), ("B", 7), ("C", 1)])],
+                                                                  ship={grey.id: 160, white.id: 140}))
+    assert "each SKU once in a mixed carton" in unescape(response.text)
+    assert db.scalar(select(Shipment)) is None
+
+
+def test_the_agreement_packing_list_shows_mixed_contents(logged_in, db):
+    from app.services import freight_agreement
+    order, grey, white = rugs_order(db)
+    response = logged_in.post("/shipments/new", data=packing_form(order, RUGS(grey, white), [("amazon_uk", [("A", 7), ("B", 7), ("C", 1)])]),
+                              follow_redirects=False)
+    shipment = fresh(db, Shipment, int(response.headers["location"].rsplit("/", 1)[1]))
+    blocks = freight_agreement._packing_blocks(shipment, shipment.total_cartons, shipment.total_weight, shipment.total_cbm, shipment.total_units)
+    packing_list, per_destination = (b.table for b in blocks)
+    assert packing_list.rows[2][:2] == ["C", f"Mixed: 10× {white.display_sku} + 10× {grey.display_sku}"] and packing_list.rows[2][5] == "20"
+    assert packing_list.total[4] == "15" and packing_list.total[6] == "300"
+    assert any("Mixed (10×" in row[1] for row in per_destination.rows)
+
+
+@pytest.mark.skipif(os.environ.get("BROWSER_TESTS") != "1", reason="optional browser checks")
+def test_mixed_cartons_in_the_form(browser_page, db):
+    order, grey, white = rugs_order(db)
+    add_forwarder(db)
+    page = browser_page
+    page.set_viewport_size({"width": 1280, "height": 900})
     page.goto(f"http://localhost/shipments/new?order_id={order.id}")
-    assert page.locator("[data-summary-bar]").get_attribute("open") is None
+    rows = page.locator("[data-type-row]")
+    while rows.count() < 2:
+        page.locator("#add-type").click()
+    for n, (sku, cartons) in enumerate(((grey, "7"), (white, "7"))):
+        row = rows.nth(n)
+        row.locator("[data-type=sku]").select_option(str(sku.id))
+        for key, value in {"length": "40", "width": "60", "height": "40", "weight": "10", "cartons": cartons, "upc": "20"}.items():
+            row.locator(f"[data-type={key}]").fill(value)
+    while rows.count() > 2:
+        rows.last.locator("[data-remove-type]").click()
+    page.locator("#add-type").click()
+    mixed = rows.nth(2)
+    mixed.locator("[data-type=sku]").select_option("mixed")
+    assert mixed.locator("[data-mix]").is_visible() and mixed.locator("[data-upc-field]").is_hidden()
+    for key, value in {"height": "60", "width": "40", "cartons": "1"}.items():
+        mixed.locator(f"[data-type={key}]").fill(value)
+    lines = mixed.locator("[data-mix-row]")
+    lines.nth(0).locator("[data-mix-sku]").select_option(str(white.id))
+    lines.nth(0).locator("[data-mix-qty]").fill("10")
+    lines.nth(1).locator("[data-mix-sku]").select_option(str(grey.id))
+    lines.nth(1).locator("[data-mix-qty]").fill("10")
+    assert mixed.locator("[data-type-units]").inner_text() == "20"
+    for sku in (grey, white):
+        assert page.locator(f'[data-sku-check="{sku.id}"] [data-sku-status]').inner_text() == "150 of 150 ✓"
+    assert page.locator("[data-packing-summary]").inner_text().startswith("3 carton types · 15 cartons")
+    assert page.locator("[data-card=cartons] [data-check-note]").count() == 0
+    # The mixed type in a destination: its label, and its units counted for both SKUs.
+    leg = page.locator("[data-leg]").first
+    leg.locator("[data-add-content]").click()
+    select = leg.locator("[data-content-row]").last.locator("[data-content-type]")
+    label = f"C · Mixed (10× {white.display_sku} + 10× {grey.display_sku}) · 40×40×60"
+    assert label in select.inner_text()
+    select.select_option(label=label)
+    leg.locator("[data-content-row]").last.locator("[data-content-cartons]").fill("1")
+    assert leg.locator("[data-content-row]").last.locator("[data-content-units]").inner_text() == "20 units"
+    assert f"{white.display_sku}: " in leg.locator("[data-leg-skus]").inner_text()
+    for width in (360, 1280):
+        page.set_viewport_size({"width": width, "height": 900})
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), width

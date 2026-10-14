@@ -281,8 +281,10 @@ def test_shipment_form_grid_cards_and_mobile_width(browser_page,db):
         # Every text box, select and the mode control are the same height.
         heights=page.evaluate('''() => [...document.querySelectorAll(
             '#shipment-form input:not([type=hidden]):not([type=radio]), #shipment-form select, [data-mode-control]')]
-            .filter(n => n.offsetParent && !n.closest('[data-fees-unit], span.flex'))
+            .filter(n => n.offsetParent && !n.closest('[data-fees-unit], span.flex, [data-type-row], [data-content-row], [data-sku-check]'))
             .map(n => Math.round(n.getBoundingClientRect().height))''')
+        # The order form's field size (40 px), all alike;
+        # the packing rows use its smaller line fields, like the order's product lines.
         assert set(heights)=={40}, (width,set(heights))
     page.set_viewport_size({'width':1280,'height':900})
     def tops(selector):

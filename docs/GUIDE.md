@@ -826,32 +826,36 @@ docker compose exec worker python -m worker.jobs backfill_returns
 
 ### Shipments
 
-**The New / Edit shipment form** has five numbered sections:
+**The New / Edit shipment form** looks like the order's Move to production form, with five
+sections: **Basics** (order, forwarder, reference, the **Alibaba link** pre-filled from the
+order's), **Transport**, **Carton distribution**, **Destinations**, and **Freight cost and
+payment**.
 
-1. **Basics**: order, forwarder, reference, and the **Alibaba link** (pre-filled from the order's).
-2. **Transport**: mode, vessel, voyage, dispatch date.
-3. **Carton distribution**: the packing list. One row per **carton type**:
-   - SKU (pre-selected when the order has one);
-   - carton size L × W × H in cm;
-   - gross kg per carton;
-   - number of cartons;
-   - units per carton (the units are worked out).
+**Carton distribution** is the packing list. Each row is one carton type: SKU, carton size L × W × H
+cm, gross kg per carton, number of cartons and units per carton.
+- **Mixed SKUs**: cartons holding several SKUs. Choose **Mixed SKUs** as the SKU, then list
+  what one carton holds (SKU and units, **+ Add SKU**). The row is labelled like
+  `C · Mixed (10× RUG-FF-WH-L + 10× RUG-FF-GR-L) · 40×40×60`. Each SKU's units count towards its
+  total and towards every destination the cartons go to.
+- **The summary**, under the rows: carton types, total cartons, gross weight, CBM, and per SKU its
+  units packed "of" its **units in this shipment** (at first, what's left to ship on the order).
+  It reads e.g. "150 of 150 ✓".
 
-   Each type gets a label used everywhere, e.g. `A · BPB-2P-R · 40×40×60 · 20/ctn`. For each SKU
-   the units packed must equal its **units in this shipment** (at first: what's left to ship on
-   the order). It shows "750 of 750 ✓" or "740 of 750: 10 units not packed", and saving waits
-   until every SKU matches.
-4. **Destinations**: each destination's details as before, and its **Contents**:
-   - cartons of a carton type, with "15 of 37 left" under each (live, across every destination);
-   - **+ Add content** for another type.
+**Destinations**: each destination's details as before, and its **Contents**: cartons of a
+carton type, with "15 of 37 left" under each (live, across every destination), and
+**+ Add content** for another type. Each destination's units per SKU, gross weight, CBM,
+volumetric and chargeable weight come from its contents. The chargeable weight is shown with
+each destination and in the Freight cost and payment summary.
 
-   A type can't go out more than it has, and every carton must go somewhere ("3 cartons of type A
-   not yet allocated" until then). Each destination's units per SKU, gross weight, CBM,
-   volumetric and chargeable weight come from its contents.
-5. **Freight cost and payment**, with the summary across destinations.
+**Errors only on Save.** While you type, hints are neutral ("140 of 150", "15 of 37 left"). Save
+checks everything:
+- every field filled in;
+- each SKU's units fully packed;
+- no carton type allocated more than it has;
+- every carton allocated.
 
-A summary bar (total cartons, units, gross weight, CBM, chargeable weight) stays at the top on
-a desktop; on a phone it folds into one line.
+It lists the problems at the top of the form, each a link to its field, and the list follows
+your fixes. A field filled in wrongly (e.g. 0 cartons) says so when you leave it.
 
 **Weights are in kg with 2 decimals** everywhere, and totals are sums of the rounded values. CBM
 has 3 decimals.
