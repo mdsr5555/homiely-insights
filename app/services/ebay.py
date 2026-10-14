@@ -16,6 +16,7 @@ from app.config import get_settings
 from app.ebay_models import EbayAccount, EbayListing, EbayVariation, EbayMapping, EbayOrder, EbayOrderLine, EbaySyncRun, EbayConfiguration
 from pydantic import SecretStr
 from app.services.ebay_identity import variation_identity, restore_reset_references
+from app.services import api_calls
 from app.services.ebay_privacy import strip_order
 
 log = logging.getLogger(__name__)
@@ -58,17 +59,10 @@ def unseal(value):
 def host(environment):
     return 'api.ebay.com' if environment=='production' else 'api.sandbox.ebay.com'
 
-PRODUCTION_KEYSET_ELSEWHERE = ('This copy of the app may only use a separate (sandbox) eBay keyset: the production '
-    'keyset is for production only. Use a sandbox keyset here, or leave eBay off.')
-
-
 def configuration(db=None):
-    config=_configuration(db)
-    # The production keyset (exempt from account deletion notifications because we never keep
-    # buyer data) is used by production only; dev and staging use their own sandbox keyset.
-    if config.ebay_environment=='production' and not config.is_prod and config.ebay_client_id.get_secret_value():
-        raise EbayError(PRODUCTION_KEYSET_ELSEWHERE)
-    return config
+    """The eBay keyset settings. Dev shares production's keyset (eBay allows one production
+    keyset), with its own RuName, token key and OAuth tokens, and manual syncs only."""
+    return _configuration(db)
 
 
 def _configuration(db=None):
@@ -116,6 +110,7 @@ def response_error(response, category):
 def token_grant(environment, data, db=None, attempts=1):
     settings=configuration(db)
     for attempt in range(attempts):
+        api_calls.count('ebay')
         try:
             response=requests.post('https://'+host(environment)+'/identity/v1/oauth2/token',
                 auth=(settings.ebay_client_id.get_secret_value(),settings.ebay_client_secret.get_secret_value()),data=data,timeout=30)
@@ -190,6 +185,7 @@ class Client:
         # Paths are local constants; pagination never follows an API-supplied URL.
         headers=kwargs.pop('headers',{})
         for attempt in range(self.attempts):
+            api_calls.count('ebay')
             token=access_token(self.db,self.account)
             if 'X-EBAY-API-IAF-TOKEN' in headers:
                 headers['X-EBAY-API-IAF-TOKEN']=token

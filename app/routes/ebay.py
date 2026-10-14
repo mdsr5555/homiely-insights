@@ -12,7 +12,7 @@ from app.config import get_settings
 from app.db import get_db
 from app.ebay_models import EbayAccount, EbayListing, EbayVariation, EbayMapping, EbaySyncRun, EbayOrderLine, EbayConfiguration
 from app.models import ProductVariant
-from app.services import ebay as service, catalogue, idempotency
+from app.services import ebay as service, catalogue, idempotency, manual_sync
 from app.templating import templates, flash
 
 router=APIRouter(prefix='/ebay',dependencies=[Depends(require('products.view'))])
@@ -24,9 +24,8 @@ def setup(request:Request,db:Session=Depends(get_db),user=Depends(manage)):
     ready=True
     try:
         service.cipher();config=service.configuration(db)
-    except service.EbayError as exc:
+    except service.EbayError:
         ready=False;config=get_settings()
-        if str(exc)==service.PRODUCTION_KEYSET_ELSEWHERE:flash(request,str(exc))
     return templates.TemplateResponse(request,'ebay_setup.html',dict(
         nonce=request.session['ebay_setup_nonce'],encryption_ready=ready,
         ebay_environment=config.ebay_environment,configured=config.ebay_configured,
@@ -54,7 +53,6 @@ def save_setup(request:Request,client_id:str=Form(''),client_secret:str=Form('')
             if not data[key]:raise service.EbayError(label+' is required.')
             if len(data[key])>2000:raise service.EbayError(label+' is too long.')
         if environment not in ('sandbox','production'):raise service.EbayError('Choose Production or Sandbox.')
-        if environment=='production' and not get_settings().is_prod:raise service.EbayError(service.PRODUCTION_KEYSET_ELSEWHERE)
         changed=(data['client_id']!=old.ebay_client_id.get_secret_value() or data['client_secret']!=old.ebay_client_secret.get_secret_value() or data['environment']!=old.ebay_environment or data['runame']!=old.ebay_oauth_runame)
         row=db.get(EbayConfiguration,1)
         if row is None:row=EbayConfiguration(id=1);db.add(row)
@@ -111,7 +109,7 @@ def page(request:Request,q:str='',linked:str='',status:str='active',page:int=1,d
     q=q[:200]
     try:configured=service.configuration(db).ebay_configured
     except service.EbayError as exc:
-        configured=False;flash(request,str(exc) if str(exc)==service.PRODUCTION_KEYSET_ELSEWHERE else 'Secure eBay configuration needs attention. Open connection setup.')
+        configured=False;flash(request,'Secure eBay configuration needs attention. Open connection setup.')
     statement=_filtered(db,q,linked,status)
     filtered=statement.subquery()
     count=db.scalar(select(func.count()).select_from(filtered)) or 0
@@ -193,6 +191,9 @@ def queue(request:Request,account_id:int,kind:str=Form(''),form_token:str=Form('
     if account.developer_key_hash and account.developer_key_hash!=service.key_hash(service.configuration(db)):
         raise HTTPException(400,'Developer keyset changed. Reconnect this eBay account before syncing.')
     if result:=idempotency.claim(db,form_token,user,'ebay_sync'):return RedirectResponse(result,303)
+    try:manual_sync.check_ebay(db,account.id,kind)  # one sync at a time, each at most every 10 minutes
+    except manual_sync.ManualSyncError as exc:
+        db.rollback();flash(request,str(exc));return RedirectResponse('/ebay',303)
     _,created=service.enqueue(db,account,kind)
     flash(request,'eBay sync queued. The worker will process it shortly.' if created else 'This eBay sync is already queued or running.')
     idempotency.done(db,form_token,'/ebay');return RedirectResponse('/ebay',303)

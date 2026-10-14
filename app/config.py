@@ -90,6 +90,9 @@ class Settings(BaseSettings):
     ebay_token_key: SecretStr = SecretStr("")  # dedicated Fernet encryption key
     ebay_environment: str = "sandbox"
     ebay_sync_enabled: bool = False
+    # Manual syncs (the Sync buttons): each kind at most once in this many minutes, so a mistake
+    # can't flood eBay or Amazon (dev shares production's keysets and quotas).
+    manual_sync_min_minutes: int = 10
 
     @property
     def ebay_oauth_runame(self) -> str:
@@ -176,7 +179,16 @@ class Settings(BaseSettings):
 
     @property
     def syncs_scheduled(self) -> bool:
+        """Amazon syncs on a schedule. Never on dev (it shares production's keysets: manual syncs
+        only, whatever SYNC_ENABLED says); production by default; staging if SYNC_ENABLED."""
+        if self.app_env == "dev":
+            return False
         return self.is_prod if self.sync_enabled is None else self.sync_enabled
+
+    @property
+    def ebay_syncs_scheduled(self) -> bool:
+        """eBay syncs on a schedule: EBAY_SYNC_ENABLED, and never on dev (manual syncs only)."""
+        return self.ebay_sync_enabled and self.app_env != "dev"
 
     @property
     def asana_on(self) -> bool:

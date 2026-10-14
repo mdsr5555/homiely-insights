@@ -4,7 +4,17 @@ from sqlalchemy import select, update, text
 from app.config import get_settings
 from app.db import session_scope, get_engine
 from app.ebay_models import EbayAccount, EbaySyncRun
+from app.services.api_calls import counting
 from app.services.ebay import EbayError, sync, configuration, enqueue
+
+def record_calls(db,run_id,calls):
+    """Keep the API calls a run made in its summary (shown with the run on Products -> eBay)."""
+    import json
+    run=db.get(EbaySyncRun,run_id)
+    if run is None:return
+    summary=json.loads(run.summary) if run.summary else {}
+    summary['API calls']=calls;run.summary=json.dumps(summary);db.commit()
+
 
 def process_queue():
     # A session advisory lock survives importer commits. PostgreSQL releases it
@@ -29,10 +39,12 @@ def _process_queue(recover=False):
         if run is None:return
         claimed=db.scalar(update(EbaySyncRun).where(EbaySyncRun.id==run.id,EbaySyncRun.status=='queued').values(status='running',started_at=datetime.now(UTC)).returning(EbaySyncRun.id))
         if claimed is None:return
-        db.commit();sync(db,run)
+        db.commit()
+        with counting() as calls:sync(db,run)
+        record_calls(db,run.id,calls.get('ebay',0))
 
 def schedule_syncs():
-    if not get_settings().ebay_sync_enabled:return
+    if not get_settings().ebay_syncs_scheduled:return  # never on dev: manual syncs only
     with session_scope() as db:
         try:config=configuration(db)
         except EbayError:return  # e.g. a production keyset outside production

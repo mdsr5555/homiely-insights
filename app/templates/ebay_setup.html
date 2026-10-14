@@ -16,7 +16,7 @@
         <label class="block min-w-0"><span class="text-sm text-slate-600">{{ label }}</span><input name="{{ name }}" type="{{ 'password' if name=='client_secret' else 'text' }}" {{ 'required' if not saved }} maxlength="2000" autocomplete="{{ 'new-password' if name=='client_secret' else 'off' }}" placeholder="{{ 'Saved securely (leave blank to keep)' if saved else label }}" class="mt-1 w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm"></label>
       {% endfor %}
       <label class="text-sm text-slate-600">Environment<select name="environment" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2">{% for value,label in [('sandbox','Sandbox'),('production','Production')] %}<option value="{{ value }}" {{ 'selected' if ebay_environment==value }}>{{ label }}</option>{% endfor %}</select></label>
-      <p class="text-xs text-slate-500">Stored values are masked and never returned to the browser. Changing configuration requires seller reconnection. Production keysets are for production only (exempt from account-deletion notifications: we never store buyer data); dev uses a sandbox keyset.</p>
+      <p class="text-xs text-slate-500">Stored values are masked and never returned to the browser. Changing configuration requires seller reconnection. Dev shares production's keyset (with its own RuName, token key and seller connection) and only syncs when you press Sync. We never store eBay buyer data.</p>
       <button class="justify-self-start rounded-lg bg-emerald-600 text-white px-3 py-2 text-sm">Save developer configuration</button>
       </fieldset>
     </form>

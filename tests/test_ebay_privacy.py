@@ -140,16 +140,14 @@ def test_existing_buyer_details_are_found_and_removed(db, configured):
     assert ebay_privacy.scan(db) == []
 
 
-def test_production_keyset_only_in_production(monkeypatch, configured):
+def test_production_keyset_is_allowed_on_dev(monkeypatch, configured):
+    """eBay allows one production keyset: dev shares it (own RuName, token key, tokens; manual
+    syncs only)."""
     settings = get_settings()
     monkeypatch.setattr(settings, "ebay_environment", "production")
-    monkeypatch.setattr(settings, "app_env", "prod")
-    assert ebay.configuration() is settings
-    monkeypatch.setattr(settings, "app_env", "dev")
-    with pytest.raises(ebay.EbayError, match="separate"):
-        ebay.configuration()
-    monkeypatch.setattr(settings, "ebay_environment", "sandbox")
-    assert ebay.configuration() is settings  # dev with a sandbox keyset: fine
+    for env in ("prod", "dev"):
+        monkeypatch.setattr(settings, "app_env", env)
+        assert ebay.configuration() is settings
 
 
 def test_ebay_sales_stay_out_of_forecasts_and_stock(db, configured):
