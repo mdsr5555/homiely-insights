@@ -2271,6 +2271,25 @@ Two more rules changed:
 - **A refund or cancellation still to confirm no longer hides the product's figures.** The sale
   counts as sold, with a note, until you confirm it on Products → eBay.
 
+### The same eBay seller connected twice
+
+After dev is refreshed from production, use **Reconnect** on the existing eBay connection. If
+you connect it as a new seller instead, both connections import the same listings and orders.
+- Figures count each eBay order once.
+- The new connection's syncs stop with a message.
+
+To combine the two (a dry run first; nothing is deleted):
+
+```
+docker compose exec web python -m scripts.ebay_accounts                          # lists them; says which to combine
+docker compose exec web python -m scripts.ebay_accounts --merge 1 --into 2       # dry run
+docker compose exec web python -m scripts.ebay_accounts --merge 1 --into 2 --yes # combine
+```
+
+Combining moves the old connection's links onto the same listings of the one kept, and any
+order only the old one has. A different link on the one kept is listed as a conflict and left
+as it is. The old connection is then marked **Replaced**: kept, but never synced or counted.
+
 ### eBay: reporting only, and never any buyer data
 
 eBay is for **reporting**: units sold (with history pulled in from eBay's APIs) on the Stock

@@ -175,7 +175,7 @@ def test_backfill_incremental_failure_checkpoint_and_replay(db,configured):
         def orders(self,*args,**kwargs):raise ebay.EbayError('Temporary failure.')
     run=EbaySyncRun(account_id=a.id,kind='sales');db.add(run);db.commit()
     assert not ebay.sync(db,run,Fail())
-    assert run.status=='failed' and a.sales_synced_at==old
+    assert run.status=='failed' and ebay.utc(a.sales_synced_at)==ebay.utc(old)  # not advanced (SQLite drops the zone on reload)
 
 def test_listing_api_pagination_variations_and_transient_retry(db,configured,monkeypatch):
     a=account(db);client=ebay.Client(db,a);responses=[]

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- The same eBay seller connected twice (on dev: the connection copied from production, then a
+  new connection instead of Reconnect) counted its sales twice. Now:
+  - an eBay order counts once, whichever connections imported it;
+  - `python -m scripts.ebay_accounts` lists the connections and spots the same seller twice;
+    `--merge OLD --into NEW` (a dry run; `--yes` to do it) moves the old one's links and any
+    orders only it has to the one kept, and marks it replaced: kept, never synced or counted;
+  - a second connection of the same seller can't sync (it says to Reconnect or combine);
+  - eBay setup makes Reconnect the obvious choice.
+- A product's page shows each listing once: an eBay listing under two connections, or an Amazon
+  listing recorded with and without a region (older Amazon data). An Amazon listing without a
+  region says "region unknown" (it said "Amazon UK").
+
 - Products has three tabs: Master products (with Add product), eBay products and Amazon
   products. Amazon products (formerly Review links) lists Amazon listings only, opens on
   Unmapped and searches as you type (no marketplace filter, no Apply button). The CSV import
