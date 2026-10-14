@@ -838,6 +838,16 @@ services, main branch or marketplace listings are changed. Instructions: docs/EB
 
 ## eBay identity and sync follow-up (10 October 2026)
 
+One store per marketplace for links (14 October 2026, audit F5): eBay links are the eBay
+variations' mappings only (ebay_product_mappings); the product page reads and writes them
+(app/services/ebay_links.py), and migration 0045 moved the product pages' older catalogue eBay
+links into them without loss (conflicts and items not yet synced are listed and kept). Amazon
+links are the Amazon listings' links (marketplace_listings). Order lines are matched to listing
+variations by SKU, eBay variation ID, then the line's variationAspects (kept by the privacy
+whitelist); a placeholder's link moves to the variation an order reveals. Products has three
+tabs: Master products, eBay products (opens on Unlinked), Amazon products (Amazon only, opens on
+Unmapped, search as you type, no CSV import).
+
 Implemented on dev: SKU-independent variation identity, archived migration 0035 consolidation, conflict review, two sync actions, automatic resumable history, unique jobs, worker recovery, quota pause, account labels and Products Review Links tab. Server duplicate counts and live post-upgrade mapping review remain pending. See docs/EBAY_SYNC_REVIEW.md.
 
 

@@ -103,7 +103,7 @@ def test_buttons_label_and_review_tab(logged_in,db,configured):
     old=logged_in.get('/catalogue/reconcile',follow_redirects=False)
     assert old.status_code==303 and 'view=review' in old.headers['location']
     page=logged_in.get('/catalogue?view=review').text
-    assert 'Review Links' in page and 'Record a marketplace listing manually' in page
+    assert 'Amazon products' in page and 'Record an Amazon listing manually' in page
     assert 'Add local listing' not in page
 
 

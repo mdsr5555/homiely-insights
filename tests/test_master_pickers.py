@@ -103,11 +103,10 @@ def test_listingless_panel_is_collapsed_at_the_end(logged_in, db):
     panel = page[page.index('<details id="listingless"'):]
     assert panel.startswith('<details id="listingless" class="group') and " open" not in panel[:120]
     assert "Amazon SKUs without a listing (2)" in panel[:800]
-    # Last on the page: after the listings and just above "Import marketplace listings".
-    assert page.index('id="listingless"') > page.index("Review Links")
-    assert page.index('id="listingless"') < page.index("Import marketplace listings")
-    between = page[page.index("</details>", page.index('id="listingless"')):page.index("Import marketplace listings")]
-    assert "<section" not in between
+    # Last on the page, after the listings (the CSV import below it is gone).
+    assert page.index('id="listingless"') > page.index("Amazon products</h2>")
+    assert "Import marketplace listings" not in page and 'id="import-listings"' not in page  # removed
+    assert "<section" not in page[page.index('id="listingless"'):]
 
 
 def test_review_link_panels_share_one_header_style(logged_in, db):
@@ -115,13 +114,12 @@ def test_review_link_panels_share_one_header_style(logged_in, db):
     channel_skus(db)
     page = logged_in.get("/catalogue?view=review").text
     headers = re.findall(r"<summary[^>]*data-panel-summary>(.*?)</summary>", page, re.S)
-    assert len(headers) == 2  # Amazon SKUs without a listing, and Import marketplace listings
+    assert len(headers) == 1  # Amazon SKUs without a listing (the CSV import is gone)
     def shape(header):
         """The header without its title and icon drawing: classes and element order only."""
         return [(tag, cls) for tag, cls in re.findall(r"<(svg|span)[^>]*class=\"([^\"]*)\"", header)]
-    first, second = map(shape, headers)
-    assert first == second
+    first = shape(headers[0])
     assert first[0] == ("svg", "w-4 h-4 shrink-0 text-slate-500")  # the icon, left
     assert first[1] == ("span", "font-medium text-slate-800")  # the title
     assert first[-1][1].endswith("ml-auto text-slate-400 transition-transform group-open:rotate-180")  # chevron, right
-    assert "Amazon SKUs without a listing (2)" in headers[0] and "Import marketplace listings (CSV)" in headers[1]
+    assert "Amazon SKUs without a listing (2)" in headers[0]

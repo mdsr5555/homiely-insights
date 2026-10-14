@@ -92,14 +92,20 @@ def test_bulk_marking_by_selection_or_every_match_never_touches_linked(db, confi
     assert "data-select-all" in page and 'name="all_matching"' in page and page.count("data-row-select>") == 2
 
 
-def test_a_manual_catalogue_link_counts_too(db, configured):
+def test_an_older_catalogue_link_is_moved_into_the_ebay_links_and_counts(db, configured):
+    from app.services import ebay_links
+
     a, p = shop(db)
     other = product(db, "EBAY-ONLY-OK")
     link = catalogue.upsert_listing(db, dict(provider="ebay", region="UK", seller_account="homiely_shop",
                                              marketplace_sku="OLD-888", listing_identifier="888"))
-    catalogue.connect(db, link, other, None)
+    catalogue.connect(db, link, other, None)  # how a product page saved eBay links before
     db.commit()
     today = datetime.now(UTC).date()
+    assert ebay.sales(db, [other.id], today, [30])[0][other.id][30] is None  # one store: not read from there
+    report = ebay_links.consolidate(db, apply=True)
+    db.commit()
+    assert len(report.moved) == 1 and not report.lost and report.after["catalogue_links"] == 0
     totals, _ = ebay.sales(db, [p.id, other.id], today, [30])
     assert totals[p.id][30] == 10 and totals[other.id][30] == 4
     assert ebay.unlinked(db, today) == {"listings": 1, "units": 3, "not_tracked": 0}

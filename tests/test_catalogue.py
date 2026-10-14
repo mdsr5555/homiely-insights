@@ -16,6 +16,18 @@ def values(sku='MASTER-1', **overrides):
                 identifier_reason='Supplier has no assigned GTIN', status='active', **overrides)
 
 
+def ebay_link(db, variant, item_id='12345'):
+    """An eBay link, in its one store (an eBay variation's mapping)."""
+    from datetime import UTC, datetime
+    from app.ebay_models import EbayAccount
+    from app.services import ebay, ebay_links
+    account=db.scalar(select(EbayAccount)) or EbayAccount(seller_id='sandbox:seller',tokens='',token_expires=datetime.now(UTC),scopes='')
+    db.add(account);db.flush()
+    _,(variation,)=ebay.upsert_listing(db,account,dict(item_id=item_id,title='Basket oval',status='active'))
+    ebay_links.link(db,variation,variant,None)
+    return variation
+
+
 def local(db, **overrides):
     data=dict(provider='ebay', region='UK', seller_account='shop', marketplace_sku='EB-1',
               listing_identifier='12345', title='Basket oval')
@@ -122,20 +134,6 @@ def csv_bytes(rows):
     return stream.getvalue().encode()
 
 
-def test_csv_repeatable_and_confirmed_mapping_protected(db):
-    v=c.save_variant(db,values(),None)
-    data=csv_bytes([dict(provider='ebay',region='UK',seller_account='shop',marketplace_sku='EB',listing_identifier='123',master_sku=v.master_sku)])
-    assert c.import_listings(db,data,None)==1;db.commit()
-    count=db.scalar(select(func.count(ProductMappingHistory.id)))
-    c.import_listings(db,data,None);db.commit()
-    assert db.scalar(select(func.count(ProductMappingHistory.id)))==count
-    other=c.save_variant(db,values('OTHER'),None);db.commit()
-    with pytest.raises(c.CatalogueError,match='cannot change'):
-        c.import_listings(db,data.replace(b'MASTER-1',b'OTHER'),None)
-    db.rollback()
-    assert db.scalar(select(MarketplaceListing.variant_id))==v.id
-
-
 def test_catalogue_pages_create_search_filter_archive_and_legacy_urls(logged_in,db):
     seed(db)
     form=logged_in.get('/catalogue/new');assert form.status_code==200
@@ -155,7 +153,7 @@ def test_catalogue_pages_create_search_filter_archive_and_legacy_urls(logged_in,
     assert db.scalar(select(func.count(Sku.id)).where(Sku.catalogue_only.is_(False)))==5
 
 
-def test_catalogue_roles_and_atomic_csv(logged_in,as_manager,db):
+def test_catalogue_roles_and_no_csv_listing_import(logged_in,as_manager,db):
     assert as_manager.get('/catalogue').status_code==403
     assert as_manager.get('/catalogue/api/variants').status_code==403
     make_user(db,'reader@catalogue.test',role='read_only');reader=log_in(new_client(),'reader@catalogue.test')
@@ -163,8 +161,9 @@ def test_catalogue_roles_and_atomic_csv(logged_in,as_manager,db):
     assert reader.get('/catalogue/new').status_code==403
     assert reader.post('/catalogue/new',data=values()).status_code==403
     data=csv_bytes([dict(provider='ebay',region='UK',seller_account='shop',marketplace_sku='GOOD',listing_identifier='1'),dict(provider='ebay',region='UK',seller_account='',marketplace_sku='BAD',listing_identifier='2')])
+    # The CSV import made eBay catalogue links (a second store for eBay links): it's gone.
     response=logged_in.post('/catalogue/listings/import',files={'document':('listings.csv',data,'text/csv')})
-    assert 'CSV row 3' in response.text
+    assert response.status_code in (404,405)
     assert db.scalar(select(func.count(MarketplaceListing.id)))==0
 
 
@@ -216,14 +215,14 @@ def test_pagination_filters_multi_marketplace_and_database_uniqueness(logged_in,
     from sqlalchemy.exc import IntegrityError
     for n in range(26):c.save_variant(db,values(f'M-{n:02}',new_group='Kitchen'),None)
     v=db.scalar(select(ProductVariant).where(ProductVariant.master_sku=='M-00'))
-    a=local(db,provider='amazon');e=local(db)
-    c.connect(db,a,v,None);c.connect(db,e,v,None);db.commit()
+    a=local(db,provider='amazon')
+    c.connect(db,a,v,None);ebay_link(db,v);db.commit()
     assert logged_in.get('/catalogue/api/variants').json()['pages']==2
     assert len(logged_in.get('/catalogue/api/variants?page=2').json()['variants'])==1
     assert 'M-00' in logged_in.get('/catalogue?marketplace=ebay').text
     assert 'M-00' not in logged_in.get('/catalogue?marketplace=none').text
     assert 'No products match' in logged_in.get('/catalogue?group=999').text
-    assert len(logged_in.get('/catalogue/api/listings?mapping_status=confirmed').json()['listings'])==2
+    assert len(logged_in.get('/catalogue/api/listings?mapping_status=confirmed').json()['listings'])==1
     duplicate=ProductVariant(family_id=v.family_id,master_sku=v.master_sku,name='Duplicate',identifier_reason='Missing')
     with pytest.raises(IntegrityError):
         db.add(duplicate);db.flush()

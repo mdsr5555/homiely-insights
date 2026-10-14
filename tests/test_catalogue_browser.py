@@ -9,7 +9,7 @@ pytestmark=pytest.mark.skipif(os.environ.get('BROWSER_TESTS')!='1',reason='optio
 def test_catalogue_create_group_mapping_and_responsive_navigation(browser_page,db):
     from app.services import catalogue as c
     page=browser_page
-    listing=c.upsert_listing(db,dict(provider='ebay',region='UK',seller_account='shop',marketplace_sku='EB-1',listing_identifier='123',title='Oval basket'));db.commit()
+    listing=c.upsert_listing(db,dict(provider='amazon',region='UK',seller_account=c.AMAZON_ACCOUNT,marketplace_sku='AMZ-1',listing_identifier='B0OVALBASK',title='Oval basket'));db.commit()
     page.goto('http://localhost/catalogue/new')
     page.locator('[name=master_sku]').fill('BASKET-OVAL')
     page.locator('[name=name]').fill('Oval basket')
@@ -43,17 +43,22 @@ def test_catalogue_create_group_mapping_and_responsive_navigation(browser_page,d
 
 
 def test_direct_ebay_link_unlink_and_stock_visibility(browser_page,db):
+    from datetime import UTC, datetime
+    from app.ebay_models import EbayAccount
     from app.services import catalogue as c
-    p=c.save_variant(db,dict(master_sku='DIRECT',name='Direct product',status='active',show_in_stock='yes'),None);db.commit()
+    p=c.save_variant(db,dict(master_sku='DIRECT',name='Direct product',status='active',show_in_stock='yes'),None)
+    db.add(EbayAccount(seller_id='sandbox:seller',tokens='',token_expires=datetime.now(UTC),scopes=''));db.commit()
     page=browser_page
     page.goto(f'http://localhost/catalogue/{p.id}/link?provider=ebay')
-    page.locator('[name=marketplace_sku]').fill('EBAY-DIFFERENT')
+    page.get_by_text('Listing not synced yet? Enter its item ID').click()
     page.locator('[name=item_id]').fill('123456789012')
-    page.locator('[name=region]').fill('UK')
-    page.locator('[name=seller_account]').fill('Our shop')
-    page.get_by_role('button',name='Confirm Link').click()
+    page.locator('[name=marketplace_sku]').fill('EBAY-DIFFERENT')
+    page.get_by_role('button',name='Link',exact=True).last.click()
     page.get_by_role('heading',name='Marketplace Connections').wait_for()
     assert 'EBAY-DIFFERENT' in page.locator('main').inner_text()
+    page.goto('http://localhost/ebay?linked=yes&status=')
+    assert 'DIRECT' in page.locator('main').inner_text()  # the same link, on the eBay tab
+    page.goto(f'http://localhost/catalogue/{p.id}')
     page.locator('#stock-visibility [name=show_in_stock][type=checkbox]').uncheck()
     page.get_by_role('button',name='Save',exact=True).click()
     page.goto('http://localhost/stock')
@@ -63,6 +68,21 @@ def test_direct_ebay_link_unlink_and_stock_visibility(browser_page,db):
     page.get_by_role('button',name='Unlink',exact=True).click()
     page.get_by_role('heading',name='Marketplace Connections').wait_for()
     assert 'EBAY-DIFFERENT' not in page.locator('main').inner_text()
+
+
+def test_amazon_tab_searches_as_you_type(browser_page,db):
+    from app.services import catalogue as c
+    for sku in ('AMZ-KETTLE','AMZ-TOASTER'):
+        c.upsert_listing(db,dict(provider='amazon',region='UK',seller_account=c.AMAZON_ACCOUNT,marketplace_sku=sku,listing_identifier='B0'+sku[-8:]))
+    db.commit()
+    page=browser_page
+    page.goto('http://localhost/catalogue?view=review')
+    assert page.get_by_role('button',name='Apply').count()==0
+    page.locator('[data-amazon-filters] [name=q]').press_sequentially('KETTLE',delay=30)
+    page.wait_for_url('**q=KETTLE**')
+    text=page.locator('main').inner_text()
+    assert 'AMZ-KETTLE' in text and 'AMZ-TOASTER' not in text
+    assert page.locator('[data-amazon-filters] [name=q]').evaluate('e => document.activeElement === e')  # keeps typing
 
 
 def test_searchable_amazon_selector_keyboard_and_gear_controls(browser_page,db):

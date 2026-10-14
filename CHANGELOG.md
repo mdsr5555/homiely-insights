@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+- Products has three tabs: Master products (with Add product), eBay products and Amazon
+  products. Amazon products (formerly Review links) lists Amazon listings only, opens on
+  Unmapped and searches as you type (no marketplace filter, no Apply button). The CSV import
+  of marketplace listings is gone. The mapping actions and the "Amazon SKUs without a listing"
+  panel stay. eBay products opens on Unlinked and keeps its filters and Sync buttons.
+- One place for each marketplace's links (audit F5). eBay links are the eBay variations' links,
+  read and written by the eBay tab, a product's page, Stock, Reports and the sales figures.
+  BPB-4P-OO showed as linked on the eBay tab but not on its page; that can't happen now.
+  Migration 0045 moves the product pages' older eBay links into them without losing any,
+  including items whose variations sell different products (e.g. 376346832042: BPB-2P-R and
+  BPB-4P-OO). It prints the counts before and after, and lists conflicts and links waiting for
+  an eBay sync rather than guessing; those are kept and moved after the next listings sync.
+  `python -m scripts.ebay_links` shows the report again.
+- A product's page lists every linked listing, each with a link to it and Unlink:
+  - Amazon: seller SKU, ASIN, FBA/FBM, marketplace.
+  - eBay: item ID, variation, title, active or ended.
+
+  Link eBay there searches the synced eBay listings.
+- eBay sales missing from Stock (e.g. BPB-4P-OO's sale in the last 7 days). eBay's listing data
+  doesn't say which variation an order line is when the variations have no SKU, so the sale
+  went to an unlinked placeholder variation. Order lines are now matched by their variation
+  specifics, which eBay sends with each line and the privacy whitelist now keeps (Colour,
+  Pack...: not buyer data). A placeholder's link moves to the variation an order reveals.
+- Two rules no longer hide eBay figures:
+  - An older sales sync: figures run to the last sync, with a note.
+  - A refund or cancellation still to confirm: counted as sold, with a note.
+- `python -m scripts.ebay_sales_diagnostic <master SKU>` shows, for 7D / 30D / 3M / 6M / 1Y,
+  every eBay order line counted or left out and why. `--reread` re-reads the last 400 days of
+  eBay orders, so older sales move off placeholders. It's one manual sync, under the same
+  one-at-a-time and 10-minute rules.
+
 - Dev shares production's eBay keyset (eBay allows one production keyset): the rule refusing a
   production keyset outside production is gone. Dev keeps its own RuName, EBAY_TOKEN_KEY and OAuth
   tokens; connecting or disconnecting dev doesn't touch production's connection.

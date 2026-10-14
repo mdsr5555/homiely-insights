@@ -759,7 +759,7 @@ in GBP, from a date, so past periods keep the cost valid then. Type costs into t
 them from one date (bulk edit), add notes, or export and import a CSV (`master_sku,
 unit_cost_gbp, effective_from, notes`). The latest purchase-order unit price is shown as a
 hint. Amazon SKUs use their master product's cost through the catalogue links; link unlinked
-SKUs under Products → Review Links.
+SKUs under Products → Amazon products.
 
 The VAT settings (VAT-registered, UK and FR rates, both 20% by default) are in **Settings →
 Company profile**.
@@ -2109,7 +2109,40 @@ again. To revoke it: the same GitHub page → the token → **Delete**.
 
 ## Master Product Catalogue
 
-Open **Products** for the Master Product list. The **Amazon Listings** tab has been removed. Use **All Products / FBA / FBM** to filter
+**Products has three tabs:**
+
+| Tab | What it shows |
+|---|---|
+| **Master products** | Your products, with **Add product** |
+| **eBay products** | eBay listings and variations from the eBay sync. Opens on **Unlinked**, the ones still to link; the other filters, the active / inactive / all records filter and **Sync Listings** / **Sync Sales** are as before |
+| **Amazon products** | Amazon listings only. Opens on **Unmapped**; the search filters as you type (no Apply button). The mapping actions and the closed **Amazon SKUs without a listing** panel are as before. The CSV import of marketplace listings is gone |
+
+**One place for each marketplace's links.** Amazon links are the Amazon listings' links;
+eBay links are the eBay variations' links. Every screen reads and writes the same ones: the eBay
+products tab, the Amazon products tab, a product's page, Stock, Reports and the sales figures. A
+link made on the eBay tab shows on the product's page, and one made on the product's page shows
+on the eBay tab.
+
+Before, a product's page kept its eBay links somewhere else (as catalogue listings), so the two
+could disagree: BPB-4P-OO showed as linked on the eBay tab and as not linked on its own page.
+Migration **0045** moves those older links into the eBay links on deploy and prints the counts
+before and after. It lists, without guessing:
+- **conflicts**: the eBay tab links that listing to another product, or it's marked Not tracked;
+- **waiting**: the item isn't synced from eBay yet. These move after the next eBay listings sync.
+
+Both kinds stay on their product's page (in amber) until you decide. To see the report again:
+`docker compose exec web python -m scripts.ebay_links` (a dry run; `--apply` moves any still
+waiting).
+
+A **product's page** lists every linked listing, each with a link to the listing on the
+marketplace and an **Unlink** button:
+- Amazon: seller SKU, ASIN, FBA/FBM and marketplace.
+- eBay: item ID, variation (e.g. Colour: Red, Pack: 4), title, and Active or Ended.
+
+**Link eBay** there searches the synced eBay listings. For an item that isn't synced yet, enter
+its item ID (and variation ID if it has several); the next listings sync fills in the rest.
+
+Use **All Products / FBA / FBM** to filter
 Master Products by verified Amazon connections. Products connected to both types appear
 in both filters; products with no Amazon connection remain in All Products.
 Unmapped listings are marked **Unlinked**; use **Unlinked only** to review them.
@@ -2128,8 +2161,7 @@ Open the row's **Product Settings** gear, then **Manage Marketplace Links**. Cho
 Options show meaningful marketplace and FBA/FBM information, with loading/empty states,
 scrolling and **Load more**. Confirm the link after verifying product identity.
 Amazon seller SKUs can differ from the Master SKU. FBA- prefix matches are suggestions only.
-Choose **Link eBay**, enter the actual SKU, Item ID, variation if applicable, site and seller
-account, or select an imported listing. Multiple listings can connect to the same product.
+Choose **Link eBay** and pick the eBay listing variation (see above). Multiple listings can connect to the same product.
 Unlink keeps the listing, inventory and history. Conflicting identifiers require an override
 reason. ASIN equality alone does not prove identity: check seller SKU, account, region and
 fulfilment context. Source-ASIN and attribute differences are also flagged for review;
@@ -2141,7 +2173,7 @@ Normal Stock uses Master SKUs and original Amazon quantities, counting shared ba
 once per region. Private storage remains separate. Disabling visibility never stops sync or
 removes history. The Amazon listing settings checkbox changes the same visibility after mapping.
 Unmapped quantities stay available from the **unmapped inventory** link on Stock; administrators
-can review and confirm their links via **Review links**. Mapping is always manual.
+can review and confirm their links on **Amazon products**. Mapping is always manual.
 
 Purchase orders and their inbound freight shipments can select products with no marketplace
 listing. Their internal operational references are shown as Master SKUs. Existing orders,
@@ -2157,11 +2189,9 @@ groups; watch flags initialise mapped-product visibility. Review actual links an
 following deployment. Existing UNKNOWN Amazon observations cannot reveal a historical region
 that the old sync merged; run the normal listings sync for known regional observations.
 
-Manual eBay CSV import remains available under Review links: UTF-8, 2 MB/1,000 rows;
-required headers `provider,region,seller_account,marketplace_sku,listing_identifier`;
-optional `variation_identifier,title,observed_gtin,price,currency,listing_status,master_sku`.
-Invalid rows roll back the whole import; CSV cannot replace confirmed links. These legacy manual tools do not write to marketplaces. Separate eBay API sync and secure
-developer setup are now available under eBay Products; image binary uploads and stock
+The manual CSV import of marketplace listings has been removed: eBay listings come from the
+eBay sync. These tools never write to marketplaces. eBay API sync and secure developer setup are
+under eBay products; image binary uploads and stock
 publishing remain future work. Administrators manage products/links; read-only users view;
 Inventory Manager access to other modules is unchanged and Returns remains restricted.
 
@@ -2175,8 +2205,8 @@ are preserved. Status is derived from Amazon listing data: any active connection
 Active (no badge); all inactive means Inactive; missing status means Not Available; no
 Amazon connection means Not Listed. Archive is a separate internal action.
 
-Review Links is for new, unlinked marketplace observations. When none exist it says
-**All marketplace listings are linked.** Unresolved actual inventory appears there too,
+Amazon products is for new, unlinked Amazon listings. When none exist it says
+**All Amazon listings are linked.** Unresolved actual inventory appears there too,
 including observations not yet present in a listings report. Inventory identity uses
 confirmed scoped seller-SKU links and known physical pools; it never guesses from FBA-
 prefixes or names. Stock warnings count genuine unresolved inventory SKUs, rather than
@@ -2196,15 +2226,50 @@ Unmapped inventory warnings and inventory exceptions require nonzero available, 
 inbound or unfulfillable quantities in at least one enabled marketplace. Empty historical
 snapshots (including Stickered.MSKU aliases absent from listings reports) remain stored and
 accessible on SKU detail pages, but do not require inventory allocation. They're never
-hidden: at the end of Review Links, just above Import, a panel **Amazon SKUs without a
+hidden: at the end of Amazon products, a panel **Amazon SKUs without a
 listing (n)** (closed until you open it) lists every Amazon SKU without a listing record, with **Record listing** and **Ignore** (a reason is required and logged).
 Ignored SKUs move to the **Ignored** filter, where **Restore to unmapped** undoes it; nothing is
 deleted. Stickered.MSKU SKUs are created by Amazon itself, not this app: they come only from
 the FBA inventory report. Live unlinked
-marketplace listings still appear in Review Links even with zero stock. Name prefixes and
+Amazon listings still appear on Amazon products even with zero stock. Name prefixes and
 ASIN equality never automatically hide positive stock or confirm mappings. The read-only
 mapping diagnostic uses the same nonempty-inventory criterion.
 
+
+### Why a product's eBay sales show (or don't)
+
+eBay's listing data doesn't say which variation an order's line is (when the variations have no
+SKU). Until now such a sale was put on a **placeholder** variation (carrying eBay's variation
+ID) that nothing was linked to, so it didn't count, even though the listing's variation was
+linked. BPB-4P-OO's sale on item 376346832042 was missing from Stock this way.
+
+Now each sale is matched to the listing variation by its specifics (Colour, Pack…), which eBay
+sends with every order line (they aren't buyer details). Once a sale shows which variation a
+placeholder was, a link on the placeholder moves to that variation.
+
+Sales imported before this still sit on placeholders until their orders are read again:
+
+```
+docker compose exec web python -m scripts.ebay_sales_diagnostic BPB-4P-OO            # what's counted, and why not
+docker compose exec web python -m scripts.ebay_sales_diagnostic BPB-4P-OO --reread   # re-read the last 400 days of orders
+```
+
+The diagnostic shows, for one master SKU:
+- its eBay links and the sales syncs;
+- what Stock shows for 7D / 30D / 3M / 6M / 1Y;
+- for each period, every eBay order line counted or left out, and why. For example: a
+  placeholder that isn't linked, linked to another product, Not tracked, another eBay site, or
+  cancelled or refunded.
+
+It shows order and item references only; no buyer details are stored. `--reread` is one more
+sync, run by the worker like the Sync buttons: one at a time, and each kind at most every 10
+minutes. When it has finished (Products → eBay shows it), run the diagnostic again.
+
+Two more rules changed:
+- **An older sync no longer hides figures.** If the last sales sync is before today (dev syncs
+  by hand), figures run up to it, with a note.
+- **A refund or cancellation still to confirm no longer hides the product's figures.** The sale
+  counts as sold, with a note, until you confirm it on Products → eBay.
 
 ### eBay: reporting only, and never any buyer data
 
