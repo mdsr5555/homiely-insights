@@ -998,6 +998,10 @@ class Shipment(Base):
         back_populates="shipment", cascade="all, delete-orphan", order_by="ShipmentLeg.position"
     )
     activity: Mapped[list[Activity]] = relationship(back_populates="shipment", order_by="Activity.id")
+    # The packing list: one row per carton type (services/packing.py).
+    carton_types: Mapped[list["ShipmentCartonType"]] = relationship(
+        back_populates="shipment", cascade="all, delete-orphan", order_by="ShipmentCartonType.position"
+    )
 
     @property
     def lines(self) -> list["ShipmentLine"]:
@@ -1118,6 +1122,11 @@ class ShipmentLeg(Base):
     tracking: Mapped[list["ShipmentTracking"]] = relationship(
         cascade="all, delete-orphan", order_by="ShipmentTracking.position"
     )
+    # What this destination gets from the packing list: cartons of each carton type. Its lines
+    # (units per SKU) and carton groups are worked out from these when the shipment is saved.
+    contents: Mapped[list["ShipmentLegContent"]] = relationship(
+        back_populates="leg", cascade="all, delete-orphan", order_by="ShipmentLegContent.position"
+    )
 
     @property
     def destination_label(self) -> str:
@@ -1163,6 +1172,76 @@ class ShipmentLeg(Base):
     @property
     def total_cbm(self) -> Decimal:
         return _decimal_sum(group.cbm for group in self.cartons)
+
+
+class ShipmentCartonType(Base):
+    """One line of a shipment's packing list: cartons of one SKU, one size and weight, with the
+    same number of units in each (e.g. A · BPB-2P-R · 40×40×60 · 20/ctn, 37 cartons). Its
+    letter (A, B, …) follows its position."""
+
+    __tablename__ = "shipment_carton_types"
+    __table_args__ = (
+        CheckConstraint("cartons > 0", name="carton_type_cartons_positive"),
+        CheckConstraint("units_per_carton > 0", name="carton_type_units_positive"),
+        Index("ix_shipment_carton_types_shipment", "shipment_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shipment_id: Mapped[int] = mapped_column(ForeignKey("shipments.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    sku_id: Mapped[int] = mapped_column(ForeignKey("skus.id"))
+    length_cm: Mapped[Decimal] = mapped_column(Numeric(7, 1))
+    width_cm: Mapped[Decimal] = mapped_column(Numeric(7, 1))
+    height_cm: Mapped[Decimal] = mapped_column(Numeric(7, 1))
+    weight_kg: Mapped[Decimal] = mapped_column(Numeric(8, 2))  # gross, per carton
+    cartons: Mapped[int] = mapped_column(Integer)
+    units_per_carton: Mapped[int] = mapped_column(Integer)
+
+    shipment: Mapped["Shipment"] = relationship(back_populates="carton_types")
+    sku: Mapped[Sku] = relationship()
+
+    @property
+    def letter(self) -> str:
+        from app.services.packing import letter
+        return letter(self.position)
+
+    @property
+    def units(self) -> int:
+        return self.cartons * self.units_per_carton
+
+    @property
+    def label(self) -> str:
+        from app.services.packing import type_label
+        return type_label(self.position, self.sku.display_sku if self.sku else "", self.length_cm, self.width_cm,
+                          self.height_cm, self.units_per_carton)
+
+    @property
+    def total_weight(self) -> Decimal:
+        return self.weight_kg * self.cartons
+
+    @property
+    def cbm(self) -> Decimal:
+        return (self.length_cm * self.width_cm * self.height_cm * self.cartons / Decimal(1_000_000)).quantize(Decimal("0.001"))
+
+
+class ShipmentLegContent(Base):
+    """Cartons of one carton type going to one destination."""
+
+    __tablename__ = "shipment_leg_contents"
+    __table_args__ = (CheckConstraint("cartons > 0", name="leg_content_cartons_positive"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    leg_id: Mapped[int] = mapped_column(ForeignKey("shipment_legs.id", ondelete="CASCADE"), index=True)
+    carton_type_id: Mapped[int] = mapped_column(ForeignKey("shipment_carton_types.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    cartons: Mapped[int] = mapped_column(Integer)
+
+    leg: Mapped["ShipmentLeg"] = relationship(back_populates="contents")
+    carton_type: Mapped[ShipmentCartonType] = relationship()
+
+    @property
+    def units(self) -> int:
+        return self.cartons * self.carton_type.units_per_carton
 
 
 class ShipmentCartonGroup(Base):
