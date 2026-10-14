@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Mapping, Sequence
 
-from app.models import ShipmentCartonType, ShipmentLegContent
+from app.models import ShipmentCartonItem, ShipmentCartonType, ShipmentLegContent
 from app.services.orders import plain_number
 
 MAX_TYPES = 26 * 2
@@ -45,9 +45,14 @@ def size_text(length, width, height) -> str:
     return "×".join(plain_number(Decimal(v)) if v is not None else "?" for v in (length, width, height))
 
 
-def type_label(position: int, sku: str, length, width, height, units_per_carton) -> str:
-    """"A · BPB-2P-R · 40×40×60 · 20/ctn": used everywhere a carton type is named."""
-    return f"{letter(position)} · {sku} · {size_text(length, width, height)} · {units_per_carton}/ctn"
+def type_label(position: int, per_carton: Sequence[tuple[str, int]], length, width, height) -> str:
+    """How a carton type is named everywhere: "A · BPB-2P-R · 40×40×60 · 20/ctn", or for a mixed
+    carton "C · Mixed (10× RUG-FF-WH-L + 10× RUG-FF-GR-L) · 40×40×60"."""
+    if len(per_carton) == 1:
+        sku, units = per_carton[0]
+        return f"{letter(position)} · {sku} · {size_text(length, width, height)} · {units}/ctn"
+    mix = " + ".join(f"{units}× {sku}" for sku, units in per_carton)
+    return f"{letter(position)} · Mixed ({mix}) · {size_text(length, width, height)}"
 
 
 def kg(value) -> Decimal:
@@ -67,10 +72,16 @@ class TypeInput:
     units_per_carton: int
     type_id: int | None = None
     position: int = 0
+    mix: list[tuple[int, int]] = field(default_factory=list)  # a mixed carton: [(sku_id, units)]
+
+    @property
+    def per_carton(self) -> list[tuple[int, int]]:
+        """What one carton holds: [(sku_id, units)]."""
+        return list(self.mix) if self.mix else [(self.sku_id, self.units_per_carton)]
 
     @property
     def units(self) -> int:
-        return self.cartons * self.units_per_carton
+        return self.cartons * sum(n or 0 for _, n in self.per_carton)
 
 
 @dataclass
@@ -98,7 +109,17 @@ def check(packing: Packing, names: Mapping[int, str], sku_ids: set[int], fixed: 
         raise PackingError(f"Carton distribution: up to {MAX_TYPES} carton types.")
     for t in packing.types:
         name = f"Carton type {letter(t.position)}"
-        if t.sku_id not in sku_ids:
+        if t.mix:
+            skus = [s for s, _ in t.mix]
+            if len(skus) < 2:
+                raise PackingError(f"{name}: a mixed carton needs at least two SKUs (or choose one SKU).")
+            if len(set(skus)) != len(skus):
+                raise PackingError(f"{name}: each SKU once in a mixed carton.")
+            if any(s not in sku_ids for s in skus):
+                raise PackingError(f"{name}: choose the order's SKUs for the mixed carton.")
+            if any(not n or n < 1 for _, n in t.mix):
+                raise PackingError(f"{name}: enter the units of each SKU in one mixed carton (1 or more).")
+        elif t.sku_id not in sku_ids:
             raise PackingError(f"{name}: choose one of the order's SKUs.")
         if any(v is None or v <= 0 for v in (t.length, t.width, t.height)):
             raise PackingError(f"{name}: enter the carton size, L × W × H in cm (each above 0).")
@@ -106,7 +127,7 @@ def check(packing: Packing, names: Mapping[int, str], sku_ids: set[int], fixed: 
             raise PackingError(f"{name}: enter the gross weight per carton in kg (above 0).")
         if not t.cartons or t.cartons < 1:
             raise PackingError(f"{name}: enter the number of cartons (1 or more).")
-        if not t.units_per_carton or t.units_per_carton < 1:
+        if not t.mix and (not t.units_per_carton or t.units_per_carton < 1):
             raise PackingError(f"{name}: enter the units per carton (1 or more).")
         if locked and t.key in locked and locked[t.key] != _shape(t):
             raise PackingError(f"{name} is in a received destination: its SKU, size, weight and units per carton can't change.")
@@ -115,7 +136,8 @@ def check(packing: Packing, names: Mapping[int, str], sku_ids: set[int], fixed: 
             raise PackingError("A carton type in a received destination can't be removed.")
     packed: dict[int, int] = defaultdict(int)
     for t in packing.types:
-        packed[t.sku_id] += t.units
+        for sku_id, n in t.per_carton:
+            packed[sku_id] += t.cartons * n
     for sku_id in sorted(set(packed) | {s for s, n in packing.ship_units.items() if n}, key=lambda s: names.get(s, "")):
         want, got = packing.ship_units.get(sku_id, 0), packed.get(sku_id, 0)
         if got < want:
@@ -144,8 +166,8 @@ def check(packing: Packing, names: Mapping[int, str], sku_ids: set[int], fixed: 
 def _shape(t) -> tuple:
     """What can't change on a type used by a received destination."""
     if isinstance(t, ShipmentCartonType):
-        return (t.sku_id, Decimal(t.length_cm), Decimal(t.width_cm), Decimal(t.height_cm), kg(t.weight_kg), t.units_per_carton)
-    return (t.sku_id, Decimal(t.length), Decimal(t.width), Decimal(t.height), kg(t.weight_kg), t.units_per_carton)
+        return (tuple((sku.id, n) for sku, n in t.per_carton), Decimal(t.length_cm), Decimal(t.width_cm), Decimal(t.height_cm), kg(t.weight_kg))
+    return (tuple(t.per_carton), Decimal(t.length), Decimal(t.width), Decimal(t.height), kg(t.weight_kg))
 
 
 def destination(packing: Packing, contents: Sequence[Allocation]):
@@ -158,7 +180,8 @@ def destination(packing: Packing, contents: Sequence[Allocation]):
     groups = []
     for a in contents:
         t = types[a.key]
-        units[t.sku_id] += a.cartons * t.units_per_carton
+        for sku_id, n in t.per_carton:  # a mixed carton: each SKU's share
+            units[sku_id] += a.cartons * n
         groups.append(CartonInput(cartons=a.cartons, length=t.length, width=t.width, height=t.height, weight_kg=t.weight_kg))
     return dict(units), groups
 
@@ -174,9 +197,12 @@ def save(shipment, packing: Packing, legs: Sequence) -> None:
         if row is None:
             row = ShipmentCartonType()
             shipment.carton_types.append(row)
-        row.position, row.sku_id = t.position, t.sku_id
+        row.position = t.position
+        row.sku_id, row.units_per_carton = (None, None) if t.mix else (t.sku_id, t.units_per_carton)
         row.length_cm, row.width_cm, row.height_cm = t.length, t.width, t.height
-        row.weight_kg, row.cartons, row.units_per_carton = kg(t.weight_kg), t.cartons, t.units_per_carton
+        row.weight_kg, row.cartons = kg(t.weight_kg), t.cartons
+        row.items.clear()
+        row.items.extend(ShipmentCartonItem(position=i, sku_id=sku_id, units=n) for i, (sku_id, n) in enumerate(t.mix))
         by_key[t.key] = row
         keep.append(row)
     for row in list(shipment.carton_types):
@@ -263,7 +289,8 @@ def reconciles(shipment) -> bool:
     for leg in shipment.legs:
         units: dict[int, int] = defaultdict(int)
         for c in leg.contents:
-            units[c.carton_type.sku_id] += c.cartons * c.carton_type.units_per_carton
+            for sku_id, n in c.carton_type.units_by_sku(c.cartons).items():
+                units[sku_id] += n
         lines: dict[int, int] = defaultdict(int)
         for line in leg.lines:
             lines[line.sku_id] += line.units

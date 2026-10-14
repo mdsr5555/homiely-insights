@@ -139,6 +139,13 @@ def _kg(value) -> str:
     return f"{Decimal(value).quantize(Decimal('0.01')):,.2f}" if value is not None else ""
 
 
+def contents_text(t) -> str:
+    """What one carton of a type holds: its SKU, or "Mixed: 10× RUG-FF-WH-L + 10× RUG-FF-GR-L"."""
+    if t.mixed:
+        return "Mixed: " + " + ".join(f"{n}× {sku.display_sku}" for sku, n in t.per_carton)
+    return t.sku.display_sku
+
+
 def _packing_blocks(shipment, cartons: int, gross: Decimal, cbm: Decimal, units: int) -> list:
     """The packing list: one row per carton type, then what each destination gets. A shipment
     saved before the packing list (not converted) shows its cartons per destination instead."""
@@ -147,11 +154,11 @@ def _packing_blocks(shipment, cartons: int, gross: Decimal, cbm: Decimal, units:
                  _kg(g.weight_kg), _kg(g.total_weight), f"{g.cbm:.3f}"] for leg in shipment.legs for g in leg.cartons]
         return [Block("Cartons", table=Table(["Destination", "Cartons", "Carton size (cm)", "kg / carton", "Gross kg", "CBM"], rows,
                       total=["Total", f"{cartons:,}", "", "", _kg(gross), f"{cbm:.3f}"], widths=[22, 12, 24, 14, 14, 14]))]
-    types = [[t.letter, t.sku.display_sku, f"{plain_number(t.length_cm)} × {plain_number(t.width_cm)} × {plain_number(t.height_cm)}",
-              _kg(t.weight_kg), f"{t.cartons:,}", f"{t.units_per_carton:,}", f"{t.units:,}", _kg(t.total_weight), f"{t.cbm:.3f}"]
+    types = [[t.letter, contents_text(t), f"{plain_number(t.length_cm)} × {plain_number(t.width_cm)} × {plain_number(t.height_cm)}",
+              _kg(t.weight_kg), f"{t.cartons:,}", f"{sum(n for _, n in t.per_carton):,}", f"{t.units:,}", _kg(t.total_weight), f"{t.cbm:.3f}"]
              for t in shipment.carton_types]
     packing_list = Block("Packing list (carton types)", table=Table(
-        ["Type", "SKU", "Carton size (cm)", "kg / carton", "Cartons", "Units / carton", "Units", "Gross kg", "CBM"], types,
+        ["Type", "SKU (per carton)", "Carton size (cm)", "kg / carton", "Cartons", "Units / carton", "Units", "Gross kg", "CBM"], types,
         total=["Total", "", "", "", f"{cartons:,}", "", f"{units:,}", _kg(gross), f"{cbm:.3f}"], widths=[7, 17, 17, 10, 9, 10, 9, 11, 10]))
     rows = []
     for leg in shipment.legs:

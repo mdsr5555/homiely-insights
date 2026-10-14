@@ -126,6 +126,11 @@ def read_post(form: dict[str, list[str]]) -> tuple[dict[str, str], list[dict]]:
                       for n in range(len(columns["key"]))],
             "ship": {key[len("ship-"):]: _one(form, key) for key in form if key.startswith("ship-")},
         }
+        # A mixed carton's contents: ctmix-<row key>-sku / -qty, one pair per SKU in it.
+        for row in header["_packing"]["types"]:
+            skus, qtys = form.get(f"ctmix-{row['key']}-sku") or [], form.get(f"ctmix-{row['key']}-qty") or []
+            row["mix"] = [{"sku": skus[n].strip(), "qty": (qtys[n] if n < len(qtys) else "").strip()}
+                          for n in range(len(skus)) if skus[n].strip() or (n < len(qtys) and qtys[n].strip())]
     indexes = sorted(int(m.group(1)) for key in form if (m := LEG_KEY.match(key)))
     legs = []
     for i in indexes:
@@ -264,11 +269,12 @@ def default_legs(order: PurchaseOrder, db: Session) -> list[dict]:
     return legs
 
 
-def _type_row(key, sku_id, length, width, height, weight, cartons, upc, type_id="") -> dict[str, str]:
+def _type_row(key, sku_id, length, width, height, weight, cartons, upc, type_id="", mix=()) -> dict:
     text = lambda v: plain_number(Decimal(v)) if v not in (None, "") else ""  # noqa: E731
-    return {"key": key, "id": str(type_id or ""), "sku": str(sku_id or ""), "length": text(length), "width": text(width),
+    return {"key": key, "id": str(type_id or ""), "sku": "mixed" if mix else str(sku_id or ""), "length": text(length), "width": text(width),
             "height": text(height), "weight": f"{packing.kg(weight):.2f}" if weight not in (None, "") else "",
-            "cartons": str(cartons or ""), "upc": str(upc or "")}
+            "cartons": str(cartons or ""), "upc": "" if mix else str(upc or ""),
+            "mix": [{"sku": str(s), "qty": str(n)} for s, n in mix]}
 
 
 def default_packing(order: PurchaseOrder, legs: list[dict]) -> list[dict]:
@@ -327,8 +333,8 @@ def packing_for(shipment: Shipment, legs: list[dict]) -> list[dict]:
     told, a carton type per carton size with the units per carton left to fill in."""
     by_leg = {str(leg.id): leg for leg in shipment.legs}
     if shipment.carton_types:
-        types = [_type_row(f"t{t.id}", t.sku_id, t.length_cm, t.width_cm, t.height_cm, t.weight_kg, t.cartons, t.units_per_carton, t.id)
-                 for t in shipment.carton_types]
+        types = [_type_row(f"t{t.id}", t.sku_id, t.length_cm, t.width_cm, t.height_cm, t.weight_kg, t.cartons, t.units_per_carton, t.id,
+                           [(i.sku_id, i.units) for i in t.items]) for t in shipment.carton_types]
         for leg in legs:
             saved = by_leg.get(leg["id"])
             leg["contents"] = [{"type": f"t{c.carton_type_id}", "cartons": str(c.cartons)} for c in (saved.contents if saved else [])]
@@ -574,20 +580,28 @@ def _packing(raw: dict, raw_legs: list[dict], order: PurchaseOrder, shipment: Sh
     saved = {f"t{t.id}": t for t in shipment.carton_types if t.id is not None}
     types = []
     for n, row in enumerate(raw["types"]):
-        if not any(v for k, v in row.items() if k not in ("key", "id")):
+        if not any(v for k, v in row.items() if k not in ("key", "id", "mix")) and not row.get("mix"):
             continue  # an empty row
         name = f"Carton type {packing.letter(len(types))}"
         size = [_decimal(row[k], f"{name}: carton {k}", maximum=10**4) for k in ("length", "width", "height")]
         weight = _decimal(row["weight"], f"{name}: gross weight per carton", maximum=10**4)
         type_id = int(row["id"]) if row["id"].isdigit() and f"t{row['id']}" in saved else None
+        mixed = row["sku"] == "mixed"
+        mix = []
+        for item in row.get("mix", []) if mixed else []:
+            if not item["sku"].isdigit():
+                raise ShipmentError(f"{name}: choose the SKU of each line in the mixed carton.")
+            mix.append((int(item["sku"]), _int(item["qty"], f"{name}: units per carton of a mixed SKU") or 0))
+        if mixed and not mix:
+            raise ShipmentError(f"{name}: add the SKUs in the mixed carton (+ Add SKU).")
         types.append(packing.TypeInput(
-            key=row["key"] or f"row{n}", sku_id=int(row["sku"]) if row["sku"].isdigit() else 0,
+            key=row["key"] or f"row{n}", sku_id=int(row["sku"]) if row["sku"].isdigit() else 0, mix=mix,
             length=size[0].quantize(Decimal("0.1"), rounding=ROUND_HALF_UP) if size[0] is not None else None,
             width=size[1].quantize(Decimal("0.1"), rounding=ROUND_HALF_UP) if size[1] is not None else None,
             height=size[2].quantize(Decimal("0.1"), rounding=ROUND_HALF_UP) if size[2] is not None else None,
             weight_kg=packing.kg(weight) if weight is not None else None,
             cartons=_int(row["cartons"], f"{name}: number of cartons") or 0,
-            units_per_carton=_int(row["upc"], f"{name}: units per carton") or 0,
+            units_per_carton=0 if mixed else (_int(row["upc"], f"{name}: units per carton") or 0),
             type_id=type_id, position=len(types)))
     ship = {}
     for sku, text in raw["ship"].items():
