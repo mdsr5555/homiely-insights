@@ -220,7 +220,7 @@ def parse_lines(form: LineForm, allowed_sku_ids: set[int], require_price: bool =
             carton_length_cm=_decimal(cell(form.length, i), f"Line {n}: carton length", maximum=10**6),
             carton_width_cm=_decimal(cell(form.width, i), f"Line {n}: carton width", maximum=10**6),
             carton_height_cm=_decimal(cell(form.height, i), f"Line {n}: carton height", maximum=10**6),
-            carton_weight_kg=_decimal(cell(form.weight, i), f"Line {n}: carton weight", maximum=10**5),
+            carton_weight_kg=cents(_decimal(cell(form.weight, i), f"Line {n}: carton weight", maximum=10**5)),  # kg, 2 decimals
             split_amazon_uk=_int(cell(form.uk, i), f"Line {n}: Amazon UK units"),
             split_amazon_fr=_int(cell(form.fr, i), f"Line {n}: Amazon FR units"),
             split_private_uk=_int(cell(form.private, i), f"Line {n}: Private UK units"),

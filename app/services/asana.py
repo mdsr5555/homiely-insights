@@ -197,7 +197,9 @@ def _leg_rows(leg: ShipmentLeg, n: int) -> list[str]:
         rows.append(f"  FBA shipment ID: {leg.fba_shipment_id or 'missing'}")
     rows.append(f"  Units: {_units(leg.lines)}")
     if leg.cartons:
-        rows.append(f"  Cartons: {leg.total_cartons:,} ({leg.total_weight.normalize():f} kg, {leg.total_cbm.normalize():f} m³)")
+        rows.append(f"  Cartons: {leg.total_cartons:,} ({leg.total_weight:,.2f} kg, {leg.total_cbm:.3f} m³)")
+        for c in leg.contents:
+            rows.append(f"  - {c.cartons:,} × {c.carton_type.label} ({c.units:,} units)")
     tracking = ", ".join(t.number for t in leg.tracking)
     rows.append(f"  Tracking: {tracking or '–'}" + (f" ({leg.courier_label})" if leg.courier_label else ""))
     rows.append(f"  ETA: {_date(leg.eta)}")

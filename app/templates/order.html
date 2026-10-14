@@ -184,7 +184,7 @@
             Cartons:
             {% if line.units_per_carton %}{{ line.units_per_carton|num }} per carton (≈{{ ((line.units + line.units_per_carton - 1) // line.units_per_carton)|num }} cartons){% endif %}
             {% if line.carton_length_cm and line.carton_width_cm and line.carton_height_cm %} · {{ line.carton_length_cm|plain }} × {{ line.carton_width_cm|plain }} × {{ line.carton_height_cm|plain }} cm{% endif %}
-            {% if line.carton_weight_kg %} · {{ line.carton_weight_kg|plain }} kg{% endif %}
+            {% if line.carton_weight_kg %} · {{ line.carton_weight_kg|kg }} kg{% endif %}
           </p>
           {% endif %}
           {% if line.allocated_units %}

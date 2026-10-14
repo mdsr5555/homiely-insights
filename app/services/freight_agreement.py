@@ -134,6 +134,37 @@ def _day(value) -> str:
     return f"{value.day} {value:%B %Y} ({value:%A})"
 
 
+def _kg(value) -> str:
+    """A weight in kg: always 2 decimals."""
+    return f"{Decimal(value).quantize(Decimal('0.01')):,.2f}" if value is not None else ""
+
+
+def _packing_blocks(shipment, cartons: int, gross: Decimal, cbm: Decimal, units: int) -> list:
+    """The packing list: one row per carton type, then what each destination gets. A shipment
+    saved before the packing list (not converted) shows its cartons per destination instead."""
+    if not shipment.carton_types:
+        rows = [[leg.destination_label, f"{g.cartons:,}", f"{plain_number(g.length_cm)} × {plain_number(g.width_cm)} × {plain_number(g.height_cm)}",
+                 _kg(g.weight_kg), _kg(g.total_weight), f"{g.cbm:.3f}"] for leg in shipment.legs for g in leg.cartons]
+        return [Block("Cartons", table=Table(["Destination", "Cartons", "Carton size (cm)", "kg / carton", "Gross kg", "CBM"], rows,
+                      total=["Total", f"{cartons:,}", "", "", _kg(gross), f"{cbm:.3f}"], widths=[22, 12, 24, 14, 14, 14]))]
+    types = [[t.letter, t.sku.display_sku, f"{plain_number(t.length_cm)} × {plain_number(t.width_cm)} × {plain_number(t.height_cm)}",
+              _kg(t.weight_kg), f"{t.cartons:,}", f"{t.units_per_carton:,}", f"{t.units:,}", _kg(t.total_weight), f"{t.cbm:.3f}"]
+             for t in shipment.carton_types]
+    packing_list = Block("Packing list (carton types)", table=Table(
+        ["Type", "SKU", "Carton size (cm)", "kg / carton", "Cartons", "Units / carton", "Units", "Gross kg", "CBM"], types,
+        total=["Total", "", "", "", f"{cartons:,}", "", f"{units:,}", _kg(gross), f"{cbm:.3f}"], widths=[7, 17, 17, 10, 9, 10, 9, 11, 10]))
+    rows = []
+    for leg in shipment.legs:
+        for c in leg.contents:
+            t = c.carton_type
+            rows.append([leg.destination_label, t.label, f"{c.cartons:,}", f"{c.units:,}", _kg(t.weight_kg * c.cartons),
+                         f"{(t.length_cm * t.width_cm * t.height_cm * c.cartons / Decimal(1_000_000)).quantize(Decimal('0.001')):.3f}"])
+    per_destination = Block("Cartons per destination", table=Table(
+        ["Destination", "Carton type", "Cartons", "Units", "Gross kg", "CBM"], rows,
+        total=["Total", "", f"{cartons:,}", f"{units:,}", _kg(gross), f"{cbm:.3f}"], widths=[18, 36, 10, 10, 13, 13]))
+    return [packing_list, per_destination]
+
+
 def build(shipment: Shipment, company: CompanyProfile | None, terms: agreement.Terms | None = None,
           effective=None) -> agreement.Agreement:
     """The whole agreement from the data. Raises AgreementError if it isn't complete or its
@@ -199,18 +230,10 @@ def build(shipment: Shipment, company: CompanyProfile | None, terms: agreement.T
         shipped = sum(l.units for l in shipment.lines if l.sku is line.sku)
         goods_rows.append([line.display_sku, (getattr(order_line, "product_name", None) or line.sku.display_name or "").strip(),
                            (order_line.material or "").strip(), f"{shipped:,}"])
-    carton_rows = []
-    for leg in shipment.legs:
-        for group in leg.cartons:
-            carton_rows.append([leg.destination_label, f"{group.cartons:,}",
-                                f"{plain_number(group.length_cm)} × {plain_number(group.width_cm)} × {plain_number(group.height_cm)}",
-                                plain_number(group.weight_kg), plain_number(group.total_weight), f"{group.cbm:.3f}"])
     goods = Block("Goods:", table=Table(["SKU", "Name", "Material", "Units"], goods_rows, widths=[20, 40, 24, 16]))
-    carton_block = Block("Cartons", table=Table(
-        ["Destination", "Cartons", "Carton size (cm)", "kg / carton", "Gross kg", "CBM"], carton_rows,
-        total=["Total", f"{cartons:,}", "", "", plain_number(gross), f"{cbm:.3f}"], widths=[22, 12, 24, 14, 14, 14]))
+    carton_blocks = _packing_blocks(shipment, cartons, gross, cbm, units)
     charge_rows = [[f"{leg.destination_label} ({leg.total_cartons:,} Cartons)", unit_money("USD", leg.rate_per_kg),
-                    plain_number(cost.chargeable.quantize(Decimal("0.001"))), money("USD", cost.cost)] for leg, cost in costs["legs"]]
+                    _kg(cost.chargeable), money("USD", cost.cost)] for leg, cost in costs["legs"]]
     platform_label = (f"Platform fee ({plain_number(shipment.platform_fee_value)}% of freight)"
                       if shipment.platform_fee_type == "percent" else "Platform fee")
     pickup_label = (f"Pickup fee ({plain_number(shipment.pickup_fee_value)}% of freight)"
@@ -238,7 +261,7 @@ def build(shipment: Shipment, company: CompanyProfile | None, terms: agreement.T
         Block("", pairs=[("Pickup / collection address", collection_address(shipment) or NO_PICKUP)]),
         Block("Cost", intro=clause("ff_cost")),
         goods,
-        carton_block,
+        *carton_blocks,
         charges,
         method,
         Block("Delivery Addresses", bullets=addresses),

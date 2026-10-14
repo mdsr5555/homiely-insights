@@ -22,7 +22,7 @@
   <label class="block min-w-0"><span class="{{ label }}">Agreed chargeable weight</span>
     <input type="hidden" name="leg-{{ i }}-weight_manual" value="{{ leg.get('weight_manual', 'no') }}" data-weight-manual>
     <span class="flex h-10 rounded-lg border border-slate-300 bg-white overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500/40 focus-within:border-emerald-500">
-      <input name="leg-{{ i }}-agreed_chargeable_weight" value="{{ values.get('agreed_chargeable_weight', '') }}" type="number" min="0" step="0.001" inputmode="decimal" data-freight-override class="w-full min-w-0 px-3 text-base sm:text-sm border-0 tabular-nums focus:outline-none">
+      <input name="leg-{{ i }}-agreed_chargeable_weight" value="{{ values.get('agreed_chargeable_weight', '') }}" type="number" min="0" step="0.01" inputmode="decimal" data-freight-override class="w-full min-w-0 px-3 text-base sm:text-sm border-0 tabular-nums focus:outline-none">
       <span class="shrink-0 px-3 flex items-center text-sm text-slate-500 bg-slate-50 border-l border-slate-300">kg</span>
     </span>
     <button type="button" data-reset-weight class="text-xs text-emerald-700 underline mt-1">Use calculated weight</button></label>

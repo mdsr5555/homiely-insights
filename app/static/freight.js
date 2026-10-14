@@ -14,7 +14,7 @@
   const round = x => Math.round((x + Number.EPSILON) * 100) / 100;
   const number = el => Number(el?.value || 0);
   const money = x => 'USD ' + x.toFixed(2);
-  const kg = x => x.toFixed(3) + ' kg';
+  const kg = x => x.toFixed(2) + ' kg';  // weights: always 2 decimals
   const transportMode = () => form.querySelector('[name=transport_mode]:checked')?.value || '';
 
   // ---- Each destination's method: follows the shipment's mode until changed by hand.
@@ -37,6 +37,7 @@
 
   function cartons(scope) {
     if (scope.dataset.cartons) return JSON.parse(scope.dataset.cartons);  // received: fixed
+    if (scope.dataset.live) return JSON.parse(scope.dataset.live);  // from its contents (the packing list)
     return [...scope.querySelectorAll('[data-carton-row]')].map(row => {
       const get = key => number(row.querySelector(`[data-carton="${key}"]`));
       return {row, count: get('count'), length: get('length'), width: get('width'), height: get('height'), weight: get('weight')};
@@ -49,7 +50,7 @@
     let gross = 0, volumetric = 0, cbm = 0, perCarton = 0;
     for (const c of cartons(scope)) {
       const size = Number(c.length) * Number(c.width) * Number(c.height);
-      gross += Number(c.weight) * Number(c.count);
+      gross += round(Number(c.weight)) * Number(c.count);
       volumetric += size / divisor * Number(c.count);
       cbm += size / 1e6 * Number(c.count);
       perCarton += Math.max(Number(c.weight), size / divisor) * Number(c.count);
@@ -58,11 +59,12 @@
         if (note) note.textContent = `Group gross ${kg(c.count * c.weight)} · ${(c.count * size / 1e6).toFixed(3)} m³ · volumetric ${kg(c.count * size / divisor)}`;
       }
     }
+    gross = round(gross); volumetric = round(volumetric); perCarton = round(perCarton);
     const calculated = fields.dataset.basis === 'carton' ? perCarton : Math.max(gross, volumetric);
     const override = fields.querySelector('[data-freight-override]');
     const manual = fields.querySelector('[data-weight-manual]');
-    if (manual.value !== 'yes') override.value = calculated.toFixed(3);
-    const chargeable = manual.value === 'yes' ? number(override) : calculated;
+    if (manual.value !== 'yes') override.value = calculated.toFixed(2);
+    const chargeable = manual.value === 'yes' ? round(number(override)) : calculated;
     const rate = fields.querySelector('[data-freight-rate]');
     const cost = rate.value.trim() ? round(chargeable * number(rate)) : null;
     const show = (key, text) => { const el = fields.querySelector(`[data-${key}]`); if (el) el.textContent = text; };
@@ -73,7 +75,7 @@
     show('calculated-weight', kg(calculated));
     show('freight-result', cost === null ? 'Rate pending' : money(cost));
     const destination = scope.querySelector('[data-leg-destination]');
-    return {cost, label: destination ? destination.options[destination.selectedIndex].text : scope.dataset.destinationLabel};
+    return {cost, chargeable, label: destination ? destination.options[destination.selectedIndex].text : scope.dataset.destinationLabel};
   }
 
   // ---- Pickup: the fee and the collection address only when pickup is required.
@@ -90,13 +92,14 @@
   }
 
   function refresh() {
-    let subtotal = 0, complete = true;
+    let subtotal = 0, complete = true, chargeableTotal = 0;
     const destinations = form.querySelector('[data-summary-destinations]');
     destinations.replaceChildren();
     form.querySelectorAll('[data-freight-fields]').forEach(fields => {
       let result;
       try { result = legFreight(fields); } catch (err) { console.error(err); complete = false; return; }
       if (result.cost === null) complete = false; else subtotal += result.cost;
+      chargeableTotal += result.chargeable;
       const row = document.createElement('div'); row.className = 'flex justify-between gap-3';
       const name = document.createElement('dt'); name.className = 'min-w-0 break-words'; name.textContent = result.label + ' - Freight';
       const amount = document.createElement('dd'); amount.className = 'shrink-0'; amount.textContent = result.cost === null ? 'Rate pending' : money(result.cost);
@@ -123,7 +126,9 @@
     form.querySelector('[data-summary-total]').textContent = complete ? money(subtotal + pickupFee + platform) : 'Rates pending';
     // Per unit: the grand total over every unit on the shipment's destinations.
     let units = 0;
-    form.querySelectorAll('[data-leg-units]').forEach(input => { units += number(input); });
+    form.querySelectorAll('[data-leg]').forEach(leg => { units += Number(leg.dataset.units) || 0; });
+    const bar = form.querySelector('[data-sum-chargeable]');
+    if (bar) bar.textContent = kg(round(chargeableTotal));
     form.querySelectorAll('[data-received-leg]').forEach(leg => { units += Number(leg.dataset.units) || 0; });
     const perUnit = form.querySelector('[data-summary-per-unit]');
     if (perUnit) perUnit.textContent = complete && units > 0 ? `USD ${((subtotal + pickupFee + platform) / units).toFixed(2)} · ${units.toLocaleString('en-GB')} units` : '–';
@@ -164,7 +169,7 @@
     for (const record of records) {
       record.addedNodes.forEach(node => node.querySelectorAll?.('[data-freight-fields]').forEach(followMode));
     }
-    if (records.some(record => record.target === legs || record.target.matches?.('[data-cartons]'))) refresh();
+    if (records.some(record => record.target === legs || record.target.matches?.('[data-contents]'))) refresh();
   }).observe(legs, {childList: true, subtree: true});
   form.querySelectorAll('[data-freight-fields]').forEach(followMode);
   refresh();

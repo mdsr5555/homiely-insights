@@ -221,6 +221,11 @@ def unit_money(currency: str | None, amount: Decimal | None) -> str:
     return money(currency, amount)
 
 
+def kg_text(value) -> str:
+    """A weight in kg, always 2 decimals (9.99)."""
+    return "" if value is None else f"{Decimal(value).quantize(Decimal('0.01')):,.2f}"
+
+
 def long_date(value: date | None) -> str:
     return value.strftime("%d %B %Y") if value else ""
 
@@ -522,7 +527,7 @@ def build(order: PurchaseOrder, company: CompanyProfile | None, terms: Terms) ->
         ["SKU", "Units per carton", "Carton size (cm)", "Gross weight (kg)", "Cartons"],
         [[line.display_sku, f"{line.units_per_carton:,}",
           f"{_cm(line.carton_length_cm)} × {_cm(line.carton_width_cm)} × {_cm(line.carton_height_cm)}",
-          plain_number(line.carton_weight_kg), _cartons(line)] for line in with_cartons],
+          kg_text(line.carton_weight_kg), _cartons(line)] for line in with_cartons],
         widths=[20, 18, 26, 18, 18],
     ) if with_cartons else None
     to_confirm = []

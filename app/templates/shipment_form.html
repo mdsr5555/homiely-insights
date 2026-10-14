@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_shipment_leg.html" import leg_card, received_leg, carton_row %}
+{% from "_shipment_leg.html" import leg_card, received_leg, content_row %}
 {% from "_icons.html" import icon %}
 {% from "_dates.html" import date_input %}
 {% block title %}{{ shipment.shipment_number if shipment else 'New shipment' }} · Homiely Insights{% endblock %}
@@ -9,7 +9,30 @@
 {% set label = "block text-xs font-medium text-slate-600 mb-1" %}
 {% set card = "rounded-xl bg-white border border-slate-200 p-4 sm:p-5" %}
 {% set grid = "grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4" %}
-{% set heading = "text-sm font-semibold text-slate-800 mb-4" %}
+{% set heading = "flex items-center gap-2 text-sm font-semibold text-slate-800 mb-4" %}
+{% set type_label_class = "block text-xs font-medium text-slate-600 mb-1" %}
+{% macro step(n) %}<span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-emerald-600 text-white text-xs font-semibold" aria-hidden="true">{{ n }}</span>{% endmacro %}
+{# One carton type of the packing list (section 3). #}
+{% macro type_row(t, sku_rows, input) %}
+<div class="rounded-lg border border-slate-200 p-3 grid gap-3 grid-cols-2 sm:grid-cols-4 lg:grid-cols-[3.5rem_minmax(0,1.4fr)_repeat(3,minmax(0,0.7fr))_minmax(0,0.9fr)_repeat(2,minmax(0,0.8fr))_minmax(0,0.8fr)_2.5rem] items-end min-w-0" data-type-row>
+  <input type="hidden" name="ct-key" value="{{ t.key }}" data-type-key><input type="hidden" name="ct-id" value="{{ t.id }}">
+  <div class="col-span-2 sm:col-span-4 lg:col-span-1 flex items-center gap-2 min-w-0 lg:h-10"><span class="inline-flex items-center justify-center w-8 h-8 rounded-full bg-emerald-100 text-emerald-800 font-semibold text-sm shrink-0" data-type-letter>?</span><span class="lg:hidden text-xs text-slate-600 truncate" data-type-label-short></span></div>
+  <label class="block min-w-0 col-span-2 sm:col-span-2 lg:col-span-1"><span class="block text-xs font-medium text-slate-600 mb-1">SKU</span>
+    <select name="ct-sku" required data-type="sku" class="{{ input }}">
+      {% if sku_rows|length != 1 %}<option value="">Choose a SKU</option>{% endif %}
+      {% for row in sku_rows %}<option value="{{ row.sku.id }}" {{ 'selected' if t.sku == row.sku.id|string or sku_rows|length == 1 }}>{{ row.sku.display_sku }}</option>{% endfor %}
+    </select></label>
+  {% for key, text, attrs in [('length', 'L (cm)', 'min="0.1" step="0.1" inputmode="decimal"'), ('width', 'W (cm)', 'min="0.1" step="0.1" inputmode="decimal"'),
+      ('height', 'H (cm)', 'min="0.1" step="0.1" inputmode="decimal"'), ('weight', 'kg / carton', 'min="0.01" step="0.01" inputmode="decimal"'),
+      ('cartons', 'Cartons', 'min="1" step="1" inputmode="numeric"'), ('upc', 'Units / carton', 'min="1" step="1" inputmode="numeric"')] %}
+  <label class="block min-w-0"><span class="block text-xs font-medium text-slate-600 mb-1">{{ text }}</span>
+    <input name="ct-{{ key }}" value="{{ t[key] }}" type="number" {{ attrs|safe }} required data-type="{{ key }}" class="{{ input }} tabular-nums"></label>
+  {% endfor %}
+  <div class="min-w-0"><span class="block text-xs font-medium text-slate-600 mb-1">Units</span><output class="h-10 rounded-lg bg-slate-50 px-3 flex items-center justify-end text-sm font-medium tabular-nums" data-type-units>0</output></div>
+  <button type="button" data-remove-type class="h-10 w-10 inline-flex items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-700 justify-self-end" title="Remove this carton type" aria-label="Remove this carton type">{{ icon('x', 'w-4 h-4') }}</button>
+</div>
+{% endmacro %}
+
 <a href="{{ '/shipments/' ~ shipment.id if shipment else '/shipments' }}" class="text-sm text-slate-500 hover:underline">← {{ shipment.shipment_number if shipment else 'Shipments' }}</a>
 <h1 class="text-2xl font-semibold mt-2 mb-4">{{ 'Edit ' ~ shipment.shipment_number if shipment else 'New shipment' }}</h1>
 
@@ -34,10 +57,20 @@
   <input type="hidden" name="refined_form" value="1">
   <input type="hidden" name="platform_fee_base" value="{{ v.get('platform_fee_base') or 'freight' }}">
 
+  {# The whole shipment at a glance: stays in view on desktop; a tap away on a phone. #}
+  <details class="sticky top-0 z-20 rounded-xl bg-white/95 backdrop-blur border border-emerald-200 shadow-sm px-4 py-2 group" data-summary-bar open>
+    <summary class="sm:hidden cursor-pointer list-none flex items-center justify-between text-sm font-medium text-slate-800"><span>Shipment summary</span><span class="text-xs text-slate-500 tabular-nums" data-sum-short></span></summary>
+    <dl class="grid grid-cols-2 sm:grid-cols-5 gap-x-4 gap-y-1 text-sm tabular-nums pt-2 sm:pt-0">
+      {% for key, text in [('cartons', 'Total cartons'), ('units', 'Units'), ('gross', 'Gross weight'), ('cbm', 'CBM'), ('chargeable', 'Chargeable weight')] %}
+      <div class="min-w-0"><dt class="text-xs text-slate-500">{{ text }}</dt><dd class="font-semibold text-slate-900" data-sum-{{ key }}>–</dd></div>
+      {% endfor %}
+    </dl>
+  </details>
+
   {# ---------------- Basics ---------------- #}
   <section class="{{ card }}" data-card="basics">
-    <h2 class="{{ heading }}">Basics</h2>
-    <div class="{{ grid }}">
+    <h2 class="{{ heading }}">{{ step(1) }}Basics</h2>
+    <div class="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-5">
       <div class="min-w-0">
         <span class="{{ label }}">Shipment number</span>
         <div class="h-10 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 flex items-center font-mono text-sm text-slate-700 truncate">{{ shipment.shipment_number if shipment else 'SH-… (given when saved)' }}</div>
@@ -57,12 +90,14 @@
         </select></label>
       <label class="block min-w-0"><span class="{{ label }}">Forwarder reference</span>
         <input name="forwarder_ref" value="{{ v.forwarder_ref }}" maxlength="100" placeholder="e.g. J10080025" autocomplete="off" class="{{ input }}"></label>
+      <label class="block min-w-0"><span class="{{ label }}">Alibaba link <span class="text-slate-400">(optional)</span></span>
+        <input name="alibaba_url" type="url" value="{{ v.get('alibaba_url', '') }}" maxlength="500" pattern="https://.+" placeholder="https://www.alibaba.com/..." autocomplete="off" class="{{ input }}" data-alibaba-url></label>
     </div>
   </section>
 
   {# ---------------- Transport ---------------- #}
   <section class="{{ card }}" data-card="transport">
-    <h2 class="{{ heading }}">Transport</h2>
+    <h2 class="{{ heading }}">{{ step(2) }}Transport</h2>
     <div class="{{ grid }}">
       <fieldset class="min-w-0"><legend class="{{ label }}">Mode</legend>
         <div class="grid grid-cols-4 h-10 rounded-lg border border-slate-300 bg-slate-50 p-0.5 gap-0.5" data-mode-control>
@@ -83,47 +118,59 @@
     </div>
   </section>
 
-  {# ---------------- Destinations ---------------- #}
+  {# ---------------- 3 Carton distribution: the packing list ---------------- #}
+  <section class="{{ card }}" data-card="cartons">
+    <h2 class="{{ heading }}">{{ step(3) }}Carton distribution</h2>
+    <p class="text-xs text-slate-500 -mt-2 mb-4">One row per carton type: its SKU, carton size, gross weight, how many cartons and the units in each. Destinations (4) then take cartons of these types.</p>
+    <div id="carton-types" class="grid gap-3 min-w-0">
+      {% for t in carton_types %}{{ type_row(t, sku_rows, input) }}{% endfor %}
+    </div>
+    <template id="type-template">{{ type_row({'key': '__key__', 'id': '', 'sku': '', 'length': '', 'width': '', 'height': '', 'weight': '', 'cartons': '', 'upc': ''}, sku_rows, input) }}</template>
+    <div class="mt-3 flex flex-wrap items-center gap-3">
+      <button type="button" id="add-type" class="inline-flex items-center gap-1 h-10 rounded-lg border border-slate-300 px-3 text-sm text-emerald-700 hover:bg-emerald-50">{{ icon('plus', 'w-4 h-4') }} Add carton type</button>
+      <p class="ml-auto text-sm text-slate-700 tabular-nums" data-packing-summary aria-live="polite"></p>
+    </div>
+    <div class="mt-4 rounded-lg border border-slate-200 divide-y divide-slate-100" aria-live="polite">
+      {% for row in sku_rows %}{% set sku_id = row.sku.id|string %}
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 min-w-0" data-sku-check="{{ sku_id }}" data-sku-name="{{ row.sku.display_sku }}">
+        <span class="font-mono text-sm min-w-0 basis-full sm:basis-auto sm:flex-1 break-all">{{ row.sku.display_sku }}</span>
+        <label class="flex items-center gap-2 text-xs text-slate-600">Units in this shipment
+          <input name="ship-{{ sku_id }}" value="{{ ship_units.get(sku_id, row.remaining) }}" type="number" min="0" max="{{ row.remaining }}" step="1" inputmode="numeric" data-ship-units class="w-24 h-9 rounded-lg border border-slate-300 px-2 text-right text-sm tabular-nums"></label>
+        <span class="text-sm tabular-nums" data-sku-status></span>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  {# ---------------- 4 Destinations ---------------- #}
   <section class="grid gap-4 min-w-0" data-card="destinations">
     <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <h2 class="text-sm font-semibold text-slate-800">Destinations</h2>
+      <h2 class="flex items-center gap-2 text-sm font-semibold text-slate-800">{{ step(4) }}Destinations</h2>
       <p class="ml-auto text-sm text-slate-600 tabular-nums" id="shipment-totals"></p>
     </div>
     <div id="legs" class="grid gap-4 min-w-0">
       {% for leg in legs %}
-      {% if leg.get('received') %}{{ received_leg(leg, forwarders, input, modes=modes, transport_mode=v.transport_mode) }}{% else %}{{ leg_card(leg, sku_rows, destinations, amazon_destinations, couriers, input, forwarders, modes=modes, transport_mode=v.transport_mode) }}{% endif %}
+      {% if leg.get('received') %}{{ received_leg(leg, forwarders, input, modes=modes, transport_mode=v.transport_mode) }}{% else %}{{ leg_card(leg, sku_rows, destinations, amazon_destinations, couriers, input, forwarders, modes=modes, transport_mode=v.transport_mode, carton_types=carton_types) }}{% endif %}
       {% endfor %}
     </div>
-    <template id="leg-template">{{ leg_card({'index': '__i__', 'id': '', 'destination': 'amazon_uk', 'address': '', 'fc_code': '', 'fba': '', 'courier': '', 'eta': default_leg_eta, 'tracking': '', 'units': {}, 'cartons': [{'count': '', 'length': '', 'width': '', 'height': '', 'weight': ''}]}, sku_rows, destinations, amazon_destinations, couriers, input, forwarders, modes=modes, transport_mode=v.transport_mode) }}</template>
-    <template id="carton-template">{{ carton_row('__i__', {'count': '', 'length': '', 'width': '', 'height': '', 'weight': ''}, input) }}</template>
+    <template id="leg-template">{{ leg_card({'index': '__i__', 'id': '', 'destination': 'amazon_uk', 'address': '', 'fc_code': '', 'fba': '', 'courier': '', 'eta': default_leg_eta, 'tracking': '', 'contents': [{'type': '', 'cartons': ''}]}, sku_rows, destinations, amazon_destinations, couriers, input, forwarders, modes=modes, transport_mode=v.transport_mode, carton_types=carton_types) }}</template>
+    <template id="content-template">{{ content_row('__i__', {'type': '', 'cartons': ''}, carton_types, input) }}</template>
 
     <div class="-mt-1">
       <button type="button" id="add-leg" class="inline-flex items-center gap-1.5 h-10 rounded-lg border border-dashed border-slate-300 bg-white px-3 text-sm text-emerald-700 hover:bg-emerald-50">{{ icon('plus', 'w-4 h-4') }} Add destination</button>
     </div>
-    <div class="{{ card }} grid gap-3">
-      <h3 class="text-xs font-medium text-slate-600">Left to ship on {{ order.po_number }}</h3>
-      <ul class="text-sm grid gap-1" id="allocation">
-        {% for row in sku_rows %}
-        <li data-allocation="{{ row.sku.id }}" data-remaining="{{ row.remaining }}" class="flex flex-wrap gap-x-2">
-          <span class="font-mono">{{ row.sku.display_sku }}</span>
-          <span class="tabular-nums" data-allocation-text>{{ row.remaining|num }} left to ship</span>
-        </li>
-        {% endfor %}
-      </ul>
-    </div>
+    <p class="text-sm tabular-nums" data-allocation-status aria-live="polite"></p>
   </section>
 
 
   {# ---------------- Freight cost and payment ---------------- #}
   <section class="{{ card }}" data-card="freight">
-    <h2 class="{{ heading }}">Freight cost and payment</h2>
+    <h2 class="{{ heading }}">{{ step(5) }}Freight cost and payment</h2>
     <div class="{{ grid }}">
       <label class="block min-w-0"><span class="{{ label }}">Freight payment</span>
         <select name="freight_paid" data-freight-paid class="{{ input }}"><option value="no" {{ 'selected' if v.get('freight_paid') != 'yes' }}>Not paid yet</option><option value="yes" {{ 'selected' if v.get('freight_paid') == 'yes' }}>Paid</option></select></label>
       <label class="block min-w-0" data-freight-paid-on {{ 'hidden' if v.get('freight_paid') != 'yes' }}><span class="{{ label }}">Freight paid on <span class="text-red-600">*</span></span>
         {{ date_input("freight_paid_on", v.get('freight_paid_on', ''), input, id="freight_paid_on") }}</label>
-      <label class="block min-w-0"><span class="{{ label }}">Alibaba link <span class="text-slate-400">(optional)</span></span>
-        <input name="alibaba_url" type="url" value="{{ v.get('alibaba_url', '') }}" maxlength="500" pattern="https://.+" placeholder="https://www.alibaba.com/..." autocomplete="off" class="{{ input }}" data-alibaba-url></label>
       <fieldset class="min-w-0"><legend class="{{ label }}">Pickup required? <span class="text-red-600" aria-hidden="true">*</span></legend>
         <div class="grid grid-cols-2 h-10 rounded-lg border border-slate-300 bg-slate-50 p-0.5 gap-0.5">
           {% for value,text in {'yes':'Yes','no':'No'}.items() %}<label class="relative block min-w-0"><input type="radio" name="pickup_required" required value="{{ value }}" {{ 'checked' if value == v.get('pickup_required') }} class="peer absolute inset-0 z-10 m-0 h-full w-full cursor-pointer opacity-0"><span class="h-full flex items-center justify-center rounded-md text-sm text-slate-600 cursor-pointer select-none peer-checked:bg-white peer-checked:text-emerald-800 peer-checked:font-medium peer-checked:shadow-sm peer-focus-visible:ring-2 peer-focus-visible:ring-emerald-500">{{ text }}</span></label>{% endfor %}
@@ -171,104 +218,173 @@
 (function () {
   const form = document.getElementById("shipment-form");
   const legsBox = document.getElementById("legs");
+  const typesBox = document.getElementById("carton-types");
   const amazon = {{ amazon_destinations|list|tojson }};
   const companyAddress = {{ company_address|tojson }};
   const isNew = {{ (shipment is none)|tojson }};
   const dispatch = document.getElementById("dispatch_date");
+  const skuNames = {};
+  form.querySelectorAll("[data-sku-check]").forEach((row) => { skuNames[row.dataset.skuCheck] = row.dataset.skuName; });
   // Freight paid on: shown (and required) only when the freight is paid.
   const paid = form.querySelector("[data-freight-paid]"), paidOn = form.querySelector("[data-freight-paid-on]");
   const showPaid = () => { const on = paid.value === "yes"; paidOn.hidden = !on; paidOn.querySelector("input").required = on; };
   paid.addEventListener("change", showPaid); showPaid();
-  let next = 0;
+  // The summary bar: open on a desktop, folded on a phone.
+  const bar = form.querySelector("[data-summary-bar]");
+  if (window.matchMedia("(max-width: 639px)").matches) bar.open = false;
+
+  let next = 0, nextType = 0;
   legsBox.querySelectorAll("[data-leg]").forEach((leg) => { next = Math.max(next, parseInt(leg.dataset.index, 10) + 1); });
   legsBox.querySelectorAll("[data-received-leg]").forEach(() => { next += 1; });
   const num = (el) => { const v = parseFloat(el && el.value); return isNaN(v) ? 0 : v; };
-  const fmt = (v, digits) => v.toLocaleString("en-GB", { maximumFractionDigits: digits });
+  const int = (el) => { const v = parseInt(el && el.value, 10); return isNaN(v) ? 0 : v; };
+  const fmt = (v, digits) => v.toLocaleString("en-GB", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  const plain = (v) => v.toLocaleString("en-GB", { maximumFractionDigits: 1 }).replace(/,/g, "");
+  const letter = (n) => { let s = ""; n += 1; while (n > 0) { n -= 1; s = String.fromCharCode(65 + (n % 26)) + s; n = Math.floor(n / 26); } return s; };
 
-  function cartonTotals(scope) {
-    let cartons = 0, kg = 0, cbm = 0;
-    scope.querySelectorAll("[data-carton-row]").forEach((row) => {
-      const get = (name) => num(row.querySelector('[data-carton="' + name + '"]'));
-      const n = get("count");
-      cartons += n;
-      kg += n * get("weight");
-      cbm += n * get("length") * get("width") * get("height") / 1e6;
+  // ---- 3 Carton distribution: the carton types, read live.
+  function types() {
+    return Array.from(typesBox.querySelectorAll("[data-type-row]")).map((row, n) => {
+      const get = (k) => row.querySelector('[data-type="' + k + '"]');
+      const t = { row, n, key: row.querySelector("[data-type-key]").value, letter: letter(n), sku: get("sku").value,
+                  length: num(get("length")), width: num(get("width")), height: num(get("height")),
+                  weight: Math.round(num(get("weight")) * 100) / 100, cartons: int(get("cartons")), upc: int(get("upc")) };
+      t.units = t.cartons * t.upc;
+      t.label = t.letter + " · " + (skuNames[t.sku] || "SKU?") + " · " + [t.length, t.width, t.height].map(plain).join("×") + " · " + t.upc + "/ctn";
+      return t;
     });
-    return { cartons, kg, cbm };
   }
 
-  // What's left to ship per SKU (before this shipment's destinations).
-  const remaining = {};
-  document.querySelectorAll("[data-allocation]").forEach((item) => { remaining[item.dataset.allocation] = parseInt(item.dataset.remaining, 10) || 0; });
+  // Received destinations keep their cartons (they still count against their types).
+  function fixedCartons() {
+    const fixed = {};
+    legsBox.querySelectorAll("[data-received-leg]").forEach((leg) => {
+      JSON.parse(leg.dataset.contents || "[]").forEach((c) => { fixed[c.type] = (fixed[c.type] || 0) + (parseInt(c.cartons, 10) || 0); });
+    });
+    return fixed;
+  }
+
+  // Each content row's type list follows the carton types (labels change as they're edited).
+  function syncOptions(all) {
+    legsBox.querySelectorAll("[data-content-type]").forEach((select) => {
+      const value = select.value || select.dataset.value || "";
+      const wanted = [["", "Choose a carton type"]].concat(all.map((t) => [t.key, t.label]));
+      const same = select.options.length === wanted.length && wanted.every(([v, text], i) => select.options[i].value === v && select.options[i].text === text);
+      if (!same) {
+        select.replaceChildren(...wanted.map(([v, text]) => new Option(text, v)));
+        select.value = all.some((t) => t.key === value) ? value : "";
+      }
+      select.dataset.value = select.value;
+    });
+  }
 
   function refresh() {
-    let all = { cartons: 0, kg: 0, cbm: 0 };
-    const allocated = {};
+    const all = types(), byKey = {}, fixed = fixedCartons();
+    all.forEach((t) => { byKey[t.key] = t; });
+    syncOptions(all);
+    // The packing list: each row's letter and units, and the totals.
+    const packed = {};
+    let cartons = 0, gross = 0, cbm = 0;
+    all.forEach((t) => {
+      t.row.querySelector("[data-type-letter]").textContent = t.letter;
+      t.row.querySelector("[data-type-label-short]").textContent = t.label;
+      t.row.querySelector("[data-type-units]").textContent = fmt(t.units, 0);
+      if (t.sku) packed[t.sku] = (packed[t.sku] || 0) + t.units;
+      cartons += t.cartons; gross += t.cartons * t.weight; cbm += t.cartons * t.length * t.width * t.height / 1e6;
+    });
+    const perSku = Object.entries(packed).map(([sku, n]) => (skuNames[sku] || sku) + " " + fmt(n, 0)).join(", ");
+    form.querySelector("[data-packing-summary]").textContent = all.length + " carton type" + (all.length === 1 ? "" : "s") + " · " +
+      fmt(cartons, 0) + " cartons · " + (perSku || "0 units") + " · " + fmt(gross, 2) + " kg · " + fmt(cbm, 3) + " m³";
+    // Per SKU: the units packed must equal the units in this shipment.
+    let units = 0;
+    form.querySelectorAll("[data-sku-check]").forEach((row) => {
+      const sku = row.dataset.skuCheck, input = row.querySelector("[data-ship-units]");
+      const want = int(input), got = packed[sku] || 0;
+      units += got;
+      const status = row.querySelector("[data-sku-status]");
+      let problem = "";
+      if (got === want) status.textContent = fmt(got, 0) + " of " + fmt(want, 0) + " ✓";
+      else if (got < want) { problem = fmt(want - got, 0) + " units not packed"; status.textContent = fmt(got, 0) + " of " + fmt(want, 0) + ": " + problem; }
+      else { problem = fmt(got - want, 0) + " units more than the shipment"; status.textContent = fmt(got, 0) + " of " + fmt(want, 0) + ": " + problem; }
+      status.className = "text-sm tabular-nums " + (problem ? "text-red-700 font-medium" : "text-emerald-700 font-medium");
+      input.setCustomValidity(problem ? skuNames[sku] + ": " + problem + " (Carton distribution)." : "");
+    });
+    // 4 Destinations: each content row's units and "N of M left", across every destination.
+    const used = Object.assign({}, fixed);
+    legsBox.querySelectorAll("[data-content-row]").forEach((row) => {
+      const key = row.querySelector("[data-content-type]").value;
+      used[key] = (used[key] || 0) + int(row.querySelector("[data-content-cartons]"));
+    });
+    const shipment = { cartons: 0, units: 0, kg: 0, cbm: 0 };
     legsBox.querySelectorAll("[data-leg]").forEach((leg, n) => {
       leg.querySelector("[data-leg-number]").textContent = n + 1;
-      // A destination added here starts with what the destinations above it haven't taken,
-      // and follows them as they change, until you type its units yourself.
-      if (leg.dataset.auto) {
-        leg.querySelectorAll("[data-content-row]").forEach((row) => {
-          const input = row.querySelector("[data-leg-units]");
-          if (!input.dataset.touched) input.value = Math.max((remaining[row.dataset.sku] || 0) - (allocated[row.dataset.sku] || 0), 0);
-        });
-      }
-      const t = cartonTotals(leg);
-      all.cartons += t.cartons; all.kg += t.kg; all.cbm += t.cbm;
-      let units = 0;
+      const live = [], skus = {};
+      let legUnits = 0, legCartons = 0, kg = 0, m3 = 0;
       leg.querySelectorAll("[data-content-row]").forEach((row) => {
-        const u = num(row.querySelector("[data-leg-units]"));
-        // Under each units box: "of 500 total" on the first destination, then what's still
-        // left after the destinations above ("200 remaining").
-        const left = remaining[row.dataset.sku] || 0, above = allocated[row.dataset.sku] || 0;
-        row.querySelector("[data-units-hint]").textContent =
-          n === 0 ? "of " + fmt(left, 0) + " total" : fmt(Math.max(left - above, 0), 0) + " remaining";
-        units += u;
-        allocated[row.dataset.sku] = above + u;
+        const t = byKey[row.querySelector("[data-content-type]").value];
+        const input = row.querySelector("[data-content-cartons]"), count = int(input);
+        const hint = row.querySelector("[data-content-left]");
+        if (!t) { hint.textContent = ""; row.querySelector("[data-content-units]").textContent = "–"; input.setCustomValidity(""); return; }
+        const left = t.cartons - (used[t.key] || 0);
+        hint.textContent = left >= 0 ? fmt(left, 0) + " of " + fmt(t.cartons, 0) + " left" : fmt(-left, 0) + " too many";
+        hint.className = "block text-[11px] tabular-nums mt-0.5 text-right " + (left < 0 ? "text-red-700 font-medium" : "text-slate-500");
+        input.setCustomValidity(left < 0 ? "More cartons of type " + t.letter + " than it has (" + fmt(t.cartons, 0) + ") across the destinations." : "");
+        row.querySelector("[data-content-units]").textContent = fmt(count * t.upc, 0) + " units";
+        live.push({ count, length: t.length, width: t.width, height: t.height, weight: t.weight });
+        legUnits += count * t.upc; legCartons += count; kg += count * t.weight; m3 += count * t.length * t.width * t.height / 1e6;
+        if (t.sku) skus[t.sku] = (skus[t.sku] || 0) + count * t.upc;
       });
+      leg.dataset.live = JSON.stringify(live);  // static/freight.js works out its weights from these
+      leg.dataset.units = legUnits;
       leg.querySelector("[data-leg-totals]").textContent =
-        fmt(units, 0) + " units · " + fmt(t.cartons, 0) + " cartons · " + fmt(t.kg, 1) + " kg · " + fmt(t.cbm, 3) + " m³";
+        fmt(legUnits, 0) + " units · " + fmt(legCartons, 0) + " cartons · " + fmt(kg, 2) + " kg · " + fmt(m3, 3) + " m³";
+      leg.querySelector("[data-leg-skus]").textContent = Object.entries(skus).map(([s, u]) => (skuNames[s] || s) + ": " + fmt(u, 0)).join(" · ");
+      shipment.cartons += legCartons; shipment.units += legUnits; shipment.kg += kg; shipment.cbm += m3;
       const isAmazon = amazon.includes(leg.querySelector("[data-leg-destination]").value);
-      leg.querySelectorAll("[data-amazon-only]").forEach(field => { field.hidden = !isAmazon; });
+      leg.querySelectorAll("[data-amazon-only]").forEach((field) => { field.hidden = !isAmazon; });
       leg.querySelector("[data-leg-fba]").required = isAmazon;  // required for Amazon destinations
     });
-    document.getElementById("shipment-totals").textContent =
-      "Whole shipment: " + fmt(all.cartons, 0) + " cartons · " + fmt(all.kg, 1) + " kg · " + fmt(all.cbm, 3) + " m³";
-    document.querySelectorAll("[data-allocation]").forEach((item) => {
-      const left = parseInt(item.dataset.remaining, 10);
-      const used = allocated[item.dataset.allocation] || 0;
-      const text = item.querySelector("[data-allocation-text]");
-      text.textContent = fmt(used, 0) + " of " + fmt(left, 0) + " left to ship" + (used > left ? ": too many" : "");
-      text.className = "tabular-nums " + (used > left ? "text-red-700 font-medium" : "text-slate-600");
-      // Too many: flag the boxes for this SKU (the save button waits until it's fixed).
-      legsBox.querySelectorAll('[data-content-row][data-sku="' + item.dataset.allocation + '"] [data-leg-units]').forEach((input) => {
-        input.setCustomValidity(used > left ? "More than the " + fmt(left, 0) + " left to ship on this order, across the destinations." : "");
-      });
+    legsBox.querySelectorAll("[data-received-leg]").forEach((leg) => { shipment.units += Number(leg.dataset.units) || 0; });
+    // Every carton allocated: "N cartons of type A not yet allocated" (and saving waits).
+    const unallocated = [];
+    all.forEach((t) => {
+      const left = t.cartons - (used[t.key] || 0);
+      const field = t.row.querySelector('[data-type="cartons"]');
+      field.setCustomValidity(left > 0 ? fmt(left, 0) + " cartons of type " + t.letter + " not yet allocated to a destination." : "");
+      if (left > 0) unallocated.push(fmt(left, 0) + " carton" + (left === 1 ? "" : "s") + " of type " + t.letter + " not yet allocated");
     });
+    const status = form.querySelector("[data-allocation-status]");
+    status.textContent = unallocated.length ? unallocated.join(" · ") : (all.length ? "Every carton is allocated ✓" : "");
+    status.className = "text-sm tabular-nums " + (unallocated.length ? "text-amber-800 font-medium" : "text-emerald-700");
+    document.getElementById("shipment-totals").textContent =
+      "Whole shipment: " + fmt(shipment.cartons, 0) + " cartons · " + fmt(shipment.kg, 2) + " kg · " + fmt(shipment.cbm, 3) + " m³";
+    // The summary bar (chargeable weight: static/freight.js, per destination).
+    const set = (k, text) => { const el = form.querySelector("[data-sum-" + k + "]"); if (el) el.textContent = text; };
+    set("cartons", fmt(cartons, 0)); set("units", fmt(units, 0)); set("gross", fmt(gross, 2) + " kg"); set("cbm", fmt(cbm, 3) + " m³");
+    set("short", fmt(cartons, 0) + " ctns · " + fmt(units, 0) + " units");
   }
 
-  // A destination's suggested units (its planned split), unless typed by hand.
-  function fillDefaults(leg) {
-    const dest = leg.querySelector("[data-leg-destination]").value;
-    if (!leg.dataset.auto) {  // destinations from the plan follow their destination's plan
-      leg.querySelectorAll("[data-content-row]").forEach((row) => {
-        const input = row.querySelector("[data-leg-units]");
-        if (!input.dataset.touched) input.value = row.getAttribute("data-default-" + dest) || 0;
-      });
+  function addContent(leg, preset) {
+    const html = document.getElementById("content-template").innerHTML.replaceAll("__i__", leg.dataset.index);
+    leg.querySelector("[data-contents]").insertAdjacentHTML("beforeend", html);
+    const row = leg.querySelector("[data-contents]").lastElementChild;
+    refresh();
+    if (preset) {  // a new row starts with the first type that still has cartons, all of them
+      const all = types(), fixed = fixedCartons(), used = Object.assign({}, fixed);
+      legsBox.querySelectorAll("[data-content-row]").forEach((r) => { if (r !== row) { const k = r.querySelector("[data-content-type]").value; used[k] = (used[k] || 0) + int(r.querySelector("[data-content-cartons]")); } });
+      const free = all.find((t) => t.cartons - (used[t.key] || 0) > 0);
+      if (free) { row.querySelector("[data-content-type]").value = free.key; row.querySelector("[data-content-cartons]").value = free.cartons - (used[free.key] || 0); }
     }
-    const address = leg.querySelector("[data-leg-address]");
-    if (dest === "private_uk" && !address.value.trim()) address.value = companyAddress;
+    refresh();
   }
 
   function wire(leg) {
-    leg.querySelector("[data-leg-destination]").addEventListener("change", () => { fillDefaults(leg); refresh(); });
-    leg.querySelectorAll("[data-leg-units]").forEach((i) => i.addEventListener("input", () => { i.dataset.touched = "1"; }));
-    leg.querySelector("[data-add-carton]").addEventListener("click", () => {
-      const html = document.getElementById("carton-template").innerHTML.replaceAll("__i__", leg.dataset.index);
-      leg.querySelector("[data-cartons]").insertAdjacentHTML("beforeend", html);
+    leg.querySelector("[data-leg-destination]").addEventListener("change", () => {
+      const address = leg.querySelector("[data-leg-address]");
+      if (leg.querySelector("[data-leg-destination]").value === "private_uk" && !address.value.trim()) address.value = companyAddress;
       refresh();
     });
+    leg.querySelector("[data-add-content]").addEventListener("click", () => addContent(leg, true));
     leg.querySelector("[data-remove-leg]").addEventListener("click", () => {
       if (legsBox.querySelectorAll("[data-leg]").length + legsBox.querySelectorAll("[data-received-leg]").length > 1) leg.remove();
       refresh();
@@ -307,14 +423,29 @@
   }
 
   legsBox.querySelectorAll("[data-leg]").forEach(wire);
-  legsBox.querySelectorAll("[data-leg]").forEach(leg => {
+  legsBox.querySelectorAll("[data-leg]").forEach((leg) => {
     if (leg.querySelector("[data-leg-fba]").value.trim() && !leg.querySelector("[data-leg-reference]").value.trim()) {
       leg.querySelector("[data-fba-lookup]").click();
     }
   });
   legsBox.addEventListener("click", (e) => {
-    const remove = e.target.closest("[data-remove-carton]");
-    if (remove) { remove.closest("[data-carton-row]").remove(); refresh(); }
+    const remove = e.target.closest("[data-remove-content]");
+    if (remove) { remove.closest("[data-content-row]").remove(); refresh(); }
+  });
+  typesBox.addEventListener("click", (e) => {
+    const remove = e.target.closest("[data-remove-type]");
+    if (remove && typesBox.querySelectorAll("[data-type-row]").length > 1) { remove.closest("[data-type-row]").remove(); refresh(); }
+  });
+  document.getElementById("add-type").addEventListener("click", () => {
+    nextType += 1;
+    const html = document.getElementById("type-template").innerHTML.replaceAll("__key__", "new" + Date.now() + nextType);
+    typesBox.insertAdjacentHTML("beforeend", html);
+    const row = typesBox.lastElementChild, previous = row.previousElementSibling;
+    if (previous) {  // the same SKU and carton as the row above, to change as needed
+      ["sku", "length", "width", "height", "weight"].forEach((k) => { row.querySelector('[data-type="' + k + '"]').value = previous.querySelector('[data-type="' + k + '"]').value; });
+    }
+    refresh();
+    row.querySelector('[data-type="cartons"]').focus();
   });
   document.getElementById("add-leg").addEventListener("click", () => {
     const html = document.getElementById("leg-template").innerHTML.replaceAll("__i__", String(next));
@@ -322,18 +453,20 @@
     legsBox.insertAdjacentHTML("beforeend", html);
     const leg = legsBox.lastElementChild;
     // Pick a destination no other leg uses yet.
-    const used = new Set(Array.from(legsBox.querySelectorAll("[data-leg-destination]")).slice(0, -1).map((s) => s.value));
+    const usedDest = new Set(Array.from(legsBox.querySelectorAll("[data-leg-destination]")).slice(0, -1).map((s) => s.value));
     const select = leg.querySelector("[data-leg-destination]");
-    const free = Array.from(select.options).find((o) => !used.has(o.value));
+    const free = Array.from(select.options).find((o) => !usedDest.has(o.value));
     if (free) select.value = free.value;
-    leg.dataset.auto = "1";
     const legEta = leg.querySelector("[data-leg-eta]");
     if (isoOf(dispatch.value)) legEta.value = plusDays(dispatch.value, 60);
     wire(leg);
-    fillDefaults(leg);
+    leg.querySelector("[data-content-row]").remove();
+    addContent(leg, true);
+    if (select.value === "private_uk") leg.querySelector("[data-leg-address]").value = companyAddress;
     refresh();
   });
   form.addEventListener("input", refresh);
+  form.addEventListener("change", refresh);
 
   // Dates are DD/MM/YYYY. Each destination's ETA: dispatch + 60 days until you change it,
   // and never before dispatch (checked here and on the server).

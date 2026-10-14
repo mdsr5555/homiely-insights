@@ -179,6 +179,7 @@ def order_changes(before: Mapping[str, object], after: Mapping[str, object]) -> 
 
 def shipment_snapshot(shipment: Shipment) -> dict[str, object]:
     snap: dict[str, object] = {
+        "Packing list": "; ".join(f"{t.label}: {t.cartons} cartons, {Decimal(t.weight_kg):,.2f} kg each" for t in shipment.carton_types) or None,
         "Forwarder": shipment.forwarder.name if shipment.forwarder else None,
         "Forwarder reference": shipment.forwarder_ref,
         "Mode": TRANSPORT_MODES.get(shipment.transport_mode) if shipment.transport_mode else None,
@@ -209,8 +210,11 @@ def shipment_snapshot(shipment: Shipment) -> dict[str, object]:
         snap[f"{name} Amazon reference ID"] = leg.amazon_reference_id
         for field in ("forwarder_id", "shipping_method", "volumetric_divisor", "chargeable_basis", "agreed_chargeable_weight", "rate_per_kg", "shipping_cost"):
             value = getattr(leg, field)
-            snap[f"{name} {field.replace('_', ' ')}"] = money(value) if field in ("rate_per_kg", "shipping_cost") else value
-        snap[f"{name} carton sizes"] = "; ".join(f"{c.cartons} x {c.length_cm}/{c.width_cm}/{c.height_cm} cm, {c.weight_kg} kg" for c in leg.cartons)
+            snap[f"{name} {field.replace('_', ' ')}"] = (money(value) if field in ("rate_per_kg", "shipping_cost")
+                                                        else f"{Decimal(value):,.2f} kg" if field == "agreed_chargeable_weight" and value is not None else value)
+        snap[f"{name} carton sizes"] = "; ".join(f"{c.cartons} x {c.length_cm}/{c.width_cm}/{c.height_cm} cm, {Decimal(c.weight_kg):,.2f} kg"
+                                                 for c in leg.cartons if c.weight_kg is not None)
+        snap[f"{name} contents"] = "; ".join(f"{c.cartons} x {c.carton_type.label}" for c in leg.contents) or None
         snap[f"{name} courier"] = COURIERS.get(leg.courier) if leg.courier else None
         snap[f"{name} ETA"] = leg.eta
         snap[f"{name} cartons"] = leg.total_cartons or None

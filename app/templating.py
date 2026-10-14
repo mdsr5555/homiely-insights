@@ -100,6 +100,15 @@ templates.env.globals["CURRENCY_SYMBOLS"] = CURRENCY_SYMBOLS
 templates.env.filters["plain"] = plain_number
 
 
+def _kg(value) -> str:
+    """A weight in kg: always 2 decimals (9.99)."""
+    from decimal import ROUND_HALF_UP, Decimal
+    return "" if value is None or value == "" else f"{Decimal(value).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP):,.2f}"
+
+
+templates.env.filters["kg"] = _kg
+
+
 def _filesize(value: int | None) -> str:
     """1536 -> "1.5 KB" (for backup sizes)."""
     size = float(value or 0)

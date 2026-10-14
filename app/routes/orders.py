@@ -360,7 +360,7 @@ def _line_values(order: PurchaseOrder) -> list[dict[str, str]]:
             "sku": str(line.sku_id), "units": str(line.units), "price": money_text(line.unit_price),
             "per_carton": plain_number(line.units_per_carton), "length": plain_number(line.carton_length_cm),
             "width": plain_number(line.carton_width_cm), "height": plain_number(line.carton_height_cm),
-            "weight": plain_number(line.carton_weight_kg), "uk": plain_number(line.split_amazon_uk),
+            "weight": (f"{line.carton_weight_kg:.2f}" if line.carton_weight_kg is not None else ""), "uk": plain_number(line.split_amazon_uk),
             "fr": plain_number(line.split_amazon_fr), "private": plain_number(line.split_private_uk),
             "target": money_text(line.target_unit_price),
             # The agreement's product details: the line's own, else pre-filled from the SKU.
