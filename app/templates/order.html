@@ -150,6 +150,7 @@
   {% if order.is_ddp and order.ddp_dispatch_date %}<p>Dispatched {{ order.ddp_dispatch_date|shortdate }} · ETA {{ order.ddp_eta|shortdate }}{% if ddp_arrival and order.status == 'ready_for_shipment' %} · <span class="{{ 'text-red-700 font-medium' if ddp_arrival[1] }}">{{ ddp_arrival[0] }}</span>{% endif %}</p>{% endif %}
   {% if order.is_ddp %}<p class="text-xs text-slate-500">The supplier delivers (DDP): no shipments to create. See <a href="#deliveries" class="underline">Delivery destinations</a>.</p>{% endif %}
   {% if order.customisation %}<div class="mt-1"><span class="text-xs text-slate-500">Customisation</span><p class="whitespace-pre-line break-words">{{ order.customisation }}</p></div>{% endif %}
+  {% if order.alibaba_url %}<p class="mt-1"><a href="{{ order.alibaba_url }}" target="_blank" rel="noopener noreferrer" class="text-emerald-800 underline" data-alibaba-link>Open on Alibaba</a></p>{% endif %}
 </section>
 {% endif %}
 
@@ -168,9 +169,9 @@
              price and line total; ready for shipment and later add shipped and remaining. #}
           <dl class="mt-1 grid grid-cols-2 sm:grid-cols-{{ 3 if not priced else (5 if not shipping else 7) }} gap-x-4 gap-y-1 text-sm tabular-nums" data-line-grid>
             <div><dt class="text-xs text-slate-500">Units</dt><dd class="font-medium">{{ line.units|num }}</dd></div>
-            <div><dt class="text-xs text-slate-500">Target unit price</dt><dd>{{ ('$' ~ (line.target_unit_price|plain)) if line.target_unit_price is not none else '–' }}</dd></div>
+            <div><dt class="text-xs text-slate-500">Target unit price</dt><dd>{{ money(line.target_unit_price, 'USD') if line.target_unit_price is not none else '–' }}</dd></div>
             {% if priced %}
-            <div><dt class="text-xs text-slate-500">Unit price</dt><dd>{% if line.unit_price is none %}–{% elif (line.unit_price * 100) % 1 == 0 %}{{ money(line.unit_price, c) }}{% else %}{{ CURRENCY_SYMBOLS.get(c, '') }}{{ line.unit_price|plain }}{% endif %}</dd></div>
+            <div><dt class="text-xs text-slate-500">Unit price</dt><dd>{% if line.unit_price is none %}–{% else %}{{ money(line.unit_price, c) }}{% endif %}</dd></div>
             <div><dt class="text-xs text-slate-500">Line total</dt><dd class="font-medium">{{ money(line.line_total, c) }}</dd></div>
             {% endif %}
             {% if shipping %}

@@ -118,6 +118,12 @@
   <section class="{{ card }}" data-card="freight">
     <h2 class="{{ heading }}">Freight cost and payment</h2>
     <div class="{{ grid }}">
+      <label class="block min-w-0"><span class="{{ label }}">Freight payment</span>
+        <select name="freight_paid" data-freight-paid class="{{ input }}"><option value="no" {{ 'selected' if v.get('freight_paid') != 'yes' }}>Not paid yet</option><option value="yes" {{ 'selected' if v.get('freight_paid') == 'yes' }}>Paid</option></select></label>
+      <label class="block min-w-0" data-freight-paid-on {{ 'hidden' if v.get('freight_paid') != 'yes' }}><span class="{{ label }}">Freight paid on <span class="text-red-600">*</span></span>
+        {{ date_input("freight_paid_on", v.get('freight_paid_on', ''), input, id="freight_paid_on") }}</label>
+      <label class="block min-w-0"><span class="{{ label }}">Alibaba link <span class="text-slate-400">(optional)</span></span>
+        <input name="alibaba_url" type="url" value="{{ v.get('alibaba_url', '') }}" maxlength="500" pattern="https://.+" placeholder="https://www.alibaba.com/..." autocomplete="off" class="{{ input }}" data-alibaba-url></label>
       <fieldset class="min-w-0"><legend class="{{ label }}">Pickup required? <span class="text-red-600" aria-hidden="true">*</span></legend>
         <div class="grid grid-cols-2 h-10 rounded-lg border border-slate-300 bg-slate-50 p-0.5 gap-0.5">
           {% for value,text in {'yes':'Yes','no':'No'}.items() %}<label class="relative block min-w-0"><input type="radio" name="pickup_required" required value="{{ value }}" {{ 'checked' if value == v.get('pickup_required') }} class="peer absolute inset-0 z-10 m-0 h-full w-full cursor-pointer opacity-0"><span class="h-full flex items-center justify-center rounded-md text-sm text-slate-600 cursor-pointer select-none peer-checked:bg-white peer-checked:text-emerald-800 peer-checked:font-medium peer-checked:shadow-sm peer-focus-visible:ring-2 peer-focus-visible:ring-emerald-500">{{ text }}</span></label>{% endfor %}
@@ -129,7 +135,7 @@
       {% if key == 'pickup' %}<label class="block min-w-0" data-pickup-only {{ 'hidden' if not pickup_on }}><span class="{{ label }}">{{ text }} <span class="text-red-600">*</span></span>
       {% else %}<label class="block min-w-0"><span class="{{ label }}">{{ text }}</span>{% endif %}
         <span class="flex h-10 rounded-lg border border-slate-300 bg-white overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500/40 focus-within:border-emerald-500">
-          <input name="{{ key }}_fee_value" value="{{ v.get(key ~ '_fee_value') or ('' if key == 'pickup' else '0') }}" {{ 'data-pickup-required' if key == 'pickup' }} {{ 'required' if key == 'pickup' and pickup_on }} {{ 'disabled' if key == 'pickup' and not pickup_on }} type="number" min="0" step="0.0001" inputmode="decimal" class="w-full min-w-0 px-3 text-base sm:text-sm border-0 tabular-nums focus:outline-none">
+          <input name="{{ key }}_fee_value" value="{{ v.get(key ~ '_fee_value') or ('' if key == 'pickup' else '0') }}" {{ 'data-pickup-required' if key == 'pickup' }} {{ 'required' if key == 'pickup' and pickup_on }} {{ 'disabled' if key == 'pickup' and not pickup_on }} type="number" min="0" step="0.01" inputmode="decimal" class="w-full min-w-0 px-3 text-base sm:text-sm border-0 tabular-nums focus:outline-none">
           <select name="{{ key }}_fee_type" aria-label="{{ text }} unit" class="w-20 shrink-0 px-2 text-base sm:text-sm bg-slate-50 border-0 border-l border-slate-300 focus:outline-none"><option value="fixed" {{ 'selected' if v.get(key ~ '_fee_type') != 'percent' }}>USD</option><option value="percent" {{ 'selected' if v.get(key ~ '_fee_type') == 'percent' }}>%</option></select>
         </span><span class="block text-xs text-slate-500 mt-1 tabular-nums" data-{{ key }}-amount></span>
       </label>
@@ -169,6 +175,10 @@
   const companyAddress = {{ company_address|tojson }};
   const isNew = {{ (shipment is none)|tojson }};
   const dispatch = document.getElementById("dispatch_date");
+  // Freight paid on: shown (and required) only when the freight is paid.
+  const paid = form.querySelector("[data-freight-paid]"), paidOn = form.querySelector("[data-freight-paid-on]");
+  const showPaid = () => { const on = paid.value === "yes"; paidOn.hidden = !on; paidOn.querySelector("input").required = on; };
+  paid.addEventListener("change", showPaid); showPaid();
   let next = 0;
   legsBox.querySelectorAll("[data-leg]").forEach((leg) => { next = Math.max(next, parseInt(leg.dataset.index, 10) + 1); });
   legsBox.querySelectorAll("[data-received-leg]").forEach(() => { next += 1; });

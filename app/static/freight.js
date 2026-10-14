@@ -126,7 +126,7 @@
     form.querySelectorAll('[data-leg-units]').forEach(input => { units += number(input); });
     form.querySelectorAll('[data-received-leg]').forEach(leg => { units += Number(leg.dataset.units) || 0; });
     const perUnit = form.querySelector('[data-summary-per-unit]');
-    if (perUnit) perUnit.textContent = complete && units > 0 ? `USD ${((subtotal + pickupFee + platform) / units).toFixed(4)} · ${units.toLocaleString('en-GB')} units` : '–';
+    if (perUnit) perUnit.textContent = complete && units > 0 ? `USD ${((subtotal + pickupFee + platform) / units).toFixed(2)} · ${units.toLocaleString('en-GB')} units` : '–';
   }
 
   form.addEventListener('input', event => {

@@ -195,6 +195,8 @@
     </fieldset>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Customisation</span>
       <textarea name="customisation" rows="3" maxlength="5000" class="{{ input }}" placeholder="Logo, flyer or insert, custom packaging…">{{ h.customisation }}</textarea></label>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">Alibaba order link <span class="text-slate-400">(optional)</span></span>
+      <input name="alibaba_url" type="url" value="{{ h.alibaba_url or '' }}" maxlength="500" pattern="https://.+" placeholder="https://www.alibaba.com/..." autocomplete="off" class="{{ input }}" data-alibaba-url></label>
   </section>
 
   {# ---------------- Notes and files ---------------- #}

@@ -62,6 +62,11 @@ def show(value) -> str:
     return text if len(text) <= 80 else text[:77] + "…"
 
 
+def money(value) -> str | None:
+    """Money in the activity log: always 2 decimals (19.50)."""
+    return None if value is None else f"{Decimal(value):,.2f}"
+
+
 def changes(before: Mapping[str, object], after: Mapping[str, object]) -> list[str]:
     """["Currency: USD → CNY", "BPB-2P-O added (100 units)", ...] for every value that differs.
 
@@ -91,7 +96,7 @@ def order_snapshot(order: PurchaseOrder) -> dict[str, object]:
         "Target date": order.target_date,
         "Deposit": (
             f"{show(order.deposit_value)}%" if order.deposit_type == "percent" and order.deposit_value is not None
-            else order.deposit_value
+            else money(order.deposit_value)
         ),
         "Deposit paid date": order.deposit_paid_date,
         "Balance paid date": order.balance_paid_date,
@@ -106,12 +111,13 @@ def order_snapshot(order: PurchaseOrder) -> dict[str, object]:
     snap["Production lead time (days)"] = order.lead_time_days
     snap["Domestic delivery (business days)"] = order.domestic_delivery_days
     snap["Balance due"] = BALANCE_TERMS.get(order.balance_terms) if order.balance_terms else None
-    snap["Sample cost"] = order.sample_cost
-    snap["Labelling fee"] = order.labelling_fee
+    snap["Sample cost"] = money(order.sample_cost)
+    snap["Labelling fee"] = f"{show(order.labelling_fee)}%" if order.labelling_fee_type == "percent" else money(order.labelling_fee)
     snap["Labelling fee mode"] = order.labelling_fee_type
     snap["Platform fee"] = (
-        f"{show(order.platform_fee)}%" if order.platform_fee_type == "percent" else order.platform_fee
+        f"{show(order.platform_fee)}%" if order.platform_fee_type == "percent" else money(order.platform_fee)
     )
+    snap["Alibaba order link"] = order.alibaba_url
     for n, d in enumerate(order.ddp_destinations, 1):
         name = f"DDP destination {n} ({d.destination_label})"
         snap[name] = f"{d.total_units:,} units"
@@ -149,8 +155,8 @@ def _line_snapshot(order: PurchaseOrder) -> dict[str, object]:
         planned_keys = keys[3:3 + len(SHIPMENT_DESTINATIONS)]
         detail_keys = keys[3 + len(SHIPMENT_DESTINATIONS):]
         snap[units_key] = line.units
-        snap[price_key] = line.unit_price
-        snap[target_key] = line.target_unit_price
+        snap[price_key] = money(line.unit_price)
+        snap[target_key] = money(line.target_unit_price)
         for key, destination in zip(planned_keys, SHIPMENT_DESTINATIONS):
             snap[key] = line.planned_for(destination)
         for key, attribute in zip(detail_keys, LINE_DETAILS):
@@ -184,13 +190,16 @@ def shipment_snapshot(shipment: Shipment) -> dict[str, object]:
         "Origin": shipment.origin_address,
         "Freight payment terms": shipment.payment_terms,
         "Draft freight terms": shipment.freight_terms,
-        "Pickup fee USD": shipment.pickup_fee,
+        "Pickup fee USD": money(shipment.pickup_fee),
         "Pickup required": shipment.pickup_required,
         "Pickup fee unit": shipment.pickup_fee_type,
-        "Pickup fee value": shipment.pickup_fee_value,
+        "Pickup fee value": f"{show(shipment.pickup_fee_value)}%" if shipment.pickup_fee_type == "percent" and shipment.pickup_fee_value is not None else money(shipment.pickup_fee_value),
         "Platform fee basis": shipment.platform_fee_base,
         "Platform fee type": shipment.platform_fee_type,
-        "Platform fee value": shipment.platform_fee_value,
+        "Platform fee value": f"{show(shipment.platform_fee_value)}%" if shipment.platform_fee_type == "percent" and shipment.platform_fee_value is not None else money(shipment.platform_fee_value),
+        "Alibaba link": shipment.alibaba_url,
+        "Freight paid": shipment.freight_paid,
+        "Freight paid on": shipment.freight_paid_on,
     }
     for n, leg in enumerate(shipment.legs, 1):
         name = f"Leg {n} ({leg.destination_label})"
@@ -199,7 +208,8 @@ def shipment_snapshot(shipment: Shipment) -> dict[str, object]:
         snap[f"{name} FBA shipment ID"] = leg.fba_shipment_id
         snap[f"{name} Amazon reference ID"] = leg.amazon_reference_id
         for field in ("forwarder_id", "shipping_method", "volumetric_divisor", "chargeable_basis", "agreed_chargeable_weight", "rate_per_kg", "shipping_cost"):
-            snap[f"{name} {field.replace('_', ' ')}"] = getattr(leg, field)
+            value = getattr(leg, field)
+            snap[f"{name} {field.replace('_', ' ')}"] = money(value) if field in ("rate_per_kg", "shipping_cost") else value
         snap[f"{name} carton sizes"] = "; ".join(f"{c.cartons} x {c.length_cm}/{c.width_cm}/{c.height_cm} cm, {c.weight_kg} kg" for c in leg.cartons)
         snap[f"{name} courier"] = COURIERS.get(leg.courier) if leg.courier else None
         snap[f"{name} ETA"] = leg.eta

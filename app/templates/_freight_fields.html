@@ -28,7 +28,7 @@
     <button type="button" data-reset-weight class="text-xs text-emerald-700 underline mt-1">Use calculated weight</button></label>
   <label class="block min-w-0"><span class="{{ label }}">Agreed rate</span>
     <span class="flex h-10 rounded-lg border border-slate-300 bg-white overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500/40 focus-within:border-emerald-500">
-      <input name="leg-{{ i }}-rate_per_kg" value="{{ values.get('rate_per_kg', '') }}" type="number" min="0" step="0.0001" inputmode="decimal" data-freight-rate placeholder="Not yet agreed" class="w-full min-w-0 px-3 text-base sm:text-sm border-0 tabular-nums focus:outline-none">
+      <input name="leg-{{ i }}-rate_per_kg" value="{{ values.get('rate_per_kg', '') }}" type="number" min="0" step="0.01" inputmode="decimal" data-freight-rate placeholder="Not yet agreed" class="w-full min-w-0 px-3 text-base sm:text-sm border-0 tabular-nums focus:outline-none">
       <span class="shrink-0 px-3 flex items-center text-sm text-slate-500 bg-slate-50 border-l border-slate-300">USD/kg</span>
     </span></label>
   <div class="min-w-0"><span class="{{ label }}">Freight cost</span>

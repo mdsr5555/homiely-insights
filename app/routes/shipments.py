@@ -45,7 +45,7 @@ from app.services.accounts import can
 from app.services.activity import changes, log, shipment_snapshot
 from app.services.addresses import address_problem, company_address
 from app.services.company import get_profile
-from app.services.orders import OrderError, _decimal, _int, plain_number
+from app.services.orders import OrderError, _decimal, _int, money_text, plain_number, web_link
 from app.services.sales import local_today
 from app.services.shipments import (
     MANUAL_LEG_STATUSES,
@@ -86,6 +86,7 @@ PAYMENT_CHOICES = {"before_shipment": "Before Shipment", "against_bl": "Against 
 FREIGHT_LEG = ("amazon_reference_id", "forwarder_id", "shipping_method", "volumetric_divisor", "agreed_chargeable_weight", "rate_per_kg")
 HEADER_FIELDS = ("order_id", "forwarder_id", "forwarder_ref", "transport_mode", "vessel", "voyage", "dispatch_date", "notes")
 MAX_LENGTHS = {"forwarder_ref": 100, "vessel": 200, "voyage": 100, "notes": 5000}
+PAYMENT_FIELDS = ("alibaba_url", "freight_paid", "freight_paid_on")  # optional: kept as they are when not posted
 LEG_KEY = re.compile(r"^leg-(\d+)-destination$")
 CARTON_FIELDS = ("count", "length", "width", "height", "weight")
 
@@ -109,6 +110,7 @@ def read_post(form: dict[str, list[str]]) -> tuple[dict[str, str], list[dict]]:
     header["_payment_choice"] = _one(form, "payment_choice")
     header["_payment_other"] = _one(form, "payment_other")
     header.update({name: _one(form, name) for name in FREIGHT_HEADER if name in form})
+    header.update({name: _one(form, name) for name in PAYMENT_FIELDS if name in form})
     if "pickup_required" in form:
         header["pickup_required"] = _one(form, "pickup_required")
         if header["pickup_required"] not in {"yes", "no"} and header["_refined"] != "1":
@@ -260,7 +262,7 @@ def _legs_for(shipment: Shipment) -> list[dict]:
             "cartons": _carton_rows(leg.cartons),
             "weight_manual": "yes" if leg.agreed_chargeable_weight is not None else "no",
             "chargeable_basis": leg.chargeable_basis or "carton",
-            "freight": {name: str(getattr(leg, name)) if getattr(leg, name) is not None else "" for name in FREIGHT_LEG},
+            "freight": {name: (money_text(getattr(leg, name)) if name == "rate_per_kg" else str(getattr(leg, name))) if getattr(leg, name) is not None else "" for name in FREIGHT_LEG},
             "received": leg.status == "received", "leg": leg,
         }
         for i, leg in enumerate(shipment.legs)
@@ -275,12 +277,15 @@ def _values_for(shipment: Shipment) -> dict[str, str]:
         **{name: str(getattr(shipment, name) or "") for name in FREIGHT_HEADER},
         "pickup_required": "yes" if shipment.pickup_required or (shipment.pickup_required is None and shipment.origin_address) else "no",
         "pickup_fee_type": shipment.pickup_fee_type or "fixed",
-        "pickup_fee_value": str(shipment.pickup_fee_value if shipment.pickup_fee_value is not None else shipment.pickup_fee or 0),
+        "pickup_fee_value": money_text(shipment.pickup_fee_value if shipment.pickup_fee_value is not None else shipment.pickup_fee or Decimal("0")),
+        "platform_fee_value": money_text(shipment.platform_fee_value),
         "platform_fee_base": shipment.platform_fee_base or "freight_pickup",
         "order_id": str(shipment.order_id), "forwarder_id": text(shipment.forwarder_id),
         "forwarder_ref": shipment.forwarder_ref or "", "transport_mode": shipment.transport_mode or "",
         "vessel": shipment.vessel or "", "voyage": shipment.voyage or "",
         "dispatch_date": dates.fmt(shipment.dispatch_date), "notes": shipment.notes or "",
+        "alibaba_url": shipment.alibaba_url or "", "freight_paid": "yes" if shipment.freight_paid else "no",
+        "freight_paid_on": dates.fmt(shipment.freight_paid_on),
     }
 
 
@@ -510,7 +515,7 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
         if name in {"pickup_fee", "pickup_fee_value", "platform_fee_value"}:
             number = _decimal(value, name.replace("_", " "))
             if name in {"platform_fee_value", "pickup_fee_value"} and number is not None:
-                number = number.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+                number = number.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)  # USD or %, to 2 decimals
             value = freight.money(number) if name == "pickup_fee" and number is not None else number
         elif name == "pickup_fee_type":
             value = value or "fixed"
@@ -545,7 +550,7 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
                 if name == "volumetric_divisor" and value == 0:
                     raise ShipmentError("The volumetric divisor must be above zero.")
                 if value is not None:
-                    value = value.quantize(Decimal("0.0001" if name == "rate_per_kg" else "0.001"), rounding=ROUND_HALF_UP)
+                    value = value.quantize(Decimal("0.01" if name == "rate_per_kg" else "0.001"), rounding=ROUND_HALF_UP)
                     if name == "volumetric_divisor" and value == 0:
                         raise ShipmentError("The volumetric divisor must be at least 0.001.")
             elif name == "shipping_method":
@@ -587,6 +592,20 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
                 raise ShipmentError("Remove the assigned carton tracking numbers before changing carton counts or sizes.")
         leg_costs.append((raw, values))
 
+    alibaba_url = web_link(header["alibaba_url"]) if "alibaba_url" in header else shipment.alibaba_url
+    paid = (header.get("freight_paid") == "yes") if "freight_paid" in header else bool(shipment.freight_paid)
+    paid_on = None
+    if paid:
+        paid_on = (_date(header.get("freight_paid_on", ""), "freight paid on") if "freight_paid_on" in header
+                   else shipment.freight_paid_on)
+        if paid_on is None:
+            raise ShipmentError("Freight paid on: enter the date the freight was paid (DD/MM/YYYY).")
+        created = shipment.created_at.date() if shipment.created_at else local_today()
+        if paid_on < created:
+            raise ShipmentError(f"Freight paid on can't be before the shipment was created ({dates.fmt(created)}).")
+        if order.order_date and paid_on < order.order_date:
+            raise ShipmentError(f"Freight paid on can't be before the order date ({dates.fmt(order.order_date)}).")
+
     # All good: write it.
     if is_new:
         shipment.year = (dispatch or local_today()).year
@@ -602,6 +621,8 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
     shipment.voyage = header["voyage"].strip() or None
     shipment.dispatch_date = dispatch
     shipment.notes = header["notes"].strip() or None
+    shipment.alibaba_url = alibaba_url
+    shipment.freight_paid, shipment.freight_paid_on = paid, paid_on
     apply_legs(shipment, order, legs)
     for name, value in header_costs.items():
         setattr(shipment, name, value)
@@ -719,6 +740,8 @@ def new_shipment_page(
     values.update(order_id=order_id, dispatch_date=dates.fmt(today), transport_mode="sea", pickup_required="", platform_fee_base="freight")
     order = db.scalar(_order_query().where(PurchaseOrder.id == int(order_id))) if order_id.isdigit() else None
     values["pickup_required"] = pickup_suggestion(order)
+    values["alibaba_url"] = (order.alibaba_url or "") if order else ""  # pre-filled from the order's link
+    values["freight_paid"] = "no"
     return _form_page(request, db, None, values, default_legs(order, db) if order else [])
 
 

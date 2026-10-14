@@ -41,6 +41,8 @@
     <dt class="text-slate-500">Forwarder</dt><dd>{{ s.forwarder.name if s.forwarder else '–' }}{% if s.forwarder_ref %} · <span class="font-mono">{{ s.forwarder_ref }}</span>{% endif %}</dd>
     <dt class="text-slate-500">Mode</dt><dd>{{ s.transport_label or '–' }}</dd>
     <dt class="text-slate-500">Vessel / voyage</dt><dd>{{ [s.vessel, s.voyage]|select|join(' / ') or '–' }}</dd>
+    <dt class="text-slate-500">Freight</dt><dd data-freight-paid>{{ ('Paid on ' ~ (s.freight_paid_on|shortdate)) if s.freight_paid else 'Not paid yet' }}</dd>
+    {% if s.alibaba_url %}<dt class="text-slate-500">Alibaba</dt><dd><a href="{{ s.alibaba_url }}" target="_blank" rel="noopener noreferrer" class="text-emerald-800 underline" data-alibaba-link>Open on Alibaba</a></dd>{% endif %}
     {% if s.notes %}<dt class="text-slate-500">Notes</dt><dd class="whitespace-pre-line break-words">{{ s.notes }}</dd>{% endif %}
   </dl>
 </section>
@@ -166,11 +168,11 @@
     <strong>{{ leg.destination_label }}</strong> · {{ (leg.forwarder or s.forwarder).name if (leg.forwarder or s.forwarder) else 'Forwarder not yet selected' }}
     · {{ leg.shipping_method or s.transport_label or 'Method not yet agreed' }}
     <p>Gross {{ '%.3f'|format(cost.gross) }} kg · Volumetric {{ '%.3f'|format(cost.volumetric) }} kg · Calculated chargeable {{ '%.3f'|format(cost.calculated) }} kg · Agreed {{ '%.3f'|format(cost.chargeable) }} kg {{ '(manual override)' if leg.agreed_chargeable_weight is not none }}</p>
-    <p>Rate {{ leg.rate_per_kg if leg.rate_per_kg is not none else 'not agreed' }} USD/kg · Freight {{ '%.2f'|format(cost.cost) if cost.cost is not none else 'not yet agreed' }}</p>
+    <p>Rate {{ ('%.2f'|format(leg.rate_per_kg)) if leg.rate_per_kg is not none else 'not agreed' }} USD/kg · Freight {{ '%.2f'|format(cost.cost) if cost.cost is not none else 'not yet agreed' }}</p>
     {% if leg.amazon_reference_id %}<p>Amazon Reference ID: {{ leg.amazon_reference_id }}</p>{% endif %}
   </div>
   {% endfor %}
-  <p class="text-sm">Freight subtotal {{ '%.2f'|format(freight_summary.freight) }} · Pickup (once) {{ '%.2f'|format(freight_summary.pickup) }} · Platform {{ '%.2f'|format(freight_summary.platform) }}{% if s.platform_fee_type == 'percent' %} ({{ s.platform_fee_value }}% of {{ 'freight' if s.platform_fee_base == 'freight' else 'freight + pickup' }}){% endif %}</p>
+  <p class="text-sm">Freight subtotal {{ '%.2f'|format(freight_summary.freight) }} · Pickup (once) {{ '%.2f'|format(freight_summary.pickup) }} · Platform {{ '%.2f'|format(freight_summary.platform) }}{% if s.platform_fee_type == 'percent' %} ({{ s.platform_fee_value|plain }}% of {{ 'freight' if s.platform_fee_base == 'freight' else 'freight + pickup' }}){% endif %}</p>
   <p class="font-semibold">{{ 'Grand total USD %.2f'|format(freight_summary.total) if freight_summary.complete else 'Grand total pending agreed rates for every destination' }}</p>
   <h3 class="font-medium">Freight Forwarder Agreement</h3>
   {% set blocking = agreement_checks|rejectattr('ok')|rejectattr('warning')|list %}

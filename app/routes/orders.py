@@ -58,6 +58,10 @@ from app.services.company import get_profile, missing_labels
 from app.services.completion import MIN_REASON, completion_problems, describe, record_shortfall
 from app.services.labels import LABEL_HEADER, PACKAGING_NOTES, label_line, label_notes
 from app.services.orders import (
+    cents,
+    money_text,
+    web_link,
+    money_value,
     LineForm,
     OrderError,
     _decimal,
@@ -146,6 +150,7 @@ class OrderForm:
         domestic_delivery_days: str = Form(""),
         balance_terms: str = Form("before_shipment"),
         sample_cost: str = Form(""),
+        alibaba_url: str = Form(""),
         form_token: str = Form(""),
         line_sku: list[str] = Form([]),
         line_units: list[str] = Form([]),
@@ -174,7 +179,7 @@ class OrderForm:
             "customisation": customisation, "labelling_fee": labelling_fee, "labelling_fee_type": labelling_fee_type, "platform_fee": platform_fee,
             "platform_fee_type": platform_fee_type, "forwarder_id": forwarder_id, "port_of_loading": port_of_loading,
             "lead_time_days": lead_time_days, "domestic_delivery_days": domestic_delivery_days,
-            "balance_terms": balance_terms, "sample_cost": sample_cost,
+            "balance_terms": balance_terms, "sample_cost": sample_cost, "alibaba_url": alibaba_url,
         }
         self.token = form_token
         self.lines = LineForm(
@@ -312,7 +317,7 @@ def _header_values(db: Session, order: PurchaseOrder) -> dict[str, str]:
         "order_date": dates.fmt(order.order_date or local_today()),
         "currency": order.currency or "USD",  # USD unless changed
         "deposit_type": order.deposit_type or "percent",
-        "deposit_value": plain_number(order.deposit_value),
+        "deposit_value": money_text(order.deposit_value) if order.deposit_type == "amount" else plain_number(order.deposit_value),
         "deposit_paid_date": dates.fmt(order.deposit_paid_date),
         "balance_paid_date": dates.fmt(order.balance_paid_date),
         "notes": order.notes or "",
@@ -322,9 +327,9 @@ def _header_values(db: Session, order: PurchaseOrder) -> dict[str, str]:
         "incoterm": order.incoterm or "",
         "free_delivery": {True: "yes", False: "no"}.get(order.free_delivery_to_forwarder, ""),
         "customisation": order.customisation or "",
-        "labelling_fee": plain_number(order.labelling_fee) or "0",
+        "labelling_fee": (plain_number(order.labelling_fee) if order.labelling_fee_type == "percent" else money_text(order.labelling_fee)) or "0",
         "labelling_fee_type": order.labelling_fee_type or "amount",
-        "platform_fee": plain_number(order.platform_fee) or "0",
+        "platform_fee": (plain_number(order.platform_fee) if order.platform_fee_type == "percent" else money_text(order.platform_fee)) or "0",
         "platform_fee_type": order.platform_fee_type or "amount",
         "forwarder_id": text(order.forwarder_id),
         "port_of_loading": order.port_of_loading or "",
@@ -332,7 +337,8 @@ def _header_values(db: Session, order: PurchaseOrder) -> dict[str, str]:
         "lead_time_days": text(order.lead_time_days or _days_between(order.order_date, order.expected_ready_date)),
         "domestic_delivery_days": order.domestic_delivery_days or "",
         "balance_terms": order.balance_terms or "before_shipment",
-        "sample_cost": plain_number(order.sample_cost),  # blank: N/A
+        "sample_cost": money_text(order.sample_cost),  # blank: N/A
+        "alibaba_url": order.alibaba_url or "",
     }
     return values
 
@@ -351,12 +357,12 @@ def _ddp_rows(db: Session, order: PurchaseOrder) -> list[dict]:
 def _line_values(order: PurchaseOrder) -> list[dict[str, str]]:
     return [
         {
-            "sku": str(line.sku_id), "units": str(line.units), "price": plain_number(line.unit_price),
+            "sku": str(line.sku_id), "units": str(line.units), "price": money_text(line.unit_price),
             "per_carton": plain_number(line.units_per_carton), "length": plain_number(line.carton_length_cm),
             "width": plain_number(line.carton_width_cm), "height": plain_number(line.carton_height_cm),
             "weight": plain_number(line.carton_weight_kg), "uk": plain_number(line.split_amazon_uk),
             "fr": plain_number(line.split_amazon_fr), "private": plain_number(line.split_private_uk),
-            "target": plain_number(line.target_unit_price),
+            "target": money_text(line.target_unit_price),
             # The agreement's product details: the line's own, else pre-filled from the SKU.
             "name": line.product_name or (_sku_specs(line.sku)["name"] if line.sku else ""),
             "material": line.material or (_sku_specs(line.sku)["material"] if line.sku else ""),
@@ -548,19 +554,19 @@ def _save_details(
             raise OrderError("Choose an incoterm: EXW, FOB or DDP.")
         free_delivery = {"yes": True, "no": False}.get(h["free_delivery"]) if incoterm == "EXW" else None
         deposit_type = h["deposit_type"] if h["deposit_type"] in ("percent", "amount") else "percent"
-        deposit_value = _decimal(h["deposit_value"], "Deposit")
+        deposit_value = money_value(h["deposit_value"], "Deposit")
         deposit_paid = _date(h["deposit_paid_date"], "deposit paid date")
         balance_paid = _date(h["balance_paid_date"], "balance paid date")
-        labelling_fee = _decimal(h["labelling_fee"], "Labelling fee") or Decimal("0")
+        labelling_fee = money_value(h["labelling_fee"], "Labelling fee") or Decimal("0")
         labelling_fee_type = "percent" if h["labelling_fee_type"] == "percent" else "amount"
         if labelling_fee_type == "percent" and labelling_fee > 100:
             raise OrderError("Labelling fee cannot exceed 100% of the goods.")
-        platform_fee = _decimal(h["platform_fee"], "Platform fee") or Decimal("0")
+        platform_fee = money_value(h["platform_fee"], "Platform fee") or Decimal("0")
         platform_fee_type = "percent" if h["platform_fee_type"] == "percent" else "amount"
         if platform_fee_type == "percent" and platform_fee > 100:
             raise OrderError("The platform fee can't be more than 100% of the goods.")
         balance_terms = h["balance_terms"] if h["balance_terms"] in BALANCE_TERMS else "before_shipment"
-        sample_cost = _decimal(h["sample_cost"], "Sample cost")  # blank: N/A
+        sample_cost = money_value(h["sample_cost"], "Sample cost")  # blank: N/A
     else:
         supplier, currency, incoterm = order.supplier, order.currency, order.incoterm
         free_delivery = order.free_delivery_to_forwarder
@@ -601,9 +607,10 @@ def _save_details(
     if domestic and not re.fullmatch(r"\d{1,2}(-\d{1,2})?", domestic):
         raise OrderError("Domestic delivery time: business days, e.g. 3 or 2-3.")
     order_date = _date(h["order_date"], "order date", required=True)
+    alibaba_url = web_link(h.get("alibaba_url"), "Alibaba order link")
     check_shipped_units(order, lines)
     # The order total includes the fees, so the deposit and balance do too.
-    goods = sum((line.units * line.unit_price for line in lines), start=Decimal("0"))
+    goods = sum((cents(line.units * line.unit_price) for line in lines), start=Decimal("0"))  # rounded lines add up
     platform_amount = (goods * platform_fee / 100).quantize(Decimal("0.01")) if platform_fee_type == "percent" else platform_fee
     labelling_amount = (goods * labelling_fee / 100).quantize(Decimal("0.01")) if labelling_fee_type == "percent" else labelling_fee
     total = goods + labelling_amount + platform_amount + (sample_cost or Decimal("0"))
@@ -660,6 +667,7 @@ def _save_details(
     order.platform_fee_type = platform_fee_type
     order.balance_terms = balance_terms
     order.sample_cost = sample_cost
+    order.alibaba_url = alibaba_url
     order.forwarder_id = forwarder.id if forwarder else None
     order.forwarder = forwarder
     order.port_of_loading = port or None
@@ -916,6 +924,9 @@ def edit_order(
         comment = (f"Expected ready: {dates.fmt(order.expected_ready_date) or 'not set'}"
                    + (" (estimated, deposit not yet paid)" if order.ready_is_estimate else "")
                    + f" (updated by {_who(user)}).")
+    if before.get("Alibaba order link") != order.alibaba_url:
+        link = f"Alibaba order: {order.alibaba_url}" if order.alibaba_url else "Alibaba order link removed"
+        comment = f"{comment}\n{link} (updated by {_who(user)})." if comment else f"{link} (updated by {_who(user)})."
     warning = _asana(order, comment, user) if comment or order.is_ddp else None
     _done(request, f"Saved {order.po_number}.", warning)
     idempotency.done(db, form.token, f"/orders/{order.id}")

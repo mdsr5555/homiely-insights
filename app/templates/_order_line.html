@@ -18,7 +18,7 @@
       <input name="line_units" value="{{ l.units }}" type="number" min="1" step="1" inputmode="numeric" data-units class="{{ small }}"></label>
     <label class="relative col-span-2 sm:col-span-2 block min-w-0"><span class="block h-4 leading-4 text-xs text-slate-500">Unit price <span class="text-red-600" aria-hidden="true">*</span></span>
       <span class="relative mt-0.5 block"><span data-currency-symbol class="pointer-events-none absolute inset-y-0 left-2 flex items-center text-sm text-slate-500">$</span>
-      <input name="line_price" value="{{ l.price }}" type="number" min="0" step="0.0001" inputmode="decimal" data-price {{ 'readonly' if locked }} class="{{ small }} !mt-0 pl-6 read-only:bg-slate-50"></span>
+      <input name="line_price" value="{{ l.price }}" type="number" min="0" step="0.01" inputmode="decimal" data-price {{ 'readonly' if locked }} class="{{ small }} !mt-0 pl-6 read-only:bg-slate-50"></span>
       <input type="hidden" name="line_target" value="{{ l.target }}">
       {% if l.target %}<span class="absolute left-0 top-full mt-0.5 whitespace-nowrap text-[11px] leading-4 text-slate-500 tabular-nums" title="Target unit price from the New order form (USD)" data-target-hint>Target ${{ l.target }}</span>{% endif %}</label>
     <div class="col-span-2 sm:col-span-2 min-w-0">

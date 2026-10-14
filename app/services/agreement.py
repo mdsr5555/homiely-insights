@@ -217,10 +217,8 @@ def money(currency: str | None, amount: Decimal | int | None) -> str:
 
 
 def unit_money(currency: str | None, amount: Decimal | None) -> str:
-    """A unit price: two decimals, more only when the price has them (USD 2.60, USD 2.5375)."""
-    value = Decimal(amount or 0).normalize()
-    places = max(2, -value.as_tuple().exponent if value.as_tuple().exponent < 0 else 0)
-    return f"{currency or ''} {Decimal(amount or 0):,.{min(places, 4)}f}".strip()
+    """A unit price or rate: two decimals, like all money (USD 2.60)."""
+    return money(currency, amount)
 
 
 def long_date(value: date | None) -> str:

@@ -96,8 +96,7 @@ def _money(order: PurchaseOrder, value: Decimal | None) -> str:
 def _price(order: PurchaseOrder, value: Decimal | None) -> str:
     if value is None:
         return "–"
-    text = format(value.normalize(), "f")
-    return f"{CURRENCY_SYMBOLS.get(order.currency or '', '')}{text}"
+    return f"{CURRENCY_SYMBOLS.get(order.currency or '', '')}{value:,.2f}"
 
 
 def _date(value) -> str:
@@ -118,7 +117,7 @@ def task_notes(order: PurchaseOrder, link: str) -> str:
     for line in order.lines:
         text = f"- {line.display_sku} × {line.units:,}" + (f" ({line.sku.title})" if line.sku.title else "")
         if line.target_unit_price is not None:
-            text += f", target unit price ${line.target_unit_price.normalize():f}"
+            text += f", target unit price ${line.target_unit_price:,.2f}"
         lines.append(text)
     targets = []
     if order.target_date:
@@ -168,7 +167,7 @@ def submitted_comment(order: PurchaseOrder, by: str) -> str:
     for line in order.lines:
         text = f"- {line.display_sku} × {line.units:,} at {_price(order, line.unit_price)} = {_money(order, line.line_total)}"
         if line.target_unit_price is not None:
-            text += f" (target ${line.target_unit_price.normalize():f})"
+            text += f" (target ${line.target_unit_price:,.2f})"
         rows.append(text)
     if order.labelling_fee:
         rows.append(f"Labelling fee: {_money(order, order.labelling_fee_amount)}")
@@ -176,6 +175,8 @@ def submitted_comment(order: PurchaseOrder, by: str) -> str:
         percent = f" ({order.platform_fee.normalize():f}% of the goods)" if order.platform_fee_type == "percent" else ""
         rows.append(f"Platform fee: {_money(order, order.platform_fee_amount)}{percent}")
     rows.append(f"Total: {_money(order, order.total_value)} ({order.currency})")
+    if order.alibaba_url:
+        rows.append(f"Alibaba order: {order.alibaba_url}")
     rows.append(f"Expected ready: {_date(order.expected_ready_date)}" + (" (estimated, deposit not yet paid)" if order.ready_is_estimate else ""))
     rows.append(f"Order: {_link(order)}")
     return "\n".join(rows)
@@ -208,6 +209,10 @@ def shipment_comment(shipment: Shipment, by: str, created: bool) -> str:
     mode = shipment.transport_mode.title() if shipment.transport_mode else "–"
     vessel = " / ".join(x for x in (shipment.vessel, shipment.voyage) if x) or "–"
     rows.append(f"Mode: {mode} · Vessel: {vessel} · Dispatch: {_date(shipment.dispatch_date)}")
+    if shipment.alibaba_url:
+        rows.append(f"Alibaba: {shipment.alibaba_url}")
+    if shipment.freight_paid:
+        rows.append(f"Freight paid on {_date(shipment.freight_paid_on)}")
     for n, leg in enumerate(shipment.legs, 1):
         rows += _leg_rows(leg, n)
     return "\n".join(rows)
