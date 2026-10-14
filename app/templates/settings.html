@@ -115,7 +115,34 @@
 {# ---------------- Sync status ---------------- #}
 <section id="sync">
   <h2 class="text-lg font-semibold mb-1">Amazon sync</h2>
-  {% if not environment().syncs %}<p class="text-sm text-amber-800 mb-2">Scheduled syncs are off in this copy ({{ environment().name }}). A one-off sync: <code>python -m worker.main --once</code> in the worker.</p>{% endif %}
+  {% if not environment().syncs %}<p class="text-sm text-amber-800 mb-2">Scheduled syncs are off in this copy ({{ environment().name }}): use the manual Sync buttons below.</p>
+  <div class="rounded-xl bg-white border border-slate-200 p-4 mb-4 text-sm" data-manual-syncs {{ 'data-active' if manual_busy }}>
+    <h3 class="font-medium mb-1">Manual syncs</h3>
+    <p class="text-xs text-slate-500 mb-3">One at a time, each at most once every {{ manual_minutes }} minutes (this copy shares production's Amazon and eBay keysets and their limits). eBay's Sync buttons are on Products → eBay.{% if manual_busy %} <strong class="text-amber-800">Now: {{ manual_busy }}.</strong>{% endif %}</p>
+    <div class="flex flex-wrap gap-2 mb-3">
+      {% for job, label in manual_jobs.items() %}
+      <form method="post" action="/settings/manual-syncs/{{ job }}" onsubmit="this.querySelector('button').disabled = true">
+        <button {{ 'disabled' if manual_busy or manual_waits[job] }} class="rounded-lg border border-slate-300 px-3 py-2 hover:bg-slate-50 disabled:opacity-50" title="{{ ('Wait ' ~ manual_waits[job] ~ ' min') if manual_waits[job] else '' }}" data-manual-job="{{ job }}">Sync {{ label }}{% if manual_waits[job] %} <span class="text-xs text-slate-500">({{ manual_waits[job] }} min)</span>{% endif %}</button>
+      </form>
+      {% endfor %}
+    </div>
+    {% if manual_syncs %}
+    <ul class="divide-y divide-slate-100 text-xs">
+      {% for m in manual_syncs %}
+      <li class="py-1.5 flex flex-wrap gap-x-3" data-manual-sync="{{ m.status }}">
+        <span class="font-medium">{{ manual_jobs.get(m.job, m.job) }}</span>
+        <span class="{{ {'success': 'text-emerald-700', 'failed': 'text-red-700'}.get(m.status, 'text-amber-700') }}">{{ m.status }}</span>
+        <span class="text-slate-500">asked {{ m.requested_at|localtime }}{{ ' by ' ~ m.requested_by_name if m.requested_by_name }}{% if m.finished_at %} · finished {{ m.finished_at|localtime }}{% endif %}</span>
+        {% if m.rows is not none %}<span>{{ m.rows|num }} rows</span>{% endif %}
+        {% if m.api_calls is not none %}<span>{{ m.api_calls|num }} API calls</span>{% endif %}
+        {% if m.error %}<span class="basis-full text-red-700 break-words">{{ m.error }}</span>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+  {% if manual_busy %}<script>setTimeout(() => location.reload(), 5000);</script>{% endif %}
+  {% endif %}
   <p class="text-sm text-slate-500 mb-3">Sales history starts on <strong class="font-medium text-slate-700">{{ sales_history_start|shortdate if sales_history_start else "no date yet" }}</strong>. Seasonal forecasts need at least a year of history.</p>
   {% if sync_runs %}
   <ul class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100 text-sm">

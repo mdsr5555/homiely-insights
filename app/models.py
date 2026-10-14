@@ -1521,6 +1521,25 @@ class ProductGroup(Base):
     name: Mapped[str] = mapped_column(String(100))
     normalised_name: Mapped[str] = mapped_column(String(100), unique=True)
 
+class ManualSync(Base):
+    """A sync someone asked for with a Sync button (app/services/manual_sync.py): queued, run by
+    the worker one at a time, with its result and the API calls it used."""
+    __tablename__ = "manual_syncs"
+    __table_args__ = (CheckConstraint("status IN ('queued','running','success','failed')", name="manual_sync_status_valid"),
+                      Index("ix_manual_syncs_job_requested", "job", "requested_at"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    job: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(10), default="queued", server_default="queued")
+    requested_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    requested_by_name: Mapped[str | None] = mapped_column(String(320))
+    requested_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    started_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    rows: Mapped[int | None] = mapped_column(Integer)
+    api_calls: Mapped[int | None] = mapped_column(Integer)
+    error: Mapped[str | None] = mapped_column(Text)
+
+
 class StorageCost(Base):
     """A month's storage cost entered by hand, in GBP (Reports → Amazon Profit & Loss → Storage
     costs). Counted in the P&L with Amazon's storage fees, spread over the month's days."""

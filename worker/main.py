@@ -70,6 +70,9 @@ def main(argv: list[str]) -> int:
     )
     from worker import ebay_jobs
     scheduler.add_job(ebay_jobs.process_queue, "interval", seconds=30, id="ebay_queue",executor="ebay")
+    # Manual syncs (the Sync buttons), in every environment; one at a time with the scheduled jobs.
+    from worker import manual_jobs
+    scheduler.add_job(manual_jobs.process_queue, "interval", seconds=15, id="manual_syncs")
     # eBay sales three times a day (listings once a day), when EBAY_SYNC_ENABLED is on.
     scheduler.add_job(ebay_jobs.schedule_syncs, "cron", hour=EBAY_HOURS, minute=15, id="ebay_schedule", executor="ebay")
     if add_jobs(scheduler, settings, datetime.now(tz)):

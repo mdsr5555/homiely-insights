@@ -1,0 +1,125 @@
+"""Dev syncs by hand only: no scheduled Amazon or eBay syncs on dev whatever the flags; the Sync
+buttons run one at a time (a lock), each at most once every 10 minutes, and record the result and
+the API calls used."""
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from sqlalchemy import func, select
+
+from app.config import get_settings
+from app.ebay_models import EbaySyncRun
+from app.models import ManualSync, SyncRun
+from app.services import api_calls, manual_sync
+
+from .test_ebay import account, configured  # noqa: F401
+
+
+class FakeScheduler:
+    def __init__(self):
+        self.ids = []
+
+    def add_job(self, *args, **kwargs):
+        self.ids.append(kwargs["id"])
+
+
+@pytest.fixture
+def on_dev(monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "app_env", "dev")
+    monkeypatch.setattr(settings, "sync_enabled", True)  # flags set: dev still doesn't schedule
+    monkeypatch.setattr(settings, "ebay_sync_enabled", True)
+    return settings
+
+
+def test_no_scheduled_jobs_on_dev_even_with_the_sync_flags(on_dev, db, configured):
+    from worker import ebay_jobs
+    from worker.main import add_jobs
+
+    scheduler = FakeScheduler()
+    assert add_jobs(scheduler, on_dev, datetime.now(UTC)) == [] and scheduler.ids == []
+    a = account(db)
+    db.commit()
+    ebay_jobs.schedule_syncs()  # would queue eBay syncs if scheduling were on
+    assert db.scalar(select(func.count()).select_from(EbaySyncRun).where(EbaySyncRun.account_id == a.id)) == 0
+
+
+def test_production_keeps_its_schedules(monkeypatch):
+    from worker.main import add_jobs
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "app_env", "prod")
+    monkeypatch.setattr(settings, "sync_enabled", None)
+    scheduler = FakeScheduler()
+    assert len(add_jobs(scheduler, settings, datetime.now(UTC))) == 7 and "sync_sales" in scheduler.ids
+    monkeypatch.setattr(settings, "ebay_sync_enabled", True)
+    assert settings.ebay_syncs_scheduled
+
+
+def test_one_sync_at_a_time_and_double_clicks_queue_once(on_dev, logged_in, db):
+    first = logged_in.post("/settings/manual-syncs/sync_sales", follow_redirects=True)
+    assert "Amazon sales sync queued" in first.text
+    again = logged_in.post("/settings/manual-syncs/sync_sales", follow_redirects=True)  # a double click
+    other = logged_in.post("/settings/manual-syncs/sync_inventory", follow_redirects=True)
+    assert "One sync at a time" in again.text and "One sync at a time" in other.text
+    assert db.scalar(select(func.count()).select_from(ManualSync)) == 1
+    page = logged_in.get("/settings").text
+    assert "data-active" in page and "location.reload" in page  # progress: refreshes while it runs
+
+
+def test_rate_limit_each_sync_once_every_ten_minutes(on_dev, db):
+    row = manual_sync.request(db, "sync_sales", None)
+    row.status = "success"
+    db.commit()
+    with pytest.raises(manual_sync.ManualSyncError, match="less than 10 minutes ago"):
+        manual_sync.request(db, "sync_sales", None)
+    assert manual_sync.request(db, "sync_listings", None)  # another kind is fine
+    db.rollback()
+    row.requested_at = datetime.now(UTC) - timedelta(minutes=11)
+    db.commit()
+    assert manual_sync.request(db, "sync_sales", None).status == "queued"
+
+
+def test_the_worker_runs_it_and_records_rows_and_api_calls(on_dev, db, monkeypatch):
+    from worker import jobs, manual_jobs
+
+    def fake_inventory():
+        for _ in range(3):
+            api_calls.count("amazon")
+        with __import__("app.db", fromlist=["session_scope"]).session_scope() as s:
+            s.add(SyncRun(job="sync_inventory", started_at=datetime.now(UTC), finished_at=datetime.now(UTC),
+                          status="success", rows=42))
+        return True
+
+    monkeypatch.setattr(jobs, "sync_inventory", fake_inventory)
+    manual_sync.request(db, "sync_inventory", None)
+    db.commit()
+    sync_id = manual_jobs.process_queue()
+    db.expire_all()
+    row = db.get(ManualSync, sync_id)
+    assert (row.status, row.rows, row.api_calls, row.error) == ("success", 42, 3, None)
+    assert manual_jobs.process_queue() is None  # nothing else queued
+    assert manual_sync.busy(db) is None
+
+
+def test_ebay_sync_buttons_follow_the_same_rules(on_dev, logged_in, db, configured):
+    a = account(db)
+    db.commit()
+    form = {"kind": "sales", "form_token": "t1"}
+    assert "eBay sync queued" in logged_in.post(f"/ebay/{a.id}/sync", data=form, follow_redirects=True).text
+    blocked = logged_in.post("/settings/manual-syncs/sync_sales", follow_redirects=True).text
+    assert "eBay sales is queued" in blocked  # one at a time, Amazon or eBay
+    run = db.scalar(select(EbaySyncRun))
+    run.status = "success"
+    db.commit()
+    again = logged_in.post(f"/ebay/{a.id}/sync", data={"kind": "sales", "form_token": "t2"}, follow_redirects=True).text
+    assert "less than 10 minutes ago" in again
+    assert db.scalar(select(func.count()).select_from(EbaySyncRun)) == 1
+
+
+def test_manual_amazon_syncs_are_for_copies_without_schedules(monkeypatch, logged_in, db):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "app_env", "prod")
+    monkeypatch.setattr(settings, "sync_enabled", None)
+    response = logged_in.post("/settings/manual-syncs/sync_sales", follow_redirects=True)
+    assert "on its schedule" in response.text and db.scalar(select(func.count()).select_from(ManualSync)) == 0
+    assert 'action="/settings/manual-syncs/' not in logged_in.get("/settings").text

@@ -54,8 +54,11 @@ def _credentials() -> dict[str, str]:
 
 def with_backoff(call: Callable[[], T], sleep: Callable[[float], None] = time.sleep) -> T:
     """Run `call`, retrying with exponential backoff when Amazon throttles (HTTP 429)."""
+    from app.services.api_calls import count
+
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
+            count("amazon")
             return call()
         except SellingApiRequestThrottledException:
             if attempt == MAX_ATTEMPTS:
