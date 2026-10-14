@@ -1,6 +1,4 @@
 """Marketplace-independent identities and auditable, explicit reconciliation."""
-import csv
-import io
 import json
 import re
 from datetime import UTC, datetime
@@ -282,28 +280,6 @@ def mirror_amazon(db, rows, region):
             marketplace_sku=sku.seller_sku,listing_identifier=row.get('asin') or sku.asin,title=(row.get('title') or sku.title or '')[:500],
             listing_status=row.get('status') or row.get('listing_status'),parent_identifier=sku.parent_asin,observed_gtin=barcode),observed=True)
         listing.source_sku_id=sku.id;listing.fulfillment=row.get('fulfillment_channel') or sku.fulfillment_channel;listing.last_synced_at=now
-
-
-def import_listings(db, data, user):
-    if len(data)>2*1024*1024:raise CatalogueError("CSV must be at most 2 MB.")
-    try:reader=csv.DictReader(io.StringIO(data.decode('utf-8-sig')))
-    except UnicodeDecodeError as exc:raise CatalogueError("Use a UTF-8 CSV file.") from exc
-    if not reader.fieldnames or not {'provider','region','seller_account','marketplace_sku','listing_identifier'}.issubset(reader.fieldnames):
-        raise CatalogueError("CSV needs provider, region, seller_account, marketplace_sku and listing_identifier headers.")
-    try:rows=list(reader)
-    except csv.Error as exc:raise CatalogueError("CSV contains malformed or oversized fields.") from exc
-    if len(rows)>1000:raise CatalogueError("Import at most 1,000 listings at a time.")
-    for n,row in enumerate(rows,2):
-        try:
-            if (row.get('provider') or '').lower()=='amazon':raise CatalogueError("Amazon imports use the existing sync; add only manual marketplace listings here.")
-            listing=upsert_listing(db,row,user)
-            if row.get('master_sku'):
-                variant=db.scalar(select(ProductVariant).where(ProductVariant.master_sku==row['master_sku'].strip().upper()))
-                if not variant:raise CatalogueError("The Master SKU does not exist.")
-                if listing.variant_id and listing.variant_id!=variant.id:raise CatalogueError("CSV cannot change a confirmed mapping; use reconciliation with a reason.")
-                connect(db,listing,variant,user)
-        except CatalogueError as exc:raise CatalogueError(f"CSV row {n}: {exc}") from exc
-    return len(rows)
 
 
 def listingless_skus(db):
