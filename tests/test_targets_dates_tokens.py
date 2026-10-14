@@ -376,14 +376,15 @@ def test_new_shipments_prefill_what_is_left(logged_in, db):
     order, orange, orange_fr = big_order(db)
     create(logged_in, order, {orange: 50, orange_fr: 40})  # Amazon UK: 50 of the planned 60
     html = logged_in.get("/shipments/new", params={"order_id": order.id}).text
-    # Amazon UK: the 10 left of its plan; Private UK: its 40; BPB-2P-O - Fr has nothing left.
-    assert f'name="leg-0-units-{orange.id}" value="10"' in html and f'name="leg-0-units-{orange_fr.id}" value="0"' in html
-    assert f'name="leg-1-units-{orange.id}" value="40"' in html
-    assert "if (leg.dataset.auto)" in html  # destinations added here start with what the ones above left
+    # What's left: 50 of BPB-2P-O (2 cartons of 20 and 1 of 10), none of BPB-2P-O - Fr. Amazon UK
+    # gets the 10 left of its plan (the carton of 10), Private UK its 40 (2 cartons of 20).
+    assert f'name="ship-{orange.id}" value="50"' in html and f'name="ship-{orange_fr.id}" value="0"' in html
+    assert 'name="leg-0-content-cartons" value="1"' in html and 'name="leg-1-content-cartons" value="2"' in html
+    assert "addContent(leg, true)" in html  # destinations added here start with the cartons still left
 
 
 def test_order_without_a_plan_prefills_one_destination_with_everything_left(logged_in, db):
     orange, *_ = seed(db)
     order = make_order(db, add_supplier(db), orange, 70, status="ready_for_shipment")
     html = logged_in.get("/shipments/new", params={"order_id": order.id}).text
-    assert f'name="leg-0-units-{orange.id}" value="70"' in html and 'name="leg-1-' not in html.split('id="leg-template"')[0]
+    assert f'name="ship-{orange.id}" value="70"' in html and 'name="leg-1-' not in html.split('id="leg-template"')[0]

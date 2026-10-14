@@ -163,13 +163,14 @@ def test_date_rules_are_checked_live(logged_in, db):
     html = logged_in.get("/shipments/new", params={"order_id": shipment_order.id}).text
     assert "when the order was marked ready for shipment" in html  # dispatch vs ready date
     assert "The ETA can't be before the dispatch date." in html  # each leg
-    assert "left to ship on this order, across the destinations." in html  # units
+    assert "not yet allocated to a destination." in html and "units not packed" in html  # cartons and units
 
 
 def test_units_hints_on_shipment_legs(logged_in, db):
     order, *_ = big_order(db)
     html = logged_in.get("/shipments/new", params={"order_id": order.id}).text
-    assert "data-units-hint" in html and '" total"' in html and '" remaining"' in html
+    # Each content row: "15 of 37 left" for its carton type, across every destination.
+    assert "data-content-left" in html and '" of "' in html and '" left"' in html
 
 
 def test_units_hints_on_ddp_destinations(logged_in, db):

@@ -331,7 +331,7 @@ def test_one_asana_task_follows_the_order_to_completion(logged_in, db, asana_on)
     [comment] = asana_on.comments()
     for text in ["Shipment SH-2026-001 created (by Olivia Owner).", "Mode: Sea · Vessel: Ever Given / 025W · Dispatch: 05/10/2026",
                  "Destination 1: Amazon UK", "Address: Amazon BHX4, Plot 1 Hams Hall, Coleshill B46 1DL",
-                 f"FBA shipment ID: {FBA_ID}", "Units: BPB-2P-O × 100", "Cartons: 5 (60 kg, 0.48 m³)",
+                 f"FBA shipment ID: {FBA_ID}", "Units: BPB-2P-O × 100", "Cartons: 5 (60.00 kg, 0.480 m³)",
                  "Tracking: 1Z1 (UPS)", "ETA: 04/12/2026"]:
         assert text in comment, text
     [update] = calls(asana_on, "PUT /tasks/task99")

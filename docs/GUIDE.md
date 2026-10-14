@@ -826,6 +826,46 @@ docker compose exec worker python -m worker.jobs backfill_returns
 
 ### Shipments
 
+**The New / Edit shipment form** has five numbered sections:
+
+1. **Basics**: order, forwarder, reference, and the **Alibaba link** (pre-filled from the order's).
+2. **Transport**: mode, vessel, voyage, dispatch date.
+3. **Carton distribution**: the packing list. One row per **carton type**:
+   - SKU (pre-selected when the order has one);
+   - carton size L × W × H in cm;
+   - gross kg per carton;
+   - number of cartons;
+   - units per carton (the units are worked out).
+
+   Each type gets a label used everywhere, e.g. `A · BPB-2P-R · 40×40×60 · 20/ctn`. For each SKU
+   the units packed must equal its **units in this shipment** (at first: what's left to ship on
+   the order). It shows "750 of 750 ✓" or "740 of 750: 10 units not packed", and saving waits
+   until every SKU matches.
+4. **Destinations**: each destination's details as before, and its **Contents**:
+   - cartons of a carton type, with "15 of 37 left" under each (live, across every destination);
+   - **+ Add content** for another type.
+
+   A type can't go out more than it has, and every carton must go somewhere ("3 cartons of type A
+   not yet allocated" until then). Each destination's units per SKU, gross weight, CBM,
+   volumetric and chargeable weight come from its contents.
+5. **Freight cost and payment**, with the summary across destinations.
+
+A summary bar (total cartons, units, gross weight, CBM, chargeable weight) stays at the top on
+a desktop; on a phone it folds into one line.
+
+**Weights are in kg with 2 decimals** everywhere, and totals are sums of the rounded values. CBM
+has 3 decimals.
+
+Shipments saved before the packing list were converted on deploy (migration 0048), with every
+total unchanged. That only works where it can be told without guessing: one SKU and one carton
+size per destination, with the units dividing evenly. Any others are listed, and open on Edit
+with a carton type per carton size and the units per carton left to fill in. To see the list
+again:
+
+```
+docker compose exec web python -m scripts.shipment_packing
+```
+
 Goods from one purchase order on their way to **Amazon UK**, **Amazon FR** and / or our storage
 unit (**Private UK**). One shipment (one forwarder booking) can go to **several destinations**;
 each destination is a **leg** with its own contents, cartons, tracking and status. Everyone can

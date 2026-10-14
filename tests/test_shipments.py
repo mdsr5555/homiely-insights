@@ -200,14 +200,20 @@ def test_new_shipment_is_prefilled_from_the_order(logged_in, db):
 
     html = logged_in.get("/shipments/new", params={"order_id": order.id}).text
     assert "Ningbo Bags" in html and "Fast Freight" in html
-    # One leg per destination in the planned split: Amazon UK gets the planned 60 (and all 40
-    # of BPB-2P-O - Fr, which has no plan); Private UK the planned 40.
-    assert f'name="leg-0-units-{orange.id}" value="60"' in html and f'name="leg-0-units-{orange_fr.id}" value="40"' in html
-    assert f'name="leg-1-units-{orange.id}" value="40"' in html and f'name="leg-1-units-{orange_fr.id}" value="0"' in html
+    # The packing list from the order's packing details: BPB-2P-O, 100 units at 20 per carton =
+    # 5 cartons of 60×40×40 at 12 kg; BPB-2P-O - Fr has none yet (to fill in).
+    types = re.findall(r'<div class="rounded-lg border[^"]*" data-type-row>(.*?)data-remove-type', html, re.S)
+    assert len(types) == 3  # the two, and the "+ Add carton type" template
+    assert 'name="ct-cartons" value="5"' in types[0] and 'name="ct-upc" value="20"' in types[0]
+    assert 'name="ct-length" value="60"' in types[0] and 'name="ct-weight" value="12.00"' in types[0]
+    assert f'<option value="{orange_fr.id}" selected' in types[1] and 'name="ct-upc" value=""' in types[1]
+    assert f'name="ship-{orange.id}" value="100"' in html and f'name="ship-{orange_fr.id}" value="40"' in html
+    # One leg per destination in the planned split, with the cartons of its planned units:
+    # Amazon UK 60 (3 cartons), Private UK 40 (2 cartons).
     assert re.search(r'name="leg-1-destination"[^>]*>.*?<option value="private_uk" selected', html, re.S)
-    assert 'name="leg-0-carton-count" value="3"' in html and 'name="leg-1-carton-count" value="2"' in html
-    assert 'name="leg-0-carton-length" value="60"' in html and 'name="leg-0-carton-weight" value="12"' in html
-    assert 'id="leg-template"' in html and 'id="carton-template"' in html  # + Add destination / carton size
+    assert re.search(r'name="leg-0-content-type"[^>]*data-value="n0"', html) and 'name="leg-0-content-cartons" value="3"' in html
+    assert 'name="leg-1-content-cartons" value="2"' in html
+    assert 'id="leg-template"' in html and 'id="content-template"' in html and 'id="type-template"' in html
 
 
 def test_create_a_shipment(logged_in, db):

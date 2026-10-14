@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+- **The New / Edit shipment form is built around a carton packing list.** Five numbered
+  sections: 1 Basics, 2 Transport, 3 Carton distribution, 4 Destinations, 5 Freight cost and
+  payment. A summary bar (cartons, units, gross weight, CBM, chargeable weight) stays in view on
+  a desktop and folds on a phone.
+  - **Carton distribution:** one row per carton type (SKU, L × W × H, kg per carton, cartons,
+    units per carton; the units are worked out), labelled like `A · BPB-2P-R · 40×40×60 · 20/ctn`.
+    A summary shows the types, cartons, units per SKU, weight and CBM. Each SKU's packed units
+    must equal its units in this shipment, shown live ("750 of 750 ✓"); saving waits until they
+    do.
+  - **Destinations:** the per-destination units and carton sizes are replaced by Contents rows
+    (a carton type and its cartons, "15 of 37 left" live, + Add content). Over-allocation is
+    blocked, and every carton must be allocated.
+  - **From the contents:** each destination's units per SKU, weights, CBM, volumetric and
+    chargeable weight. Transit, receiving, the shipment page, Asana and the activity log read
+    the same units as before.
+  - **Freight Forwarder Agreement:** a packing list table (per carton type) and a table of
+    cartons per destination.
+  - **The Alibaba link** moved to Basics.
+  - **Migration 0048** converts existing shipments, totals unchanged, where it can be told
+    without guessing, and lists the rest (`python -m scripts.shipment_packing`).
+- **Orders:** the Alibaba link is in the first section (supplier, order date, currency) on Move
+  to production and Edit.
+- **Weights in kg have exactly 2 decimals everywhere:**
+  - carton weight, totals, volumetric, chargeable and agreed weight;
+  - on forms, pages, the summary bar, agreements, Asana and the activity log.
+
+  Weight inputs step by 0.01 and round when saved, and totals are sums of the rounded values.
+  CBM keeps 3 decimals.
+
 - Returns has two tabs: Amazon returns (everything that was on Returns) and eBay returns
   (coming soon).
 - Amazon returns: the UK and France sections showed the same figures. With the unified EU

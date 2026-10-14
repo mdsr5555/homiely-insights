@@ -74,7 +74,7 @@ def test_agreement_follows_the_reference_and_reconciles(logged_in, db):
     # Sections and sub-headings in the reference's order.
     assert [section.title for section in doc.sections] == list(freight_agreement.SECTIONS)
     assert [b.title for b in doc.sections[1].blocks] == [
-        "Collection of Goods", "", "Cost", "Goods:", "Cartons", "Charges: As described below", "Shipping Method",
+        "Collection of Goods", "", "Cost", "Goods:", "Packing list (carton types)", "Cartons per destination", "Charges: As described below", "Shipping Method",
         "Delivery Addresses", "Payment Terms:", "Export Customs Clearance", "Import Customs Clearance", "Final Delivery"]
     assert [b.title for b in doc.sections[2].blocks] == [
         "All-Inclusive Freight Quote", "Payment Terms", "Price Guarantee & No Post-Collection Price Changes"]
@@ -107,10 +107,14 @@ def test_agreement_follows_the_reference_and_reconciles(logged_in, db):
     assert charges.total == ["Grand Total", "", "", agreement.money("USD", costs["total"])]
     for row, (leg, cost) in zip(charges.rows, costs["legs"]):
         assert D(row[3].split()[1].replace(",", "")) == (cost.chargeable * leg.rate_per_kg).quantize(D("0.01"))
-    cartons = next(b for b in doc.sections[1].blocks if b.title == "Cartons").table
-    assert [r[:3] for r in cartons.rows] == [["Amazon UK", "45", "56.5 × 37 × 47.5"], ["Amazon FR", "35", "56.5 × 37 × 47.5"],
-                                             ["Private UK", "20", "56.5 × 37 × 47.5"]]
-    assert cartons.total[1] == "100" and cartons.total[4] == "1200"
+    # The packing list: a carton type per SKU (same carton), then each destination's cartons.
+    packing_list = next(b for b in doc.sections[1].blocks if b.title == "Packing list (carton types)").table
+    assert [(r[1], r[2], r[4]) for r in packing_list.rows] == [("BPB-2P-O", "56.5 × 37 × 47.5", "65"), ("BPB-2P-O - Fr", "56.5 × 37 × 47.5", "35")]
+    assert packing_list.total[4] == "100" and packing_list.total[7] == "1,200.00"  # weights: 2 decimals
+    cartons = next(b for b in doc.sections[1].blocks if b.title == "Cartons per destination").table
+    assert [(r[0], r[2]) for r in cartons.rows] == [("Amazon UK", "45"), ("Amazon FR", "35"), ("Private UK", "20")]
+    assert all("56.5×37×47.5" in r[1] for r in cartons.rows)
+    assert cartons.total[2] == "100" and cartons.total[4] == "1,200.00"
 
     # Destinations with their addresses, FBA IDs and FC codes; dates from the shipment.
     addresses = next(b for b in doc.sections[1].blocks if b.title == "Delivery Addresses").bullets
