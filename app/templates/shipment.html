@@ -57,8 +57,8 @@
     <tbody>
       {% for t in s.carton_types %}
       <tr class="border-t border-slate-100" data-carton-type="{{ t.letter }}"><td class="py-1.5"><span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-emerald-100 text-emerald-800 text-xs font-semibold">{{ t.letter }}</span></td>
-        <td class="font-mono">{{ t.sku.display_sku }}</td><td>{{ t.length_cm|plain }} × {{ t.width_cm|plain }} × {{ t.height_cm|plain }}</td>
-        <td class="text-right">{{ t.weight_kg|kg }}</td><td class="text-right">{{ t.cartons|num }}</td><td class="text-right">{{ t.units_per_carton|num }}</td>
+        <td class="font-mono text-xs break-words" data-type-contents>{% if t.mixed %}Mixed: {% for sku, n in t.per_carton %}{{ n }}× {{ sku.display_sku }}{{ ' + ' if not loop.last }}{% endfor %}{% else %}{{ t.sku.display_sku }}{% endif %}</td><td>{{ t.length_cm|plain }} × {{ t.width_cm|plain }} × {{ t.height_cm|plain }}</td>
+        <td class="text-right">{{ t.weight_kg|kg }}</td><td class="text-right">{{ t.cartons|num }}</td><td class="text-right">{{ t.per_carton|sum(attribute=1)|num }}</td>
         <td class="text-right">{{ t.units|num }}</td><td class="text-right">{{ t.total_weight|kg }}</td><td class="text-right">{{ '%.3f'|format(t.cbm) }}</td></tr>
       {% endfor %}
     </tbody>

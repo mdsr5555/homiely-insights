@@ -3,7 +3,7 @@
    rate, and the live calculation (static/freight.js; the server recalculates on save).
    Received destinations show their Amazon Reference ID here too. #}
 {% macro fields(i, values, forwarders, input, leg={}, with_reference=true, modes={}, transport_mode="") %}
-{% set label = "block text-xs font-medium text-slate-600 mb-1" %}
+{% set label = "block text-sm text-slate-600 mb-1" %}
 {% set saved = values.get('shipping_method', '') %}
 {% set method = 'truck' if saved == 'road' else saved %}
 <div class="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4" data-freight-fields

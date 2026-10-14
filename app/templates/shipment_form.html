@@ -4,32 +4,67 @@
 {% from "_dates.html" import date_input %}
 {% block title %}{{ shipment.shipment_number if shipment else 'New shipment' }} · Homiely Insights{% endblock %}
 {% block content %}
-{# One look for every field: labels above, 40px inputs, the same 4-column grid in each card. #}
-{% set input = "block w-full min-w-0 h-10 rounded-lg border border-slate-300 bg-white px-3 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-500" %}
-{% set label = "block text-xs font-medium text-slate-600 mb-1" %}
-{% set card = "rounded-xl bg-white border border-slate-200 p-4 sm:p-5" %}
-{% set grid = "grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4" %}
-{% set heading = "flex items-center gap-2 text-sm font-semibold text-slate-800 mb-4" %}
-{% set type_label_class = "block text-xs font-medium text-slate-600 mb-1" %}
-{% macro step(n) %}<span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-emerald-600 text-white text-xs font-semibold" aria-hidden="true">{{ n }}</span>{% endmacro %}
-{# One carton type of the packing list (section 3). #}
-{% macro type_row(t, sku_rows, input) %}
-<div class="rounded-lg border border-slate-200 p-3 grid gap-3 grid-cols-2 sm:grid-cols-4 lg:grid-cols-[3.5rem_minmax(0,1.4fr)_repeat(3,minmax(0,0.7fr))_minmax(0,0.9fr)_repeat(2,minmax(0,0.8fr))_minmax(0,0.8fr)_2.5rem] items-end min-w-0" data-type-row>
+{# The same look as the order's Move to production form: white cards, a plain heading each,
+   labels above, the same fields and buttons. Carton type and content rows are laid out like
+   the order's product lines (a one-line label over each box, tops aligned). #}
+{% set input = "block w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white" %}
+{% set small = "mt-0.5 block w-full min-w-0 rounded-lg border border-slate-300 px-2 py-1.5 text-base sm:text-sm bg-white tabular-nums" %}
+{% set label = "block text-sm text-slate-600 mb-1" %}
+{% set card = "rounded-xl bg-white border border-slate-200 p-4" %}
+{% set grid = "grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4" %}
+{% set heading = "text-lg font-semibold mb-3" %}
+{% set add_button = "inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm text-emerald-700 hover:bg-emerald-50" %}
+{# One carton type of the packing list. SKU: one of the order's, or "Mixed SKUs" (then a small
+   list of SKU + units in one carton replaces Units / carton). #}
+{% macro type_row(t, sku_rows, small) %}
+{% set row_label = "block h-4 leading-4 text-xs text-slate-500" %}
+{% set mixed = t.sku == 'mixed' %}
+<div class="rounded-lg border border-slate-200 p-3 min-w-0" data-type-row>
   <input type="hidden" name="ct-key" value="{{ t.key }}" data-type-key><input type="hidden" name="ct-id" value="{{ t.id }}">
-  <div class="col-span-2 sm:col-span-4 lg:col-span-1 flex items-center gap-2 min-w-0 lg:h-10"><span class="inline-flex items-center justify-center w-8 h-8 rounded-full bg-emerald-100 text-emerald-800 font-semibold text-sm shrink-0" data-type-letter>?</span><span class="lg:hidden text-xs text-slate-600 truncate" data-type-label-short></span></div>
-  <label class="block min-w-0 col-span-2 sm:col-span-2 lg:col-span-1"><span class="block text-xs font-medium text-slate-600 mb-1">SKU</span>
-    <select name="ct-sku" required data-type="sku" class="{{ input }}">
-      {% if sku_rows|length != 1 %}<option value="">Choose a SKU</option>{% endif %}
-      {% for row in sku_rows %}<option value="{{ row.sku.id }}" {{ 'selected' if t.sku == row.sku.id|string or sku_rows|length == 1 }}>{{ row.sku.display_sku }}</option>{% endfor %}
+  <div class="grid grid-cols-6 sm:grid-cols-12 gap-x-2 gap-y-2 items-start">
+    <div class="col-span-6 sm:col-span-12 lg:hidden flex items-center gap-2 min-w-0"><span class="font-semibold text-sm text-emerald-800" data-type-letter>?</span><span class="text-xs text-slate-500 truncate" data-type-label-short></span></div>
+    <label class="col-span-6 sm:col-span-4 lg:col-span-3 block min-w-0"><span class="{{ row_label }}"><span class="hidden lg:inline font-semibold text-emerald-800" data-type-letter-wide></span> SKU</span>
+      <select name="ct-sku" required data-type="sku" class="{{ small }}">
+        {% if sku_rows|length != 1 %}<option value="">Choose a SKU</option>{% endif %}
+        {% for row in sku_rows %}<option value="{{ row.sku.id }}" {{ 'selected' if t.sku == row.sku.id|string or (sku_rows|length == 1 and not mixed) }}>{{ row.sku.display_sku }}</option>{% endfor %}
+        {% if sku_rows|length > 1 %}<option value="mixed" {{ 'selected' if mixed }}>Mixed SKUs</option>{% endif %}
+      </select></label>
+    {% for key, text, attrs in [('length', 'L (cm)', 'min="0.1" step="0.1" inputmode="decimal"'), ('width', 'W (cm)', 'min="0.1" step="0.1" inputmode="decimal"'),
+        ('height', 'H (cm)', 'min="0.1" step="0.1" inputmode="decimal"')] %}
+    <label class="col-span-2 sm:col-span-2 lg:col-span-1 block min-w-0"><span class="{{ row_label }}">{{ text }}</span>
+      <input name="ct-{{ key }}" value="{{ t[key] }}" type="number" {{ attrs|safe }} required data-type="{{ key }}" class="{{ small }}"></label>
+    {% endfor %}
+    <label class="col-span-2 sm:col-span-2 lg:col-span-1 block min-w-0"><span class="{{ row_label }}">kg / carton</span>
+      <input name="ct-weight" value="{{ t.weight }}" type="number" min="0.01" step="0.01" inputmode="decimal" required data-type="weight" class="{{ small }}"></label>
+    <label class="col-span-2 sm:col-span-2 lg:col-span-1 block min-w-0"><span class="{{ row_label }}">Cartons</span>
+      <input name="ct-cartons" value="{{ t.cartons }}" type="number" min="1" step="1" inputmode="numeric" required data-type="cartons" class="{{ small }}"></label>
+    <label class="col-span-2 sm:col-span-2 lg:col-span-2 block min-w-0" data-upc-field {{ 'hidden' if mixed }}><span class="{{ row_label }}">Units / carton</span>
+      <input name="ct-upc" value="{{ t.upc }}" type="number" min="1" step="1" inputmode="numeric" {{ 'required' if not mixed else 'disabled' }} data-type="upc" class="{{ small }}"></label>
+    <div class="col-span-2 sm:col-span-2 lg:col-span-1 min-w-0"><span class="{{ row_label }}">Units</span>
+      <output class="mt-0.5 h-10 flex items-center justify-end rounded-lg bg-slate-50 border border-transparent px-2 text-base sm:text-sm tabular-nums" data-type-units>0</output></div>
+    <div class="col-span-6 sm:col-span-12 lg:col-span-1 flex lg:block justify-end"><span class="hidden lg:block h-4" aria-hidden="true"></span>
+      <button type="button" data-remove-type class="mt-0.5 inline-flex items-center justify-center rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-700" title="Remove this carton type" aria-label="Remove this carton type">{{ icon('x', 'w-4 h-4') }}</button></div>
+  </div>
+  {# A mixed carton: what one carton holds. #}
+  <div class="mt-3 rounded-lg bg-slate-50 p-3 grid gap-2" data-mix {{ 'hidden' if not mixed }}>
+    <p class="text-xs text-slate-500">In one mixed carton:</p>
+    <div class="grid gap-2" data-mix-rows>
+      {% for item in (t.mix or [{'sku': '', 'qty': ''}, {'sku': '', 'qty': ''}]) %}{{ mix_row(t.key, item, sku_rows, small, mixed) }}{% endfor %}
+    </div>
+    <div><button type="button" data-add-mix class="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-emerald-700 hover:bg-emerald-50">{{ icon('plus', 'w-3.5 h-3.5') }} Add SKU</button></div>
+  </div>
+</div>
+{% endmacro %}
+{% macro mix_row(key, item, sku_rows, small, enabled=true) %}
+<div class="grid grid-cols-[minmax(0,1fr)_6rem_2.25rem] gap-2 items-center" data-mix-row>
+  <label class="block min-w-0"><span class="sr-only">SKU in the mixed carton</span>
+    <select name="ctmix-{{ key }}-sku" {{ 'required' if enabled else 'disabled' }} data-mix-sku class="{{ small }} !mt-0">
+      <option value="">Choose a SKU</option>
+      {% for row in sku_rows %}<option value="{{ row.sku.id }}" {{ 'selected' if item.sku == row.sku.id|string }}>{{ row.sku.display_sku }}</option>{% endfor %}
     </select></label>
-  {% for key, text, attrs in [('length', 'L (cm)', 'min="0.1" step="0.1" inputmode="decimal"'), ('width', 'W (cm)', 'min="0.1" step="0.1" inputmode="decimal"'),
-      ('height', 'H (cm)', 'min="0.1" step="0.1" inputmode="decimal"'), ('weight', 'kg / carton', 'min="0.01" step="0.01" inputmode="decimal"'),
-      ('cartons', 'Cartons', 'min="1" step="1" inputmode="numeric"'), ('upc', 'Units / carton', 'min="1" step="1" inputmode="numeric"')] %}
-  <label class="block min-w-0"><span class="block text-xs font-medium text-slate-600 mb-1">{{ text }}</span>
-    <input name="ct-{{ key }}" value="{{ t[key] }}" type="number" {{ attrs|safe }} required data-type="{{ key }}" class="{{ input }} tabular-nums"></label>
-  {% endfor %}
-  <div class="min-w-0"><span class="block text-xs font-medium text-slate-600 mb-1">Units</span><output class="h-10 rounded-lg bg-slate-50 px-3 flex items-center justify-end text-sm font-medium tabular-nums" data-type-units>0</output></div>
-  <button type="button" data-remove-type class="h-10 w-10 inline-flex items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-700 justify-self-end" title="Remove this carton type" aria-label="Remove this carton type">{{ icon('x', 'w-4 h-4') }}</button>
+  <label class="block min-w-0"><span class="sr-only">Units of it in one carton</span>
+    <input name="ctmix-{{ key }}-qty" value="{{ item.qty }}" type="number" min="1" step="1" inputmode="numeric" placeholder="Units" {{ 'required' if enabled else 'disabled' }} data-mix-qty class="{{ small }} !mt-0 text-right"></label>
+  <button type="button" data-remove-mix class="inline-flex items-center justify-center rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-700" title="Remove this SKU" aria-label="Remove this SKU">{{ icon('x', 'w-4 h-4') }}</button>
 </div>
 {% endmacro %}
 
@@ -47,30 +82,25 @@
       {% for o in orders %}<option value="{{ o.id }}">{{ o.po_number }} · {{ o.supplier.name }} · {{ o.remaining_units|num }} units left</option>{% endfor %}
     </select></label>
   {% if not orders %}<p class="text-sm text-slate-500">No orders ready for shipment have units left to put on a shipment. Use <strong class="font-medium">Mark ready for shipment</strong> on an order first.</p>{% endif %}
-  <div><button class="rounded-lg bg-emerald-600 text-white font-medium px-5 h-10 hover:bg-emerald-700" {{ 'disabled' if not orders }}>Continue</button></div>
+  <div><button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2.5 hover:bg-emerald-700" {{ 'disabled' if not orders }}>Continue</button></div>
 </form>
 {% else %}
 
-<form id="shipment-form" method="post" action="{{ '/shipments/' ~ shipment.id ~ '/edit' if shipment else '/shipments/new' }}" class="grid gap-4 max-w-5xl min-w-0" data-divisors='{{ divisors|tojson }}' data-forwarder-divisors='{{ forwarder_divisors|tojson }}'>
+<form id="shipment-form" novalidate method="post" action="{{ '/shipments/' ~ shipment.id ~ '/edit' if shipment else '/shipments/new' }}" class="grid gap-4 max-w-5xl min-w-0" data-divisors='{{ divisors|tojson }}' data-forwarder-divisors='{{ forwarder_divisors|tojson }}'>
   <input type="hidden" name="form_token" value="{{ form_token() }}">
   <input type="hidden" name="order_id" value="{{ order.id }}">
   <input type="hidden" name="refined_form" value="1">
   <input type="hidden" name="platform_fee_base" value="{{ v.get('platform_fee_base') or 'freight' }}">
+  <div class="rounded-lg px-4 py-3 text-sm bg-red-50 text-red-800 border border-red-200" data-problems tabindex="-1" hidden>
+    <p class="font-medium">Please fix these before saving:</p>
+    <ul class="list-disc pl-5 mt-1 grid gap-0.5" data-problem-list></ul>
+  </div>
 
-  {# The whole shipment at a glance: stays in view on desktop; a tap away on a phone. #}
-  <details class="sticky top-0 z-20 rounded-xl bg-white/95 backdrop-blur border border-emerald-200 shadow-sm px-4 py-2 group" data-summary-bar open>
-    <summary class="sm:hidden cursor-pointer list-none flex items-center justify-between text-sm font-medium text-slate-800"><span>Shipment summary</span><span class="text-xs text-slate-500 tabular-nums" data-sum-short></span></summary>
-    <dl class="grid grid-cols-2 sm:grid-cols-5 gap-x-4 gap-y-1 text-sm tabular-nums pt-2 sm:pt-0">
-      {% for key, text in [('cartons', 'Total cartons'), ('units', 'Units'), ('gross', 'Gross weight'), ('cbm', 'CBM'), ('chargeable', 'Chargeable weight')] %}
-      <div class="min-w-0"><dt class="text-xs text-slate-500">{{ text }}</dt><dd class="font-semibold text-slate-900" data-sum-{{ key }}>–</dd></div>
-      {% endfor %}
-    </dl>
-  </details>
 
   {# ---------------- Basics ---------------- #}
   <section class="{{ card }}" data-card="basics">
-    <h2 class="{{ heading }}">{{ step(1) }}Basics</h2>
-    <div class="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-5">
+    <h2 class="{{ heading }}">Basics</h2>
+    <div class="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-5">
       <div class="min-w-0">
         <span class="{{ label }}">Shipment number</span>
         <div class="h-10 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 flex items-center font-mono text-sm text-slate-700 truncate">{{ shipment.shipment_number if shipment else 'SH-… (given when saved)' }}</div>
@@ -97,7 +127,7 @@
 
   {# ---------------- Transport ---------------- #}
   <section class="{{ card }}" data-card="transport">
-    <h2 class="{{ heading }}">{{ step(2) }}Transport</h2>
+    <h2 class="{{ heading }}">Transport</h2>
     <div class="{{ grid }}">
       <fieldset class="min-w-0"><legend class="{{ label }}">Mode</legend>
         <div class="grid grid-cols-4 h-10 rounded-lg border border-slate-300 bg-slate-50 p-0.5 gap-0.5" data-mode-control>
@@ -120,32 +150,34 @@
 
   {# ---------------- 3 Carton distribution: the packing list ---------------- #}
   <section class="{{ card }}" data-card="cartons">
-    <h2 class="{{ heading }}">{{ step(3) }}Carton distribution</h2>
-    <p class="text-xs text-slate-500 -mt-2 mb-4">One row per carton type: its SKU, carton size, gross weight, how many cartons and the units in each. Destinations (4) then take cartons of these types.</p>
+    <h2 class="{{ heading }}">Carton distribution</h2>
+    <p class="text-sm text-slate-500 -mt-1 mb-3">One row per carton type: its SKU (or a mix of SKUs), carton size, gross weight, how many cartons and the units in each. Destinations then take cartons of these types.</p>
     <div id="carton-types" class="grid gap-3 min-w-0">
-      {% for t in carton_types %}{{ type_row(t, sku_rows, input) }}{% endfor %}
+      {% for t in carton_types %}{{ type_row(t, sku_rows, small) }}{% endfor %}
     </div>
-    <template id="type-template">{{ type_row({'key': '__key__', 'id': '', 'sku': '', 'length': '', 'width': '', 'height': '', 'weight': '', 'cartons': '', 'upc': ''}, sku_rows, input) }}</template>
-    <div class="mt-3 flex flex-wrap items-center gap-3">
-      <button type="button" id="add-type" class="inline-flex items-center gap-1 h-10 rounded-lg border border-slate-300 px-3 text-sm text-emerald-700 hover:bg-emerald-50">{{ icon('plus', 'w-4 h-4') }} Add carton type</button>
-      <p class="ml-auto text-sm text-slate-700 tabular-nums" data-packing-summary aria-live="polite"></p>
-    </div>
-    <div class="mt-4 rounded-lg border border-slate-200 divide-y divide-slate-100" aria-live="polite">
-      {% for row in sku_rows %}{% set sku_id = row.sku.id|string %}
-      <div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 min-w-0" data-sku-check="{{ sku_id }}" data-sku-name="{{ row.sku.display_sku }}">
-        <span class="font-mono text-sm min-w-0 basis-full sm:basis-auto sm:flex-1 break-all">{{ row.sku.display_sku }}</span>
-        <label class="flex items-center gap-2 text-xs text-slate-600">Units in this shipment
-          <input name="ship-{{ sku_id }}" value="{{ ship_units.get(sku_id, row.remaining) }}" type="number" min="0" max="{{ row.remaining }}" step="1" inputmode="numeric" data-ship-units class="w-24 h-9 rounded-lg border border-slate-300 px-2 text-right text-sm tabular-nums"></label>
-        <span class="text-sm tabular-nums" data-sku-status></span>
+    <template id="type-template">{{ type_row({'key': '__key__', 'id': '', 'sku': '', 'length': '', 'width': '', 'height': '', 'weight': '', 'cartons': '', 'upc': '', 'mix': []}, sku_rows, small) }}</template>
+    <template id="mix-template">{{ mix_row('__key__', {'sku': '', 'qty': ''}, sku_rows, small) }}</template>
+    <div class="mt-3"><button type="button" id="add-type" class="{{ add_button }}">{{ icon('plus', 'w-4 h-4') }} Add carton type</button></div>
+    {# The summary: carton types, cartons, units per SKU (of the units in this shipment), weight, CBM. #}
+    <div class="mt-4 border-t border-slate-100 pt-3" data-packing-totals aria-live="polite">
+      <p class="text-sm text-slate-700 tabular-nums" data-packing-summary></p>
+      <div class="mt-2 rounded-lg border border-slate-200 divide-y divide-slate-100">
+        {% for row in sku_rows %}{% set sku_id = row.sku.id|string %}
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 min-w-0" data-sku-check="{{ sku_id }}" data-sku-name="{{ row.sku.display_sku }}">
+          <span class="font-mono text-sm min-w-0 basis-full sm:basis-auto sm:flex-1 break-all">{{ row.sku.display_sku }}</span>
+          <span class="text-sm tabular-nums text-slate-700" data-sku-status></span>
+          <label class="flex items-center gap-2 text-xs text-slate-500">Units in this shipment
+            <input name="ship-{{ sku_id }}" value="{{ ship_units.get(sku_id, row.remaining) }}" type="number" min="0" max="{{ row.remaining }}" step="1" inputmode="numeric" data-ship-units class="w-24 rounded-lg border border-slate-300 px-2 py-1.5 text-right text-base sm:text-sm tabular-nums bg-white"></label>
+        </div>
+        {% endfor %}
       </div>
-      {% endfor %}
     </div>
   </section>
 
   {# ---------------- 4 Destinations ---------------- #}
   <section class="grid gap-4 min-w-0" data-card="destinations">
     <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <h2 class="flex items-center gap-2 text-sm font-semibold text-slate-800">{{ step(4) }}Destinations</h2>
+      <h2 class="text-lg font-semibold">Destinations</h2>
       <p class="ml-auto text-sm text-slate-600 tabular-nums" id="shipment-totals"></p>
     </div>
     <div id="legs" class="grid gap-4 min-w-0">
@@ -157,7 +189,7 @@
     <template id="content-template">{{ content_row('__i__', {'type': '', 'cartons': ''}, carton_types, input) }}</template>
 
     <div class="-mt-1">
-      <button type="button" id="add-leg" class="inline-flex items-center gap-1.5 h-10 rounded-lg border border-dashed border-slate-300 bg-white px-3 text-sm text-emerald-700 hover:bg-emerald-50">{{ icon('plus', 'w-4 h-4') }} Add destination</button>
+      <button type="button" id="add-leg" class="{{ add_button }} bg-white">{{ icon('plus', 'w-4 h-4') }} Add destination</button>
     </div>
     <p class="text-sm tabular-nums" data-allocation-status aria-live="polite"></p>
   </section>
@@ -165,7 +197,7 @@
 
   {# ---------------- Freight cost and payment ---------------- #}
   <section class="{{ card }}" data-card="freight">
-    <h2 class="{{ heading }}">{{ step(5) }}Freight cost and payment</h2>
+    <h2 class="{{ heading }}">Freight cost and payment</h2>
     <div class="{{ grid }}">
       <label class="block min-w-0"><span class="{{ label }}">Freight payment</span>
         <select name="freight_paid" data-freight-paid class="{{ input }}"><option value="no" {{ 'selected' if v.get('freight_paid') != 'yes' }}>Not paid yet</option><option value="yes" {{ 'selected' if v.get('freight_paid') == 'yes' }}>Paid</option></select></label>
@@ -199,6 +231,7 @@
       <h3 class="text-xs font-medium text-slate-600 mb-2">Shipment Cost Summary <span class="font-normal text-slate-400">all destinations</span></h3>
       <dl class="text-sm tabular-nums grid gap-1.5">
         <div data-summary-destinations class="grid gap-1.5"></div>
+        <div class="flex justify-between gap-3 text-slate-600"><dt>Chargeable weight (all destinations)</dt><dd data-sum-chargeable>–</dd></div>
         <div class="flex justify-between gap-3" data-summary-pickup-row {{ 'hidden' if not pickup_on }}><dt>Pickup Fee</dt><dd data-summary-pickup>USD 0.00</dd></div>
         <div class="flex justify-between gap-3"><dt>Platform Fee</dt><dd data-summary-platform>USD 0.00</dd></div>
         <div class="flex justify-between gap-3 border-t border-slate-200 pt-2 mt-1 font-semibold text-emerald-800"><dt>Grand Total (USD)</dt><dd data-summary-total>Rates pending</dd></div>
@@ -208,8 +241,8 @@
   </section>
 
   <div class="flex flex-wrap items-center gap-3">
-    <button class="rounded-lg bg-emerald-600 text-white font-medium px-5 h-10 hover:bg-emerald-700">{{ 'Save shipment' if shipment else 'Create shipment' }}</button>
-    <a href="{{ '/shipments/' ~ shipment.id if shipment else '/shipments' }}" class="inline-flex items-center h-10 rounded-lg border border-slate-300 px-4 text-slate-700 hover:bg-slate-50">Cancel</a>
+    <button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2.5 hover:bg-emerald-700">{{ 'Save shipment' if shipment else 'Create shipment' }}</button>
+    <a href="{{ '/shipments/' ~ shipment.id if shipment else '/shipments' }}" class="rounded-lg border border-slate-300 px-5 py-2.5 text-slate-700 hover:bg-slate-50">Cancel</a>
   </div>
 </form>
 
@@ -229,9 +262,6 @@
   const paid = form.querySelector("[data-freight-paid]"), paidOn = form.querySelector("[data-freight-paid-on]");
   const showPaid = () => { const on = paid.value === "yes"; paidOn.hidden = !on; paidOn.querySelector("input").required = on; };
   paid.addEventListener("change", showPaid); showPaid();
-  // The summary bar: open on a desktop, folded on a phone.
-  const bar = form.querySelector("[data-summary-bar]");
-  if (window.matchMedia("(max-width: 639px)").matches) bar.open = false;
 
   let next = 0, nextType = 0;
   legsBox.querySelectorAll("[data-leg]").forEach((leg) => { next = Math.max(next, parseInt(leg.dataset.index, 10) + 1); });
@@ -243,16 +273,35 @@
   const letter = (n) => { let s = ""; n += 1; while (n > 0) { n -= 1; s = String.fromCharCode(65 + (n % 26)) + s; n = Math.floor(n / 26); } return s; };
 
   // ---- 3 Carton distribution: the carton types, read live.
+  // ---- 3 Carton distribution: the carton types, read live. A mixed carton holds several SKUs.
   function types() {
     return Array.from(typesBox.querySelectorAll("[data-type-row]")).map((row, n) => {
       const get = (k) => row.querySelector('[data-type="' + k + '"]');
       const t = { row, n, key: row.querySelector("[data-type-key]").value, letter: letter(n), sku: get("sku").value,
                   length: num(get("length")), width: num(get("width")), height: num(get("height")),
-                  weight: Math.round(num(get("weight")) * 100) / 100, cartons: int(get("cartons")), upc: int(get("upc")) };
+                  weight: Math.round(num(get("weight")) * 100) / 100, cartons: int(get("cartons")) };
+      t.mixed = t.sku === "mixed";
+      t.perCarton = t.mixed
+        ? Array.from(row.querySelectorAll("[data-mix-row]")).map((r) => [r.querySelector("[data-mix-sku]").value, int(r.querySelector("[data-mix-qty]"))]).filter(([s, q]) => s || q)
+        : [[t.sku, int(get("upc"))]];
+      t.upc = t.perCarton.reduce((sum, [, q]) => sum + q, 0);
       t.units = t.cartons * t.upc;
-      t.label = t.letter + " · " + (skuNames[t.sku] || "SKU?") + " · " + [t.length, t.width, t.height].map(plain).join("×") + " · " + t.upc + "/ctn";
+      const size = [t.length, t.width, t.height].map(plain).join("×");
+      t.label = t.mixed
+        ? t.letter + " · Mixed (" + t.perCarton.map(([s, q]) => q + "× " + (skuNames[s] || "SKU?")).join(" + ") + ") · " + size
+        : t.letter + " · " + (skuNames[t.sku] || "SKU?") + " · " + size + " · " + t.upc + "/ctn";
       return t;
     });
+  }
+
+  // Mixed SKUs: the SKU + units list instead of Units / carton (and only one of them is sent).
+  function showMix(row) {
+    const mixed = row.querySelector('[data-type="sku"]').value === "mixed";
+    row.querySelector("[data-mix]").hidden = !mixed;
+    row.querySelector("[data-upc-field]").hidden = mixed;
+    const upc = row.querySelector('[data-type="upc"]');
+    upc.disabled = mixed; upc.required = !mixed;
+    row.querySelectorAll("[data-mix-sku], [data-mix-qty]").forEach((field) => { field.disabled = !mixed; field.required = mixed; });
   }
 
   // Received destinations keep their cartons (they still count against their types).
@@ -287,27 +336,22 @@
     let cartons = 0, gross = 0, cbm = 0;
     all.forEach((t) => {
       t.row.querySelector("[data-type-letter]").textContent = t.letter;
+      t.row.querySelector("[data-type-letter-wide]").textContent = t.letter + " ·";
       t.row.querySelector("[data-type-label-short]").textContent = t.label;
       t.row.querySelector("[data-type-units]").textContent = fmt(t.units, 0);
-      if (t.sku) packed[t.sku] = (packed[t.sku] || 0) + t.units;
+      t.perCarton.forEach(([s, q]) => { if (s) packed[s] = (packed[s] || 0) + t.cartons * q; });
       cartons += t.cartons; gross += t.cartons * t.weight; cbm += t.cartons * t.length * t.width * t.height / 1e6;
     });
-    const perSku = Object.entries(packed).map(([sku, n]) => (skuNames[sku] || sku) + " " + fmt(n, 0)).join(", ");
+    // The summary: types, cartons, units per SKU (of the units in this shipment), weight, CBM.
     form.querySelector("[data-packing-summary]").textContent = all.length + " carton type" + (all.length === 1 ? "" : "s") + " · " +
-      fmt(cartons, 0) + " cartons · " + (perSku || "0 units") + " · " + fmt(gross, 2) + " kg · " + fmt(cbm, 3) + " m³";
-    // Per SKU: the units packed must equal the units in this shipment.
+      fmt(cartons, 0) + " cartons · " + fmt(gross, 2) + " kg · " + fmt(cbm, 3) + " m³";
     let units = 0;
     form.querySelectorAll("[data-sku-check]").forEach((row) => {
-      const sku = row.dataset.skuCheck, input = row.querySelector("[data-ship-units]");
-      const want = int(input), got = packed[sku] || 0;
+      const want = int(row.querySelector("[data-ship-units]")), got = packed[row.dataset.skuCheck] || 0;
       units += got;
       const status = row.querySelector("[data-sku-status]");
-      let problem = "";
-      if (got === want) status.textContent = fmt(got, 0) + " of " + fmt(want, 0) + " ✓";
-      else if (got < want) { problem = fmt(want - got, 0) + " units not packed"; status.textContent = fmt(got, 0) + " of " + fmt(want, 0) + ": " + problem; }
-      else { problem = fmt(got - want, 0) + " units more than the shipment"; status.textContent = fmt(got, 0) + " of " + fmt(want, 0) + ": " + problem; }
-      status.className = "text-sm tabular-nums " + (problem ? "text-red-700 font-medium" : "text-emerald-700 font-medium");
-      input.setCustomValidity(problem ? skuNames[sku] + ": " + problem + " (Carton distribution)." : "");
+      status.textContent = fmt(got, 0) + " of " + fmt(want, 0) + (got === want ? " ✓" : "");
+      status.className = "text-sm tabular-nums " + (got === want ? "text-emerald-700 font-medium" : "text-slate-700");  // neutral while typing
     });
     // 4 Destinations: each content row's units and "N of M left", across every destination.
     const used = Object.assign({}, fixed);
@@ -324,15 +368,13 @@
         const t = byKey[row.querySelector("[data-content-type]").value];
         const input = row.querySelector("[data-content-cartons]"), count = int(input);
         const hint = row.querySelector("[data-content-left]");
-        if (!t) { hint.textContent = ""; row.querySelector("[data-content-units]").textContent = "–"; input.setCustomValidity(""); return; }
-        const left = t.cartons - (used[t.key] || 0);
-        hint.textContent = left >= 0 ? fmt(left, 0) + " of " + fmt(t.cartons, 0) + " left" : fmt(-left, 0) + " too many";
-        hint.className = "block text-[11px] tabular-nums mt-0.5 text-right " + (left < 0 ? "text-red-700 font-medium" : "text-slate-500");
-        input.setCustomValidity(left < 0 ? "More cartons of type " + t.letter + " than it has (" + fmt(t.cartons, 0) + ") across the destinations." : "");
+        if (!t) { hint.textContent = ""; row.querySelector("[data-content-units]").textContent = "–"; return; }
+        const left = t.cartons - (used[t.key] || 0);  // neutral hints while typing
+        hint.textContent = left >= 0 ? fmt(left, 0) + " of " + fmt(t.cartons, 0) + " left" : fmt(-left, 0) + " more than its " + fmt(t.cartons, 0);
         row.querySelector("[data-content-units]").textContent = fmt(count * t.upc, 0) + " units";
         live.push({ count, length: t.length, width: t.width, height: t.height, weight: t.weight });
         legUnits += count * t.upc; legCartons += count; kg += count * t.weight; m3 += count * t.length * t.width * t.height / 1e6;
-        if (t.sku) skus[t.sku] = (skus[t.sku] || 0) + count * t.upc;
+        t.perCarton.forEach(([s, q]) => { if (s) skus[s] = (skus[s] || 0) + count * q; });  // a mixed carton: each SKU's share
       });
       leg.dataset.live = JSON.stringify(live);  // static/freight.js works out its weights from these
       leg.dataset.units = legUnits;
@@ -345,24 +387,121 @@
       leg.querySelector("[data-leg-fba]").required = isAmazon;  // required for Amazon destinations
     });
     legsBox.querySelectorAll("[data-received-leg]").forEach((leg) => { shipment.units += Number(leg.dataset.units) || 0; });
-    // Every carton allocated: "N cartons of type A not yet allocated" (and saving waits).
+    // Destinations: how many cartons of each type still need one (recounted on every change).
     const unallocated = [];
     all.forEach((t) => {
       const left = t.cartons - (used[t.key] || 0);
-      const field = t.row.querySelector('[data-type="cartons"]');
-      field.setCustomValidity(left > 0 ? fmt(left, 0) + " cartons of type " + t.letter + " not yet allocated to a destination." : "");
       if (left > 0) unallocated.push(fmt(left, 0) + " carton" + (left === 1 ? "" : "s") + " of type " + t.letter + " not yet allocated");
     });
     const status = form.querySelector("[data-allocation-status]");
     status.textContent = unallocated.length ? unallocated.join(" · ") : (all.length ? "Every carton is allocated ✓" : "");
-    status.className = "text-sm tabular-nums " + (unallocated.length ? "text-amber-800 font-medium" : "text-emerald-700");
+    status.className = "text-sm tabular-nums " + (unallocated.length ? "text-slate-600" : "text-emerald-700");
     document.getElementById("shipment-totals").textContent =
       "Whole shipment: " + fmt(shipment.cartons, 0) + " cartons · " + fmt(shipment.kg, 2) + " kg · " + fmt(shipment.cbm, 3) + " m³";
-    // The summary bar (chargeable weight: static/freight.js, per destination).
-    const set = (k, text) => { const el = form.querySelector("[data-sum-" + k + "]"); if (el) el.textContent = text; };
-    set("cartons", fmt(cartons, 0)); set("units", fmt(units, 0)); set("gross", fmt(gross, 2) + " kg"); set("cbm", fmt(cbm, 3) + " m³");
-    set("short", fmt(cartons, 0) + " ctns · " + fmt(units, 0) + " units");
+    if (form.dataset.checked) showProblems(problems(all, packed, used));  // after a Save: the list follows the fixes
   }
+
+  // ---- Checks on Save: every problem, listed at the top with a link to its field.
+  const box = form.querySelector("[data-problems]");
+  let ids = 0;
+  const labelOf = (field) => {
+    const own = field.id && form.querySelector('label[for="' + field.id + '"]');
+    const text = field.type === "radio" ? field.closest("fieldset")?.querySelector("legend")?.textContent
+      : (field.getAttribute("aria-label") || (own && own.textContent) || field.closest("label")?.querySelector("span")?.textContent);
+    return (text || field.name).replace(/\*/g, "").replace(/optional/i, "").replace(/\s+/g, " ").trim();
+  };
+  const placeOf = (field) => {
+    const type = field.closest("[data-type-row]"), leg = field.closest("[data-leg]");
+    if (type) return "Carton type " + letter(Array.from(typesBox.querySelectorAll("[data-type-row]")).indexOf(type)) + ": ";
+    if (leg) return "Destination " + (Array.from(legsBox.querySelectorAll("[data-leg]")).indexOf(leg) + 1) + ": ";
+    return "";
+  };
+  function problems(all, packed, used) {
+    const found = [], groups = new Set();
+    form.querySelectorAll("input, select, textarea").forEach((field) => {
+      if (field.disabled || field.type === "hidden" || field.closest("[hidden]") || field.validity.valid) return;
+      if (field.type === "radio") {  // one message per question (Yes / No…)
+        if (groups.has(field.name)) return;
+        groups.add(field.name);
+      }
+      const message = field.validity.valueMissing ? (field.type === "radio" ? "Choose one: " + labelOf(field) : labelOf(field) + " is required.")
+        : labelOf(field) + ": " + field.validationMessage;
+      found.push([field, placeOf(field) + message, message]);
+    });
+    all.forEach((t) => {
+      if (!t.mixed) return;
+      const seen = new Set();
+      t.row.querySelectorAll("[data-mix-sku]").forEach((select) => {
+        if (select.value && seen.has(select.value)) found.push([select, "Carton type " + t.letter + ": each SKU once in a mixed carton.", "Each SKU once in a mixed carton."]);
+        seen.add(select.value);
+      });
+      if (t.perCarton.length < 2) found.push([t.row.querySelector("[data-add-mix]"), "Carton type " + t.letter + ": a mixed carton needs at least two SKUs.", "A mixed carton needs at least two SKUs."]);
+    });
+    form.querySelectorAll("[data-sku-check]").forEach((row) => {
+      const input = row.querySelector("[data-ship-units]"), want = int(input), got = packed[row.dataset.skuCheck] || 0;
+      if (got < want) found.push([input, row.dataset.skuName + ": " + fmt(got, 0) + " of " + fmt(want, 0) + " units packed: " + fmt(want - got, 0) + " units not packed."]);
+      if (got > want) found.push([input, row.dataset.skuName + ": " + fmt(got, 0) + " units packed, more than the " + fmt(want, 0) + " in this shipment."]);
+    });
+    const legs = Array.from(legsBox.querySelectorAll("[data-leg]"));
+    all.forEach((t) => {
+      const allocated = used[t.key] || 0;
+      if (allocated > t.cartons) {
+        const rows = Array.from(legsBox.querySelectorAll("[data-content-row]")).filter((r) => r.querySelector("[data-content-type]").value === t.key);
+        found.push([rows.length ? rows[rows.length - 1].querySelector("[data-content-cartons]") : t.row.querySelector('[data-type="cartons"]'),
+                    "Carton type " + t.letter + ": " + fmt(allocated, 0) + " cartons across the destinations, but it has " + fmt(t.cartons, 0) + "."]);
+      } else if (allocated < t.cartons && legs.length) {
+        const left = t.cartons - allocated;
+        found.push([legs[legs.length - 1].querySelector("[data-add-content]"), fmt(left, 0) + " carton" + (left === 1 ? "" : "s") + " of type " + t.letter + " not yet allocated to a destination."]);
+      }
+    });
+    return found;
+  }
+  function note(field, message) {
+    field.setAttribute("aria-invalid", "true");
+    // Under the field, or under its group (a box with a button or unit beside it, a Yes / No choice).
+    const anchor = field.type === "radio" ? field.closest("fieldset").lastElementChild
+      : (field.parentElement.matches(".flex, [data-date-field], .relative") ? field.parentElement : field);
+    let p = anchor.parentElement.querySelector(":scope > [data-check-note]");
+    if (!p) { p = document.createElement("p"); p.dataset.checkNote = ""; p.className = "text-xs text-red-700 mt-1"; anchor.after(p); }
+    p.textContent = message;
+  }
+  function clearNotes() {
+    form.querySelectorAll("[data-check-note]").forEach((p) => p.remove());
+    form.querySelectorAll('[aria-invalid="true"]').forEach((f) => f.removeAttribute("aria-invalid"));
+  }
+  function showProblems(found) {
+    clearNotes();
+    const list = box.querySelector("[data-problem-list]");
+    list.replaceChildren(...found.map(([field, message, short]) => {
+      field.id = field.id || "check-" + (++ids);
+      note(field, short || message);
+      const item = document.createElement("li"), link = document.createElement("a");
+      link.href = "#" + field.id; link.textContent = message; link.className = "underline";
+      link.addEventListener("click", (e) => { e.preventDefault(); field.scrollIntoView({ block: "center" }); field.focus(); });
+      item.append(link);
+      return item;
+    }));
+    box.hidden = !found.length;
+  }
+  form.addEventListener("submit", (e) => {
+    refresh();
+    const all = types(), packed = {}, used = Object.assign({}, fixedCartons());
+    all.forEach((t) => t.perCarton.forEach(([s, q]) => { if (s) packed[s] = (packed[s] || 0) + t.cartons * q; }));
+    legsBox.querySelectorAll("[data-content-row]").forEach((r) => { const k = r.querySelector("[data-content-type]").value; used[k] = (used[k] || 0) + int(r.querySelector("[data-content-cartons]")); });
+    const found = problems(all, packed, used);
+    if (!found.length) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    form.dataset.checked = "1";
+    showProblems(found);
+    box.scrollIntoView({ block: "start" }); box.focus();
+  }, true);
+  // Leaving a field filled in incorrectly: say so there (empty ones wait for Save).
+  form.addEventListener("focusout", (e) => {
+    const field = e.target;
+    if (!field.matches?.("input, select, textarea") || form.dataset.checked) return;
+    if (field.value !== "" && !field.validity.valid) note(field, field.validationMessage);
+    else { field.parentElement.querySelector(":scope > [data-check-note]")?.remove(); field.removeAttribute("aria-invalid"); }
+  });
 
   function addContent(leg, preset) {
     const html = document.getElementById("content-template").innerHTML.replaceAll("__i__", leg.dataset.index);
@@ -435,15 +574,28 @@
   typesBox.addEventListener("click", (e) => {
     const remove = e.target.closest("[data-remove-type]");
     if (remove && typesBox.querySelectorAll("[data-type-row]").length > 1) { remove.closest("[data-type-row]").remove(); refresh(); }
+    const addMix = e.target.closest("[data-add-mix]");
+    if (addMix) {
+      const row = addMix.closest("[data-type-row]"), key = row.querySelector("[data-type-key]").value;
+      row.querySelector("[data-mix-rows]").insertAdjacentHTML("beforeend", document.getElementById("mix-template").innerHTML.replaceAll("__key__", key));
+      showMix(row); refresh();
+    }
+    const removeMix = e.target.closest("[data-remove-mix]");
+    if (removeMix) { const row = removeMix.closest("[data-type-row]"); removeMix.closest("[data-mix-row]").remove(); showMix(row); refresh(); }
   });
+  typesBox.addEventListener("change", (e) => { if (e.target.matches('[data-type="sku"]')) showMix(e.target.closest("[data-type-row]")); });
+  typesBox.querySelectorAll("[data-type-row]").forEach(showMix);
   document.getElementById("add-type").addEventListener("click", () => {
     nextType += 1;
     const html = document.getElementById("type-template").innerHTML.replaceAll("__key__", "new" + Date.now() + nextType);
     typesBox.insertAdjacentHTML("beforeend", html);
     const row = typesBox.lastElementChild, previous = row.previousElementSibling;
-    if (previous) {  // the same SKU and carton as the row above, to change as needed
-      ["sku", "length", "width", "height", "weight"].forEach((k) => { row.querySelector('[data-type="' + k + '"]').value = previous.querySelector('[data-type="' + k + '"]').value; });
+    if (previous) {  // the same carton as the row above, to change as needed
+      ["length", "width", "height", "weight"].forEach((k) => { row.querySelector('[data-type="' + k + '"]').value = previous.querySelector('[data-type="' + k + '"]').value; });
+      const sku = previous.querySelector('[data-type="sku"]').value;
+      if (sku !== "mixed") row.querySelector('[data-type="sku"]').value = sku;
     }
+    showMix(row);
     refresh();
     row.querySelector('[data-type="cartons"]').focus();
   });
