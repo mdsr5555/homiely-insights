@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_reports.html" import gbp, pct, delta, amazon_tabs %}
+{% from "_reports.html" import gbp, pct, delta, amazon_tabs with context %}
 {% from "_macros.html" import thumb %}
 {% from "_dates.html" import date_input %}
 {% block title %}Amazon reports · {{ tabs[tab][0] }} · Homiely Insights{% endblock %}
@@ -21,6 +21,10 @@
 
 {# ---------------- Filters (all in the address, so a view can be bookmarked) ---------------- #}
 <form method="get" class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4 mb-4" data-pnl-filters>
+  <label class="block min-w-0"><span class="{{ label }}">Account</span>
+    <select name="marketplace" class="{{ input }}">
+      {% for value, text in accounts.items() %}<option value="{{ value }}" {{ 'selected' if value == v.marketplace }}>{{ text }}</option>{% endfor %}
+    </select></label>
   <label class="block min-w-0"><span class="{{ label }}">Period</span>
     <select name="period" class="{{ input }}" data-period>
       {% for value, text in periods.items() %}<option value="{{ value }}" {{ 'selected' if value == v.period }}>{{ text }}</option>{% endfor %}
@@ -29,10 +33,6 @@
     <label class="block min-w-0"><span class="{{ label }}">From</span>{{ date_input("start", v.start, input) }}</label>
     <label class="block min-w-0"><span class="{{ label }}">To</span>{{ date_input("end", v.end, input) }}</label>
   </div>
-  <label class="block min-w-0"><span class="{{ label }}">Marketplace</span>
-    <select name="marketplace" class="{{ input }}">
-      {% for value, text in [('all', 'All'), ('UK', 'UK'), ('FR', 'FR')] %}<option value="{{ value }}" {{ 'selected' if value == v.marketplace }}>{{ text }}</option>{% endfor %}
-    </select></label>
   <div class="min-w-0"><span class="{{ label }}">SKUs</span>
     <details class="relative" data-sku-picker data-menu>
       <summary class="{{ input }} list-none flex items-center cursor-pointer">
@@ -56,30 +56,15 @@
       </div>
     </details>
   </div>
-  <label class="block min-w-0"><span class="{{ label }}">Group by</span>
-    <select name="group" class="{{ input }}">
-      <option value="master" {{ 'selected' if v.group == 'master' }}>Master SKU</option>
-      <option value="amazon" {{ 'selected' if v.group == 'amazon' }}>Amazon SKU</option>
-    </select></label>
-  <label class="block min-w-0"><span class="{{ label }}">Compare to</span>
+  <label class="block min-w-0"><span class="{{ label }}">Compare with previous period</span>
     <select name="compare" class="{{ input }}">
-      <option value="previous" {{ 'selected' if v.compare == 'previous' }}>Previous period</option>
-      <option value="last_year" {{ 'selected' if v.compare == 'last_year' }}>Same period last year</option>
+      <option value="on" {{ 'selected' if v.compare == 'on' }}>On</option>
+      <option value="off" {{ 'selected' if v.compare == 'off' }}>Off</option>
     </select></label>
   <label class="block min-w-0"><span class="{{ label }}">VAT</span>
     <select name="vat" class="{{ input }}">
-      <option value="excl" {{ 'selected' if v.vat == 'excl' }}>Excluding VAT</option>
       <option value="incl" {{ 'selected' if v.vat == 'incl' }}>Including VAT</option>
-    </select></label>
-  <label class="block min-w-0"><span class="{{ label }}">Amazon fees</span>
-    <select name="fee_vat" class="{{ input }}">
-      <option value="incl" {{ 'selected' if v.fee_vat == 'incl' }}>Including VAT</option>
-      <option value="excl" {{ 'selected' if v.fee_vat == 'excl' }}>Excluding VAT</option>
-    </select></label>
-  <label class="block min-w-0"><span class="{{ label }}">Account-level costs</span>
-    <select name="allocate" class="{{ input }}">
-      <option value="unallocated" {{ 'selected' if v.allocate == 'unallocated' }}>Show as Unallocated</option>
-      <option value="revenue" {{ 'selected' if v.allocate == 'revenue' }}>Share by revenue</option>
+      <option value="excl" {{ 'selected' if v.vat == 'excl' }}>Excluding VAT</option>
     </select></label>
   <div class="flex flex-wrap items-end gap-2 sm:col-span-2 lg:col-span-4">
     <button class="rounded-lg bg-emerald-600 text-white font-medium px-5 h-10 hover:bg-emerald-700">Apply</button>
@@ -93,8 +78,8 @@
 </form>
 
 <p class="text-xs text-slate-500 mb-3">
-  {{ v.start }} to {{ v.end }} · compared with {{ comparison_range[0].strftime('%d/%m/%Y') }} to {{ comparison_range[1].strftime('%d/%m/%Y') }} ·
-  GBP{{ ', excluding VAT' if v.vat == 'excl' and vat_registered else ', including VAT' }} · Amazon fees {{ 'excluding' if v.fee_vat == 'excl' else 'including' }} VAT ·
+  {{ accounts[v.marketplace] }} · {{ v.start }} to {{ v.end }}{% if comparison %} · compared with {{ comparison_range[0].strftime('%d/%m/%Y') }} to {{ comparison_range[1].strftime('%d/%m/%Y') }} (the {{ (report.filters.end - report.filters.start).days + 1 }} days before){% endif %} ·
+  {{ currency }} · revenue and Amazon fees {{ 'excluding' if v.vat == 'excl' and vat_registered else 'including' }} VAT ·
   Last synced: {{ last_synced|localtime if last_synced else 'never (run the finances backfill)' }}
 </p>
 
@@ -119,7 +104,7 @@
     <p class="text-xs text-slate-500">{{ k.label }}</p>
     <p class="text-lg font-semibold tabular-nums mt-0.5 {{ 'text-red-700' if k.value is not none and k.value < 0 and k.label in ('Net profit', 'Margin %', 'ROI %', 'Profit per unit') }}">
       {% if k.kind == 'money' %}{{ gbp(k.value) }}{% elif k.kind == 'percent' %}{{ pct(k.value) }}{% else %}{{ k.value|num }}{% endif %}</p>
-    {{ delta(k.change, k.kind, k.label not in ('Amazon fees', 'Ad spend', 'Refunds', 'COGS')) }}
+    {% if comparison %}{{ delta(k.change, k.kind, k.label not in ('Amazon fees', 'Ad spend', 'Refunds', 'COGS')) }}{% endif %}
   </div>
   {% endfor %}
 </section>
@@ -139,7 +124,7 @@
 {# ---------------- SKU table ---------------- #}
 <section class="rounded-xl bg-white border border-slate-200 mb-4 min-w-0">
   <div class="flex flex-wrap items-center gap-3 p-4">
-    <h2 class="text-sm font-semibold">By {{ 'master SKU' if v.group == 'master' else 'Amazon SKU' }}</h2>
+    <h2 class="text-sm font-semibold">By master SKU</h2>
     <input type="search" placeholder="Search SKUs…" aria-label="Search the table" data-table-search
            class="ml-auto w-full sm:w-64 rounded-lg border border-slate-300 px-3 h-9 text-base sm:text-sm">
   </div>
@@ -160,7 +145,7 @@
             <div class="flex items-center gap-2 min-w-0">
               {% if r.key == 'unallocated' %}<span class="w-8 h-8 shrink-0 rounded-lg bg-slate-100 border border-slate-200"></span>{% else %}{{ thumb(r.image, "w-8 h-8") }}{% endif %}
               <span class="min-w-0">
-                {% if r.key == 'unallocated' %}<span class="block font-medium">Unallocated</span>
+                {% if r.key == 'unallocated' %}<span class="block font-medium" data-account-level>Account-level costs</span>
                 {% else %}<a href="/reports/amazon/profit-loss/sku/{{ r.key }}?{{ query }}" class="block font-mono text-xs font-medium text-emerald-800 hover:underline truncate">{{ r.label }}</a>{% endif %}
                 <span class="block text-xs text-slate-500 truncate max-w-[16rem]">{{ r.name }}</span>
                 {% if not r.mapped %}<span class="block text-[11px] text-amber-700">Not linked to a master product · <a href="/catalogue?view=review" class="underline">link it</a></span>{% endif %}
@@ -188,6 +173,7 @@
         </tr>
       </tfoot>
     </table>
+    {% if account_costs %}<p class="px-3 py-2 text-xs text-slate-600 border-t border-slate-100" data-account-costs>The total includes <strong>Account-level costs: {{ gbp(account_costs) }}</strong> (not allocated to SKUs).</p>{% endif %}
   </div>
 </section>
 
@@ -237,9 +223,9 @@
 
 <section id="storage-costs" class="rounded-xl bg-white border border-slate-200 p-4 mb-4 scroll-mt-20" data-storage-costs>
   <h3 class="text-sm font-semibold mb-1">Storage costs entered by hand</h3>
-  <p class="text-xs text-slate-500 mb-3">Storage you pay for yourselves (outside Amazon), one amount in GBP per month. It's counted in Profit &amp; Loss with Amazon's storage fees, spread over the month's days, in the all-marketplaces view.
+  <p class="text-xs text-slate-500 mb-3">Storage you pay for yourselves (outside Amazon), one amount in GBP per month. It's counted in the Amazon UK account's Profit &amp; Loss, in Account-level costs, spread over the month's days.
     {% if report.manual_storage %}This period includes {{ gbp(-report.manual_storage) }}.{% endif %}
-    {% if v.marketplace != 'all' %}<span class="text-amber-800">Not included while one marketplace is selected.</span>{% endif %}</p>
+    {% if v.marketplace != 'UK' %}<span class="text-amber-800">Not part of the Amazon France account.</span>{% endif %}</p>
   {% set editable = can(me, 'storage_costs.edit') %}
   <form method="post" action="/reports/storage-costs" class="grid gap-2 grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 text-sm">
     <input type="hidden" name="back" value="/reports/amazon/profit-loss?{{ query }}#storage-costs">
@@ -253,14 +239,14 @@
 </section>
 
 <p class="text-xs text-slate-500 max-w-4xl" data-how>
-  How this is calculated: from the money Amazon posts (Finances API), by the day it was posted, converted to GBP at the ECB rate of that day.
+  How this is calculated: from the money Amazon posts (Finances API) for this account only, by the day it was posted, in the account's own currency (Amazon UK in £, Amazon France in €; anything posted in another currency is converted at the ECB rate of that day, and so are product costs, which are kept in GBP).
   Revenue = product price + shipping + gift wrap − promotions. Amazon fees include reimbursements as income. Refunds are money returned to customers.
   Ads are Sponsored Products charges excluding their VAT. COGS = units sold × the product cost valid on the day.
   Returned units aren't resold, so a return never reduces COGS; only the refund shows.
-  Storage = Amazon's storage fees plus the storage costs entered by hand below (each month's amount spread over its days; all marketplaces only).
-  Net profit = revenue − fees − refunds − ads − storage − COGS. With "Excluding VAT", revenue and refunds are divided by 1 + the marketplace's VAT rate.
-  Amazon fees are shown including VAT (as posted); "Amazon fees: Excluding VAT" divides them by 1 + the UK VAT rate (reimbursements are left as they are).
-  Account-level costs (subscription, ads, storage without SKU detail, storage entered by hand) are one Unallocated line or shared by revenue.
+  Storage = Amazon's storage fees plus, for Amazon UK, the storage costs entered by hand below (each month's amount spread over its days).
+  Net profit = revenue − fees − refunds − ads − storage − COGS. "Including VAT" shows the money as Amazon posts it; "Excluding VAT" divides revenue, refunds and Amazon's fees alike by 1 + the account's VAT rate (reimbursements are left as they are).
+  Account-level costs (subscription, storage without SKU detail, storage entered by hand, other costs not tied to a SKU) are one line, never shared out across SKUs.
+  The comparison is always the same number of days, immediately before the period.
 </p>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
@@ -310,7 +296,7 @@
   // Charts.
   if (!window.Chart) return;
   const data = JSON.parse(document.getElementById('pnl-data').textContent);
-  const money = v => '£' + Number(v).toLocaleString('en-GB', { maximumFractionDigits: 0 });
+  const money = v => {{ currency_symbol|tojson }} + Number(v).toLocaleString('en-GB', { maximumFractionDigits: 0 });
   let running = 0;
   const bars = data.waterfall.map(([label, value], i) => {
     value = Number(value);
