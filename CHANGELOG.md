@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Dev shares production's eBay keyset (eBay allows one production keyset): the rule refusing a
+  production keyset outside production is gone. Dev keeps its own RuName, EBAY_TOKEN_KEY and OAuth
+  tokens; connecting or disconnecting dev doesn't touch production's connection.
+- Dev never syncs on a schedule, whatever SYNC_ENABLED / EBAY_SYNC_ENABLED say: only the Sync
+  buttons. Production's schedules are unchanged.
+- Manual syncs: Settings -> Amazon sync has Sync buttons for Amazon inventory, sales, listings,
+  returns and finances (where schedules are off); Products -> eBay keeps Sync Listings / Sync
+  Sales. One sync at a time (a database lock stops double clicks and overlaps, Amazon or eBay),
+  each kind at most once every 10 minutes (MANUAL_SYNC_MIN_MINUTES); progress, result, rows and
+  the API calls used are shown. Migration 0044 (manual_syncs).
+
 ## v0.5.1 (11 October 2026)
 
 - eBay figures are no longer hidden by unlinked listings: a product linked to eBay shows its

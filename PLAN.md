@@ -974,8 +974,10 @@ strips every order to a whitelist (order/line references, SKU, item, quantity, l
 currency, dates, status, refund amounts) in Client.orders and again in import_order;
 tests/test_ebay_privacy.py checks the database (what backups hold) and the logs for planted buyer
 details, and pins the eBay tables' columns; scripts/ebay_privacy_check scans and cleans stored
-data. The production keyset is refused outside APP_ENV=prod (dev uses a sandbox keyset or no
-eBay).
+data. Dev shares the production keyset (eBay allows one), with its own RuName, token key and
+tokens; dev never syncs on a schedule, only by the Sync buttons (app/services/manual_sync.py:
+one at a time, each kind at most every MANUAL_SYNC_MIN_MINUTES, API calls counted; 14 October
+2026).
 
 **First production release.** Release soon, with the usual checks: the full test suite and the
 three GitHub checks green on dev, a rehearsal on dev with live data (`deploy.sh dev dev

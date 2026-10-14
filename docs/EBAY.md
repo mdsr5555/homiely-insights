@@ -479,6 +479,8 @@ persist eBay data"), so none are handled. The app must never keep eBay buyer dat
 name, address, email, phone): orders are stripped to a whitelist as they arrive
 (app/services/ebay_privacy.py), and tests/test_ebay_privacy.py fails if anything else is ever
 stored or logged. Check a copy with `python -m scripts.ebay_privacy_check` (`--fix` removes).
-Dev and staging use a separate sandbox keyset or no eBay: a production keyset is refused outside
-production, which replaces "Existing Production keyset: test on dev first" above.
+Dev shares the production keyset (eBay allows only one): dev's own RuName (callback
+https://dev.inventory.homiely.com/ebay/callback), EBAY_TOKEN_KEY and seller connection, and no
+scheduled syncs on dev: only the Sync buttons, one at a time, each at most every 10 minutes
+(docs/GUIDE.md, section 9).
 eBay is reporting only: its sales don't feed forecasts, days left, reorder suggestions or stock.

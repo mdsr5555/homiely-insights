@@ -1807,10 +1807,27 @@ server's memory.
 | Runs | a release tag from `main` | the `dev` branch (or a release being rehearsed) |
 | Data | the real data | a copy of production's, refreshed when you choose |
 | Email | to the real people | only to `MAIL_REDIRECT_TO`, or not at all (links on screen); every copied account is mail-blocked as well |
-| Amazon | syncs on the timetable | no timetable; a one-off sync when asked |
+| Amazon and eBay | sync on the timetable | **never on a schedule** (whatever `SYNC_ENABLED` / `EBAY_SYNC_ENABLED` say): only the **Sync** buttons, one at a time, each at most once every 10 minutes |
+| Keysets | the production Amazon and eBay keysets | the **same keysets** (eBay allows one production keyset), with dev's own eBay RuName, token key and seller connection |
 | Asana | the real project | off (or a sandbox project); copied orders forget their tasks |
 | Looks | normal | an orange **DEV** banner on every page, "[DEV]" in the tab title |
 | Memory | no limit | capped (database 256 MB, website 384 MB, worker 320 MB, no swap), so dev can never starve production; if the server runs short, dev is stopped first |
+
+**Dev shares production's keysets, so it syncs only by hand.** Settings → Amazon sync has
+**Sync** buttons for Amazon inventory, sales, listings, returns and finances; Products → eBay has
+**Sync Listings** and **Sync Sales**. A sync can't start while another (manual or scheduled,
+Amazon or eBay) is queued or running, and each kind runs at most once every 10 minutes
+(`MANUAL_SYNC_MIN_MINUTES`), so a slip can't flood eBay's or Amazon's limits, which dev and
+production share. Each sync shows its progress (the page refreshes while it runs), its result,
+the rows and the **API calls** it used. Dev's eBay connection has its own OAuth tokens (in dev's
+database, encrypted with dev's `EBAY_TOKEN_KEY`): connecting or disconnecting dev doesn't touch
+production's connection, and the app never asks eBay to revoke a token.
+
+**Data only ever goes from production to dev, never back.** Nothing made on dev (orders,
+products, mappings, eBay or Amazon data) is copied into production. Before each release,
+refresh dev from production and rehearse the release on it (`scripts/deploy.sh dev <tag>
+--rehearse`). A refresh replaces dev's data, clears dev's eBay connection (reconnect it
+afterwards) and refuses if dev has a catalogue that isn't saved in an export file.
 
 **Dev's browser password** (the box that appears before the app's login): user name
 `homiely` and the password chosen during setup. To change it, on the server:
@@ -2209,8 +2226,9 @@ docker compose exec web python -m scripts.ebay_privacy_check          # report
 docker compose exec web python -m scripts.ebay_privacy_check --fix    # remove
 ```
 
-**Keysets.** Production uses the production keyset. Dev (and staging) use their own **sandbox**
-keyset, or leave eBay off: the app refuses a production keyset anywhere but production.
+**Keysets.** eBay allows one production keyset, so production and dev share it. Dev has its own
+RuName (callback `https://dev.inventory.homiely.com/ebay/callback`), its own `EBAY_TOKEN_KEY` and
+its own seller connection, and syncs only when you press **Sync** (section 9).
 
 ### eBay sales reporting and compact forms
 
