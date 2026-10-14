@@ -555,6 +555,8 @@ class PurchaseOrder(Base):
     domestic_delivery_days: Mapped[str | None] = mapped_column(String(20))
     balance_terms: Mapped[str] = mapped_column(String(20), default="before_shipment", server_default="before_shipment")
     sample_cost: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    # The order on Alibaba (optional, https://), set on Move to production or edited later.
+    alibaba_url: Mapped[str | None] = mapped_column(String(500))
     # DDP orders have no shipments: the supplier delivers to the order's delivery
     # destinations (ddp_destinations). Dates are set when marked Ready for shipment.
     ddp_dispatch_date: Mapped[dt.date | None] = mapped_column(Date)
@@ -962,6 +964,11 @@ class Shipment(Base):
     origin_address: Mapped[str | None] = mapped_column(Text)
     payment_terms: Mapped[str | None] = mapped_column(Text)
     freight_terms: Mapped[str | None] = mapped_column(Text)
+    # Optional (https://), pre-filled from the order's Alibaba link.
+    alibaba_url: Mapped[str | None] = mapped_column(String(500))
+    # Freight payment: paid or not, and when (not before the shipment or the order).
+    freight_paid: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    freight_paid_on: Mapped[dt.date | None] = mapped_column(Date)
     pickup_fee: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
     pickup_required: Mapped[bool | None] = mapped_column(Boolean)
     pickup_fee_type: Mapped[str | None] = mapped_column(String(10))
@@ -1341,8 +1348,27 @@ class AmazonReturn(Base):
     status: Mapped[str | None] = mapped_column(String(100))
     comment: Mapped[str | None] = mapped_column(Text)  # the customer's own words
     synced_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # The order it came from, as a one-way key (returns.order_key), never the order number.
+    order_key: Mapped[str | None] = mapped_column(String(64))
+    # How its marketplace was decided (returns.attribute): order (its order's sales channel),
+    # currency (FBM report), report (only that marketplace's report had it) or unknown (home).
+    attributed_by: Mapped[str | None] = mapped_column(String(10))
 
     sku: Mapped["Sku | None"] = relationship()
+
+
+class AmazonOrderMarket(Base):
+    """Which marketplace an Amazon order was placed on, from the orders report's sales channel
+    (filled by the sales sync), so each return is put under its own order's marketplace: with
+    the unified EU account, the UK and France returns reports both list every return. The
+    order number isn't kept: only a one-way key of it (returns.order_key)."""
+
+    __tablename__ = "amazon_order_markets"
+    __table_args__ = (CheckConstraint(_in("marketplace", MARKETPLACES), name="order_market_valid"),)
+
+    order_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    marketplace: Mapped[str] = mapped_column(String(2))
+    order_date: Mapped[dt.date | None] = mapped_column(Date)
 
 
 class AgreementTerms(Base):

@@ -6,12 +6,19 @@ Reports (synced daily by the worker for RETURNS_MARKETPLACES, default UK and FR)
   detailed-disposition, status, customer-comments…);
 - FBM: GET_FLAT_FILE_RETURNS_DATA_BY_RETURN_DATE (Return request date, Merchant SKU, ASIN,
   Return quantity, Return reason, Return request status…).
-Only what was returned is kept: never the buyer's name, address or order number.
+Only what was returned is kept: never the buyer's name, address or order number (only a
+one-way key of the order number, to tell which marketplace the return belongs to).
+
+Marketplace: with the unified EU account the UK and France reports both list every return, so
+each return is put under its own order's marketplace (the orders report's sales channel, kept
+by the sales sync in amazon_order_markets), and a return listed by both is stored once
+(attribute()).
 
 Return rate = units returned ÷ units sold in the same period and marketplace (from the synced
 sales; a marketplace whose sales aren't synced has no rate).
 """
 import csv
+import hashlib
 import io
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -98,6 +105,55 @@ class ReturnRow:
     disposition: str | None
     status: str | None
     comment: str | None
+    order_key: str | None = None  # order_key(order id): never the order number itself
+    currency: str | None = None  # FBM: the order's currency
+
+
+ORDER_KEY_PEPPER = b"homiely-amazon-order-v1"
+CURRENCY_MARKETPLACE = {"GBP": "UK", "EUR": "FR"}
+
+
+def order_key(order_id: str | None) -> str | None:
+    """A one-way key for an Amazon order number: the same everywhere (dev and production), but
+    the number can't be read back from it."""
+    value = (order_id or "").strip().upper()
+    return hashlib.sha256(ORDER_KEY_PEPPER + value.encode()).hexdigest() if value else None
+
+
+def _identity(row: ReturnRow) -> tuple:
+    return (row.channel, row.order_key, row.seller_sku, row.asin, row.return_date, row.quantity,
+            row.reason, row.disposition, row.status, row.comment)
+
+
+def attribute(by_request: dict[str, list[ReturnRow]], order_markets: dict[str, str], home: str) -> list[tuple[str, ReturnRow, str]]:
+    """The returns read from each marketplace's report (by_request), each once, with its
+    marketplace and how it was decided: its order's marketplace ("order"), else the FBM
+    report's currency ("currency"), else the only marketplace whose report listed it
+    ("report"), else the home marketplace ("unknown"). A return listed in two marketplaces'
+    reports (the unified EU account lists every return in both) is one return; two identical
+    lines in the same report stay two."""
+    counts: dict[tuple, int] = {}
+    seen_in: dict[tuple, set] = defaultdict(set)
+    first: dict[tuple, ReturnRow] = {}
+    for market, rows in by_request.items():
+        for key, n in Counter(_identity(r) for r in rows).items():
+            counts[key] = max(counts.get(key, 0), n)
+            seen_in[key].add(market)
+        for r in rows:
+            first.setdefault(_identity(r), r)
+    found = []
+    for key, n in counts.items():
+        row = first[key]
+        if row.order_key and row.order_key in order_markets:
+            market, how = order_markets[row.order_key], "order"
+        elif row.currency in CURRENCY_MARKETPLACE:
+            market, how = CURRENCY_MARKETPLACE[row.currency], "currency"
+        elif len(seen_in[key]) == 1:
+            market, how = next(iter(seen_in[key])), "report"
+        else:
+            market, how = home, "unknown"
+        found.extend([(market, row, how)] * n)
+    return found
 
 
 def _rows(text: str) -> list[dict[str, str]]:
@@ -153,8 +209,8 @@ def _quantity(value: str) -> int:
 
 
 def parse_fba_returns(text: str, tz: str) -> list[ReturnRow]:
-    """GET_FBA_FULFILLMENT_CUSTOMER_RETURNS_DATA. The order id, fulfilment centre and licence
-    plate are ignored on purpose."""
+    """GET_FBA_FULFILLMENT_CUSTOMER_RETURNS_DATA. The order id becomes a one-way key (for the
+    marketplace); the fulfilment centre and licence plate are ignored on purpose."""
     found = []
     for row in _rows(text):
         day = parse_when(_pick(row, "return-date", "return date"), tz)
@@ -166,13 +222,14 @@ def parse_fba_returns(text: str, tz: str) -> list[ReturnRow]:
             quantity=_quantity(_pick(row, "quantity")), reason=_pick(row, "reason")[:200] or None,
             disposition=_pick(row, "detailed-disposition", "disposition")[:40] or None,
             status=_pick(row, "status")[:100] or None, comment=_pick(row, "customer-comments", "customer comments") or None,
+            order_key=order_key(_pick(row, "order-id", "order id")),
         ))
     return found
 
 
 def parse_fbm_returns(text: str, tz: str) -> list[ReturnRow]:
-    """GET_FLAT_FILE_RETURNS_DATA_BY_RETURN_DATE. The order id, buyer, addresses, tracking and
-    amounts are ignored on purpose."""
+    """GET_FLAT_FILE_RETURNS_DATA_BY_RETURN_DATE. The order id becomes a one-way key; the buyer,
+    addresses, tracking and amounts are ignored on purpose."""
     found = []
     for row in _rows(text):
         day = parse_when(_pick(row, "return request date", "return-request-date", "return date"), tz)
@@ -185,6 +242,8 @@ def parse_fbm_returns(text: str, tz: str) -> list[ReturnRow]:
             reason=_pick(row, "return reason", "return-reason", "reason")[:200] or None, disposition=None,
             status=_pick(row, "return request status", "return-request-status", "status")[:100] or None,
             comment=_pick(row, "customer comments", "customer-comments", "buyer comments") or None,
+            order_key=order_key(_pick(row, "order id", "order-id")),
+            currency=(_pick(row, "currency code", "currency-code", "currency").upper() or None),
         ))
     return found
 

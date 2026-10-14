@@ -3,7 +3,8 @@
 {% from "_icons.html" import icon %}
 {% block title %}Returns · Homiely Insights{% endblock %}
 {% block content %}
-<h1 class="text-2xl font-semibold mb-1">Returns</h1>
+<h1 class="text-2xl font-semibold mb-3">Returns</h1>
+{% include "_returns_tabs.html" %}
 <p class="text-sm text-slate-500 mb-4">Amazon customer returns (FBA and FBM) for {{ marketplaces|join(' and ') }}, updated every morning{% if synced_at %} (last {{ synced_at|localtime }}){% endif %}. Return rate = units returned ÷ units sold in the same period. No buyer details are kept.</p>
 
 {# ---------------- Summary cards: one per marketplace ---------------- #}
