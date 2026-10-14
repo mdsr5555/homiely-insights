@@ -2247,7 +2247,11 @@ Now each sale is matched to the listing variation by its specifics (Colour, Pack
 sends with every order line (they aren't buyer details). Once a sale shows which variation a
 placeholder was, a link on the placeholder moves to that variation.
 
-Sales imported before this still sit on placeholders until their orders are read again:
+eBay can also give a variation a **new variation ID** (e.g. when the listing is revised). A
+sale with the new ID now still matches by SKU. Migration 0046 moved sales already sitting on such
+placeholders to the variation with the same SKU, without calling eBay. This was BPB-4P-OO's case.
+
+Sales on placeholders with no SKU stay there until their orders are read again:
 
 ```
 docker compose exec web python -m scripts.ebay_sales_diagnostic BPB-4P-OO            # what's counted, and why not

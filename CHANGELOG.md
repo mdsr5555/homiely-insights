@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- eBay can give a variation a new variation ID (e.g. when a listing is revised). An order with
+  the new ID then didn't match the variation, even with the same SKU, and its sale went to an
+  unlinked placeholder. This is why BPB-4P-OO, BPB-4P-RR and BPB-4P-RO showed no eBay sales.
+  - New orders now match by SKU, or by specifics, whatever the ID.
+  - Migration 0046 moves sales already on such placeholders to the listing variation with the
+    same SKU, without calling eBay. It also runs after each listings sync.
+  - A placeholder's link moves with its sales, unless it disagrees with the variation's link;
+    those are listed instead.
+- The sales diagnostic is shorter:
+  - one line per period;
+  - each of the product's order lines listed once;
+  - sales of the listing's other products, and copies on a replaced connection, are only
+    counted, not listed.
+
 - The same eBay seller connected twice (on dev: the connection copied from production, then a
   new connection instead of Reconnect) counted its sales twice. Now:
   - an eBay order counts once, whichever connections imported it;

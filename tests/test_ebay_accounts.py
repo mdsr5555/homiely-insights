@@ -150,3 +150,54 @@ def test_an_amazon_listing_with_and_without_a_region_shows_once(db, logged_in):
     assert f'data-amazon-link="{rows[1].id}"' in detail and f'data-amazon-link="{rows[0].id}"' not in detail
     assert "data-amazon-older" in detail and "Amazon UK" in detail
     assert f'data-amazon-link="{lone.id}"' in detail and "Amazon, region unknown" in detail  # no twin: shown, honestly labelled
+
+
+def test_a_new_ebay_variation_id_still_matches_by_sku_and_old_placeholders_move(db, configured):
+    """eBay gave BPB-4P-OO's variation a new variation ID: its orders (same SKU) were put on a
+    placeholder. New orders match by SKU; old ones move without asking eBay again."""
+    a = account(db)
+    cover(a)
+    p, other = product(db, "BPB-4P-OO"), product(db, "BPB-4P-RR")
+    _, (oo, rr) = ebay.upsert_listing(db, a, dict(item_id=ITEM, title="Baskets", status="active", variations=[
+        dict(sku="BPB-4P-OO", attributes={"Shape & Packs": ["2x oval"]}), dict(sku="BPB-4P-RR", attributes={"Shape & Packs": ["2x round"]})]))
+    oo.legacy_variation_id, rr.legacy_variation_id = "645170661138", "645170661139"  # the IDs eBay used before
+    ebay_links.link(db, oo, p, None)
+    ebay_links.link(db, rr, other, None)
+    # As the old matching left them: placeholders carrying the new IDs and the SKUs.
+    _, (stub_oo,) = ebay.upsert_listing(db, a, dict(item_id=ITEM, variations=[dict(sku="BPB-4P-OO", attributes={"eBay variation ID": "645368248371"})]), synced=False)
+    _, (stub_rr,) = ebay.upsert_listing(db, a, dict(item_id=ITEM, variations=[dict(sku="BPB-4P-RR", attributes={"eBay variation ID": "645368248370"})]), synced=False)
+    ebay_links.link(db, stub_rr, p, None, "linked wrongly once")  # a placeholder link that disagrees
+    for n, (stub, quantity) in enumerate(((stub_oo, 12), (stub_rr, 2))):
+        data = order_data(id=f"OLD-{n}")
+        data["lineItems"][0].update(legacyItemId=ITEM, sku=stub.sku, legacyVariationId=stub.legacy_variation_id, quantity=quantity, lineItemId=f"OL-{n}")
+        db.flush()
+        from app.ebay_models import EbayOrderLine
+        ebay.import_order(db, a, data)
+        db.scalar(select(EbayOrderLine).where(EbayOrderLine.line_id == f"OL-{n}")).variation_id = stub.id  # where they sat
+    db.commit()
+    assert ebay.sales(db, [p.id], datetime.now(UTC).date(), [30])[0][p.id][30] == 2  # only the wrongly linked placeholder's
+    report = ebay.rehome_placeholders(db)
+    db.commit()
+    assert len(report) == 2 and any("SKU BPB-4P-OO: 1 sale line(s) moved" in r for r in report) and any("left for you" in r for r in report)
+    totals = ebay.sales(db, [p.id, other.id], datetime.now(UTC).date(), [30])[0]
+    assert totals == {p.id: {30: 12}, other.id: {30: 2}}
+    db.expire_all()
+    assert db.get(EbayVariation, stub_rr.id).mapping.product_id == p.id  # a disagreeing link isn't overwritten
+    # A new order with the new ID and the SKU lands on the listing variation straight away.
+    data = order_data(id="NEW")
+    data["lineItems"][0].update(legacyItemId=ITEM, sku="BPB-4P-OO", legacyVariationId="645368248371", quantity=1, lineItemId="NL")
+    ebay.import_order(db, a, data)
+    db.commit()
+    assert ebay.sales(db, [p.id], datetime.now(UTC).date(), [30])[0][p.id][30] == 13
+    assert db.get(EbayVariation, oo.id).legacy_variation_id == "645368248371"
+
+
+def test_the_diagnostic_lists_this_products_lines_once(db, configured):
+    from scripts.ebay_sales_diagnostic import report
+    old, new, p = twice(db)
+    ebay_accounts.merge(db, old.id, new.id, apply=True)
+    db.commit()
+    out = report(db, "BPB-4P-OO")
+    lines = [l for l in out if " order O-0 " in l]
+    assert len(lines) == 1 and lines[0].endswith("counted")
+    assert any("more on a replaced connection, not listed" in l for l in out)

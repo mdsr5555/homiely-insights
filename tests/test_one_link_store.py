@@ -272,7 +272,7 @@ def test_the_diagnostic_shows_what_was_counted_and_why_not(db, configured):
     out = "\n".join(report(db, "bpb-4p-oo"))
     assert "BPB-4P-OO" in out and f"item {ITEM} | Colour: Olive, Pack: 4 | active" in out
     assert "Stock shows: 7D 1, 30D 1, 3M 1, 6M 1, 1Y 1" in out
-    assert "7D (last 7 days): 1 unit(s) counted" in out
+    assert "  7D: 1 unit(s) counted, 1 line(s); 1 line(s) left out (2 units)" in out
     assert "counted" in out and "order O-1" in out
     assert "left out" in out and "order O-2" in out and "placeholder (eBay variation ID 1003)" in out and "--reread" in out
     for buyer in ("buyer", "username", "address", "email"):
