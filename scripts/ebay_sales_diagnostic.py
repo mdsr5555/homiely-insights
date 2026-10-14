@@ -48,16 +48,37 @@ def report(db, master_sku: str, today=None) -> list[str]:
     out += ["", "Stock shows: " + ", ".join(f"{LABELS[d]} {'-' if v is None else v}" for d, v in data["figures"].items())]
     if data["warning"]:
         out.append("Note: " + data["warning"])
+    # Each order line once (the longest period holds them all). Copies on a replaced connection
+    # and sales of the listing's other variations (other products) are only counted, not listed.
+    def kind(e):
+        if e["reason"].startswith("another eBay connection"):
+            return "replaced"
+        if e["reason"].startswith("the variation is linked to "):
+            return "other"
+        return "detail"
+    out += ["", "Per period:"]
     for days, period in data["periods"].items():
-        out += ["", f"{LABELS[days]} (last {days} days): {period['units']} unit(s) counted"
-                + ("" if period["shown"] else " -- not shown: the synced history doesn't reach back this far")]
-        for e in period["counted"]:
-            out.append(f"  counted   {e['date']:%d %b %Y} order {e['order']} item {e['item']} | {e['variation']} | qty {e['quantity']}, net {e['net']}"
-                       + (f" ({e['note']})" if e["note"] else ""))
+        mine = [e for e in period["excluded"] if kind(e) == "detail"]
+        others = {}
         for e in period["excluded"]:
-            out.append(f"  left out  {e['date']:%d %b %Y} order {e['order']} item {e['item']} | {e['variation']} | qty {e['quantity']}: {e['reason']}")
-        if not period["counted"] and not period["excluded"]:
-            out.append("  no eBay order lines for this product's listings")
+            if kind(e) == "other":
+                name = e["reason"][len("the variation is linked to "):]
+                others[name] = others.get(name, 0) + e["net"]
+        out.append(f"  {LABELS[days]:>3}: {period['units']} unit(s) counted, {len(period['counted'])} line(s)"
+                   + (f"; {len(mine)} line(s) left out ({sum(e['quantity'] for e in mine)} units)" if mine else "")
+                   + (f"; other products on the same listings: {', '.join(f'{k} {v}' for k, v in sorted(others.items()))}" if others else "")
+                   + ("" if period["shown"] else " -- not shown: the synced history doesn't reach back this far"))
+    longest = data["periods"][max(data["periods"])]
+    replaced = sum(1 for e in longest["excluded"] if kind(e) == "replaced")
+    lines = sorted(longest["counted"] + [e for e in longest["excluded"] if kind(e) == "detail"], key=lambda e: e["date"], reverse=True)
+    out += ["", f"Order lines for this product (last {max(data['periods'])} days), newest first:"]
+    for e in lines:
+        head = f"  {e['date']:%d %b %Y} order {e['order']} item {e['item']} | {e['variation']} | qty {e['quantity']}"
+        out.append(head + (f": left out -- {e['reason']}" if e.get("reason") else f", net {e['net']}: counted" + (f" ({e['note']})" if e["note"] else "")))
+    if not lines:
+        out.append("  none")
+    if replaced:
+        out.append(f"  ({replaced} more on a replaced connection, not listed: the same orders are on the connection in use)")
     return out
 
 

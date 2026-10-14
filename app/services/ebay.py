@@ -10,7 +10,7 @@ from urllib.parse import urlencode
 from xml.etree import ElementTree as ET
 import requests
 from cryptography.fernet import Fernet
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from app.config import get_settings
 from app.ebay_models import EbayAccount, EbayListing, EbayVariation, EbayMapping, EbayOrder, EbayOrderLine, EbaySyncRun, EbayConfiguration
@@ -383,18 +383,21 @@ def _variations(db, listing_id):
 
 
 def match_variation(db, listing, data_line):
-    """The listing variation an order line sold, or None. Tried in turn: the same SKU, the same
-    eBay variation ID, the same specifics (Colour: Red...), a placeholder with that variation
-    ID, the only variation. A real listing variation is preferred to a placeholder."""
+    """The listing variation an order line sold, or None. Tried in turn: the same eBay variation
+    ID, the same SKU, the same specifics (Colour: Red...), a placeholder with that variation ID,
+    the only variation. A real listing variation is preferred to a placeholder. eBay can give a
+    variation a new variation ID (e.g. when the listing is revised), so the SKU or specifics
+    still match when the IDs differ: the variation then takes the new ID."""
     sku=data_line.get('sku');legacy=data_line.get('legacyVariationId');aspects=line_specifics(data_line)
     variations=_variations(db,listing.id)
     def attrs(v):
         try:return json.loads(v.attributes or '{}')
         except ValueError:return None
     def same_id(v):return not legacy or not v.legacy_variation_id or v.legacy_variation_id==legacy
-    rules=(lambda v:sku and v.sku==sku and same_id(v),
-           lambda v:legacy and v.legacy_variation_id==legacy and not order_created(v),
-           lambda v:aspects and isinstance(attrs(v),dict) and _specifics(attrs(v))==aspects and same_id(v),
+    rules=(lambda v:legacy and v.legacy_variation_id==legacy and not order_created(v),
+           lambda v:sku and v.sku==sku and same_id(v) and not order_created(v),
+           lambda v:sku and v.sku==sku,
+           lambda v:aspects and isinstance(attrs(v),dict) and _specifics(attrs(v))==aspects,
            lambda v:legacy and v.legacy_variation_id==legacy,
            lambda v:not legacy and not aspects and attrs(v)=={} and len([x for x in variations if x.active])==1)
     for rule in rules:
@@ -403,6 +406,42 @@ def match_variation(db, listing, data_line):
         if len(real)==1:return real[0]
         if len(matches)==1:return matches[0]
     return None
+
+
+def rehome_placeholders(db):
+    """Sales already on a placeholder whose SKU is exactly one listing variation's SKU (in the same
+    listing) move to that variation, with the placeholder's link if it had one: no eBay calls
+    needed. Run by migration 0046 and after each listings sync. Returns one line per placeholder
+    moved (plain ASCII)."""
+    from app.services.ebay_accounts import kept_accounts
+    from app.services import catalogue
+    report=[]
+    for listing in list(db.scalars(select(EbayListing).where(EbayListing.account_id.in_(kept_accounts())).order_by(EbayListing.id))):
+        variations=_variations(db,listing.id)
+        real=[v for v in variations if not order_created(v)]
+        for stub in [v for v in variations if order_created(v) and v.sku]:
+            same=[v for v in real if v.sku==stub.sku]
+            if len(same)!=1:continue
+            target=same[0]
+            moved=db.execute(update(EbayOrderLine).where(EbayOrderLine.variation_id==stub.id).values(variation_id=target.id)).rowcount
+            old,mine=stub.mapping,target.mapping
+            link=''
+            if old is not None and old.status=='confirmed':
+                if mine is None:
+                    mine=EbayMapping(variation_id=target.id,status='unmapped');db.add(mine);db.flush()
+                if mine.status=='unmapped' or (mine.status,mine.product_id)==('confirmed',old.product_id):
+                    product_id=old.product_id
+                    mine.status,mine.product_id='confirmed',product_id
+                    old.status,old.product_id='unmapped',None
+                    catalogue.audit(db,'ebay_link_moved',None,None,None,dict(variation_id=stub.id,product_id=product_id),
+                                    dict(variation_id=target.id,product_id=product_id),'Same SKU: the placeholder was this listing variation.')
+                    link='; its link moved too'
+                else:link='; its link differs from the variation\'s: left for you on Products -> eBay'
+            if moved or link:
+                report.append(f"item {listing.item_id} SKU {stub.sku}: {moved} sale line(s) moved from placeholder (eBay variation ID "
+                              f"{stub.legacy_variation_id}) to {variation_label(target)}{link}")
+    db.flush()
+    return report
 
 
 def adopt_placeholders(db, variation):
@@ -528,6 +567,7 @@ def sync(db, run, client=None):
             db.flush();restore_reset_references(db,account.id)
             from app.services import ebay_links
             ebay_links.consolidate(db,apply=True)  # catalogue links waiting for this listing
+            rehome_placeholders(db)  # sales on placeholders that a variation's SKU now explains
             account.listings_synced_at=now
         elif run.kind==RESYNC:
             # Re-read recent orders by creation date (e.g. after a matching fix) so their lines
