@@ -248,7 +248,7 @@ def test_platform_fee_as_a_percent_of_the_goods(logged_in, db):
                                                                platform_fee_type="amount", labelling_fee="10"))
     order = fresh(db, order.id)
     assert order.platform_fee_amount == Decimal("7") and order.total_value == Decimal("267.00")
-    assert "Platform fee: 2% → 7" in [a.message for a in order.activity]
+    assert "Platform fee: 2% → 7.00" in [a.message for a in order.activity]
 
 
 # ---------------------------------------------------------------- DDP form behaviour

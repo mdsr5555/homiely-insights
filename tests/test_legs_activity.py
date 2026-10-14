@@ -220,7 +220,7 @@ def test_order_activity_logs_who_changed_what(logged_in, db):
         ("change", "Currency: USD → CNY", "Olivia Owner"),
         ("change", "Incoterm: – → FOB", "Olivia Owner"),
         ("change", "BPB-2P-O units: 100 → 120", "Olivia Owner"),
-        ("change", "BPB-2P-O unit price: 2 → 2.5", "Olivia Owner"),
+        ("change", "BPB-2P-O unit price: 2.00 → 2.50", "Olivia Owner"),
         ("change", "Line BPB-2P-O - Fr added (10 units)", "Olivia Owner"),
         ("change", "Notes: – → Thicker fabric", "Olivia Owner"),
         ("attachment", "Attached label.png", "Olivia Owner"),

@@ -2,6 +2,48 @@
 
 ## Unreleased
 
+- Returns has two tabs: Amazon returns (everything that was on Returns) and eBay returns
+  (coming soon).
+- Amazon returns: the UK and France sections showed the same figures. With the unified EU
+  account both returns reports list every return, and each was stored under the marketplace it
+  was requested for, so every return was stored twice, once under UK and once under France.
+  - Each return is now stored once, under its own order's marketplace. The sales sync keeps
+    which marketplace each order was placed on (a one-way key, never the order number).
+  - Where the order isn't known: the FBM report's currency, else the only marketplace whose
+    report had it, else UK. How each return's marketplace was decided is stored.
+  - `python -m scripts.fix_returns` fixes the existing rows and prints UK / France before and
+    after, and the copies removed. Migration 0047.
+- Orders and Shipments: every price, cost, fee and total has exactly 2 decimals, on forms,
+  pages, lists, the agreements, Asana comments and the activity log.
+  - Money inputs step by 0.01, and amounts are rounded to the cent when saved. Unit prices,
+    target prices and freight rates already stored are rounded too (migration 0047).
+  - Totals are sums of the rounded lines.
+  - CBM keeps 3 decimals, weights 2, and units are whole numbers.
+- An Alibaba link (optional, https:// only):
+  - on the order: Move to production, and editable later;
+  - on the shipment: pre-filled from the order's link.
+
+  It's shown as "Open on Alibaba" (in a new tab), and included in the Asana comments and the
+  activity log.
+- Shipments: Freight payment (Not paid yet / Paid). When Paid, a Freight paid on date
+  (DD/MM/YYYY) is required. It can't be before the shipment was created or before the order
+  date. It's shown on the shipment page and in the activity log and Asana.
+- Profit & Loss, simpler:
+  - **Filters:**
+    - Account (Amazon UK, the default, or Amazon France), each in its own currency: £ or €.
+      Product costs are converted to € for France.
+    - Period (last 30 days by default) and SKUs (all, or chosen).
+    - Compare with the previous period, on or off: always the same number of days, immediately
+      before.
+    - VAT, including (the default) or excluding: revenue, refunds and fees alike.
+  - **Removed:** Group by, the Amazon fees dropdown and the account-level costs dropdown.
+  - **Account-level costs** are one line in the totals and the waterfall, never shared out
+    across SKUs.
+  - **UK and France stay apart:** only the account's own marketplace's money is counted.
+  - `python -m scripts.pnl_reconcile` compares the last two Amazon UK settlements with the
+    P&L's money lines (sales, refunds, fees, ads, VAT, reserve, payout), with timing
+    differences explained.
+
 - eBay can give a variation a new variation ID (e.g. when a listing is revised). An order with
   the new ID then didn't match the variation, even with the same SKU, and its sale went to an
   unlinked placeholder. This is why BPB-4P-OO, BPB-4P-RR and BPB-4P-RO showed no eBay sales.

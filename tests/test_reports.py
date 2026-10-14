@@ -204,15 +204,20 @@ def test_pnl_by_master_sku_with_costs_by_date(db, shop):
     assert "tax" not in {c for c, _, _ in report.breakdown[:-1]} and report.breakdown[-1][0] == "tax"
 
 
-def test_vat_excluded_from_revenue_and_refunds_only(db, shop):
+def test_vat_toggle_applies_to_revenue_and_fees_alike(db, shop):
+    assert pnl.Filters(date(2026, 9, 1), date(2026, 9, 30)).vat == "incl"  # including VAT by default
     incl = pnl.build(db, filters(vat="incl")).total
     excl = pnl.build(db, filters(vat="excl")).total
     assert excl.revenue == D("210.00") and excl.refunds == D("-10.00")  # ÷ 1.20
-    assert excl.fees == incl.fees and excl.cogs == incl.cogs
+    assert incl.referral == D("-18.00") and excl.referral == D("-15.00")  # fees too, ÷ 1.20
+    assert excl.fba == D("-20.83") and excl.storage == D("-5.00")
+    assert excl.other - incl.other == D("5.00")  # subscription £30 → £25; the £9 reimbursement unchanged
+    assert excl.ads == incl.ads and excl.cogs == incl.cogs
     company = db.get(CompanyProfile, 1)
     company.vat_registered = False
     db.commit()
-    assert pnl.build(db, filters(vat="excl")).total.revenue == incl.revenue  # not registered: nothing to exclude
+    plain = pnl.build(db, filters(vat="excl")).total  # not registered: nothing to exclude
+    assert plain.revenue == incl.revenue and plain.referral == incl.referral
 
 
 def test_group_by_amazon_sku_and_sku_filter(db, shop):
@@ -223,15 +228,15 @@ def test_group_by_amazon_sku_and_sku_filter(db, shop):
     assert [r.key for r in just_a.rows] == [f"s{shop['a'].id}"] and just_a.total.revenue == D("120.00")
 
 
-def test_account_level_costs_unallocated_or_shared_by_revenue(db, shop):
-    shared = pnl.build(db, filters(allocate="revenue"))
-    assert pnl.UNALLOCATED not in {r.key for r in shared.rows}
-    unallocated = pnl.build(db, filters())
-    assert shared.total.net.quantize(D("0.01")) == unallocated.total.net.quantize(D("0.01"))  # same total, spread out
-    rows = {r.key: r for r in shared.rows}
-    oval = rows[f"m{shop['oval'].id}"]
-    # Oval earned 180 of 252: it carries 180/252 of the £36 ads and £30 subscription.
-    assert oval.ads.quantize(D("0.01")) == (D("-36") * 180 / 252).quantize(D("0.01"))
+def test_account_level_costs_are_one_line_in_the_totals_and_waterfall(db, shop):
+    report = pnl.build(db, filters())
+    rows = {r.key: r for r in report.rows}
+    account = rows[pnl.UNALLOCATED]
+    assert account.label == "Account-level costs" and account.fees + account.ads == D("-66.00")  # £30 + £36 ads
+    assert rows[f"m{shop['oval'].id}"].ads == 0  # never shared out across SKUs
+    steps = dict(pnl.waterfall(report.total, pnl.account_level(report)))
+    assert steps["Account-level costs"] == D("-66.00")
+    assert sum(v for k, v in steps.items() if k != "Net profit") == steps["Net profit"] == report.total.net  # it adds up
 
 
 def test_estimates_for_orders_not_yet_posted(db, shop):
@@ -256,8 +261,11 @@ def test_compare_ranges_and_periods():
     assert pnl.period_range("last_month", today) == (date(2026, 9, 1), date(2026, 9, 30))
     assert pnl.period_range("ytd", today) == (date(2026, 1, 1), today)
     assert pnl.period_range("custom", today, date(2026, 5, 2), date(2026, 5, 1)) == (date(2026, 5, 1), date(2026, 5, 2))
-    assert pnl.compare_range(date(2026, 9, 1), date(2026, 9, 30), "previous") == (date(2026, 8, 2), date(2026, 8, 31))
-    assert pnl.compare_range(date(2026, 9, 1), date(2026, 9, 30), "last_year") == (date(2025, 9, 1), date(2025, 9, 30))
+    # Always the same number of days, immediately before.
+    assert pnl.compare_range(date(2026, 9, 1), date(2026, 9, 30)) == (date(2026, 8, 2), date(2026, 8, 31))
+    for start, end in ((date(2026, 9, 25), date(2026, 10, 1)), (date(2026, 2, 1), date(2026, 2, 28)), (date(2026, 1, 1), date(2026, 10, 10))):
+        first, last = pnl.compare_range(start, end)
+        assert (last - first) == (end - start) and last == start - timedelta(days=1)
     assert pnl.trend_unit(date(2026, 9, 1), date(2026, 9, 30)) == "day"
     assert pnl.trend_unit(date(2026, 1, 1), date(2026, 6, 30)) == "week"
     assert pnl.trend_unit(date(2025, 1, 1), date(2026, 6, 30)) == "month"
@@ -332,12 +340,12 @@ def test_dashboard_filters_table_and_banners(logged_in, db, shop):
     page = logged_in.get(f"/reports/amazon/profit-loss?{q}").text
     assert "data-kpis" in page and "data-pnl-table" in page and "data-fee-breakdown" in page and "data-reconciliation" in page
     assert "AMZ-LOOSE" in page and "data-no-cost" in page and "data-missing-costs" in page
-    assert "OVAL" in page and "Unallocated" in page and "£252.00" in page
+    assert "OVAL" in page and "data-account-level" in page and "Account-level costs: −£66.00" in page and "£252.00" in page
     assert "pnl-waterfall" in page and "pnl-trend" in page and "data-how" in page
-    # Grouped by Amazon SKU, one SKU selected.
-    one = logged_in.get(f"/reports/amazon/profit-loss?{q}&group=amazon&sku=s{shop['c'].id}").text
+    # One SKU chosen.
+    one = logged_in.get(f"/reports/amazon/profit-loss?{q}&sku=m{shop['round'].id}").text
     table = one.split("data-pnl-table")[1].split("</tbody>")[0]
-    assert "AMZ-ROUND" in table and "AMZ-OVAL" not in table
+    assert "ROUND" in table and "OVAL" not in table
     bad = logged_in.get("/reports/amazon/profit-loss?period=custom&start=31/02/2026&end=01/03/2026").text
     assert "isn&#39;t a real date" in bad or "isn't a real date" in bad
     detail = logged_in.get(f"/reports/amazon/profit-loss/sku/m{shop['oval'].id}?{q}")
@@ -481,16 +489,6 @@ def test_returns_never_reduce_cogs(db, shop):
     assert oval.cogs == D("65")  # all 15 units shipped, the returned one included
 
 
-def test_amazon_fees_include_vat_by_default_with_an_excluding_option(db, shop):
-    incl = pnl.build(db, filters()).total
-    assert pnl.Filters(date(2026, 9, 1), date(2026, 9, 30)).fee_vat == "incl"
-    excl = pnl.build(db, filters(fee_vat="excl")).total
-    assert incl.referral == D("-18.00") and excl.referral == D("-15.00")  # ÷ 1.20
-    assert excl.fba == D("-20.83") and excl.storage == D("-5.00")
-    assert excl.other - incl.other == D("5.00")  # subscription £30 → £25; the £9 reimbursement unchanged
-    assert excl.revenue == incl.revenue and excl.ads == incl.ads and excl.cogs == incl.cogs
-
-
 def test_manual_storage_costs_count_with_amazons(logged_in, db, shop):
     from app.models import StorageCost
 
@@ -506,7 +504,7 @@ def test_manual_storage_costs_count_with_amazons(logged_in, db, shop):
     assert ("manual_storage", "Storage costs entered by hand", D("-300.00")) in report.breakdown
     half = pnl.build(db, filters(start=date(2026, 9, 1), end=date(2026, 9, 15))).manual_storage
     assert half == D("-150.00")  # spread over the month's days
-    assert pnl.build(db, filters(marketplace="UK")).manual_storage == 0  # all marketplaces only
+    assert pnl.build(db, filters(marketplace="FR")).manual_storage == 0  # the UK account's (GBP) only
     logged_in.post("/reports/storage-costs", data={"storage_2026-09": ""})  # blank removes it
     db.expire_all()
     assert db.get(StorageCost, date(2026, 9, 1)) is None

@@ -64,7 +64,7 @@ def test_parse_lines_reads_lines_and_skips_blank_ones():
               per_carton=["50", "", ""], uk=["60", "", ""], fr=["40", "", ""]),
         {1, 2},
     )
-    assert [(p.sku_id, p.units, str(p.unit_price)) for p in parsed] == [(1, 100, "2.5"), (2, 50, "1000.25")]
+    assert [(p.sku_id, p.units, str(p.unit_price)) for p in parsed] == [(1, 100, "2.50"), (2, 50, "1000.25")]
     assert parsed[0].units_per_carton == 50 and parsed[0].split_amazon_uk == 60
     assert parsed[1].split_amazon_uk is None
 

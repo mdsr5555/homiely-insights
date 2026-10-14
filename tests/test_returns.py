@@ -133,15 +133,15 @@ def test_sync_stores_returns_matches_skus_and_replaces_the_period(db, monkeypatc
     texts = {returns.FBA_RETURNS_REPORT: FBA_REPORT, returns.FBM_RETURNS_REPORT: FBM_REPORT}
     asked = fake_reports(monkeypatch, texts)
     first, end = date(2026, 9, 1), date(2026, 10, 2)
-    assert jobs._sync_returns_range("UK", first, end) == 3
-    assert [a[1] for a in asked] == [returns.FBA_RETURNS_REPORT, returns.FBM_RETURNS_REPORT]
+    assert sum(jobs._sync_returns_range(first, end).values()) == 3  # each return once, UK's and FR's reports alike
+    assert sorted({(a[0], a[1]) for a in asked}) == sorted((m, r) for m in ("UK", "FR") for r in returns.REPORTS.values())
     db.expire_all()
     stored = {r.seller_sku: r for r in db.scalars(select(AmazonReturn))}
     assert stored["BPB-2P-O"].sku_id == orange.id  # same seller SKU
     assert stored["OTHER-SKU"].sku_id is not None  # matched by ASIN
     assert stored["FBM-1"].sku_id is None and stored["FBM-1"].channel == "fbm"
     # Synced again: replaced, not added.
-    jobs._sync_returns_range("UK", first, end)
+    jobs._sync_returns_range(first, end)
     assert db.scalar(select(func.count()).select_from(AmazonReturn)) == 3
 
 
@@ -149,12 +149,13 @@ def test_no_fbm_report_is_skipped_but_other_failures_count(db, monkeypatch):
     seed(db)
     fake_reports(monkeypatch, {returns.FBA_RETURNS_REPORT: FBA_REPORT,
                                returns.FBM_RETURNS_REPORT: RuntimeError("report ended with status FATAL")})
-    assert jobs._sync_returns_range("UK", date(2026, 9, 1), date(2026, 10, 2)) == 2
+    assert sum(jobs._sync_returns_range(date(2026, 9, 1), date(2026, 10, 2)).values()) == 2
     fake_reports(monkeypatch, {returns.FBA_RETURNS_REPORT: RuntimeError("throttled")})
     try:
-        jobs._sync_returns_range("FR", date(2026, 9, 1), date(2026, 10, 2))
+        jobs._sync_returns_range(date(2026, 9, 1), date(2026, 10, 2))
     except RuntimeError as exc:
         assert "FR FBA: throttled" in str(exc)
+        assert db.scalar(select(func.count()).select_from(AmazonReturn).where(AmazonReturn.channel == "fba")) == 2  # kept
     else:
         raise AssertionError("an FBA failure must fail the sync")
 
@@ -169,7 +170,7 @@ def test_returns_sync_covers_uk_and_fr_whatever_marketplaces_are_enabled(db, mon
     jobs._backfill_returns(12, sleep=pauses.append)
     chunks = len(jobs.day_chunks(local_today() - timedelta(days=366), local_today() + timedelta(days=1)))
     assert len(asked) == 2 * chunks * 2  # 2 marketplaces × chunks × 2 reports
-    assert len(pauses) == 2 * (chunks - 1)
+    assert len(pauses) == chunks - 1  # both marketplaces' reports are read together, chunk by chunk
 
 
 def test_returns_page_and_sku_section(logged_in, db):

@@ -713,8 +713,10 @@ Returns & Quality and Listing Health. Only **Profit & Loss** is built; the other
 they'll show. Other roles don't see Reports at all.
 
 **Profit & Loss** works from the money Amazon actually posts (the Finances API), by the day it
-was posted, in GBP (France's euros at the European Central Bank rate of that day; the rate is
-kept with every line):
+was posted, for **one account at a time, in its own currency**: Amazon UK in £, Amazon France in
+€. Only that marketplace's money is counted, never the other's. Anything posted in another
+currency, and the product costs (kept in GBP), are converted at the European Central Bank rate
+of that day.
 
 - **Revenue** = product price + shipping charges + gift wrap − promotions.
 - **Amazon fees** = referral, FBA, closing, digital services, refund admin, storage, aged
@@ -724,8 +726,8 @@ kept with every line):
 - **Ads** = Sponsored Products charges, excluding the VAT on them.
 - **Storage** = Amazon's storage and aged-inventory fees **plus the storage costs you enter
   yourselves**: under the table, **Storage costs entered by hand** has a box per month (GBP).
-  Each month's amount is spread over its days (half a month shows half), sits on the
-  Unallocated line (or is shared by revenue), and is counted only in the all-marketplaces view.
+  Each month's amount is spread over its days (half a month shows half) and sits in the Amazon
+  UK account's **Account-level costs**.
   Admins and super admins can enter them; a blank or 0 removes a month.
 - **COGS** = units sold × the product cost valid on the sale day (see Product costs). We don't
   resell returned units, so a **return never reduces COGS**: the returned unit's cost stays in
@@ -733,18 +735,29 @@ kept with every line):
 - **Net profit** = revenue − fees − refunds − ads − storage − COGS; also margin %, ROI % and
   profit per unit.
 
-Filters (all kept in the address, so a view can be bookmarked): period (last 7/30 days, this or
-last month, last 3/6/12 months, year to date, or custom DD/MM/YYYY), marketplace (UK, FR or
-all), SKUs (all, or a searchable list with pictures), group by master SKU or Amazon SKU, compare
-to the previous period or the same period last year, **VAT** excluded (the default, when the
-company is VAT-registered: revenue and refunds ÷ 1 + the VAT rate) or included, **Amazon
-  fees** including VAT (the default, as Amazon posts them) or excluding it (each fee, not
-  reimbursements, ÷ 1 + the UK VAT rate, since Amazon charges UK VAT on its fees), and
-**account-level costs** (subscription, ads, storage without SKU detail) as one **Unallocated**
-line or **shared by revenue**. You get KPI cards with the change, a waterfall (revenue → net
-profit), a revenue and profit trend, a sortable and searchable table by SKU with totals, a
-breakdown by fee type, and CSV or Excel exports of what's on screen. Click a SKU for its own
-breakdown, trend and the costs used.
+Filters are kept in the address, so a view can be bookmarked:
+
+| Filter | Choices | Default |
+|---|---|---|
+| **Account** | Amazon UK or Amazon France | Amazon UK |
+| **Period** | last 7/30 days, this or last month, last 3/6/12 months, year to date, or custom DD/MM/YYYY | last 30 days |
+| **SKUs** | all, or chosen from a searchable list with pictures | all |
+| **Compare with previous period** | on or off; always the same number of days, immediately before | on |
+| **VAT** | including (as Amazon posts it) or excluding; applied alike to revenue, refunds and Amazon's fees, at the account's VAT rate (not to reimbursements) | including |
+
+**Account-level costs** (subscription, storage without SKU detail, the storage costs entered by
+hand, other costs not tied to a SKU) are one line in the table, the totals and the waterfall.
+They're never shared out across SKUs.
+
+The page shows:
+- KPI cards with the change;
+- a waterfall (revenue → net profit);
+- a revenue and profit trend;
+- a sortable, searchable table by master SKU, with totals;
+- a breakdown by fee type;
+- CSV or Excel exports of what's on screen.
+
+Click a SKU for its own breakdown, trend and the costs used.
 
 - A SKU without a product cost is flagged in red with **Add cost**, and a banner says COGS and
   profit leave it out (it's never counted as £0 silently).
@@ -752,7 +765,12 @@ breakdown, trend and the costs used.
   price and the Product Fees API, and marked **est.** until the real figures arrive.
 - **Reconciliation**: for each settlement (Amazon's payout), the payout against every money
   line we hold for the same dates and currency (including VAT and taxes) plus reserve movements.
-  **✓ Matched** means within 5p/5c; otherwise the difference is shown.
+  **✓ Matched** means within 5p/5c; otherwise the difference is shown. For a closer look, by
+  sales, refunds, fees, advertising, VAT, reserve and payout, with the timing differences
+  explained:
+  - `docker compose exec web python -m scripts.pnl_reconcile` (the last two Amazon UK
+    settlements);
+  - `docker compose exec web python -m scripts.pnl_reconcile FR 3` (the last three for France).
 
 **Product costs** (linked from Profit & Loss): the landed cost of one unit of each master product
 in GBP, from a date, so past periods keep the cost valid then. Type costs into the table and save
@@ -766,10 +784,26 @@ Company profile**.
 
 ### Returns (admins and super admins)
 
+Returns has two tabs: **Amazon returns** and **eBay returns** (coming soon).
+
 Amazon customer returns for **UK and France** (FBA and FBM), synced every morning; France is
-included even while its stock and sales aren't shown. No buyer details are kept (no name,
-address or order number): only what came back, when, why, its condition, Amazon's status
-and the customer's comment.
+included even while its stock and sales aren't shown. No buyer details are kept (no name or
+address): only what came back, when, why, its condition, Amazon's status and the customer's
+comment. The order number itself isn't kept either, only a one-way key of it.
+
+**Each return is under its own order's marketplace.** With the unified EU account, Amazon's UK
+and France returns reports both list every return. The sync reads both and stores each return
+once, under the marketplace its order was placed on, which the sales sync records from the
+orders report's sales channel. Where the order isn't known, it uses the FBM report's currency,
+or the only marketplace whose report listed it, or else UK.
+
+Returns stored before this fix were under both marketplaces, so UK and France showed the same
+figures. Fix them once (about an hour; it prints the rows per marketplace before and after, and
+the copies removed):
+
+```
+docker compose exec worker python -m scripts.fix_returns
+```
 
 - **Summary cards** (Amazon UK, Amazon FR): units returned in the last 7, 30 and 90 days, and
   the **return rate**: units returned ÷ units sold in the same period. A marketplace whose

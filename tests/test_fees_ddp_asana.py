@@ -45,7 +45,7 @@ def test_fees_add_to_the_order_total_deposit_and_balance(logged_in, db):
     order = start_order(logged_in, db, [(orange, 100)])
     submit = f"/orders/{order.id}/submit"
     html = logged_in.get(submit).text
-    assert 'name="labelling_fee" value="0"' in html and 'name="platform_fee" value="0"' in html
+    assert 'name="labelling_fee" value="0.00"' in html and 'name="platform_fee" value="0.00"' in html
     assert "Rarely used" not in html and "Platform fee" in html
 
     for fields, message in [
@@ -68,7 +68,7 @@ def test_fees_add_to_the_order_total_deposit_and_balance(logged_in, db):
 
     page = unescape(logged_in.get(f"/orders/{order.id}").text)
     for text in ["Labelling fee", "$25.00", "Platform fee", "$12.50", "$287.50", "$86.25", "$201.25",
-                 "Labelling fee: 0 → 25", "Platform fee: 0 → 12.5"]:
+                 "Labelling fee: 0.00 → 25.00", "Platform fee: 0.00 → 12.50"]:
         assert text in page, text
 
 
@@ -305,7 +305,7 @@ def test_one_asana_task_follows_the_order_to_completion(logged_in, db, asana_on)
         supplier, [(orange, 100, "2.5")], lead_time_days="57", labelling_fee="10"))
     [comment] = asana_on.comments()
     for text in ["PO-2026-001 submitted and now in production (by Olivia Owner).", "Supplier: Ningbo Bags",
-                 "Incoterm: FOB", "- BPB-2P-O × 100 at $2.5 = $250.00", "Labelling fee: $10.00",
+                 "Incoterm: FOB", "- BPB-2P-O × 100 at $2.50 = $250.00", "Labelling fee: $10.00",
                  "Total: $260.00 (USD)", "Expected ready: 01/12/2026", f"/orders/{order.id}"]:
         assert text in comment, text
     [update] = calls(asana_on, "PUT /tasks/task99")
