@@ -92,7 +92,6 @@ from app.services.tags import option as supplier_option
 from app.services.tags import picker_options, tags_with_counts
 from app.services.shipments import (
     SHIPPABLE_ORDER_STATUSES,
-    all_received,
     arrival_note,
     default_eta,
     reverse_order_storage,
@@ -997,9 +996,8 @@ def order_page(order_id: int, request: Request, db: Session = Depends(get_db), u
             ),
             # DDP: the supplier delivers, so there are no shipments to create.
             "can_ship": order.status in SHIPPABLE_ORDER_STATUSES and not order.is_ddp and order.remaining_units > 0,
-            "all_received": order.status == "ready_for_shipment" and (
-                order.ddp_all_received if order.is_ddp else all_received(order)
-            ),
+            # Every unit planned on shipments (DDP: destinations): it can be completed.
+            "all_planned": order.status == "ready_for_shipment" and not completion_problems(order),
             "can_receive_ddp": can(user, "orders.submit") and order.status in ("ready_for_shipment", "completed"),
             # An order moved on with "Override for testing" may lack a supplier etc.: no agreement then.
             # The Supplier Agreement panel: EXW / FOB orders in production or later.
@@ -1010,7 +1008,7 @@ def order_page(order_id: int, request: Request, db: Session = Depends(get_db), u
             "agreement_files": [a for a in order.attachments if a.filename.startswith(agreement.TITLE)],
             "company_missing": missing_labels(company),
             "can_override": can(user, "orders.status_override"),
-            # Mark as completed: only when every unit is on a shipment / destination, all received.
+            # Mark as completed: only when every unit is on a shipment / delivery destination.
             "completion_problems": completion_problems(order) if order.status == "ready_for_shipment" else [],
             "show_completion_problems": request.query_params.get("completion_check") == "1",
             "can_shortfall": can(user, "orders.complete_shortfall") and order.status == "ready_for_shipment",
@@ -1033,7 +1031,7 @@ def _action(request: Request, db: Session, order_id: int, action: str, user: Use
     order = _get_order(db, order_id)
     old = order.status
     if action == "complete" and order.status == "ready_for_shipment":
-        # Every ordered unit must be on a shipment / delivery destination, all received.
+        # Every ordered unit must be on a shipment / delivery destination (receiving isn't needed).
         problems = completion_problems(order)
         if problems:
             flash(request, f"{order.po_number} can't be completed yet: " + "; ".join(p.text for p in problems) + ".", "error")

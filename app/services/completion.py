@@ -1,11 +1,11 @@
 """When an order may be marked completed (PLAN.md section 6).
 
-Every SKU's ordered units must be accounted for: on shipment legs (EXW / FOB) or on delivery
-destinations (DDP), and every one of those must have been received. Otherwise Mark as
-completed is refused, with a list of what's missing and where to fix it. For a genuine short
-delivery, admins can "Complete with shortfall" with a reason: the units never shipped or
-received are recorded per SKU, and the order completes (completed orders count nowhere in
-Production or Transit).
+An order in Ready for shipment can be completed once every SKU's ordered units are planned:
+on shipment destinations (EXW / FOB) or delivery destinations (DDP). Receiving isn't needed
+(it's tracked on the shipments). Otherwise Mark as completed is refused, with a list of what's
+missing and where to fix it. For a genuine short delivery, admins can "Complete with shortfall"
+with a reason: the units never shipped or received are recorded per SKU, and the order
+completes (completed orders count nowhere in Production or Transit).
 """
 import json
 from collections import defaultdict
@@ -42,11 +42,6 @@ def completion_problems(order: PurchaseOrder) -> list[Problem]:
                     f"{names[sku_id]}: {units - placed[sku_id]:,} units not on any delivery destination",
                     f"/orders/{order.id}/edit", "Edit delivery destinations",
                 ))
-        for destination in order.ddp_destinations:
-            if not destination.received:
-                problems.append(Problem(
-                    f"{destination.destination_label} delivery not yet received", f"/orders/{order.id}#deliveries", "Mark received",
-                ))
         return problems
     shipped = shipped_by_sku(order)
     for sku_id, units in ordered.items():
@@ -55,15 +50,6 @@ def completion_problems(order: PurchaseOrder) -> list[Problem]:
                 f"{names[sku_id]}: {units - shipped.get(sku_id, 0):,} units not on any shipment",
                 f"/shipments/new?order_id={order.id}", "Create shipment",
             ))
-    for shipment in order.shipments:
-        if shipment.status == "cancelled":
-            continue
-        for leg in shipment.legs:
-            if leg.status != "received":
-                problems.append(Problem(
-                    f"{shipment.shipment_number} → {leg.destination_label} not yet received",
-                    f"/shipments/{shipment.id}#leg-{leg.id}", "Open shipment",
-                ))
     return problems
 
 

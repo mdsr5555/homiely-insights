@@ -96,7 +96,7 @@
 
 {% if completion_problems and can_work and show_completion_problems %}
 <div class="mb-4 rounded-lg px-4 py-3 text-sm bg-amber-50 text-amber-900 border border-amber-200" id="completion-problems">
-  <p class="font-medium">Can't be completed yet: every unit must be on {{ 'a delivery destination' if order.is_ddp else 'a shipment' }}, and all of them received.</p>
+  <p class="font-medium">Can't be completed yet: every unit must be on {{ 'a delivery destination' if order.is_ddp else 'a shipment destination' }}.</p>
   <ul class="mt-1 grid gap-0.5">
     {% for p in completion_problems %}
     <li>{{ p.text }}{% if p.link %} · <a href="{{ p.link }}" class="underline">{{ p.action }}</a>{% endif %}</li>
@@ -117,9 +117,9 @@
   <p class="mt-1 whitespace-pre-line">Reason: {{ order.shortfall_reason }}</p>
 </div>
 {% endif %}
-{% if all_received %}
-<div class="mb-4 rounded-lg px-4 py-3 text-sm bg-emerald-50 text-emerald-900 border border-emerald-200">
-  ✓ {% if order.is_ddp %}Every delivery destination has been received.{% else %}Every unit has been shipped and every destination of every shipment is received.{% endif %}{% if can_work %} Time to <strong class="font-medium">Mark as completed</strong>.{% endif %}
+{% if all_planned %}
+<div class="mb-4 rounded-lg px-4 py-3 text-sm bg-emerald-50 text-emerald-900 border border-emerald-200" data-all-planned>
+  ✓ {% if order.is_ddp %}Every unit is on a delivery destination.{% else %}Every unit is planned on a shipment destination.{% endif %}{% if can_work %} It can be <strong class="font-medium">marked as completed</strong> now; receiving carries on on the {{ 'deliveries' if order.is_ddp else 'shipments' }}.{% endif %}
 </div>
 {% endif %}
 
