@@ -6,6 +6,18 @@
 {% set input = "block w-full min-w-0 h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-base sm:text-sm" %}
 <a href="/reports/amazon/profit-loss" class="text-sm text-slate-500 hover:underline">← Profit &amp; Loss</a>
 <h1 class="text-2xl font-semibold mt-2 mb-1">Product costs</h1>
+<div class="mb-4 rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm max-w-3xl" data-landed-option>
+  {% if can(me, 'product_cost.edit') %}
+  <form method="post" action="/products/cost/settings" class="flex flex-wrap items-center gap-3">
+    <input type="hidden" name="back" value="/reports/product-costs">
+    <label class="flex items-center gap-2"><input type="hidden" name="landed_costs_in_pnl" value="no">
+      <input type="checkbox" name="landed_costs_in_pnl" value="yes" {{ 'checked' if landed_in_pnl }} class="w-4 h-4 accent-emerald-600">
+      Use landed costs automatically</label>
+    <button class="rounded-lg border border-slate-300 px-3 py-1.5 hover:bg-slate-50">Save</button>
+  </form>
+  {% else %}<p>Landed costs used automatically: <strong class="font-medium">{{ 'on' if landed_in_pnl else 'off' }}</strong>.</p>{% endif %}
+  <p class="text-xs text-slate-500 mt-1">When on, Amazon UK's Profit &amp; Loss uses each SKU's Amazon UK landed cost (Products → Product cost) and Amazon France's its Amazon FR one, each from its shipment's date, in GBP at the ECB rate on that date. A cost entered here always wins.</p>
+</div>
 <p class="text-sm text-slate-500 mb-4 max-w-3xl">The landed cost of one unit of each master product in GBP (product, shipping, duty and fees to get it into Amazon), from a date. The Profit &amp; Loss uses the cost valid on each sale's day, so a new cost never changes past periods. Amazon SKUs use their master product's cost through the catalogue links.</p>
 
 <div class="flex flex-wrap items-center gap-2 mb-4">

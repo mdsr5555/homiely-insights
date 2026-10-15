@@ -1,5 +1,229 @@
 # Changelog
 
+## v0.6.0 (15 October 2026)
+
+**Upgrade notes (rehearsed on a copy of production, 15 October):** migration 0047 rounds money to
+the cent. In production that changes one order: PO-2026-008's line priced $4.3499 becomes $4.35,
+so its total goes from $2,174.99 to $2,175.00 and its balance from $1,304.99 to $1,305.00
+(accepted). PO-2026-004's target price 2.569 becomes 2.57 (no total changes). Migration 0046
+moves 194 eBay sale lines from 4 placeholders to their listing variations (BPB-4P-OO, BPB-4P-RO,
+BPB-4P-RR, BPB-2P-O), so those products' eBay figures include them. Migration 0048 leaves
+SH-2026-001 (mixed rug cartons) without a packing list: enter its carton types once (Edit); its
+totals are unchanged, and its landed costs complete once that's done.
+
+- **Upgrading from v0.5.1 with shipments works:** migration 0048 (packing lists) converted
+  shipments with today's models, which by now read a table (shipment_carton_items, 0049) and
+  columns (misc charges, 0050) that don't exist yet at 0048. It failed on any database with
+  shipments (GitHub's check upgrades an empty one; dev was upgraded one step at a time). It now
+  leaves out what doesn't exist yet. Found by rehearsing v0.5.1 -> v0.6.0 on PostgreSQL with data.
+- **scripts/release_reconcile.py** (read-only), for releases: `snapshot` (every order and
+  shipment with its totals, counts, the Amazon catalogue links; no personal data) before the
+  upgrade, `compare` after it (what matches, what changed, the shipments without a packing list,
+  the landed costs and what's missing; exit 1 if a total differs), and `checklist` (real orders
+  and shipments to open, with the figures their pages should show). One file that runs with the
+  old or the new code. See docs/RELEASE-v0.6.0.md.
+
+- **Products → Product cost** (new tab): the landed unit cost of each SKU per destination and
+  shipment, read-only, worked out from the orders and shipments.
+  - **What it adds up:** inventory, manufacturer commission and misc charges, supplier →
+    forwarder and forwarder → destination shipping, shipping commission, destination misc
+    charges, and the card processing fee (a fixed 3%).
+  - **Several SKUs at one destination:** shared by each SKU's part of the chargeable weight
+    (mixed cartons by units inside).
+  - **The page:** one group per SKU code (picture, SKU and title once, even when the code is on
+    more than one SKU record, e.g. the Amazon listing's and the catalogue's own), a row per destination with
+    the latest cost, its date, PO and shipment, the change against the previous order (↑ / ↓ %)
+    and the number of earlier entries. The arrow opens that destination's history, newest first.
+    Search as you type and a destination filter. Fits a phone (360 px) with no sideways
+    scrolling.
+  - **Breakdown pop-up** like the costing spreadsheet. Every amount, weight and rate per kg
+    shows 2 decimals; the sums keep full precision and only the display is rounded.
+    "Incomplete: missing …" replaces a wrong number.
+  - **GBP at today's ECB rate**, display only: "≈ £4.86", with the rate and its date. The worker
+    fetches USD → GBP once a day, in every environment (sync_usd_rates, with the other ECB
+    rates); without a rate the page shows USD only.
+  - **Checked against the Garden Edging example:** $6.11 / $6.45 / $7.19.
+- **Product cost permissions:**
+  - `product_cost.view`: inventory manager, admin, super admin.
+  - `product_cost.edit`: super admin (using landed costs in P&L). Nothing on the tab itself
+    is editable: no settings box, no exchange rates to enter.
+  - Inventory managers now see Products, with only this tab. Master, eBay and Amazon products
+    are unchanged.
+- **Profit & Loss:** an option, "use landed costs automatically" (Reports → Product costs).
+  With it on, each Amazon account uses its destination's landed cost from the shipment date,
+  converted at the ECB rate on that date. A manual cost always wins.
+- **Shipments:** each destination has a Miscellaneous charges switch (amount in USD, what it's
+  for). It's counted in the freight totals and the summary, and shown in the activity log, Asana
+  and the agreement (only when present). Migration 0050. (Its `shipments.usd_to_gbp` and
+  `company_profile.card_fee_percent` are no longer used: GBP comes from the ECB and the card fee
+  is fixed. A later release can drop them.)
+- **Freight Forwarder Agreement:**
+  - Goods (2.3) and Delivery Addresses (2.8) removed; the clauses renumber.
+  - Cartons per destination is now one subsection per destination, with its cartons table, its
+    address (FBA shipment ID / FC code for Amazon) and its misc charges, if any.
+- **Orders:** a Ready for shipment order can be completed once every unit is planned on
+  shipment (or DDP) destinations; receiving is no longer required. Complete with shortfall
+  stays for genuine shortfalls. The Asana task completes at the same moment.
+
+- **Shipment form:**
+  - **Look:** the same as the order's Move to production form (cards, plain section titles,
+    fields, buttons); the numbered badges are gone.
+  - **Summary:** at the bottom of Carton distribution (carton types, cartons, units per SKU "of"
+    the units in this shipment, gross weight, CBM). The chargeable weight is shown with each
+    destination and in the Freight cost and payment summary. The bar at the top is gone.
+  - **Errors only on Save:** while typing, hints are neutral ("140 of 150", "15 of 37 left").
+    Save lists every problem at the top, each linking to its field; a field filled in wrongly
+    says so when you leave it.
+  - **Fixed:** "N cartons of type A not yet allocated" stayed after the cartons were allocated.
+    It was a browser validity message on the carton type's own field, which was only cleared
+    when that same field changed. The packing checks now run on Save, and their list rebuilds
+    on every change after that.
+- **Mixed cartons:** a carton type's SKU can be **Mixed SKUs**, with what one carton holds
+  (SKU and units, + Add SKU), e.g. "C · Mixed (10× RUG-FF-WH-L + 10× RUG-FF-GR-L) · 40×40×60".
+  - Each SKU's units count towards its total and each destination's units.
+  - They're shown on the shipment page, in the Freight Forwarder Agreement's packing list, in
+    Asana and in the activity log.
+  - Migration 0049 (shipment_carton_items).
+
+- **The New / Edit shipment form is built around a carton packing list.** Five numbered
+  sections: 1 Basics, 2 Transport, 3 Carton distribution, 4 Destinations, 5 Freight cost and
+  payment. A summary bar (cartons, units, gross weight, CBM, chargeable weight) stays in view on
+  a desktop and folds on a phone.
+  - **Carton distribution:** one row per carton type (SKU, L × W × H, kg per carton, cartons,
+    units per carton; the units are worked out), labelled like `A · BPB-2P-R · 40×40×60 · 20/ctn`.
+    A summary shows the types, cartons, units per SKU, weight and CBM. Each SKU's packed units
+    must equal its units in this shipment, shown live ("750 of 750 ✓"); saving waits until they
+    do.
+  - **Destinations:** the per-destination units and carton sizes are replaced by Contents rows
+    (a carton type and its cartons, "15 of 37 left" live, + Add content). Over-allocation is
+    blocked, and every carton must be allocated.
+  - **From the contents:** each destination's units per SKU, weights, CBM, volumetric and
+    chargeable weight. Transit, receiving, the shipment page, Asana and the activity log read
+    the same units as before.
+  - **Freight Forwarder Agreement:** a packing list table (per carton type) and a table of
+    cartons per destination.
+  - **The Alibaba link** moved to Basics.
+  - **Migration 0048** converts existing shipments, totals unchanged, where it can be told
+    without guessing, and lists the rest (`python -m scripts.shipment_packing`).
+- **Orders:** the Alibaba link is in the first section (supplier, order date, currency) on Move
+  to production and Edit.
+- **Weights in kg have exactly 2 decimals everywhere:**
+  - carton weight, totals, volumetric, chargeable and agreed weight;
+  - on forms, pages, the summary bar, agreements, Asana and the activity log.
+
+  Weight inputs step by 0.01 and round when saved, and totals are sums of the rounded values.
+  CBM keeps 3 decimals.
+
+- Returns has two tabs: Amazon returns (everything that was on Returns) and eBay returns
+  (coming soon).
+- Amazon returns: the UK and France sections showed the same figures. With the unified EU
+  account both returns reports list every return, and each was stored under the marketplace it
+  was requested for, so every return was stored twice, once under UK and once under France.
+  - Each return is now stored once, under its own order's marketplace. The sales sync keeps
+    which marketplace each order was placed on (a one-way key, never the order number).
+  - Where the order isn't known: the FBM report's currency, else the only marketplace whose
+    report had it, else UK. How each return's marketplace was decided is stored.
+  - `python -m scripts.fix_returns` fixes the existing rows and prints UK / France before and
+    after, and the copies removed. Migration 0047.
+- Orders and Shipments: every price, cost, fee and total has exactly 2 decimals, on forms,
+  pages, lists, the agreements, Asana comments and the activity log.
+  - Money inputs step by 0.01, and amounts are rounded to the cent when saved. Unit prices,
+    target prices and freight rates already stored are rounded too (migration 0047).
+  - Totals are sums of the rounded lines.
+  - CBM keeps 3 decimals, weights 2, and units are whole numbers.
+- An Alibaba link (optional, https:// only):
+  - on the order: Move to production, and editable later;
+  - on the shipment: pre-filled from the order's link.
+
+  It's shown as "Open on Alibaba" (in a new tab), and included in the Asana comments and the
+  activity log.
+- Shipments: Freight payment (Not paid yet / Paid). When Paid, a Freight paid on date
+  (DD/MM/YYYY) is required. It can't be before the shipment was created or before the order
+  date. It's shown on the shipment page and in the activity log and Asana.
+- Profit & Loss, simpler:
+  - **Filters:**
+    - Account (Amazon UK, the default, or Amazon France), each in its own currency: £ or €.
+      Product costs are converted to € for France.
+    - Period (last 30 days by default) and SKUs (all, or chosen).
+    - Compare with the previous period, on or off: always the same number of days, immediately
+      before.
+    - VAT, including (the default) or excluding: revenue, refunds and fees alike.
+  - **Removed:** Group by, the Amazon fees dropdown and the account-level costs dropdown.
+  - **Account-level costs** are one line in the totals and the waterfall, never shared out
+    across SKUs.
+  - **UK and France stay apart:** only the account's own marketplace's money is counted.
+  - `python -m scripts.pnl_reconcile` compares the last two Amazon UK settlements with the
+    P&L's money lines (sales, refunds, fees, ads, VAT, reserve, payout), with timing
+    differences explained.
+
+- eBay can give a variation a new variation ID (e.g. when a listing is revised). An order with
+  the new ID then didn't match the variation, even with the same SKU, and its sale went to an
+  unlinked placeholder. This is why BPB-4P-OO, BPB-4P-RR and BPB-4P-RO showed no eBay sales.
+  - New orders now match by SKU, or by specifics, whatever the ID.
+  - Migration 0046 moves sales already on such placeholders to the listing variation with the
+    same SKU, without calling eBay. It also runs after each listings sync.
+  - A placeholder's link moves with its sales, unless it disagrees with the variation's link;
+    those are listed instead.
+- The sales diagnostic is shorter:
+  - one line per period;
+  - each of the product's order lines listed once;
+  - sales of the listing's other products, and copies on a replaced connection, are only
+    counted, not listed.
+
+- The same eBay seller connected twice (on dev: the connection copied from production, then a
+  new connection instead of Reconnect) counted its sales twice. Now:
+  - an eBay order counts once, whichever connections imported it;
+  - `python -m scripts.ebay_accounts` lists the connections and spots the same seller twice;
+    `--merge OLD --into NEW` (a dry run; `--yes` to do it) moves the old one's links and any
+    orders only it has to the one kept, and marks it replaced: kept, never synced or counted;
+  - a second connection of the same seller can't sync (it says to Reconnect or combine);
+  - eBay setup makes Reconnect the obvious choice.
+- A product's page shows each listing once: an eBay listing under two connections, or an Amazon
+  listing recorded with and without a region (older Amazon data). An Amazon listing without a
+  region says "region unknown" (it said "Amazon UK").
+
+- Products has three tabs: Master products (with Add product), eBay products and Amazon
+  products. Amazon products (formerly Review links) lists Amazon listings only, opens on
+  Unmapped and searches as you type (no marketplace filter, no Apply button). The CSV import
+  of marketplace listings is gone. The mapping actions and the "Amazon SKUs without a listing"
+  panel stay. eBay products opens on Unlinked and keeps its filters and Sync buttons.
+- One place for each marketplace's links (audit F5). eBay links are the eBay variations' links,
+  read and written by the eBay tab, a product's page, Stock, Reports and the sales figures.
+  BPB-4P-OO showed as linked on the eBay tab but not on its page; that can't happen now.
+  Migration 0045 moves the product pages' older eBay links into them without losing any,
+  including items whose variations sell different products (e.g. 376346832042: BPB-2P-R and
+  BPB-4P-OO). It prints the counts before and after, and lists conflicts and links waiting for
+  an eBay sync rather than guessing; those are kept and moved after the next listings sync.
+  `python -m scripts.ebay_links` shows the report again.
+- A product's page lists every linked listing, each with a link to it and Unlink:
+  - Amazon: seller SKU, ASIN, FBA/FBM, marketplace.
+  - eBay: item ID, variation, title, active or ended.
+
+  Link eBay there searches the synced eBay listings.
+- eBay sales missing from Stock (e.g. BPB-4P-OO's sale in the last 7 days). eBay's listing data
+  doesn't say which variation an order line is when the variations have no SKU, so the sale
+  went to an unlinked placeholder variation. Order lines are now matched by their variation
+  specifics, which eBay sends with each line and the privacy whitelist now keeps (Colour,
+  Pack...: not buyer data). A placeholder's link moves to the variation an order reveals.
+- Two rules no longer hide eBay figures:
+  - An older sales sync: figures run to the last sync, with a note.
+  - A refund or cancellation still to confirm: counted as sold, with a note.
+- `python -m scripts.ebay_sales_diagnostic <master SKU>` shows, for 7D / 30D / 3M / 6M / 1Y,
+  every eBay order line counted or left out and why. `--reread` re-reads the last 400 days of
+  eBay orders, so older sales move off placeholders. It's one manual sync, under the same
+  one-at-a-time and 10-minute rules.
+
+- Dev shares production's eBay keyset (eBay allows one production keyset): the rule refusing a
+  production keyset outside production is gone. Dev keeps its own RuName, EBAY_TOKEN_KEY and OAuth
+  tokens; connecting or disconnecting dev doesn't touch production's connection.
+- Dev never syncs on a schedule, whatever SYNC_ENABLED / EBAY_SYNC_ENABLED say: only the Sync
+  buttons. Production's schedules are unchanged.
+- Manual syncs: Settings -> Amazon sync has Sync buttons for Amazon inventory, sales, listings,
+  returns and finances (where schedules are off); Products -> eBay keeps Sync Listings / Sync
+  Sales. One sync at a time (a database lock stops double clicks and overlaps, Amazon or eBay),
+  each kind at most once every 10 minutes (MANUAL_SYNC_MIN_MINUTES); progress, result, rows and
+  the API calls used are shown. Migration 0044 (manual_syncs).
+
 ## v0.5.1 (11 October 2026)
 
 - eBay figures are no longer hidden by unlinked listings: a product linked to eBay shows its

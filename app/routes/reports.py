@@ -65,17 +65,13 @@ def read_filters(request: Request) -> tuple[pnl.Filters, dict, list[str]]:
     choice = lambda name, allowed, default: q.get(name) if q.get(name) in allowed else default  # noqa: E731
     filters = pnl.Filters(
         start=first, end=last,
-        marketplace=choice("marketplace", ("UK", "FR", "all"), "all"),
+        marketplace=choice("marketplace", tuple(pnl.ACCOUNTS), "UK"),
         skus=tuple(dict.fromkeys(s for s in q.getlist("sku") if s)),
-        group=choice("group", ("master", "amazon"), "master"),
-        compare=choice("compare", ("previous", "last_year"), "previous"),
-        vat=choice("vat", ("excl", "incl"), "excl"),
-        allocate=choice("allocate", ("unallocated", "revenue"), "unallocated"),
-        fee_vat=choice("fee_vat", ("incl", "excl"), "incl"),
+        compare=q.get("compare", "on") != "off",
+        vat=choice("vat", ("incl", "excl"), "incl"),
     )
     values = {"period": period, "start": dates.fmt(first), "end": dates.fmt(last), "marketplace": filters.marketplace,
-              "group": filters.group, "compare": filters.compare, "vat": filters.vat, "allocate": filters.allocate,
-              "fee_vat": filters.fee_vat, "sku": list(filters.skus)}
+              "compare": "on" if filters.compare else "off", "vat": filters.vat, "sku": list(filters.skus)}
     return filters, values, errors
 
 
@@ -97,15 +93,19 @@ def amazon_tab(tab: str, request: Request, db: Session = Depends(get_db)):
         return templates.TemplateResponse(request, "reports_amazon.html", context)
     filters, values, errors = read_filters(request)
     report = pnl.build(db, filters)
-    comparison_range = pnl.compare_range(filters.start, filters.end, filters.compare)
-    comparison = pnl.build(db, replace(filters, start=comparison_range[0], end=comparison_range[1]), detail=False)
+    comparison_range = pnl.compare_range(filters.start, filters.end)
+    comparison = (pnl.build(db, replace(filters, start=comparison_range[0], end=comparison_range[1]), detail=False)
+                  if filters.compare else None)
+    account = pnl.account_level(report)
     # Everything the SKU picker can offer: every row of the period, whatever is selected.
     all_rows = pnl.build(db, replace(filters, skus=()), detail=False).rows
     company = db.get(CompanyProfile, 1)
     context.update({
         "report": report, "comparison": comparison, "comparison_range": comparison_range,
-        "kpis": pnl.kpis(report, comparison), "waterfall": pnl.waterfall(report.total),
-        "chart": {"waterfall": [[label, float(value)] for label, value in pnl.waterfall(report.total)],
+        "kpis": pnl.kpis(report, comparison), "waterfall": pnl.waterfall(report.total, account),
+        "account_costs": sum(account, Decimal("0")), "accounts": pnl.ACCOUNTS,
+        "currency": filters.currency, "currency_symbol": filters.symbol,
+        "chart": {"waterfall": [[label, float(value)] for label, value in pnl.waterfall(report.total, account)],
                   "trend": [[label, float(revenue), float(net)] for label, revenue, net in report.trend]},
         "reconciliation": pnl.reconcile(db, filters.start, filters.end, filters.marketplace),
         "last_synced": pnl.last_synced(db), "v": values, "errors": errors, "periods": pnl.PERIODS,
@@ -179,6 +179,7 @@ def sku_detail(key: str, request: Request, db: Session = Depends(get_db)):
     single = pnl.build(db, replace(filters, skus=(key,)))
     return templates.TemplateResponse(request, "reports_pnl_sku.html", {
         "row": row, "report": single, "v": values, "query": query_string(values), "errors": errors,
+        "currency_symbol": filters.symbol,
         "costs": single.costs_used.get(key, []), "tabs": AMAZON_TABS, "tab": "profit-loss",
         "chart": [[label, float(revenue), float(net)] for label, revenue, net in single.trend],
     })
@@ -213,8 +214,8 @@ def export(kind: str, request: Request, db: Session = Depends(get_db)):
         out = io.StringIO()
         writer = csv.writer(out)
         writer.writerow([f"Amazon Profit & Loss, {dates.fmt(filters.start)} to {dates.fmt(filters.end)}, "
-                         f"marketplace {filters.marketplace}, GBP, VAT {'excluded' if filters.vat == 'excl' else 'included'}, "
-                         f"Amazon fees {'excluding' if filters.fee_vat == 'excl' else 'including'} VAT"])
+                         f"{pnl.ACCOUNTS[filters.marketplace]}, {filters.currency}, "
+                         f"{'excluding' if filters.vat == 'excl' else 'including'} VAT (revenue and fees)"])
         writer.writerow(header)
         for line in export_rows(report):
             writer.writerow(["" if v is None else v for v in line])
@@ -226,7 +227,7 @@ def export(kind: str, request: Request, db: Session = Depends(get_db)):
     book = Workbook()
     sheet = book.active
     sheet.title = "P&L by SKU"
-    sheet.append([f"Amazon Profit & Loss, {dates.fmt(filters.start)} to {dates.fmt(filters.end)} (GBP)"])
+    sheet.append([f"Amazon Profit & Loss, {pnl.ACCOUNTS[filters.marketplace]}, {dates.fmt(filters.start)} to {dates.fmt(filters.end)} ({filters.currency})"])
     sheet.append(header)
     for cell in sheet[2]:
         cell.font = Font(bold=True)
@@ -235,7 +236,7 @@ def export(kind: str, request: Request, db: Session = Depends(get_db)):
     for cell in sheet[sheet.max_row]:
         cell.font = Font(bold=True)
     fees = book.create_sheet("Fee breakdown")
-    fees.append(["Category", "Amount (GBP)"])
+    fees.append(["Category", f"Amount ({filters.currency})"])
     for _, label, amount in report.breakdown:
         fees.append([label, round(float(amount), 2)])
     out = io.BytesIO()
@@ -259,6 +260,7 @@ def costs_page(request: Request, q: str = "", db: Session = Depends(get_db)):
         "variants": variants, "book": book, "today": today, "q": q, "hints": product_costs.latest_po_prices(db),
         "current": {v.id: book.entry(v.id, today) for v in variants},
         "upcoming": {v.id: [c for c in book.history(v.id) if c.effective_from > today] for v in variants},
+        "landed_in_pnl": bool(getattr(db.get(CompanyProfile, 1), "landed_costs_in_pnl", False)),
     })
 
 

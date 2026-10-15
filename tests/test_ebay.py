@@ -97,7 +97,8 @@ def test_listing_variations_no_sku_idempotent_and_manual(db,configured,logged_in
         assert logged_in.post(f'/ebay/variations/{variation.id}/map',data={'product_id':p.id},follow_redirects=False).status_code==303
     assert 'Variations' in logged_in.get('/ebay?linked=yes').text
     assert 'MASTER' in logged_in.get('/catalogue?marketplace=ebay').text
-    assert 'Item 123' in logged_in.get(f'/catalogue/{p.id}').text
+    detail=logged_in.get(f'/catalogue/{p.id}').text  # the product page reads the same links
+    assert detail.count('data-ebay-link=')==2 and '>123</a>' in detail and 'Colour: Red' in detail
     variation=db.scalar(select(EbayVariation))
     assert logged_in.post(f'/ebay/variations/{variation.id}/map',data={'product_id':''}).status_code==400
     assert logged_in.post(f'/ebay/variations/{variation.id}/map',data={'product_id':'','reason':'Wrong product'},follow_redirects=False).status_code==303
@@ -119,7 +120,8 @@ def test_ambiguous_money_refund_reconciliation_and_new_evidence(db,configured,lo
     data['lineItems'][0]['refunds']=[dict(refundId='R1',amount={'value':'5.00','currency':'GBP'})]
     ebay.import_order(db,a,data);db.commit()
     line=db.scalar(select(EbayOrderLine));assert line.ambiguous
-    totals,warning=ebay.sales(db,[p.id],datetime.now(UTC).date(),[30]);assert totals[p.id][30] is None and 'reconciliation' in warning
+    # Counted as sold until confirmed (it no longer hides the product's figures), with a note.
+    totals,warning=ebay.sales(db,[p.id],datetime.now(UTC).date(),[30]);assert totals[p.id][30]==10 and 'refund or cancellation to confirm' in warning
     assert logged_in.post(f'/ebay/lines/{line.id}/reconcile',data=dict(cancelled=2,refunded=1,reason='Seller confirms disjoint unit counts'),follow_redirects=False).status_code==303
     db.expire_all();line=db.get(EbayOrderLine,line.id);assert line.net==7 and not line.ambiguous
     ebay.import_order(db,a,data);db.commit();assert line.net==7 and not line.ambiguous
@@ -173,7 +175,7 @@ def test_backfill_incremental_failure_checkpoint_and_replay(db,configured):
         def orders(self,*args,**kwargs):raise ebay.EbayError('Temporary failure.')
     run=EbaySyncRun(account_id=a.id,kind='sales');db.add(run);db.commit()
     assert not ebay.sync(db,run,Fail())
-    assert run.status=='failed' and a.sales_synced_at==old
+    assert run.status=='failed' and ebay.utc(a.sales_synced_at)==ebay.utc(old)  # not advanced (SQLite drops the zone on reload)
 
 def test_listing_api_pagination_variations_and_transient_retry(db,configured,monkeypatch):
     a=account(db);client=ebay.Client(db,a);responses=[]
@@ -276,16 +278,16 @@ def test_active_page_counts_listings_separately_and_preserves_history(db,configu
     page=logged_in.get('/ebay').text
     assert '49 active listings &middot; 97 variations' in page
     assert 'Historical tape' not in page and 'removed variation' not in page
-    history=logged_in.get('/ebay?status=history').text
+    history=logged_in.get('/ebay?status=history&linked=').text
     assert '2 listings &middot; 2 variations' in history and 'Historical tape' in history
-    assert '50 listings &middot; 99 variations' in logged_in.get('/ebay?status=').text
+    assert '50 listings &middot; 99 variations' in logged_in.get('/ebay?status=&linked=').text
     assert '1 listings &middot; 1 variations' in logged_in.get('/ebay?status=history&linked=yes').text
     assert '1 active listings &middot; 2 variations' in logged_in.get('/ebay?q=1001').text
     assert '49 active listings &middot; 97 variations' in logged_in.get('/ebay?page=2').text
     assert variants[0].mapping.product_id==p.id and listing.synced_at is None
     assert db.scalar(select(func.count()).select_from(EbayVariation))==99
     unlinked=ebay.unlinked(db,datetime.now(UTC).date())['listings']
-    assert 'Active variations: 0 linked by eBay mapping' in page and f'{unlinked} unlinked</a>' in page and unlinked>=97
+    assert 'Active variations: 0 linked' in page and f'{unlinked} unlinked</a>' in page and unlinked>=97
 
 def test_dev_reset_archives_unmapped_preserves_sales_mappings_and_queues_refresh(db,configured,monkeypatch):
     from scripts.ebay_reset_listings import reset

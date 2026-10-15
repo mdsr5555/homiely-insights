@@ -51,8 +51,11 @@ def test_syncs_and_asana_default_to_production_only():
     prod, dev = Settings(app_env="prod", **base), Settings(app_env="dev", **base)
     assert prod.syncs_scheduled and prod.asana_configured
     assert not dev.syncs_scheduled and not dev.asana_configured
-    sandbox = Settings(app_env="dev", sync_enabled=True, asana_enabled=True, **base)
-    assert sandbox.syncs_scheduled and sandbox.asana_configured
+    sandbox = Settings(app_env="dev", sync_enabled=True, asana_enabled=True, ebay_sync_enabled=True, **base)
+    assert sandbox.asana_configured
+    assert not sandbox.syncs_scheduled and not sandbox.ebay_syncs_scheduled  # dev: manual syncs only, whatever the flags
+    staging = Settings(app_env="staging", sync_enabled=True, ebay_sync_enabled=True, **base)
+    assert staging.syncs_scheduled and staging.ebay_syncs_scheduled
     assert not Settings(app_env="prod", sync_enabled=False, asana_enabled=False, **base).asana_configured
 
 
@@ -112,7 +115,9 @@ def test_scheduled_amazon_syncs_only_where_switched_on(as_env):
     from datetime import datetime
 
     now = datetime(2026, 10, 7, 9)
-    for env, enabled, expected in [("prod", None, 7), ("dev", None, 0), ("dev", True, 7), ("prod", False, 0)]:
+    # Dev never schedules syncs, even with SYNC_ENABLED (it shares production's keysets: manual only).
+    for env, enabled, expected in [("prod", None, 7), ("dev", None, 0), ("dev", True, 0), ("staging", True, 7),
+                                   ("staging", None, 0), ("prod", False, 0)]:
         scheduler = FakeScheduler()
         add_jobs(scheduler, as_env(env, sync_enabled=enabled), now)
         assert len(scheduler.ids) == expected, (env, enabled)

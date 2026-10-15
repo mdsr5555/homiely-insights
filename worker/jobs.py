@@ -16,6 +16,7 @@ from app.db import session_scope
 from app.models import (
     AMAZON_DESTINATIONS,
     TRANSIT_STATUSES,
+    AmazonOrderMarket,
     AmazonReturn,
     DailySales,
     DdpDestination,
@@ -401,12 +402,23 @@ def _sync_sales_range(marketplace: str, first_day: date, end_day: date) -> int:
     )
     sales = amazon.parse_orders(text_, marketplace, get_settings().timezone)
     rows = _store_sales(marketplace, first_day, end_day, sales)
+    store_order_markets(amazon.order_marketplaces(text_, get_settings().timezone))
     log.info("Sales %s %s to %s: %s rows", marketplace, first_day, end_day - timedelta(days=1), rows)
     return rows
 
 
 def _local_today() -> date:
     return datetime.now(ZoneInfo(get_settings().timezone)).date()
+
+
+def _local_start(day: date) -> datetime:
+    """The start of a local day, for a report request."""
+    return datetime.combine(day, datetime.min.time(), tzinfo=ZoneInfo(get_settings().timezone))
+
+
+def _local_end(day: date) -> datetime:
+    """The start of a local day as a report's end; Amazon rejects an end in the future."""
+    return min(_local_start(day), datetime.now(UTC) - timedelta(minutes=5))
 
 
 def _sync_sales() -> int:
@@ -480,50 +492,90 @@ RETURNS_SYNC_DAYS = 45  # returns keep arriving and changing status for weeks: r
 RETURNS_BACKFILL_MONTHS = 12
 
 
-def _store_returns(marketplace: str, channel: str, first_day: date, end_day: date,
-                   rows: list[returns.ReturnRow]) -> int:
-    """Replace this marketplace's and channel's returns for [first_day, end_day) with these.
-    Returns rows written."""
+def store_order_markets(found: list[tuple[str, str, date | None]]) -> int:
+    """Remember which marketplace each order was placed on (a one-way key of its number), so
+    returns can be put under it. Returns how many were new or changed."""
+    keyed = {returns.order_key(order_id): (market, day) for order_id, market, day in found if order_id}
+    changed = 0
     with session_scope() as session:
-        matched = returns.match_skus(session, rows)
+        keys = list(keyed)
+        for i in range(0, len(keys), 500):
+            chunk = keys[i:i + 500]
+            existing = {row.order_key: row for row in session.scalars(select(AmazonOrderMarket).where(AmazonOrderMarket.order_key.in_(chunk)))}
+            for key in chunk:
+                market, day = keyed[key]
+                row = existing.get(key)
+                if row is None:
+                    session.add(AmazonOrderMarket(order_key=key, marketplace=market, order_date=day))
+                    changed += 1
+                elif row.marketplace != market:
+                    row.marketplace = market
+                    changed += 1
+    return changed
+
+
+def _store_returns(channel: str, first_day: date, end_day: date, attributed: list[tuple[str, returns.ReturnRow, str]],
+                   marketplaces: tuple[str, ...]) -> dict[str, int]:
+    """Replace this channel's returns for [first_day, end_day), in every returns marketplace,
+    with these (each under its own marketplace). Returns rows written per marketplace."""
+    with session_scope() as session:
+        matched = returns.match_skus(session, [r for _, r, _ in attributed])
         session.execute(delete(AmazonReturn).where(
-            AmazonReturn.marketplace == marketplace, AmazonReturn.channel == channel,
+            AmazonReturn.marketplace.in_(marketplaces), AmazonReturn.channel == channel,
             AmazonReturn.return_date >= first_day, AmazonReturn.return_date < end_day,
         ))
-        written = 0
-        for r in rows:
+        written: dict[str, int] = {}
+        for market, r, how in attributed:
             if first_day <= r.return_date < end_day:
                 session.add(AmazonReturn(
-                    marketplace=marketplace, channel=channel, return_date=r.return_date,
+                    marketplace=market, channel=channel, return_date=r.return_date,
                     sku_id=matched.get(r.seller_sku), seller_sku=r.seller_sku, asin=r.asin, quantity=r.quantity,
                     reason=r.reason, disposition=r.disposition, status=r.status, comment=r.comment,
-                    synced_at=datetime.now(UTC),
+                    order_key=r.order_key, attributed_by=how, synced_at=datetime.now(UTC),
                 ))
-                written += 1
+                written[market] = written.get(market, 0) + 1
     return written
 
 
-def _sync_returns_range(marketplace: str, first_day: date, end_day: date) -> int:
-    """Both returns reports (FBA, FBM) for local days [first_day, end_day), stored."""
+def _sync_returns_range(first_day: date, end_day: date) -> dict[str, int]:
+    """Both returns reports (FBA, FBM) for local days [first_day, end_day), read for every
+    RETURNS_MARKETPLACES marketplace, each return stored once under its own order's marketplace
+    (returns.attribute). A channel is only replaced when every marketplace's report was read.
+    Returns rows written per marketplace."""
     tz = get_settings().timezone
     zone = ZoneInfo(tz)
+    marketplaces = get_settings().returns_marketplace_list
     start = datetime.combine(first_day, datetime.min.time(), tzinfo=zone)
     end = min(datetime.combine(end_day, datetime.min.time(), tzinfo=zone), datetime.now(UTC) - timedelta(minutes=5))
-    written, problems = 0, []
+    written: dict[str, int] = {}
+    problems = []
     for channel, report in returns.REPORTS.items():
-        try:
-            text_ = amazon.fetch_report(marketplace, report, start=start, end=end, empty_if_cancelled=True)
-        except Exception as exc:
-            if channel == "fbm" and "FATAL" in str(exc):
-                # Sellers without FBM listings often get no FBM returns report at all.
-                log.warning("No FBM returns report for %s (%s): skipped", marketplace, exc)
+        by_request: dict[str, list[returns.ReturnRow]] = {}
+        failed = False
+        for marketplace in marketplaces:
+            try:
+                text_ = amazon.fetch_report(marketplace, report, start=start, end=end, empty_if_cancelled=True)
+            except Exception as exc:
+                if channel == "fbm" and "FATAL" in str(exc):
+                    # Sellers without FBM listings often get no FBM returns report at all.
+                    log.warning("No FBM returns report for %s (%s): skipped", marketplace, exc)
+                    by_request[marketplace] = []
+                    continue
+                problems.append(f"{marketplace} {channel.upper()}: {exc}")
+                failed = True
                 continue
-            problems.append(f"{marketplace} {channel.upper()}: {exc}")
-            continue
-        rows = returns.PARSERS[channel](text_, tz)
-        n = _store_returns(marketplace, channel, first_day, end_day, rows)
-        log.info("Returns %s %s %s to %s: %s rows", marketplace, channel.upper(), first_day, end_day - timedelta(days=1), n)
-        written += n
+            by_request[marketplace] = returns.PARSERS[channel](text_, tz)
+        if failed:
+            continue  # keep what's stored rather than half-replace it
+        keys = {r.order_key for rows in by_request.values() for r in rows if r.order_key}
+        with session_scope() as session:
+            order_markets = {row.order_key: row.marketplace for row in session.scalars(
+                select(AmazonOrderMarket).where(AmazonOrderMarket.order_key.in_(keys or {""})))}
+        attributed = returns.attribute(by_request, order_markets, marketplaces[0])
+        for market, n in _store_returns(channel, first_day, end_day, attributed, marketplaces).items():
+            written[market] = written.get(market, 0) + n
+        log.info("Returns %s %s to %s: %s", channel.upper(), first_day, end_day - timedelta(days=1),
+                 ", ".join(f"{m} {n}" for m, n in sorted(written.items())) or "none")
     if problems:
         raise RuntimeError("; ".join(problems))
     return written
@@ -532,15 +584,7 @@ def _sync_returns_range(marketplace: str, first_day: date, end_day: date) -> int
 def _sync_returns() -> int:
     """The last RETURNS_SYNC_DAYS days, for every RETURNS_MARKETPLACES marketplace."""
     today = _local_today()
-    written, problems = 0, []
-    for marketplace in get_settings().returns_marketplace_list:
-        try:
-            written += _sync_returns_range(marketplace, today - timedelta(days=RETURNS_SYNC_DAYS), today + timedelta(days=1))
-        except Exception as exc:  # the other marketplace still syncs
-            problems.append(str(exc))
-    if problems:
-        raise RuntimeError("; ".join(problems))
-    return written
+    return sum(_sync_returns_range(today - timedelta(days=RETURNS_SYNC_DAYS), today + timedelta(days=1)).values())
 
 
 def _backfill_returns(months: int = RETURNS_BACKFILL_MONTHS, sleep: Callable[[float], None] = time.sleep) -> int:
@@ -550,16 +594,14 @@ def _backfill_returns(months: int = RETURNS_BACKFILL_MONTHS, sleep: Callable[[fl
     today = _local_today()
     chunks = day_chunks(today - timedelta(days=round(months * 30.5)), today + timedelta(days=1))[::-1]
     written, problems = 0, []
-    for marketplace in get_settings().returns_marketplace_list:
-        for i, (first_day, end_day) in enumerate(chunks):
-            if i:
-                sleep(BACKFILL_PAUSE_SECONDS)
-            log.info("backfill_returns %s: chunk %s of %s (%s to %s)", marketplace, i + 1, len(chunks),
-                     first_day, end_day - timedelta(days=1))
-            try:
-                written += _sync_returns_range(marketplace, first_day, end_day)
-            except Exception as exc:
-                problems.append(str(exc))
+    for i, (first_day, end_day) in enumerate(chunks):
+        if i:
+            sleep(BACKFILL_PAUSE_SECONDS)
+        log.info("backfill_returns: chunk %s of %s (%s to %s)", i + 1, len(chunks), first_day, end_day - timedelta(days=1))
+        try:
+            written += sum(_sync_returns_range(first_day, end_day).values())
+        except Exception as exc:
+            problems.append(str(exc))
     print(f"Returns loaded: {written} rows")
     if problems:
         raise RuntimeError("; ".join(problems))

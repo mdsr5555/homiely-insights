@@ -4,6 +4,8 @@
     backfill_finances [n]  by hand, once: the last n months (default 24, at most 24)
     sync_settlements       daily: settlement reports created in the last 90 days
     sync_fee_estimates     daily: Product Fees API estimates for SKUs that sold recently
+    sync_usd_rates         daily, every environment: USD -> GBP since the first shipment, for
+                           Products -> Product cost and landed costs in Profit & Loss
 
 Each day is read whole and replaces what was stored for it, so running any of these again is
 safe. EUR amounts are converted to GBP at the ECB rate of the posting day (amazon_fx_rates).
@@ -18,7 +20,7 @@ from sqlalchemy import delete, func, select
 
 from app.amazon_finance_models import AmazonFeeEstimate, AmazonFinancialEvent, AmazonFxRate, AmazonSettlement, AmazonSettlementLine
 from app.db import session_scope
-from app.models import DailySales, Sku
+from app.models import DailySales, Shipment, Sku
 from app.services import amazon_finance as af
 from app.services.sales import local_today
 
@@ -188,6 +190,17 @@ def _run(name, work):
     return _run_job(name, work)
 
 
+def _sync_usd_rates(fetch=None) -> int:
+    """USD -> GBP at the ECB rate for every working day from the first shipment to today (stored
+    with the other rates; only the missing ones are fetched). Pages only read them, so they never
+    wait on the ECB."""
+    with session_scope() as session:
+        today = local_today()
+        first = session.scalar(select(func.min(Shipment.created_at)))
+        start = min(first.date(), today) if first else today
+        return len(ensure_rates(session, "USD", start, today, fetch=fetch))  # (it also reads the 10 days before)
+
+
 def sync_finances() -> bool:
     return _run("sync_finances", _sync_finances)
 
@@ -202,3 +215,7 @@ def sync_settlements() -> bool:
 
 def sync_fee_estimates() -> bool:
     return _run("sync_fee_estimates", _sync_fee_estimates)
+
+
+def sync_usd_rates() -> bool:
+    return _run("sync_usd_rates", _sync_usd_rates)

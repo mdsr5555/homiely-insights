@@ -1,7 +1,7 @@
 {# Shared bits for Reports pages: money, percentages, change badges, the Amazon tabs. #}
 
 {% macro gbp(value, dash="–") -%}
-{%- if value is none -%}{{ dash }}{%- else -%}{{ '−' if value < 0 }}£{{ '{:,.2f}'.format(value|abs) }}{%- endif -%}
+{%- if value is none -%}{{ dash }}{%- else -%}{{ '−' if value < 0 }}{{ currency_symbol|default('£') }}{{ '{:,.2f}'.format(value|abs) }}{%- endif -%}
 {%- endmacro %}
 
 {% macro pct(value) -%}

@@ -153,20 +153,21 @@ def test_refined_weights_inheritance_and_attributes_desktop_mobile(browser_page,
     method=lambda: leg.locator('[data-freight-method]:checked').input_value()
     # Sea ÷ 6000: 3 cartons of 60 × 40 × 40 cm = 0.288 m³ = 48 kg, above the 36 kg gross.
     assert method()=='sea' and leg.locator('[data-cbm]').inner_text()=='0.288 m³'
-    assert leg.locator('[data-freight-override]').input_value()=='48.000'
+    assert leg.locator('[data-freight-override]').input_value()=='48.00'  # weights: 2 decimals
     # The destination follows the shipment's mode until it's changed by hand: air ÷ 6000.
     page.locator('[name=transport_mode][value=air]').check()
-    assert method()=='air' and leg.locator('[data-freight-override]').input_value()=='48.000'
-    leg.locator('[data-carton=weight]').fill('40')
-    assert leg.locator('[data-gross-weight]').inner_text()=='120.000 kg'
-    assert leg.locator('[data-freight-override]').input_value()=='120.000'
+    assert method()=='air' and leg.locator('[data-freight-override]').input_value()=='48.00'
+    weight=page.locator('[data-type-row]').first.locator('[data-type=weight]')  # the carton type's (section 3)
+    weight.fill('40')
+    assert leg.locator('[data-gross-weight]').inner_text()=='120.00 kg'
+    assert leg.locator('[data-freight-override]').input_value()=='120.00'
     leg.locator('[data-freight-override]').fill('100')
-    leg.locator('[data-carton=weight]').fill('50')
+    weight.fill('50')
     assert leg.locator('[data-freight-override]').input_value()=='100'
     leg.locator('[data-reset-weight]').click()  # copies the calculated weight back in
-    assert leg.locator('[data-freight-override]').input_value()=='150.000'
+    assert leg.locator('[data-freight-override]').input_value()=='150.00'
     leg.locator('[data-freight-method][value=rail]').check()
-    assert leg.locator('[data-divisor-note]').inner_text()=='÷ 3,000' and leg.locator('[data-volume-weight]').inner_text()=='96.000 kg'
+    assert leg.locator('[data-divisor-note]').inner_text()=='÷ 3,000' and leg.locator('[data-volume-weight]').inner_text()=='96.00 kg'
     page.locator('[name=transport_mode][value=sea]').check()
     assert method()=='rail'  # changed by hand: stays
     leg.locator('[data-leg-destination]').select_option('private_uk')
@@ -179,7 +180,7 @@ def test_refined_weights_inheritance_and_attributes_desktop_mobile(browser_page,
     # Production header fields occupy the same row at desktop width.
     page.goto(f'http://localhost/orders/{order.id}/edit')
     boxes=page.locator('form[method=post] > section').first.locator(':scope > div, :scope > label').evaluate_all('(nodes) => nodes.map(n => Math.round(n.getBoundingClientRect().top))')
-    assert len(boxes)==4 and len(set(boxes))==1
+    assert len(boxes)==5 and len(set(boxes[:4]))==1 and boxes[4]>boxes[0]  # the Alibaba link on its own row below
 
 
 def test_consolidated_destination_summary_and_pickup_override(browser_page,db):
@@ -198,8 +199,14 @@ def test_consolidated_destination_summary_and_pickup_override(browser_page,db):
     page.locator('#add-leg').click()
     second=page.locator('[data-leg]').nth(1)
     second.locator('[data-leg-destination]').select_option('private_uk')
-    for key,value in {'count':'2','length':'60','width':'40','height':'50','weight':'10'}.items():
-        second.locator(f'[data-carton={key}]').fill(value)
+    # A second carton type, 2 cartons of 60×40×50 at 10 kg, for the second destination.
+    page.locator('#add-type').click()
+    new_type=page.locator('[data-type-row]').last
+    for key,value in {'length':'60','width':'40','height':'50','weight':'10','cartons':'2','upc':'20'}.items():
+        new_type.locator(f'[data-type={key}]').fill(value)
+    key=new_type.locator('[data-type-key]').input_value()
+    second.locator('[data-content-type]').select_option(key)
+    second.locator('[data-content-cartons]').fill('2')
     second.locator('[data-freight-rate]').fill('3')
     page.locator('[name=pickup_fee_value]').fill('10')
     page.locator('[name=pickup_fee_type]').select_option('percent')
@@ -256,7 +263,7 @@ def test_shipment_form_grid_cards_and_mobile_width(browser_page,db):
     page=browser_page
     page.goto(f'http://localhost/shipments/new?order_id={order.id}')
     cards=page.locator('[data-card]').evaluate_all('(nodes) => nodes.map(n => n.dataset.card)')
-    assert cards==['basics','transport','destinations','freight']
+    assert cards==['basics','transport','cartons','destinations','freight']
     # Add destination sits right under the last destination card, before the freight card.
     order_of=page.evaluate('''() => { const last=[...document.querySelectorAll('[data-leg]')].pop(), add=document.getElementById('add-leg'),
         freight=document.querySelector('[data-card=freight]');
@@ -273,9 +280,11 @@ def test_shipment_form_grid_cards_and_mobile_width(browser_page,db):
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), width
         # Every text box, select and the mode control are the same height.
         heights=page.evaluate('''() => [...document.querySelectorAll(
-            '#shipment-form input:not([type=hidden]):not([type=radio]), #shipment-form select, [data-mode-control]')]
-            .filter(n => n.offsetParent && !n.closest('[data-fees-unit], span.flex'))
+            '#shipment-form input:not([type=hidden]):not([type=radio]):not([type=checkbox]), #shipment-form select, [data-mode-control]')]
+            .filter(n => n.offsetParent && !n.closest('[data-fees-unit], span.flex, [data-type-row], [data-content-row], [data-sku-check]'))
             .map(n => Math.round(n.getBoundingClientRect().height))''')
+        # The order form's field size (40 px), all alike;
+        # the packing rows use its smaller line fields, like the order's product lines.
         assert set(heights)=={40}, (width,set(heights))
     page.set_viewport_size({'width':1280,'height':900})
     def tops(selector):

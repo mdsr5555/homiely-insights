@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% from "_catalogue_fields.html" import field %}
+{% block title %}Link eBay | Products{% endblock %}
+{% block content %}
+{% set input="mt-1 w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white" %}
+<a href="/catalogue/{{ p.id }}" class="text-sm text-emerald-800 underline">{{ p.master_sku }}</a><h1 class="text-2xl font-semibold mt-2 mb-1">Link eBay</h1>
+<p class="text-sm text-slate-500 mb-4">Choose the eBay listing (and variation) that sells {{ p.master_sku }}. The link is the same one the eBay products tab shows, and its sales count on Stock. No changes are sent to eBay.</p>
+{% if error %}<p role="alert" class="p-3 rounded-lg bg-red-50 text-red-800 mb-4">{{ error }} Nothing was saved.</p>{% endif %}
+<form method="get" data-auto-filters class="mb-3"><input type="hidden" name="provider" value="ebay"><input type="search" name="q" value="{{ q }}" aria-label="Search eBay listings" placeholder="Search item ID, title, SKU or variation (Colour, Pack...)" class="{{ input }}"></form>
+<ul class="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100" data-ebay-choices>
+{% for c in choices %}{% set owner = c.mapping.product if c.mapping and c.mapping.status == 'confirmed' else none %}{% set ended = c.listing.status != 'active' or not c.active %}
+<li class="p-3 grid gap-2 sm:grid-cols-[1fr_auto] items-center min-w-0" data-ebay-choice="{{ c.id }}">
+<div class="min-w-0 text-sm break-words"><p><span class="font-mono">{{ c.listing.item_id }}</span> · {{ variation_label(c) }} <span class="text-xs text-slate-500">{{ 'Ended' if ended else 'Active' }}</span></p><p class="text-xs text-slate-500">{{ c.listing.title }}{% if owner %} · linked to <a href="/catalogue/{{ owner.id }}" class="underline">{{ owner.master_sku }}</a>{% endif %}</p></div>
+{% if owner and owner.id == p.id %}<span class="text-xs text-emerald-800">Linked here</span>
+{% else %}<form method="post" action="/catalogue/{{ p.id }}/link" class="flex flex-wrap gap-2 items-center"><input type="hidden" name="form_token" value="{{ form_token() }}"><input type="hidden" name="provider" value="ebay"><input type="hidden" name="variation_id" value="{{ c.id }}"><input type="hidden" name="q" value="{{ q }}">{% if owner %}<input name="reason" required maxlength="500" placeholder="Reason to move it" aria-label="Reason to move {{ c.listing.item_id }}" class="rounded-lg border border-slate-300 px-2 py-1 text-sm w-40">{% endif %}<button class="rounded-lg {{ 'border border-slate-300' if owner else 'bg-emerald-600 text-white' }} px-3 py-1.5 text-sm">{{ 'Move here' if owner else 'Link' }}</button></form>{% endif %}
+</li>
+{% else %}<li class="p-4 text-sm text-slate-500">No eBay listings match{{ ' "' ~ q ~ '"' if q }}. Sync Listings on the eBay products tab, or enter the item ID below.</li>{% endfor %}
+</ul>
+<details class="mt-4 rounded-xl border border-slate-200 bg-white" {{ 'open' if v.get('item_id') }}><summary class="cursor-pointer p-4 text-sm font-medium">Listing not synced yet? Enter its item ID</summary>
+<form method="post" action="/catalogue/{{ p.id }}/link" class="px-4 pb-4 grid gap-3 sm:grid-cols-3"><input type="hidden" name="form_token" value="{{ form_token() }}"><input type="hidden" name="provider" value="ebay">
+{{ field('item_id','eBay item ID',v,input,true,limit=20) }}{{ field('variation_identifier','eBay variation ID (if it has several)',v,input,limit=100) }}{{ field('marketplace_sku','eBay SKU (optional)',v,input,limit=100) }}
+<p class="sm:col-span-3 text-xs text-slate-500">The next eBay listings sync fills in its title and variations.</p>
+<div class="sm:col-span-3"><button class="rounded-lg bg-emerald-600 text-white px-4 py-2 text-sm">Link</button></div></form></details>
+{% endblock %}

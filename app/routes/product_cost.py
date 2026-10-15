@@ -1,0 +1,53 @@
+"""Products -> Product cost: the landed unit cost of each SKU per destination and shipment
+(services/landed_cost.py), read-only: one group per SKU, a row per destination with its latest
+cost, and its history underneath. GBP is shown at today's ECB rate (display only). Super admins
+choose whether Profit & Loss uses landed costs (on Reports -> Product costs)."""
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import RedirectResponse
+from sqlalchemy.orm import Session
+
+from app.auth import require
+from app.db import get_db
+from app.models import CompanyProfile, SHIPMENT_DESTINATIONS, User
+from app.services import landed_cost
+from app.templating import flash, templates
+
+router = APIRouter(prefix="/products/cost", dependencies=[Depends(require("product_cost.view"))])
+
+
+def _back(form) -> str:
+    back = str(form.get("back") or "")
+    return back if back.startswith("/products/cost") or back.startswith("/reports/") else "/reports/product-costs"
+
+
+@router.get("")
+def product_cost(request: Request, q: str = "", destination: str = "", db: Session = Depends(get_db)):
+    groups = landed_cost.grouped(landed_cost.all_costs(db))
+    text = q.strip().lower()
+    if text:
+        groups = [g for g in groups if any(text in (value or "").lower()
+                                           for s in g.skus for value in (s.display_sku, s.title, s.display_name))]
+    if destination in SHIPMENT_DESTINATIONS:
+        for g in groups:
+            g.rows = [r for r in g.rows if r.destination == destination]
+        groups = [g for g in groups if g.rows]
+    return templates.TemplateResponse(request, "product_cost.html", {
+        "groups": groups, "destinations": SHIPMENT_DESTINATIONS, "v": {"q": q, "destination": destination},
+        "rate": landed_cost.today_rate(db), "card_fee": landed_cost.CARD_FEE_PERCENT,
+    })
+
+
+@router.post("/settings")
+async def save_settings(request: Request, db: Session = Depends(get_db), user: User = Depends(require("product_cost.edit"))):
+    """Whether Profit & Loss uses landed costs where no manual cost is entered (Reports ->
+    Product costs)."""
+    form = await request.form()
+    profile = db.get(CompanyProfile, 1)
+    if profile is None:
+        profile = CompanyProfile(id=1)
+        db.add(profile)
+    if "landed_costs_in_pnl" in form:
+        profile.landed_costs_in_pnl = form.get("landed_costs_in_pnl") == "yes"
+    db.commit()
+    flash(request, "Landed costs in Profit & Loss: " + ("on." if profile.landed_costs_in_pnl else "off."))
+    return RedirectResponse(_back(form), status_code=303)

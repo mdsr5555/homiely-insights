@@ -3,7 +3,7 @@
    rate, and the live calculation (static/freight.js; the server recalculates on save).
    Received destinations show their Amazon Reference ID here too. #}
 {% macro fields(i, values, forwarders, input, leg={}, with_reference=true, modes={}, transport_mode="") %}
-{% set label = "block text-xs font-medium text-slate-600 mb-1" %}
+{% set label = "block text-sm text-slate-600 mb-1" %}
 {% set saved = values.get('shipping_method', '') %}
 {% set method = 'truck' if saved == 'road' else saved %}
 <div class="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4" data-freight-fields
@@ -22,17 +22,26 @@
   <label class="block min-w-0"><span class="{{ label }}">Agreed chargeable weight</span>
     <input type="hidden" name="leg-{{ i }}-weight_manual" value="{{ leg.get('weight_manual', 'no') }}" data-weight-manual>
     <span class="flex h-10 rounded-lg border border-slate-300 bg-white overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500/40 focus-within:border-emerald-500">
-      <input name="leg-{{ i }}-agreed_chargeable_weight" value="{{ values.get('agreed_chargeable_weight', '') }}" type="number" min="0" step="0.001" inputmode="decimal" data-freight-override class="w-full min-w-0 px-3 text-base sm:text-sm border-0 tabular-nums focus:outline-none">
+      <input name="leg-{{ i }}-agreed_chargeable_weight" value="{{ values.get('agreed_chargeable_weight', '') }}" type="number" min="0" step="0.01" inputmode="decimal" data-freight-override class="w-full min-w-0 px-3 text-base sm:text-sm border-0 tabular-nums focus:outline-none">
       <span class="shrink-0 px-3 flex items-center text-sm text-slate-500 bg-slate-50 border-l border-slate-300">kg</span>
     </span>
     <button type="button" data-reset-weight class="text-xs text-emerald-700 underline mt-1">Use calculated weight</button></label>
   <label class="block min-w-0"><span class="{{ label }}">Agreed rate</span>
     <span class="flex h-10 rounded-lg border border-slate-300 bg-white overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500/40 focus-within:border-emerald-500">
-      <input name="leg-{{ i }}-rate_per_kg" value="{{ values.get('rate_per_kg', '') }}" type="number" min="0" step="0.0001" inputmode="decimal" data-freight-rate placeholder="Not yet agreed" class="w-full min-w-0 px-3 text-base sm:text-sm border-0 tabular-nums focus:outline-none">
+      <input name="leg-{{ i }}-rate_per_kg" value="{{ values.get('rate_per_kg', '') }}" type="number" min="0" step="0.01" inputmode="decimal" data-freight-rate placeholder="Not yet agreed" class="w-full min-w-0 px-3 text-base sm:text-sm border-0 tabular-nums focus:outline-none">
       <span class="shrink-0 px-3 flex items-center text-sm text-slate-500 bg-slate-50 border-l border-slate-300">USD/kg</span>
     </span></label>
   <div class="min-w-0"><span class="{{ label }}">Freight cost</span>
     <div class="h-10 rounded-lg bg-emerald-50 px-3 flex items-center text-sm font-semibold text-emerald-800 tabular-nums" data-freight-result>Rate pending</div></div>
+  {% set misc = leg.get('misc', {}) %}
+  <div class="sm:col-span-2 lg:col-span-4 grid gap-3 sm:grid-cols-[auto_10rem_minmax(0,1fr)] items-end" data-misc>
+    <label class="flex items-center gap-2 h-10 text-sm text-slate-700"><input type="hidden" name="leg-{{ i }}-misc_on" value="no">
+      <input type="checkbox" name="leg-{{ i }}-misc_on" value="yes" {{ 'checked' if misc.get('on') == 'yes' }} data-misc-on class="w-4 h-4 accent-emerald-600"> Miscellaneous charges</label>
+    <label class="block min-w-0" data-misc-field {{ 'hidden' if misc.get('on') != 'yes' }}><span class="{{ label }}">Amount (USD)</span>
+      <input name="leg-{{ i }}-misc_amount" value="{{ misc.get('amount', '') }}" type="number" min="0.01" step="0.01" inputmode="decimal" data-misc-amount {{ 'required' if misc.get('on') == 'yes' else 'disabled' }} class="{{ input }} tabular-nums"></label>
+    <label class="block min-w-0" data-misc-field {{ 'hidden' if misc.get('on') != 'yes' }}><span class="{{ label }}">What for</span>
+      <input name="leg-{{ i }}-misc_description" value="{{ misc.get('description', '') }}" maxlength="200" placeholder="e.g. Amazon FR handling fee" data-misc-description {{ 'required' if misc.get('on') == 'yes' else 'disabled' }} class="{{ input }}"></label>
+  </div>
   <dl class="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-lg bg-slate-50 px-3 py-2 text-xs tabular-nums sm:col-span-2 lg:col-span-4" aria-live="polite">
     <div class="min-w-0"><dt class="text-slate-500">Gross weight</dt><dd class="font-medium text-slate-800 mt-0.5" data-gross-weight>—</dd></div>
     <div class="min-w-0"><dt class="text-slate-500">Volume</dt><dd class="font-medium text-slate-800 mt-0.5" data-cbm>—</dd></div>

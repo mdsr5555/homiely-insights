@@ -76,7 +76,8 @@ def test_deposit_and_fee_modes_survive_save_and_agreement(logged_in,db,mode,valu
     assert saved.total_value==Decimal('2644.20')
     assert agreement.ready(agreement.checklist(saved,db.get(CompanyProfile,1)))
     agreement.build(saved,db.get(CompanyProfile,1),agreement.default_terms())
-    assert f'value="{value}"' in logged_in.get(f'/orders/{order.id}/edit').text
+    shown=value if mode=='percent' else f'{Decimal(value):.2f}'  # money with 2 decimals
+    assert f'value="{shown}"' in logged_in.get(f'/orders/{order.id}/edit').text
 
 def test_missing_production_fields_specific_errors_and_planning_has_no_inputs(logged_in,db):
     assert all(f'name="line_{field}"' not in logged_in.get('/orders/new').text for field in ('name','colour','size','material'))

@@ -1,32 +1,33 @@
 {# One destination leg on the shipment form (also rendered with index "__i__" into a
    <template> that "+ Add destination" copies). `leg` is a dict of posted / saved values.
    Layout: header (destination, remove ×) · FBA shipment ID and FC code · warehouse address ·
-   contents · carton groups · freight · delivery and tracking, all on the form's grid. #}
+   contents (cartons of the packing list's carton types) · freight · delivery and tracking. #}
 {% from "_macros.html" import sku_image %}
 {% from "_icons.html" import icon %}
 {% from "_dates.html" import date_input %}
 {% from "_freight_fields.html" import fields %}
 
-{% set label = "block text-xs font-medium text-slate-600 mb-1" %}
-{% set subheading = "text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2" %}
+{% set label = "block text-sm text-slate-600 mb-1" %}
+{% set subheading = "text-sm font-medium text-slate-700 mb-2" %}
 
-{% macro carton_row(i, row, input="") %}
-<div class="grid grid-cols-2 sm:grid-cols-[repeat(5,minmax(0,1fr))_2.5rem] gap-x-3 gap-y-2 items-end" data-carton-row>
-  {% for key, text, attrs in [
-      ('count', 'Cartons', 'min="1" step="1" inputmode="numeric"'),
-      ('length', 'L (cm)', 'min="0.1" step="0.1" inputmode="decimal"'),
-      ('width', 'W (cm)', 'min="0.1" step="0.1" inputmode="decimal"'),
-      ('height', 'H (cm)', 'min="0.1" step="0.1" inputmode="decimal"'),
-      ('weight', 'Gross kg / carton', 'min="0.01" step="0.01" inputmode="decimal"')] %}
-  <label class="block min-w-0"><span class="{{ label }}">{{ text }}</span>
-    <input name="leg-{{ i }}-carton-{{ key }}" value="{{ row[key] }}" type="number" {{ attrs|safe }} required data-carton="{{ key }}" class="{{ input }} tabular-nums"></label>
-  {% endfor %}
-  <button type="button" data-remove-carton class="h-10 w-10 inline-flex items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-700" title="Remove this carton size" aria-label="Remove this carton size">{{ icon('x', 'w-4 h-4') }}</button>
-  <p class="col-span-2 sm:col-span-6 text-xs text-slate-500 tabular-nums" data-carton-weight></p>
+{# One content row: cartons of one carton type (section 3) going to this destination. The
+   type list is filled in (and kept up to date) by the form's script; the saved choice is kept. #}
+{% macro content_row(i, c, carton_types, input="") %}
+<div class="grid grid-cols-[minmax(0,1fr)_2.5rem] sm:grid-cols-[minmax(0,1fr)_8rem_7rem_2.5rem] gap-x-3 gap-y-1 items-start" data-content-row>
+  <label class="block min-w-0 col-span-1"><span class="sr-only">Carton type</span>
+    <select name="leg-{{ i }}-content-type" required data-content-type data-value="{{ c.type }}" class="{{ input }}">
+      <option value="">Choose a carton type</option>
+      {% for t in carton_types %}<option value="{{ t.key }}" {{ 'selected' if t.key == c.type }}>{{ t.key }}</option>{% endfor %}
+    </select></label>
+  <button type="button" data-remove-content class="sm:order-last h-9 w-9 inline-flex items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-700" title="Remove this content" aria-label="Remove this content">{{ icon('x', 'w-4 h-4') }}</button>
+  <label class="block min-w-0"><span class="sr-only">Number of cartons</span>
+    <input name="leg-{{ i }}-content-cartons" value="{{ c.cartons }}" type="number" min="1" step="1" inputmode="numeric" required data-content-cartons class="{{ input }} tabular-nums text-right">
+    <span class="block text-[11px] text-slate-500 tabular-nums mt-0.5 text-right" data-content-left></span></label>
+  <div class="h-10 rounded-lg bg-slate-50 px-3 flex items-center justify-end text-sm tabular-nums text-slate-700" data-content-units aria-live="polite">–</div>
 </div>
 {% endmacro %}
 
-{% macro leg_card(leg, sku_rows, destinations, amazon_destinations, couriers, input, forwarders=[], modes={}, transport_mode="") %}
+{% macro leg_card(leg, sku_rows, destinations, amazon_destinations, couriers, input, forwarders=[], modes={}, transport_mode="", carton_types=[]) %}
 {% set i = leg.index %}
 {% set amazon = leg.destination in amazon_destinations %}
 <section class="rounded-xl bg-white border border-slate-200 min-w-0" data-leg data-index="{{ i }}">
@@ -37,7 +38,7 @@
       <select name="leg-{{ i }}-destination" data-leg-destination class="{{ input }}">
         {% for value, text in destinations.items() %}<option value="{{ value }}" {{ 'selected' if value == leg.destination }}>{{ text }}</option>{% endfor %}
       </select></label>
-    <button type="button" data-remove-leg class="ml-auto shrink-0 h-10 w-10 inline-flex items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-700" title="Remove this destination" aria-label="Remove this destination">{{ icon('x', 'w-5 h-5') }}</button>
+    <button type="button" data-remove-leg class="ml-auto shrink-0 h-9 w-9 inline-flex items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-700" title="Remove this destination" aria-label="Remove this destination">{{ icon('x', 'w-5 h-5') }}</button>
   </div>
 
   <div class="grid gap-5 p-4 sm:p-5">
@@ -63,35 +64,16 @@
                 placeholder="Full address with postcode">{{ leg.address }}</textarea></label>
 
     <div class="min-w-0">
-      <h4 class="{{ subheading }}">Contents</h4>
-      <ul class="divide-y divide-slate-100 rounded-lg border border-slate-200">
-        {% for row in sku_rows %}
-        {% set sku_id = row.sku.id|string %}
-        <li class="flex items-center gap-3 px-3 py-2 min-w-0" data-content-row data-sku="{{ sku_id }}"
-            {% for dest, units in row.defaults.items() %}data-default-{{ dest }}="{{ units }}" {% endfor %}>
-          {{ sku_image(row.sku, "w-8 h-8") }}
-          <span class="min-w-0 flex-1">
-            <span class="block font-mono text-sm truncate">{{ row.sku.display_sku }}</span>
-            <span class="block text-xs text-slate-500 truncate">{{ row.sku.display_name or '' }}</span>
-          </span>
-          <label class="w-24 shrink-0"><span class="sr-only">Units of {{ row.sku.display_sku }}</span>
-            <input name="leg-{{ i }}-units-{{ sku_id }}" value="{{ leg.units.get(sku_id, '') }}" type="number" min="0" step="1" inputmode="numeric" data-leg-units
-                   class="{{ input }} text-right tabular-nums px-2">
-            <span data-units-hint class="block text-right text-[11px] text-slate-500 tabular-nums mt-0.5"></span></label>
-        </li>
-        {% endfor %}
-      </ul>
-    </div>
-
-    <div class="min-w-0">
-      <h4 class="{{ subheading }}">Carton groups <span class="text-red-600" aria-hidden="true">*</span> <span class="normal-case tracking-normal font-normal text-slate-500">at least one size, every value above 0</span></h4>
-      <div class="grid gap-3" data-cartons>
-        {% for row in leg.cartons %}{{ carton_row(i, row, input) }}{% endfor %}
+      <h4 class="{{ subheading }}">Contents <span class="text-red-600" aria-hidden="true">*</span> <span class="normal-case tracking-normal font-normal text-slate-500">cartons from Carton distribution</span></h4>
+      <div class="hidden sm:grid sm:grid-cols-[minmax(0,1fr)_8rem_7rem_2.5rem] gap-3 px-1 mb-1 text-xs font-medium text-slate-500" aria-hidden="true"><span>Carton type</span><span>Cartons</span><span class="text-right">Units</span><span></span></div>
+      <div class="grid gap-3" data-contents>
+        {% for c in leg.get('contents', []) %}{{ content_row(i, c, carton_types, input) }}{% endfor %}
       </div>
       <div class="mt-3 flex flex-wrap items-center gap-3">
-        <button type="button" data-add-carton class="inline-flex items-center gap-1 h-10 rounded-lg border border-slate-300 px-3 text-sm text-emerald-700 hover:bg-emerald-50">{{ icon('plus', 'w-4 h-4') }} Add carton size</button>
-        <p class="ml-auto text-sm text-slate-600 tabular-nums" data-leg-totals></p>
+        <button type="button" data-add-content class="inline-flex items-center gap-1 h-10 rounded-lg border border-slate-300 px-3 text-sm text-emerald-700 hover:bg-emerald-50">{{ icon('plus', 'w-4 h-4') }} Add content</button>
+        <p class="ml-auto text-sm text-slate-600 tabular-nums text-right" data-leg-totals></p>
       </div>
+      <p class="mt-1 text-xs text-slate-500 tabular-nums" data-leg-skus></p>
     </div>
 
     <div class="min-w-0">
@@ -119,7 +101,7 @@
 {# A leg that has been received: shown, but its contents can't change any more. #}
 {% macro received_leg(leg, forwarders=[], input="", modes={}, transport_mode="") %}
 {% set l = leg.leg %}
-<section class="rounded-xl bg-slate-50 border border-slate-200 p-4 sm:p-5 text-sm grid gap-4 min-w-0" data-received-leg data-units="{{ l.total_units }}" data-destination-label="{{ l.destination_label }}" data-cartons='{{ leg.cartons|tojson }}'>
+<section class="rounded-xl bg-slate-50 border border-slate-200 p-4 sm:p-5 text-sm grid gap-4 min-w-0" data-received-leg data-units="{{ l.total_units }}" data-destination-label="{{ l.destination_label }}" data-cartons='{{ leg.cartons|tojson }}' data-contents='{{ leg.get("contents", [])|tojson }}'>
   <input type="hidden" name="leg-{{ leg.index }}-id" value="{{ leg.id }}">
   <input type="hidden" name="leg-{{ leg.index }}-destination" value="{{ leg.destination }}">
   <p><strong class="font-semibold">{{ l.destination_label }}</strong> · received {{ l.total_units|num }} units shipped. Received destinations can't be changed.</p>

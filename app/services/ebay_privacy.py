@@ -2,8 +2,8 @@
 
 Our production keyset is exempt from eBay's account deletion notifications because we don't
 persist eBay buyer data. So an order from the Fulfillment API is cut down to a whitelist the
-moment it arrives (before it's imported, logged or stored): SKU, quantity, price, date and the
-order and line references, plus the status and refund amounts sales totals need. The buyer
+moment it arrives (before it's imported, logged or stored): SKU, quantity, price, date, the
+order and line references, the variation's specifics (e.g. Colour: Red), plus the status and refund amounts sales totals need. The buyer
 (username, name, addresses, email, phone, tax IDs), shipping instructions and checkout notes are
 dropped. tests/test_ebay_privacy.py fails if any buyer field ever reaches the database or logs.
 """
@@ -16,6 +16,7 @@ ORDER_KEYS = ("orderId", "legacyOrderId", "creationDate", "lastModifiedDate", "o
 LINE_KEYS = ("lineItemId", "legacyItemId", "legacyVariationId", "sku", "quantity", "title", "listingMarketplaceId",
              "lineItemFulfillmentStatus")
 AMOUNT_KEYS = ("value", "currency")
+ASPECT_KEYS = ("name", "value")  # a variation's specifics (e.g. Colour: Red): which variation sold
 REFUND_KEYS = ("refundDate", "refundStatus")
 # Never kept anywhere (documentation, and the test's list of what to look for).
 BUYER_FIELDS = ("buyer", "username", "fullName", "contactAddress", "email", "primaryPhone", "phoneNumber",
@@ -58,6 +59,9 @@ def strip_order(order: dict) -> dict:
             entry["lineItemCost"] = _amount(line["lineItemCost"])
         if "refunds" in line:
             entry["refunds"] = _refunds(line["refunds"])
+        if isinstance(line.get("variationAspects"), list):
+            entry["variationAspects"] = [{k: str(a[k]) for k in ASPECT_KEYS if k in a}
+                                         for a in line["variationAspects"] if isinstance(a, dict)]
         lines.append(entry)
     if "lineItems" in order:
         kept["lineItems"] = lines

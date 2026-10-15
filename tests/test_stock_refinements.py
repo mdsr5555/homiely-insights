@@ -25,7 +25,7 @@ def test_44_resolved_inventory_aliases_preserve_products_links_and_quantities(lo
     html=logged_in.get('/stock').text
     assert 'unmapped inventory SKU(s)' not in html and '>100</div>' in html and '>50</div>' in html
     assert f'href="/catalogue/{p.id}"' in html and 'Product details' not in html and '>Master Product<' not in html
-    assert 'All marketplace listings are linked.' in logged_in.get('/catalogue/reconcile').text
+    assert 'All Amazon listings are linked.' in logged_in.get('/catalogue/reconcile').text
     db.expire_all();p=db.get(ProductVariant,p.id);confirmed=db.get(MarketplaceListing,confirmed.id)
     assert before==(p.id,p.name,p.master_sku,p.gtin,p.group_id,p.show_in_stock,confirmed.id,confirmed.variant_id)
     assert all(s.master_variant_id is None for s in db.scalars(select(Sku).where(Sku.catalogue_only.is_(False))))
@@ -83,7 +83,7 @@ def test_rejected_observation_still_requires_review_without_auto_mapping(logged_
     sku=Sku(seller_sku='REJECTED',asin='B012345678');db.add(sku);db.commit()
     l=observation(db,sku);l.mapping_status='rejected';db.commit()
     html=logged_in.get('/catalogue/reconcile').text
-    assert 'REJECTED' in html and 'All marketplace listings are linked.' not in html
+    assert 'REJECTED' in html and 'All Amazon listings are linked.' not in html
     db.expire_all();assert db.get(MarketplaceListing,l.id).variant_id is None
 
 

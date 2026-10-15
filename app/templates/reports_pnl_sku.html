@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_reports.html" import gbp, pct, amazon_tabs %}
+{% from "_reports.html" import gbp, pct, amazon_tabs with context %}
 {% from "_macros.html" import thumb %}
 {% block title %}{{ row.label }} · Profit & Loss · Homiely Insights{% endblock %}
 {% block content %}

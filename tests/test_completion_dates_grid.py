@@ -9,7 +9,7 @@ from app.services.orders import production_units
 from app.services.shipments import transit_units
 
 from .test_orders import add_supplier, make_order, start_order
-from .test_shipments import big_order, create, receive
+from .test_shipments import big_order, create, legs_of, receive
 from .test_super_admin_ddp import ddp_order, receive_delivery
 from .test_web import seed
 
@@ -26,14 +26,13 @@ def problems(order):
 # ---------------------------------------------------------------- completing
 
 
-def test_an_order_completes_only_when_every_unit_is_shipped_and_received(logged_in, db):
+def test_an_order_completes_once_every_unit_is_planned_on_shipments(logged_in, db):
     order, orange, orange_fr = big_order(db)  # 100 × BPB-2P-O, 40 × BPB-2P-O - Fr, ready for shipment
     uk = create(logged_in, order, {orange: 60})
     assert problems(fresh(db, order.id)) == [
         "BPB-2P-O: 40 units not on any shipment",
         "BPB-2P-O - Fr: 40 units not on any shipment",
-        "SH-2026-001 → Amazon UK not yet received",
-    ]
+    ]  # receiving isn't needed any more
     page = unescape(logged_in.get(f"/orders/{order.id}").text)
     assert 'id="completion-problems"' not in page
     assert f'href="/shipments/new?order_id={order.id}"' in page
@@ -48,27 +47,23 @@ def test_an_order_completes_only_when_every_unit_is_shipped_and_received(logged_
     logged_in.post(f"/orders/{order.id}/status", data={"status": "completed"})
     assert fresh(db, order.id).status == "ready_for_shipment"
 
-    private = create(logged_in, order, {orange: 40, orange_fr: 40}, destination="private_uk")
-    assert problems(fresh(db, order.id)) == ["SH-2026-001 → Amazon UK not yet received", "SH-2026-002 → Private UK not yet received"]
-    receive(logged_in, db, uk, [60])
-    receive(logged_in, db, private, [40, 39])  # short by one, but received: that's fine
+    create(logged_in, order, {orange: 40, orange_fr: 40}, destination="private_uk")
+    # Every unit is on a shipment destination, nothing received yet: it can be completed now.
     assert problems(fresh(db, order.id)) == []
     page = logged_in.get(f"/orders/{order.id}").text
-    assert 'id="completion-problems"' not in page and "Complete with shortfall" not in page
+    assert 'id="completion-problems"' not in page and "Complete with shortfall" not in page and "data-all-planned" in page
     logged_in.post(f"/orders/{order.id}/complete")
     assert fresh(db, order.id).status == "completed"
+    # Receiving still works on the shipments afterwards.
+    receive(logged_in, db, uk, [60])
+    assert legs_of(db, uk)[0].status == "received"
 
 
-def test_ddp_orders_complete_when_every_unit_is_on_a_received_destination(logged_in, db):
+def test_ddp_orders_complete_once_every_unit_is_on_a_destination(logged_in, db):
     order, orange, orange_fr = ddp_order(logged_in, db)
     logged_in.post(f"/orders/{order.id}/ready", data={"ddp_dispatch_date": "06/10/2026", "ddp_eta": "20/11/2026"})
-    assert problems(fresh(db, order.id)) == [
-        "BPB-2P-O - Fr: 30 units not on any delivery destination",
-        "Amazon UK delivery not yet received",
-        "Private UK delivery not yet received",
-    ]
-    receive_delivery(logged_in, order, fresh(db, order.id).ddp_destinations[1], [40, 10])
-    assert problems(fresh(db, order.id))[1:] == ["Amazon UK delivery not yet received"]
+    # Only units not on a delivery destination stop it (receiving them isn't needed).
+    assert problems(fresh(db, order.id)) == ["BPB-2P-O - Fr: 30 units not on any delivery destination"]
 
 
 def test_complete_with_shortfall(logged_in, as_admin, as_manager, db):
@@ -163,13 +158,14 @@ def test_date_rules_are_checked_live(logged_in, db):
     html = logged_in.get("/shipments/new", params={"order_id": shipment_order.id}).text
     assert "when the order was marked ready for shipment" in html  # dispatch vs ready date
     assert "The ETA can't be before the dispatch date." in html  # each leg
-    assert "left to ship on this order, across the destinations." in html  # units
+    assert "not yet allocated to a destination." in html and "units not packed" in html  # cartons and units
 
 
 def test_units_hints_on_shipment_legs(logged_in, db):
     order, *_ = big_order(db)
     html = logged_in.get("/shipments/new", params={"order_id": order.id}).text
-    assert "data-units-hint" in html and '" total"' in html and '" remaining"' in html
+    # Each content row: "15 of 37 left" for its carton type, across every destination.
+    assert "data-content-left" in html and '" of "' in html and '" left"' in html
 
 
 def test_units_hints_on_ddp_destinations(logged_in, db):

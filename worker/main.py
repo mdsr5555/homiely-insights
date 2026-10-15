@@ -23,6 +23,7 @@ log = logging.getLogger("worker")
 
 SALES_HOURS = "*/3"  # Amazon sales: every 3 hours
 EBAY_HOURS = "6,14,22"  # eBay: three times a day
+USD_RATES_HOUR = 16  # USD -> GBP, daily (ECB rates)
 
 
 def add_jobs(scheduler, settings: Settings, now: datetime) -> list[str]:
@@ -70,8 +71,16 @@ def main(argv: list[str]) -> int:
     )
     from worker import ebay_jobs
     scheduler.add_job(ebay_jobs.process_queue, "interval", seconds=30, id="ebay_queue",executor="ebay")
+    # Manual syncs (the Sync buttons), in every environment; one at a time with the scheduled jobs.
+    from worker import manual_jobs
+    scheduler.add_job(manual_jobs.process_queue, "interval", seconds=15, id="manual_syncs")
     # eBay sales three times a day (listings once a day), when EBAY_SYNC_ENABLED is on.
     scheduler.add_job(ebay_jobs.schedule_syncs, "cron", hour=EBAY_HOURS, minute=15, id="ebay_schedule", executor="ebay")
+    # USD -> GBP (ECB) for Products -> Product cost, in every environment: at startup and daily,
+    # after the ECB publishes (about 16:00 CET).
+    from worker import finance_jobs
+    scheduler.add_job(finance_jobs.sync_usd_rates, "cron", hour=USD_RATES_HOUR, minute=30, id="usd_rates",
+                      next_run_time=datetime.now(tz))
     if add_jobs(scheduler, settings, datetime.now(tz)):
         log.info("Worker started (%s, marketplaces: %s)", settings.app_env, ", ".join(settings.marketplaces))
     else:

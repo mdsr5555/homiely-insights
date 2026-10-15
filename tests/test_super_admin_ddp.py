@@ -220,7 +220,10 @@ def test_ddp_orders_count_as_transit_once_ready_and_each_destination_is_received
 
     receive_delivery(logged_in, order, fresh(db, order.id).ddp_destinations[0], [60])
     assert storage_units(db, [orange.id]) == {orange.id: 38}  # Amazon units aren't ours to store
-    assert "Every delivery destination has been received." in unescape(logged_in.get(f"/orders/{order.id}").text)
+    # Completable once every unit is on a delivery destination (receiving isn't needed).
+    from app.services.completion import completion_problems
+    planned = not completion_problems(fresh(db, order.id))
+    assert ("Every unit is on a delivery destination." in unescape(logged_in.get(f"/orders/{order.id}").text)) is planned
 
     # 30 BPB-2P-O - Fr were never put on a destination: it can only complete with a shortfall.
     page = unescape(logged_in.post(f"/orders/{order.id}/complete").text)

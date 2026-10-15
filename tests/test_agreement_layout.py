@@ -51,15 +51,20 @@ def check_layout(doc):
 
 def test_freight_agreement_with_long_tables_flows_without_gaps(logged_in, db):
     s = complete_shipment(logged_in, db)
-    # Several carton sizes on every destination: a long Cartons table.
+    # Several carton types on every destination: long packing list and per-destination tables.
+    from app.models import ShipmentCartonType, ShipmentLegContent
     for leg in s.legs:
         for n, (l, w, h, kg) in enumerate([(40, 30, 30, 8), (50, 40, 30, 10), (60, 40, 40, 14), (30, 30, 30, 6),
                                            (45, 35, 35, 9), (55, 45, 40, 13)], 1):
             leg.cartons.append(ShipmentCartonGroup(position=n, cartons=2 + n, length_cm=Decimal(l), width_cm=Decimal(w),
                                                    height_cm=Decimal(h), weight_kg=Decimal(kg)))
+            kind = ShipmentCartonType(position=len(s.carton_types), sku_id=leg.lines[0].sku_id, length_cm=Decimal(l), width_cm=Decimal(w),
+                                      height_cm=Decimal(h), weight_kg=Decimal(kg), cartons=2 + n, units_per_carton=1)
+            s.carton_types.append(kind)
+            leg.contents.append(ShipmentLegContent(position=n, cartons=2 + n, carton_type=kind))
     db.commit()
     doc = freight_agreement.build(s, db.get(CompanyProfile, 1))
-    carton_rows = next(b for b in doc.sections[1].blocks if b.title == "Cartons").table.rows
+    carton_rows = [row for b in doc.sections[1].blocks if b.subheading for row in b.table.rows]
     assert len(carton_rows) == 21 and len(s.legs) == 3
     check_layout(doc)
 

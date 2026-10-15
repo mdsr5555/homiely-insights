@@ -217,10 +217,13 @@ def money(currency: str | None, amount: Decimal | int | None) -> str:
 
 
 def unit_money(currency: str | None, amount: Decimal | None) -> str:
-    """A unit price: two decimals, more only when the price has them (USD 2.60, USD 2.5375)."""
-    value = Decimal(amount or 0).normalize()
-    places = max(2, -value.as_tuple().exponent if value.as_tuple().exponent < 0 else 0)
-    return f"{currency or ''} {Decimal(amount or 0):,.{min(places, 4)}f}".strip()
+    """A unit price or rate: two decimals, like all money (USD 2.60)."""
+    return money(currency, amount)
+
+
+def kg_text(value) -> str:
+    """A weight in kg, always 2 decimals (9.99)."""
+    return "" if value is None else f"{Decimal(value).quantize(Decimal('0.01')):,.2f}"
 
 
 def long_date(value: date | None) -> str:
@@ -322,6 +325,7 @@ class Block:
     pairs: list[tuple[str, str]] = field(default_factory=list)
     table: Table | None = None
     intro: list[str] = field(default_factory=list)
+    subheading: str = ""  # an unnumbered heading inside the clause above (e.g. "Destination 1: Amazon UK")
 
     def nested(self) -> list[tuple[str, list[str]]]:
         items: list[tuple[str, list[str]]] = []
@@ -524,7 +528,7 @@ def build(order: PurchaseOrder, company: CompanyProfile | None, terms: Terms) ->
         ["SKU", "Units per carton", "Carton size (cm)", "Gross weight (kg)", "Cartons"],
         [[line.display_sku, f"{line.units_per_carton:,}",
           f"{_cm(line.carton_length_cm)} × {_cm(line.carton_width_cm)} × {_cm(line.carton_height_cm)}",
-          plain_number(line.carton_weight_kg), _cartons(line)] for line in with_cartons],
+          kg_text(line.carton_weight_kg), _cartons(line)] for line in with_cartons],
         widths=[20, 18, 26, 18, 18],
     ) if with_cartons else None
     to_confirm = []
@@ -856,6 +860,8 @@ def docx(doc: Agreement) -> bytes:
                 m += 1
                 document.add_paragraph(f"{n}.{m} {block.title.rstrip(':')}",
                                        style="Heading 2")
+            if block.subheading:
+                document.add_paragraph().add_run(block.subheading).bold = True
             for paragraph in block.intro:
                 document.add_paragraph(paragraph)
             if block.pairs:

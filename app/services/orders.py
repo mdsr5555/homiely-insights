@@ -9,7 +9,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 
 from sqlalchemy import func, select
@@ -78,6 +78,35 @@ def _int(value: str | None, label: str, minimum: int = 0, maximum: int = 10_000_
     if number > maximum:
         raise OrderError(f"{label} is too large.")
     return number
+
+
+def cents(value: Decimal | None) -> Decimal | None:
+    """Money to the cent (half up): prices, costs, fees and totals are kept and shown so."""
+    return None if value is None else value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def web_link(value: str | None, label: str = "Alibaba link") -> str | None:
+    """An optional https:// address (e.g. the order on Alibaba), or OrderError."""
+    from urllib.parse import urlparse
+    text = (value or "").strip()
+    if not text:
+        return None
+    parsed = urlparse(text)
+    if parsed.scheme != "https" or not parsed.netloc or any(c.isspace() for c in text) or "." not in parsed.netloc:
+        raise OrderError(f"{label}: enter a full https:// address (e.g. https://www.alibaba.com/...).")
+    if len(text) > 500:
+        raise OrderError(f"{label}: too long (500 characters at most).")
+    return text
+
+
+def money_text(value: Decimal | None) -> str:
+    """Money for a form field: 2 decimals ("19.50"), blank for none."""
+    return "" if value is None else f"{cents(Decimal(value)):.2f}"
+
+
+def money_value(value: str | None, label: str, maximum: int = 10**8) -> Decimal | None:
+    """A typed amount of money (or a percentage), rounded to 2 decimals."""
+    return cents(_decimal(value, label, maximum))
 
 
 def _decimal(value: str | None, label: str, maximum: int = 10**8) -> Decimal | None:
@@ -180,7 +209,7 @@ def parse_lines(form: LineForm, allowed_sku_ids: set[int], require_price: bool =
         units = _int(units_text, f"Line {n}: units", minimum=1)
         if units is None:
             raise OrderError(f"Line {n}: enter the number of units.")
-        price = _decimal(price_text, f"Line {n}: unit price")
+        price = money_value(price_text, f"Line {n}: unit price")
         if price is None and require_price:
             raise OrderError(f"Line {n}: enter the unit price.")
         line = LineInput(
@@ -191,11 +220,11 @@ def parse_lines(form: LineForm, allowed_sku_ids: set[int], require_price: bool =
             carton_length_cm=_decimal(cell(form.length, i), f"Line {n}: carton length", maximum=10**6),
             carton_width_cm=_decimal(cell(form.width, i), f"Line {n}: carton width", maximum=10**6),
             carton_height_cm=_decimal(cell(form.height, i), f"Line {n}: carton height", maximum=10**6),
-            carton_weight_kg=_decimal(cell(form.weight, i), f"Line {n}: carton weight", maximum=10**5),
+            carton_weight_kg=cents(_decimal(cell(form.weight, i), f"Line {n}: carton weight", maximum=10**5)),  # kg, 2 decimals
             split_amazon_uk=_int(cell(form.uk, i), f"Line {n}: Amazon UK units"),
             split_amazon_fr=_int(cell(form.fr, i), f"Line {n}: Amazon FR units"),
             split_private_uk=_int(cell(form.private, i), f"Line {n}: Private UK units"),
-            target_unit_price=_decimal(cell(form.target, i), f"Line {n}: target unit price"),
+            target_unit_price=money_value(cell(form.target, i), f"Line {n}: target unit price"),
             product_name=_text(cell(form.name, i), f"Line {n}: product name", 200),
             material=_text(cell(form.material, i), f"Line {n}: material", 200),
             colour=_text(cell(form.colour, i), f"Line {n}: colour", 100),

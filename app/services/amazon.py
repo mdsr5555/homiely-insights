@@ -54,8 +54,11 @@ def _credentials() -> dict[str, str]:
 
 def with_backoff(call: Callable[[], T], sleep: Callable[[float], None] = time.sleep) -> T:
     """Run `call`, retrying with exponential backoff when Amazon throttles (HTTP 429)."""
+    from app.services.api_calls import count
+
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
+            count("amazon")
             return call()
         except SellingApiRequestThrottledException:
             if attempt == MAX_ATTEMPTS:
@@ -294,6 +297,29 @@ def parse_orders(text: str, marketplace: str, tz: str) -> list[DailySale]:
         sale.revenue += _decimal(row.get("item-price"))
         sale.currency = sale.currency or (row.get("currency") or "").strip()
     return list(sales.values())
+
+
+def order_marketplaces(text: str, tz: str) -> list[tuple[str, str, date]]:
+    """(order number, our marketplace, local purchase day) for every order in an orders report
+    with a sales channel we know: so a return can be put under its order's marketplace."""
+    reader = _read_flat_file(text)
+    if reader.fieldnames is None or "sales-channel" not in reader.fieldnames:
+        return []
+    channels = {channel: market for market, channel in SALES_CHANNELS.items()}
+    zone = ZoneInfo(tz)
+    found = {}
+    for row in reader:
+        order_id = (row.get("amazon-order-id") or "").strip()
+        market = channels.get((row.get("sales-channel") or "").strip().lower())
+        if not order_id or market is None:
+            continue
+        try:
+            purchased = datetime.fromisoformat((row.get("purchase-date") or "").strip())
+            day = (purchased if purchased.tzinfo else purchased.replace(tzinfo=UTC)).astimezone(zone).date()
+        except ValueError:
+            day = None
+        found[order_id] = (order_id, market, day)
+    return list(found.values())
 
 
 # ---------------------------------------------------------------- Catalog (parents, images)

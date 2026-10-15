@@ -26,6 +26,11 @@ def money(value):
     return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
+def kg(value):
+    """A weight in kg: always to the hundredth (half up)."""
+    return Decimal(value).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
 def divisors() -> dict[str, int]:
     """The volumetric divisor for each method, from the settings."""
     s = get_settings()
@@ -58,14 +63,16 @@ def leg_cost(leg):
             complete = False
             continue
         size = c.length_cm * c.width_cm * c.height_cm
-        gross += c.weight_kg * c.cartons
+        gross += kg(c.weight_kg) * c.cartons
         volumetric += size / divisor * c.cartons
         cbm += size / MILLION * c.cartons
         per_carton += max(c.weight_kg, size / divisor) * c.cartons
+    # Weights in kg to the hundredth, the totals from the rounded values.
+    gross, volumetric, per_carton = kg(gross), kg(volumetric), kg(per_carton)
     # Chargeable: the higher of total gross and total volumetric ("total", every destination
     # saved since the refined form). Older destinations keep their per-carton basis.
     calculated = max(gross, volumetric) if getattr(leg, "chargeable_basis", None) == "total" else per_carton
-    chargeable = leg.agreed_chargeable_weight if leg.agreed_chargeable_weight is not None else calculated
+    chargeable = kg(leg.agreed_chargeable_weight) if leg.agreed_chargeable_weight is not None else calculated
     cost = money(chargeable * leg.rate_per_kg) if leg.rate_per_kg is not None and (complete or leg.agreed_chargeable_weight is not None) else None
     return LegCost(gross, volumetric, calculated, chargeable, cost, cbm)
 
@@ -86,5 +93,8 @@ def summary(shipment):
     value = shipment.platform_fee_value or ZERO
     fee_type = shipment.platform_fee_type or "none"
     platform = money(base * value / 100) if fee_type == "percent" else money(value) if fee_type == "fixed" else ZERO
-    return {"legs": legs, "complete": complete, "freight": subtotal, "pickup": pickup,
-            "base": base, "platform": platform, "total": subtotal + pickup + platform if complete else None}
+    # Each destination's miscellaneous charges (e.g. a handling fee): added to the total, not to
+    # the base the platform fee is worked out on.
+    misc = sum((getattr(leg, "misc_amount", None) or ZERO for leg, _ in legs), ZERO)
+    return {"legs": legs, "complete": complete, "freight": subtotal, "pickup": pickup, "misc": misc,
+            "base": base, "platform": platform, "total": subtotal + misc + pickup + platform if complete else None}

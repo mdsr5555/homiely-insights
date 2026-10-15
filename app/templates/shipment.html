@@ -41,11 +41,33 @@
     <dt class="text-slate-500">Forwarder</dt><dd>{{ s.forwarder.name if s.forwarder else '–' }}{% if s.forwarder_ref %} · <span class="font-mono">{{ s.forwarder_ref }}</span>{% endif %}</dd>
     <dt class="text-slate-500">Mode</dt><dd>{{ s.transport_label or '–' }}</dd>
     <dt class="text-slate-500">Vessel / voyage</dt><dd>{{ [s.vessel, s.voyage]|select|join(' / ') or '–' }}</dd>
+    <dt class="text-slate-500">Freight</dt><dd data-freight-paid>{{ ('Paid on ' ~ (s.freight_paid_on|shortdate)) if s.freight_paid else 'Not paid yet' }}</dd>
+    {% if s.alibaba_url %}<dt class="text-slate-500">Alibaba</dt><dd><a href="{{ s.alibaba_url }}" target="_blank" rel="noopener noreferrer" class="text-emerald-800 underline" data-alibaba-link>Open on Alibaba</a></dd>{% endif %}
     {% if s.notes %}<dt class="text-slate-500">Notes</dt><dd class="whitespace-pre-line break-words">{{ s.notes }}</dd>{% endif %}
   </dl>
 </section>
 
 {# ---------------- Destination legs ---------------- #}
+{% if s.carton_types %}
+<section class="rounded-xl bg-white border border-slate-200 p-4 mb-4 min-w-0" data-packing-list>
+  <h2 class="text-lg font-semibold mb-2">Packing list</h2>
+  <div class="overflow-x-auto -mx-4 px-4">
+  <table class="w-full text-sm tabular-nums min-w-[40rem]">
+    <thead><tr class="text-xs text-slate-500 text-left"><th class="font-normal py-1">Type</th><th class="font-normal">SKU</th><th class="font-normal">Size (cm)</th><th class="font-normal text-right">kg / carton</th><th class="font-normal text-right">Cartons</th><th class="font-normal text-right">Units / carton</th><th class="font-normal text-right">Units</th><th class="font-normal text-right">Gross kg</th><th class="font-normal text-right">m³</th></tr></thead>
+    <tbody>
+      {% for t in s.carton_types %}
+      <tr class="border-t border-slate-100" data-carton-type="{{ t.letter }}"><td class="py-1.5"><span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-emerald-100 text-emerald-800 text-xs font-semibold">{{ t.letter }}</span></td>
+        <td class="font-mono text-xs break-words" data-type-contents>{% if t.mixed %}Mixed: {% for sku, n in t.per_carton %}{{ n }}× {{ sku.display_sku }}{{ ' + ' if not loop.last }}{% endfor %}{% else %}{{ t.sku.display_sku }}{% endif %}</td><td>{{ t.length_cm|plain }} × {{ t.width_cm|plain }} × {{ t.height_cm|plain }}</td>
+        <td class="text-right">{{ t.weight_kg|kg }}</td><td class="text-right">{{ t.cartons|num }}</td><td class="text-right">{{ t.per_carton|sum(attribute=1)|num }}</td>
+        <td class="text-right">{{ t.units|num }}</td><td class="text-right">{{ t.total_weight|kg }}</td><td class="text-right">{{ '%.3f'|format(t.cbm) }}</td></tr>
+      {% endfor %}
+    </tbody>
+    <tfoot><tr class="border-t border-slate-300 font-medium"><td class="py-1.5" colspan="4">Total</td><td class="text-right">{{ s.total_cartons|num }}</td><td></td><td class="text-right">{{ s.total_units|num }}</td><td class="text-right">{{ s.total_weight|kg }}</td><td class="text-right">{{ '%.3f'|format(s.total_cbm) }}</td></tr></tfoot>
+  </table>
+  </div>
+</section>
+{% endif %}
+
 {% for leg in s.legs %}
 {% set leg_note, leg_overdue = leg_arrivals[leg.id] %}
 <section id="leg-{{ leg.id }}" class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
@@ -110,12 +132,13 @@
           {% for g in leg.cartons %}
           <tr class="border-t border-slate-100"><td class="py-1">{{ g.cartons|num }}</td>
             <td>{% if g.length_cm and g.width_cm and g.height_cm %}{{ g.length_cm|plain }} × {{ g.width_cm|plain }} × {{ g.height_cm|plain }}{% else %}–{% endif %}</td>
-            <td class="text-right">{{ g.weight_kg|plain or '–' }}</td><td class="text-right">{{ g.cbm|plain or '–' }}</td></tr>
+            <td class="text-right">{{ g.weight_kg|kg or '–' }}</td><td class="text-right">{{ g.cbm|plain or '–' }}</td></tr>
           {% endfor %}
         </tbody>
       </table>
       {% endif %}
-      <p class="text-sm mt-1"><strong>{{ leg.total_cartons|num }}</strong> cartons · {{ leg.total_weight|plain or '0' }} kg · {{ leg.total_cbm|plain or '0' }} m³</p>
+      <p class="text-sm mt-1"><strong>{{ leg.total_cartons|num }}</strong> cartons · {{ leg.total_weight|kg or '0.00' }} kg · {{ leg.total_cbm|plain or '0' }} m³</p>
+      {% if leg.contents %}<ul class="text-sm mt-2 grid gap-0.5" data-leg-contents>{% for c in leg.contents %}<li class="tabular-nums">{{ c.cartons|num }} × <span class="font-mono text-xs">{{ c.carton_type.label }}</span> = {{ c.units|num }} units</li>{% endfor %}</ul>{% endif %}
     </div>
   </div>
 
@@ -165,12 +188,12 @@
   <div class="text-sm break-words">
     <strong>{{ leg.destination_label }}</strong> · {{ (leg.forwarder or s.forwarder).name if (leg.forwarder or s.forwarder) else 'Forwarder not yet selected' }}
     · {{ leg.shipping_method or s.transport_label or 'Method not yet agreed' }}
-    <p>Gross {{ '%.3f'|format(cost.gross) }} kg · Volumetric {{ '%.3f'|format(cost.volumetric) }} kg · Calculated chargeable {{ '%.3f'|format(cost.calculated) }} kg · Agreed {{ '%.3f'|format(cost.chargeable) }} kg {{ '(manual override)' if leg.agreed_chargeable_weight is not none }}</p>
-    <p>Rate {{ leg.rate_per_kg if leg.rate_per_kg is not none else 'not agreed' }} USD/kg · Freight {{ '%.2f'|format(cost.cost) if cost.cost is not none else 'not yet agreed' }}</p>
+    <p>Gross {{ cost.gross|kg }} kg · Volumetric {{ cost.volumetric|kg }} kg · Calculated chargeable {{ cost.calculated|kg }} kg · Agreed {{ cost.chargeable|kg }} kg {{ '(manual override)' if leg.agreed_chargeable_weight is not none }}</p>
+    <p>Rate {{ ('%.2f'|format(leg.rate_per_kg)) if leg.rate_per_kg is not none else 'not agreed' }} USD/kg · Freight {{ '%.2f'|format(cost.cost) if cost.cost is not none else 'not yet agreed' }}</p>
     {% if leg.amazon_reference_id %}<p>Amazon Reference ID: {{ leg.amazon_reference_id }}</p>{% endif %}
   </div>
   {% endfor %}
-  <p class="text-sm">Freight subtotal {{ '%.2f'|format(freight_summary.freight) }} · Pickup (once) {{ '%.2f'|format(freight_summary.pickup) }} · Platform {{ '%.2f'|format(freight_summary.platform) }}{% if s.platform_fee_type == 'percent' %} ({{ s.platform_fee_value }}% of {{ 'freight' if s.platform_fee_base == 'freight' else 'freight + pickup' }}){% endif %}</p>
+  <p class="text-sm">Freight subtotal {{ '%.2f'|format(freight_summary.freight) }} · Pickup (once) {{ '%.2f'|format(freight_summary.pickup) }} · Platform {{ '%.2f'|format(freight_summary.platform) }}{% if s.platform_fee_type == 'percent' %} ({{ s.platform_fee_value|plain }}% of {{ 'freight' if s.platform_fee_base == 'freight' else 'freight + pickup' }}){% endif %}</p>
   <p class="font-semibold">{{ 'Grand total USD %.2f'|format(freight_summary.total) if freight_summary.complete else 'Grand total pending agreed rates for every destination' }}</p>
   <h3 class="font-medium">Freight Forwarder Agreement</h3>
   {% set blocking = agreement_checks|rejectattr('ok')|rejectattr('warning')|list %}

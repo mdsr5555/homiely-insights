@@ -306,9 +306,11 @@ def check_legs(order: PurchaseOrder, legs: Sequence[LegInput], exclude_id: int |
             )
 
 
-def apply_legs(shipment: Shipment, order: PurchaseOrder, legs: Sequence[LegInput]) -> None:
+def apply_legs(shipment: Shipment, order: PurchaseOrder, legs: Sequence[LegInput]) -> list[ShipmentLeg]:
     """Write the posted legs onto the shipment: existing legs (by id) are updated, new ones
-    added, and legs no longer posted removed. Received legs are never touched."""
+    added, and legs no longer posted removed. Received legs are never touched. Returns the
+    written legs, in the posted order."""
+    written: list[ShipmentLeg] = []
     existing = {leg.id: leg for leg in shipment.legs if leg.id is not None}
     keep: set[int] = {leg.id for leg in shipment.legs if leg.status == "received"}
     sku_order = [line.sku_id for line in order.lines]
@@ -358,10 +360,12 @@ def apply_legs(shipment: Shipment, order: PurchaseOrder, legs: Sequence[LegInput
             leg.tracking.extend(ShipmentTracking(position=i, number=n) for i, n in enumerate(leg_input.tracking))
         if leg.id is not None:
             keep.add(leg.id)
+        written.append(leg)
     for leg in list(shipment.legs):
         if leg.id is not None and leg.id not in keep:
             shipment.legs.remove(leg)
     refresh_status(shipment)
+    return written
 
 
 # ---------------------------------------------------------------- statuses

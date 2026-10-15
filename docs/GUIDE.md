@@ -226,6 +226,7 @@ The worker runs these jobs by itself:
 | **backfill_finances** | Only when you run it by hand, normally once | Up to 2 years of financial events (one day at a time, about 1–2 hours). |
 | **sync_settlements** | Every day at 07:20 | Amazon's settlement reports (payouts) from the last 90 days, for reconciliation. |
 | **sync_fee_estimates** | Every day at 07:40 | Product Fees API estimates for SKUs sold in the last 14 days, for orders not posted yet. |
+| **sync_usd_rates** | Every day at 16:30, and when the worker starts, in every environment | The ECB's USD → GBP rates from the first shipment's date on (only the missing ones), for Products → Product cost's "≈ £" and landed costs in Profit & Loss. |
 
 Each run is recorded and shown in **Settings → Amazon sync** (success or failure, and how
 many rows).
@@ -518,15 +519,15 @@ count as **Transit** on the Stock tab and the order page counts down to the ETA.
 destination has **Mark received** on the order page: enter the units that arrived (any
 shortfall is noted). Private UK units then go into the **Storage** box; Amazon ones drop out
 of Transit once received, or as soon as Amazon counts them as Inbound (it checks the FBA
-shipment ID with every stock update). When every destination is received, the order page
-suggests **Mark as completed**.
+shipment ID with every stock update). Once every unit is on a shipment destination (DDP: a
+delivery destination), the order page suggests **Mark as completed**.
 
-**4. Mark as completed** (on a Ready for shipment order). Only when every unit is accounted for:
-every SKU's ordered units on shipments (DDP: on delivery destinations), and every one of those
-received. If you try to complete it earlier, the order page lists what's missing, each
-with a link to fix it, e.g. "BPB-2P-R: 100 units not on any shipment · Create shipment" or
-"SH-2026-003 → Amazon UK not yet received · Open shipment". Change status to Completed follows
-the same rule.
+**4. Mark as completed** (on a Ready for shipment order). Once every SKU's ordered units are
+planned: on shipment destinations (DDP: on delivery destinations). Receiving isn't needed: it
+carries on on the shipments. If you try to complete it earlier, the order page lists what's
+missing, each with a link to fix it, e.g. "BPB-2P-R: 100 units not on any shipment · Create
+shipment". Change status to Completed follows the same rule. The Asana task completes at the
+same moment.
 
 **Complete with shortfall** (admins and super admins), for a genuine short delivery: press it,
 write why (e.g. "supplier short-shipped 100 units"), and the order completes anyway. The units
@@ -713,8 +714,10 @@ Returns & Quality and Listing Health. Only **Profit & Loss** is built; the other
 they'll show. Other roles don't see Reports at all.
 
 **Profit & Loss** works from the money Amazon actually posts (the Finances API), by the day it
-was posted, in GBP (France's euros at the European Central Bank rate of that day; the rate is
-kept with every line):
+was posted, for **one account at a time, in its own currency**: Amazon UK in £, Amazon France in
+€. Only that marketplace's money is counted, never the other's. Anything posted in another
+currency, and the product costs (kept in GBP), are converted at the European Central Bank rate
+of that day.
 
 - **Revenue** = product price + shipping charges + gift wrap − promotions.
 - **Amazon fees** = referral, FBA, closing, digital services, refund admin, storage, aged
@@ -724,8 +727,8 @@ kept with every line):
 - **Ads** = Sponsored Products charges, excluding the VAT on them.
 - **Storage** = Amazon's storage and aged-inventory fees **plus the storage costs you enter
   yourselves**: under the table, **Storage costs entered by hand** has a box per month (GBP).
-  Each month's amount is spread over its days (half a month shows half), sits on the
-  Unallocated line (or is shared by revenue), and is counted only in the all-marketplaces view.
+  Each month's amount is spread over its days (half a month shows half) and sits in the Amazon
+  UK account's **Account-level costs**.
   Admins and super admins can enter them; a blank or 0 removes a month.
 - **COGS** = units sold × the product cost valid on the sale day (see Product costs). We don't
   resell returned units, so a **return never reduces COGS**: the returned unit's cost stays in
@@ -733,18 +736,29 @@ kept with every line):
 - **Net profit** = revenue − fees − refunds − ads − storage − COGS; also margin %, ROI % and
   profit per unit.
 
-Filters (all kept in the address, so a view can be bookmarked): period (last 7/30 days, this or
-last month, last 3/6/12 months, year to date, or custom DD/MM/YYYY), marketplace (UK, FR or
-all), SKUs (all, or a searchable list with pictures), group by master SKU or Amazon SKU, compare
-to the previous period or the same period last year, **VAT** excluded (the default, when the
-company is VAT-registered: revenue and refunds ÷ 1 + the VAT rate) or included, **Amazon
-  fees** including VAT (the default, as Amazon posts them) or excluding it (each fee, not
-  reimbursements, ÷ 1 + the UK VAT rate, since Amazon charges UK VAT on its fees), and
-**account-level costs** (subscription, ads, storage without SKU detail) as one **Unallocated**
-line or **shared by revenue**. You get KPI cards with the change, a waterfall (revenue → net
-profit), a revenue and profit trend, a sortable and searchable table by SKU with totals, a
-breakdown by fee type, and CSV or Excel exports of what's on screen. Click a SKU for its own
-breakdown, trend and the costs used.
+Filters are kept in the address, so a view can be bookmarked:
+
+| Filter | Choices | Default |
+|---|---|---|
+| **Account** | Amazon UK or Amazon France | Amazon UK |
+| **Period** | last 7/30 days, this or last month, last 3/6/12 months, year to date, or custom DD/MM/YYYY | last 30 days |
+| **SKUs** | all, or chosen from a searchable list with pictures | all |
+| **Compare with previous period** | on or off; always the same number of days, immediately before | on |
+| **VAT** | including (as Amazon posts it) or excluding; applied alike to revenue, refunds and Amazon's fees, at the account's VAT rate (not to reimbursements) | including |
+
+**Account-level costs** (subscription, storage without SKU detail, the storage costs entered by
+hand, other costs not tied to a SKU) are one line in the table, the totals and the waterfall.
+They're never shared out across SKUs.
+
+The page shows:
+- KPI cards with the change;
+- a waterfall (revenue → net profit);
+- a revenue and profit trend;
+- a sortable, searchable table by master SKU, with totals;
+- a breakdown by fee type;
+- CSV or Excel exports of what's on screen.
+
+Click a SKU for its own breakdown, trend and the costs used.
 
 - A SKU without a product cost is flagged in red with **Add cost**, and a banner says COGS and
   profit leave it out (it's never counted as £0 silently).
@@ -752,24 +766,45 @@ breakdown, trend and the costs used.
   price and the Product Fees API, and marked **est.** until the real figures arrive.
 - **Reconciliation**: for each settlement (Amazon's payout), the payout against every money
   line we hold for the same dates and currency (including VAT and taxes) plus reserve movements.
-  **✓ Matched** means within 5p/5c; otherwise the difference is shown.
+  **✓ Matched** means within 5p/5c; otherwise the difference is shown. For a closer look, by
+  sales, refunds, fees, advertising, VAT, reserve and payout, with the timing differences
+  explained:
+  - `docker compose exec web python -m scripts.pnl_reconcile` (the last two Amazon UK
+    settlements);
+  - `docker compose exec web python -m scripts.pnl_reconcile FR 3` (the last three for France).
 
 **Product costs** (linked from Profit & Loss): the landed cost of one unit of each master product
 in GBP, from a date, so past periods keep the cost valid then. Type costs into the table and save
 them from one date (bulk edit), add notes, or export and import a CSV (`master_sku,
 unit_cost_gbp, effective_from, notes`). The latest purchase-order unit price is shown as a
 hint. Amazon SKUs use their master product's cost through the catalogue links; link unlinked
-SKUs under Products → Review Links.
+SKUs under Products → Amazon products.
 
 The VAT settings (VAT-registered, UK and FR rates, both 20% by default) are in **Settings →
 Company profile**.
 
 ### Returns (admins and super admins)
 
+Returns has two tabs: **Amazon returns** and **eBay returns** (coming soon).
+
 Amazon customer returns for **UK and France** (FBA and FBM), synced every morning; France is
-included even while its stock and sales aren't shown. No buyer details are kept (no name,
-address or order number): only what came back, when, why, its condition, Amazon's status
-and the customer's comment.
+included even while its stock and sales aren't shown. No buyer details are kept (no name or
+address): only what came back, when, why, its condition, Amazon's status and the customer's
+comment. The order number itself isn't kept either, only a one-way key of it.
+
+**Each return is under its own order's marketplace.** With the unified EU account, Amazon's UK
+and France returns reports both list every return. The sync reads both and stores each return
+once, under the marketplace its order was placed on, which the sales sync records from the
+orders report's sales channel. Where the order isn't known, it uses the FBM report's currency,
+or the only marketplace whose report listed it, or else UK.
+
+Returns stored before this fix were under both marketplaces, so UK and France showed the same
+figures. Fix them once (about an hour; it prints the rows per marketplace before and after, and
+the copies removed):
+
+```
+docker compose exec worker python -m scripts.fix_returns
+```
 
 - **Summary cards** (Amazon UK, Amazon FR): units returned in the last 7, 30 and 90 days, and
   the **return rate**: units returned ÷ units sold in the same period. A marketplace whose
@@ -791,6 +826,50 @@ docker compose exec worker python -m worker.jobs backfill_returns
 ```
 
 ### Shipments
+
+**The New / Edit shipment form** looks like the order's Move to production form, with five
+sections: **Basics** (order, forwarder, reference, the **Alibaba link** pre-filled from the
+order's), **Transport**, **Carton distribution**, **Destinations**, and **Freight cost and
+payment**.
+
+**Carton distribution** is the packing list. Each row is one carton type: SKU, carton size L × W × H
+cm, gross kg per carton, number of cartons and units per carton.
+- **Mixed SKUs**: cartons holding several SKUs. Choose **Mixed SKUs** as the SKU, then list
+  what one carton holds (SKU and units, **+ Add SKU**). The row is labelled like
+  `C · Mixed (10× RUG-FF-WH-L + 10× RUG-FF-GR-L) · 40×40×60`. Each SKU's units count towards its
+  total and towards every destination the cartons go to.
+- **The summary**, under the rows: carton types, total cartons, gross weight, CBM, and per SKU its
+  units packed "of" its **units in this shipment** (at first, what's left to ship on the order).
+  It reads e.g. "150 of 150 ✓".
+
+**Destinations**: each destination's details as before, and its **Contents**: cartons of a
+carton type, with "15 of 37 left" under each (live, across every destination), and
+**+ Add content** for another type. Each destination's units per SKU, gross weight, CBM,
+volumetric and chargeable weight come from its contents. The chargeable weight is shown with
+each destination and in the Freight cost and payment summary.
+
+**Errors only on Save.** While you type, hints are neutral ("140 of 150", "15 of 37 left"). Save
+checks everything:
+- every field filled in;
+- each SKU's units fully packed;
+- no carton type allocated more than it has;
+- every carton allocated.
+
+It lists the problems at the top of the form, each a link to its field, and the list follows
+your fixes. A field filled in wrongly (e.g. 0 cartons) says so when you leave it.
+
+**Weights are in kg with 2 decimals** everywhere, and totals are sums of the rounded values. CBM
+has 3 decimals.
+
+Shipments saved before the packing list were converted on deploy (migration 0048), with every
+total unchanged. That only works where it can be told without guessing: one SKU and one carton
+size per destination, with the units dividing evenly. Any others are listed, and open on Edit
+with a carton type per carton size and the units per carton left to fill in. To see the list
+again:
+
+```
+docker compose exec web python -m scripts.shipment_packing
+```
 
 Goods from one purchase order on their way to **Amazon UK**, **Amazon FR** and / or our storage
 unit (**Private UK**). One shipment (one forwarder booking) can go to **several destinations**;
@@ -1807,10 +1886,27 @@ server's memory.
 | Runs | a release tag from `main` | the `dev` branch (or a release being rehearsed) |
 | Data | the real data | a copy of production's, refreshed when you choose |
 | Email | to the real people | only to `MAIL_REDIRECT_TO`, or not at all (links on screen); every copied account is mail-blocked as well |
-| Amazon | syncs on the timetable | no timetable; a one-off sync when asked |
+| Amazon and eBay | sync on the timetable | **never on a schedule** (whatever `SYNC_ENABLED` / `EBAY_SYNC_ENABLED` say): only the **Sync** buttons, one at a time, each at most once every 10 minutes |
+| Keysets | the production Amazon and eBay keysets | the **same keysets** (eBay allows one production keyset), with dev's own eBay RuName, token key and seller connection |
 | Asana | the real project | off (or a sandbox project); copied orders forget their tasks |
 | Looks | normal | an orange **DEV** banner on every page, "[DEV]" in the tab title |
 | Memory | no limit | capped (database 256 MB, website 384 MB, worker 320 MB, no swap), so dev can never starve production; if the server runs short, dev is stopped first |
+
+**Dev shares production's keysets, so it syncs only by hand.** Settings → Amazon sync has
+**Sync** buttons for Amazon inventory, sales, listings, returns and finances; Products → eBay has
+**Sync Listings** and **Sync Sales**. A sync can't start while another (manual or scheduled,
+Amazon or eBay) is queued or running, and each kind runs at most once every 10 minutes
+(`MANUAL_SYNC_MIN_MINUTES`), so a slip can't flood eBay's or Amazon's limits, which dev and
+production share. Each sync shows its progress (the page refreshes while it runs), its result,
+the rows and the **API calls** it used. Dev's eBay connection has its own OAuth tokens (in dev's
+database, encrypted with dev's `EBAY_TOKEN_KEY`): connecting or disconnecting dev doesn't touch
+production's connection, and the app never asks eBay to revoke a token.
+
+**Data only ever goes from production to dev, never back.** Nothing made on dev (orders,
+products, mappings, eBay or Amazon data) is copied into production. Before each release,
+refresh dev from production and rehearse the release on it (`scripts/deploy.sh dev <tag>
+--rehearse`). A refresh replaces dev's data, clears dev's eBay connection (reconnect it
+afterwards) and refuses if dev has a catalogue that isn't saved in an export file.
 
 **Dev's browser password** (the box that appears before the app's login): user name
 `homiely` and the password chosen during setup. To change it, on the server:
@@ -2092,7 +2188,113 @@ again. To revoke it: the same GitHub page → the token → **Delete**.
 
 ## Master Product Catalogue
 
-Open **Products** for the Master Product list. The **Amazon Listings** tab has been removed. Use **All Products / FBA / FBM** to filter
+### Product cost (landed unit cost)
+
+**Products → Product cost** shows what one unit of each SKU costs once it's at each
+destination, per shipment. It's worked out from the orders and shipments; nothing is typed in.
+
+For one SKU at one destination of a shipment:
+
+- **Inventory cost**: units × the SKU's unit price on the order.
+- **Alibaba commission, manufacturer**: the order's platform fee when it's a %, on the
+  inventory cost.
+- **Manufacturer misc charges** (labelling fee, a fixed platform fee, sample cost), shared by
+  units across the whole order.
+- **Shipping, supplier → forwarder**: the shipment's pickup fee, shared by units.
+- **Shipping, forwarder → destination**: the destination's chargeable weight (the higher of
+  actual and volumetric, L×W×H ÷ 6000 for sea) × its rate per kg, or its agreed weight.
+- **Alibaba commission, shipping**: the shipment's platform fee, plus the destination's
+  **miscellaneous charges**.
+- **Card processing fee**: a fixed 3% on the whole unit cost (not a setting).
+
+The formulas:
+- **Unit manufacturing cost** = (inventory + manufacturer commission + manufacturer misc) ÷ units.
+- **Unit shipping cost** = (forwarder → destination + supplier → forwarder + shipping
+  commission + misc charges) ÷ units.
+- **Total** = (both) × (1 + card fee), rounded to the cent only at the end.
+
+When a destination has several SKUs, its freight and misc charges are shared by each SKU's part
+of its chargeable weight, worked out from the cartons; a mixed carton is split by the units
+inside it.
+
+The page:
+- **One group per SKU code** (even when orders used different records or titles for it; the
+  newest one's picture and title head it): its picture, SKU and title once, then a row per destination (Amazon UK,
+  Amazon FR, Private UK). Each row shows the latest landed unit cost, its date, its PO and shipment,
+  the change against the previous order for that destination (↑ / ↓ %), how many earlier entries
+  there are, and **Breakdown**.
+- **Open a destination** (the arrow) for its full history, newest first: date, PO, shipment, unit
+  cost and Breakdown, e.g. to compare repeat orders.
+- Search as you type, and filter by destination.
+- **Breakdown** shows every input, laid out like the costing spreadsheet.
+- Amounts, weights and rates per kg show 2 decimals. The sums are worked out in full and
+  rounded only for display; the total unit cost is rounded to the cent only at the end.
+- A row missing something says **Incomplete: missing rate/kg** (for example) instead of a
+  wrong number.
+- **GBP** is shown next to each cost as "≈ £4.86", at today's European Central Bank rate (the
+  rate and its date are above the list, and in each Breakdown). It's for display only; nothing
+  is saved. The server fetches the rate once a day (and when the worker starts); if it couldn't,
+  the page shows USD only.
+
+**Who:**
+- **Admins and inventory managers** see the tab read-only, like super admins. Inventory
+  managers see only this tab of Products.
+- **Super admins** also choose **Use landed costs in Profit & Loss** (on Reports → Product
+  costs).
+- **HR and read-only** users don't see it.
+
+With **Use landed costs in Profit & Loss** on, Amazon UK's P&L uses each SKU's Amazon UK landed
+cost and Amazon France's its Amazon FR one, each from its shipment's date. They're converted to
+GBP at the ECB rate on the shipment's date (the last working day's for a weekend or holiday);
+nothing is typed in. A cost without a rate for its date yet is left out rather than guessed. A
+product cost entered by hand always wins.
+
+**Miscellaneous charges** (shipments): each destination has a **Miscellaneous charges** switch
+(off by default). When on, enter an amount in USD and what it's for (e.g. Amazon FR handling
+fee). They count in the destination's and the shipment's freight totals, the summary, the
+activity log, Asana and the Freight Forwarder Agreement (only when there are some).
+
+**Freight Forwarder Agreement:**
+- The Goods clause and the separate Delivery Addresses clause are gone; the packing list covers
+  them, and the clauses renumber.
+- **Cartons per destination** has a subsection per destination ("Destination 1: Amazon UK",
+  …). Each shows its cartons table, then its delivery address (FBA shipment ID / FC code for
+  Amazon) and its miscellaneous charges, if any.
+
+**Products has three tabs:**
+
+| Tab | What it shows |
+|---|---|
+| **Master products** | Your products, with **Add product** |
+| **eBay products** | eBay listings and variations from the eBay sync. Opens on **Unlinked**, the ones still to link; the other filters, the active / inactive / all records filter and **Sync Listings** / **Sync Sales** are as before |
+| **Amazon products** | Amazon listings only. Opens on **Unmapped**; the search filters as you type (no Apply button). The mapping actions and the closed **Amazon SKUs without a listing** panel are as before. The CSV import of marketplace listings is gone |
+
+**One place for each marketplace's links.** Amazon links are the Amazon listings' links;
+eBay links are the eBay variations' links. Every screen reads and writes the same ones: the eBay
+products tab, the Amazon products tab, a product's page, Stock, Reports and the sales figures. A
+link made on the eBay tab shows on the product's page, and one made on the product's page shows
+on the eBay tab.
+
+Before, a product's page kept its eBay links somewhere else (as catalogue listings), so the two
+could disagree: BPB-4P-OO showed as linked on the eBay tab and as not linked on its own page.
+Migration **0045** moves those older links into the eBay links on deploy and prints the counts
+before and after. It lists, without guessing:
+- **conflicts**: the eBay tab links that listing to another product, or it's marked Not tracked;
+- **waiting**: the item isn't synced from eBay yet. These move after the next eBay listings sync.
+
+Both kinds stay on their product's page (in amber) until you decide. To see the report again:
+`docker compose exec web python -m scripts.ebay_links` (a dry run; `--apply` moves any still
+waiting).
+
+A **product's page** lists every linked listing, each with a link to the listing on the
+marketplace and an **Unlink** button:
+- Amazon: seller SKU, ASIN, FBA/FBM and marketplace.
+- eBay: item ID, variation (e.g. Colour: Red, Pack: 4), title, and Active or Ended.
+
+**Link eBay** there searches the synced eBay listings. For an item that isn't synced yet, enter
+its item ID (and variation ID if it has several); the next listings sync fills in the rest.
+
+Use **All Products / FBA / FBM** to filter
 Master Products by verified Amazon connections. Products connected to both types appear
 in both filters; products with no Amazon connection remain in All Products.
 Unmapped listings are marked **Unlinked**; use **Unlinked only** to review them.
@@ -2111,8 +2313,7 @@ Open the row's **Product Settings** gear, then **Manage Marketplace Links**. Cho
 Options show meaningful marketplace and FBA/FBM information, with loading/empty states,
 scrolling and **Load more**. Confirm the link after verifying product identity.
 Amazon seller SKUs can differ from the Master SKU. FBA- prefix matches are suggestions only.
-Choose **Link eBay**, enter the actual SKU, Item ID, variation if applicable, site and seller
-account, or select an imported listing. Multiple listings can connect to the same product.
+Choose **Link eBay** and pick the eBay listing variation (see above). Multiple listings can connect to the same product.
 Unlink keeps the listing, inventory and history. Conflicting identifiers require an override
 reason. ASIN equality alone does not prove identity: check seller SKU, account, region and
 fulfilment context. Source-ASIN and attribute differences are also flagged for review;
@@ -2124,7 +2325,7 @@ Normal Stock uses Master SKUs and original Amazon quantities, counting shared ba
 once per region. Private storage remains separate. Disabling visibility never stops sync or
 removes history. The Amazon listing settings checkbox changes the same visibility after mapping.
 Unmapped quantities stay available from the **unmapped inventory** link on Stock; administrators
-can review and confirm their links via **Review links**. Mapping is always manual.
+can review and confirm their links on **Amazon products**. Mapping is always manual.
 
 Purchase orders and their inbound freight shipments can select products with no marketplace
 listing. Their internal operational references are shown as Master SKUs. Existing orders,
@@ -2140,11 +2341,9 @@ groups; watch flags initialise mapped-product visibility. Review actual links an
 following deployment. Existing UNKNOWN Amazon observations cannot reveal a historical region
 that the old sync merged; run the normal listings sync for known regional observations.
 
-Manual eBay CSV import remains available under Review links: UTF-8, 2 MB/1,000 rows;
-required headers `provider,region,seller_account,marketplace_sku,listing_identifier`;
-optional `variation_identifier,title,observed_gtin,price,currency,listing_status,master_sku`.
-Invalid rows roll back the whole import; CSV cannot replace confirmed links. These legacy manual tools do not write to marketplaces. Separate eBay API sync and secure
-developer setup are now available under eBay Products; image binary uploads and stock
+The manual CSV import of marketplace listings has been removed: eBay listings come from the
+eBay sync. These tools never write to marketplaces. eBay API sync and secure developer setup are
+under eBay products; image binary uploads and stock
 publishing remain future work. Administrators manage products/links; read-only users view;
 Inventory Manager access to other modules is unchanged and Returns remains restricted.
 
@@ -2158,8 +2357,8 @@ are preserved. Status is derived from Amazon listing data: any active connection
 Active (no badge); all inactive means Inactive; missing status means Not Available; no
 Amazon connection means Not Listed. Archive is a separate internal action.
 
-Review Links is for new, unlinked marketplace observations. When none exist it says
-**All marketplace listings are linked.** Unresolved actual inventory appears there too,
+Amazon products is for new, unlinked Amazon listings. When none exist it says
+**All Amazon listings are linked.** Unresolved actual inventory appears there too,
 including observations not yet present in a listings report. Inventory identity uses
 confirmed scoped seller-SKU links and known physical pools; it never guesses from FBA-
 prefixes or names. Stock warnings count genuine unresolved inventory SKUs, rather than
@@ -2179,15 +2378,73 @@ Unmapped inventory warnings and inventory exceptions require nonzero available, 
 inbound or unfulfillable quantities in at least one enabled marketplace. Empty historical
 snapshots (including Stickered.MSKU aliases absent from listings reports) remain stored and
 accessible on SKU detail pages, but do not require inventory allocation. They're never
-hidden: at the end of Review Links, just above Import, a panel **Amazon SKUs without a
+hidden: at the end of Amazon products, a panel **Amazon SKUs without a
 listing (n)** (closed until you open it) lists every Amazon SKU without a listing record, with **Record listing** and **Ignore** (a reason is required and logged).
 Ignored SKUs move to the **Ignored** filter, where **Restore to unmapped** undoes it; nothing is
 deleted. Stickered.MSKU SKUs are created by Amazon itself, not this app: they come only from
 the FBA inventory report. Live unlinked
-marketplace listings still appear in Review Links even with zero stock. Name prefixes and
+Amazon listings still appear on Amazon products even with zero stock. Name prefixes and
 ASIN equality never automatically hide positive stock or confirm mappings. The read-only
 mapping diagnostic uses the same nonempty-inventory criterion.
 
+
+### Why a product's eBay sales show (or don't)
+
+eBay's listing data doesn't say which variation an order's line is (when the variations have no
+SKU). Until now such a sale was put on a **placeholder** variation (carrying eBay's variation
+ID) that nothing was linked to, so it didn't count, even though the listing's variation was
+linked. BPB-4P-OO's sale on item 376346832042 was missing from Stock this way.
+
+Now each sale is matched to the listing variation by its specifics (Colour, Pack…), which eBay
+sends with every order line (they aren't buyer details). Once a sale shows which variation a
+placeholder was, a link on the placeholder moves to that variation.
+
+eBay can also give a variation a **new variation ID** (e.g. when the listing is revised). A
+sale with the new ID now still matches by SKU. Migration 0046 moved sales already sitting on such
+placeholders to the variation with the same SKU, without calling eBay. This was BPB-4P-OO's case.
+
+Sales on placeholders with no SKU stay there until their orders are read again:
+
+```
+docker compose exec web python -m scripts.ebay_sales_diagnostic BPB-4P-OO            # what's counted, and why not
+docker compose exec web python -m scripts.ebay_sales_diagnostic BPB-4P-OO --reread   # re-read the last 400 days of orders
+```
+
+The diagnostic shows, for one master SKU:
+- its eBay links and the sales syncs;
+- what Stock shows for 7D / 30D / 3M / 6M / 1Y;
+- for each period, every eBay order line counted or left out, and why. For example: a
+  placeholder that isn't linked, linked to another product, Not tracked, another eBay site, or
+  cancelled or refunded.
+
+It shows order and item references only; no buyer details are stored. `--reread` is one more
+sync, run by the worker like the Sync buttons: one at a time, and each kind at most every 10
+minutes. When it has finished (Products → eBay shows it), run the diagnostic again.
+
+Two more rules changed:
+- **An older sync no longer hides figures.** If the last sales sync is before today (dev syncs
+  by hand), figures run up to it, with a note.
+- **A refund or cancellation still to confirm no longer hides the product's figures.** The sale
+  counts as sold, with a note, until you confirm it on Products → eBay.
+
+### The same eBay seller connected twice
+
+After dev is refreshed from production, use **Reconnect** on the existing eBay connection. If
+you connect it as a new seller instead, both connections import the same listings and orders.
+- Figures count each eBay order once.
+- The new connection's syncs stop with a message.
+
+To combine the two (a dry run first; nothing is deleted):
+
+```
+docker compose exec web python -m scripts.ebay_accounts                          # lists them; says which to combine
+docker compose exec web python -m scripts.ebay_accounts --merge 1 --into 2       # dry run
+docker compose exec web python -m scripts.ebay_accounts --merge 1 --into 2 --yes # combine
+```
+
+Combining moves the old connection's links onto the same listings of the one kept, and any
+order only the old one has. A different link on the one kept is listed as a conflict and left
+as it is. The old connection is then marked **Replaced**: kept, but never synced or counted.
 
 ### eBay: reporting only, and never any buyer data
 
@@ -2209,8 +2466,9 @@ docker compose exec web python -m scripts.ebay_privacy_check          # report
 docker compose exec web python -m scripts.ebay_privacy_check --fix    # remove
 ```
 
-**Keysets.** Production uses the production keyset. Dev (and staging) use their own **sandbox**
-keyset, or leave eBay off: the app refuses a production keyset anywhere but production.
+**Keysets.** eBay allows one production keyset, so production and dev share it. Dev has its own
+RuName (callback `https://dev.inventory.homiely.com/ebay/callback`), its own `EBAY_TOKEN_KEY` and
+its own seller connection, and syncs only when you press **Sync** (section 9).
 
 ### eBay sales reporting and compact forms
 

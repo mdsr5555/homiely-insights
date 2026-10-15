@@ -40,12 +40,12 @@ from app.models import (
     Supplier,
     User,
 )
-from app.services import agreement, amazon, amazon_reference, asana, dates, documents, freight, freight_agreement, idempotency
+from app.services import agreement, amazon, amazon_reference, asana, dates, documents, freight, freight_agreement, idempotency, packing
 from app.services.accounts import can
 from app.services.activity import changes, log, shipment_snapshot
 from app.services.addresses import address_problem, company_address
 from app.services.company import get_profile
-from app.services.orders import OrderError, _decimal, _int, plain_number
+from app.services.orders import OrderError, _decimal, _int, money_text, plain_number, web_link
 from app.services.sales import local_today
 from app.services.shipments import (
     MANUAL_LEG_STATUSES,
@@ -86,7 +86,9 @@ PAYMENT_CHOICES = {"before_shipment": "Before Shipment", "against_bl": "Against 
 FREIGHT_LEG = ("amazon_reference_id", "forwarder_id", "shipping_method", "volumetric_divisor", "agreed_chargeable_weight", "rate_per_kg")
 HEADER_FIELDS = ("order_id", "forwarder_id", "forwarder_ref", "transport_mode", "vessel", "voyage", "dispatch_date", "notes")
 MAX_LENGTHS = {"forwarder_ref": 100, "vessel": 200, "voyage": 100, "notes": 5000}
+PAYMENT_FIELDS = ("alibaba_url", "freight_paid", "freight_paid_on")  # optional: kept as they are when not posted
 LEG_KEY = re.compile(r"^leg-(\d+)-destination$")
+TYPE_FIELDS = ("key", "id", "sku", "length", "width", "height", "weight", "cartons", "upc")
 CARTON_FIELDS = ("count", "length", "width", "height", "weight")
 
 
@@ -109,6 +111,7 @@ def read_post(form: dict[str, list[str]]) -> tuple[dict[str, str], list[dict]]:
     header["_payment_choice"] = _one(form, "payment_choice")
     header["_payment_other"] = _one(form, "payment_other")
     header.update({name: _one(form, name) for name in FREIGHT_HEADER if name in form})
+    header.update({name: _one(form, name) for name in PAYMENT_FIELDS if name in form})
     if "pickup_required" in form:
         header["pickup_required"] = _one(form, "pickup_required")
         if header["pickup_required"] not in {"yes", "no"} and header["_refined"] != "1":
@@ -116,6 +119,18 @@ def read_post(form: dict[str, list[str]]) -> tuple[dict[str, str], list[dict]]:
         if header["pickup_required"] == "no" and header["_refined"] != "1":
             header["pickup_fee"] = "0"
     header["notes"] = (form.get("notes") or [""])[0]
+    if "ct-key" in form:  # the packing list (Carton distribution): carton types, units per SKU
+        columns = {name: form.get(f"ct-{name}") or [] for name in TYPE_FIELDS}
+        header["_packing"] = {
+            "types": [{name: (values[n] if n < len(values) else "").strip() for name, values in columns.items()}
+                      for n in range(len(columns["key"]))],
+            "ship": {key[len("ship-"):]: _one(form, key) for key in form if key.startswith("ship-")},
+        }
+        # A mixed carton's contents: ctmix-<row key>-sku / -qty, one pair per SKU in it.
+        for row in header["_packing"]["types"]:
+            skus, qtys = form.get(f"ctmix-{row['key']}-sku") or [], form.get(f"ctmix-{row['key']}-qty") or []
+            row["mix"] = [{"sku": skus[n].strip(), "qty": (qtys[n] if n < len(qtys) else "").strip()}
+                          for n in range(len(skus)) if skus[n].strip() or (n < len(qtys) and qtys[n].strip())]
     indexes = sorted(int(m.group(1)) for key in form if (m := LEG_KEY.match(key)))
     legs = []
     for i in indexes:
@@ -146,6 +161,13 @@ def read_post(form: dict[str, list[str]]) -> tuple[dict[str, str], list[dict]]:
             "cartons": cartons,
             "freight": {name: _one(form, prefix + name) for name in FREIGHT_LEG if prefix + name in form},
         })
+        if prefix + "misc_on" in form:  # the destination's miscellaneous charges switch
+            legs[-1]["misc"] = {"on": _one(form, prefix + "misc_on"), "amount": _one(form, prefix + "misc_amount"),
+                                "description": _one(form, prefix + "misc_description")}
+        if "_packing" in header:  # its contents: cartons of the packing list's carton types
+            kinds, counts = form.get(prefix + "content-type") or [], form.get(prefix + "content-cartons") or []
+            legs[-1]["contents"] = [{"type": kinds[n].strip(), "cartons": (counts[n] if n < len(counts) else "").strip()}
+                                    for n in range(len(kinds)) if kinds[n].strip() or (n < len(counts) and counts[n].strip())]
     return header, legs
 
 
@@ -216,7 +238,7 @@ def _carton_rows(groups) -> list[dict[str, str]]:
             "count": plain_number(g.cartons), "length": plain_number(getattr(g, "length_cm", None) or getattr(g, "length", None)),
             "width": plain_number(getattr(g, "width_cm", None) or getattr(g, "width", None)),
             "height": plain_number(getattr(g, "height_cm", None) or getattr(g, "height", None)),
-            "weight": plain_number(g.weight_kg),
+            "weight": f"{packing.kg(g.weight_kg):.2f}" if g.weight_kg is not None else "",
         }
         for g in groups
     ]
@@ -250,6 +272,99 @@ def default_legs(order: PurchaseOrder, db: Session) -> list[dict]:
     return legs
 
 
+def _type_row(key, sku_id, length, width, height, weight, cartons, upc, type_id="", mix=()) -> dict:
+    text = lambda v: plain_number(Decimal(v)) if v not in (None, "") else ""  # noqa: E731
+    return {"key": key, "id": str(type_id or ""), "sku": "mixed" if mix else str(sku_id or ""), "length": text(length), "width": text(width),
+            "height": text(height), "weight": f"{packing.kg(weight):.2f}" if weight not in (None, "") else "",
+            "cartons": str(cartons or ""), "upc": "" if mix else str(upc or ""),
+            "mix": [{"sku": str(s), "qty": str(n)} for s, n in mix]}
+
+
+def default_packing(order: PurchaseOrder, legs: list[dict]) -> list[dict]:
+    """A new shipment's packing list, from the order lines' packing details: per SKU, full
+    cartons of its units per carton, and one more carton for any units left over (same size,
+    to check); each destination gets the cartons for its suggested units (any left over go to
+    the last destination with that SKU). Fills each leg's "contents"."""
+    remaining = remaining_by_sku(order)
+    types: list[dict] = []
+    by_sku: dict[int, list[dict]] = {}
+    seen: set[int] = set()
+    for line in order.lines:
+        if line.sku_id in seen or not remaining.get(line.sku_id):
+            continue
+        seen.add(line.sku_id)
+        units, upc = remaining[line.sku_id], line.units_per_carton
+        size = (line.carton_length_cm, line.carton_width_cm, line.carton_height_cm, line.carton_weight_kg)
+        rows = []
+        if upc and units // upc:
+            rows.append(_type_row(f"n{len(types) + len(rows)}", line.sku_id, *size, units // upc, upc))
+        if not upc or units % upc:
+            rows.append(_type_row(f"n{len(types) + len(rows)}", line.sku_id, *size, 1 if upc else "", units % upc if upc else ""))
+        types += rows
+        by_sku[line.sku_id] = rows
+    left = {t["key"]: int(t["cartons"] or 0) for t in types}
+    last_with: dict[int, dict] = {}
+    for leg in legs:
+        leg["contents"] = []
+        for sku, text in leg.get("units", {}).items():
+            need = int(text or 0)
+            for t in by_sku.get(int(sku), []):
+                upc = int(t["upc"] or 0)
+                if not need or not upc:
+                    continue
+                take = min(left[t["key"]], need // upc)  # whole cartons only
+                if take:
+                    leg["contents"].append({"type": t["key"], "cartons": str(take)})
+                    left[t["key"]] -= take
+                    need = max(need - take * upc, 0)
+                last_with[int(sku)] = leg
+    for t in types:  # whatever's left goes with the last destination that has its SKU
+        if left[t["key"]] and int(t["sku"]) in last_with:
+            target = last_with[int(t["sku"])]
+            existing = next((c for c in target["contents"] if c["type"] == t["key"]), None)
+            if existing:
+                existing["cartons"] = str(int(existing["cartons"]) + left[t["key"]])
+            else:
+                target["contents"].append({"type": t["key"], "cartons": str(left[t["key"]])})
+            left[t["key"]] = 0
+    return types
+
+
+def packing_for(shipment: Shipment, legs: list[dict]) -> list[dict]:
+    """A saved shipment's packing list for the form, and each leg's "contents". One saved
+    before the packing list gets one from its cartons (unsaved), or, when that can't be
+    told, a carton type per carton size with the units per carton left to fill in."""
+    by_leg = {str(leg.id): leg for leg in shipment.legs}
+    if shipment.carton_types:
+        types = [_type_row(f"t{t.id}", t.sku_id, t.length_cm, t.width_cm, t.height_cm, t.weight_kg, t.cartons, t.units_per_carton, t.id,
+                           [(i.sku_id, i.units) for i in t.items]) for t in shipment.carton_types]
+        for leg in legs:
+            saved = by_leg.get(leg["id"])
+            leg["contents"] = [{"type": f"t{c.carton_type_id}", "cartons": str(c.cartons)} for c in (saved.contents if saved else [])]
+        return types
+    try:
+        kinds, allocations = packing.from_legacy(shipment)
+        types = [_type_row(t.key, t.sku_id, t.length, t.width, t.height, t.weight_kg, t.cartons, t.units_per_carton) for t in kinds]
+        for leg in legs:
+            saved = by_leg.get(leg["id"])
+            leg["contents"] = [{"type": a.key, "cartons": str(a.cartons)} for a in allocations.get(saved, [])] if saved else []
+        return types
+    except packing.LegacyError:
+        types = []
+        for leg in legs:
+            saved = by_leg.get(leg["id"])
+            leg["contents"] = []
+            if saved is None:
+                continue
+            skus = [line.sku_id for line in saved.lines]
+            for group in saved.cartons:
+                key = f"n{len(types)}"
+                types.append(_type_row(key, skus[0] if len(skus) == 1 else "", group.length_cm, group.width_cm, group.height_cm,
+                                       group.weight_kg, group.cartons, ""))
+                leg["contents"].append({"type": key, "cartons": str(group.cartons)})
+        return types
+
+
 def _legs_for(shipment: Shipment) -> list[dict]:
     return [
         {
@@ -259,8 +374,10 @@ def _legs_for(shipment: Shipment) -> list[dict]:
             "units": {str(line.sku_id): str(line.units) for line in leg.lines},
             "cartons": _carton_rows(leg.cartons),
             "weight_manual": "yes" if leg.agreed_chargeable_weight is not None else "no",
+            "misc": {"on": "yes" if leg.misc_amount is not None else "no", "amount": money_text(leg.misc_amount),
+                     "description": leg.misc_description or ""},
             "chargeable_basis": leg.chargeable_basis or "carton",
-            "freight": {name: str(getattr(leg, name)) if getattr(leg, name) is not None else "" for name in FREIGHT_LEG},
+            "freight": {name: (money_text(getattr(leg, name)) if name == "rate_per_kg" else str(getattr(leg, name))) if getattr(leg, name) is not None else "" for name in FREIGHT_LEG},
             "received": leg.status == "received", "leg": leg,
         }
         for i, leg in enumerate(shipment.legs)
@@ -275,12 +392,15 @@ def _values_for(shipment: Shipment) -> dict[str, str]:
         **{name: str(getattr(shipment, name) or "") for name in FREIGHT_HEADER},
         "pickup_required": "yes" if shipment.pickup_required or (shipment.pickup_required is None and shipment.origin_address) else "no",
         "pickup_fee_type": shipment.pickup_fee_type or "fixed",
-        "pickup_fee_value": str(shipment.pickup_fee_value if shipment.pickup_fee_value is not None else shipment.pickup_fee or 0),
+        "pickup_fee_value": money_text(shipment.pickup_fee_value if shipment.pickup_fee_value is not None else shipment.pickup_fee or Decimal("0")),
+        "platform_fee_value": money_text(shipment.platform_fee_value),
         "platform_fee_base": shipment.platform_fee_base or "freight_pickup",
         "order_id": str(shipment.order_id), "forwarder_id": text(shipment.forwarder_id),
         "forwarder_ref": shipment.forwarder_ref or "", "transport_mode": shipment.transport_mode or "",
         "vessel": shipment.vessel or "", "voyage": shipment.voyage or "",
         "dispatch_date": dates.fmt(shipment.dispatch_date), "notes": shipment.notes or "",
+        "alibaba_url": shipment.alibaba_url or "", "freight_paid": "yes" if shipment.freight_paid else "no",
+        "freight_paid_on": dates.fmt(shipment.freight_paid_on),
     }
 
 
@@ -341,6 +461,25 @@ def _form_page(
                 received[raw["id"]]["freight"].update(raw["freight"])
                 received[raw["id"]]["weight_manual"] = raw.get("weight_manual", "no")
         legs = [leg for leg in legs if leg.get("id") not in received] + list(received.values())
+    # The packing list (Carton distribution): as posted, as saved, or suggested from the order.
+    posted = values.get("_packing")
+    if posted:
+        carton_types = [row for row in posted["types"] if any(v for k, v in row.items() if k not in ("key", "id"))]
+        ship_units = {k: v for k, v in posted["ship"].items()}
+    elif shipment:
+        carton_types = packing_for(shipment, legs)
+        ship_units = {}
+        for line in shipment.lines:
+            ship_units[str(line.sku_id)] = str(int(ship_units.get(str(line.sku_id), 0)) + line.units)
+    else:
+        carton_types = default_packing(order, legs) if order else []
+        ship_units = {str(k): str(v) for k, v in remaining_by_sku(order).items()} if order else {}
+    if shipment:
+        saved = {str(leg.id): leg for leg in shipment.legs}
+        for leg in legs:
+            if leg.get("received") and leg["id"] in saved:
+                leg["contents"] = [{"type": f"t{c.carton_type_id}", "cartons": str(c.cartons)} for c in saved[leg["id"]].contents]
+    names = {line.sku_id: line.sku for line in order.lines} if order else {}
     return templates.TemplateResponse(
         request,
         "shipment_form.html",
@@ -353,6 +492,9 @@ def _form_page(
             "forwarders": _forwarders(db, forwarder_id, {leg.forwarder_id for leg in shipment.legs if leg.forwarder_id} if shipment else set()),
             "legs": legs,
             "sku_rows": _sku_rows(order, shipment),
+            "carton_types": carton_types,
+            "ship_units": ship_units,
+            "type_skus": names,
             "default_leg_eta": dates.fmt(default_eta(local_today())),
             "company_address": company_address(get_profile(db)),
             "destinations": SHIPMENT_DESTINATIONS,
@@ -395,11 +537,13 @@ def _parse_leg(raw: dict, n: int, dispatch: date | None, sku_ids: set[int]) -> L
     eta = _date(raw["eta"], f"{label} ETA")
     check_dates(dispatch, eta, f"{label}: the ETA")
     contents: dict[int, int] = {}
+    cartons = []
+    if "contents" in raw:  # the packing list fills these in (_packing)
+        raw = {**raw, "units": {}, "cartons": []}
     for sku, text in raw["units"].items():
         if not sku.isdigit() or int(sku) not in sku_ids:
             raise ShipmentError("Something went wrong with the contents; please reload the page.")
         contents[int(sku)] = _int(text, f"{label}: units") or 0
-    cartons = []
     for row in raw["cartons"]:
         if not any(row.values()):
             continue
@@ -413,11 +557,12 @@ def _parse_leg(raw: dict, n: int, dispatch: date | None, sku_ids: set[int]) -> L
             height=_decimal(row["height"], f"{label}: carton height", maximum=10**6),
             weight_kg=_decimal(row["weight"], f"{label}: carton weight", maximum=10**5),
         ))
-        for name in ("length", "width", "height", "weight_kg"):
+        if cartons[-1].weight_kg is not None:
+            cartons[-1].weight_kg = packing.kg(cartons[-1].weight_kg)  # weights round to 2 decimals
+        for name in ("length", "width", "height"):
             value = getattr(cartons[-1], name)
-            places = Decimal("0.01" if name == "weight_kg" else "0.1")
-            if value is not None and value != value.quantize(places):
-                raise ShipmentError(f"{label}: use one decimal place for dimensions and two for carton weight.")
+            if value is not None and value != value.quantize(Decimal("0.1")):
+                raise ShipmentError(f"{label}: use one decimal place for dimensions.")
     fc_code = (raw["fc_code"] or "")[:10] or None
     return LegInput(
         destination=destination,
@@ -431,6 +576,67 @@ def _parse_leg(raw: dict, n: int, dispatch: date | None, sku_ids: set[int]) -> L
         cartons=cartons,
         leg_id=int(raw["id"]) if raw["id"].isdigit() else None,
     )
+
+
+def _packing(raw: dict, raw_legs: list[dict], order: PurchaseOrder, shipment: Shipment, received: dict) -> "packing.Packing":
+    """The posted packing list, checked (packing.check). Raises ShipmentError."""
+    sku_ids = {line.sku_id for line in order.lines}
+    names = {line.sku_id: line.display_sku for line in order.lines}
+    saved = {f"t{t.id}": t for t in shipment.carton_types if t.id is not None}
+    types = []
+    for n, row in enumerate(raw["types"]):
+        if not any(v for k, v in row.items() if k not in ("key", "id", "mix")) and not row.get("mix"):
+            continue  # an empty row
+        name = f"Carton type {packing.letter(len(types))}"
+        size = [_decimal(row[k], f"{name}: carton {k}", maximum=10**4) for k in ("length", "width", "height")]
+        weight = _decimal(row["weight"], f"{name}: gross weight per carton", maximum=10**4)
+        type_id = int(row["id"]) if row["id"].isdigit() and f"t{row['id']}" in saved else None
+        mixed = row["sku"] == "mixed"
+        mix = []
+        for item in row.get("mix", []) if mixed else []:
+            if not item["sku"].isdigit():
+                raise ShipmentError(f"{name}: choose the SKU of each line in the mixed carton.")
+            mix.append((int(item["sku"]), _int(item["qty"], f"{name}: units per carton of a mixed SKU") or 0))
+        if mixed and not mix:
+            raise ShipmentError(f"{name}: add the SKUs in the mixed carton (+ Add SKU).")
+        types.append(packing.TypeInput(
+            key=row["key"] or f"row{n}", sku_id=int(row["sku"]) if row["sku"].isdigit() else 0, mix=mix,
+            length=size[0].quantize(Decimal("0.1"), rounding=ROUND_HALF_UP) if size[0] is not None else None,
+            width=size[1].quantize(Decimal("0.1"), rounding=ROUND_HALF_UP) if size[1] is not None else None,
+            height=size[2].quantize(Decimal("0.1"), rounding=ROUND_HALF_UP) if size[2] is not None else None,
+            weight_kg=packing.kg(weight) if weight is not None else None,
+            cartons=_int(row["cartons"], f"{name}: number of cartons") or 0,
+            units_per_carton=0 if mixed else (_int(row["upc"], f"{name}: units per carton") or 0),
+            type_id=type_id, position=len(types)))
+    ship = {}
+    for sku, text in raw["ship"].items():
+        if not sku.isdigit() or int(sku) not in sku_ids:
+            raise ShipmentError("Something went wrong with the units per SKU; please reload the page.")
+        ship[int(sku)] = _int(text, f"{names[int(sku)]}: units in this shipment") or 0
+    legs = []
+    for n, raw_leg in enumerate(raw_legs, 1):
+        legs.append([packing.Allocation(c["type"], _int(c["cartons"], f"Destination {n}: number of cartons") or 0)
+                     for c in raw_leg.get("contents", [])])
+    plan = packing.Packing(types, ship, legs)
+    fixed: dict[str, int] = {}
+    locked: dict[str, tuple] = {}
+    for leg in received.values():
+        for c in leg.contents:
+            key = f"t{c.carton_type_id}"
+            fixed[key] = fixed.get(key, 0) + c.cartons
+            locked[key] = packing._shape(c.carton_type)
+    for t in types:  # a saved type keeps its key ("t<id>") so received destinations still find it
+        if t.type_id:
+            old_key, t.key = t.key, f"t{t.type_id}"
+            for contents in legs:
+                for a in contents:
+                    if a.key == old_key:
+                        a.key = t.key
+    try:
+        packing.check(plan, names, sku_ids, fixed, locked)
+    except packing.PackingError as exc:
+        raise ShipmentError(str(exc)) from exc
+    return plan
 
 
 def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: list[dict], user: User, is_new: bool) -> PurchaseOrder:
@@ -476,6 +682,12 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
     for leg in received.values():
         for line in leg.lines:
             locked[line.sku_id] = locked.get(line.sku_id, 0) + line.units
+    plan = None
+    if "_packing" in header:
+        plan = _packing(header["_packing"], [raw for raw in raw_legs if not (raw["id"].isdigit() and int(raw["id"]) in received)],
+                        order, shipment, received)
+        for leg_input, contents in zip(legs, plan.legs):
+            leg_input.contents, leg_input.cartons = packing.destination(plan, contents)
     check_legs(order, legs, shipment.id, locked)
 
     refined = header.get("_refined") == "1"
@@ -510,7 +722,7 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
         if name in {"pickup_fee", "pickup_fee_value", "platform_fee_value"}:
             number = _decimal(value, name.replace("_", " "))
             if name in {"platform_fee_value", "pickup_fee_value"} and number is not None:
-                number = number.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+                number = number.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)  # USD or %, to 2 decimals
             value = freight.money(number) if name == "pickup_fee" and number is not None else number
         elif name == "pickup_fee_type":
             value = value or "fixed"
@@ -545,7 +757,7 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
                 if name == "volumetric_divisor" and value == 0:
                     raise ShipmentError("The volumetric divisor must be above zero.")
                 if value is not None:
-                    value = value.quantize(Decimal("0.0001" if name == "rate_per_kg" else "0.001"), rounding=ROUND_HALF_UP)
+                    value = value.quantize(Decimal("0.001" if name == "volumetric_divisor" else "0.01"), rounding=ROUND_HALF_UP)  # rates and weights: 2 decimals
                     if name == "volumetric_divisor" and value == 0:
                         raise ShipmentError("The volumetric divisor must be at least 0.001.")
             elif name == "shipping_method":
@@ -585,7 +797,36 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
             parsed_leg = next((leg for leg in legs if leg.leg_id == old_leg.id), None)
             if parsed_leg and old_sizes != [(c.cartons, c.length, c.width, c.height) for c in parsed_leg.cartons]:
                 raise ShipmentError("Remove the assigned carton tracking numbers before changing carton counts or sizes.")
+        misc = raw.get("misc")
+        if misc is not None:  # Miscellaneous charges: on with an amount and what it's for, or off
+            where = f"Destination {raw_legs.index(raw) + 1}"
+            if misc["on"] == "yes":
+                amount = _decimal(misc["amount"], f"{where}: miscellaneous charges")
+                if amount is None or amount <= 0:
+                    raise ShipmentError(f"{where}: enter the miscellaneous charges amount (USD), or switch them off.")
+                description = " ".join(misc["description"].split())
+                if not description:
+                    raise ShipmentError(f"{where}: say what the miscellaneous charges are for (e.g. Amazon FR handling fee).")
+                if len(description) > 200:
+                    raise ShipmentError(f"{where}: the miscellaneous charges description is too long (200 characters at most).")
+                values["misc_amount"], values["misc_description"] = amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), description
+            else:
+                values["misc_amount"], values["misc_description"] = None, None
         leg_costs.append((raw, values))
+
+    alibaba_url = web_link(header["alibaba_url"]) if "alibaba_url" in header else shipment.alibaba_url
+    paid = (header.get("freight_paid") == "yes") if "freight_paid" in header else bool(shipment.freight_paid)
+    paid_on = None
+    if paid:
+        paid_on = (_date(header.get("freight_paid_on", ""), "freight paid on") if "freight_paid_on" in header
+                   else shipment.freight_paid_on)
+        if paid_on is None:
+            raise ShipmentError("Freight paid on: enter the date the freight was paid (DD/MM/YYYY).")
+        created = shipment.created_at.date() if shipment.created_at else local_today()
+        if paid_on < created:
+            raise ShipmentError(f"Freight paid on can't be before the shipment was created ({dates.fmt(created)}).")
+        if order.order_date and paid_on < order.order_date:
+            raise ShipmentError(f"Freight paid on can't be before the order date ({dates.fmt(order.order_date)}).")
 
     # All good: write it.
     if is_new:
@@ -602,7 +843,16 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
     shipment.voyage = header["voyage"].strip() or None
     shipment.dispatch_date = dispatch
     shipment.notes = header["notes"].strip() or None
-    apply_legs(shipment, order, legs)
+    shipment.alibaba_url = alibaba_url
+    shipment.freight_paid, shipment.freight_paid_on = paid, paid_on
+    written = apply_legs(shipment, order, legs)
+    if plan is not None:
+        packing.save(shipment, plan, written)
+    else:  # posted without a packing list (older forms): one from the cartons when it can be told
+        for leg in shipment.legs:
+            leg.contents.clear()
+        shipment.carton_types.clear()
+        packing.convert(shipment)
     for name, value in header_costs.items():
         setattr(shipment, name, value)
     unreceived = iter(sorted((leg for leg in shipment.legs if leg.status != "received"), key=lambda leg: leg.position))
@@ -719,6 +969,8 @@ def new_shipment_page(
     values.update(order_id=order_id, dispatch_date=dates.fmt(today), transport_mode="sea", pickup_required="", platform_fee_base="freight")
     order = db.scalar(_order_query().where(PurchaseOrder.id == int(order_id))) if order_id.isdigit() else None
     values["pickup_required"] = pickup_suggestion(order)
+    values["alibaba_url"] = (order.alibaba_url or "") if order else ""  # pre-filled from the order's link
+    values["freight_paid"] = "no"
     return _form_page(request, db, None, values, default_legs(order, db) if order else [])
 
 

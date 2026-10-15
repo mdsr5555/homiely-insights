@@ -60,14 +60,20 @@ def test_prefix_suggestion_requires_confirmation_and_links_are_permanent(logged_
     db.expire_all();assert db.get(Sku,sku.id).seller_sku=='FBA-IFR-FK-LG-S1'
     assert db.get(Sku,sku.id).master_variant_id==p.id
     assert 'IFR-FK-LG-S1' in logged_in.get('/catalogue?q=FBA-IFR').text
-    assert logged_in.post(f'/catalogue/{p.id}/link',data={'provider':'ebay','marketplace_sku':'FOOTREST-EB','item_id':'123456789012','region':'UK','seller_account':'our-shop'},follow_redirects=False).status_code==303
+    # Not synced yet and no eBay account: nothing to put the eBay link under.
+    assert logged_in.post(f'/catalogue/{p.id}/link',data={'provider':'ebay','marketplace_sku':'FOOTREST-EB','item_id':'123456789012'},follow_redirects=False).status_code==400
+    from datetime import UTC, datetime
+    from app.ebay_models import EbayAccount, EbayMapping
+    db.add(EbayAccount(seller_id='sandbox:seller',tokens='',token_expires=datetime.now(UTC),scopes=''));db.commit()
+    assert logged_in.post(f'/catalogue/{p.id}/link',data={'provider':'ebay','marketplace_sku':'FOOTREST-EB','item_id':'123456789012'},follow_redirects=False).status_code==303
+    assert db.scalar(select(EbayMapping.product_id).where(EbayMapping.status=='confirmed'))==p.id  # the one eBay store
     detail=logged_in.get(f'/catalogue/{p.id}').text
     assert 'FBA-IFR-FK-LG-S1' in detail and 'B012345678' in detail and 'FOOTREST-EB' in detail
     c.mirror_amazon(db,[dict(seller_sku=sku.seller_sku,asin='B099999999',title='Updated marketplace title')],'UK');db.commit()
     assert listing.variant_id==p.id
     other=product(db,'OTHER')
     assert logged_in.post(f'/catalogue/{other.id}/link',data={'provider':'amazon','listing_id':listing.id}).status_code==400
-    assert logged_in.post(f'/catalogue/{p.id}/link',data={'provider':'ebay','marketplace_sku':'EB2','item_id':'not-an-id','region':'UK','seller_account':'shop'}).status_code==400
+    assert logged_in.post(f'/catalogue/{p.id}/link',data={'provider':'ebay','marketplace_sku':'EB2','item_id':'not-an-id'}).status_code==400
 
 
 def test_stock_master_identity_pool_dedup_visibility_and_unmapped(logged_in,as_manager,db,monkeypatch):

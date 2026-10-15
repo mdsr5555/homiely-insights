@@ -1,6 +1,7 @@
 """Admin eBay connection/sync controls and explicit, audited product mappings."""
 import secrets
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -12,7 +13,8 @@ from app.config import get_settings
 from app.db import get_db
 from app.ebay_models import EbayAccount, EbayListing, EbayVariation, EbayMapping, EbaySyncRun, EbayOrderLine, EbayConfiguration
 from app.models import ProductVariant
-from app.services import ebay as service, catalogue, idempotency
+from app.services import ebay as service, catalogue, ebay_links, idempotency, manual_sync
+from app.services.ebay_accounts import REPLACED, kept_accounts
 from app.templating import templates, flash
 
 router=APIRouter(prefix='/ebay',dependencies=[Depends(require('products.view'))])
@@ -24,9 +26,8 @@ def setup(request:Request,db:Session=Depends(get_db),user=Depends(manage)):
     ready=True
     try:
         service.cipher();config=service.configuration(db)
-    except service.EbayError as exc:
+    except service.EbayError:
         ready=False;config=get_settings()
-        if str(exc)==service.PRODUCTION_KEYSET_ELSEWHERE:flash(request,str(exc))
     return templates.TemplateResponse(request,'ebay_setup.html',dict(
         nonce=request.session['ebay_setup_nonce'],encryption_ready=ready,
         ebay_environment=config.ebay_environment,configured=config.ebay_configured,
@@ -54,7 +55,6 @@ def save_setup(request:Request,client_id:str=Form(''),client_secret:str=Form('')
             if not data[key]:raise service.EbayError(label+' is required.')
             if len(data[key])>2000:raise service.EbayError(label+' is too long.')
         if environment not in ('sandbox','production'):raise service.EbayError('Choose Production or Sandbox.')
-        if environment=='production' and not get_settings().is_prod:raise service.EbayError(service.PRODUCTION_KEYSET_ELSEWHERE)
         changed=(data['client_id']!=old.ebay_client_id.get_secret_value() or data['client_secret']!=old.ebay_client_secret.get_secret_value() or data['environment']!=old.ebay_environment or data['runame']!=old.ebay_oauth_runame)
         row=db.get(EbayConfiguration,1)
         if row is None:row=EbayConfiguration(id=1);db.add(row)
@@ -82,23 +82,13 @@ def disconnect(request:Request,account_id:int,form_token:str=Form(''),db:Session
     idempotency.done(db,form_token,'/ebay');flash(request,'eBay account disconnected. Stored history and mappings are preserved.')
     return RedirectResponse('/ebay',303)
 
-def _manual_links(db):
-    """Variation id -> product id for variations linked only by a manual catalogue eBay link."""
-    try:accounts=service._accounts(db)
-    except service.EbayError:return {}
-    links,_=service.product_links(db,accounts)
-    synced=set(db.scalars(select(EbayMapping.variation_id).where(EbayMapping.status=='confirmed')))
-    return {v:p for v,p in links.items() if v not in synced}
-
-
 def _filtered(db,q='',linked='',status='active'):
-    """The eBay page's variations for these filters. Linked: by eBay mapping or manual catalogue
-    link. Unlinked: neither, and not marked Not tracked. Not tracked: marked so."""
-    statement=select(EbayVariation).join(EbayListing).outerjoin(EbayMapping)
+    """The eBay page's variations for these filters. Linked: by its eBay link (one store, also
+    written from a product's page). Unlinked: not linked, and not marked Not tracked."""
+    statement=select(EbayVariation).join(EbayListing).outerjoin(EbayMapping).where(EbayListing.account_id.in_(kept_accounts()))  # not replaced connections
     if q:statement=statement.where(or_(EbayListing.item_id.icontains(q,autoescape=True),EbayListing.title.icontains(q,autoescape=True),EbayVariation.sku.icontains(q,autoescape=True),EbayVariation.attributes.icontains(q,autoescape=True)))
-    manual=list(_manual_links(db)) or [-1]
-    if linked=='yes':statement=statement.where(or_(EbayMapping.product_id.is_not(None),EbayVariation.id.in_(manual)))
-    elif linked=='no':statement=statement.where(EbayMapping.product_id.is_(None),or_(EbayMapping.status.is_(None),EbayMapping.status!=service.NOT_TRACKED),EbayVariation.id.not_in(manual))
+    if linked=='yes':statement=statement.where(EbayMapping.product_id.is_not(None))
+    elif linked=='no':statement=statement.where(EbayMapping.product_id.is_(None),or_(EbayMapping.status.is_(None),EbayMapping.status!=service.NOT_TRACKED))
     elif linked=='not_tracked':statement=statement.where(EbayMapping.status==service.NOT_TRACKED)
     if status=='active':statement=statement.where(EbayListing.status=='active',EbayVariation.active.is_(True))
     elif status=='history':statement=statement.where(or_(EbayListing.status!='active',EbayVariation.active.is_(False)))
@@ -107,11 +97,12 @@ def _filtered(db,q='',linked='',status='active'):
 
 
 @router.get('')
-def page(request:Request,q:str='',linked:str='',status:str='active',page:int=1,db:Session=Depends(get_db)):
+def page(request:Request,q:str='',linked:str|None=None,status:str='active',page:int=1,db:Session=Depends(get_db)):
     q=q[:200]
+    if linked is None:linked='no'  # opens on what needs linking; "All mappings" sends linked=
     try:configured=service.configuration(db).ebay_configured
     except service.EbayError as exc:
-        configured=False;flash(request,str(exc) if str(exc)==service.PRODUCTION_KEYSET_ELSEWHERE else 'Secure eBay configuration needs attention. Open connection setup.')
+        configured=False;flash(request,'Secure eBay configuration needs attention. Open connection setup.')
     statement=_filtered(db,q,linked,status)
     filtered=statement.subquery()
     count=db.scalar(select(func.count()).select_from(filtered)) or 0
@@ -125,9 +116,8 @@ def page(request:Request,q:str='',linked:str='',status:str='active',page:int=1,d
         pending={(r.account_id,r.kind) for r in db.scalars(select(EbaySyncRun).where(EbaySyncRun.status.in_(['queued','running'])))},
         runs=list(db.scalars(select(EbaySyncRun).order_by(EbaySyncRun.id.desc()).limit(10))),
         summaries={r.id:json.loads(r.summary or '{}') for r in db.scalars(select(EbaySyncRun).where(EbaySyncRun.summary.is_not(None)).order_by(EbaySyncRun.id.desc()).limit(10))},
-        mapped=db.scalar(select(func.count()).select_from(EbayMapping).join(EbayVariation).join(EbayListing).where(EbayListing.status=='active',EbayVariation.active.is_(True),EbayMapping.product_id.is_not(None))),
+        mapped=db.scalar(select(func.count()).select_from(EbayMapping).join(EbayVariation).join(EbayListing).where(EbayListing.account_id.in_(kept_accounts()),EbayListing.status=='active',EbayVariation.active.is_(True),EbayMapping.product_id.is_not(None))),
         unlinked_summary=service.unlinked(db,datetime.now(UTC).date()) if configured else dict(listings=0,units=0,not_tracked=0),
-        manual_links=_manual_links(db),
         ambiguous=list(db.scalars(select(EbayOrderLine).where(EbayOrderLine.ambiguous.is_(True)).options(selectinload(EbayOrderLine.order)).limit(25))),
         products=list(db.scalars(select(ProductVariant).where(ProductVariant.status!='archived').order_by(ProductVariant.master_sku)))))
 
@@ -140,6 +130,7 @@ def connect(request:Request,account_id:int=Form(0),same_seller:bool=Form(False),
     if account_id:
         account=db.get(EbayAccount,account_id)
         if account is None:raise HTTPException(404)
+        if account.status==REPLACED:raise HTTPException(400,'This connection was combined into another: reconnect that one.')
         if not same_seller:raise HTTPException(400,'Confirm you will authorise the same seller to preserve its history.')
         if account.environment!=config.ebay_environment:raise HTTPException(400,'Reconnect using the original account environment.')
     elif db.scalar(select(EbayAccount.id).limit(1)) and not new_seller:
@@ -193,26 +184,26 @@ def queue(request:Request,account_id:int,kind:str=Form(''),form_token:str=Form('
     if account.developer_key_hash and account.developer_key_hash!=service.key_hash(service.configuration(db)):
         raise HTTPException(400,'Developer keyset changed. Reconnect this eBay account before syncing.')
     if result:=idempotency.claim(db,form_token,user,'ebay_sync'):return RedirectResponse(result,303)
+    try:manual_sync.check_ebay(db,account.id,kind)  # one sync at a time, each at most every 10 minutes
+    except manual_sync.ManualSyncError as exc:
+        db.rollback();flash(request,str(exc));return RedirectResponse('/ebay',303)
     _,created=service.enqueue(db,account,kind)
     flash(request,'eBay sync queued. The worker will process it shortly.' if created else 'This eBay sync is already queued or running.')
     idempotency.done(db,form_token,'/ebay');return RedirectResponse('/ebay',303)
 
 @router.post('/variations/{variation_id}/map')
-def mapping(request:Request,variation_id:int,product_id:str=Form(''),reason:str=Form(''),form_token:str=Form(''),db:Session=Depends(get_db),user=Depends(manage)):
+def mapping(request:Request,variation_id:int,product_id:str=Form(''),reason:str=Form(''),form_token:str=Form(''),return_to:str=Form(''),db:Session=Depends(get_db),user=Depends(manage)):
+    """Link or unlink an eBay variation (also used by a product page's Unlink): one store."""
     variation=db.scalar(select(EbayVariation).where(EbayVariation.id==variation_id).with_for_update())
     if variation is None:raise HTTPException(404)
     product=db.get(ProductVariant,int(product_id)) if product_id.isdigit() else None
     if product_id and (product is None or product.status=='archived'):raise HTTPException(400,'Choose an available master product.')
-    mapping=variation.mapping
-    if mapping is None:mapping=EbayMapping(variation_id=variation.id);db.add(mapping)
-    if variation.mapping_conflicts and not reason.strip():raise HTTPException(400,'Explain how the conflicting mappings were resolved.')
-    if mapping.product_id and mapping.product_id!=(product.id if product else None) and not reason.strip():raise HTTPException(400,'Explain why this mapping is changed or removed.')
+    back=return_to if re.fullmatch(r'/catalogue/[0-9]+',return_to or '') else '/ebay'
     if result:=idempotency.claim(db,form_token,user,'ebay_mapping'):return RedirectResponse(result,303)
-    before=dict(product_id=mapping.product_id,conflicts=variation.mapping_conflicts)
-    variation.mapping_conflicts=None
-    mapping.product=product;mapping.status='confirmed' if product else 'unmapped';mapping.updated_by=user.id
-    catalogue.audit(db,'ebay_mapping_changed',user,product,None,before,dict(variation_id=variation.id,product_id=product.id if product else None),reason)
-    idempotency.done(db,form_token,'/ebay');return RedirectResponse('/ebay',303)
+    try:changed=ebay_links.link(db,variation,product,user,reason)
+    except ebay_links.LinkError as exc:raise HTTPException(400,str(exc))
+    if back!='/ebay' and changed:flash(request,'eBay listing unlinked. Its sales are no longer counted for this product.' if product is None else 'eBay listing linked.')
+    idempotency.done(db,form_token,back);return RedirectResponse(back,303)
 
 @router.post('/variations/tracking')
 async def tracking(request:Request,db:Session=Depends(get_db),user=Depends(manage)):

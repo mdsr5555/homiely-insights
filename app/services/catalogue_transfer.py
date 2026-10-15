@@ -356,6 +356,11 @@ def apply(db: Session, payload: dict) -> Report:
         _listing(db, listing, products, report, reason)
     for mapping in payload["ebay_mappings"]:
         _ebay(db, mapping, products, report)
+    from app.services import ebay_links
+
+    moved = ebay_links.consolidate(db, apply=True)  # an older export's catalogue eBay links: one store
+    report.ebay_mapped += [f"{line} (catalogue eBay link moved)" for line in moved.moved]
+    report.ebay_waiting += [f"{line} (catalogue eBay link)" for line in moved.waiting + moved.conflicts]
     _costs(db, payload["product_costs"], products, report)
     db.flush()
     _link_lines(db, report)

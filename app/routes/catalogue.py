@@ -1,13 +1,14 @@
 """Master catalogue pages; all mutation is local and protected by existing roles."""
 import json
 from urllib.parse import urlencode
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, Form
+from fastapi import APIRouter, Depends, HTTPException, Request, Form
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 from app.auth import require
 from app.db import get_db
+from app.ebay_models import EbayMapping, EbayVariation
 from app.models import ProductGroup, ProductVariant, MarketplaceListing, ProductMappingHistory, ShipmentLine, Shipment, Sku
 from app.services import catalogue as service, idempotency
 from app.services.stock import latest_stock, dedupe_pools
@@ -47,8 +48,12 @@ def page_query(db,q="",category="",status="",marketplace="",sort="updated",page=
         elif status=='inactive':statement=statement.where(inactive)
         elif status=='not-listed':statement=statement.where(~ProductVariant.listings.any(amazon))
         elif status=='not-available':statement=statement.where(ProductVariant.listings.any(amazon),~active,~inactive)
-    if marketplace=='none':statement=statement.where(~ProductVariant.listings.any(),~ProductVariant.ebay_mappings.any())
-    elif marketplace=='ebay':statement=statement.where(or_(ProductVariant.listings.any(MarketplaceListing.provider=='ebay'),ProductVariant.ebay_mappings.any()))
+    # eBay links live in one store (ebay_product_mappings, app/services/ebay_links.py).
+    from app.ebay_models import EbayListing
+    from app.services.ebay_accounts import kept_accounts
+    ebay_linked=ProductVariant.ebay_mappings.any((EbayMapping.status=='confirmed')&EbayMapping.variation.has(EbayVariation.listing.has(EbayListing.account_id.in_(kept_accounts()))))
+    if marketplace=='none':statement=statement.where(~ProductVariant.listings.any(MarketplaceListing.provider=='amazon'),~ebay_linked)
+    elif marketplace=='ebay':statement=statement.where(ebay_linked)
     elif marketplace:statement=statement.where(ProductVariant.listings.any(MarketplaceListing.provider==marketplace))
     if fulfillment in {'FBA','FBM'}:
         statement=statement.where(ProductVariant.listings.any((MarketplaceListing.provider=='amazon')&(MarketplaceListing.mapping_status=='confirmed')&or_(MarketplaceListing.fulfillment==fulfillment,MarketplaceListing.fulfillment.is_(None)&MarketplaceListing.source_sku.has(Sku.fulfillment_channel==fulfillment))))
@@ -62,7 +67,7 @@ def page_query(db,q="",category="",status="",marketplace="",sort="updated",page=
 @router.get("")
 def catalogue_page(request:Request,q:str="",category:str="",status:str="",marketplace:str="",sort:str="updated",page:int=1,group:str="",fulfillment:str="",view:str="",ticked:bool=False,archived:bool=False,fbm:bool=False,unlinked:bool=False,db:Session=Depends(get_db)):
     if view=='review':
-        return reconciliation(request,request.query_params.get('provider',''),request.query_params.get('mapping_status','unmapped'),q,page,db)
+        return reconciliation(request,'amazon',request.query_params.get('mapping_status','unmapped'),q,page,db)
     if view=='amazon':
         from app.routes.products import amazon_listings_page
         return amazon_listings_page(request,q,ticked,archived,fbm,unlinked,db)
@@ -147,12 +152,14 @@ async def create_product(request:Request,db:Session=Depends(get_db),user=Depends
 
 
 @router.get("/reconcile")
-def reconciliation(request:Request,provider:str="",mapping_status:str="unmapped",q:str="",page:int=1,db:Session=Depends(get_db)):
+def reconciliation(request:Request,provider:str="amazon",mapping_status:str="unmapped",q:str="",page:int=1,db:Session=Depends(get_db)):
+    """Products -> Amazon products: Amazon listings only (eBay ones are on Products -> eBay)."""
     if request.url.path=='/catalogue/reconcile':
-        params=dict(request.query_params);params['view']='review'
+        params=dict(request.query_params);params['view']='review';params.pop('provider',None)
         return RedirectResponse('/catalogue?'+urlencode(params),303)
+    provider='amazon'
     statement=select(MarketplaceListing).where(or_(MarketplaceListing.source_sku_id.is_(None),MarketplaceListing.source_sku.has(Sku.is_parent.is_(False))))
-    if provider:statement=statement.where(MarketplaceListing.provider==provider)
+    statement=statement.where(MarketplaceListing.provider==provider)
     if mapping_status=='unmapped':statement=statement.where(MarketplaceListing.variant_id.is_(None))
     elif mapping_status:statement=statement.where(MarketplaceListing.mapping_status==mapping_status)
     if q:statement=statement.where(or_(MarketplaceListing.marketplace_sku.icontains(q[:200],autoescape=True),MarketplaceListing.title.icontains(q[:200],autoescape=True),MarketplaceListing.listing_identifier.icontains(q[:200],autoescape=True)))
@@ -162,16 +169,16 @@ def reconciliation(request:Request,provider:str="",mapping_status:str="unmapped"
     suggested={row.id:service.suggestions(db,row) for row in rows}
     duplicates={row.id:db.scalars(select(MarketplaceListing).where(MarketplaceListing.id!=row.id,MarketplaceListing.observed_gtin==row.observed_gtin)).all() if row.observed_gtin else [] for row in rows}
     from app.routes.stock import unmapped_skus
-    inventory_exceptions=unmapped_skus(db) if mapping_status in {'','unmapped'} and provider in {'','amazon'} else []
+    inventory_exceptions=unmapped_skus(db) if mapping_status in {'','unmapped'} else []
     flagged={s.id for s in inventory_exceptions}
-    listingless=[s for s in service.listingless_skus(db) if s.id not in flagged] if mapping_status in {'','unmapped'} and provider in {'','amazon'} and not q else []
+    listingless=[s for s in service.listingless_skus(db) if s.id not in flagged] if mapping_status in {'','unmapped'} and not q else []
     return templates.TemplateResponse(request,'catalogue_reconcile.html',dict(inventory_exceptions=inventory_exceptions,listingless=listingless,rows=rows,variants=variants,suggested=suggested,duplicates=duplicates,provider=provider,mapping_status=mapping_status,q=q,page=page,pages=pages,count=count,
-        previous='/catalogue?'+urlencode(dict(view='review',provider=provider,mapping_status=mapping_status,q=q,page=page-1)),following='/catalogue?'+urlencode(dict(view='review',provider=provider,mapping_status=mapping_status,q=q,page=page+1))))
+        previous='/catalogue?'+urlencode(dict(view='review',mapping_status=mapping_status,q=q,page=page-1)),following='/catalogue?'+urlencode(dict(view='review',mapping_status=mapping_status,q=q,page=page+1))))
 
 
 @router.get("/listings/new")
 def new_listing(request:Request,source_sku_id:int|None=None,db:Session=Depends(get_db),user=Depends(require("products.map_listings"))):
-    values={'provider':'ebay'}
+    values={'provider':'amazon','region':'UK','seller_account':service.AMAZON_ACCOUNT}
     if source_sku_id:
         sku=db.get(Sku,source_sku_id)
         if not sku or sku.is_parent or sku.catalogue_only:raise HTTPException(404,'Inventory SKU not found')
@@ -184,6 +191,8 @@ async def create_listing(request:Request,db:Session=Depends(get_db),user=Depends
     values=await values_from(request)
     if (again:=claim(db,values,user,'catalogue:listing')):return again
     try:
+        if values.get('provider','').strip().lower()=='ebay':
+            raise service.CatalogueError("eBay listings come from the eBay sync: link them on the eBay products tab or on a product's page.")
         amazon=values.get('provider','').strip().lower()=='amazon'
         if amazon:
             source=db.scalar(select(Sku).where(Sku.seller_sku==values.get('marketplace_sku','').strip())) if values.get('seller_account','').strip()==service.AMAZON_ACCOUNT else None
@@ -201,18 +210,6 @@ async def create_listing(request:Request,db:Session=Depends(get_db),user=Depends
     return RedirectResponse('/catalogue/reconcile?mapping_status=',303)
 
 
-@router.post("/listings/import")
-def import_csv(request:Request,document:UploadFile=File(...),form_token:str=Form(''),db:Session=Depends(get_db),user=Depends(require("products.map_listings"))):
-    if (again:=claim(db,{'form_token':form_token},user,'catalogue:import')):return again
-    try:
-        count=service.import_listings(db,document.file.read(2*1024*1024+1),user)
-        idempotency.done(db,form_token,'/catalogue/reconcile?mapping_status=');db.commit()
-    except (service.CatalogueError,IntegrityError) as exc:
-        db.rollback();flash(request,str(exc) if isinstance(exc,service.CatalogueError) else 'Import conflicts with an existing listing. Nothing was imported.','error')
-    else:flash(request,f'{count} listing rows imported.')
-    return RedirectResponse('/catalogue/reconcile?mapping_status=',303)
-
-
 @router.post("/listings/{listing_id}/{action}")
 async def mapping_action(listing_id:int,action:str,request:Request,db:Session=Depends(get_db),user=Depends(require("products.map_listings"))):
     if action not in {'connect','disconnect','reject'}:raise HTTPException(404)
@@ -222,6 +219,9 @@ async def mapping_action(listing_id:int,action:str,request:Request,db:Session=De
     return_id=values.get('return_product','')
     result=f'/catalogue/{return_id}' if return_id.isdigit() else '/catalogue/reconcile?mapping_status='
     try:
+        if action=='connect' and row.provider=='ebay':
+            # eBay links have one store (app/services/ebay_links.py), not catalogue listings.
+            raise service.CatalogueError("eBay listings are linked on the eBay products tab or on a product's page.")
         if action=='connect':
             target=values.get('variant_id','')
             if not target.isdigit():raise service.CatalogueError('Choose a master product.')
@@ -273,10 +273,33 @@ async def visibility(variant_id:int,request:Request,db:Session=Depends(get_db),u
     return RedirectResponse(result,303)
 
 
+UNKNOWN_REGIONS={'','UNKNOWN','N/A'}
+AMAZON_DOMAINS={'UK':'co.uk','GB':'co.uk','DE':'de','FR':'fr','IT':'it','ES':'es','NL':'nl','SE':'se','PL':'pl','BE':'com.be','IE':'ie','US':'com'}
+
+
+def ebay_choices(db,q=''):
+    """eBay variations to link from a product's page: unlinked ones first, then the rest (each
+    says where it's linked). The same store as Products -> eBay."""
+    from app.ebay_models import EbayListing
+    from app.services import ebay
+    from app.services.ebay_accounts import kept_accounts
+    statement=select(EbayVariation).join(EbayListing).outerjoin(EbayMapping).where(EbayListing.account_id.in_(kept_accounts()),or_(EbayMapping.status.is_(None),EbayMapping.status!=ebay.NOT_TRACKED))
+    if q:statement=statement.where(or_(EbayListing.item_id.icontains(q,autoescape=True),EbayListing.title.icontains(q,autoescape=True),EbayVariation.sku.icontains(q,autoescape=True),EbayVariation.attributes.icontains(q,autoescape=True)))
+    return list(db.scalars(statement.options(selectinload(EbayVariation.listing),selectinload(EbayVariation.mapping).selectinload(EbayMapping.product))
+        .order_by(EbayMapping.product_id.is_not(None),EbayListing.status!='active',EbayListing.item_id,EbayVariation.id).limit(50)))
+
+
+def ebay_link_page(request,db,row,q='',error=None,values=None,status_code=200):
+    from app.services import ebay
+    return templates.TemplateResponse(request,'catalogue_link_ebay.html',dict(p=row,q=q,choices=ebay_choices(db,q[:200]),variation_label=ebay.variation_label,
+        error=error,v=values or {}),status_code=status_code)
+
+
 @router.get('/{variant_id}/link')
-def link_form(variant_id:int,request:Request,provider:str='amazon',db:Session=Depends(get_db),user=Depends(require('products.map_listings'))):
+def link_form(variant_id:int,request:Request,provider:str='amazon',q:str='',db:Session=Depends(get_db),user=Depends(require('products.map_listings'))):
     row=variant(db,variant_id)
     if provider not in {'amazon','ebay'}:raise HTTPException(400,'Choose Amazon or eBay.')
+    if provider=='ebay':return ebay_link_page(request,db,row,q)
     available=db.scalars(select(MarketplaceListing).where(MarketplaceListing.provider==provider,MarketplaceListing.variant_id.is_(None)).order_by(MarketplaceListing.marketplace_sku).limit(100)).all()
     return templates.TemplateResponse(request,'catalogue_link.html',dict(p=row,provider=provider,available=available,error=None,v={}))
 
@@ -286,15 +309,13 @@ async def link_product(variant_id:int,request:Request,db:Session=Depends(get_db)
     values=await values_from(request);provider=values.get('provider','amazon');row=variant(db,variant_id)
     if provider not in {'amazon','ebay'}:raise HTTPException(400,'Choose Amazon or eBay.')
     if (again:=claim(db,values,user,f'catalogue:link:{variant_id}')):return again
+    if provider=='ebay':return link_ebay(request,db,row,values,user)
     try:
         selected=values.get('listing_id','')
         if selected.isdigit():
             source=listing(db,int(selected))
             if source.provider!=provider:raise service.CatalogueError('Choose a listing from the selected marketplace.')
-            if source.variant_id not in {None,row.id}:raise service.CatalogueError('This listing is already linked to another product. Review it in reconciliation.')
-        elif provider=='ebay':
-            source=service.upsert_listing(db,{**values,'listing_identifier':values.get('item_id','')},user)
-            if source.variant_id not in {None,row.id}:raise service.CatalogueError('This listing is already linked to another product.')
+            if source.variant_id not in {None,row.id}:raise service.CatalogueError('This listing is already linked to another product. Review it on the Amazon products tab.')
         else:raise service.CatalogueError('Please select an Amazon listing.')
         row=variant(db,variant_id,True)
         service.connect(db,source,row,user,values.get('reason',''))
@@ -303,6 +324,35 @@ async def link_product(variant_id:int,request:Request,db:Session=Depends(get_db)
         db.rollback()
         available=db.scalars(select(MarketplaceListing).where(MarketplaceListing.provider==provider,MarketplaceListing.variant_id.is_(None)).order_by(MarketplaceListing.marketplace_sku).limit(100)).all()
         return templates.TemplateResponse(request,'catalogue_link.html',dict(p=row,provider=provider,available=available,error=str(exc) if isinstance(exc,service.CatalogueError) else 'This listing conflicts with an existing link.',v=values),status_code=400)
+    return RedirectResponse(result,303)
+
+
+def link_ebay(request,db,row,values,user):
+    """Link an eBay listing variation from a product's page: written to the eBay links (the same
+    store as Products -> eBay). A listing not synced yet gets a placeholder the next sync fills."""
+    from app.ebay_models import EbayVariation
+    from app.services import ebay_links
+    try:
+        if row.status=='archived':raise ebay_links.LinkError('Restore the archived product before adding a link.')
+        chosen=values.get('variation_id','')
+        if chosen.isdigit():
+            target=db.scalar(select(EbayVariation).where(EbayVariation.id==int(chosen)).with_for_update())
+            if target is None:raise ebay_links.LinkError('That eBay listing no longer exists. Reload the page.')
+        else:
+            item=values.get('item_id','').strip()
+            if not item.isdigit() or len(item)>20:raise ebay_links.LinkError('Choose an eBay listing, or enter its item ID (digits only).')
+            target,why=ebay_links.find_variation(db,item,values.get('variation_identifier',''),values.get('marketplace_sku',''))
+            if target is None:raise ebay_links.LinkError(f'Not linked: {why}.')
+        linked_to=target.mapping.product_id if target.mapping and target.mapping.status=='confirmed' else None
+        if linked_to and linked_to!=row.id and not values.get('reason','').strip():
+            other=db.get(ProductVariant,linked_to)
+            raise ebay_links.LinkError(f'This eBay listing is linked to {other.master_sku if other else "another product"}. Enter a reason to move it here.')
+        ebay_links.link(db,target,variant(db,row.id,True),user,values.get('reason',''))
+        result=f'/catalogue/{row.id}';idempotency.done(db,values.get('form_token'),result);db.commit()
+    except (ebay_links.LinkError,IntegrityError) as exc:
+        db.rollback()
+        return ebay_link_page(request,db,row,values.get('q',''),str(exc) if isinstance(exc,ebay_links.LinkError) else 'This link conflicts with an existing one.',values,400)
+    flash(request,'eBay listing linked. It shows on the eBay products tab too.')
     return RedirectResponse(result,303)
 
 
@@ -343,7 +393,24 @@ def product_details(variant_id:int,request:Request,db:Session=Depends(get_db)):
         ShipmentLine.master_variant_id.is_(None)&ShipmentLine.sku_id.in_(ids))).distinct().order_by(Shipment.id.desc()).limit(50)).all()
     historical_listings=select(ProductMappingHistory.listing_id).where(ProductMappingHistory.variant_id==row.id,ProductMappingHistory.listing_id.is_not(None))
     history=db.scalars(select(ProductMappingHistory).where(or_(ProductMappingHistory.variant_id==row.id,ProductMappingHistory.listing_id.in_([l.id for l in row.listings]),ProductMappingHistory.listing_id.in_(historical_listings))).order_by(ProductMappingHistory.id.desc()).limit(100)).all()
-    return templates.TemplateResponse(request,'catalogue_detail.html',dict(p=row,skus=skus,stock=stock,storage=storage_units(db,ids),shipments=shipments,history=history,attributes=json.loads(row.attributes)))
+    from app.services import ebay, ebay_links
+    # Every link, from the one store per marketplace: Amazon listings, and eBay links.
+    from app.services.ebay_accounts import REPLACED
+    from app.ebay_models import EbayAccount
+    replaced=set(db.scalars(select(EbayAccount.id).where(EbayAccount.status==REPLACED)))
+    shown={}
+    for m in row.ebay_mappings:  # one entry per listing variation, even if recorded under two connections
+        v=m.variation
+        if m.status=='confirmed' and v.listing.account_id not in replaced:shown.setdefault((v.listing.item_id,v.identity),v)
+    ebay_linked=sorted(shown.values(),key=lambda v:(v.listing.status!='active',v.listing.item_id,v.id))
+    # Amazon: an older record without a region (merged before regions were recorded) is the
+    # same listing as its regional twin: shown once.
+    amazon=[l for l in row.listings if l.provider=='amazon']
+    regional={(l.seller_account,l.marketplace_sku,l.listing_identifier) for l in amazon if (l.region or '').upper() not in UNKNOWN_REGIONS}
+    amazon_shown=[l for l in amazon if (l.region or '').upper() not in UNKNOWN_REGIONS or (l.seller_account,l.marketplace_sku,l.listing_identifier) not in regional]
+    amazon_older={(l.seller_account,l.marketplace_sku,l.listing_identifier) for l in amazon if l not in amazon_shown}
+    return templates.TemplateResponse(request,'catalogue_detail.html',dict(p=row,skus=skus,stock=stock,storage=storage_units(db,ids),shipments=shipments,history=history,attributes=json.loads(row.attributes),
+        ebay_linked=ebay_linked,ebay_waiting=ebay_links.catalogue_links(db,row.id),amazon_shown=amazon_shown,amazon_older=amazon_older,unknown_regions=UNKNOWN_REGIONS,variation_label=ebay.variation_label,amazon_domains=AMAZON_DOMAINS))
 
 
 @router.post('/{variant_id}/restore')
