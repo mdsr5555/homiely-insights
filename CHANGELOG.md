@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## v0.6.1 (15 October 2026)
+
+**Upgrade notes (rehearsed on a copy of production, 15 October):** migration 0051 merges 51
+Amazon links recorded twice (none kept); catalogue links go from 105 to 54 (Amazon: 93 linked to
+52, 12 not linked to 2) while every Amazon SKU keeps its product. For 10 SKUs the UK link takes
+over the product mapping (BPB-4P-RO, DFT-BKR-2P-A, DFT-BKR-7P, FBA-DFT-BKR-5P-UK, FBA-SR-BLK-UK,
+FBM-FRF-BLK-01-UK, IFR-FK-LG-S2, IFR-FK-LGBK-S2, RUG-FF-WH-L, SR-BLK-UK), so their Amazon stock
+matches their products from the next inventory sync. Every order and shipment total unchanged.
 
 - **Supplier agreements print the product's GTIN** on every barcode line ("Affix the
   RUG-FF-GR-L barcode (GTIN 5065025105098) to each …"): the master product's GTIN, else the

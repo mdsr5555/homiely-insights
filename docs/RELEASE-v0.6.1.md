@@ -18,6 +18,20 @@ POWERSHELL]**, **[GITHUB]**, **[BROWSER]**. Stop at any STOP condition and send 
 - **Data:** production keeps all of its own data. 0051 changes only those duplicate Amazon links
   (and adds a "listing_merged" history entry for each). Nothing is copied from dev.
 
+## Rehearsal on dev with production's data (15 October 2026)
+
+Production backup `2026-10-15_200639` (PC copy `2026-10-15_2106`); dev's catalogue saved first
+(`catalogue-export-dev-before-v0.6.1.json`: 45 master products, 52 listing mappings, 20 eBay
+mappings). Snapshot: 10 orders, 1 shipment, database 0050. Upgraded to 0051: **51 merged, 0 kept**.
+
+| | Result |
+|---|---|
+| Compare | 10 of 10 orders and the shipment with every total unchanged; every count unchanged except the catalogue links (all 105 -> 54; Amazon linked 93 -> 52; not linked 12 -> 2, all from 0051); **all 52 Amazon catalogue links unchanged**; SH-2026-001 flagged as before. Exit code 3 (only those counts). |
+| Tests on dev | 901 passed, 22 skipped. No eBay buyer details stored. |
+| Browser | PO-2026-007's agreement shows the three GTINs, no barcode warning; rugs show FBA / FBM once; the 10 SKUs' stock on their products. OK. |
+
+Production's compare (6.4) must show the same: exit code 3, only those three count lines.
+
 ## Step 0: before you start
 
 **0.1 [GITHUB]** The newest run on `dev` is green:
