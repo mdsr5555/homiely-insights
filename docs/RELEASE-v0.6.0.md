@@ -42,6 +42,19 @@ It also lists every shipment **without a packing list** (`FLAG` lines: the ones 
 they were) and every **landed cost**, marking the incomplete ones and what's missing (mostly
 "rate/kg"), so you know what to fill in.
 
+## Rehearsal on dev with production's data (15 October 2026)
+
+Production backup `2026-10-15_140809` (your PC copy: `2026-10-15_1510`), restored into dev with
+v0.5.1, snapshot (9 orders, 1 shipment, database 0043), upgraded to 0050, compared:
+
+| | Result |
+|---|---|
+| Migrations | 0043 -> 0050 with no errors. 0045: 20 eBay links, nothing moved, **Nothing lost**. 0046: 4 placeholders, 194 sale lines moved to their listing variations. 0048: SH-2026-001 left as it was (several SKUs in its Amazon UK cartons). |
+| Compare | 8 of 9 orders and the shipment with every total unchanged; every count unchanged (returns 78, sales rows 3,038, eBay orders 5,209, activity 238, suppliers 18, users 4, master products 45); all 93 Amazon catalogue links unchanged. |
+| Accepted differences | **PO-2026-008**: one line's unit price 4.3499 -> 4.35 (migration 0047), so line total 434.99 -> 435.00, goods total and total 2,174.99 -> 2,175.00, balance 1,304.99 -> 1,305.00. **PO-2026-004**: a target price 2.569 -> 2.57 (no total changes). Accepted 15 October. Production's compare (6.4) must show exactly these lines, and no others, plus the FLAG below. |
+| Flagged | SH-2026-001: enter its carton types after the release; its 8 landed costs (4 rugs x Amazon UK, Private UK) complete then. |
+| Tests on dev | 894 passed, 22 skipped. No eBay buyer details stored. |
+
 ## Checks already done (15 October 2026)
 
 | Check | Result |

@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## v0.6.0 (15 October 2026)
+
+**Upgrade notes (rehearsed on a copy of production, 15 October):** migration 0047 rounds money to
+the cent. In production that changes one order: PO-2026-008's line priced $4.3499 becomes $4.35,
+so its total goes from $2,174.99 to $2,175.00 and its balance from $1,304.99 to $1,305.00
+(accepted). PO-2026-004's target price 2.569 becomes 2.57 (no total changes). Migration 0046
+moves 194 eBay sale lines from 4 placeholders to their listing variations (BPB-4P-OO, BPB-4P-RO,
+BPB-4P-RR, BPB-2P-O), so those products' eBay figures include them. Migration 0048 leaves
+SH-2026-001 (mixed rug cartons) without a packing list: enter its carton types once (Edit); its
+totals are unchanged, and its landed costs complete once that's done.
 
 - **Upgrading from v0.5.1 with shipments works:** migration 0048 (packing lists) converted
   shipments with today's models, which by now read a table (shipment_carton_items, 0049) and
