@@ -25,7 +25,8 @@ def product_cost(request: Request, q: str = "", destination: str = "", db: Sessi
     groups = landed_cost.grouped(landed_cost.all_costs(db))
     text = q.strip().lower()
     if text:
-        groups = [g for g in groups if any(text in (value or "").lower() for value in (g.sku.display_sku, g.sku.title, g.sku.display_name))]
+        groups = [g for g in groups if any(text in (value or "").lower()
+                                           for s in g.skus for value in (s.display_sku, s.title, s.display_name))]
     if destination in SHIPMENT_DESTINATIONS:
         for g in groups:
             g.rows = [r for r in g.rows if r.destination == destination]

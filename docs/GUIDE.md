@@ -2218,7 +2218,8 @@ of its chargeable weight, worked out from the cartons; a mixed carton is split b
 inside it.
 
 The page:
-- **One group per SKU**: its picture, SKU and title once, then a row per destination (Amazon UK,
+- **One group per SKU code** (even when orders used different records or titles for it; the
+  newest one's picture and title head it): its picture, SKU and title once, then a row per destination (Amazon UK,
   Amazon FR, Private UK). Each row shows the latest landed unit cost, its date, its PO and shipment,
   the change against the previous order for that destination (↑ / ↓ %), how many earlier entries
   there are, and **Breakdown**.

@@ -289,25 +289,38 @@ class DestinationRow:
 
 @dataclass
 class SkuGroup:
-    sku: Sku
+    sku: Sku  # the newest cost's: its picture and title head the group
     rows: list[DestinationRow]
+    skus: list[Sku] = field(default_factory=list)  # every record with this SKU code
+
+    @property
+    def code(self) -> str:
+        return self.sku.display_sku
+
+
+def sku_code(sku: Sku) -> str:
+    return (sku.display_sku or "").strip().upper()
 
 
 def grouped(rows: list[Cost]) -> list[SkuGroup]:
-    """One group per SKU (by SKU), with a row per destination (in the usual order) holding its
-    history (rows newest first, as all_costs gives them)."""
-    by_sku: dict[int, dict[str, list[Cost]]] = defaultdict(lambda: defaultdict(list))
-    skus: dict[int, Sku] = {}
+    """One group per SKU code, with a row per destination (in the usual order) holding its
+    history (rows newest first, as all_costs gives them). Grouped by the code, not the record:
+    the same code can be on more than one record (an Amazon listing's SKU and the catalogue's
+    own, from different orders, with different titles); they're one product here."""
+    by_code: dict[str, dict[str, list[Cost]]] = defaultdict(lambda: defaultdict(list))
+    skus: dict[str, list[Sku]] = defaultdict(list)
     for c in rows:
-        skus[c.sku.id] = c.sku
-        by_sku[c.sku.id][c.leg.destination].append(c)
+        code = sku_code(c.sku)
+        if c.sku not in skus[code]:
+            skus[code].append(c.sku)
+        by_code[code][c.leg.destination].append(c)
     order = list(SHIPMENT_DESTINATIONS)
     groups = []
-    for sku_id, destinations in by_sku.items():
+    for code, destinations in by_code.items():
         found = [DestinationRow(d, entries[0].leg.destination_label, entries)
                  for d, entries in sorted(destinations.items(), key=lambda kv: order.index(kv[0]) if kv[0] in order else len(order))]
-        groups.append(SkuGroup(skus[sku_id], found))
-    return sorted(groups, key=lambda g: g.sku.display_sku.lower())
+        groups.append(SkuGroup(skus[code][0], found, skus[code]))
+    return sorted(groups, key=lambda g: sku_code(g.sku))
 
 
 # ---------------------------------------------------------------- Profit & Loss

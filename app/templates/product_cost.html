@@ -21,14 +21,14 @@
 </form>
 <p class="text-xs text-slate-500 mb-3">{{ groups|length }} {{ 'SKU' if groups|length == 1 else 'SKUs' }} · the latest cost per destination; open a destination for its history.</p>
 
-{% for g in groups %}
+{% for g in groups %}{% set group_index = loop.index %}
 <section class="rounded-xl bg-white border border-slate-200 mb-3 overflow-hidden" data-sku-group="{{ g.sku.display_sku }}">
   <header class="flex items-center gap-3 px-3 py-2.5 bg-slate-50 border-b border-slate-200 min-w-0">
     {{ sku_image(g.sku, "w-10 h-10") }}
     <div class="min-w-0"><p class="font-mono text-sm font-medium break-all" data-group-sku>{{ g.sku.display_sku }}</p><p class="text-xs text-slate-500 truncate">{{ g.sku.title or '' }}</p></div>
   </header>
   <ul class="divide-y divide-slate-100">
-    {% for r in g.rows %}{% set c = r.latest %}{% set hid = 'history-' ~ g.sku.id ~ '-' ~ r.destination %}
+    {% for r in g.rows %}{% set c = r.latest %}{% set hid = 'history-' ~ group_index ~ '-' ~ r.destination %}
     <li data-destination-row="{{ g.sku.display_sku }}|{{ r.destination }}">
       <div class="grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[10rem_minmax(9rem,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 items-center px-3 py-2.5">
         <button type="button" class="flex items-center gap-1.5 min-w-0 text-left text-sm font-medium text-slate-800" aria-expanded="false" aria-controls="{{ hid }}" data-toggle-history>

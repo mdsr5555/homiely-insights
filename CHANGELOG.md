@@ -9,7 +9,8 @@
     charges, and the card processing fee (a fixed 3%).
   - **Several SKUs at one destination:** shared by each SKU's part of the chargeable weight
     (mixed cartons by units inside).
-  - **The page:** one group per SKU (picture, SKU and title once), a row per destination with
+  - **The page:** one group per SKU code (picture, SKU and title once, even when the code is on
+    more than one SKU record, e.g. the Amazon listing's and the catalogue's own), a row per destination with
     the latest cost, its date, PO and shipment, the change against the previous order (↑ / ↓ %)
     and the number of earlier entries. The arrow opens that destination's history, newest first.
     Search as you type and a destination filter. Fits a phone (360 px) with no sideways

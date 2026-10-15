@@ -158,6 +158,29 @@ def test_one_group_per_sku_a_row_per_destination_and_its_history(logged_in, db):
     assert 'name="history"' not in page and 'name="sku"' not in page and "sort=" not in page
 
 
+def test_one_group_per_sku_code_even_across_sku_records(logged_in, db):
+    # The same code on two records (the Amazon listing's SKU and the catalogue's own, from
+    # different orders, with different titles): one group, one row per destination, one history.
+    from app.models import Sku
+    from app.services import catalogue
+    first, amazon_sku = garden_edging(logged_in, db)
+    variant = catalogue.save_variant(db, dict(master_sku=amazon_sku.seller_sku, name="Garden edging, another title"), None)
+    own = db.scalar(select(Sku).where(Sku.master_variant_id == variant.id, Sku.catalogue_only.is_(True)))
+    own.title = "Garden edging, another title"
+    db.commit()
+    assert own.id != amazon_sku.id and own.display_sku == amazon_sku.display_sku and own.title != amazon_sku.title
+    second = second_order(logged_in, db, own)
+    page = unescape(logged_in.get("/products/cost").text)
+    assert page.count("data-sku-group=") == 1 and page.count("data-group-sku") == 1
+    assert re.findall(r'data-destination-row="[^|]+\|(\w+)"', page) == ["amazon_uk", "amazon_fr", "private_uk"]
+    [group] = landed_cost.grouped(landed_cost.all_costs(db))
+    assert group.sku.id == own.id  # the newest one's picture and title head the group
+    assert [c.shipment.id for c in group.rows[0].entries] == [second.id, first.id]
+    assert group.rows[0].change is not None
+    for q in ("another title", amazon_sku.title.lower()):  # either record's title finds it
+        assert logged_in.get("/products/cost", params={"q": q}).text.count("data-sku-group=") == 1
+
+
 def test_amounts_weights_and_rates_show_two_decimals(logged_in, db):
     shipment, sku = garden_edging(logged_in, db)
     shipment.order.lines[0].unit_price = D("2.80333")  # a price with more decimals than cents
