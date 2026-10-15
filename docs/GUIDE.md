@@ -640,8 +640,11 @@ balance (USD 1,170.00) payable before shipment."); **Manufacturing and delivery*
 shipping terms for the incoterm, domestic delivery time, delivery address); **Packaging and
 labelling** (your packaging notes, per SKU the units per carton, carton size, gross weight and
 number of cartons, the carton rules, and a barcode instruction per SKU, e.g. "Affix the
-BPB-2P-O barcode (FNSKU X00…) to each of the 600 units of …", using the same FNSKU / GTIN rule
-as the label notes); **General terms and conditions** (only the shipping clause for this
+BPB-2P-O barcode (GTIN 5065025105098) to each of the 600 units of …". It's always the
+**product's GTIN** (the master product's, on Products; else the SKU's own), never an FNSKU:
+the supplier prints the product's barcode on every unit, and FNSKU labels for FBA are yours.
+The checklist warns "Barcodes (GTIN): no GTIN for …" only when a product has no GTIN at all);
+**General terms and conditions** (only the shipping clause for this
 incoterm); and **Signatures** (your authorised signatory and the supplier's representative,
 with blank signature / stamp and date boxes). Every page has "PO-… · Supplier Agreement · Page
 X of Y" at the bottom and your logo at the top. The app checks the totals add up (line totals
@@ -2340,6 +2343,15 @@ and creates compatible operational references. Historical family names become op
 groups; watch flags initialise mapped-product visibility. Review actual links and visibility
 following deployment. Existing UNKNOWN Amazon observations cannot reveal a historical region
 that the old sync merged; run the normal listings sync for known regional observations.
+
+**One link per Amazon SKU.** Links made without a marketplace (UNKNOWN: the first catalogue
+migration, "add a listing from an inventory SKU", Ignore) and the same Amazon SKU recorded under
+UK by the listings sync were two links, so a product showed its FBA / FBM badges twice and the
+link counts were higher. Migration **0051** merges each pair into the UK link, keeping the
+product mapping (or Ignored) and the history ("listing_merged"), and lists any pair linked to
+two different products (kept: fix it on Products → Amazon products). From then on the listings
+sync joins any twin it finds, and a link without a marketplace is never added beside the UK one.
+Stock, sales and Profit & Loss never counted twins twice: they follow each SKU's own product.
 
 The manual CSV import of marketplace listings has been removed: eBay listings come from the
 eBay sync. These tools never write to marketplaces. eBay API sync and secure developer setup are
