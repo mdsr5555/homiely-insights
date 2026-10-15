@@ -75,7 +75,15 @@
     show('calculated-weight', kg(calculated));
     show('freight-result', cost === null ? 'Rate pending' : money(cost));
     const destination = scope.querySelector('[data-leg-destination]');
-    return {cost, chargeable, label: destination ? destination.options[destination.selectedIndex].text : scope.dataset.destinationLabel};
+    // Miscellaneous charges: the switch shows (and requires) the amount and what it's for.
+    const miscOn = fields.querySelector('[data-misc-on]')?.checked;
+    fields.querySelectorAll('[data-misc-field]').forEach(box => {
+      box.hidden = !miscOn;
+      box.querySelectorAll('input').forEach(input => { input.disabled = !miscOn; input.required = !!miscOn; });
+    });
+    const misc = miscOn ? round(number(fields.querySelector('[data-misc-amount]'))) : 0;
+    const miscLabel = miscOn ? (fields.querySelector('[data-misc-description]').value.trim() || 'Miscellaneous charges') : '';
+    return {cost, chargeable, misc, miscLabel, label: destination ? destination.options[destination.selectedIndex].text : scope.dataset.destinationLabel};
   }
 
   // ---- Pickup: the fee and the collection address only when pickup is required.
@@ -92,7 +100,7 @@
   }
 
   function refresh() {
-    let subtotal = 0, complete = true, chargeableTotal = 0;
+    let subtotal = 0, complete = true, chargeableTotal = 0, miscTotal = 0;
     const destinations = form.querySelector('[data-summary-destinations]');
     destinations.replaceChildren();
     form.querySelectorAll('[data-freight-fields]').forEach(fields => {
@@ -104,6 +112,13 @@
       const name = document.createElement('dt'); name.className = 'min-w-0 break-words'; name.textContent = result.label + ' - Freight';
       const amount = document.createElement('dd'); amount.className = 'shrink-0'; amount.textContent = result.cost === null ? 'Rate pending' : money(result.cost);
       row.append(name, amount); destinations.append(row);
+      if (result.misc) {  // its miscellaneous charges, only when there are some
+        miscTotal += result.misc;
+        const miscRow = document.createElement('div'); miscRow.className = 'flex justify-between gap-3'; miscRow.dataset.summaryMisc = '';
+        const miscName = document.createElement('dt'); miscName.className = 'min-w-0 break-words'; miscName.textContent = result.label + ' - ' + result.miscLabel;
+        const miscAmount = document.createElement('dd'); miscAmount.className = 'shrink-0'; miscAmount.textContent = money(result.misc);
+        miscRow.append(miscName, miscAmount); destinations.append(miscRow);
+      }
     });
     const pickupRequired = pickup();
     const other = form.elements.payment_choice.value === 'other';
@@ -123,7 +138,7 @@
     form.querySelector('[data-platform-amount]').textContent = money(platform) + (platformType === 'percent' ? (legacyBase ? ' · saved basis: freight + pickup' : ' · % of total freight') : '');
     form.querySelector('[data-summary-pickup-row]').hidden = !pickupRequired;
     for (const [key, value] of Object.entries({pickup: pickupFee, platform})) form.querySelector(`[data-summary-${key}]`).textContent = money(value);
-    form.querySelector('[data-summary-total]').textContent = complete ? money(subtotal + pickupFee + platform) : 'Rates pending';
+    form.querySelector('[data-summary-total]').textContent = complete ? money(subtotal + miscTotal + pickupFee + platform) : 'Rates pending';
     // Per unit: the grand total over every unit on the shipment's destinations.
     let units = 0;
     form.querySelectorAll('[data-leg]').forEach(leg => { units += Number(leg.dataset.units) || 0; });
@@ -131,7 +146,7 @@
     if (bar) bar.textContent = kg(round(chargeableTotal));
     form.querySelectorAll('[data-received-leg]').forEach(leg => { units += Number(leg.dataset.units) || 0; });
     const perUnit = form.querySelector('[data-summary-per-unit]');
-    if (perUnit) perUnit.textContent = complete && units > 0 ? `USD ${((subtotal + pickupFee + platform) / units).toFixed(2)} · ${units.toLocaleString('en-GB')} units` : '–';
+    if (perUnit) perUnit.textContent = complete && units > 0 ? `USD ${((subtotal + miscTotal + pickupFee + platform) / units).toFixed(2)} · ${units.toLocaleString('en-GB')} units` : '–';
   }
 
   form.addEventListener('input', event => {

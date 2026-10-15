@@ -93,5 +93,8 @@ def summary(shipment):
     value = shipment.platform_fee_value or ZERO
     fee_type = shipment.platform_fee_type or "none"
     platform = money(base * value / 100) if fee_type == "percent" else money(value) if fee_type == "fixed" else ZERO
-    return {"legs": legs, "complete": complete, "freight": subtotal, "pickup": pickup,
-            "base": base, "platform": platform, "total": subtotal + pickup + platform if complete else None}
+    # Each destination's miscellaneous charges (e.g. a handling fee): added to the total, not to
+    # the base the platform fee is worked out on.
+    misc = sum((getattr(leg, "misc_amount", None) or ZERO for leg, _ in legs), ZERO)
+    return {"legs": legs, "complete": complete, "freight": subtotal, "pickup": pickup, "misc": misc,
+            "base": base, "platform": platform, "total": subtotal + misc + pickup + platform if complete else None}

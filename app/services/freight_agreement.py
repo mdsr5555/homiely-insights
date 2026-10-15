@@ -149,27 +149,49 @@ def contents_text(t) -> str:
 def _packing_blocks(shipment, cartons: int, gross: Decimal, cbm: Decimal, units: int) -> list:
     """The packing list: one row per carton type, then what each destination gets. A shipment
     saved before the packing list (not converted) shows its cartons per destination instead."""
-    if not shipment.carton_types:
-        rows = [[leg.destination_label, f"{g.cartons:,}", f"{plain_number(g.length_cm)} × {plain_number(g.width_cm)} × {plain_number(g.height_cm)}",
-                 _kg(g.weight_kg), _kg(g.total_weight), f"{g.cbm:.3f}"] for leg in shipment.legs for g in leg.cartons]
-        return [Block("Cartons", table=Table(["Destination", "Cartons", "Carton size (cm)", "kg / carton", "Gross kg", "CBM"], rows,
-                      total=["Total", f"{cartons:,}", "", "", _kg(gross), f"{cbm:.3f}"], widths=[22, 12, 24, 14, 14, 14]))]
+    if not shipment.carton_types:  # saved before the packing list: each destination's cartons only
+        return [Block("Cartons per destination", intro=["Each destination's cartons, followed by where they go."]),
+                *destination_blocks(shipment)]
     types = [[t.letter, contents_text(t), f"{plain_number(t.length_cm)} × {plain_number(t.width_cm)} × {plain_number(t.height_cm)}",
               _kg(t.weight_kg), f"{t.cartons:,}", f"{sum(n for _, n in t.per_carton):,}", f"{t.units:,}", _kg(t.total_weight), f"{t.cbm:.3f}"]
              for t in shipment.carton_types]
     packing_list = Block("Packing list (carton types)", table=Table(
         ["Type", "SKU (per carton)", "Carton size (cm)", "kg / carton", "Cartons", "Units / carton", "Units", "Gross kg", "CBM"], types,
         total=["Total", "", "", "", f"{cartons:,}", "", f"{units:,}", _kg(gross), f"{cbm:.3f}"], widths=[7, 17, 17, 10, 9, 10, 9, 11, 10]))
-    rows = []
-    for leg in shipment.legs:
+    return [packing_list, Block("Cartons per destination", intro=["Each destination's cartons, followed by where they go."]),
+            *destination_blocks(shipment)]
+
+
+def destination_blocks(shipment) -> list:
+    """One subsection per destination: its cartons (type, size, weight, cartons, units per SKU),
+    then its delivery address (and FBA shipment ID / FC code for Amazon), and its miscellaneous
+    charges when there are some."""
+    names = {}
+    blocks = []
+    for n, leg in enumerate(shipment.legs, 1):
+        rows = []
         for c in leg.contents:
             t = c.carton_type
-            rows.append([leg.destination_label, t.label, f"{c.cartons:,}", f"{c.units:,}", _kg(t.weight_kg * c.cartons),
+            per_sku = ", ".join(f"{sku.display_sku} {units * c.cartons:,}" for sku, units in t.per_carton)
+            rows.append([t.letter, f"{plain_number(t.length_cm)} × {plain_number(t.width_cm)} × {plain_number(t.height_cm)}",
+                         _kg(t.weight_kg), f"{c.cartons:,}", per_sku, _kg(t.weight_kg * c.cartons),
                          f"{(t.length_cm * t.width_cm * t.height_cm * c.cartons / Decimal(1_000_000)).quantize(Decimal('0.001')):.3f}"])
-    per_destination = Block("Cartons per destination", table=Table(
-        ["Destination", "Carton type", "Cartons", "Units", "Gross kg", "CBM"], rows,
-        total=["Total", "", f"{cartons:,}", f"{units:,}", _kg(gross), f"{cbm:.3f}"], widths=[18, 36, 10, 10, 13, 13]))
-    return [packing_list, per_destination]
+        if not leg.contents:  # saved before the packing list: its carton sizes
+            per_sku = ", ".join(f"{line.display_sku} {line.units:,}" for line in leg.lines)
+            rows = [["–", f"{plain_number(g.length_cm)} × {plain_number(g.width_cm)} × {plain_number(g.height_cm)}", _kg(g.weight_kg),
+                     f"{g.cartons:,}", per_sku if i == 0 else "", _kg(g.total_weight), f"{g.cbm:.3f}"] for i, g in enumerate(leg.cartons)]
+        table = Table(["Carton type", "Carton size (cm)", "kg / carton", "Cartons", "Units per SKU", "Gross kg", "CBM"], rows,
+                      total=["Total", "", "", f"{leg.total_cartons:,}", ", ".join(f"{l.display_sku} {l.units:,}" for l in leg.lines),
+                             _kg(leg.total_weight), f"{leg.total_cbm:.3f}"], widths=[10, 18, 11, 9, 26, 13, 13])
+        pairs = [("Delivery address", _one_line(leg.address) or NOT_PROVIDED)]
+        if leg.is_amazon:
+            pairs += [("FBA shipment ID", leg.fba_shipment_id or NOT_PROVIDED), ("FC code", leg.fc_code or NOT_PROVIDED)]
+            if leg.amazon_reference_id:
+                pairs.append(("Amazon Reference ID", leg.amazon_reference_id))
+        if leg.misc_amount is not None:
+            pairs.append(("Miscellaneous charges", f"{money('USD', leg.misc_amount)} ({leg.misc_description})"))
+        blocks.append(Block("", table=table, pairs=pairs, subheading=f"Destination {n}: {leg.destination_label}"))
+    return blocks
 
 
 def build(shipment: Shipment, company: CompanyProfile | None, terms: agreement.Terms | None = None,
@@ -197,7 +219,7 @@ def build(shipment: Shipment, company: CompanyProfile | None, terms: agreement.T
         raise AgreementError("Enter an agreed USD/kg rate for every destination before making the agreement.")
     leg_costs = [cost for _, cost in costs["legs"]]
     freight_total = sum((c.cost for c in leg_costs), Decimal("0"))
-    total = freight_total + costs["pickup"] + costs["platform"]
+    total = freight_total + costs["misc"] + costs["pickup"] + costs["platform"]
     if freight_total != costs["freight"] or total != costs["total"]:
         raise AgreementError("The destination charges and fees don't add up to the shipment total: check the shipment.")
     cartons = sum(leg.total_cartons for leg in shipment.legs)
@@ -227,17 +249,6 @@ def build(shipment: Shipment, company: CompanyProfile | None, terms: agreement.T
     ], layout="parties")
 
     # ---- 2. scope of services
-    details = _line_details(shipment)
-    goods_rows, seen = [], set()
-    for line in shipment.lines:
-        if line.sku in seen:
-            continue
-        seen.add(line.sku)
-        order_line = details.get(line.sku)
-        shipped = sum(l.units for l in shipment.lines if l.sku is line.sku)
-        goods_rows.append([line.display_sku, (getattr(order_line, "product_name", None) or line.sku.display_name or "").strip(),
-                           (order_line.material or "").strip(), f"{shipped:,}"])
-    goods = Block("Goods:", table=Table(["SKU", "Name", "Material", "Units"], goods_rows, widths=[20, 40, 24, 16]))
     carton_blocks = _packing_blocks(shipment, cartons, gross, cbm, units)
     charge_rows = [[f"{leg.destination_label} ({leg.total_cartons:,} Cartons)", unit_money("USD", leg.rate_per_kg),
                     _kg(cost.chargeable), money("USD", cost.cost)] for leg, cost in costs["legs"]]
@@ -245,6 +256,9 @@ def build(shipment: Shipment, company: CompanyProfile | None, terms: agreement.T
                       if shipment.platform_fee_type == "percent" else "Platform fee")
     pickup_label = (f"Pickup fee ({plain_number(shipment.pickup_fee_value)}% of freight)"
                     if shipment.pickup_fee_type == "percent" else "Pickup fee")
+    for leg, _ in costs["legs"]:  # miscellaneous charges, only where there are some
+        if leg.misc_amount is not None:
+            charge_rows.append([f"{leg.destination_label}: {leg.misc_description}", "", "", money("USD", leg.misc_amount)])
     charge_rows.append([platform_label, "", "", money("USD", costs["platform"])])
     if shipment.pickup_required:  # no pickup: no pickup fee
         charge_rows.append([pickup_label, "", "", money("USD", costs["pickup"])])
@@ -257,21 +271,13 @@ def build(shipment: Shipment, company: CompanyProfile | None, terms: agreement.T
                                              ("Shipping Date", _day(shipment.dispatch_date))],
                    bullets=[f"ETA for {leg.destination_label} = {_day(leg.eta)} ({_days(shipment.dispatch_date, leg.eta)})"
                             for leg in shipment.legs])
-    addresses = []
-    for leg in shipment.legs:
-        ids = ", ".join(x for x in [leg.fba_shipment_id and f"FBA shipment ID {leg.fba_shipment_id}",
-                                    leg.fc_code and f"FC code {leg.fc_code}",
-                                    leg.amazon_reference_id and f"Amazon Reference ID {leg.amazon_reference_id}"] if x)
-        addresses.append(f"{leg.total_cartons:,} cartons = {leg.destination_label}{f' ({ids})' if ids else ''}: {_one_line(leg.address)}")
     scope = Section(SECTIONS[1], " ".join(clause("ff_scope")), [
         Block("Collection of Goods", bullets=clause("ff_collection")),
         Block("", pairs=[("Pickup / collection address", collection_address(shipment) or NO_PICKUP)]),
         Block("Cost", intro=clause("ff_cost")),
-        goods,
         *carton_blocks,
         charges,
         method,
-        Block("Delivery Addresses", bullets=addresses),
         Block("Payment Terms:", intro=clause("ff_payment_due"), pairs=[("Agreed payment terms", shipment.payment_terms.strip())]),
         Block("Export Customs Clearance", bullets=clause("ff_export")),
         Block("Import Customs Clearance", bullets=clause("ff_import")),

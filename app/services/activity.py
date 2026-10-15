@@ -215,6 +215,8 @@ def shipment_snapshot(shipment: Shipment) -> dict[str, object]:
         snap[f"{name} carton sizes"] = "; ".join(f"{c.cartons} x {c.length_cm}/{c.width_cm}/{c.height_cm} cm, {Decimal(c.weight_kg):,.2f} kg"
                                                  for c in leg.cartons if c.weight_kg is not None)
         snap[f"{name} contents"] = "; ".join(f"{c.cartons} x {c.carton_type.label}" for c in leg.contents) or None
+        snap[f"{name} miscellaneous charges"] = (f"{money(leg.misc_amount)} USD ({leg.misc_description})"
+                                                  if leg.misc_amount is not None else None)
         snap[f"{name} courier"] = COURIERS.get(leg.courier) if leg.courier else None
         snap[f"{name} ETA"] = leg.eta
         snap[f"{name} cartons"] = leg.total_cartons or None

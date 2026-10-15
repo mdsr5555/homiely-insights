@@ -969,6 +969,8 @@ class Shipment(Base):
     # Freight payment: paid or not, and when (not before the shipment or the order).
     freight_paid: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     freight_paid_on: Mapped[dt.date | None] = mapped_column(Date)
+    # USD -> GBP for this shipment's landed costs (Products -> Product cost), entered if not known.
+    usd_to_gbp: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
     pickup_fee: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
     pickup_required: Mapped[bool | None] = mapped_column(Boolean)
     pickup_fee_type: Mapped[str | None] = mapped_column(String(10))
@@ -1103,6 +1105,10 @@ class ShipmentLeg(Base):
     rate_per_kg: Mapped[Decimal | None] = mapped_column(Numeric(14, 4))
     shipping_cost: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
     chargeable_basis: Mapped[str | None] = mapped_column(String(12))
+    # Miscellaneous charges for this destination (e.g. "Amazon FR handling fee"), in the freight
+    # currency (USD); None: none. Added to its freight in every total.
+    misc_amount: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    misc_description: Mapped[str | None] = mapped_column(String(200))
     forwarder: Mapped[Supplier | None] = relationship()
     # Amazon's own status for the FBA shipment (Fulfillment Inbound API), checked each sync.
     amazon_status: Mapped[str | None] = mapped_column(String(30))
@@ -1392,6 +1398,10 @@ class CompanyProfile(Base):
     vat_registered: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     vat_rate_uk: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("20"), server_default="20")
     vat_rate_fr: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("20"), server_default="20")
+    # Landed unit costs (Products -> Product cost): the card processing fee on the whole unit
+    # cost, and whether Profit & Loss uses them when no manual product cost is entered.
+    card_fee_percent: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("3"), server_default="3")
+    landed_costs_in_pnl: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     updated_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )

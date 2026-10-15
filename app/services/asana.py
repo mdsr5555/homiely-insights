@@ -36,9 +36,9 @@ DONE_SECTIONS = ("done", "completed")
 
 
 def task_done(order: PurchaseOrder) -> bool:
-    """Should the order's task be ticked off? Only once the order is Completed and every unit
-    is accounted for: all its shipments (DDP: deliveries) received, or completed with a
-    recorded shortfall. Re-opened if the order moves back."""
+    """Should the order's task be ticked off? Once the order is Completed with every unit
+    planned on shipments (DDP: delivery destinations), or completed with a recorded shortfall.
+    Re-opened if the order moves back."""
     if order.status != "completed":
         return False
     if order.shortfall_reason:
@@ -200,6 +200,8 @@ def _leg_rows(leg: ShipmentLeg, n: int) -> list[str]:
         rows.append(f"  Cartons: {leg.total_cartons:,} ({leg.total_weight:,.2f} kg, {leg.total_cbm:.3f} m³)")
         for c in leg.contents:
             rows.append(f"  - {c.cartons:,} × {c.carton_type.label} ({c.units:,} units)")
+    if leg.misc_amount is not None:
+        rows.append(f"  Miscellaneous charges: USD {leg.misc_amount:,.2f} ({leg.misc_description})")
     tracking = ", ".join(t.number for t in leg.tracking)
     rows.append(f"  Tracking: {tracking or '–'}" + (f" ({leg.courier_label})" if leg.courier_label else ""))
     rows.append(f"  ETA: {_date(leg.eta)}")

@@ -325,6 +325,7 @@ class Block:
     pairs: list[tuple[str, str]] = field(default_factory=list)
     table: Table | None = None
     intro: list[str] = field(default_factory=list)
+    subheading: str = ""  # an unnumbered heading inside the clause above (e.g. "Destination 1: Amazon UK")
 
     def nested(self) -> list[tuple[str, list[str]]]:
         items: list[tuple[str, list[str]]] = []
@@ -859,6 +860,8 @@ def docx(doc: Agreement) -> bytes:
                 m += 1
                 document.add_paragraph(f"{n}.{m} {block.title.rstrip(':')}",
                                        style="Heading 2")
+            if block.subheading:
+                document.add_paragraph().add_run(block.subheading).bold = True
             for paragraph in block.intro:
                 document.add_paragraph(paragraph)
             if block.pairs:

@@ -64,6 +64,7 @@
        padding: 1.8mm 2.2mm; border-bottom: 0.3mm solid #cbd5e1; }
   td { padding: 1.7mm 2.2mm; border-bottom: 0.2mm solid #e2e8f0; vertical-align: top; }
   th.r, td.r { text-align: right; white-space: nowrap; font-feature-settings: "tnum"; }
+  h4.subheading { font-size: 10pt; font-weight: 600; margin: 4mm 0 1.5mm; break-after: avoid; }
   tr.total td { font-weight: 600; border-top: 0.35mm solid #94a3b8; border-bottom: none; background: #f8fafc; }
   table.kv td.k { width: 30%; color: #64748b; }
 
@@ -177,6 +178,7 @@
 {% set ns = namespace(m=0) %}
 {% for block in section.blocks %}
 {% if block.title %}{% set ns.m = ns.m + 1 %}<h3><span class="n">{{ n }}.{{ ns.m }}</span>{{ block.title[:-1] if block.title.endswith(':') else block.title }}</h3>{% endif %}
+{% if block.subheading %}<h4 class="subheading">{{ block.subheading }}</h4>{% endif %}
 {% for paragraph in block.intro %}<p>{{ paragraph }}</p>{% endfor %}
 {% if block.pairs %}{{ pairs_table(block.pairs) }}{% endif %}
 {% if block.table %}{{ data_table(block.table) }}{% endif %}

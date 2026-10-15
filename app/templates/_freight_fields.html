@@ -33,6 +33,15 @@
     </span></label>
   <div class="min-w-0"><span class="{{ label }}">Freight cost</span>
     <div class="h-10 rounded-lg bg-emerald-50 px-3 flex items-center text-sm font-semibold text-emerald-800 tabular-nums" data-freight-result>Rate pending</div></div>
+  {% set misc = leg.get('misc', {}) %}
+  <div class="sm:col-span-2 lg:col-span-4 grid gap-3 sm:grid-cols-[auto_10rem_minmax(0,1fr)] items-end" data-misc>
+    <label class="flex items-center gap-2 h-10 text-sm text-slate-700"><input type="hidden" name="leg-{{ i }}-misc_on" value="no">
+      <input type="checkbox" name="leg-{{ i }}-misc_on" value="yes" {{ 'checked' if misc.get('on') == 'yes' }} data-misc-on class="w-4 h-4 accent-emerald-600"> Miscellaneous charges</label>
+    <label class="block min-w-0" data-misc-field {{ 'hidden' if misc.get('on') != 'yes' }}><span class="{{ label }}">Amount (USD)</span>
+      <input name="leg-{{ i }}-misc_amount" value="{{ misc.get('amount', '') }}" type="number" min="0.01" step="0.01" inputmode="decimal" data-misc-amount {{ 'required' if misc.get('on') == 'yes' else 'disabled' }} class="{{ input }} tabular-nums"></label>
+    <label class="block min-w-0" data-misc-field {{ 'hidden' if misc.get('on') != 'yes' }}><span class="{{ label }}">What for</span>
+      <input name="leg-{{ i }}-misc_description" value="{{ misc.get('description', '') }}" maxlength="200" placeholder="e.g. Amazon FR handling fee" data-misc-description {{ 'required' if misc.get('on') == 'yes' else 'disabled' }} class="{{ input }}"></label>
+  </div>
   <dl class="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-lg bg-slate-50 px-3 py-2 text-xs tabular-nums sm:col-span-2 lg:col-span-4" aria-live="polite">
     <div class="min-w-0"><dt class="text-slate-500">Gross weight</dt><dd class="font-medium text-slate-800 mt-0.5" data-gross-weight>—</dd></div>
     <div class="min-w-0"><dt class="text-slate-500">Volume</dt><dd class="font-medium text-slate-800 mt-0.5" data-cbm>—</dd></div>

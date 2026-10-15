@@ -161,6 +161,9 @@ def read_post(form: dict[str, list[str]]) -> tuple[dict[str, str], list[dict]]:
             "cartons": cartons,
             "freight": {name: _one(form, prefix + name) for name in FREIGHT_LEG if prefix + name in form},
         })
+        if prefix + "misc_on" in form:  # the destination's miscellaneous charges switch
+            legs[-1]["misc"] = {"on": _one(form, prefix + "misc_on"), "amount": _one(form, prefix + "misc_amount"),
+                                "description": _one(form, prefix + "misc_description")}
         if "_packing" in header:  # its contents: cartons of the packing list's carton types
             kinds, counts = form.get(prefix + "content-type") or [], form.get(prefix + "content-cartons") or []
             legs[-1]["contents"] = [{"type": kinds[n].strip(), "cartons": (counts[n] if n < len(counts) else "").strip()}
@@ -371,6 +374,8 @@ def _legs_for(shipment: Shipment) -> list[dict]:
             "units": {str(line.sku_id): str(line.units) for line in leg.lines},
             "cartons": _carton_rows(leg.cartons),
             "weight_manual": "yes" if leg.agreed_chargeable_weight is not None else "no",
+            "misc": {"on": "yes" if leg.misc_amount is not None else "no", "amount": money_text(leg.misc_amount),
+                     "description": leg.misc_description or ""},
             "chargeable_basis": leg.chargeable_basis or "carton",
             "freight": {name: (money_text(getattr(leg, name)) if name == "rate_per_kg" else str(getattr(leg, name))) if getattr(leg, name) is not None else "" for name in FREIGHT_LEG},
             "received": leg.status == "received", "leg": leg,
@@ -792,6 +797,21 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
             parsed_leg = next((leg for leg in legs if leg.leg_id == old_leg.id), None)
             if parsed_leg and old_sizes != [(c.cartons, c.length, c.width, c.height) for c in parsed_leg.cartons]:
                 raise ShipmentError("Remove the assigned carton tracking numbers before changing carton counts or sizes.")
+        misc = raw.get("misc")
+        if misc is not None:  # Miscellaneous charges: on with an amount and what it's for, or off
+            where = f"Destination {raw_legs.index(raw) + 1}"
+            if misc["on"] == "yes":
+                amount = _decimal(misc["amount"], f"{where}: miscellaneous charges")
+                if amount is None or amount <= 0:
+                    raise ShipmentError(f"{where}: enter the miscellaneous charges amount (USD), or switch them off.")
+                description = " ".join(misc["description"].split())
+                if not description:
+                    raise ShipmentError(f"{where}: say what the miscellaneous charges are for (e.g. Amazon FR handling fee).")
+                if len(description) > 200:
+                    raise ShipmentError(f"{where}: the miscellaneous charges description is too long (200 characters at most).")
+                values["misc_amount"], values["misc_description"] = amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), description
+            else:
+                values["misc_amount"], values["misc_description"] = None, None
         leg_costs.append((raw, values))
 
     alibaba_url = web_link(header["alibaba_url"]) if "alibaba_url" in header else shipment.alibaba_url
