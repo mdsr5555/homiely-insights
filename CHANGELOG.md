@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+- **Products → Product cost** (new tab): the landed unit cost of each SKU per destination and
+  shipment, read-only, worked out from the orders and shipments.
+  - **What it adds up:** inventory, manufacturer commission and misc charges, supplier →
+    forwarder and forwarder → destination shipping, shipping commission, destination misc
+    charges, and the card processing fee (3%, a setting).
+  - **Several SKUs at one destination:** shared by each SKU's part of the chargeable weight
+    (mixed cartons by units inside).
+  - **The page:** search, destination and SKU filters, sortable columns, latest or full history,
+    USD and GBP (each shipment's rate), and a Breakdown pop-up like the costing spreadsheet.
+    "Incomplete: missing …" replaces a wrong number.
+  - **Checked against the Garden Edging example:** $6.11 / $6.45 / $7.19.
+- **Product cost permissions:**
+  - `product_cost.view`: inventory manager, admin, super admin.
+  - `product_cost.edit`: super admin (card fee %, exchange rates, using landed costs in P&L).
+  - Inventory managers now see Products, with only this tab. Master, eBay and Amazon products
+    are unchanged.
+- **Profit & Loss:** an option, "use landed costs automatically" (Reports → Product costs, or
+  the Product cost tab). With it on, each Amazon account uses its destination's landed cost
+  from the shipment date. A manual cost always wins.
+- **Shipments:** each destination has a Miscellaneous charges switch (amount in USD, what it's
+  for). It's counted in the freight totals and the summary, and shown in the activity log, Asana
+  and the agreement (only when present). Migration 0050.
+- **Freight Forwarder Agreement:**
+  - Goods (2.3) and Delivery Addresses (2.8) removed; the clauses renumber.
+  - Cartons per destination is now one subsection per destination, with its cartons table, its
+    address (FBA shipment ID / FC code for Amazon) and its misc charges, if any.
+- **Orders:** a Ready for shipment order can be completed once every unit is planned on
+  shipment (or DDP) destinations; receiving is no longer required. Complete with shortfall
+  stays for genuine shortfalls. The Asana task completes at the same moment.
+
 - **Shipment form:**
   - **Look:** the same as the order's Move to production form (cards, plain section titles,
     fields, buttons); the numbered badges are gone.

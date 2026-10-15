@@ -518,15 +518,15 @@ count as **Transit** on the Stock tab and the order page counts down to the ETA.
 destination has **Mark received** on the order page: enter the units that arrived (any
 shortfall is noted). Private UK units then go into the **Storage** box; Amazon ones drop out
 of Transit once received, or as soon as Amazon counts them as Inbound (it checks the FBA
-shipment ID with every stock update). When every destination is received, the order page
-suggests **Mark as completed**.
+shipment ID with every stock update). Once every unit is on a shipment destination (DDP: a
+delivery destination), the order page suggests **Mark as completed**.
 
-**4. Mark as completed** (on a Ready for shipment order). Only when every unit is accounted for:
-every SKU's ordered units on shipments (DDP: on delivery destinations), and every one of those
-received. If you try to complete it earlier, the order page lists what's missing, each
-with a link to fix it, e.g. "BPB-2P-R: 100 units not on any shipment · Create shipment" or
-"SH-2026-003 → Amazon UK not yet received · Open shipment". Change status to Completed follows
-the same rule.
+**4. Mark as completed** (on a Ready for shipment order). Once every SKU's ordered units are
+planned: on shipment destinations (DDP: on delivery destinations). Receiving isn't needed: it
+carries on on the shipments. If you try to complete it earlier, the order page lists what's
+missing, each with a link to fix it, e.g. "BPB-2P-R: 100 units not on any shipment · Create
+shipment". Change status to Completed follows the same rule. The Asana task completes at the
+same moment.
 
 **Complete with shortfall** (admins and super admins), for a genuine short delivery: press it,
 write why (e.g. "supplier short-shipped 100 units"), and the order completes anyway. The units
@@ -2186,6 +2186,67 @@ deploys stop with "GitHub refused the token": make a new one and run the two mid
 again. To revoke it: the same GitHub page → the token → **Delete**.
 
 ## Master Product Catalogue
+
+### Product cost (landed unit cost)
+
+**Products → Product cost** shows what one unit of each SKU costs once it's at each
+destination, per shipment. It's worked out from the orders and shipments; nothing is typed in.
+
+For one SKU at one destination of a shipment:
+
+- **Inventory cost**: units × the SKU's unit price on the order.
+- **Alibaba commission, manufacturer**: the order's platform fee when it's a %, on the
+  inventory cost.
+- **Manufacturer misc charges** (labelling fee, a fixed platform fee, sample cost), shared by
+  units across the whole order.
+- **Shipping, supplier → forwarder**: the shipment's pickup fee, shared by units.
+- **Shipping, forwarder → destination**: the destination's chargeable weight (the higher of
+  actual and volumetric, L×W×H ÷ 6000 for sea) × its rate per kg, or its agreed weight.
+- **Alibaba commission, shipping**: the shipment's platform fee, plus the destination's
+  **miscellaneous charges**.
+- **Card processing fee**: a setting, 3% by default, on the whole unit cost.
+
+The formulas:
+- **Unit manufacturing cost** = (inventory + manufacturer commission + manufacturer misc) ÷ units.
+- **Unit shipping cost** = (forwarder → destination + supplier → forwarder + shipping
+  commission + misc charges) ÷ units.
+- **Total** = (both) × (1 + card fee), rounded to the cent only at the end.
+
+When a destination has several SKUs, its freight and misc charges are shared by each SKU's part
+of its chargeable weight, worked out from the cartons; a mixed carton is split by the units
+inside it.
+
+The page:
+- Search as you type, filter by destination or SKU, and sort.
+- It shows the latest cost per SKU and destination; tick **Full history** to compare every
+  shipment (e.g. repeat orders).
+- Each row has **Breakdown**, which shows every input, laid out like the costing spreadsheet.
+- A row missing something says **Incomplete: missing rate/kg** (for example) instead of a
+  wrong number.
+- GBP uses the USD → GBP rate entered for the shipment (in the Breakdown).
+
+**Who:**
+- **Super admins** change the settings: the card fee %, each shipment's exchange rate, and
+  **Use landed costs in Profit & Loss**.
+- **Admins and inventory managers** see the tab read-only. Inventory managers see only this
+  tab of Products.
+- **HR and read-only** users don't see it.
+
+With **Use landed costs in Profit & Loss** on (also on Reports → Product costs), Amazon UK's
+P&L uses each SKU's Amazon UK landed cost and Amazon France's its Amazon FR one, each from its
+shipment's date, in GBP. A product cost entered by hand always wins.
+
+**Miscellaneous charges** (shipments): each destination has a **Miscellaneous charges** switch
+(off by default). When on, enter an amount in USD and what it's for (e.g. Amazon FR handling
+fee). They count in the destination's and the shipment's freight totals, the summary, the
+activity log, Asana and the Freight Forwarder Agreement (only when there are some).
+
+**Freight Forwarder Agreement:**
+- The Goods clause and the separate Delivery Addresses clause are gone; the packing list covers
+  them, and the clauses renumber.
+- **Cartons per destination** has a subsection per destination ("Destination 1: Amazon UK",
+  …). Each shows its cartons table, then its delivery address (FBA shipment ID / FC code for
+  Amazon) and its miscellaneous charges, if any.
 
 **Products has three tabs:**
 

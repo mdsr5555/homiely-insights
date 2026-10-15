@@ -280,7 +280,7 @@ def test_shipment_form_grid_cards_and_mobile_width(browser_page,db):
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), width
         # Every text box, select and the mode control are the same height.
         heights=page.evaluate('''() => [...document.querySelectorAll(
-            '#shipment-form input:not([type=hidden]):not([type=radio]), #shipment-form select, [data-mode-control]')]
+            '#shipment-form input:not([type=hidden]):not([type=radio]):not([type=checkbox]), #shipment-form select, [data-mode-control]')]
             .filter(n => n.offsetParent && !n.closest('[data-fees-unit], span.flex, [data-type-row], [data-content-row], [data-sku-check]'))
             .map(n => Math.round(n.getBoundingClientRect().height))''')
         # The order form's field size (40 px), all alike;

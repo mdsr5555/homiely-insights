@@ -73,9 +73,13 @@ def test_agreement_follows_the_reference_and_reconciles(logged_in, db):
 
     # Sections and sub-headings in the reference's order.
     assert [section.title for section in doc.sections] == list(freight_agreement.SECTIONS)
-    assert [b.title for b in doc.sections[1].blocks] == [
-        "Collection of Goods", "", "Cost", "Goods:", "Packing list (carton types)", "Cartons per destination", "Charges: As described below", "Shipping Method",
-        "Delivery Addresses", "Payment Terms:", "Export Customs Clearance", "Import Customs Clearance", "Final Delivery"]
+    # No Goods (2.3) or Delivery Addresses (2.8) clauses any more: the packing list and each
+    # destination's subsection (with its address) cover them; the rest renumber.
+    assert [b.title for b in doc.sections[1].blocks if b.title] == [
+        "Collection of Goods", "Cost", "Packing list (carton types)", "Cartons per destination", "Charges: As described below",
+        "Shipping Method", "Payment Terms:", "Export Customs Clearance", "Import Customs Clearance", "Final Delivery"]
+    assert [b.subheading for b in doc.sections[1].blocks if b.subheading] == [
+        "Destination 1: Amazon UK", "Destination 2: Amazon FR", "Destination 3: Private UK"]
     assert [b.title for b in doc.sections[2].blocks] == [
         "All-Inclusive Freight Quote", "Payment Terms", "Price Guarantee & No Post-Collection Price Changes"]
     assert [b.title for b in doc.sections[3].blocks] == ["Incoterms", "Estimated Transit Times", "Tracking & Updates"]
@@ -111,16 +115,17 @@ def test_agreement_follows_the_reference_and_reconciles(logged_in, db):
     packing_list = next(b for b in doc.sections[1].blocks if b.title == "Packing list (carton types)").table
     assert [(r[1], r[2], r[4]) for r in packing_list.rows] == [("BPB-2P-O", "56.5 × 37 × 47.5", "65"), ("BPB-2P-O - Fr", "56.5 × 37 × 47.5", "35")]
     assert packing_list.total[4] == "100" and packing_list.total[7] == "1,200.00"  # weights: 2 decimals
-    cartons = next(b for b in doc.sections[1].blocks if b.title == "Cartons per destination").table
-    assert [(r[0], r[2]) for r in cartons.rows] == [("Amazon UK", "45"), ("Amazon FR", "35"), ("Private UK", "20")]
-    assert all("56.5×37×47.5" in r[1] for r in cartons.rows)
-    assert cartons.total[2] == "100" and cartons.total[4] == "1,200.00"
-
-    # Destinations with their addresses, FBA IDs and FC codes; dates from the shipment.
-    addresses = next(b for b in doc.sections[1].blocks if b.title == "Delivery Addresses").bullets
-    assert addresses[0].startswith("45 cartons = Amazon UK (FBA shipment ID FBA15K2X9QZ1, FC code BHX4): Amazon EU SARL (UK), Plot 1")
-    assert addresses[1].startswith("35 cartons = Amazon FR (FBA shipment ID FBA15K2X9QZ2, FC code XOR1): XOR1")
-    assert addresses[2] == "20 cartons = Private UK: 16 Robert Road, Coventry CV7 9GU"
+    # Each destination: its cartons (type, size, weight, cartons, units per SKU, totals), then
+    # where they go (and FBA shipment ID / FC code for Amazon). No misc charges: none shown.
+    destinations = [b for b in doc.sections[1].blocks if b.subheading]
+    uk, fr, private = destinations
+    assert [r[3] for r in uk.table.rows] == ["45"] and uk.table.total[3] == "45" and "56.5 × 37 × 47.5" in uk.table.rows[0]
+    assert uk.table.rows[0][4] == "BPB-2P-O 45" and uk.table.total[5] == "540.00"
+    assert dict(uk.pairs)["Delivery address"].startswith("Amazon EU SARL (UK), Plot 1")
+    assert (dict(uk.pairs)["FBA shipment ID"], dict(uk.pairs)["FC code"]) == ("FBA15K2X9QZ1", "BHX4")
+    assert (dict(fr.pairs)["FBA shipment ID"], dict(fr.pairs)["FC code"]) == ("FBA15K2X9QZ2", "XOR1")
+    assert dict(private.pairs) == {"Delivery address": "16 Robert Road, Coventry CV7 9GU"}
+    assert not any("Miscellaneous" in k for b in destinations for k, _ in b.pairs)
     method = dict(next(b for b in doc.sections[1].blocks if b.title == "Shipping Method").pairs)
     assert method == {"Transport Mode": "By sea", "Vessel": "Ever Given, voyage 025W", "Shipping Date": "24 July 2026 (Friday)"}
 

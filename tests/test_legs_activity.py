@@ -50,6 +50,7 @@ MATRIX = {
     "overview.view": VIEWERS, "stock.view": VIEWERS, "orders.view": VIEWERS, "shipments.view": VIEWERS,
     "suppliers.view": VIEWERS,
     "products.view": {S, A}, "products.edit": {S, A}, "products.map_listings": {S, A}, "products.archive": {S, A},
+    "product_cost.view": {S, A, M}, "product_cost.edit": {S},
     "orders.create": {S, A, M}, "orders.edit": {S, A, M}, "orders.submit": {S, A, M},
     "orders.edit_prices_after_submit": {S, A}, "orders.complete_shortfall": {S, A}, "orders.remove_attachments": {S, A},
     "orders.cancel": {S, A}, "orders.status_forward": {S, A},
@@ -367,7 +368,7 @@ def test_each_leg_is_received_on_its_own(logged_in, db):
     assert storage_units(db, [orange.id]) == {orange.id: 40}
     assert transit_units(db, [orange.id, orange_fr.id]) == {orange.id: 0, orange_fr.id: 0}
     assert "1 of 2 received" in logged_in.get("/shipments").text
-    assert "every destination of every shipment is received" not in logged_in.get(f"/orders/{order.id}").text
+    assert "data-all-planned" in logged_in.get(f"/orders/{order.id}").text  # every unit planned: it can be completed
 
     # Amazon's own status for the Amazon leg changes nothing here.
     uk = legs_of(db, shipment_id)[0]
@@ -387,7 +388,7 @@ def test_each_leg_is_received_on_its_own(logged_in, db):
     shipment = fresh(db, Shipment, shipment_id)
     assert shipment.status == "received" and storage_units(db, [orange.id]) == {orange.id: 40}
     page = logged_in.get(f"/orders/{order.id}").text
-    assert "every destination of every shipment is received" in page
+    assert "Every unit is planned on a shipment destination." in page
 
 
 def test_fba_lookup_fills_the_fc_code_and_a_known_address(logged_in, db, monkeypatch):

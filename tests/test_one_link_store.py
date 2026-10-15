@@ -296,7 +296,7 @@ def test_products_has_three_tabs_and_add_product_is_on_master(logged_in):
     for path in ("/catalogue", "/ebay", "/catalogue?view=review"):
         page = logged_in.get(path).text
         tabs = page[page.index("data-products-tabs"):page.index("</nav>", page.index("data-products-tabs"))]
-        assert [t for t in re.findall(r">([^<>]+)</a>", tabs)] == ["Master products", "eBay products", "Amazon products"]
+        assert [t for t in re.findall(r">([^<>]+)</a>", tabs)] == ["Master products", "eBay products", "Amazon products", "Product cost"]
         assert ("data-add-product" in page) == (path == "/catalogue")
     assert "Review Links" not in logged_in.get("/catalogue").text
 

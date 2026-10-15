@@ -64,7 +64,7 @@ def test_freight_agreement_with_long_tables_flows_without_gaps(logged_in, db):
             leg.contents.append(ShipmentLegContent(position=n, cartons=2 + n, carton_type=kind))
     db.commit()
     doc = freight_agreement.build(s, db.get(CompanyProfile, 1))
-    carton_rows = next(b for b in doc.sections[1].blocks if b.title in ("Cartons", "Cartons per destination")).table.rows
+    carton_rows = [row for b in doc.sections[1].blocks if b.subheading for row in b.table.rows]
     assert len(carton_rows) == 21 and len(s.legs) == 3
     check_layout(doc)
 

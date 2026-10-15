@@ -438,7 +438,7 @@ def test_receiving_adds_private_uk_units_to_storage_and_suggests_completing(logg
     order = fresh(db, PurchaseOrder, order.id)
     assert order.status == "ready_for_shipment" and order.history == []  # completed only by hand
     page = logged_in.get(f"/orders/{order.id}").text
-    assert "every destination of every shipment is received" in page and "Mark as completed" in page
+    assert "Every unit is planned on a shipment destination." in page and "Mark as completed" in page
     assert len(db.scalars(select(StorageMovement)).all()) == 1  # Amazon units don't go to storage
 
 

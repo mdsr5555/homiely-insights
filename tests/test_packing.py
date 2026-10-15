@@ -310,10 +310,12 @@ def test_the_agreement_packing_list_shows_mixed_contents(logged_in, db):
                               follow_redirects=False)
     shipment = fresh(db, Shipment, int(response.headers["location"].rsplit("/", 1)[1]))
     blocks = freight_agreement._packing_blocks(shipment, shipment.total_cartons, shipment.total_weight, shipment.total_cbm, shipment.total_units)
-    packing_list, per_destination = (b.table for b in blocks)
+    packing_list = blocks[0].table
     assert packing_list.rows[2][:2] == ["C", f"Mixed: 10× {white.display_sku} + 10× {grey.display_sku}"] and packing_list.rows[2][5] == "20"
     assert packing_list.total[4] == "15" and packing_list.total[6] == "300"
-    assert any("Mixed (10×" in row[1] for row in per_destination.rows)
+    destination = next(b for b in blocks if b.subheading)
+    mixed_row = next(row for row in destination.table.rows if row[0] == "C")
+    assert mixed_row[4] == f"{white.display_sku} 10, {grey.display_sku} 10"  # its units per SKU
 
 
 @pytest.mark.skipif(os.environ.get("BROWSER_TESTS") != "1", reason="optional browser checks")
