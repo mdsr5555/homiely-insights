@@ -189,6 +189,26 @@ def test_older_shipments_are_converted_with_totals_unchanged_or_listed(logged_in
     assert 'name="ct-cartons" value="4"' in form and 'name="ct-upc" value=""' in form
 
 
+def test_converting_works_before_later_migrations_add_their_columns(logged_in, db):
+    # Migration 0048 converts with today's models, on a database that doesn't have the columns
+    # later migrations add yet (0050: the USD -> GBP rate, misc charges). An upgrade from before
+    # 0048 (or an empty database) must still work.
+    from sqlalchemy import text
+
+    order, orange, _ = big_order(db)
+    shipment_id = create(logged_in, order, {orange: 60}, cartons=[(3, 60, 40, 40, 12)])
+    s = fresh(db, Shipment, shipment_id)
+    for leg in s.legs:
+        leg.contents.clear()
+    s.carton_types.clear()
+    db.commit()
+    for table, column in (("shipments", "usd_to_gbp"), ("shipment_legs", "misc_amount"), ("shipment_legs", "misc_description")):
+        db.execute(text(f"ALTER TABLE {table} DROP COLUMN {column}"))
+    db.expunge_all()
+    report = packing.convert_all(db)
+    assert report[0].startswith("Shipment packing lists: 1 shipment(s) converted (totals unchanged)")
+
+
 def test_the_alibaba_link_sits_with_supplier_date_and_currency(logged_in, db):
     order, orange, _ = big_order(db)
     order.status = "in_production"

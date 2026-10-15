@@ -308,12 +308,21 @@ def convert_all(db) -> list[str]:
     """Give every shipment without a packing list one from its cartons (migration 0048 and
     scripts/shipment_packing.py), checking that every total is unchanged. Returns the report:
     how many were converted, and each one that couldn't be (left as it was), with why."""
-    from sqlalchemy import select
+    from sqlalchemy import inspect, select
+    from sqlalchemy.orm import defer, selectinload
 
-    from app.models import Shipment
+    from app.models import Shipment, ShipmentLeg
 
+    # Run by migration 0048, the database doesn't have the columns later migrations add (e.g.
+    # 0050's usd_to_gbp and misc charges) yet: leave those out of the queries.
+    def missing(model):
+        present = {c["name"] for c in inspect(db.connection()).get_columns(model.__tablename__)}
+        return [defer(getattr(model, a.key)) for a in model.__mapper__.column_attrs
+                if a.columns[0].name not in present]
+
+    query = select(Shipment).options(*missing(Shipment), selectinload(Shipment.legs).options(*missing(ShipmentLeg)))
     converted, flagged, already = 0, [], 0
-    for shipment in db.scalars(select(Shipment).order_by(Shipment.id)):
+    for shipment in db.scalars(query.order_by(Shipment.id)):
         if shipment.carton_types:
             already += 1
             continue
