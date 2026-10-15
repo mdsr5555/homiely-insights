@@ -260,6 +260,7 @@ def costs_page(request: Request, q: str = "", db: Session = Depends(get_db)):
         "variants": variants, "book": book, "today": today, "q": q, "hints": product_costs.latest_po_prices(db),
         "current": {v.id: book.entry(v.id, today) for v in variants},
         "upcoming": {v.id: [c for c in book.history(v.id) if c.effective_from > today] for v in variants},
+        "landed_in_pnl": bool(getattr(db.get(CompanyProfile, 1), "landed_costs_in_pnl", False)),
     })
 
 

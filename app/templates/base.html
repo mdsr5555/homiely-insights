@@ -62,7 +62,7 @@
   {% set path = request.url.path %}
   {# Main sections: (link, label, other paths that count as this section). #}
   {# Each section shows only with its view permission (app/services/permissions.py). #}
-  {% set sections = ([('/stock', 'Stock', none)] if can(me, 'stock.view') else []) + ([('/products', 'Products', '/skus/')] if can(me, 'products.view') else []) + ([('/orders', 'Orders', none)] if can(me, 'orders.view') else []) + ([('/shipments', 'Shipments', none)] if can(me, 'shipments.view') else []) + ([('/returns', 'Returns', none)] if can(me, 'returns.view') else []) + ([('/reports', 'Reports', none)] if can(me, 'reports.pl.view') else []) %}
+  {% set sections = ([('/stock', 'Stock', none)] if can(me, 'stock.view') else []) + ([('/products', 'Products', '/skus/')] if can(me, 'products.view') or can(me, 'product_cost.view') else []) + ([('/orders', 'Orders', none)] if can(me, 'orders.view') else []) + ([('/shipments', 'Shipments', none)] if can(me, 'shipments.view') else []) + ([('/returns', 'Returns', none)] if can(me, 'returns.view') else []) + ([('/reports', 'Reports', none)] if can(me, 'reports.pl.view') else []) %}
   {% macro is_active(href, also, path) -%}
     {{- 'yes' if path == href or path.startswith(href ~ '/') or (also and path.startswith(also)) or (href=='/products' and path.startswith('/catalogue')) -}}
   {%- endmacro %}

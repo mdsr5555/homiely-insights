@@ -23,6 +23,7 @@ from app.routes import (
     orders,
     overview,
     products,
+    product_cost,
     catalogue,
     help,
     ebay,
@@ -74,6 +75,7 @@ app.include_router(logo.router)
 app.include_router(overview.router)
 app.include_router(stock.router)
 app.include_router(products.router)
+app.include_router(product_cost.router)
 app.include_router(catalogue.router)
 app.include_router(help.router)
 app.include_router(ebay.router)

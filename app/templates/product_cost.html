@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+{% from "_macros.html" import sku_image %}
+{% block title %}Product cost · Products · Homiely Insights{% endblock %}
+{% block content %}
+{% set input = "w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white" %}
+{% set editor = can(me, 'product_cost.edit') %}
+{% include "_products_header.html" %}
+{% macro usd(value) %}{{ '–' if value is none else '$' ~ '{:,.2f}'.format(value) }}{% endmacro %}
+{% macro usd4(value) %}{{ '–' if value is none else '$' ~ '{:,.4f}'.format(value) }}{% endmacro %}
+
+<p class="text-sm text-slate-500 mb-4">The landed cost of one unit of each SKU at each destination, worked out from its order and shipment: inventory, commissions, supplier → forwarder and forwarder → destination shipping, miscellaneous charges and the card processing fee ({{ card_fee|plain }}%). Read-only: it follows the orders and shipments.</p>
+
+<section class="rounded-xl bg-white border border-slate-200 p-4 mb-4" data-cost-settings>
+  <h2 class="text-lg font-semibold mb-3">Settings</h2>
+  {% if editor %}
+  <form method="post" action="/products/cost/settings" class="flex flex-wrap items-end gap-4">
+    <input type="hidden" name="back" value="{{ back }}">
+    <label class="block"><span class="text-sm text-slate-600">Card processing fee (%)</span>
+      <input name="card_fee_percent" value="{{ card_fee|plain }}" type="number" min="0" max="20" step="0.01" inputmode="decimal" class="mt-1 w-28 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm text-right tabular-nums"></label>
+    <label class="flex items-center gap-2 text-sm text-slate-700 pb-2"><input type="hidden" name="landed_costs_in_pnl" value="no">
+      <input type="checkbox" name="landed_costs_in_pnl" value="yes" {{ 'checked' if landed_in_pnl }} class="w-4 h-4 accent-emerald-600" data-landed-in-pnl> Use landed costs in Profit &amp; Loss (where no manual product cost is entered)</label>
+    <button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2.5 hover:bg-emerald-700">Save settings</button>
+  </form>
+  {% else %}
+  <p class="text-sm text-slate-600" data-read-only>Card processing fee: <strong class="font-medium">{{ card_fee|plain }}%</strong> · Landed costs in Profit &amp; Loss: <strong class="font-medium">{{ 'on' if landed_in_pnl else 'off' }}</strong>. Only super admins change these.</p>
+  {% endif %}
+</section>
+
+<form method="get" data-auto-filters class="grid gap-2 sm:grid-cols-2 lg:grid-cols-5 mb-4" data-cost-filters>
+  <input type="search" name="q" value="{{ v.q }}" placeholder="Search SKU or title" aria-label="Search SKU or title" class="{{ input }} lg:col-span-2">
+  <select name="destination" aria-label="Destination" class="{{ input }}"><option value="">All destinations</option>{% for value, text in destinations.items() %}<option value="{{ value }}" {{ 'selected' if v.destination == value }}>{{ text }}</option>{% endfor %}</select>
+  <select name="sku" aria-label="SKU" class="{{ input }}"><option value="">All SKUs</option>{% for id, name in skus %}<option value="{{ id }}" {{ 'selected' if v.sku == id|string }}>{{ name }}</option>{% endfor %}</select>
+  <label class="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" name="history" value="1" {{ 'checked' if v.history }} class="w-4 h-4 accent-emerald-600" data-history> Full history (every shipment)</label>
+  <input type="hidden" name="sort" value="{{ sort }}"><input type="hidden" name="order" value="{{ order }}">
+</form>
+<p class="text-xs text-slate-500 mb-2">{{ rows|length }} {{ 'cost' if rows|length == 1 else 'costs' }} · {{ 'every shipment' if v.history else 'the latest per SKU and destination' }}</p>
+
+<div class="rounded-xl bg-white border border-slate-200 overflow-x-auto">
+<table class="w-full text-sm min-w-[52rem]" data-cost-table>
+  <thead class="bg-slate-50 text-xs text-slate-500 text-left">
+    <tr>
+      {% for key, text, align in [('sku', 'SKU', ''), ('destination', 'Destination', ''), ('cost', 'Landed unit cost', 'text-right'), ('date', 'Date', '')] %}
+      <th class="px-3 py-2 font-medium {{ align }}"><a href="{{ sort_url(key) }}" class="hover:underline">{{ text }}{% if sort == key %} {{ '↑' if order == 'asc' else '↓' }}{% endif %}</a></th>
+      {% endfor %}
+      <th class="px-3 py-2 font-medium">Order · shipment</th><th class="px-3 py-2"></th>
+    </tr>
+  </thead>
+  <tbody class="divide-y divide-slate-100">
+    {% for c in rows %}{% set id = 'cost-' ~ c.shipment.id ~ '-' ~ c.leg.id ~ '-' ~ c.sku.id %}
+    <tr data-cost-row="{{ c.sku.display_sku }}|{{ c.leg.destination }}">
+      <td class="px-3 py-2"><div class="flex items-center gap-2 min-w-0">{{ sku_image(c.sku, "w-9 h-9") }}<span class="min-w-0"><span class="block font-mono">{{ c.sku.display_sku }}</span><span class="block text-xs text-slate-500 truncate max-w-[16rem]">{{ c.sku.title or '' }}</span></span></div></td>
+      <td class="px-3 py-2">{{ c.leg.destination_label }}</td>
+      <td class="px-3 py-2 text-right tabular-nums">
+        {% if c.total is none %}<span class="text-amber-800" data-incomplete>Incomplete: missing {{ c.missing|join(', ') }}</span>
+        {% else %}<span class="font-semibold" data-cost-usd>{{ usd(c.total) }}</span>
+          <span class="block text-xs text-slate-500" data-cost-gbp>{% if c.total_gbp is not none %}£{{ '{:,.2f}'.format(c.total_gbp) }} at {{ c.usd_to_gbp|plain }}{% else %}GBP: rate not entered{% endif %}</span>{% endif %}</td>
+      <td class="px-3 py-2"><span class="block">{{ c.shipment.created_at|shortdate }}</span><span class="block text-xs text-slate-500">Order {{ c.order.order_date|shortdate if c.order.order_date else '–' }}</span></td>
+      <td class="px-3 py-2"><a href="/orders/{{ c.order.id }}" class="font-mono text-emerald-800 underline">{{ c.order.po_number }}</a> · <a href="/shipments/{{ c.shipment.id }}" class="font-mono text-emerald-800 underline">{{ c.shipment.shipment_number }}</a></td>
+      <td class="px-3 py-2 text-right"><button type="button" class="text-emerald-800 underline" data-open-breakdown="{{ id }}">Breakdown</button></td>
+    </tr>
+    {% else %}
+    <tr><td colspan="6" class="px-3 py-6 text-center text-slate-500">No landed costs yet: they appear once an order has a shipment.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+
+{# The breakdowns: read-only, laid out like the costing spreadsheet. #}
+{% for c in rows %}{% set id = 'cost-' ~ c.shipment.id ~ '-' ~ c.leg.id ~ '-' ~ c.sku.id %}
+<dialog id="{{ id }}" class="rounded-xl border border-slate-200 p-0 w-[min(44rem,calc(100vw-2rem))] backdrop:bg-slate-900/40" data-breakdown>
+  <div class="p-4 sm:p-5">
+    <div class="flex items-start justify-between gap-3 mb-3"><h2 class="text-lg font-semibold">{{ c.sku.display_sku }} → {{ c.leg.destination_label }}</h2>
+      <form method="dialog"><button class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" aria-label="Close">✕</button></form></div>
+    {% set rows_ = [
+      ('Order', c.order.po_number), ('Shipment', c.shipment.shipment_number),
+      ('Inventory payment date', (c.order.deposit_paid_date|shortdate if c.order.deposit_paid_date else '–') ~ (' (balance ' ~ (c.order.balance_paid_date|shortdate) ~ ')' if c.order.balance_paid_date else '')),
+      ('Sourced by', (c.order.assignee.name or c.order.assignee.email) if c.order.assignee else '–'),
+      ('Alibaba order', c.order.alibaba_url or '–'),
+      ('Forwarder', c.shipment.forwarder.name if c.shipment.forwarder else '–'), ('Forwarder reference', c.shipment.forwarder_ref or '–'),
+      ('Forwarder payment date', c.shipment.freight_paid_on|shortdate if c.shipment.freight_paid_on else '–'),
+    ] %}
+    <dl class="grid grid-cols-[minmax(0,12rem)_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm mb-4">
+      {% for k, val in rows_ %}<dt class="text-slate-500">{{ k }}</dt><dd class="break-words">{% if k == 'Alibaba order' and c.order.alibaba_url %}<a href="{{ val }}" target="_blank" rel="noopener noreferrer" class="text-emerald-800 underline">Open on Alibaba</a>{% else %}{{ val }}{% endif %}</dd>{% endfor %}
+    </dl>
+    <table class="w-full text-sm tabular-nums">
+      <tbody class="divide-y divide-slate-100">
+        {% for k, val in [
+          ('Units', c.units|num), ('Unit price', usd4(c.unit_price)), ('Inventory cost', usd(c.inventory_cost)),
+          ('Alibaba commission, manufacturer' ~ (' (' ~ (c.manufacturer_commission_percent|plain) ~ '%)' if c.manufacturer_commission_percent is not none else ''), usd(c.manufacturer_commission)),
+          ('Manufacturer misc charges (share)', usd(c.manufacturer_misc)), ('Shipping, supplier → forwarder (share)', usd(c.supplier_to_forwarder)),
+          ('Rate / kg', usd(c.rate_per_kg) if c.rate_per_kg is not none else 'missing'),
+          ('Cartons', c.cartons|map('first')|sum ~ ' (' ~ (c.cartons|map(attribute=1)|join(', ')) ~ ' cm)'),
+          ('Weight per carton', c.cartons|map(attribute=2)|map('kg')|join(', ') ~ ' kg'),
+          ('Volumetric weight (destination)', c.volumetric_kg|kg ~ ' kg'), ('Actual weight (destination)', c.gross_kg|kg ~ ' kg'),
+          ('Chargeable weight (destination)', c.chargeable_kg|kg ~ ' kg'), ('Share of the destination', '{:.1f}%'.format(c.share * 100)),
+          ('Shipping, forwarder → destination (share)', usd(c.freight)),
+          ('Alibaba commission, shipping' ~ (' (' ~ (c.shipping_commission_percent|plain) ~ '%)' if c.shipping_commission_percent is not none else ''), usd(c.shipping_commission)),
+          ('Destination misc charges (share)' ~ (': ' ~ c.leg.misc_description if c.leg.misc_description else ''), usd(c.destination_misc)),
+          ('Unit manufacturing cost', usd4(c.unit_manufacturing)), ('Unit shipping cost', usd4(c.unit_shipping)), ('Card fee', (c.card_fee_percent|plain) ~ '%'),
+        ] %}
+        <tr><td class="py-1 pr-3 text-slate-600">{{ k }}</td><td class="py-1 text-right">{{ val }}</td></tr>
+        {% endfor %}
+        <tr class="font-semibold border-t-2 border-slate-300"><td class="py-1.5">Total unit cost</td><td class="py-1.5 text-right" data-breakdown-total>{% if c.total is none %}Incomplete: missing {{ c.missing|join(', ') }}{% else %}{{ usd(c.total) }}{% if c.total_gbp is not none %} · £{{ '{:,.2f}'.format(c.total_gbp) }}{% endif %}{% endif %}</td></tr>
+      </tbody>
+    </table>
+    {% if editor %}
+    <form method="post" action="/products/cost/rate/{{ c.shipment.id }}" class="mt-4 flex flex-wrap items-end gap-2" data-rate-form>
+      <input type="hidden" name="back" value="{{ back }}">
+      <label class="block"><span class="text-sm text-slate-600">USD → GBP for {{ c.shipment.shipment_number }}</span>
+        <input name="usd_to_gbp" value="{{ c.usd_to_gbp|plain if c.usd_to_gbp else '' }}" type="number" min="0" step="0.000001" inputmode="decimal" placeholder="e.g. 0.79" class="mt-1 w-32 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm text-right tabular-nums"></label>
+      <button class="rounded-lg border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50">Save rate</button>
+    </form>
+    {% endif %}
+  </div>
+</dialog>
+{% endfor %}
+<script>
+document.querySelectorAll("[data-open-breakdown]").forEach((button) => {
+  button.addEventListener("click", () => document.getElementById(button.dataset.openBreakdown).showModal());
+});
+document.querySelector("[data-history]")?.addEventListener("change", (e) => e.target.form.requestSubmit());
+</script>
+{% endblock %}
