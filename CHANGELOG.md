@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.6.1 (15 October 2026)
+
+**Upgrade notes (rehearsed on a copy of production, 15 October):** migration 0051 merges 51
+Amazon links recorded twice (none kept); catalogue links go from 105 to 54 (Amazon: 93 linked to
+52, 12 not linked to 2) while every Amazon SKU keeps its product. For 10 SKUs the UK link takes
+over the product mapping (BPB-4P-RO, DFT-BKR-2P-A, DFT-BKR-7P, FBA-DFT-BKR-5P-UK, FBA-SR-BLK-UK,
+FBM-FRF-BLK-01-UK, IFR-FK-LG-S2, IFR-FK-LGBK-S2, RUG-FF-WH-L, SR-BLK-UK), so their Amazon stock
+matches their products from the next inventory sync. Every order and shipment total unchanged.
+
+- **Supplier agreements print the product's GTIN** on every barcode line ("Affix the
+  RUG-FF-GR-L barcode (GTIN 5065025105098) to each …"): the master product's GTIN, else the
+  SKU's own, never an FNSKU (FBA labels are the buyer's). Before, a product linked to an FBA SKU
+  (with its FNSKU) and an FBM SKU (the EAN) had two different barcodes, so the agreement gave
+  up: PO-2026-007's checklist said "none known" for all three rugs although they have GTINs.
+  The checklist ("Barcodes (GTIN)") now warns only when a product has no GTIN at all. The
+  order's label notes are unchanged.
+- **One link per Amazon SKU:** an Amazon SKU linked without a marketplace (UNKNOWN) and again
+  under UK by the listings sync counted as two links (the rugs, for example: FBA and FBM badges
+  twice on Products, higher link counts). Migration **0051** merges each pair into the UK link,
+  keeping the product mapping or Ignored status and the history, and lists pairs linked to
+  different products (kept). The listings sync joins any twin from now on, and no link without
+  a marketplace is added beside a UK one. Stock, sales and Profit & Loss weren't affected (they
+  follow each SKU's own product).
+- **scripts/release_reconcile.py** checks Amazon catalogue links by Amazon SKU and product, so a
+  merged twin isn't reported as a lost link.
+
 ## v0.6.0 (15 October 2026)
 
 **Upgrade notes (rehearsed on a copy of production, 15 October):** migration 0047 rounds money to
