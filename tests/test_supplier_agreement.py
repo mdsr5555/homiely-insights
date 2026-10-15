@@ -14,8 +14,8 @@ from .test_orders import order_form
 
 PAYMENT = ("50% deposit (USD 1,170.00) payable on signing this Agreement; "
            "balance (USD 1,170.00) payable before shipment.")
-BARCODE_SINGLE = 'Affix the BPB-2P-O barcode (FNSKU X0BPB2PO01) to each of the 600 units of 10" Single Oval Bread Basket.'
-BARCODE_SET = ('Affix the BPB-4P-OO barcode (FNSKU X0BPB4PO01) to each of the 150 sets of '
+BARCODE_SINGLE = 'Affix the BPB-2P-O barcode (GTIN 5065025105098) to each of the 600 units of 10" Single Oval Bread Basket.'
+BARCODE_SET = ('Affix the BPB-4P-OO barcode (GTIN 5065025105081) to each of the 150 sets of '
                'Set of 2, 10" Oval Bread Baskets (one label per set).')
 
 
@@ -30,8 +30,8 @@ def company(db) -> CompanyProfile:
 def bread_baskets(db, incoterm="EXW", **order_fields) -> PurchaseOrder:
     """BPB-2P-O × 600 at $2.60 and BPB-4P-OO × 150 sets of 2 at $5.20; EXW with free delivery to
     the forwarder; 50% deposit. Everything the agreement needs is filled in."""
-    single = Sku(seller_sku="BPB-2P-O", asin="B0BPB2PO01", fnsku="X0BPB2PO01", title="Homiely Bread Proofing Basket Oval 10 inch …")
-    pair = Sku(seller_sku="BPB-4P-OO", asin="B0BPB4PO01", fnsku="X0BPB4PO01", pack_qty=2, title="Homiely Set of 2 …")
+    single = Sku(seller_sku="BPB-2P-O", asin="B0BPB2PO01", fnsku="X0BPB2PO01", gtin="5065025105098", gtin_type="EAN", title="Homiely Bread Proofing Basket Oval 10 inch …")
+    pair = Sku(seller_sku="BPB-4P-OO", asin="B0BPB4PO01", fnsku="X0BPB4PO01", gtin="5065025105081", pack_qty=2, title="Homiely Set of 2 …")
     supplier = Supplier(type="goods", name="Henan Jinhong", company="Henan Jinhong Trading Co., Ltd.",
                         address="No. 98 Xuesong Road, High-tech Zone", city="Zhengzhou", country="China",
                         registration_number="91410100MA9F1A2B3C", representative_name="Jet Gu",

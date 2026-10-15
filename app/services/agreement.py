@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 from app.models import AgreementTerms, CompanyProfile, PurchaseOrder, PurchaseOrderLine, Supplier
 from app.services import freight_terms
 from app.services.company import missing_labels
-from app.services.labels import barcode_for
+from app.services.labels import gtin_for
 from app.services.logo import find_logo
 from app.services.orders import plain_number
 
@@ -295,9 +295,10 @@ def checklist(order: PurchaseOrder, company: CompanyProfile | None) -> list[Chec
     checks.append(Check("Production lead time", bool(order.lead_time_days), "", edit))
     if order.incoterm == "FOB":
         checks.append(Check("Port of loading (FOB)", bool((order.port_of_loading or "").strip()), "", edit))
-    no_barcode = [line.display_sku for line in order.lines if not barcode_for(line.sku)]
+    no_barcode = [line.display_sku for line in order.lines if not gtin_for(line.sku)]
     if no_barcode:
-        checks.append(Check("Barcodes (FNSKU or GTIN)", False, f"none known for {', '.join(no_barcode)}", None, warning=True))
+        checks.append(Check("Barcodes (GTIN)", False, f"no GTIN for {', '.join(no_barcode)}: add it on the product (Products)",
+                            None, warning=True))
     return checks
 
 
@@ -377,8 +378,9 @@ def quantity_text(line: PurchaseOrderLine) -> str:
 
 
 def barcode_line(line: PurchaseOrderLine) -> str:
-    """Affix the BPB-2P-O barcode (FNSKU X002OJ4FTP) to each of the 600 units of 10" Single Oval Bread Basket."""
-    code = barcode_for(line.sku)
+    """Affix the BPB-2P-O barcode (GTIN 5065025105098) to each of the 600 units of 10" Single Oval Bread Basket.
+    Always the product's GTIN: the supplier prints it on every unit (FNSKU labels are the buyer's)."""
+    code = gtin_for(line.sku)
     pack = line.sku.pack_qty or 1
     what = f"{line.units:,} sets of {_line_name(line)} (one label per set)" if pack > 1 else f"{line.units:,} units of {_line_name(line)}"
     which = f"the {line.display_sku} barcode ({code})" if code else f"the {line.display_sku} barcode (supplied by the Buyer)"

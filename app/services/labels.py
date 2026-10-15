@@ -31,6 +31,15 @@ def barcode_for(sku: Sku) -> str | None:
     return None
 
 
+def gtin_for(sku: Sku) -> str | None:
+    """"GTIN 5065025105098": the product's own barcode, which the supplier prints on every unit
+    (supplier agreements). The master product's GTIN (Products), else the SKU's own; never an
+    FNSKU (Amazon's FBA label, which the buyer handles). None when there's no GTIN at all."""
+    product = getattr(sku, "master_product", None)
+    value = (product.gtin if product else "") or getattr(sku, "gtin", None)
+    return f"GTIN {value}" if value else None
+
+
 def short_title(title: str | None) -> str | None:
     if not title:
         return None
