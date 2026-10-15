@@ -314,7 +314,7 @@ def convert_all(db) -> list[str]:
     from app.models import Shipment, ShipmentLeg
 
     # Run by migration 0048, the database doesn't have the columns later migrations add (e.g.
-    # 0050's usd_to_gbp and misc charges) yet: leave those out of the queries.
+    # 0050's misc charges) yet: leave those out of the queries.
     def missing(model):
         present = {c["name"] for c in inspect(db.connection()).get_columns(model.__tablename__)}
         return [defer(getattr(model, a.key)) for a in model.__mapper__.column_attrs

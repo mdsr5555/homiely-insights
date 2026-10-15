@@ -969,8 +969,8 @@ class Shipment(Base):
     # Freight payment: paid or not, and when (not before the shipment or the order).
     freight_paid: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     freight_paid_on: Mapped[dt.date | None] = mapped_column(Date)
-    # USD -> GBP for this shipment's landed costs (Products -> Product cost), entered if not known.
-    usd_to_gbp: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
+    # (shipments.usd_to_gbp, added by 0050, is no longer used: GBP comes from the ECB rates. A
+    # later release can drop it.)
     pickup_fee: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
     pickup_required: Mapped[bool | None] = mapped_column(Boolean)
     pickup_fee_type: Mapped[str | None] = mapped_column(String(10))
@@ -1398,9 +1398,9 @@ class CompanyProfile(Base):
     vat_registered: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     vat_rate_uk: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("20"), server_default="20")
     vat_rate_fr: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("20"), server_default="20")
-    # Landed unit costs (Products -> Product cost): the card processing fee on the whole unit
-    # cost, and whether Profit & Loss uses them when no manual product cost is entered.
-    card_fee_percent: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("3"), server_default="3")
+    # Whether Profit & Loss uses landed unit costs (Products -> Product cost) when no manual
+    # product cost is entered. (card_fee_percent, added by 0050, is no longer used: the card fee is
+    # a fixed 3%. A later release can drop it.)
     landed_costs_in_pnl: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     updated_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

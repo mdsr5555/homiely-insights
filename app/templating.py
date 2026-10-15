@@ -107,6 +107,7 @@ def _kg(value) -> str:
 
 
 templates.env.filters["kg"] = _kg
+templates.env.filters["dp2"] = _kg  # any amount to 2 decimals (money: Products -> Product cost)
 
 
 def _filesize(value: int | None) -> str:
