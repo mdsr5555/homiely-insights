@@ -4,12 +4,19 @@ import re
 from datetime import UTC, datetime
 from decimal import Decimal
 from urllib.parse import urlsplit
+from collections import defaultdict
+from dataclasses import dataclass, field
+
 from sqlalchemy import func, or_, select
 from app.models import ProductVariant, ProductIdentifier, MarketplaceListing, ProductMappingHistory, ProductGroup, Sku
 from app.services.orders import _decimal, OrderError
 
 STATUSES = ("active", "inactive", "archived")
 AMAZON_ACCOUNT = "configured-amazon"
+# An Amazon link without a marketplace: the first catalogue migration (0030), "add a listing from
+# an inventory SKU" and "Ignore" recorded links this way. The listings sync records the same
+# Amazon SKU under its marketplace (UK, FR); the two are one link (merge_unknown_amazon_links).
+UNKNOWN_REGIONS = ("", "UNKNOWN", "N/A")
 MEASURES = ("weight", "length", "width", "height", "packaging_weight", "packaging_length", "packaging_width", "packaging_height")
 UNITS = {"weight_unit":("g","kg","lb","oz"), "dimension_unit":("mm","cm","m","in"),
     "packaging_weight_unit":("g","kg","lb","oz"), "packaging_dimension_unit":("mm","cm","m","in")}
@@ -154,6 +161,12 @@ def listing_snapshot(listing):
 
 def upsert_listing(db, values, user=None, observed=False):
     checked=listing_values(values)
+    if checked["provider"]=="amazon" and checked["region"] in UNKNOWN_REGIONS:
+        # The same Amazon SKU already has its marketplace's link: that's the one (never a twin).
+        twin=db.scalar(select(MarketplaceListing).where(MarketplaceListing.provider=="amazon",
+            MarketplaceListing.seller_account==checked["seller_account"],MarketplaceListing.listing_key==checked["listing_key"],
+            MarketplaceListing.region.notin_(UNKNOWN_REGIONS)).order_by((MarketplaceListing.region!="UK"),MarketplaceListing.region))
+        if twin:checked["region"]=twin.region
     identity={key:checked[key] for key in ("provider","region","seller_account","listing_key")}
     listing=db.scalar(select(MarketplaceListing).filter_by(**identity).with_for_update())
     before=listing_snapshot(listing) if listing else {}
@@ -166,7 +179,93 @@ def upsert_listing(db, values, user=None, observed=False):
     db.flush()
     after=listing_snapshot(listing)
     if before!=after:audit(db,"listing_updated" if before else "listing_created",user,listing=listing,before=before,after=after)
+    if listing.provider=="amazon" and listing.region not in UNKNOWN_REGIONS:
+        # A no-marketplace twin of this Amazon SKU (from before the sync recorded it here) joins it.
+        report=merge_unknown_amazon_links(db,skus=[listing.listing_key],user=user)
+        if report.deleted:
+            for stale in [o for o in db.identity_map.values() if isinstance(o,MarketplaceListing) and o.id in report.deleted]:
+                db.expunge(stale)
+            db.expire_all()
     return listing
+
+
+@dataclass
+class MergeReport:
+    merged: list[str] = field(default_factory=list)
+    conflicts: list[str] = field(default_factory=list)
+    deleted: set[int] = field(default_factory=set)
+
+    def lines(self) -> list[str]:
+        found = [f"Amazon links recorded twice (no marketplace, and its marketplace): {len(self.merged)} merged into the "
+                 f"marketplace's link (product mappings and history kept), {len(self.conflicts)} kept (each linked to a different product)"]
+        return found + [f"  merged: {m}" for m in self.merged] + [f"  KEPT, check on Products -> Amazon products: {c}" for c in self.conflicts]
+
+
+def merge_unknown_amazon_links(db, skus=None, user=None) -> MergeReport:
+    """Each Amazon SKU recorded both without a marketplace (UNKNOWN_REGIONS) and under its
+    marketplace (UK, FR) is one link: the marketplace's link keeps (or takes over) the product
+    mapping, or the Ignored status, the history moves to it, and the no-marketplace row goes. Two
+    rows linked to different products are both kept and listed. Stock, sales and Profit & Loss
+    never counted these twice (they follow each SKU's own product); the product lists and counts
+    did. `skus`: only these Amazon SKUs (default: all).
+
+    Plain SQL on columns that exist since migration 0031, because migration 0051 runs it: keep it
+    that way (a later migration's columns mustn't be needed here)."""
+    from sqlalchemy import bindparam, text as sql
+    report = MergeReport()
+    query = ("SELECT id, region, seller_account, listing_key, variant_id, mapping_status, source_sku_id "
+             "FROM marketplace_listings WHERE provider = 'amazon'")
+    params = {}
+    if skus is not None:
+        if not skus:
+            return report
+        query += " AND listing_key IN :skus"
+        params["skus"] = list(skus)
+    statement = sql(query)
+    if skus is not None:
+        statement = statement.bindparams(bindparam("skus", expanding=True))
+    groups = defaultdict(list)
+    for row in db.execute(statement, params).mappings():
+        groups[(row["seller_account"], row["listing_key"])].append(dict(row))
+    who = user.display_name if user else "Automatic"
+    who_id = user.id if user else None
+    for (_, code), rows in sorted(groups.items()):
+        unknown = [r for r in rows if (r["region"] or "").upper() in UNKNOWN_REGIONS]
+        regional = sorted((r for r in rows if (r["region"] or "").upper() not in UNKNOWN_REGIONS),
+                          key=lambda r: (r["region"] != "UK", r["region"], r["id"]))
+        if not unknown or not regional:
+            continue
+        target = regional[0]
+        for u in unknown:
+            took = ""
+            if u["variant_id"] is not None or u["mapping_status"] in ("confirmed", "rejected"):
+                for r in regional:
+                    if r["variant_id"] is None and r["mapping_status"] not in ("confirmed", "rejected"):
+                        db.execute(sql("UPDATE marketplace_listings SET variant_id = :v, mapping_status = :s WHERE id = :id"),
+                                   {"v": u["variant_id"], "s": u["mapping_status"], "id": r["id"]})
+                        r["variant_id"], r["mapping_status"] = u["variant_id"], u["mapping_status"]
+                        took = f"; its {'product mapping' if u['variant_id'] else 'Ignored status'} moved to the {r['region']} link"
+            if u["variant_id"] is not None and u["variant_id"] not in {r["variant_id"] for r in regional}:
+                linked = ", ".join(f"{r['region']} -> product {r['variant_id']}" for r in regional)
+                report.conflicts.append(f"{code}: no marketplace -> product {u['variant_id']}; {linked}")
+                continue
+            if u["source_sku_id"] is not None:
+                db.execute(sql("UPDATE marketplace_listings SET source_sku_id = :s WHERE id = :id AND source_sku_id IS NULL"),
+                           {"s": u["source_sku_id"], "id": target["id"]})
+            db.execute(sql("UPDATE product_mapping_history SET listing_id = :t WHERE listing_id = :u"), {"t": target["id"], "u": u["id"]})
+            db.execute(sql("INSERT INTO product_mapping_history (variant_id, listing_id, action, previous, current, reason, user_id, user_name) "
+                           "VALUES (:v, :t, 'listing_merged', :prev, :cur, :why, :uid, :who)"),
+                       {"v": target["variant_id"], "t": target["id"],
+                        "prev": json.dumps({"listing_id": u["id"], "region": u["region"] or "", "variant_id": u["variant_id"],
+                                            "mapping_status": u["mapping_status"]}, sort_keys=True),
+                        "cur": json.dumps({"listing_id": target["id"], "region": target["region"], "variant_id": target["variant_id"],
+                                           "mapping_status": target["mapping_status"]}, sort_keys=True),
+                        "why": f"The same Amazon SKU was recorded without a marketplace and under {target['region']}: one link",
+                        "uid": who_id, "who": who})
+            db.execute(sql("DELETE FROM marketplace_listings WHERE id = :u"), {"u": u["id"]})
+            report.deleted.add(u["id"])
+            report.merged.append(f"{code} (no marketplace) into {target['region']}{took}")
+    return report
 
 
 def connect(db, listing, variant, user, reason="", expected=None):

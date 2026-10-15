@@ -232,14 +232,16 @@ def _counts(db) -> dict:
 
 
 def _amazon_links(db) -> dict:
-    """Every Amazon catalogue link (listing -> master product): its count and fingerprint, and the
-    list itself (SKU codes and product ids only), so a lost or moved link is named."""
+    """Every Amazon catalogue link (Amazon SKU -> master product): its count and fingerprint, and
+    the list itself (SKU codes and product ids only), so a lost or moved link is named. By SKU, not
+    by marketplace: the same SKU recorded without a marketplace and under UK is one link
+    (migration 0051 merges such twins), so merging them isn't a change."""
     from sqlalchemy import inspect, text
     if "marketplace_listings" not in inspect(db.connection()).get_table_names():
         return {"count": 0, "fingerprint": None, "links": []}
-    rows = sorted(f"{r[0]}|{r[1]}|{r[2]}|{r[3]}->{r[4]}" for r in db.execute(text(
-        "SELECT region, seller_account, marketplace_sku, variation_identifier, variant_id FROM marketplace_listings "
-        "WHERE provider = 'amazon' AND variant_id IS NOT NULL")))
+    rows = sorted({f"{r[0]}|{r[1]}|{r[2]}->{r[3]}" for r in db.execute(text(
+        "SELECT seller_account, marketplace_sku, variation_identifier, variant_id FROM marketplace_listings "
+        "WHERE provider = 'amazon' AND variant_id IS NOT NULL"))})
     return {"count": len(rows), "fingerprint": fingerprint("\n".join(rows)), "links": rows}
 
 
@@ -364,7 +366,11 @@ def _compare_shipments(report, before: dict, after: dict):
 MUST_NOT_SHRINK = {"suppliers", "users", "orders", "shipments", "master products", "product costs"}
 EXPECTED = {
     "eBay links": "migration 0045 moves the catalogue eBay links into the eBay links: this can go up",
-    "catalogue links (all)": "migration 0045 retires catalogue eBay links once they're in the eBay links: this can go down",
+    "catalogue links (all)": "migrations 0045 (catalogue eBay links moved to the eBay links) and 0051 (Amazon links recorded "
+                             "twice merged): this can go down",
+    "catalogue links: amazon, linked to a product": "migration 0051 merges Amazon links recorded twice (no marketplace and UK): "
+                                                    "this can go down; the Amazon catalogue links check below must still match",
+    "catalogue links: amazon, not linked": "migration 0051 merges Amazon links recorded twice: this can go down",
 }
 
 

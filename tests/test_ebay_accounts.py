@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import func, select
 
 from app.ebay_models import EbayAccount, EbayListing, EbayOrder, EbaySyncRun, EbayVariation
+from app.models import MarketplaceListing
 from app.services import catalogue, ebay, ebay_accounts, ebay_links
 
 from .test_ebay import account, configured, cover, order_data, product  # noqa: F401
@@ -147,8 +148,10 @@ def test_an_amazon_listing_with_and_without_a_region_shows_once(db, logged_in):
     catalogue.connect(db, lone, p, None, "an older listing of this product")
     db.commit()
     detail = logged_in.get(f"/catalogue/{p.id}").text
+    # The UK record joined its no-region twin (one link, migration 0051's rule), so it's shown once.
     assert f'data-amazon-link="{rows[1].id}"' in detail and f'data-amazon-link="{rows[0].id}"' not in detail
-    assert "data-amazon-older" in detail and "Amazon UK" in detail
+    assert "Amazon UK" in detail and "data-amazon-older" not in detail
+    assert db.scalar(select(func.count()).select_from(MarketplaceListing).where(MarketplaceListing.marketplace_sku == "BPB-4P-OO")) == 1
     assert f'data-amazon-link="{lone.id}"' in detail and "Amazon, region unknown" in detail  # no twin: shown, honestly labelled
 
 
