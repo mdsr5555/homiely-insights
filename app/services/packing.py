@@ -320,6 +320,16 @@ def convert_all(db) -> list[str]:
         return [defer(getattr(model, a.key)) for a in model.__mapper__.column_attrs
                 if a.columns[0].name not in present]
 
+    # Nor the tables they add (e.g. 0049's shipment_carton_items): what would be read from one is
+    # empty (it doesn't exist yet), so it's set empty rather than queried.
+    tables = set(inspect(db.connection()).get_table_names())
+
+    def no_later_tables(obj):
+        from sqlalchemy.orm.attributes import set_committed_value
+        for rel in obj.__mapper__.relationships:
+            if rel.mapper.local_table.name not in tables:
+                set_committed_value(obj, rel.key, [] if rel.uselist else None)
+
     query = select(Shipment).options(*missing(Shipment), selectinload(Shipment.legs).options(*missing(ShipmentLeg)))
     converted, flagged, already = 0, [], 0
     for shipment in db.scalars(query.order_by(Shipment.id)):
@@ -332,6 +342,8 @@ def convert_all(db) -> list[str]:
         why = convert(shipment)
         if why is None:
             db.flush()
+            for carton_type in shipment.carton_types:
+                no_later_tables(carton_type)
             if reconciles(shipment):
                 savepoint.commit()
                 converted += 1

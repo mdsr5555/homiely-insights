@@ -191,7 +191,7 @@ def test_older_shipments_are_converted_with_totals_unchanged_or_listed(logged_in
 
 def test_converting_works_before_later_migrations_add_their_columns(logged_in, db):
     # Migration 0048 converts with today's models, on a database that doesn't have the columns
-    # later migrations add yet (0050: misc charges). An upgrade from before
+    # and tables later migrations add yet (0049: shipment_carton_items; 0050: misc charges). An upgrade from before
     # 0048 (or an empty database) must still work.
     from sqlalchemy import text
 
@@ -204,6 +204,7 @@ def test_converting_works_before_later_migrations_add_their_columns(logged_in, d
     db.commit()
     for table, column in (("shipment_legs", "misc_amount"), ("shipment_legs", "misc_description")):
         db.execute(text(f"ALTER TABLE {table} DROP COLUMN {column}"))
+    db.execute(text("DROP TABLE shipment_carton_items"))
     db.expunge_all()
     report = packing.convert_all(db)
     assert report[0].startswith("Shipment packing lists: 1 shipment(s) converted (totals unchanged)")
