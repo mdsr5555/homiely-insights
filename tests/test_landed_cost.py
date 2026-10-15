@@ -1,18 +1,22 @@
 """Landed unit cost (Products -> Product cost): the Garden Edging example to the cent, splits for
-several SKUs and mixed cartons, missing inputs, latest vs history, GBP, the Profit & Loss
-option; miscellaneous charges per destination; and who may see and change what."""
+several SKUs and mixed cartons, missing inputs, grouping by SKU with each destination's
+history, 2 decimals, the fixed 3% card fee, GBP at the ECB rate (today's on the page, the shipment
+date's in Profit & Loss); miscellaneous charges per destination; and who may see and change what."""
+import os
 import re
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
 from html import unescape
 
 import pytest
 from sqlalchemy import select
 
+from app.amazon_finance_models import AmazonFxRate
 from app.models import CompanyProfile, PurchaseOrderLine, Shipment
 from app.services import freight, landed_cost
 
 from .conftest import log_in, make_user, new_client
+from .test_order_browser import browser_page  # noqa: F401  (a fixture)
 from .test_orders import add_supplier, make_order
 from .test_packing import packing_form
 from .test_shipments import fresh
@@ -21,15 +25,13 @@ from .test_web import seed
 GARDEN = [("private_uk", "1.18", None), ("amazon_uk", "1.06", ("60", "Amazon UK handling")), ("amazon_fr", "1.25", ("90", "Amazon FR handling fee"))]
 
 
-def garden_edging(logged_in, db, rates=GARDEN, card_fee="3"):
+def garden_edging(logged_in, db, rates=GARDEN):
     """300 units at $2.80 ($840); supplier -> forwarder $160; one shipment, 3 destinations of
     100 units in 10 cartons of 59×30×60 cm at 22 kg; rates and misc charges as given."""
     sku, *_ = seed(db)
     order = make_order(db, add_supplier(db), sku, 300, status="ready_for_shipment")
     order.lines[0].unit_price = D("2.80")
-    profile = db.get(CompanyProfile, 1) or CompanyProfile(id=1, legal_name="Shopping Centre Limited")
-    profile.card_fee_percent = D(card_fee)
-    db.add(profile)
+    db.add(db.get(CompanyProfile, 1) or CompanyProfile(id=1, legal_name="Shopping Centre Limited"))
     db.commit()
     letters = "ABC"
     types = [(sku, "59", "30", "60", "22", 10, 10)] * len(rates)
@@ -118,34 +120,117 @@ def test_missing_inputs_show_incomplete_not_a_wrong_number(logged_in, db):
     assert "Incomplete: missing rate/kg" in page and "data-cost-usd" not in page
 
 
-def test_latest_by_default_history_on_request_and_gbp(logged_in, db):
-    first, sku = garden_edging(logged_in, db, rates=[("amazon_uk", "1.06", None)])
-    order = first.order
-    order.lines[0].units = 600
+def second_order(logged_in, db, sku, rate="2.00", units=100):
+    """Another order of the same SKU, shipped to Amazon UK at another rate (a repeat order)."""
+    order = make_order(db, add_supplier(db), sku, units, status="ready_for_shipment")
+    order.lines[0].unit_price = D("2.80")
     db.commit()
-    data = packing_form(order, [(sku, "59", "30", "60", "22", 10, 10)], [("amazon_uk", [("A", 10)])], **{"leg-0-rate_per_kg": "2.00"})
-    second = fresh(db, Shipment, int(logged_in.post("/shipments/new", data=data, follow_redirects=False).headers["location"].rsplit("/", 1)[1]))
-    latest = logged_in.get("/products/cost").text
-    assert latest.count("data-cost-row=") == 1 and second.shipment_number in latest
-    history = logged_in.get("/products/cost?history=1").text
-    assert history.count("data-cost-row=") == 2 and first.shipment_number in history
-    assert "GBP: rate not entered" in latest
-    assert logged_in.post(f"/products/cost/rate/{second.id}", data={"usd_to_gbp": "0.8"}, follow_redirects=False).status_code == 303
+    data = packing_form(order, [(sku, "59", "30", "60", "22", 10, 10)], [("amazon_uk", [("A", 10)])], **{"leg-0-rate_per_kg": rate})
+    return fresh(db, Shipment, int(logged_in.post("/shipments/new", data=data, follow_redirects=False).headers["location"].rsplit("/", 1)[1]))
+
+
+def add_rate(db, day, rate):
+    db.add(AmazonFxRate(currency="USD", date=day, rate_to_gbp=D(rate), source="ECB"))
+    db.commit()
+
+
+def test_one_group_per_sku_a_row_per_destination_and_its_history(logged_in, db):
+    first, sku = garden_edging(logged_in, db)
+    second = second_order(logged_in, db, sku)
+    page = unescape(logged_in.get("/products/cost").text)
+    # The SKU once, as the group's header; a row per destination, in the usual order.
+    assert page.count("data-sku-group=") == 1 and page.count("data-group-sku") == 1
+    assert re.findall(r'data-destination-row="[^|]+\|(\w+)"', page) == ["amazon_uk", "amazon_fr", "private_uk"]
+    [group] = landed_cost.grouped(landed_cost.all_costs(db))
+    uk = group.rows[0]
+    # Amazon UK: the newest first (the repeat order), with the change against the previous order.
+    assert [c.shipment.id for c in uk.entries] == [second.id, first.id] and uk.earlier == 1
+    assert uk.latest.total > D("6.45") and uk.change == (uk.latest.total - D("6.45")) / D("6.45") * 100
+    row = page[page.index('data-destination-row="' + sku.display_sku + '|amazon_uk"'):page.index('data-destination-row="' + sku.display_sku + '|amazon_fr"')]
+    assert f"↑ {uk.change:.1f}%" in row and "1 earlier entry" in row and second.shipment_number in row
+    assert re.findall(r'data-history-entry="([^"]+)"', row) == [second.shipment_number, first.shipment_number]
+    fr = page[page.index('data-destination-row="' + sku.display_sku + '|amazon_fr"'):]
+    assert "No earlier entries" in fr[:fr.index("data-history>")] and "data-change" not in fr[:fr.index("data-history>")]
+    # Search as you type and the destination filter; no SKU filter, no history toggle, no sorting.
+    only_fr = unescape(logged_in.get("/products/cost", params={"q": sku.display_sku.lower(), "destination": "amazon_fr"}).text)
+    assert re.findall(r'data-destination-row="[^|]+\|(\w+)"', only_fr) == ["amazon_fr"]
+    assert "Nothing matches." in logged_in.get("/products/cost", params={"q": "no-such-sku"}).text
+    assert 'name="history"' not in page and 'name="sku"' not in page and "sort=" not in page
+
+
+def test_amounts_weights_and_rates_show_two_decimals(logged_in, db):
+    shipment, sku = garden_edging(logged_in, db)
+    shipment.order.lines[0].unit_price = D("2.80333")  # a price with more decimals than cents
+    db.commit()
+    page = unescape(logged_in.get("/products/cost").text)
+    values = re.findall(r"data-breakdown-value>([^<]*)<", page)
+    money = [v for v in values if v.startswith("$")]
+    assert money and all(re.fullmatch(r"\$[\d,]+\.\d{2}", v) for v in money), money
+    assert "$2.80" in values and not re.search(r"\d\.\d{3,}", " ".join(values))  # never 3+ decimals
+    assert all(re.fullmatch(r"[\d,]+\.\d{2} kg", v) for v in values if v.endswith(" kg") and "," not in v)
+    assert not re.search(r"\$[\d,]+\.\d{3,}", page)
+    # Full precision inside: the unit cost is worked out before rounding.
+    [cost] = [c for c in landed_cost.all_costs(db) if c.leg.destination == "amazon_uk"]
+    assert cost.unit_price == D("2.80333") and cost.total == ((cost.unit_manufacturing + cost.unit_shipping) * D("1.03")).quantize(D("0.01"))
+
+
+def test_the_card_fee_is_a_fixed_three_percent_with_no_settings(logged_in, db):
+    garden_edging(logged_in, db)
+    [cost] = [c for c in landed_cost.all_costs(db) if c.leg.destination == "private_uk"]
+    assert cost.card_fee_percent == landed_cost.CARD_FEE_PERCENT == D("3")
+    assert cost.card_fee == (cost.unit_manufacturing + cost.unit_shipping) * D("0.03")
+    page = unescape(logged_in.get("/products/cost").text)
+    assert "Card processing fee (3%)" in page and f"${cost.card_fee.quantize(D('0.01'))}" in page
+    assert "data-cost-settings" not in page and "card_fee_percent" not in page and "Save settings" not in page
+    assert "usd_to_gbp" not in page and "Save rate" not in page and "rate not entered" not in page
+    # The old settings and rate forms are gone: nothing changes the fee or stores a rate.
+    logged_in.post("/products/cost/settings", data={"card_fee_percent": "10"})
+    assert logged_in.post("/products/cost/rate/1", data={"usd_to_gbp": "0.8"}).status_code in (404, 405)
+    assert [c.total for c in landed_cost.all_costs(db) if c.leg.destination == "private_uk"] == [D("6.11")]
+
+
+def test_gbp_at_todays_ecb_rate_or_usd_only(logged_in, db):
+    garden_edging(logged_in, db)
+    # No rate (the worker hasn't fetched one, or the ECB was unreachable): USD only, no error.
+    page = unescape(logged_in.get("/products/cost").text)
+    assert "$6.45" in page and "≈ £" not in page and "data-today-rate" not in page and "data-cost-gbp" not in page
+    # A rate older than a week isn't today's: still USD only.
+    add_rate(db, date.today() - timedelta(days=20), "0.5")
+    assert "≈ £" not in unescape(logged_in.get("/products/cost").text)
+    # Today's (or the last working day's) rate: GBP shown, nothing saved.
+    day = date.today() - timedelta(days=1)
+    add_rate(db, day, "0.7954")
+    page = unescape(logged_in.get("/products/cost").text)
+    assert f"1 USD = 0.80 GBP, ECB, {day:%d/%m/%Y}" in page
+    assert "≈ £5.13" in page  # $6.45 × 0.7954, to the penny
+    assert f"≈ £5.13 at today's rate (1 USD = 0.80 GBP, ECB, {day:%d/%m/%Y})" in page  # in the Breakdown
+
+
+def test_the_worker_fetches_usd_rates_from_the_first_shipment(logged_in, db):
+    from worker import finance_jobs
+    shipment, _ = garden_edging(logged_in, db)
+    asked = []
+
+    def fetch(currency, start, end):
+        asked.append((currency, start, end))
+        return {date.today() - timedelta(days=n): D("0.79") for n in range(0, 12)}
+    assert finance_jobs._sync_usd_rates(fetch=fetch) >= 10
+    first = shipment.created_at.date()
+    assert asked == [("USD", min(first, date.today()) - timedelta(days=10), date.today())]  # the rate before a weekend too
     db.expire_all()
-    [cost] = [c for c in landed_cost.all_costs(db) if c.shipment.id == second.id]
-    assert cost.total_gbp == (cost.total * D("0.8")).quantize(D("0.01"))
-    assert f"£{cost.total_gbp:,.2f} at 0.8" in unescape(logged_in.get("/products/cost").text)
-    filtered = logged_in.get("/products/cost", params={"q": sku.display_sku.lower(), "destination": "amazon_fr"}).text
-    assert filtered.count("data-cost-row=") == 0
+    assert landed_cost.today_rate(db).usd_to_gbp == D("0.79")
+    assert "≈ £" in unescape(logged_in.get("/products/cost").text)
+    finance_jobs._sync_usd_rates(fetch=lambda *a: (_ for _ in ()).throw(AssertionError("fetched again")))  # stored: not again
+    from worker import main as worker_main
+    assert worker_main.USD_RATES_HOUR == 16
 
 
-def test_profit_and_loss_can_use_landed_costs_and_manual_ones_win(logged_in, db):
+def test_profit_and_loss_converts_at_the_shipment_dates_ecb_rate(logged_in, db):
     from app.amazon_finance_models import AmazonFinancialEvent
     from app.models import ProductCost
     from app.services import catalogue, pnl
     from .test_simple_catalogue import link
     shipment, sku = garden_edging(logged_in, db)
-    shipment.usd_to_gbp = D("0.8")
     variant = catalogue.save_variant(db, dict(master_sku="EDGING", name="Garden edging"), None)
     link(db, sku, variant)
     day = date.today()
@@ -156,11 +241,16 @@ def test_profit_and_loss_can_use_landed_costs_and_manual_ones_win(logged_in, db)
     filters = pnl.Filters(day, day)
     assert pnl.build(db, filters).total.cogs == 0  # off: no cost
     assert logged_in.post("/products/cost/settings", data={"landed_costs_in_pnl": "yes"}, follow_redirects=False).status_code == 303
+    assert pnl.build(db, filters).total.cogs == 0  # on, but no ECB rate for the shipment's date yet: left out
+    shipped = shipment.created_at.date()
+    add_rate(db, shipped - timedelta(days=3), "0.8")  # the latest working day on or before the shipment date
+    add_rate(db, shipped + timedelta(days=1), "0.5")  # later rates don't apply
     assert pnl.build(db, filters).total.cogs == D("6.45") * D("0.8") * 2  # Amazon UK's landed cost, in GBP
     db.add(ProductCost(variant_id=variant.id, unit_cost_gbp=D("4"), effective_from=day))
     db.commit()
     assert pnl.build(db, filters).total.cogs == D("8")  # a manual cost wins
-    assert "Use landed costs automatically" in logged_in.get("/reports/product-costs").text
+    page = logged_in.get("/reports/product-costs").text
+    assert "Use landed costs automatically" in page and "ECB rate on that date" in page
 
 
 @pytest.mark.parametrize("role,view,edit", [("super_admin", True, True), ("admin", True, False), ("inventory_manager", True, False),
@@ -171,10 +261,11 @@ def test_who_sees_and_changes_product_cost(db, role, view, edit):
     page = client.get("/products/cost")
     assert page.status_code == (200 if view else 403)
     if view:
-        assert ('action="/products/cost/settings"' in page.text) is edit
-        assert ("data-read-only" in page.text) is not edit
-    assert client.post("/products/cost/settings", data={"card_fee_percent": "4"}, follow_redirects=False).status_code == (303 if edit else 403)
-    assert client.post("/products/cost/rate/1", data={"usd_to_gbp": "0.8"}).status_code in ((404,) if edit else (403,))
+        content = page.text.split("data-products-tabs")[1].split("<script")[0]
+        assert not re.search(r'<form[^>]*method="post"', content)  # read-only for everyone: nothing to save
+    assert client.post("/products/cost/settings", data={"landed_costs_in_pnl": "yes"}, follow_redirects=False).status_code == (303 if edit else 403)
+    if role in ("super_admin", "admin"):
+        assert ('action="/products/cost/settings"' in client.get("/reports/product-costs").text) is edit
 
 
 def test_inventory_managers_get_products_with_only_product_cost(db):
@@ -187,3 +278,29 @@ def test_inventory_managers_get_products_with_only_product_cost(db):
     assert re.findall(r">([^<>]+)</a>", tabs) == ["Product cost"]
     nav = client.get("/stock").text
     assert 'href="/products/cost"' in nav and ">Products</a>" in nav
+
+
+@pytest.mark.skipif(os.environ.get("BROWSER_TESTS") != "1", reason="optional browser checks")
+def test_the_page_fits_a_phone_and_rows_expand(browser_page, logged_in, db):
+    first, sku = garden_edging(logged_in, db)
+    second_order(logged_in, db, sku)
+    add_rate(db, date.today(), "0.7954")
+    page = browser_page
+    page.goto("http://localhost/products/cost")
+    assert page.evaluate("document.documentElement.scrollWidth") <= 360  # no sideways scrolling at 360 px
+    history = page.locator(f'[data-destination-row="{sku.display_sku}|amazon_uk"] [data-history]')
+    assert not history.is_visible()
+    page.locator(f'[data-destination-row="{sku.display_sku}|amazon_uk"] [data-toggle-history]').click()
+    assert history.is_visible() and history.locator("[data-history-entry]").count() == 2
+    assert page.evaluate("document.documentElement.scrollWidth") <= 360
+    if os.environ.get("HOMIELY_SHOTS"):
+        page.screenshot(path=os.path.join(os.environ["HOMIELY_SHOTS"], "cost-360.png"), full_page=True)
+    page.locator(f'[data-destination-row="{sku.display_sku}|amazon_fr"] [data-open-breakdown]').first.click()
+    dialog = page.locator("dialog[open]")
+    assert dialog.is_visible() and "Card processing fee (3%)" in dialog.inner_text()
+    assert dialog.evaluate("d => d.scrollWidth <= d.clientWidth")
+    if os.environ.get("HOMIELY_SHOTS"):
+        page.screenshot(path=os.path.join(os.environ["HOMIELY_SHOTS"], "breakdown-360.png"))
+        page.keyboard.press("Escape")
+        page.set_viewport_size({"width": 1280, "height": 900})
+        page.screenshot(path=os.path.join(os.environ["HOMIELY_SHOTS"], "cost-1280.png"), full_page=True)

@@ -226,6 +226,7 @@ The worker runs these jobs by itself:
 | **backfill_finances** | Only when you run it by hand, normally once | Up to 2 years of financial events (one day at a time, about 1–2 hours). |
 | **sync_settlements** | Every day at 07:20 | Amazon's settlement reports (payouts) from the last 90 days, for reconciliation. |
 | **sync_fee_estimates** | Every day at 07:40 | Product Fees API estimates for SKUs sold in the last 14 days, for orders not posted yet. |
+| **sync_usd_rates** | Every day at 16:30, and when the worker starts, in every environment | The ECB's USD → GBP rates from the first shipment's date on (only the missing ones), for Products → Product cost's "≈ £" and landed costs in Profit & Loss. |
 
 Each run is recorded and shown in **Settings → Amazon sync** (success or failure, and how
 many rows).
@@ -2204,7 +2205,7 @@ For one SKU at one destination of a shipment:
   actual and volumetric, L×W×H ÷ 6000 for sea) × its rate per kg, or its agreed weight.
 - **Alibaba commission, shipping**: the shipment's platform fee, plus the destination's
   **miscellaneous charges**.
-- **Card processing fee**: a setting, 3% by default, on the whole unit cost.
+- **Card processing fee**: a fixed 3% on the whole unit cost (not a setting).
 
 The formulas:
 - **Unit manufacturing cost** = (inventory + manufacturer commission + manufacturer misc) ÷ units.
@@ -2217,24 +2218,35 @@ of its chargeable weight, worked out from the cartons; a mixed carton is split b
 inside it.
 
 The page:
-- Search as you type, filter by destination or SKU, and sort.
-- It shows the latest cost per SKU and destination; tick **Full history** to compare every
-  shipment (e.g. repeat orders).
-- Each row has **Breakdown**, which shows every input, laid out like the costing spreadsheet.
+- **One group per SKU**: its picture, SKU and title once, then a row per destination (Amazon UK,
+  Amazon FR, Private UK). Each row shows the latest landed unit cost, its date, its PO and shipment,
+  the change against the previous order for that destination (↑ / ↓ %), how many earlier entries
+  there are, and **Breakdown**.
+- **Open a destination** (the arrow) for its full history, newest first: date, PO, shipment, unit
+  cost and Breakdown, e.g. to compare repeat orders.
+- Search as you type, and filter by destination.
+- **Breakdown** shows every input, laid out like the costing spreadsheet.
+- Amounts, weights and rates per kg show 2 decimals. The sums are worked out in full and
+  rounded only for display; the total unit cost is rounded to the cent only at the end.
 - A row missing something says **Incomplete: missing rate/kg** (for example) instead of a
   wrong number.
-- GBP uses the USD → GBP rate entered for the shipment (in the Breakdown).
+- **GBP** is shown next to each cost as "≈ £4.86", at today's European Central Bank rate (the
+  rate and its date are above the list, and in each Breakdown). It's for display only; nothing
+  is saved. The server fetches the rate once a day (and when the worker starts); if it couldn't,
+  the page shows USD only.
 
 **Who:**
-- **Super admins** change the settings: the card fee %, each shipment's exchange rate, and
-  **Use landed costs in Profit & Loss**.
-- **Admins and inventory managers** see the tab read-only. Inventory managers see only this
-  tab of Products.
+- **Admins and inventory managers** see the tab read-only, like super admins. Inventory
+  managers see only this tab of Products.
+- **Super admins** also choose **Use landed costs in Profit & Loss** (on Reports → Product
+  costs).
 - **HR and read-only** users don't see it.
 
-With **Use landed costs in Profit & Loss** on (also on Reports → Product costs), Amazon UK's
-P&L uses each SKU's Amazon UK landed cost and Amazon France's its Amazon FR one, each from its
-shipment's date, in GBP. A product cost entered by hand always wins.
+With **Use landed costs in Profit & Loss** on, Amazon UK's P&L uses each SKU's Amazon UK landed
+cost and Amazon France's its Amazon FR one, each from its shipment's date. They're converted to
+GBP at the ECB rate on the shipment's date (the last working day's for a weekend or holiday);
+nothing is typed in. A cost without a rate for its date yet is left out rather than guessed. A
+product cost entered by hand always wins.
 
 **Miscellaneous charges** (shipments): each destination has a **Miscellaneous charges** switch
 (off by default). When on, enter an amount in USD and what it's for (e.g. Amazon FR handling

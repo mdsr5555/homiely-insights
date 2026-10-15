@@ -6,24 +6,35 @@
   shipment, read-only, worked out from the orders and shipments.
   - **What it adds up:** inventory, manufacturer commission and misc charges, supplier →
     forwarder and forwarder → destination shipping, shipping commission, destination misc
-    charges, and the card processing fee (3%, a setting).
+    charges, and the card processing fee (a fixed 3%).
   - **Several SKUs at one destination:** shared by each SKU's part of the chargeable weight
     (mixed cartons by units inside).
-  - **The page:** search, destination and SKU filters, sortable columns, latest or full history,
-    USD and GBP (each shipment's rate), and a Breakdown pop-up like the costing spreadsheet.
+  - **The page:** one group per SKU (picture, SKU and title once), a row per destination with
+    the latest cost, its date, PO and shipment, the change against the previous order (↑ / ↓ %)
+    and the number of earlier entries. The arrow opens that destination's history, newest first.
+    Search as you type and a destination filter. Fits a phone (360 px) with no sideways
+    scrolling.
+  - **Breakdown pop-up** like the costing spreadsheet. Every amount, weight and rate per kg
+    shows 2 decimals; the sums keep full precision and only the display is rounded.
     "Incomplete: missing …" replaces a wrong number.
+  - **GBP at today's ECB rate**, display only: "≈ £4.86", with the rate and its date. The worker
+    fetches USD → GBP once a day, in every environment (sync_usd_rates, with the other ECB
+    rates); without a rate the page shows USD only.
   - **Checked against the Garden Edging example:** $6.11 / $6.45 / $7.19.
 - **Product cost permissions:**
   - `product_cost.view`: inventory manager, admin, super admin.
-  - `product_cost.edit`: super admin (card fee %, exchange rates, using landed costs in P&L).
+  - `product_cost.edit`: super admin (using landed costs in P&L). Nothing on the tab itself
+    is editable: no settings box, no exchange rates to enter.
   - Inventory managers now see Products, with only this tab. Master, eBay and Amazon products
     are unchanged.
-- **Profit & Loss:** an option, "use landed costs automatically" (Reports → Product costs, or
-  the Product cost tab). With it on, each Amazon account uses its destination's landed cost
-  from the shipment date. A manual cost always wins.
+- **Profit & Loss:** an option, "use landed costs automatically" (Reports → Product costs).
+  With it on, each Amazon account uses its destination's landed cost from the shipment date,
+  converted at the ECB rate on that date. A manual cost always wins.
 - **Shipments:** each destination has a Miscellaneous charges switch (amount in USD, what it's
   for). It's counted in the freight totals and the summary, and shown in the activity log, Asana
-  and the agreement (only when present). Migration 0050.
+  and the agreement (only when present). Migration 0050. (Its `shipments.usd_to_gbp` and
+  `company_profile.card_fee_percent` are no longer used: GBP comes from the ECB and the card fee
+  is fixed. A later release can drop them.)
 - **Freight Forwarder Agreement:**
   - Goods (2.3) and Delivery Addresses (2.8) removed; the clauses renumber.
   - Cartons per destination is now one subsection per destination, with its cartons table, its
