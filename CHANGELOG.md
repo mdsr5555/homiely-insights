@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Upgrading from v0.5.1 with shipments works:** migration 0048 (packing lists) converted
+  shipments with today's models, which by now read a table (shipment_carton_items, 0049) and
+  columns (misc charges, 0050) that don't exist yet at 0048. It failed on any database with
+  shipments (GitHub's check upgrades an empty one; dev was upgraded one step at a time). It now
+  leaves out what doesn't exist yet. Found by rehearsing v0.5.1 -> v0.6.0 on PostgreSQL with data.
+- **scripts/release_reconcile.py** (read-only), for releases: `snapshot` (every order and
+  shipment with its totals, counts, the Amazon catalogue links; no personal data) before the
+  upgrade, `compare` after it (what matches, what changed, the shipments without a packing list,
+  the landed costs and what's missing; exit 1 if a total differs), and `checklist` (real orders
+  and shipments to open, with the figures their pages should show). One file that runs with the
+  old or the new code. See docs/RELEASE-v0.6.0.md.
+
 - **Products → Product cost** (new tab): the landed unit cost of each SKU per destination and
   shipment, read-only, worked out from the orders and shipments.
   - **What it adds up:** inventory, manufacturer commission and misc charges, supplier →
