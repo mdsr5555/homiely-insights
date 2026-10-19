@@ -9,7 +9,7 @@ from decimal import Decimal as D
 import pytest
 from sqlalchemy import select
 
-from app.amazon_finance_models import AmazonFeeEstimate, AmazonFinancialEvent, AmazonSettlement
+from app.amazon_finance_models import AmazonFeeEstimate, AmazonFinancialEvent, AmazonFxRate, AmazonSettlement, AmazonSettlementLine
 from app.models import CompanyProfile, DailySales, ProductCost, PurchaseOrder, PurchaseOrderLine, Sku, Supplier
 from app.services import amazon_finance as af
 from app.services import pnl, product_costs
@@ -302,6 +302,35 @@ def test_settlement_reconciles_against_the_money_lines(db, shop):
     settlement.total_amount = on_tenth - 7
     db.commit()
     assert pnl.reconcile(db, date(2026, 9, 1), date(2026, 9, 30))[0].matched
+
+
+def test_a_rate_the_service_returns_before_the_start_is_not_stored_twice(db):
+    # A Saturday start: the service also returns Friday's rate, which is stored already (production,
+    # 19 October: "duplicate key ... (EUR, 2026-10-02)" stopped sync_finances).
+    friday, saturday = date(2026, 10, 2), date(2026, 10, 3)
+    db.add(AmazonFxRate(currency="EUR", date=friday, rate_to_gbp=D("0.85033"), source="ECB"))
+    db.commit()
+
+    def fetch(currency, start, end):
+        assert start == saturday
+        return {friday: D("0.85033"), date(2026, 10, 13): D("0.8446")}
+    rates = finance_jobs.ensure_rates(db, "EUR", date(2026, 10, 13), date(2026, 10, 13), fetch=fetch)
+    db.commit()
+    assert rates[date(2026, 10, 13)] == D("0.8446") and rates[friday] == D("0.85033")
+    assert len(db.scalars(select(AmazonFxRate).where(AmazonFxRate.date == friday)).all()) == 1
+
+
+def test_a_long_settlement_label_doesnt_lose_the_settlement(db):
+    long_type = "Amazon Capital Services Loan Repayment and other very long transaction type text, " * 2
+    text = SETTLEMENT.replace("Current Reserve Amount\t\tother-transaction", long_type.strip() + "\t\tother-transaction")
+    parsed = af.parse_settlement(text)
+    reserve = parsed.lines[-1]
+    assert len(reserve["transaction_type"]) <= 255 and reserve["transaction_type"].startswith("Amazon Capital Services")
+    assert AmazonSettlementLine.__table__.c.transaction_type.type.length == 255
+    assert AmazonSettlementLine.__table__.c.amount_type.type.length == 255
+    finance_jobs.store_settlement(db, "R1", parsed)
+    db.commit()
+    assert len(db.scalar(select(AmazonSettlement)).lines) == 3
 
 
 def test_storing_a_settlement_again_replaces_its_lines(db):

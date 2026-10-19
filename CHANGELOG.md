@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **Profit & Loss sync (sync_finances) no longer stops on an exchange rate it already has.** The
+  rates service also returns the working day before a weekend start (e.g. Friday for Saturday),
+  which could already be stored outside the range checked, so saving it again failed the whole
+  job (production, 19 October: "duplicate key … (EUR, 2026-10-02)"). Days already stored are now
+  skipped. The daily USD rates use the same code.
+- **Settlement sync (sync_settlements) keeps every settlement:** an Amazon label longer than 80
+  characters failed the whole report ("value too long for type character varying(80)").
+  Migration **0052** widens a settlement line's transaction type, amount type and description to
+  255 characters (only widens), and anything longer is cut to fit rather than rejected.
+- Both jobs catch up by themselves on their next run (finances re-read the last 7 days,
+  settlements the last 90).
+
 ## v0.6.1 (15 October 2026)
 
 **Upgrade notes (rehearsed on a copy of production, 15 October):** migration 0051 merges 51

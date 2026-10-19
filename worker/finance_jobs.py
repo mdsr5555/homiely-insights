@@ -47,10 +47,19 @@ def ensure_rates(session, currency: str, first: date, last: date, fetch=None) ->
         covered = False
     if not covered or any(day not in stored for day in _working_days(first, min(last, local_today() - timedelta(days=1)))):
         fetched = fetch(currency, start, last)
-        for day, rate in fetched.items():
-            if day not in stored:
-                session.add(AmazonFxRate(currency=currency, date=day, rate_to_gbp=rate, source="ECB"))
-                stored[day] = rate
+        # The rates service also returns the working day before `start` when it falls on a weekend or
+        # holiday (e.g. Friday for a Saturday start): that day may be stored already, outside the
+        # range read above. Days already stored are kept, never added twice.
+        missing = [day for day in fetched if day not in stored]
+        already = set(session.scalars(select(AmazonFxRate.date).where(
+            AmazonFxRate.currency == currency, AmazonFxRate.date.in_(missing)))) if missing else set()
+        for day in missing:
+            if day in already:
+                stored[day] = session.scalar(select(AmazonFxRate.rate_to_gbp).where(
+                    AmazonFxRate.currency == currency, AmazonFxRate.date == day))
+            else:
+                session.add(AmazonFxRate(currency=currency, date=day, rate_to_gbp=fetched[day], source="ECB"))
+                stored[day] = fetched[day]
         session.flush()
     return stored
 

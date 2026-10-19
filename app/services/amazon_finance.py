@@ -402,6 +402,13 @@ def _decimal(value: str | None) -> Decimal:
         return Decimal("0")
 
 
+def _label(value: str | None, limit: int) -> str | None:
+    """A settlement field, trimmed, cut to its column's size: one unusually long label from Amazon
+    must not lose the whole settlement."""
+    value = (value or "").strip()
+    return value[:limit] or None
+
+
 def parse_settlement(text: str) -> Settlement | None:
     """A V2 settlement flat file: its first data row has the totals, the rest the lines."""
     reader = csv.DictReader(io.StringIO(text.lstrip("﻿")), delimiter="\t")
@@ -419,9 +426,9 @@ def parse_settlement(text: str) -> Settlement | None:
         transaction = (row.get("transaction-type") or "").strip()
         posted = _settlement_time(row.get("posted-date-time") or row.get("posted-date"))
         lines.append({
-            "transaction_type": transaction or None, "amount_type": (row.get("amount-type") or "").strip() or None,
-            "amount_description": description or None, "order_id": (row.get("order-id") or "").strip() or None,
-            "seller_sku": (row.get("sku") or "").strip() or None, "posted_date": posted.date() if posted else None,
+            "transaction_type": _label(transaction, 255), "amount_type": _label(row.get("amount-type"), 255),
+            "amount_description": _label(description, 255), "order_id": _label(row.get("order-id"), 40),
+            "seller_sku": _label(row.get("sku"), 100), "posted_date": posted.date() if posted else None,
             "amount": _decimal(row.get("amount")),
             "is_reserve": "reserve" in (transaction + " " + description).lower(),
         })
