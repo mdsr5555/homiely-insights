@@ -163,6 +163,22 @@ class Settings:
         found = [r for key in self.rates if (r := self.rate(key, day)) is not None]
         return sorted(found, key=lambda r: (r.price, r.carrier, r.service))
 
+    def band(self, rate: EbayPostageRate) -> EbayPostageRate:
+        """The rate's latest version, for its weight band and maximum size: they describe the
+        service, so a band set up now also sorts earlier sales (the price stays the one valid on
+        the sale's date)."""
+        versions = self.rates.get(rate.rate_key) or [rate]
+        return max(versions, key=lambda r: (r.effective_from, r.id or 0))
+
+    def switched_off(self, day: date) -> list[EbayPostageRate]:
+        """The rates whose version on `day` is deactivated (Breakdown: why no rate fits)."""
+        found = []
+        for versions in self.rates.values():
+            version = _latest(versions, day)
+            if version is not None and not version.active:
+                found.append(version)
+        return found
+
 
 def history(db) -> dict:
     """Every version, newest first (Settings tab)."""
@@ -359,7 +375,7 @@ class PricePoint:
     order_cost: Decimal | None = None  # the rate's price per order (parcel), VAT mode applied; None: not known
     shared: bool = False  # its orders' parcels also held other items (the SKU's share by weight is used)
     shares: list = field(default_factory=list)  # PostageShare per order (Breakdown)
-    gaps: list = field(default_factory=list)  # (order, day, kg) no rate covers
+    gaps: list = field(default_factory=list)  # (order, day, kg, reasons) no rate covers
 
     @property
     def postage_rate_text(self) -> str:
@@ -401,7 +417,7 @@ class SkuRow:
     postage_shares: list = field(default_factory=list)
     postage_manual: bool = False  # a postage override was used
     postage_missing: int = 0  # units whose order's postage isn't known
-    postage_gaps: list = field(default_factory=list)  # (order, day, kg) with no rate for the weight
+    postage_gaps: list = field(default_factory=list)  # (order, day, kg, reasons) with no rate for the parcel
     discount_units: int = 0  # units sold with a multi-buy / promotion discount
     ad_pls: Decimal = ZERO
     ad_item: Decimal = ZERO
@@ -798,7 +814,7 @@ class Sale:
     order_cost: Decimal | None = None  # the parcel's postage (VAT mode applied)
     shared: bool = False  # the parcel held other items too
     shares: list = field(default_factory=list)  # PostageShare (Breakdown)
-    gaps: list = field(default_factory=list)  # (order, day, kg) no rate covers
+    gaps: list = field(default_factory=list)  # (order, day, kg, reasons) no rate covers
 
 
 @dataclass
@@ -831,6 +847,7 @@ class PostageShare:
     share: Decimal  # this SKU's part (by weight; by units when a weight isn't known)
     amount: Decimal
     unknown: int = 0  # items in the parcel without a weight (counted as 0 kg)
+    band: EbayPostageRate | None = None  # the version giving the weight band (the rate's latest)
 
 
 def product_kg(product: ProductVariant | None) -> Decimal | None:
@@ -856,26 +873,59 @@ def _sides(product: ProductVariant | None) -> list[Decimal] | None:
     return None
 
 
-def fits(rate: EbayPostageRate, kg: Decimal, products=()) -> bool:
-    """The rate's weight band takes the parcel (min included, max excluded) and every product
-    whose size is known fits its maximum size."""
-    if kg < Decimal(rate.min_weight_kg or 0):
-        return False
+def parcel_kg(kg: Decimal) -> Decimal:
+    """The parcel's weight as matched against the bands: exact decimals, to 2 decimals
+    (4 x 0.50 kg is 2.00 kg; 3 x 333.33 g is 1.00 kg)."""
+    return Decimal(kg).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def _size(value) -> str:
+    return f"{Decimal(value).normalize():f}"
+
+
+def why_not(rate: EbayPostageRate, kg: Decimal, products=()) -> str | None:
+    """Why the rate's band or size doesn't take the parcel; None when it does. The weight band:
+    min included, max excluded; the size: only when all three maximum sides are set (above 0)."""
+    kg = parcel_kg(kg)
+    low = Decimal(rate.min_weight_kg or 0)
+    if kg < low:
+        return f"{kg:.2f} kg is below its {low:.2f} kg minimum"
     if rate.max_weight_kg is not None and kg >= Decimal(rate.max_weight_kg):
-        return False
+        return f"{kg:.2f} kg is not below its {Decimal(rate.max_weight_kg):.2f} kg maximum"
     limits = [rate.max_length_cm, rate.max_width_cm, rate.max_height_cm]
-    if all(limit is not None for limit in limits):
+    if all(limit is not None and Decimal(limit) > 0 for limit in limits):
         limits = sorted((Decimal(limit) for limit in limits), reverse=True)
         for product in products:
             sides = _sides(product)
             if sides is not None and any(s > limit for s, limit in zip(sides, limits)):
-                return False
-    return True
+                return (f"{product.master_sku}'s package {' × '.join(_size(s.quantize(Decimal('0.1'))) for s in sides)} cm is bigger "
+                        f"than its maximum {' × '.join(_size(x) for x in limits)} cm")
+    return None
 
 
-def choose_rate(rates: list[EbayPostageRate], kg: Decimal, products=()) -> EbayPostageRate | None:
-    """The cheapest rate (rates come cheapest first) whose band and size fit the parcel."""
-    return next((r for r in rates if fits(r, kg, products)), None)
+def fits(rate: EbayPostageRate, kg: Decimal, products=()) -> bool:
+    """The rate's weight band takes the parcel (min included, max excluded) and every product
+    whose size is known fits its maximum size."""
+    return why_not(rate, kg, products) is None
+
+
+def choose_rate(rates: list[EbayPostageRate], kg: Decimal, products=(), band=None) -> EbayPostageRate | None:
+    """The cheapest rate (rates come cheapest first) whose band and size fit the parcel; `band`
+    gives the version holding each rate's band (Settings.band: its latest)."""
+    return next((r for r in rates if fits(band(r) if band else r, kg, products)), None)
+
+
+def _reasons(settings: "Settings", day: date, kg: Decimal, products) -> list[str]:
+    """Each rate and why it doesn't take the parcel (Breakdown, when none does)."""
+    found = []
+    for rate in settings.current_rates(day):
+        band = settings.band(rate)
+        low, high = Decimal(band.min_weight_kg or 0), band.max_weight_kg
+        span = f"{low:.2f}–{Decimal(high):.2f} kg" if high is not None else f"from {low:.2f} kg"
+        found.append(f"{rate.label} ({span}): {why_not(band, kg, products) or 'fits'}")
+    for rate in settings.switched_off(day):
+        found.append(f"{rate.label}: deactivated from {rate.effective_from:%d/%m/%Y}")
+    return found
 
 
 def _postage(order_ref: str, items: list[ParcelItem], settings: "Settings", vat: Decimal, divide: Decimal,
@@ -904,16 +954,18 @@ def _postage(order_ref: str, items: list[ParcelItem], settings: "Settings", vat:
                 if override is not None and chosen is not None:
                     rate, manual = chosen, "product"
                     break
+    products = [i.product for i in items]
     if rate is None:
-        rate = choose_rate(settings.current_rates(day), kg, [i.product for i in items])
+        rate = choose_rate(settings.current_rates(day), kg, products, band=settings.band)
     for item in mine:
         item.sale.per_order = sum(i.units for i in mine if i.row is item.row)
     if rate is None:
+        reasons = _reasons(settings, day, kg, products)
         for item in mine:
             item.row.postage_missing += item.units
             item.sale.missing = True
-            item.sale.gaps.append((order_ref, day, kg))
-            item.row.postage_gaps.append((order_ref, day, kg))
+            item.sale.gaps.append((order_ref, day, parcel_kg(kg), reasons))
+            item.row.postage_gaps.append((order_ref, day, parcel_kg(kg), reasons))
         return
     price = Decimal(rate.price) if rate.includes_vat else Decimal(rate.price) * (1 + vat / 100)
     cost = price / divide
@@ -930,8 +982,8 @@ def _postage(order_ref: str, items: list[ParcelItem], settings: "Settings", vat:
         item.row.postage_rates[rate.label] = item.row.postage_rates.get(rate.label, 0) + item.units
         item.row.postage_carrier.setdefault(rate.label, rate.carrier)
         item.row.postage_manual = item.row.postage_manual or manual == "product"
-        found = PostageShare(order_ref=order_ref, day=day, parcel_kg=kg, parcel_units=units, rate=rate, manual=manual,
-                             order_cost=cost, units=item.units, share=share, amount=amount, unknown=unknown)
+        found = PostageShare(order_ref=order_ref, day=day, parcel_kg=parcel_kg(kg), parcel_units=units, rate=rate, manual=manual,
+                             order_cost=cost, units=item.units, share=share, amount=amount, unknown=unknown, band=settings.band(rate))
         item.row.postage_shares.append(found)
         item.sale.shares.append(found)
 
