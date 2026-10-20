@@ -1709,7 +1709,10 @@ admins type product costs, choose postage and save the report.
   dated after the sale). Change it if you like.
   What you type is for this report only: it isn't saved as the product's cost.
 - **Postage, worked out per order**: each eBay order is one parcel. Its weight = units × each
-  master product's weight, for every item in the order (several SKUs: one parcel). The rate is
+  master product's **package weight** (Edit product → Package; the product's own weight when it
+  has no package weight), for every item in the order (several SKUs: one parcel). An item
+  without any weight (e.g. an unlinked eBay listing) counts as 0 kg, so a parcel with no known
+  weight goes by the 0–1 kg band. The rate is
   the one whose band fits (min ≤ weight < max) and whose maximum size fits the products (when
   their sizes are known), with its price on the sale date (a rate set up after the sale: its
   first price). E.g. rugs of 0.50 kg: 1 rug → Evri (0–1 kg); 2 rugs (1.00 kg) or 3 (1.50 kg) →
@@ -1718,12 +1721,14 @@ admins type product costs, choose postage and save the report.
   its units, and each selling-price row uses its own orders' postage.
 - **The Postage column** shows the rate used (e.g. "Evri · £2.94" per unit), "+1 more" when its
   orders went by different rates (the Breakdown lists them). **Change** (super admins and
-  admins) sets a rate for the product from a date, marked "manual"; **Back to automatic** goes
-  back to working it out by weight. A product without a weight (or an order with an item without
-  one) shows "—" and stays out of the totals until it has one: add the weight on the master
-  product.
+  admins), next to the postage: on the SKU's row it sets a rate for the product from a date; on a
+  price row (e.g. £13.01 × 4 units) it sets the rate for that price row only, this month. Both
+  are marked "manual", with **Back to automatic**. When no rate's band covers a parcel's weight
+  the postage shows "—" (out of the totals) and the Breakdown says which weight isn't covered.
+- **Ad spend with no sales**: a grid at the bottom of the page, closed until opened: each
+  promoted listing with no sales that month, its campaign, clicks, impressions and spend.
 - **Breakdown → Postage**: each order's parcel weight and items, the rate and band chosen, its
-  postage and this SKU's share.
+  postage and this SKU's share (by weight; by units when an item's weight isn't known).
 - **Live**: as you type a cost or choose postage, cost per item, profit, profit %, total cost,
   net, net % and the totals work themselves out at once. A SKU still missing a product cost or
   postage shows "–" and is **left out of the totals** (the note says how many).

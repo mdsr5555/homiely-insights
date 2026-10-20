@@ -48,7 +48,12 @@
     different rates) instead of a dropdown. **Change** overrides it for a product from a date
     ("manual"), **Back to automatic** undoes it. The Breakdown shows each order's parcel weight,
     rate, postage and share.
-  - A product without a weight shows "—" quietly, out of the totals; no new warnings.
+  - Postage goes by each product's **package** weight and size (new Package section on Edit
+    product: length, width, height, unit, weight), else its own. An item without any weight counts
+    as 0 kg: a parcel with no known weight goes by the 0–1 kg band. A parcel no band covers shows
+    "—" quietly (out of the totals); the Breakdown names the weight. No new warnings.
+  - **Change** next to the postage of each price row too (that price row only, this month;
+    migration 0059), and **Ad spend with no sales** as a grid at the bottom, closed by default.
   - Settings: rates get a minimum weight (the band is min–max); overlapping or gapped bands are
     listed there only. Migration 0058.
 - **Master products: weights and sizes to 2 decimals** (1.99 kg, 23.50 cm, never 1.9900): saved
