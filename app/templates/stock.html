@@ -61,7 +61,7 @@
     <summary class="list-none h-10 inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 text-sm cursor-pointer hover:bg-slate-50 {{ 'border-emerald-500 text-emerald-800' if active_filters }}" data-filters-button>
       Filters{% if active_filters %} <span class="rounded-full bg-emerald-600 text-white text-[11px] px-1.5" data-active-filters>{{ active_filters }}</span>{% endif %}
     </summary>
-    <div class="absolute right-0 z-30 mt-1 w-72 max-w-[calc(100vw-2rem)] rounded-xl bg-white border border-slate-200 shadow-lg p-3 grid gap-2 text-sm" data-stock-filters>
+    <div class="absolute left-0 sm:left-auto sm:right-0 z-30 mt-1 w-72 max-w-[calc(100vw-2rem)] rounded-xl bg-white border border-slate-200 shadow-lg p-3 grid gap-2 text-sm" data-stock-filters>
       <label class="grid gap-1"><span class="text-xs text-slate-500">Status</span>
         <select name="status" class="h-9 rounded-lg border border-slate-300 bg-white px-2"><option value="">Any status</option>{% for value, text in status_filters.items() %}<option value="{{ value }}" {{ 'selected' if filters.status == value }}>{{ text }}</option>{% endfor %}</select></label>
       <label class="grid gap-1"><span class="text-xs text-slate-500">Sold on</span>
