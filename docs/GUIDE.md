@@ -1728,14 +1728,17 @@ admins type product costs, choose postage and save the report.
 - **The Postage column** shows just the parcel's price as set in Settings (e.g. £3.50; point at it
   for the carrier and service, the Breakdown has the details). The figures divide it
   by the units in the order (cost / item, profit, total cost, net). An order holding other SKUs
-  shows the full rate tagged "shared"; the SKU's share of it, by weight, is used. The SKU's row
-  shows the rates its orders used (e.g. "£2.94 · £3.50") and its total postage; the totals row the
-  total postage. **Change** (super admins and
-  admins), next to the postage: on the SKU's row it sets a rate for the product from a date; on a
-  price row (e.g. £13.01 × 4 units) it sets the rate for every order of that product at that price,
-  this month (all its rows at that price). Both
+  shows the full rate tagged "shared"; the SKU's share of it, by weight, is used. A SKU with
+  sub-rows shows only its total postage (e.g. £89.01), with no Change: changes are made on the
+  sub-rows; a SKU with one price keeps its rate and Change. The totals row shows the total postage.
+  **Change** (super admins and admins), next to the postage: on the row of a SKU with one price
+  it sets a rate for the product from a date; on a sub-row (e.g. £13.01 × 4 units) it sets the
+  rate for every order of that product at that price, this month (all its rows at that price). Both
   are marked "manual", with **Back to automatic**. When no rate's band covers a parcel's weight
   the postage shows "—" (out of the totals) and the Breakdown says which weight isn't covered.
+- **Reading the table**: numbers are right-aligned on one line per row; Cost / item and Price on
+  a SKU's row are averages ("average" underneath). Profit / item, Profit %, Net and Net % are green
+  above zero, red below and grey at zero.
 - **Ad spend with no sales**: a grid at the bottom of the page, closed until opened: each
   promoted listing with no sales that month, its campaign, clicks, impressions and spend.
 - **Breakdown → Postage**: each order's parcel weight and items, the rate and band chosen, its

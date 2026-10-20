@@ -73,6 +73,13 @@
     still from the version valid on the sale's date). Parcel weights are exact decimals rounded to
     2 decimals before matching (min included, max excluded); a maximum size of 0 or blank means
     no size limit. When no rate takes a parcel, the Breakdown says why for each rate.
+  - Layout tidy-up: a compact product cost box without the "Product costs" text under it; a SKU
+    with sub-rows shows only its total postage and no Change (changes are on the sub-rows; a SKU
+    with one price keeps its rate and Change); Cost / item on SKU rows in normal weight with
+    "average" underneath, like Price; Profit / item, Profit %, Net and Net % green above zero, red
+    below, grey at zero, never bold (the totals row too). Every value on a row shares one baseline,
+    numbers are right-aligned (Postage too: Change sits before the price), sub-rows use the same
+    size, padding and columns as their SKU's row, and the secondary grey text is one style.
 - **Master products: weights and sizes to 2 decimals** (1.99 kg, 23.50 cm, never 1.9900): saved
   rounded, inputs in steps of 0.01, stored values rounded by migration 0058.
 - **eBay Monthly report: real advertising cost per unit** from eBay's Promoted Listings reports
