@@ -74,8 +74,9 @@
     2 decimals before matching (min included, max excluded); a maximum size of 0 or blank means
     no size limit. When no rate takes a parcel, the Breakdown says why for each rate.
   - Layout tidy-up: a compact product cost box without the "Product costs" text under it; a SKU
-    with sub-rows shows only its total postage and no Change (changes are on the sub-rows; a SKU
-    with one price keeps its rate and Change); Cost / item on SKU rows in normal weight with
+    shows only its total postage on its own row, with no Change and no tag (changes are on the
+    sub-rows; a rate set for the whole product shows "manual" on the sub-rows it applies to, and
+    their Change window offers Back to automatic for the whole product); Cost / item on SKU rows in normal weight with
     "average" underneath, like Price; Profit / item, Profit %, Net and Net % green above zero, red
     below, grey at zero, never bold (the totals row too). Every value on a row shares one baseline,
     numbers are right-aligned (Postage too: Change sits before the price), sub-rows use the same
