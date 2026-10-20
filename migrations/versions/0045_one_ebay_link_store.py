@@ -20,7 +20,8 @@ DOWNGRADE_NOOP = ("Data only: the previous version reads the eBay links too, and
 def upgrade():
     from app.services import ebay_links
 
-    db = Session(bind=op.get_bind())
+    from app.migration_support import schema_tolerant
+    db = schema_tolerant(Session(bind=op.get_bind()))  # only the columns this database has yet
     report = ebay_links.consolidate(db, apply=True)
     db.flush()
     for line in report.lines():

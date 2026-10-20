@@ -22,7 +22,8 @@ DOWNGRADE_NOOP = ("Data only: the previous version reads the one marketplace lin
 def upgrade():
     from app.services.catalogue import merge_unknown_amazon_links
 
-    db = Session(bind=op.get_bind())
+    from app.migration_support import schema_tolerant
+    db = schema_tolerant(Session(bind=op.get_bind()))  # only the columns this database has yet
     report = merge_unknown_amazon_links(db)
     db.flush()
     for line in report.lines():

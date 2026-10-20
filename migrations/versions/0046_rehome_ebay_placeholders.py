@@ -19,7 +19,8 @@ DOWNGRADE_NOOP = ("Data only: lines moved to the listing variation the same SKU 
 def upgrade():
     from app.services import ebay
 
-    db = Session(bind=op.get_bind())
+    from app.migration_support import schema_tolerant
+    db = schema_tolerant(Session(bind=op.get_bind()))  # only the columns this database has yet
     report = ebay.rehome_placeholders(db)
     db.flush()
     print(f"eBay sales on placeholders moved to their listing variation (same SKU): {len(report)} placeholder(s)")
