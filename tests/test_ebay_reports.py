@@ -1,0 +1,311 @@
+"""Reports -> eBay reports: Settings (versioned postage rates and fee %), the Monthly report
+(price points, actual vs % fees, ad cost allocation, postage, product costs, VAT, Breakdown,
+exports), the Finances API data (no buyer details) and who may see and change what."""
+import csv
+import io
+import json
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal as D
+
+import pytest
+from openpyxl import load_workbook
+from sqlalchemy import select
+
+from app.ebay_models import EbayAdCharge, EbayLineFee, EbayPostageRate, EbayProductCost
+from app.services import ebay, ebay_finances, ebay_reports as er
+
+from .conftest import log_in, make_user, new_client
+from .test_ebay import account, configured, cover  # noqa: F401  (configured: a fixture)
+from .test_overview_ebay import linked_listing
+from .test_simple_catalogue import product
+
+MONTH = er.previous_month(date.today())  # the report's default month: last month
+DAY = MONTH + timedelta(days=9)
+FMT = "%d/%m/%Y"
+
+
+def sale(db, a, item, sku, quantity, unit_price, n, day=DAY, line=None):
+    ebay.import_order(db, a, dict(
+        orderId=f"O-{item}-{n}", creationDate=datetime.combine(day, datetime.min.time(), tzinfo=UTC).replace(hour=10).isoformat(),
+        orderPaymentStatus="PAID", cancelStatus={"cancelState": "NONE_REQUESTED"},
+        lineItems=[dict(lineItemId=line or f"L-{item}-{n}", legacyItemId=item, sku=sku, quantity=quantity, title="Listing",
+                        lineItemCost=dict(value=str(D(unit_price) * quantity), currency="GBP"), refunds=[])]))
+    db.commit()
+
+
+def rate(logged_in, carrier="Royal Mail", service="Tracked 48", price="3.00", effective=MONTH, **extra):
+    data = dict(carrier=carrier, service=service, parcel_size="Small parcel", max_weight_kg="2", max_length_cm="45",
+                max_width_cm="35", max_height_cm="16", price=price, includes_vat="yes", effective_from=effective.strftime(FMT))
+    data.update(extra)
+    response = logged_in.post("/reports/ebay/settings/rates", data=data, follow_redirects=False)
+    assert response.status_code == 303
+
+
+def shop(logged_in, db):
+    """A rug (RUG-GR) on eBay: 54 at £13.99 and 10 at £13.49 last month; its postage and cost set."""
+    a = account(db)
+    cover(a)
+    rug = product(db, "RUG-GR", name="Green rug")
+    linked_listing(db, a, "111", "RUG-GR", rug)
+    sale(db, a, "111", "RUG-GR", 54, "13.99", 1)
+    sale(db, a, "111", "RUG-GR", 10, "13.49", 2)
+    rate(logged_in)
+    key = db.scalar(select(EbayPostageRate.rate_key))
+    assert logged_in.post("/reports/ebay/postage", data=dict(product_id=rug.id, rate_key=key, effective_from=MONTH.strftime(FMT)),
+                          follow_redirects=False).status_code == 303
+    assert logged_in.post("/reports/ebay/product-cost", data=dict(product_id=rug.id, unit_cost="5.00", effective_from=MONTH.strftime(FMT)),
+                          follow_redirects=False).status_code == 303
+    return a, rug
+
+
+def test_price_points_grouped_under_one_row_per_sku(logged_in, db, configured):
+    shop(logged_in, db)
+    report = er.monthly(db, MONTH)
+    [row] = report.rows
+    points = [(p.price, p.units) for p in row.sorted_points]
+    assert points == [(D("13.99"), 54), (D("13.49"), 10)]
+    t = row.total
+    assert t.units == 64 and t.revenue == D("13.99") * 54 + D("13.49") * 10
+    assert t.price == t.revenue / 64  # the weighted average price
+    html = logged_in.get("/reports/ebay/monthly").text
+    assert 'data-sku-row="RUG-GR"' in html and "£13.99 × 54 units" in html and "£13.49 × 10 units" in html
+    assert "average" in html
+
+
+def test_fee_percent_unless_ebays_actual_fee_is_known(logged_in, db, configured):
+    a, rug = shop(logged_in, db)
+    report = er.monthly(db, MONTH)
+    [row] = report.rows
+    assert row.fee_sources == {"actual": 0, "percent": 64} and er.fee_source(row) == "Fee % setting"
+    expected = (D("13.99") * 54 + D("13.49") * 10) * D("0.13")  # the default 13%
+    assert er.cents(row.total.fee) == er.cents(expected)
+    # eBay's actual fee for the 54-unit line.
+    db.add(EbayLineFee(account_id=a.id, order_ref="O-111-1", line_ref="L-111-1", final_value_fee=D("97.20"), ad_fee=D("10.80")))
+    db.commit()
+    [row] = er.monthly(db, MONTH).rows
+    assert row.fee_sources == {"actual": 54, "percent": 10} and er.fee_source(row) == "Actual for 54 unit(s), fee % for 10"
+    assert er.cents(row.total.fee) == er.cents(D("97.20") + D("13.49") * 10 * D("0.13"))
+    assert er.cents(row.ad_pls) == D("10.80")  # Promoted Listings Standard: on that line
+
+
+def test_postage_and_fee_versions_never_change_past_months(logged_in, db, configured):
+    a, rug = shop(logged_in, db)
+    before = er.monthly(db, MONTH).rows[0]
+    assert er.cents(before.total.postage) == D("3.00") * 64
+    key = db.scalar(select(EbayPostageRate.rate_key))
+    this_month = er.month_start(date.today())
+    # From this month: the rate costs £4.00 and the fee is 15%.
+    assert logged_in.post(f"/reports/ebay/settings/rates/{key}", data=dict(
+        carrier="Royal Mail", service="Tracked 48", parcel_size="Small parcel", price="4.00", includes_vat="yes",
+        effective_from=this_month.strftime(FMT)), follow_redirects=False).status_code == 303
+    assert logged_in.post("/reports/ebay/settings/fee", data=dict(fee_percent="15", effective_from=this_month.strftime(FMT)),
+                          follow_redirects=False).status_code == 303
+    after = er.monthly(db, MONTH).rows[0]
+    assert er.cents(after.total.postage) == er.cents(before.total.postage) and er.cents(after.total.fee) == er.cents(before.total.fee)
+    versions = db.scalars(select(EbayPostageRate).where(EbayPostageRate.rate_key == key).order_by(EbayPostageRate.id)).all()
+    assert [(v.price, v.created_by) for v in versions] == [(D("3.00"), "Olivia Owner"), (D("4.00"), "Olivia Owner")]  # the old one kept
+    sale(db, a, "111", "RUG-GR", 1, "13.99", 3, day=date.today())
+    [row] = er.monthly(db, this_month).rows
+    assert er.cents(row.total.postage) == D("4.00") and er.cents(row.total.fee) == er.cents(D("13.99") * D("0.15"))
+    # Deactivated from now: earlier months keep it.
+    logged_in.post(f"/reports/ebay/settings/rates/{key}/deactivate", data=dict(effective_from=(date.today() + timedelta(days=1)).strftime(FMT)))
+    assert er.monthly(db, MONTH).rows[0].complete
+    settings = logged_in.get("/reports/ebay/settings").text
+    assert "Every version" in settings and "Fee % history" in settings and "15%" in settings
+
+
+def test_ad_costs_actual_listing_charges_and_the_rest_shared_by_revenue(logged_in, db, configured):
+    a, rug = shop(logged_in, db)
+    mat = product(db, "MAT-1", name="Mat")
+    linked_listing(db, a, "222", "MAT-1", mat)
+    sale(db, a, "222", "MAT-1", 1, "50.00", 1)  # revenue: rug 890.36, mat 50.00
+    db.add_all([
+        EbayAdCharge(account_id=a.id, transaction_ref="T-1", charge_date=datetime.combine(DAY, datetime.min.time(), tzinfo=UTC),
+                     amount=D("20.00"), fee_type="PROMOTED_LISTINGS_ADVANCED_FEE", item_id="222"),
+        EbayAdCharge(account_id=a.id, transaction_ref="T-2", charge_date=datetime.combine(DAY, datetime.min.time(), tzinfo=UTC),
+                     amount=D("94.04"), fee_type="AD_FEE"),
+    ])
+    db.commit()
+    report = er.monthly(db, MONTH)
+    rows = {r.product.master_sku: r for r in report.rows}
+    revenue = rows["RUG-GR"].revenue + rows["MAT-1"].revenue
+    assert er.cents(rows["MAT-1"].ad_item) == D("20.00") and rows["RUG-GR"].ad_item == 0  # tied to its listing
+    assert er.cents(report.shared_ads) == D("94.04")
+    assert er.cents(rows["RUG-GR"].ad_shared) == er.cents(D("94.04") * rows["RUG-GR"].revenue / revenue)
+    assert er.cents(rows["RUG-GR"].ad_shared + rows["MAT-1"].ad_shared) == D("94.04")
+    assert "share of charges not tied to a listing, by revenue" in rows["RUG-GR"].ad_method
+    html = logged_in.get("/reports/ebay/monthly").text
+    breakdown = html.split(f'id="breakdown-{rug.id}"')[1].split("</dialog>")[0]
+    assert "Method:" in breakdown and "Share of charges not tied to a listing" in breakdown and "of the month's revenue" in breakdown
+    assert "Entered here: £5.00" in breakdown and "Royal Mail · Tracked 48 · Small parcel: £3.00 incl. VAT" in breakdown
+
+
+def test_a_missing_product_cost_is_flagged_left_out_of_totals_and_can_be_entered(logged_in, db, configured):
+    a = account(db)
+    cover(a)
+    rug = product(db, "RUG-NO-COST")
+    linked_listing(db, a, "333", "RUG-NO-COST", rug)
+    sale(db, a, "333", "RUG-NO-COST", 2, "10.00", 1)
+    rate(logged_in)
+    key = db.scalar(select(EbayPostageRate.rate_key))
+    logged_in.post("/reports/ebay/postage", data=dict(product_id=rug.id, rate_key=key, effective_from=MONTH.strftime(FMT)))
+    report = er.monthly(db, MONTH)
+    [row] = report.rows
+    assert row.missing_cost and not row.complete and report.totals.units == 0 and report.all_units == 2
+    html = logged_in.get("/reports/ebay/monthly").text
+    assert "data-cost-form" in html and "missing a product cost or postage: not in the totals" in html
+    assert logged_in.post("/reports/ebay/product-cost", data=dict(product_id=rug.id, unit_cost="4.50", effective_from=MONTH.strftime(FMT)),
+                          follow_redirects=False).status_code == 303
+    report = er.monthly(db, MONTH)
+    assert report.rows[0].complete and report.totals.units == 2
+    assert db.scalar(select(EbayProductCost.created_by)) == "Olivia Owner"
+
+
+def test_the_private_uk_landed_cost_comes_first_in_gbp_at_the_ecb_rate(logged_in, db, configured, monkeypatch):
+    from types import SimpleNamespace
+    from app.services import landed_cost
+    a, rug = shop(logged_in, db)
+    fake = SimpleNamespace(leg=SimpleNamespace(destination="private_uk"), total=D("6.11"), day=MONTH - timedelta(days=20),
+                           sku=SimpleNamespace(master_variant_id=rug.id), shipment=SimpleNamespace(shipment_number="SH-2026-001"),
+                           order=SimpleNamespace(po_number="PO-2026-001"))
+    monkeypatch.setattr(landed_cost, "all_costs", lambda db: [fake])
+    monkeypatch.setattr(landed_cost.Rates, "load", classmethod(lambda cls, db, since=None: cls({fake.day: D("0.80")})))
+    [row] = er.monthly(db, MONTH).rows
+    assert er.cents(row.total.product_cost) == er.cents(D("6.11") * D("0.80")) * 64  # £4.89 a unit, before the entered £5.00
+    [source] = row.cost_sources
+    assert source.startswith("Private UK landed cost, SH-2026-001 (PO-2026-001") and "$6.11 at 0.8000 (ECB" in source
+
+
+def test_the_vat_toggle_applies_to_prices_fees_ads_and_postage(logged_in, db, configured):
+    shop(logged_in, db)
+    inc = er.monthly(db, MONTH, "inc").rows[0]
+    ex = er.monthly(db, MONTH, "ex").rows[0]
+    assert [p.price for p in ex.sorted_points] == [er.cents(D("13.99") / D("1.2")), er.cents(D("13.49") / D("1.2"))]
+    assert er.cents(ex.total.postage) == er.cents(inc.total.postage / D("1.2"))
+    assert er.cents(ex.total.fee) == er.cents(inc.total.fee / D("1.2"))
+    assert ex.total.product_cost == inc.total.product_cost  # a cost: not changed
+    assert "exclude UK VAT" in logged_in.get("/reports/ebay/monthly", params={"vat": "ex"}).text
+
+
+def test_unlinked_sales_are_left_out_with_a_note(logged_in, db, configured):
+    a, rug = shop(logged_in, db)
+    linked_listing(db, a, "999", "STRAY", None)
+    sale(db, a, "999", "STRAY", 3, "9.99", 1)
+    report = er.monthly(db, MONTH)
+    assert (report.excluded_lines, report.excluded_units) == (1, 3) and [r.product.master_sku for r in report.rows] == ["RUG-GR"]
+    assert "1 unlinked eBay sale (3 units) left out" in logged_in.get("/reports/ebay/monthly").text
+
+
+def test_months_offered_and_the_default(logged_in, db):
+    today = date(2026, 10, 20)
+    options = er.month_options(today)
+    assert len(options) == 14 and options[0][0] == date(2026, 10, 1) and options[1][0] == date(2026, 9, 1)
+    assert options[-1][0] == date(2025, 9, 1)
+    assert er.parse_month("", today) == date(2026, 9, 1) and er.parse_month("2026-08", today) == date(2026, 8, 1)
+    assert er.parse_month("2020-01", today) == date(2026, 9, 1)  # not offered: last month
+
+
+def test_exports(logged_in, db, configured):
+    shop(logged_in, db)
+    text = logged_in.get("/reports/ebay/monthly/export.csv").text
+    rows = list(csv.reader(io.StringIO(text)))
+    assert rows[0][:4] == ["Master SKU", "Product", "Selling price", "Units sold"]
+    assert rows[1][0] == "RUG-GR" and rows[2][0].strip() == "RUG-GR @ £13.99" and rows[-1][0] == "Total"
+    book = load_workbook(io.BytesIO(logged_in.get("/reports/ebay/monthly/export.xlsx").content))
+    sheet = book.active
+    assert sheet["A1"].value == "Master SKU" and sheet["A2"].value == "RUG-GR" and sheet.cell(sheet.max_row, 1).value == "Total"
+
+
+def test_suggested_postage_from_weight_and_size(db):
+    small = EbayPostageRate(id=1, rate_key=1, carrier="RM", service="Small", price=D("3"), max_weight_kg=D("2"), max_length_cm=D("45"),
+                            max_width_cm=D("35"), max_height_cm=D("16"), effective_from=MONTH, active=True)
+    big = EbayPostageRate(id=2, rate_key=2, carrier="RM", service="Medium", price=D("5"), max_weight_kg=D("20"), max_length_cm=D("61"),
+                          max_width_cm=D("46"), max_height_cm=D("46"), effective_from=MONTH, active=True)
+    rug = product(db, "RUG-HEAVY", weight="3.2", length="50", width="30", height="10")
+    assert er.suggest_rate(rug, [small, big]).service == "Medium"  # too heavy for Small
+    light = product(db, "RUG-LIGHT", weight="0.5", length="30", width="20", height="5")
+    assert er.suggest_rate(light, [small, big]).service == "Small"
+
+
+@pytest.mark.parametrize("role,view,settings,costs", [("super_admin", 200, 303, 303), ("admin", 200, 403, 303),
+                                                      ("inventory_manager", 403, 403, 403), ("hr", 403, 403, 403)])
+def test_who_sees_and_changes_what(db, role, view, settings, costs):
+    make_user(db, f"{role}@example.com", role=role)
+    client = log_in(new_client(), f"{role}@example.com")
+    assert client.get("/reports/ebay/monthly").status_code == view
+    assert client.get("/reports/ebay/settings").status_code == view
+    data = dict(carrier="RM", service="T48", price="3", includes_vat="yes", effective_from=MONTH.strftime(FMT))
+    assert client.post("/reports/ebay/settings/rates", data=data, follow_redirects=False).status_code == settings
+    rug = product(db, f"RUG-{role.upper().replace('_', '-')}")
+    response = client.post("/reports/ebay/product-cost", data=dict(product_id=rug.id, unit_cost="5", effective_from=MONTH.strftime(FMT)),
+                           follow_redirects=False)
+    assert response.status_code == costs
+    if role == "admin":
+        assert 'action="/reports/ebay/settings/rates"' not in client.get("/reports/ebay/settings").text
+
+
+# ---------------------------------------------------------------- the Finances API
+
+
+SALE = {"transactionId": "TX-1", "transactionType": "SALE", "transactionDate": "2026-09-10T10:00:00.000Z", "orderId": "O-111-1",
+        "buyer": {"username": "buyer_jane_99"}, "bookingEntry": "CREDIT",
+        "orderLineItems": [{"lineItemId": "L-111-1", "feeBasisAmount": {"value": "755.46", "currency": "GBP"},
+                            "marketplaceFees": [{"feeType": "FINAL_VALUE_FEE", "amount": {"value": "90.00", "currency": "GBP"}},
+                                                {"feeType": "FINAL_VALUE_FEE_FIXED_PER_ORDER", "amount": {"value": "0.30", "currency": "GBP"}},
+                                                {"feeType": "AD_FEE", "amount": {"value": "10.80", "currency": "GBP"}}]}]}
+CHARGE = {"transactionId": "TX-2", "transactionType": "NON_SALE_CHARGE", "feeType": "PROMOTED_LISTINGS_ADVANCED_FEE",
+          "transactionDate": "2026-09-12T00:00:00.000Z", "amount": {"value": "12.34", "currency": "GBP"}, "bookingEntry": "DEBIT",
+          "references": [{"referenceId": "222", "referenceType": "ITEM_ID"}]}
+
+
+def test_finances_keep_fees_and_ad_charges_never_buyer_details(db, configured):
+    a = account(db)
+    assert ebay_finances.store(db, a, SALE) == "fee" and ebay_finances.store(db, a, CHARGE) == "ad"
+    assert ebay_finances.store(db, a, {"transactionType": "PAYOUT", "transactionId": "P-1"}) is None
+    db.commit()
+    fee = db.scalar(select(EbayLineFee))
+    assert (fee.order_ref, fee.line_ref, fee.final_value_fee, fee.ad_fee) == ("O-111-1", "L-111-1", D("90.30"), D("10.80"))
+    assert json.loads(fee.fee_types) == {"AD_FEE": "10.80", "FINAL_VALUE_FEE": "90.00", "FINAL_VALUE_FEE_FIXED_PER_ORDER": "0.30"}
+    charge = db.scalar(select(EbayAdCharge))
+    assert (charge.amount, charge.item_id, charge.fee_type) == (D("12.34"), "222", "PROMOTED_LISTINGS_ADVANCED_FEE")
+    from .test_ebay_privacy import everything_stored
+    assert "buyer_jane_99" not in everything_stored(db)
+    # Read again: updated, not added twice.
+    ebay_finances.store(db, a, SALE)
+    db.commit()
+    assert len(db.scalars(select(EbayLineFee)).all()) == 1
+
+
+def test_an_account_without_the_finances_scope_is_skipped_not_broken(db, configured):
+    a = account(db)
+    a.scopes = "https://api.ebay.com/oauth/api_scope https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly"
+    db.commit()
+
+    class NoCalls:
+        account = a
+
+        def request(self, *args, **kwargs):
+            raise AssertionError("no call without the scope")
+    summary = {}
+    from types import SimpleNamespace
+    ebay_finances.sync(db, a, NoCalls(), SimpleNamespace(checkpoint=None, records=0, summary=None), summary)
+    assert summary["skipped"].startswith("Reconnect eBay") and a.status == "connected"
+    assert ebay.FINANCES_SCOPE in ebay.SCOPES.split()  # new connections ask for it
+
+
+def test_finances_are_read_from_the_finances_host(db, configured, monkeypatch):
+    a = account(db)
+    calls = []
+
+    class Response:
+        status_code = 200
+
+        def json(self):
+            return {"transactions": [SALE], "total": 1}
+    monkeypatch.setattr(ebay.requests, "request", lambda method, url, **kw: calls.append((method, url, kw.get("params"))) or Response())
+    client = ebay.Client(db, a)
+    found = list(ebay_finances.transactions(client, datetime(2026, 9, 1, tzinfo=UTC), datetime(2026, 9, 30, tzinfo=UTC)))
+    assert found == [SALE]
+    [(method, url, params)] = calls
+    assert method == "GET" and url == "https://apiz.sandbox.ebay.com/sell/finances/v1/transaction"
+    assert params["filter"] == "transactionDate:[2026-09-01T00:00:00.000Z..2026-09-30T00:00:00.000Z]"

@@ -180,7 +180,7 @@ def queue(request:Request,account_id:int,kind:str=Form(''),form_token:str=Form('
     account=db.scalar(select(EbayAccount).where(EbayAccount.id==account_id).with_for_update())
     if account is None:raise HTTPException(404)
     if kind=='backfill':kind='sales'  # Old forms resume automatically instead of restarting history.
-    if kind not in ('listings','sales'):raise HTTPException(400,'Choose listings or sales.')
+    if kind not in ('listings','sales','finances'):raise HTTPException(400,'Choose listings, sales or fees.')
     if account.status!='connected':raise HTTPException(400,'Reconnect the eBay account first.')
     if account.developer_key_hash and account.developer_key_hash!=service.key_hash(service.configuration(db)):
         raise HTTPException(400,'Developer keyset changed. Reconnect this eBay account before syncing.')

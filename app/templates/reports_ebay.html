@@ -1,0 +1,279 @@
+{% extends "base.html" %}
+{% from "_macros.html" import thumb %}
+{% from "_dates.html" import date_input %}
+{% block title %}eBay reports · {{ tabs[tab] }} · Homiely Insights{% endblock %}
+{% block content %}
+{% macro rate_fields(r, today) %}
+{% set input = "block w-full min-w-0 h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-base sm:text-sm" %}
+{% set label = "block text-xs font-medium text-slate-600 mb-1" %}
+<label class="block"><span class="{{ label }}">Carrier</span><input name="carrier" value="{{ r.carrier if r else '' }}" required maxlength="80" placeholder="Royal Mail" class="{{ input }}"></label>
+<label class="block"><span class="{{ label }}">Service</span><input name="service" value="{{ r.service if r else '' }}" required maxlength="120" placeholder="Tracked 48" class="{{ input }}"></label>
+<label class="block"><span class="{{ label }}">Parcel size</span><input name="parcel_size" value="{{ r.parcel_size if r else '' }}" maxlength="60" placeholder="Small parcel" class="{{ input }}"></label>
+<label class="block"><span class="{{ label }}">Max weight (kg)</span><input name="max_weight_kg" value="{{ r.max_weight_kg|plain if r and r.max_weight_kg is not none else '' }}" inputmode="decimal" class="{{ input }}"></label>
+<label class="block"><span class="{{ label }}">Max length (cm)</span><input name="max_length_cm" value="{{ r.max_length_cm|plain if r and r.max_length_cm is not none else '' }}" inputmode="decimal" class="{{ input }}"></label>
+<label class="block"><span class="{{ label }}">Max width (cm)</span><input name="max_width_cm" value="{{ r.max_width_cm|plain if r and r.max_width_cm is not none else '' }}" inputmode="decimal" class="{{ input }}"></label>
+<label class="block"><span class="{{ label }}">Max height (cm)</span><input name="max_height_cm" value="{{ r.max_height_cm|plain if r and r.max_height_cm is not none else '' }}" inputmode="decimal" class="{{ input }}"></label>
+<label class="block"><span class="{{ label }}">Price (£)</span><input name="price" value="{{ r.price|plain if r else '' }}" required inputmode="decimal" class="{{ input }}"></label>
+<label class="block"><span class="{{ label }}">VAT</span><select name="includes_vat" class="{{ input }}"><option value="yes" {{ 'selected' if not r or r.includes_vat }}>Price includes VAT</option><option value="no" {{ 'selected' if r and not r.includes_vat }}>Price excludes VAT</option></select></label>
+<label class="block"><span class="{{ label }}">Effective from</span>{{ date_input("effective_from", today.strftime('%d/%m/%Y'), input) }}</label>
+{% endmacro %}
+{% set input = "block w-full min-w-0 h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-base sm:text-sm" %}
+{% set label = "block text-xs font-medium text-slate-600 mb-1" %}
+{% macro money(value) -%}{%- if value is none -%}–{%- else -%}{{ '−' if value < 0 }}£{{ '{:,.2f}'.format(value|abs) }}{%- endif -%}{%- endmacro %}
+{% macro percent(value) -%}{%- if value is none -%}–{%- else -%}{{ '{:,.1f}'.format(value) }}%{%- endif -%}{%- endmacro %}
+{% macro signed(value, kind='money') -%}<span class="{{ 'text-emerald-700' if value is not none and value >= 0 else 'text-red-700' if value is not none }} font-medium" data-signed>{{ money(value) if kind == 'money' else percent(value) }}</span>{%- endmacro %}
+<h1 class="text-2xl font-semibold mb-1">eBay reports</h1>
+<p class="text-sm text-slate-500 mb-4">Profit from eBay sales, by master product. Reports open to super admins and admins.</p>
+<nav aria-label="eBay reports" class="-mx-4 px-4 sm:mx-0 sm:px-0 overflow-x-auto mb-5 border-b border-slate-200" data-report-tabs>
+  <div class="flex gap-1 min-w-max text-sm">
+    {% for slug, name in tabs.items() %}
+    <a href="/reports/ebay/{{ slug }}" {{ 'aria-current=page' if slug == tab }}
+       class="px-3 py-2.5 border-b-2 whitespace-nowrap {{ 'border-emerald-600 text-emerald-800 font-medium' if slug == tab else 'border-transparent text-slate-600 hover:text-slate-900' }}">{{ name }}</a>
+    {% endfor %}
+  </div>
+</nav>
+
+{% if tab == 'overview' %}
+<section class="rounded-xl bg-white border border-slate-200 p-6 text-center" data-coming-soon>
+  <p class="text-xs font-semibold uppercase tracking-wide text-emerald-700">Coming soon</p>
+  <h2 class="text-lg font-semibold mt-1">eBay overview</h2>
+  <p class="text-sm text-slate-600 mt-1">Sales, profit and ad spend at a glance. Meanwhile, see the Monthly report.</p>
+</section>
+
+{% elif tab == 'settings' %}
+{% set editor = can(me, 'reports.ebay.settings') %}
+<p class="text-sm text-slate-500 mb-4 max-w-3xl">Every change adds a new version from its effective date; the old one is kept (who and when). Reports use the version valid on each sale's date, so past months don't change when a price does.{% if not editor %} Only super admins change these.{% endif %}</p>
+
+<section class="rounded-xl bg-white border border-slate-200 p-4 mb-4" data-fee-setting>
+  <h2 class="font-semibold mb-1">eBay fee %</h2>
+  <p class="text-sm text-slate-600 mb-3">Used only when eBay's actual fee for a sale isn't available. Now: <strong class="font-medium" data-current-fee>{{ fee[0]|plain }}%</strong>{% if not fee[1] %} (the default){% else %} from {{ fee[1].effective_from|shortdate }}{% endif %}.</p>
+  {% if editor %}
+  <form method="post" action="/reports/ebay/settings/fee" class="flex flex-wrap items-end gap-3">
+    <input type="hidden" name="back" value="/reports/ebay/settings">
+    <label class="block w-28"><span class="{{ label }}">Fee %</span><input name="fee_percent" value="{{ fee[0]|plain }}" inputmode="decimal" class="{{ input }}"></label>
+    <label class="block w-40"><span class="{{ label }}">Effective from</span>{{ date_input("effective_from", today.strftime('%d/%m/%Y'), input) }}</label>
+    <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-9 text-sm hover:bg-emerald-700">Save</button>
+  </form>
+  {% endif %}
+  {% if history.fees %}
+  <details class="mt-3"><summary class="text-xs text-emerald-800 underline cursor-pointer">Fee % history</summary>
+    <ul class="text-xs text-slate-600 mt-2 grid gap-1" data-fee-history>{% for v in history.fees %}<li>{{ v.fee_percent|plain }}% from {{ v.effective_from|shortdate }} · {{ v.created_by }}, {{ v.created_at|localtime }}</li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+</section>
+
+<section class="rounded-xl bg-white border border-slate-200 p-4 mb-4" data-postage-rates>
+  <h2 class="font-semibold mb-3">Postage rates</h2>
+  {% if latest %}
+  <div class="overflow-x-auto -mx-4 sm:mx-0">
+  <table class="w-full text-sm tabular-nums min-w-[46rem]">
+    <thead class="text-xs text-slate-500 text-left"><tr>
+      <th class="py-2 px-2 font-medium">Carrier · service</th><th class="py-2 px-2 font-medium">Parcel size</th><th class="py-2 px-2 font-medium text-right">Max kg</th>
+      <th class="py-2 px-2 font-medium">Max L×W×H (cm)</th><th class="py-2 px-2 font-medium text-right">Price</th><th class="py-2 px-2 font-medium">VAT</th>
+      <th class="py-2 px-2 font-medium">From</th><th class="py-2 px-2"></th></tr></thead>
+    <tbody class="divide-y divide-slate-100">
+    {% for key, r in latest.items() %}
+      <tr data-rate="{{ key }}" class="{{ 'text-slate-400' if not r.active }}">
+        <td class="py-2 px-2">{{ r.carrier }} · {{ r.service }}{% if not r.active %} <span class="text-xs rounded-full bg-slate-100 px-2">Inactive</span>{% endif %}</td>
+        <td class="py-2 px-2">{{ r.parcel_size or '–' }}</td>
+        <td class="py-2 px-2 text-right">{{ r.max_weight_kg|plain if r.max_weight_kg is not none else '–' }}</td>
+        <td class="py-2 px-2">{% if r.max_length_cm is not none %}{{ r.max_length_cm|plain }}×{{ r.max_width_cm|plain }}×{{ r.max_height_cm|plain }}{% else %}–{% endif %}</td>
+        <td class="py-2 px-2 text-right">{{ money(r.price) }}</td>
+        <td class="py-2 px-2">{{ 'incl.' if r.includes_vat else 'excl.' }}</td>
+        <td class="py-2 px-2">{{ r.effective_from|shortdate }}</td>
+        <td class="py-2 px-2 text-right whitespace-nowrap">{% if editor %}<details class="inline-block text-left" data-menu><summary class="text-xs text-emerald-800 underline cursor-pointer list-none">Change</summary>
+          <form method="post" action="/reports/ebay/settings/rates/{{ key }}" class="absolute right-4 z-30 mt-1 w-80 max-w-[calc(100vw-2rem)] rounded-xl bg-white border border-slate-200 shadow-lg p-3 grid grid-cols-2 gap-2 text-left">
+            <input type="hidden" name="back" value="/reports/ebay/settings">
+            {{ rate_fields(r, today) }}
+            <button class="col-span-2 rounded-lg bg-emerald-600 text-white font-medium px-4 h-9 text-sm">Save as a new version</button>
+          </form></details>
+          {% if r.active %}<form method="post" action="/reports/ebay/settings/rates/{{ key }}/deactivate" class="inline" onsubmit="return confirm('Deactivate this rate from today? Earlier months keep it.')"><input type="hidden" name="back" value="/reports/ebay/settings"><input type="hidden" name="effective_from" value="{{ today.strftime('%d/%m/%Y') }}"><button class="ml-2 text-xs text-red-700 underline">Deactivate</button></form>{% endif %}
+        {% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}<p class="text-sm text-slate-500" data-no-rates>No postage rates yet.</p>{% endif %}
+  {% if editor %}
+  <details class="mt-4 rounded-lg border border-slate-200" {{ 'open' if not latest }}>
+    <summary class="px-3 py-2 text-sm font-medium cursor-pointer">Add a postage rate</summary>
+    <form method="post" action="/reports/ebay/settings/rates" class="p-3 grid grid-cols-2 sm:grid-cols-4 gap-2" data-add-rate>
+      <input type="hidden" name="back" value="/reports/ebay/settings">
+      {{ rate_fields(none, today) }}
+      <button class="col-span-2 sm:col-span-4 justify-self-start rounded-lg bg-emerald-600 text-white font-medium px-4 h-9 text-sm">Add rate</button>
+    </form>
+  </details>
+  {% endif %}
+  {% if history.rates %}
+  <details class="mt-3"><summary class="text-xs text-emerald-800 underline cursor-pointer">Every version</summary>
+    <ul class="text-xs text-slate-600 mt-2 grid gap-1" data-rate-history>{% for v in history.rates %}<li>{{ v.label }}: {{ money(v.price) }} {{ 'incl.' if v.includes_vat else 'excl.' }} VAT{{ ', inactive' if not v.active }} from {{ v.effective_from|shortdate }} · {{ v.created_by }}, {{ v.created_at|localtime }}</li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+</section>
+
+{% else %}
+{# ---------------- Monthly report ---------------- #}
+{% set costs_editor = can(me, 'reports.ebay.costs') %}
+<form method="get" action="/reports/ebay/monthly" data-auto-filters class="flex flex-wrap items-end gap-3 mb-4" data-monthly-filters>
+  <label class="block min-w-[12rem]"><span class="{{ label }}">Month</span>
+    <select name="month" class="{{ input }}">{% for m, text in months %}<option value="{{ m.strftime('%Y-%m') }}" {{ 'selected' if m == month }}>{{ text }}</option>{% endfor %}</select></label>
+  <fieldset class="block"><legend class="{{ label }}">VAT</legend>
+    <div class="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 text-sm">
+      {% for value, text in [('inc', 'Including VAT'), ('ex', 'Excluding VAT')] %}
+      <label class="px-3 h-8 inline-flex items-center rounded-md cursor-pointer text-slate-600 has-[:checked]:bg-emerald-600 has-[:checked]:text-white"><input type="radio" name="vat" value="{{ value }}" {{ 'checked' if vat == value }} class="sr-only">{{ text }}</label>
+      {% endfor %}
+    </div></fieldset>
+</form>
+
+<div data-results>
+<div class="flex flex-wrap justify-end gap-2 mb-3">
+  <a href="/reports/ebay/monthly/export.csv?{{ query }}" class="inline-flex items-center rounded-lg border border-slate-300 px-3 h-9 text-sm hover:bg-slate-50" data-export="csv">Export CSV</a>
+  <a href="/reports/ebay/monthly/export.xlsx?{{ query }}" class="inline-flex items-center rounded-lg border border-slate-300 px-3 h-9 text-sm hover:bg-slate-50" data-export="xlsx">Export Excel</a>
+</div>
+{% set totals = report.totals %}
+{% if report.note %}<p class="rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-sm p-3 mb-4">{{ report.note }}</p>{% endif %}
+<div class="grid gap-1 text-xs text-slate-500 mb-3" data-report-notes>
+  <p>Master products only: eBay sales (UK site) linked to a master product, {{ month.strftime('%B %Y') }}, net of cancellations and refunds. {{ 'Prices, fees, ads and postage include' if vat == 'inc' else 'Prices, fees, ads and postage exclude' }} UK VAT ({{ report.vat_rate|plain }}%); product costs are costs and don't change.</p>
+  {% if report.excluded_lines %}<p data-excluded>{{ report.excluded_lines|num }} unlinked eBay sale{{ 's' if report.excluded_lines != 1 }} ({{ report.excluded_units|num }} unit{{ 's' if report.excluded_units != 1 }}) left out: link their listings on <a href="/ebay?linked=no&status=" class="underline">Products → eBay products</a>.</p>{% endif %}
+  {% if report.not_tracked_units %}<p>{{ report.not_tracked_units|num }} unit{{ 's' if report.not_tracked_units != 1 }} on listings marked Not tracked left out.</p>{% endif %}
+  {% if not report.fees_available %}<p class="text-amber-800" data-fees-note>eBay's actual fees aren't available yet: the fee % setting ({{ default_fee[0]|plain }}%) is used. Reconnect eBay on Products → eBay products to include actual fees and ad charges.</p>{% endif %}
+  {% if report.shared_ads %}<p>{{ money(report.shared_ads) }} of advertising eBay doesn't tie to a listing is shared by revenue.</p>{% endif %}
+  {% if report.rows and report.complete_rows|length < report.rows|length %}<p class="text-amber-800" data-incomplete-note>{{ report.rows|length - report.complete_rows|length }} SKU{{ 's' if report.rows|length - report.complete_rows|length != 1 }} missing a product cost or postage: not in the totals ({{ report.all_units|num }} units, {{ money(report.all_revenue) }} revenue in all).</p>{% endif %}
+</div>
+
+{% if not report.rows %}
+<p class="rounded-xl bg-white border border-slate-200 p-6 text-center text-sm text-slate-500" data-empty>No eBay sales linked to a master product in {{ month.strftime('%B %Y') }}.</p>
+{% else %}
+<div class="rounded-xl bg-white border border-slate-200 overflow-x-auto">
+<table class="w-full text-sm tabular-nums min-w-[78rem]" data-monthly-report>
+  <thead class="bg-slate-50 text-xs text-slate-600 text-left"><tr>
+    <th class="px-3 py-2 font-medium">Product</th>
+    <th class="px-2 py-2 font-medium text-right">Product cost</th><th class="px-2 py-2 font-medium text-right">eBay fee</th>
+    <th class="px-2 py-2 font-medium text-right">Ad / unit</th><th class="px-2 py-2 font-medium">Postage</th>
+    <th class="px-2 py-2 font-medium text-right">Total cost / item</th><th class="px-2 py-2 font-medium text-right">Selling price</th>
+    <th class="px-2 py-2 font-medium text-right">Profit / item</th><th class="px-2 py-2 font-medium text-right">Profit %</th>
+    <th class="px-2 py-2 font-medium text-right">Units</th><th class="px-2 py-2 font-medium text-right">Revenue</th>
+    <th class="px-2 py-2 font-medium text-right">Total cost</th><th class="px-2 py-2 font-medium text-right">Net</th>
+    <th class="px-2 py-2 font-medium text-right">Net %</th><th class="px-2 py-2"></th>
+  </tr></thead>
+  {% for row in report.rows %}{% set t = row.total %}{% set p = row.product %}{% set unit_cost = t.per_unit(t.total_cost) %}
+  <tbody class="border-t border-slate-100" data-sku-row="{{ p.master_sku }}">
+    <tr class="align-top">
+      <td class="px-3 py-2"><div class="flex items-center gap-2 min-w-0">
+        {% if row.points|length > 1 %}<button type="button" class="text-slate-400" aria-expanded="false" data-toggle-prices="prices-{{ p.id }}" aria-label="Show the selling prices">▸</button>{% else %}<span class="w-3"></span>{% endif %}
+        {{ thumb(p.display_image, "w-9 h-9") }}<span class="min-w-0"><a href="/catalogue/{{ p.id }}" class="block font-mono text-xs font-medium hover:underline">{{ p.master_sku }}</a><span class="block text-xs text-slate-500 truncate max-w-[12rem]">{{ p.name }}</span></span></div></td>
+      <td class="px-2 py-2 text-right" data-product-cost>
+        {% if row.missing_cost %}
+          {% if costs_editor %}<form method="post" action="/reports/ebay/product-cost" class="flex items-center gap-1 justify-end" data-cost-form><input type="hidden" name="back" value="/reports/ebay/monthly?{{ query }}"><input type="hidden" name="product_id" value="{{ p.id }}"><input type="hidden" name="effective_from" value="{{ month.strftime('%d/%m/%Y') }}"><input name="unit_cost" placeholder="£" inputmode="decimal" aria-label="Product cost for {{ p.master_sku }} (£)" class="w-20 h-8 rounded-lg border border-amber-400 bg-amber-50 px-2 text-sm text-right"><button class="text-xs text-emerald-800 underline">Save</button></form>
+          {% else %}<span class="text-amber-800">Missing</span>{% endif %}
+        {% else %}{{ money(t.per_unit(t.product_cost)) }}{% endif %}</td>
+      <td class="px-2 py-2 text-right">{{ money(t.per_unit(t.fee)) }}<span class="block text-[11px] text-slate-400">{{ fee_source(row) }}</span></td>
+      <td class="px-2 py-2 text-right">{{ money(t.per_unit(t.ad)) }}</td>
+      <td class="px-2 py-2" data-postage>
+        {% if costs_editor and rates %}
+        <form method="post" action="/reports/ebay/postage" class="grid gap-0.5" data-postage-form><input type="hidden" name="back" value="/reports/ebay/monthly?{{ query }}"><input type="hidden" name="product_id" value="{{ p.id }}"><input type="hidden" name="effective_from" value="{{ (today if row.current_rate_key else month).strftime('%d/%m/%Y') }}">
+          <select name="rate_key" onchange="this.form.requestSubmit()" aria-label="Postage rate for {{ p.master_sku }}" class="h-8 max-w-[12rem] rounded-lg border {{ 'border-amber-400 bg-amber-50' if row.missing_postage else 'border-slate-300 bg-white' }} px-1.5 text-xs">
+            <option value="">{{ 'Choose a rate…' if row.missing_postage else 'Keep' }}</option>
+            {% for r in rates %}<option value="{{ r.rate_key }}" {{ 'selected' if r.rate_key == row.current_rate_key }}>{{ r.label }} · {{ money(r.price) }}{{ ' (suggested)' if row.suggested and r.rate_key == row.suggested.rate_key }}</option>{% endfor %}
+          </select><noscript><button class="text-xs underline">Save</button></noscript></form>
+        {% elif row.missing_postage %}<span class="text-amber-800 text-xs">Missing{% if not rates %}: add postage rates in Settings{% endif %}</span>{% endif %}
+        {% if not row.missing_postage %}<span class="block text-xs text-slate-600 mt-0.5">{{ money(t.per_unit(t.postage)) }}</span>{% endif %}</td>
+      <td class="px-2 py-2 text-right font-medium">{{ money(unit_cost) if row.complete else '–' }}</td>
+      <td class="px-2 py-2 text-right">{{ money(t.price) }}{% if row.points|length > 1 %}<span class="block text-[11px] text-slate-400">average</span>{% endif %}</td>
+      <td class="px-2 py-2 text-right">{{ signed(t.price - unit_cost) if row.complete else '–' }}</td>
+      <td class="px-2 py-2 text-right">{{ signed((t.price - unit_cost) / t.price * 100, 'percent') if row.complete and t.price else '–' }}</td>
+      <td class="px-2 py-2 text-right">{{ t.units|num }}</td>
+      <td class="px-2 py-2 text-right">{{ money(t.revenue) }}</td>
+      <td class="px-2 py-2 text-right">{{ money(t.total_cost) if row.complete else '–' }}</td>
+      <td class="px-2 py-2 text-right" data-net>{{ signed(t.net) if row.complete else '–' }}</td>
+      <td class="px-2 py-2 text-right">{{ signed(t.net_percent, 'percent') if row.complete else '–' }}</td>
+      <td class="px-2 py-2 text-right"><button type="button" class="text-xs text-emerald-800 underline" data-open-breakdown="breakdown-{{ p.id }}">Breakdown</button></td>
+    </tr>
+    {% for point in row.sorted_points %}{% set pc = point.per_unit(point.total_cost) %}
+    <tr class="text-xs text-slate-600 bg-slate-50/60" data-price-point="{{ p.master_sku }}@{{ point.price }}" {{ 'hidden' if row.points|length > 1 }} data-prices="prices-{{ p.id }}">
+      <td class="px-3 py-1.5 pl-14">£{{ '{:,.2f}'.format(point.price) }} × {{ point.units|num }} unit{{ 's' if point.units != 1 }}</td>
+      <td class="px-2 py-1.5 text-right">{{ money(point.per_unit(point.product_cost)) if row.complete else '–' }}</td>
+      <td class="px-2 py-1.5 text-right">{{ money(point.per_unit(point.fee)) }}</td>
+      <td class="px-2 py-1.5 text-right">{{ money(point.per_unit(point.ad)) }}</td>
+      <td class="px-2 py-1.5">{{ money(point.per_unit(point.postage)) if row.complete else '–' }}</td>
+      <td class="px-2 py-1.5 text-right">{{ money(pc) if row.complete else '–' }}</td>
+      <td class="px-2 py-1.5 text-right">{{ money(point.price) }}</td>
+      <td class="px-2 py-1.5 text-right">{{ signed(point.price - pc) if row.complete else '–' }}</td>
+      <td class="px-2 py-1.5 text-right">{{ signed((point.price - pc) / point.price * 100, 'percent') if row.complete and point.price else '–' }}</td>
+      <td class="px-2 py-1.5 text-right">{{ point.units|num }}</td>
+      <td class="px-2 py-1.5 text-right">{{ money(point.revenue) }}</td>
+      <td class="px-2 py-1.5 text-right">{{ money(point.total_cost) if row.complete else '–' }}</td>
+      <td class="px-2 py-1.5 text-right">{{ signed(point.net) if row.complete else '–' }}</td>
+      <td class="px-2 py-1.5 text-right">{{ signed(point.net_percent, 'percent') if row.complete else '–' }}</td>
+      <td></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+  {% endfor %}
+  {% set tc = totals.per_unit(totals.total_cost) %}
+  <tfoot class="border-t-2 border-slate-300 bg-slate-50 font-semibold" data-totals>
+    <tr>
+      <td class="px-3 py-2">Total{% if report.complete_rows|length < report.rows|length %} <span class="font-normal text-xs text-slate-500">({{ report.complete_rows|length }} of {{ report.rows|length }} SKUs)</span>{% endif %}</td>
+      <td class="px-2 py-2 text-right">{{ money(totals.per_unit(totals.product_cost)) }}</td>
+      <td class="px-2 py-2 text-right">{{ money(totals.per_unit(totals.fee)) }}</td>
+      <td class="px-2 py-2 text-right">{{ money(totals.per_unit(totals.ad)) }}</td>
+      <td class="px-2 py-2">{{ money(totals.per_unit(totals.postage)) }}</td>
+      <td class="px-2 py-2 text-right">{{ money(tc) }}</td>
+      <td class="px-2 py-2 text-right">{{ money(totals.price) }}</td>
+      <td class="px-2 py-2 text-right">{{ signed(totals.price - tc) if tc is not none else '–' }}</td>
+      <td class="px-2 py-2 text-right">{{ signed((totals.price - tc) / totals.price * 100, 'percent') if tc is not none and totals.price else '–' }}</td>
+      <td class="px-2 py-2 text-right">{{ totals.units|num }}</td>
+      <td class="px-2 py-2 text-right">{{ money(totals.revenue) }}</td>
+      <td class="px-2 py-2 text-right">{{ money(totals.total_cost) }}</td>
+      <td class="px-2 py-2 text-right" data-total-net>{{ signed(totals.net) }}</td>
+      <td class="px-2 py-2 text-right">{{ signed(totals.net_percent, 'percent') }}</td>
+      <td></td>
+    </tr>
+  </tfoot>
+</table>
+</div>
+
+{# ---------------- Breakdowns: exactly how each cost was worked out ---------------- #}
+{% for row in report.rows %}{% set p = row.product %}{% set t = row.total %}
+<dialog id="breakdown-{{ p.id }}" class="rounded-xl border border-slate-200 p-0 w-[min(42rem,calc(100vw-2rem))] backdrop:bg-slate-900/40" data-breakdown>
+  <div class="p-4 sm:p-5 text-sm">
+    <div class="flex items-start justify-between gap-3 mb-3"><h2 class="text-lg font-semibold break-all">{{ p.master_sku }} · {{ month.strftime('%B %Y') }}</h2>
+      <form method="dialog"><button class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" aria-label="Close">✕</button></form></div>
+    <dl class="grid gap-3">
+      <div><dt class="font-medium">Product cost</dt><dd class="text-slate-600">{% if row.cost_sources %}<ul class="list-disc pl-5">{% for source, units in row.cost_sources.items() %}<li>{{ source }} · {{ units|num }} unit{{ 's' if units != 1 }}</li>{% endfor %}</ul>{% endif %}{% if row.missing_cost %}<p class="text-amber-800">Missing for some sales: no Private UK landed cost and no cost entered for their date.</p>{% endif %}</dd></div>
+      <div><dt class="font-medium">eBay fee</dt><dd class="text-slate-600">
+        {% if row.fee_sources.actual %}<p>Actual (eBay Finances): {{ row.fee_sources.actual|num }} unit{{ 's' if row.fee_sources.actual != 1 }}.</p>{% endif %}
+        {% if row.fee_sources.percent %}<p>Fee % setting × selling price: {{ row.fee_sources.percent|num }} unit{{ 's' if row.fee_sources.percent != 1 }}{% for percent, since in row.percent_versions %} · {{ percent|plain }}%{{ ' (version from ' ~ since.strftime('%d/%m/%Y') ~ ')' if since else ' (the default)' }}{% endfor %}.</p>{% endif %}
+        <p>{{ money(t.fee) }} in all, {{ money(t.per_unit(t.fee)) }} per unit.</p></dd></div>
+      <div><dt class="font-medium">Postage</dt><dd class="text-slate-600">{% if row.postage_sources %}<ul class="list-disc pl-5">{% for source, units in row.postage_sources.items() %}<li>{{ source }} · {{ units|num }} unit{{ 's' if units != 1 }}</li>{% endfor %}</ul>{% endif %}{% if row.missing_postage %}<p class="text-amber-800">Missing for some sales: no postage rate chosen for their date.</p>{% endif %}</dd></div>
+      <div><dt class="font-medium">Ad cost</dt><dd class="text-slate-600" data-ad-method>
+        <p>Method: {{ row.ad_method }}.</p>
+        <ul class="list-disc pl-5">
+          <li>Promoted Listings Standard on these sales: {{ money(row.ad_pls) }}</li>
+          <li>Charges eBay ties to this listing: {{ money(row.ad_item) }}</li>
+          <li>Share of charges not tied to a listing{% if report.shared_ads and report.all_revenue %} ({{ percent(row.revenue / report.all_revenue * 100) }} of the month's revenue){% endif %}: {{ money(row.ad_shared) }}</li>
+        </ul>
+        <p>{{ money(t.ad) }} in all, {{ money(t.per_unit(t.ad)) }} per unit.</p></dd></div>
+      <div><dt class="font-medium">VAT</dt><dd class="text-slate-600">{{ 'Including' if vat == 'inc' else 'Excluding' }} UK VAT ({{ report.vat_rate|plain }}%) on prices, fees, ads and postage.</dd></div>
+    </dl>
+  </div>
+</dialog>
+{% endfor %}
+{% endif %}
+</div>
+<script>
+// One listener for the page (the report is swapped in place when the month or VAT changes).
+document.addEventListener("click", (event) => {
+  const opener = event.target.closest("[data-open-breakdown]");
+  if (opener) { document.getElementById(opener.dataset.openBreakdown).showModal(); return; }
+  const toggle = event.target.closest("[data-toggle-prices]");
+  if (!toggle) return;
+  const open = toggle.getAttribute("aria-expanded") !== "true";
+  toggle.setAttribute("aria-expanded", open);
+  toggle.textContent = open ? "▾" : "▸";
+  document.querySelectorAll('[data-prices="' + toggle.dataset.togglePrices + '"]').forEach((row) => { row.hidden = !open; });
+});
+</script>
+{% endif %}
+{% endblock %}

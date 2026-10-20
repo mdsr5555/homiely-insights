@@ -1,8 +1,8 @@
 """eBay integration data is independent of Amazon and physical inventory."""
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, CheckConstraint, Index
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, CheckConstraint, Index
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models import Base
 if TYPE_CHECKING:
@@ -36,6 +36,9 @@ class EbayAccount(Base):
     sales_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     coverage_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     coverage_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Fees and ad charges (Finances API, needs the sell.finances scope): read up to here.
+    finances_through: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finances_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 class EbayListing(Base):
     __tablename__ = 'ebay_listings'
@@ -135,3 +138,97 @@ class EbayIdentityArchive(Base):
     snapshot: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
+
+# ---------------------------------------------------------------- eBay reports (services/ebay_reports.py)
+# Versioned: a change never edits a row, it adds a new version with an effective-from date (who
+# and when kept), and reports use the version valid on each sale's date, so past months don't
+# change when a price does.
+
+class EbayLineFee(Base):
+    """The fees eBay actually charged for one order line (Finances API, a SALE transaction):
+    final value fee (and other selling fees), and Promoted Listings Standard ad fee. Amounts and
+    references only: never anything about the buyer."""
+    __tablename__ = 'ebay_line_fees'
+    __table_args__ = (UniqueConstraint('account_id', 'order_ref', 'line_ref', name='uq_ebay_line_fee'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey('ebay_accounts.id'), index=True)
+    order_ref: Mapped[str] = mapped_column(String(100))  # eBay order ID
+    line_ref: Mapped[str] = mapped_column(String(100))  # eBay line item ID
+    transaction_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    final_value_fee: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal('0'))
+    ad_fee: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal('0'))
+    currency: Mapped[str] = mapped_column(String(3), default='GBP')
+    fee_types: Mapped[str] = mapped_column(Text, default='{}')  # {fee type: amount}, for the Breakdown
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class EbayAdCharge(Base):
+    """An advertising charge eBay doesn't tie to a sold item (a NON_SALE_CHARGE, e.g. Promoted
+    Listings Advanced cost per click), with the listing it names when it names one."""
+    __tablename__ = 'ebay_ad_charges'
+    __table_args__ = (UniqueConstraint('account_id', 'transaction_ref', name='uq_ebay_ad_charge'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey('ebay_accounts.id'), index=True)
+    transaction_ref: Mapped[str] = mapped_column(String(100))
+    charge_date: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))  # a credit is negative
+    currency: Mapped[str] = mapped_column(String(3), default='GBP')
+    fee_type: Mapped[str] = mapped_column(String(80), default='')
+    item_id: Mapped[str | None] = mapped_column(String(100))  # the listing, when eBay names one
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class EbayPostageRate(Base):
+    """One version of a postage rate; `rate_key` is the rate across its versions."""
+    __tablename__ = 'ebay_postage_rates'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    rate_key: Mapped[int] = mapped_column(Integer, index=True)
+    carrier: Mapped[str] = mapped_column(String(80))
+    service: Mapped[str] = mapped_column(String(120))
+    parcel_size: Mapped[str] = mapped_column(String(60), default='')
+    max_weight_kg: Mapped[Decimal | None] = mapped_column(Numeric(8, 3))
+    max_length_cm: Mapped[Decimal | None] = mapped_column(Numeric(7, 1))
+    max_width_cm: Mapped[Decimal | None] = mapped_column(Numeric(7, 1))
+    max_height_cm: Mapped[Decimal | None] = mapped_column(Numeric(7, 1))
+    price: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    includes_vat: Mapped[bool] = mapped_column(Boolean, default=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    effective_from: Mapped[date] = mapped_column(Date)
+    created_by: Mapped[str] = mapped_column(String(320), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+    @property
+    def label(self) -> str:
+        return " · ".join(x for x in (self.carrier, self.service, self.parcel_size) if x)
+
+
+class EbayFeeSetting(Base):
+    """One version of the eBay fee % (used only when eBay's actual fee isn't available)."""
+    __tablename__ = 'ebay_fee_settings'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fee_percent: Mapped[Decimal] = mapped_column(Numeric(5, 2))
+    effective_from: Mapped[date] = mapped_column(Date)
+    created_by: Mapped[str] = mapped_column(String(320), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class EbayProductPostage(Base):
+    """Which postage rate a master product goes by, from a date."""
+    __tablename__ = 'ebay_product_postage'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey('product_variants.id'), index=True)
+    rate_key: Mapped[int] = mapped_column(Integer)
+    effective_from: Mapped[date] = mapped_column(Date)
+    created_by: Mapped[str] = mapped_column(String(320), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class EbayProductCost(Base):
+    """A product cost entered for the eBay report, when there's no Private UK landed cost."""
+    __tablename__ = 'ebay_product_costs'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey('product_variants.id'), index=True)
+    unit_cost_gbp: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    effective_from: Mapped[date] = mapped_column(Date)
+    created_by: Mapped[str] = mapped_column(String(320), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

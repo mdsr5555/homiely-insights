@@ -329,6 +329,165 @@ def import_costs(request: Request, document: UploadFile = File(...), db: Session
     return RedirectResponse("/reports/product-costs", status_code=303)
 
 
+# ---------------------------------------------------------------- eBay reports (services/ebay_reports.py)
+
+EBAY_TABS = {"overview": "Overview", "monthly": "Monthly report", "settings": "Settings"}
+
+
+def _ebay_back(form, fallback="/reports/ebay/monthly") -> str:
+    back = str(form.get("back") or "")
+    return back if back.startswith("/reports/ebay") else fallback
+
+
+@router.get("/ebay")
+def ebay_home(user: User = Depends(require("reports.ebay.view"))):
+    return RedirectResponse("/reports/ebay/monthly", status_code=303)
+
+
+@router.get("/ebay/overview")
+def ebay_overview(request: Request, user: User = Depends(require("reports.ebay.view"))):
+    return templates.TemplateResponse(request, "reports_ebay.html", {"tab": "overview", "tabs": EBAY_TABS})
+
+
+@router.get("/ebay/monthly")
+def ebay_monthly(request: Request, month: str = "", vat: str = "inc", db: Session = Depends(get_db),
+                 user: User = Depends(require("reports.ebay.view"))):
+    from app.services import ebay_reports
+    today = local_today()
+    chosen = ebay_reports.parse_month(month, today)
+    report = ebay_reports.monthly(db, chosen, vat)
+    settings = ebay_reports.Settings(db)
+    return templates.TemplateResponse(request, "reports_ebay.html", {
+        "tab": "monthly", "tabs": EBAY_TABS, "report": report, "months": ebay_reports.month_options(today),
+        "month": chosen, "vat": report.vat, "rates": settings.current_rates(today), "today": today,
+        "query": urlencode({"month": chosen.strftime("%Y-%m"), "vat": report.vat}), "fee_source": ebay_reports.fee_source,
+        "default_fee": settings.fee_percent(today),
+    })
+
+
+@router.get("/ebay/monthly/export.{kind}")
+def ebay_monthly_export(kind: str, month: str = "", vat: str = "inc", db: Session = Depends(get_db),
+                        user: User = Depends(require("reports.ebay.view"))):
+    from app.services import ebay_reports
+    if kind not in ("csv", "xlsx"):
+        raise HTTPException(status_code=404)
+    chosen = ebay_reports.parse_month(month, local_today())
+    report = ebay_reports.monthly(db, chosen, vat)
+    rows = ebay_reports.export_rows(report)
+    name = f"ebay-monthly-{chosen:%Y-%m}-{'incl' if report.vat == 'inc' else 'excl'}-vat"
+    headers = [label for _, label in ebay_reports.COLUMNS]
+    keys = [key for key, _ in ebay_reports.COLUMNS]
+    if kind == "csv":
+        out = io.StringIO()
+        writer = csv.writer(out)
+        writer.writerow(headers)
+        for row in rows:
+            writer.writerow(["" if row[k] is None else row[k] for k in keys])
+        return Response(out.getvalue(), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{name}.csv"'})
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    book = Workbook()
+    sheet = book.active
+    sheet.title = chosen.strftime("%b %Y")
+    sheet.append(headers)
+    for cell in sheet[1]:
+        cell.font = Font(bold=True)
+    for row in rows:
+        sheet.append([float(row[k]) if isinstance(row[k], Decimal) else row[k] for k in keys])
+        if not row["sku"].startswith("  "):
+            for cell in sheet[sheet.max_row]:
+                cell.font = Font(bold=True)
+    out = io.BytesIO()
+    book.save(out)
+    return Response(out.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{name}.xlsx"'})
+
+
+@router.get("/ebay/settings")
+def ebay_settings(request: Request, db: Session = Depends(get_db), user: User = Depends(require("reports.ebay.view"))):
+    from app.services import ebay_reports
+    today = local_today()
+    settings = ebay_reports.Settings(db)
+    keys = sorted(settings.rates)
+    latest = {key: max(settings.rates[key], key=lambda r: (r.effective_from, r.id)) for key in keys}
+    return templates.TemplateResponse(request, "reports_ebay.html", {
+        "tab": "settings", "tabs": EBAY_TABS, "today": today, "latest": latest, "history": ebay_reports.history(db),
+        "fee": settings.fee_percent(today), "default_fee": ebay_reports.DEFAULT_FEE_PERCENT,
+    })
+
+
+async def _ebay_change(request: Request, db: Session, change, done: str, fallback: str):
+    from app.services import ebay_reports
+    form = await request.form()
+    try:
+        change(form)
+    except ebay_reports.ReportError as exc:
+        db.rollback()
+        flash(request, f"{exc} Nothing was saved.", "error")
+        return RedirectResponse(_ebay_back(form, fallback), status_code=303)
+    db.commit()
+    flash(request, done)
+    return RedirectResponse(_ebay_back(form, fallback), status_code=303)
+
+
+@router.post("/ebay/settings/rates")
+async def ebay_add_rate(request: Request, db: Session = Depends(get_db), user: User = Depends(require("reports.ebay.settings"))):
+    from app.services import ebay_reports
+    return await _ebay_change(request, db, lambda form: ebay_reports.add_rate(db, dict(form), user),
+                              "Postage rate added.", "/reports/ebay/settings")
+
+
+@router.post("/ebay/settings/rates/{key}")
+async def ebay_change_rate(key: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("reports.ebay.settings"))):
+    from app.services import ebay_reports
+    return await _ebay_change(request, db, lambda form: ebay_reports.change_rate(db, key, dict(form), user),
+                              "Postage rate changed: a new version from its date (the old one is kept).", "/reports/ebay/settings")
+
+
+@router.post("/ebay/settings/rates/{key}/deactivate")
+async def ebay_deactivate_rate(key: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("reports.ebay.settings"))):
+    from app.services import ebay_reports
+    return await _ebay_change(request, db, lambda form: ebay_reports.deactivate_rate(db, key, form.get("effective_from"), user),
+                              "Postage rate deactivated from its date (earlier months keep it).", "/reports/ebay/settings")
+
+
+@router.post("/ebay/settings/fee")
+async def ebay_fee(request: Request, db: Session = Depends(get_db), user: User = Depends(require("reports.ebay.settings"))):
+    from app.services import ebay_reports
+    return await _ebay_change(request, db, lambda form: ebay_reports.set_fee_percent(db, form.get("fee_percent"), form.get("effective_from"), user),
+                              "eBay fee % saved: a new version from its date.", "/reports/ebay/settings")
+
+
+def _product(db: Session, form) -> ProductVariant:
+    from app.services import ebay_reports
+    raw = str(form.get("product_id") or "")
+    product = db.get(ProductVariant, int(raw)) if raw.isdigit() else None
+    if product is None:
+        raise ebay_reports.ReportError("That product doesn't exist.")
+    return product
+
+
+@router.post("/ebay/product-cost")
+async def ebay_product_cost(request: Request, db: Session = Depends(get_db), user: User = Depends(require("reports.ebay.costs"))):
+    from app.services import ebay_reports
+    return await _ebay_change(request, db, lambda form: ebay_reports.set_product_cost(db, _product(db, form), form.get("unit_cost"),
+                                                                                    form.get("effective_from"), user),
+                              "Product cost saved.", "/reports/ebay/monthly")
+
+
+@router.post("/ebay/postage")
+async def ebay_product_postage(request: Request, db: Session = Depends(get_db), user: User = Depends(require("reports.ebay.costs"))):
+    from app.services import ebay_reports
+
+    def change(form):
+        raw = str(form.get("rate_key") or "")
+        if not raw.isdigit():
+            raise ebay_reports.ReportError("Choose a postage rate.")
+        ebay_reports.set_product_postage(db, _product(db, form), int(raw), form.get("effective_from"), user)
+    return await _ebay_change(request, db, change, "Postage rate saved for this product.", "/reports/ebay/monthly")
+
+
 # Last: "/{channel}" would otherwise catch /reports/product-costs.
 @router.get("/{channel}")
 def channel_reports(channel: str, request: Request):

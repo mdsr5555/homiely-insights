@@ -57,7 +57,7 @@ MATRIX = {
     "orders.status_backward": {S}, "orders.status_override": {S}, "orders.delete": {S},
     "shipments.create": {S, A, M}, "shipments.edit": {S, A, M}, "shipments.receive": {S, A, M},
     "shipments.remove_attachments": {S, A}, "shipments.cancel": {S, A}, "shipments.delete": {S},
-    "returns.view": {S, A}, "reports.pl.view": {S, A}, "product_costs.edit": {S, A}, "storage_costs.edit": {S, A},
+    "returns.view": {S, A}, "reports.pl.view": {S, A}, "reports.ebay.view": {S, A}, "reports.ebay.settings": {S}, "reports.ebay.costs": {S, A}, "product_costs.edit": {S, A}, "storage_costs.edit": {S, A},
     "suppliers.edit": {S, A, M}, "suppliers.deactivate": {S, A}, "suppliers.delete": {S},
     "tags.view": {S, A, M}, "tags.edit": {S, A, M}, "tags.delete": {S},
     "templates.view": {S, A}, "templates.edit": {S},

@@ -21,7 +21,11 @@ from app.services.ebay_privacy import strip_order
 
 log = logging.getLogger(__name__)
 INVENTORY_SCOPE = 'https://api.ebay.com/oauth/api_scope/sell.inventory.readonly'
-SCOPES = 'https://api.ebay.com/oauth/api_scope https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly '+INVENTORY_SCOPE
+# sell.finances: the fees eBay actually charged, for Reports -> eBay reports (read-only GETs;
+# eBay has no read-only variant of this scope). Accounts connected before it was added keep
+# working; their fees wait until they're reconnected (services/ebay_finances.py).
+FINANCES_SCOPE = 'https://api.ebay.com/oauth/api_scope/sell.finances'
+SCOPES = 'https://api.ebay.com/oauth/api_scope https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly '+INVENTORY_SCOPE+' '+FINANCES_SCOPE
 NS = {'e':'urn:ebay:apis:eBLBaseComponents'}
 OAUTH_ERROR_CODES = {'invalid_request','invalid_client','invalid_grant','unauthorized_client',
     'unsupported_grant_type','invalid_scope','access_denied','server_error','temporarily_unavailable',
@@ -184,13 +188,14 @@ class Client:
     def request(self, method, path, **kwargs):
         # Paths are local constants; pagination never follows an API-supplied URL.
         headers=kwargs.pop('headers',{})
+        api_host=kwargs.pop('api_host',None) or host(self.account.environment)  # the Finances API: apiz.
         for attempt in range(self.attempts):
             api_calls.count('ebay')
             token=access_token(self.db,self.account)
             if 'X-EBAY-API-IAF-TOKEN' in headers:
                 headers['X-EBAY-API-IAF-TOKEN']=token
             try:
-                response=requests.request(method,'https://'+host(self.account.environment)+path,
+                response=requests.request(method,'https://'+api_host+path,
                     headers={**headers,'Authorization':'Bearer '+token},timeout=45,**kwargs)
             except requests.RequestException:
                 if attempt==self.attempts-1:raise EbayError('eBay network or timeout failure. Please retry.') from None
@@ -570,6 +575,9 @@ def sync(db, run, client=None):
             ebay_links.consolidate(db,apply=True)  # catalogue links waiting for this listing
             rehome_placeholders(db)  # sales on placeholders that a variation's SKU now explains
             account.listings_synced_at=now
+        elif run.kind=='finances':
+            from app.services import ebay_finances
+            ebay_finances.sync(db,account,client,run,summary)
         elif run.kind==RESYNC:
             # Re-read recent orders by creation date (e.g. after a matching fix) so their lines
             # land on the right variation. Coverage isn't changed; resumes from its checkpoint.
