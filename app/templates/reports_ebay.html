@@ -11,7 +11,8 @@
 <label class="block"><span class="{{ label }}">Carrier</span><input name="carrier" value="{{ r.carrier if r else '' }}" required maxlength="80" placeholder="Royal Mail" class="{{ input }}"></label>
 <label class="block"><span class="{{ label }}">Service</span><input name="service" value="{{ r.service if r else '' }}" required maxlength="120" placeholder="Tracked 48" class="{{ input }}"></label>
 <label class="block"><span class="{{ label }}">Parcel size</span><input name="parcel_size" value="{{ r.parcel_size if r else '' }}" maxlength="60" placeholder="Small parcel" class="{{ input }}"></label>
-<label class="block"><span class="{{ label }}">Max weight (kg)</span><input name="max_weight_kg" value="{{ r.max_weight_kg|plain if r and r.max_weight_kg is not none else '' }}" inputmode="decimal" class="{{ input }}"></label>
+<label class="block"><span class="{{ label }}">Min weight (kg, included)</span><input name="min_weight_kg" value="{{ r.min_weight_kg|plain if r and r.min_weight_kg is not none else '' }}" inputmode="decimal" placeholder="0" class="{{ input }}"></label>
+<label class="block"><span class="{{ label }}">Max weight (kg, excluded)</span><input name="max_weight_kg" value="{{ r.max_weight_kg|plain if r and r.max_weight_kg is not none else '' }}" inputmode="decimal" class="{{ input }}"></label>
 <label class="block"><span class="{{ label }}">Max length (cm)</span><input name="max_length_cm" value="{{ r.max_length_cm|plain if r and r.max_length_cm is not none else '' }}" inputmode="decimal" class="{{ input }}"></label>
 <label class="block"><span class="{{ label }}">Max width (cm)</span><input name="max_width_cm" value="{{ r.max_width_cm|plain if r and r.max_width_cm is not none else '' }}" inputmode="decimal" class="{{ input }}"></label>
 <label class="block"><span class="{{ label }}">Max height (cm)</span><input name="max_height_cm" value="{{ r.max_height_cm|plain if r and r.max_height_cm is not none else '' }}" inputmode="decimal" class="{{ input }}"></label>
@@ -65,12 +66,14 @@
 </section>
 
 <section class="rounded-xl bg-white border border-slate-200 p-4 mb-4" data-postage-rates>
-  <h2 class="font-semibold mb-3">Postage rates</h2>
+  <h2 class="font-semibold mb-1">Postage rates</h2>
+  <p class="text-xs text-slate-500 mb-3">Each eBay order is one parcel: its weight (units × each master product's weight) picks the rate whose band fits, from the minimum (included) up to the maximum (excluded), and whose maximum size fits.</p>
+  {% if band_issues %}<ul class="mb-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs p-3 grid gap-1 list-disc pl-6" data-band-issues>{% for issue in band_issues %}<li>{{ issue }}</li>{% endfor %}</ul>{% endif %}
   {% if latest %}
   <div class="overflow-x-auto -mx-4 sm:mx-0">
   <table class="w-full text-sm tabular-nums min-w-[46rem]">
     <thead class="text-xs text-slate-500 text-left"><tr>
-      <th class="py-2 px-2 font-medium">Carrier · service</th><th class="py-2 px-2 font-medium">Parcel size</th><th class="py-2 px-2 font-medium text-right">Max kg</th>
+      <th class="py-2 px-2 font-medium">Carrier · service</th><th class="py-2 px-2 font-medium">Parcel size</th><th class="py-2 px-2 font-medium text-right">Weight band (kg)</th>
       <th class="py-2 px-2 font-medium">Max L×W×H (cm)</th><th class="py-2 px-2 font-medium text-right">Price</th><th class="py-2 px-2 font-medium">VAT</th>
       <th class="py-2 px-2 font-medium">From</th><th class="py-2 px-2"></th></tr></thead>
     <tbody class="divide-y divide-slate-100">
@@ -78,7 +81,7 @@
       <tr data-rate="{{ key }}" class="{{ 'text-slate-400' if not r.active }}">
         <td class="py-2 px-2">{{ r.carrier }} · {{ r.service }}{% if not r.active %} <span class="text-xs rounded-full bg-slate-100 px-2">Inactive</span>{% endif %}</td>
         <td class="py-2 px-2">{{ r.parcel_size or '–' }}</td>
-        <td class="py-2 px-2 text-right">{{ r.max_weight_kg|plain if r.max_weight_kg is not none else '–' }}</td>
+        <td class="py-2 px-2 text-right whitespace-nowrap" data-band>{{ (r.min_weight_kg or 0)|plain }} – {{ r.max_weight_kg|plain if r.max_weight_kg is not none else 'no limit' }}</td>
         <td class="py-2 px-2">{% if r.max_length_cm is not none %}{{ r.max_length_cm|plain }}×{{ r.max_width_cm|plain }}×{{ r.max_height_cm|plain }}{% else %}–{% endif %}</td>
         <td class="py-2 px-2 text-right">{{ money(r.price) }}</td>
         <td class="py-2 px-2">{{ 'incl.' if r.includes_vat else 'excl.' }}</td>
@@ -217,13 +220,11 @@
       <td class="{{ cell }}" data-out="fee">{{ money(t.per_unit(t.fee)) }}</td>
       <td class="{{ cell }}" data-out="ad">{{ money(t.per_unit(t.ad)) }}</td>
       <td class="{{ cell }}" data-out="ad_spend">{{ money(t.ad) }}</td>
-      <td class="px-2 py-2" data-postage>
-        <select name="rate-{{ p.id }}" aria-label="Postage rate for {{ p.master_sku }}" data-rate-select {{ 'disabled' if not costs_editor }}
-                class="h-8 max-w-[10.5rem] rounded-md border border-slate-300 bg-white px-1.5 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500">
-          <option value="">{{ 'Choose…' if rates else 'No rates yet' }}</option>
-          {% for r in rates %}<option value="{{ r.rate_key }}" {{ 'selected' if r.rate_key == row.rate_key }}>{{ r.label }} · {{ money(r.price) }}{{ ' (suggested)' if row.suggested and r.rate_key == row.suggested.rate_key }}</option>{% endfor %}
-        </select>
-        <span class="block text-xs text-slate-600 mt-0.5" data-out="postage">{{ money(t.per_unit(t.postage)) if not row.missing_postage else '' }}</span></td>
+      <td class="px-2 py-2 whitespace-nowrap" data-postage>
+        {% if row.main_postage and not row.missing_postage %}<span title="{{ row.main_postage }}" data-postage-text>{{ row.main_carrier }} · {{ money(t.per_unit(t.postage)) }}</span>{% if row.postage_rates|length > 1 %}<span class="text-xs text-slate-400" data-postage-more> +{{ row.postage_rates|length - 1 }} more</span>{% endif %}
+        {% else %}<span class="text-slate-400" data-postage-text>—</span>{% endif %}
+        {% if row.postage_manual %}<span class="ml-1 text-[10px] uppercase tracking-wide text-slate-400" data-manual>manual</span>{% endif %}
+        {% if costs_editor %}<button type="button" class="block text-[11px] text-emerald-800 underline" data-open-breakdown="postage-{{ p.id }}" data-postage-change>Change</button>{% endif %}</td>
       <td class="{{ cell }} font-medium" data-out="unit_cost">{{ money(unit_cost) if row.complete else '–' }}</td>
       <td class="{{ cell }}" data-out="price">{{ money(t.price) }}{% if row.points|length > 1 %}<span class="block text-[11px] text-slate-400">average</span>{% endif %}</td>
       <td class="{{ cell }}" data-out="profit">{{ signed(t.price - unit_cost) if row.complete else '–' }}</td>
@@ -238,13 +239,13 @@
     {% for point in row.sorted_points %}{% set pc = point.per_unit(point.total_cost) %}
     <tr class="text-xs text-slate-600" data-price-point="{{ p.master_sku }}@{{ point.price }}" {{ 'hidden' if row.points|length > 1 }} data-prices="prices-{{ p.id }}"
         data-units="{{ point.units }}" data-price="{{ point.price }}" data-fee="{{ point.fee }}" data-ad="{{ point.ad }}"
-        data-postage-options="{{ point.postage_json }}">
+        data-postage="{{ point.postage if not point.postage_missing else '' }}">
       <td class="px-3 py-1.5 pl-12 bg-slate-50 {{ sticky }}">£{{ '{:,.2f}'.format(point.price) }} × {{ point.units|num }} unit{{ 's' if point.units != 1 }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="product_cost">{{ money(point.per_unit(point.product_cost)) if row.complete else '–' }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="fee">{{ money(point.per_unit(point.fee)) }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="ad">{{ money(point.per_unit(point.ad)) }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="ad_spend">{{ money(point.ad) }}</td>
-      <td class="px-2 py-1.5 bg-slate-50/60" data-out="postage">{{ money(point.per_unit(point.postage)) if row.complete else '–' }}</td>
+      <td class="px-2 py-1.5 bg-slate-50/60" data-out="postage">{{ money(point.per_unit(point.postage)) if not point.postage_missing else '—' }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="unit_cost">{{ money(pc) if row.complete else '–' }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="price">{{ money(point.price) }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="profit">{{ signed(point.price - pc) if row.complete else '–' }}</td>
@@ -294,6 +295,31 @@
 
 {# ---------------- Breakdowns: exactly how each cost was worked out ---------------- #}
 {% for row in report.rows %}{% set p = row.product %}{% set t = row.total %}
+{% if costs_editor %}{% set override = settings.override(p.id, month_end) %}
+<dialog id="postage-{{ p.id }}" class="rounded-xl border border-slate-200 p-0 w-[min(26rem,calc(100vw-2rem))] backdrop:bg-slate-900/40" data-postage-dialog>
+  <div class="p-4 text-sm grid gap-3">
+    <div class="flex items-start justify-between gap-3"><h2 class="font-semibold break-all">Postage for {{ p.master_sku }}</h2>
+      <form method="dialog"><button class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" aria-label="Close">✕</button></form></div>
+    <p class="text-xs text-slate-500">Automatic: worked out per order from the parcel's weight. Choose a rate to use it for this product's orders instead, from a date.</p>
+    <form method="post" action="/reports/ebay/monthly/postage" class="grid gap-2" data-postage-override>
+      <input type="hidden" name="product_id" value="{{ p.id }}"><input type="hidden" name="month" value="{{ month.strftime('%Y-%m') }}"><input type="hidden" name="vat" value="{{ vat }}">
+      <label class="block"><span class="block text-xs font-medium text-slate-600 mb-1">Rate</span>
+        <select name="rate_key" required class="block w-full h-9 rounded-lg border border-slate-300 bg-white px-2 text-sm">
+          {% for r in rates %}<option value="{{ r.rate_key }}" {{ 'selected' if override and override.rate_key == r.rate_key }}>{{ r.label }} · {{ money(r.price) }}</option>{% endfor %}
+        </select></label>
+      <label class="block"><span class="block text-xs font-medium text-slate-600 mb-1">From</span>
+        <input name="effective_from" value="{{ month.strftime('%d/%m/%Y') }}" inputmode="numeric" class="block w-full h-9 rounded-lg border border-slate-300 bg-white px-2 text-sm"></label>
+      <button class="justify-self-start rounded-lg bg-emerald-600 text-white px-3 h-9 text-sm">Use this rate</button>
+    </form>
+    {% if override %}<form method="post" action="/reports/ebay/monthly/postage" class="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3" data-postage-automatic>
+      <input type="hidden" name="product_id" value="{{ p.id }}"><input type="hidden" name="month" value="{{ month.strftime('%Y-%m') }}"><input type="hidden" name="vat" value="{{ vat }}"><input type="hidden" name="rate_key" value="">
+      <input name="effective_from" value="{{ month.strftime('%d/%m/%Y') }}" aria-label="Back to automatic from" class="w-28 h-8 rounded-lg border border-slate-300 bg-white px-2 text-sm">
+      <button class="rounded-lg border border-slate-300 px-3 h-8 text-sm">Back to automatic</button>
+      <span class="basis-full text-xs text-slate-500">Now: {{ override.created_by }} chose it from {{ override.effective_from|shortdate }}.</span>
+    </form>{% endif %}
+  </div>
+</dialog>
+{% endif %}
 <dialog id="breakdown-{{ p.id }}" class="rounded-xl border border-slate-200 p-0 w-[min(42rem,calc(100vw-2rem))] backdrop:bg-slate-900/40" data-breakdown>
   <div class="p-4 sm:p-5 text-sm">
     <div class="flex items-start justify-between gap-3 mb-3"><h2 class="text-lg font-semibold break-all">{{ p.master_sku }} · {{ month.strftime('%B %Y') }}</h2>
@@ -309,7 +335,23 @@
         {% if row.fee_sources.actual %}<p>Actual (eBay Finances): {{ row.fee_sources.actual|num }} unit{{ 's' if row.fee_sources.actual != 1 }}.</p>{% endif %}
         {% if row.fee_sources.percent %}<p>Fee % setting × the price paid: {{ row.fee_sources.percent|num }} unit{{ 's' if row.fee_sources.percent != 1 }}{% for percent, since in row.percent_versions %} · {{ percent|plain }}%{{ ' (version from ' ~ since.strftime('%d/%m/%Y') ~ ')' if since else ' (the default)' }}{% endfor %}.</p>{% endif %}
         <p>{{ money(t.fee) }} in all, {{ money(t.per_unit(t.fee)) }} per unit.</p></dd></div>
-      <div><dt class="font-medium">Postage</dt><dd class="text-slate-600">{% if row.postage_sources %}<ul class="list-disc pl-5">{% for source, units in row.postage_sources.items() %}<li>{{ source }} · {{ units|num }} unit{{ 's' if units != 1 }}</li>{% endfor %}</ul>{% endif %}{% if row.rate_from == 'earlier' %}<p>The rate saved with an earlier month's report.</p>{% endif %}{% if row.missing_postage %}<p class="text-amber-800">Not chosen yet{% if row.postage_invalid %} (the rate wasn't valid on every sale date){% endif %}: choose it in the report.</p>{% endif %}</dd></div>
+      <div><dt class="font-medium">Postage</dt><dd class="text-slate-600" data-postage-breakdown>
+        <p>Each eBay order is one parcel: its weight (units × each master product's weight) picks the rate whose band fits on the sale date{% if row.postage_manual %}, unless this product's postage was changed (manual){% endif %}; the parcel's postage is shared by the items' weight.</p>
+        {% if row.postage_rates %}<ul class="list-disc pl-5 mt-1">{% for label, units in row.postage_rates.items() %}<li>{{ label }} · {{ units|num }} unit{{ 's' if units != 1 }}</li>{% endfor %}</ul>{% endif %}
+        {% if row.postage_shares %}<div class="overflow-x-auto mt-1"><table class="w-full text-xs tabular-nums" data-postage-orders>
+          <thead class="text-left text-slate-500"><tr><th class="py-1 pr-2 font-medium">Order</th><th class="py-1 pr-2 font-medium">Date</th>
+            <th class="py-1 pr-2 font-medium text-right">Parcel</th><th class="py-1 pr-2 font-medium">Rate (band)</th><th class="py-1 pr-2 font-medium text-right">Postage</th>
+            <th class="py-1 pr-2 font-medium text-right">This SKU</th><th class="py-1 font-medium text-right">Share</th></tr></thead>
+          <tbody>{% for s in row.postage_shares[:40] %}<tr class="border-t border-slate-100" data-postage-order>
+            <td class="py-1 pr-2 font-mono">{{ s.order_ref }}</td><td class="py-1 pr-2">{{ s.day|shortdate }}</td>
+            <td class="py-1 pr-2 text-right">{{ '%.2f kg'|format(s.parcel_kg) if s.parcel_kg is not none else '–' }} · {{ s.parcel_units }} item{{ 's' if s.parcel_units != 1 }}</td>
+            <td class="py-1 pr-2">{{ s.rate.label }} ({{ (s.rate.min_weight_kg or 0)|plain }}–{{ s.rate.max_weight_kg|plain if s.rate.max_weight_kg is not none else 'no limit' }} kg){% if s.manual %} <span class="text-[10px] uppercase text-slate-400">manual</span>{% endif %}</td>
+            <td class="py-1 pr-2 text-right">{{ money(s.order_cost) }}</td>
+            <td class="py-1 pr-2 text-right">{{ s.units|num }} · {{ money(s.amount) }}</td>
+            <td class="py-1 text-right">{{ percent(s.share * 100) }}</td></tr>{% endfor %}</tbody></table></div>
+          {% if row.postage_shares|length > 40 %}<p class="text-xs text-slate-500">…and {{ row.postage_shares|length - 40 }} more orders.</p>{% endif %}{% endif %}
+        {% if row.postage_missing %}<p class="text-slate-500">{{ row.postage_missing|num }} unit{{ 's' if row.postage_missing != 1 }} without postage yet: no weight on the product (or another item in the order), or no rate for the weight.</p>{% endif %}
+        {% if not row.missing_postage %}<p>{{ money(t.postage) }} in all, {{ money(t.per_unit(t.postage)) }} per unit.</p>{% endif %}</dd></div>
       <div><dt class="font-medium">Ad cost</dt><dd class="text-slate-600" data-ad-method>
         {% if row.ad_entries %}{% set f = report.ad_factor %}
         <div class="overflow-x-auto"><table class="w-full text-xs tabular-nums" data-ad-entries>
@@ -380,7 +422,12 @@
     put(scope, "fee", s.units ? s.fee / s.units : null);
     put(scope, "ad", s.units ? s.ad / s.units : null);
     put(scope, "ad_spend", s.ad);
-    put(scope, "postage", complete && s.units ? s.postage / s.units : null);
+    if (scope.matches("[data-price-point]")) {
+      const cell = scope.querySelector('[data-out="postage"]');
+      if (cell) cell.textContent = s.postage === null || !s.units ? "—" : money(s.postage / s.units);
+    } else {
+      put(scope, "postage", complete && s.units ? s.postage / s.units : null);
+    }
     put(scope, "unit_cost", complete ? unit : null);
     put(scope, "price", price);
     put(scope, "profit", complete && unit !== null ? price - unit : null, "signed");
@@ -397,10 +444,9 @@
     table.querySelectorAll("tbody[data-sku-row]").forEach((body) => {
       skus += 1;
       const cost = number(body.querySelector("[data-cost-input]")?.value);
-      const key = body.querySelector("[data-rate-select]")?.value || "";
       const points = [...body.querySelectorAll("[data-price-point]")].map((row) => {
-        const units = +row.dataset.units, price = +row.dataset.price, options = JSON.parse(row.dataset.postageOptions || "{}");
-        const postage = key && options[key] !== undefined && options[key] !== null ? +options[key] : null;
+        const units = +row.dataset.units, price = +row.dataset.price;
+        const postage = row.dataset.postage === "" ? null : +row.dataset.postage;  // worked out per order
         const p = { units, revenue: price * units, fee: +row.dataset.fee, ad: +row.dataset.ad,
                     product: cost === null ? null : cost * units, postage, complete: cost !== null && postage !== null };
         show(row, p, p.complete);
@@ -410,8 +456,6 @@
       const s = sums(points);
       const parent = body.querySelector("[data-parent]");
       show(parent, s, s.complete);
-      put(parent, "postage", s.complete ? s.postage / s.units : null);
-      const postageCell = parent.querySelector('[data-out="postage"]'); if (postageCell && postageCell.textContent === "–") postageCell.textContent = "";
       body.dataset.complete = s.complete ? "yes" : "no";
       if (s.complete) done.push(s);
     });
@@ -424,7 +468,6 @@
   }
   const tableOf = (el) => el.closest && el.closest("[data-monthly-report]");
   document.addEventListener("input", (e) => { const t = tableOf(e.target); if (t && e.target.matches("[data-cost-input]")) recompute(t); });
-  document.addEventListener("change", (e) => { const t = tableOf(e.target); if (t && e.target.matches("[data-rate-select]")) recompute(t); });
   const all = () => document.querySelectorAll("[data-monthly-report]").forEach(recompute);
   document.addEventListener("homiely:results", all);
   all();
