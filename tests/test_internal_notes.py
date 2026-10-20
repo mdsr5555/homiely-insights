@@ -44,6 +44,8 @@ def test_notes_on_a_completed_order_and_a_shipment_with_who_and_when(logged_in, 
     assert shipment.internal_notes == "Ask Tranbay for the POD"
     page = logged_in.get(f"/orders/{order.id}").text
     assert "Internal notes" in page and SECRET in page and "Saved by Olivia Owner" in page
+    box = page.split("data-internal-notes")[0].rsplit("<section", 1)[1]
+    assert "bg-white" in box and "amber" not in box  # white like the other panels
     assert "Ask Tranbay for the POD" in logged_in.get(f"/shipments/{shipment.id}").text
     # Every change logged; clearing too.
     logged_in.post(f"/orders/{order.id}/internal-notes", data={"internal_notes": ""})
