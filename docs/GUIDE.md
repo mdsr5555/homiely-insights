@@ -1673,7 +1673,7 @@ replaced too: save it first if it has changes of its own (or add `--discard-dev-
 
 Three tabs: **Overview** (coming soon), **Monthly report** and **Settings**. Super admins and
 admins see them (as the Amazon reports); only super admins change Settings; super admins and
-admins enter product costs and choose postage in the report.
+admins type product costs, choose postage and save the report.
 
 **Settings**
 - **Postage rates**: carrier, service, parcel size (e.g. Large letter, Small parcel), maximum
@@ -1692,27 +1692,39 @@ admins enter product costs and choose postage in the report.
 - **Master products only**: eBay sales (UK site) linked to a master product, each order line
   once, net of cancellations and refunds. A note says how many unlinked sales (and units) are
   left out; link them on Products → eBay products.
+- **The price the buyer paid**: after a multi-buy or promotion discount (e.g. 2 paint rollers
+  listed at £13.49 sold at £13.22 each, a row of its own "£13.22 × 2 units"). The fee % is
+  worked out on that price too.
 - **One row per master SKU**, which opens (the arrow) into one row per selling price (e.g. £13.99 ×
   54 units, £13.49 × 10 units). The SKU's row has the totals and the weighted average price.
 - **Columns**: picture and SKU, product cost, eBay fee, ad cost per unit, postage, total cost per
   item, selling price, profit per item, profit %, units, revenue, total cost, net profit/loss,
   net %. Profit and net are green or red. A totals row at the bottom.
-- **Product cost**: the product's **Private UK landed cost** (Products → Product cost) valid on
-  the sale's date, converted to £ at the ECB rate on its shipment's date. Without one: a box to
-  enter a cost (kept per product from a date, like the settings). A SKU missing a product cost
-  or postage shows "–" for profit and is **left out of the totals** (the note says how many).
-- **Postage**: choose the rate per product in the report (remembered from a date; the first
-  choice applies from the start of the month you're looking at, a change from today). When the
-  product's weight and size are known, the cheapest rate it fits is marked "(suggested)".
+- **Product cost** (£ per item): a box to type it in. It's filled in from the product's
+  **Private UK landed cost** (Products → Product cost: valid on each sale's date, at the ECB rate
+  on its shipment's date; the month's average) when every sale has one; change it if you like.
+  What you type is for this report only: it isn't saved as the product's cost.
+- **Postage**: choose the rate per SKU. When the product's weight and size are known, the
+  cheapest rate it fits is marked "(suggested)". A month starts with the rates saved with the
+  latest earlier month's report.
+- **Live**: as you type a cost or choose postage, cost per item, profit, profit %, total cost,
+  net, net % and the totals work themselves out at once. A SKU still missing a product cost or
+  postage shows "–" and is **left out of the totals** (the note says how many).
+- **Save this report** (under the table): keeps the month's product costs and postage, with who
+  saved it and when. The report opens with them next time ("Saved by … on …"), and Export CSV /
+  Excel use them. Save again after changing anything; the latest save is used.
+- **Fits the screen**: the table scrolls inside a box as tall as the screen, so its sideways
+  scrollbar is always at the bottom of the screen; the header row, the product column and the
+  totals row stay in view.
 - **eBay fee**: eBay's actual fee for the sale when it's known (the Finances API, below),
-  otherwise the fee % × the selling price. Under the fee it says which ("Actual (eBay)", "Fee %
-  setting", or both with the units).
+  otherwise the fee % × the price paid (the Breakdown says which).
 - **Ad cost**, per unit: the Promoted Listings Standard fee eBay charged on each sale, plus
   advertising eBay doesn't tie to a sale (e.g. Promoted Listings Advanced, cost per click): to
   the listing's product when eBay names the listing, otherwise shared by each product's share
   of the month's revenue.
-- **Breakdown** (per SKU): exactly how each cost was worked out: the product cost's source and
-  date (shipment, $ amount, ECB rate and date, or the cost entered and by whom), the fee source
+- **Breakdown** (per SKU): exactly how each cost was worked out: the product cost's source
+  (typed for this report, or the Product cost tab's shipments, $ amounts, ECB rates and dates),
+  how many units had a discount, the fee source
   (actual vs %, with the % version), the postage rate and its version date, and the ad method
   and figures.
 - **Export CSV** and **Export Excel**: the rows, the selling-price rows and the totals.

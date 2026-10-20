@@ -39,6 +39,22 @@
     and eBay references only, never buyer details. Migration 0055.
   - Not yet: allocating Promoted Listings Advanced costs per listing from eBay's Marketing API
     reports; until then those charges are shared by revenue (the Breakdown says so).
+- **eBay Monthly report works as a live worksheet**:
+  - Sales are at the **price the buyer paid**, after a multi-buy or promotion discount (e.g. 2 ×
+    £13.49 sold at £13.22 each). eBay's discount amounts are kept per order line (amounts only).
+    Migration 0056 queues an eBay sales re-read so past sales get their discount.
+  - **Product cost**: a plain white box (no up/down arrows), filled in from the Product cost tab
+    (Private UK landed cost) when every sale has one. Typed costs are for the report only, not
+    saved as product costs.
+  - **Postage**: a plain dropdown per SKU, "(suggested)" from weight and size; starts from the
+    rate saved with an earlier month.
+  - Cost per item, profit, profit %, total cost, net, net % and the totals **update as you type**.
+  - **Save this report** (super admins, admins) keeps the month's costs and postage with who and
+    when; it opens with them next time and exports use them. Migration 0056.
+  - No more "Fee % setting" text under the fee (the Breakdown says it).
+  - The table **fits the screen**: the Monthly report uses the full width, the table scrolls
+    inside a box as tall as the screen (sideways scrollbar always in view), and the header row,
+    the product column and the totals row stay put.
 - **Refreshing dev from production keeps dev's own eBay connection** (it was cleared with
   production's sign-ins, so dev said "Not configured yet" until reconnected):
   scripts/ebay_dev_connection.py saves it before the copy and puts it back after.
