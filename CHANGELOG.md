@@ -40,7 +40,8 @@
   - Not yet: allocating Promoted Listings Advanced costs per listing from eBay's Marketing API
     reports; until then those charges are shared by revenue (the Breakdown says so).
 - **eBay Monthly report: real advertising cost per unit** from eBay's Promoted Listings reports
-  (Marketing API, read-only **sell.marketing.readonly**: reconnect eBay to allow it).
+  (Marketing API, **sell.marketing**: eBay refuses reports with the read-only scope; the app only
+  reads campaigns and asks for reports, any other change is refused. Reconnect eBay to allow it).
   - Campaigns (General = cost per sale, Priority = cost per click); the per-sale report (each fee
     to the exact item sold, halo sales included; the Finances API's fees if eBay can't give it);
     cost per click per campaign and listing, split across the listing's variations by units sold

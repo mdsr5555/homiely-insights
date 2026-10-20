@@ -1734,7 +1734,8 @@ admins type product costs, choose postage and save the report.
 - **Export CSV** and **Export Excel**: the rows, the selling-price rows and the totals.
 
 **Promoted Listings: real ad cost per product (Marketing API)**. eBay's Promoted Listings
-reports are read per month (read-only, permission **sell.marketing.readonly**):
+reports are read per month (permission **sell.marketing**: eBay won't prepare a report with the
+read-only one; the app only reads campaigns and asks for reports, and refuses any other change):
 - **Campaigns**: name, General (cost per sale, with its ad rate) or Priority (cost per click,
   with its daily budget), status and dates.
 - **Cost per sale**: eBay's per-sale report. Each fee goes to the exact item sold (eBay's
