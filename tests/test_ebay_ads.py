@@ -340,3 +340,27 @@ def test_the_server_command_reads_a_month_and_prints_the_reconciliation(db, fake
     assert "(final)" in out and "cost per sale £1.00 (report)" in out and "cost per click £2.00" in out
     assert "eBay total £3.00 = master products £1.00 + unlinked listings £0.00 + no sales £2.00 -> reconciled" in out
     assert command.main(["2026-13"]) == 2 and command.main(["2999-01"]) == 2
+
+
+def test_a_refused_call_is_named_with_ebays_status_and_error_ids(db, fake, monkeypatch):
+    """Campaigns read, but eBay refuses to create the reports: the error says which call, the
+    HTTP status and eBay's error IDs, for both report types."""
+    a, red, blue, mat = shop(db)
+    ebay_fake = fake()
+
+    def refuse_reports(method, url, **kwargs):
+        if method == "POST":
+            ebay_fake.calls.append((method, url, kwargs.get("json")))
+            return Response(403, body={"errors": [{"errorId": 1100, "message": "Access denied"}]})
+        return ebay_fake(method, url, **kwargs)
+    monkeypatch.setattr(ebay.requests, "request", refuse_reports)
+    run = EbaySyncRun(account_id=a.id, kind="ads", status="queued", checkpoint=json.dumps({"month": MONTH.strftime("%Y-%m")}))
+    db.add(run)
+    db.commit()
+    assert not ebay.sync(db, run)
+    db.refresh(run)
+    assert run.error.startswith("Asking for a report (createReportTask) failed (HTTP 403, eBay error 1100)")
+    error = db.scalar(select(EbayAdMonth)).error
+    assert error.count("createReportTask") == 2 and "Access denied" not in error  # eBay's own text is never kept
+    db.refresh(a)
+    assert a.status == "connected"

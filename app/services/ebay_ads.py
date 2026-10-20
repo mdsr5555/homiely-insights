@@ -124,7 +124,24 @@ def call(db, client, method: str, path: str, **kwargs):
         raise RateLimited("eBay's limit of 200 ad report calls an hour is reached: the rest is read next hour.")
     db.add(EbayApiCall(api="marketing", called_at=now))
     db.commit()  # counted even if the call fails
-    return client.request(method, BASE + path, reconnect_on_403=False, **kwargs)
+    try:
+        return client.request(method, BASE + path, reconnect_on_403=False, **kwargs)
+    except EbayError as exc:
+        # Which call, eBay's HTTP status and error IDs (never eBay's message text: it can echo inputs).
+        detail = ", ".join(x for x in (f"HTTP {exc.status}" if exc.status else "",
+                                       f"eBay error {'/'.join(exc.codes)}" if exc.codes else "") if x)
+        raise EbayError(f"{_what(method, path)} failed{' (' + detail + ')' if detail else ''}: {exc}",
+                        status=exc.status, codes=exc.codes, category=exc.category) from None
+
+
+def _what(method: str, path: str) -> str:
+    if path.startswith("/ad_campaign"):
+        return "Reading campaigns (getCampaigns)"
+    if method == "POST":
+        return "Asking for a report (createReportTask)"
+    if path.startswith("/ad_report_task"):
+        return "Checking a report (getReportTask)"
+    return "Downloading a report (getReport)"
 
 
 # ---------------------------------------------------------------- reading eBay's answers
@@ -301,12 +318,12 @@ def fetch_month(db, account, client, month: date, now: datetime, sleep=time.slee
         db.add(record)
         db.commit()
     tasks = json.loads(record.pending_tasks or "{}")
+    failed_cps = None
     try:
         known = campaigns(db, client, account)
         ids = {funding: [c.campaign_ref for c in known if c.funding_model == funding and c.marketplace in ("", MARKETPLACE)]
                for funding in (CPS, CPC)}
         results: dict[str, list[dict]] = {}
-        failed_cps = None
         for funding in (CPS, CPC):
             for index in range(0, len(ids[funding]), CHUNK):
                 key = f"{funding}:{index // CHUNK}"
@@ -352,7 +369,8 @@ def fetch_month(db, account, client, month: date, now: datetime, sleep=time.slee
     except EbayError as exc:
         db.rollback()
         record = db.get(EbayAdMonth, record.id)
-        record.status, record.error, record.fetched_at, record.pending_tasks = "failed", str(exc)[:500], now, None
+        both = f"Cost per click: {exc} Cost per sale: {failed_cps}" if failed_cps else str(exc)
+        record.status, record.error, record.fetched_at, record.pending_tasks = "failed", both[:1000], now, None
         db.commit()
         raise
     db.execute(delete(EbayAdSpend).where(EbayAdSpend.account_id == account.id, EbayAdSpend.month == month))
