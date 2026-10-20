@@ -45,7 +45,7 @@
 
 {% elif tab == 'settings' %}
 {% set editor = can(me, 'reports.ebay.settings') %}
-<p class="text-sm text-slate-500 mb-4 max-w-3xl">Every change adds a new version from its effective date; the old one is kept (who and when). Reports use the version valid on each sale's date, so past months don't change when a price does.{% if not editor %} Only super admins change these.{% endif %}</p>
+<p class="text-sm text-slate-500 mb-4 max-w-3xl">Every change adds a new version from its effective date; the old one is kept (who and when). Reports use the version valid on each sale's date, so past months don't change when a price does. A postage rate's weight band and maximum size always come from its latest version: a band set up now also sorts earlier sales.{% if not editor %} Only super admins change these.{% endif %}</p>
 
 <section class="rounded-xl bg-white border border-slate-200 p-4 mb-4" data-fee-setting>
   <h2 class="font-semibold mb-1">eBay fee %</h2>
@@ -241,12 +241,12 @@
     <tr class="text-xs text-slate-600" data-price-point="{{ p.master_sku }}@{{ point.price }}" {{ 'hidden' if row.points|length > 1 }} data-prices="prices-{{ p.id }}"
         data-units="{{ point.units }}" data-price="{{ point.price }}" data-fee="{{ point.fee }}" data-ad="{{ point.ad }}"
         data-postage="{{ point.postage if not point.postage_missing else '' }}" data-breakdown="breakdown-{{ p.id }}-{{ loop.index }}">
-      <td class="px-3 py-1.5 pl-12 bg-slate-50 {{ sticky }}">£{{ '{:,.2f}'.format(point.price) }} × {{ point.units|num }} unit{{ 's' if point.units != 1 }}<span class="text-slate-400" data-point-orders> · {{ point.orders|length }} order{{ 's' if point.orders|length != 1 }} · {{ point.per_order }} per order</span></td>
+      <td class="px-3 py-1.5 pl-12 bg-slate-50 whitespace-nowrap {{ sticky }}"><span class="block" data-point-label>£{{ '{:,.2f}'.format(point.price) }} × {{ point.units|num }} unit{{ 's' if point.units != 1 }}</span><span class="block text-[11px] leading-4 text-slate-400 whitespace-nowrap" data-point-orders>{{ point.orders|length }} order{{ 's' if point.orders|length != 1 }} · {{ point.per_order }} per order</span></td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="product_cost">{{ money(point.per_unit(point.product_cost)) if row.complete else '–' }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="fee">{{ money(point.per_unit(point.fee)) }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="ad">{{ money(point.per_unit(point.ad)) }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="ad_spend">{{ money(point.ad) }}</td>
-      <td class="px-2 py-1.5 bg-slate-50/60 whitespace-nowrap" data-point-postage>{% if point.postage_missing %}<span class="text-slate-400" data-point-rate>—</span>{% else %}<span data-point-rate>{{ money(point.order_cost) }} / order<span class="text-slate-400"> · {{ point.rate_label }}</span></span>{% if point.shared %}<span class="ml-1 text-[10px] uppercase tracking-wide text-slate-400" data-shared title="The parcel held other products too: this SKU's share (by weight) is used in the figures">shared</span>{% endif %}{% endif %}{% if point.postage_manual %}<span class="ml-1 text-[10px] uppercase tracking-wide text-slate-400" data-manual>manual</span>{% endif %}{% if costs_editor %}<button type="button" class="ml-1 text-[11px] text-emerald-800 underline" data-open-breakdown="postage-{{ p.id }}-{{ loop.index }}" data-price-postage-change>Change</button>{% endif %}{% if not point.postage_missing %}<span class="block text-[11px] text-slate-400" data-point-postage-total>Total {% if not point.shared %}{{ point.orders|length }} × {{ money(point.order_cost) }} = {% endif %}{{ money(point.postage) }}{{ ' (its share)' if point.shared }}</span>{% endif %}</td>
+      <td class="px-2 py-1.5 bg-slate-50/60 whitespace-nowrap" data-point-postage>{% if point.postage_missing %}<span class="text-slate-400" data-point-rate>—</span>{% else %}<span data-point-rate title="{{ point.rate_label }} · {{ money(point.order_cost) }} per order">{{ money(point.order_cost) }}</span>{% if point.shared %}<span class="ml-1 text-[10px] uppercase tracking-wide text-slate-400" data-shared title="The parcel held other products too: this SKU's share (by weight) is used in the figures">shared</span>{% endif %}{% endif %}{% if point.postage_manual %}<span class="ml-1 text-[10px] uppercase tracking-wide text-slate-400" data-manual>manual</span>{% endif %}{% if costs_editor %}<button type="button" class="ml-1 text-[11px] text-emerald-800 underline" data-open-breakdown="postage-{{ p.id }}-{{ loop.index }}" data-price-postage-change>Change</button>{% endif %}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="unit_cost">{{ money(pc) if row.complete else '–' }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="price">{{ money(point.price) }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="profit">{{ signed(point.price - pc) if row.complete else '–' }}</td>
@@ -326,12 +326,14 @@
         <td class="py-1 pr-2 font-mono">{{ s.order_ref }}</td><td class="py-1 pr-2">{{ s.day|shortdate }}</td>
         <td class="py-1 pr-2 text-right">{{ s.units|num }}</td>
         <td class="py-1 pr-2 text-right">{{ '%.2f kg'|format(s.parcel_kg) }}{% if point.shared %}<span class="block text-slate-400">{{ s.parcel_units }} items in the parcel</span>{% endif %}</td>
-        <td class="py-1 pr-2">{{ (s.rate.min_weight_kg or 0)|plain }}–{{ s.rate.max_weight_kg|plain if s.rate.max_weight_kg is not none else 'no limit' }} kg{% if s.manual %} <span class="text-[10px] uppercase text-slate-400">manual</span>{% endif %}</td>
+        <td class="py-1 pr-2">{{ (s.band.min_weight_kg or 0)|plain }}–{{ s.band.max_weight_kg|plain if s.band.max_weight_kg is not none else 'no limit' }} kg{% if s.manual %} <span class="text-[10px] uppercase text-slate-400">manual</span>{% endif %}</td>
         <td class="py-1 pr-2">{{ s.rate.label }}</td>
         <td class="py-1 pr-2 text-right">{{ money(s.order_cost) }}{% if point.shared %}<span class="block text-slate-400">this SKU {{ percent(s.share * 100) }}: {{ money(s.amount) }}</span>{% endif %}</td>
         <td class="py-1 text-right">{{ money(s.amount / s.units) }}</td></tr>{% endfor %}</tbody></table></div>
       {% if point.shares|length > 40 %}<p class="text-xs text-slate-500">…and {{ point.shares|length - 40 }} more orders.</p>{% endif %}{% endif %}
-    {% if point.gaps %}<p class="text-slate-500" data-point-gaps>No postage rate covers {% for order_ref, day, kg in point.gaps[:10] %}{{ '%.2f kg'|format(kg) }} (order {{ order_ref }}, {{ day|shortdate }}){{ ', ' if not loop.last }}{% endfor %}{{ '…' if point.gaps|length > 10 }}: add or change a rate's weight band in Settings, or use Change.</p>{% endif %}
+    {% if point.gaps %}<div class="text-slate-500" data-point-gaps>{% for order_ref, day, kg, reasons in point.gaps[:10] %}<p>No postage rate takes {{ '%.2f kg'|format(kg) }} (order {{ order_ref }}, {{ day|shortdate }}):</p>
+      <ul class="list-disc pl-5 text-xs" data-gap-reasons>{% for reason in reasons %}<li>{{ reason }}</li>{% else %}<li>No postage rates are set up for that date.</li>{% endfor %}</ul>{% endfor %}{% if point.gaps|length > 10 %}<p>…and {{ point.gaps|length - 10 }} more orders.</p>{% endif %}
+      <p class="mt-1">Change a rate's weight band or maximum size in Settings, or use Change.</p></div>{% endif %}
     <dl class="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 tabular-nums border-t border-slate-100 pt-3" data-point-calc>
       <dt>Price paid per item</dt><dd class="text-right" data-out="price">{{ money(point.price) }}</dd>
       <dt>Product cost</dt><dd class="text-right" data-out="product_cost">{{ money(point.per_unit(point.product_cost)) if row.unit_cost is not none else '–' }}</dd>
@@ -422,12 +424,12 @@
           <tbody>{% for s in row.postage_shares[:40] %}<tr class="border-t border-slate-100" data-postage-order>
             <td class="py-1 pr-2 font-mono">{{ s.order_ref }}</td><td class="py-1 pr-2">{{ s.day|shortdate }}</td>
             <td class="py-1 pr-2 text-right">{{ '%.2f kg'|format(s.parcel_kg) if s.parcel_kg is not none else '–' }} · {{ s.parcel_units }} item{{ 's' if s.parcel_units != 1 }}</td>
-            <td class="py-1 pr-2">{{ s.rate.label }} ({{ (s.rate.min_weight_kg or 0)|plain }}–{{ s.rate.max_weight_kg|plain if s.rate.max_weight_kg is not none else 'no limit' }} kg){% if s.manual %} <span class="text-[10px] uppercase text-slate-400">manual{{ ' (this price)' if s.manual == 'price row' }}</span>{% endif %}{% if s.unknown %}<span class="block text-slate-400">{{ s.unknown }} item{{ 's' if s.unknown != 1 }} without a weight: counted as 0 kg</span>{% endif %}</td>
+            <td class="py-1 pr-2">{{ s.rate.label }} ({{ (s.band.min_weight_kg or 0)|plain }}–{{ s.band.max_weight_kg|plain if s.band.max_weight_kg is not none else 'no limit' }} kg){% if s.manual %} <span class="text-[10px] uppercase text-slate-400">manual{{ ' (this price)' if s.manual == 'price row' }}</span>{% endif %}{% if s.unknown %}<span class="block text-slate-400">{{ s.unknown }} item{{ 's' if s.unknown != 1 }} without a weight: counted as 0 kg</span>{% endif %}</td>
             <td class="py-1 pr-2 text-right">{{ money(s.order_cost) }}</td>
             <td class="py-1 pr-2 text-right">{{ s.units|num }} · {{ money(s.amount) }}</td>
             <td class="py-1 text-right">{{ percent(s.share * 100) }}</td></tr>{% endfor %}</tbody></table></div>
           {% if row.postage_shares|length > 40 %}<p class="text-xs text-slate-500">…and {{ row.postage_shares|length - 40 }} more orders.</p>{% endif %}{% endif %}
-        {% if row.postage_gaps %}<p class="text-slate-500">No postage rate covers {% for order_ref, day, kg in row.postage_gaps[:10] %}{{ '%.2f kg'|format(kg) }} (order {{ order_ref }}){{ ', ' if not loop.last }}{% endfor %}{{ '…' if row.postage_gaps|length > 10 }}: add or change a rate's weight band in Settings, or use Change.</p>{% endif %}
+        {% if row.postage_gaps %}<p class="text-slate-500">No postage rate covers {% for order_ref, day, kg, reasons in row.postage_gaps[:10] %}{{ '%.2f kg'|format(kg) }} (order {{ order_ref }}){{ ', ' if not loop.last }}{% endfor %}{{ '…' if row.postage_gaps|length > 10 }}: add or change a rate's weight band in Settings, or use Change.</p>{% endif %}
         {% if not row.missing_postage %}<p>{{ money(t.postage) }} in all, {{ money(t.per_unit(t.postage)) }} per unit.</p>{% endif %}</dd></div>
       <div><dt class="font-medium">Ad cost</dt><dd class="text-slate-600" data-ad-method>
         {% if row.ad_entries %}{% set f = report.ad_factor %}
