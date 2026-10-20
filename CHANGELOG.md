@@ -54,6 +54,9 @@
     "—" quietly (out of the totals); the Breakdown names the weight. No new warnings.
   - **Change** next to the postage of each price row too (that price row only, this month;
     migration 0059), and **Ad spend with no sales** as a grid at the bottom, closed by default.
+  - A price splits into a row per postage: orders at the same price and the same postage per unit
+    share a row (with its number of orders); others get their own, so postage is never averaged.
+    An order no rate covers is its own "—" row, and the price's other rows keep their figures.
   - Settings: rates get a minimum weight (the band is min–max); overlapping or gapped bands are
     listed there only. Migration 0058.
 - **Master products: weights and sizes to 2 decimals** (1.99 kg, 23.50 cm, never 1.9900): saved
