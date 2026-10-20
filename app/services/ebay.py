@@ -25,7 +25,9 @@ INVENTORY_SCOPE = 'https://api.ebay.com/oauth/api_scope/sell.inventory.readonly'
 # eBay has no read-only variant of this scope). Accounts connected before it was added keep
 # working; their fees wait until they're reconnected (services/ebay_finances.py).
 FINANCES_SCOPE = 'https://api.ebay.com/oauth/api_scope/sell.finances'
-SCOPES = 'https://api.ebay.com/oauth/api_scope https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly '+INVENTORY_SCOPE+' '+FINANCES_SCOPE
+# sell.marketing.readonly: Promoted Listings campaigns and reports (services/ebay_ads.py).
+MARKETING_SCOPE = 'https://api.ebay.com/oauth/api_scope/sell.marketing.readonly'
+SCOPES = 'https://api.ebay.com/oauth/api_scope https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly '+INVENTORY_SCOPE+' '+FINANCES_SCOPE+' '+MARKETING_SCOPE
 NS = {'e':'urn:ebay:apis:eBLBaseComponents'}
 OAUTH_ERROR_CODES = {'invalid_request','invalid_client','invalid_grant','unauthorized_client',
     'unsupported_grant_type','invalid_scope','access_denied','server_error','temporarily_unavailable',
@@ -189,6 +191,8 @@ class Client:
         # Paths are local constants; pagination never follows an API-supplied URL.
         headers=kwargs.pop('headers',{})
         api_host=kwargs.pop('api_host',None) or host(self.account.environment)  # the Finances API: apiz.
+        # A refused report (403) isn't a lost sign-in: only a 401 then asks for a reconnect.
+        reconnect_on_403=kwargs.pop('reconnect_on_403',True)
         for attempt in range(self.attempts):
             api_calls.count('ebay')
             token=access_token(self.db,self.account)
@@ -206,7 +210,7 @@ class Client:
                     try:delay=min(60,max(1,int(response.headers.get('Retry-After',2**attempt))))
                     except ValueError:delay=2**attempt
                     time.sleep(delay);continue
-            if response.status_code in (401,403):
+            if response.status_code==401 or (response.status_code==403 and reconnect_on_403):
                 self.account.status='reconnect_required';self.db.commit()
                 raise response_error(response,'Seller API')
             if not 200<=response.status_code<300:
@@ -593,6 +597,9 @@ def sync(db, run, client=None):
         elif run.kind=='finances':
             from app.services import ebay_finances
             ebay_finances.sync(db,account,client,run,summary)
+        elif run.kind=='ads':
+            from app.services import ebay_ads
+            ebay_ads.sync(db,account,client,run,summary)
         elif run.kind==RESYNC:
             # Re-read recent orders by creation date (e.g. after a matching fix) so their lines
             # land on the right variation. Coverage isn't changed; resumes from its checkpoint.
