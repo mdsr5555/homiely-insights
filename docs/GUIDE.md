@@ -1625,6 +1625,13 @@ production up first). It asks you to type `YES`. Afterwards every account in dev
 
 Log in to dev with your production email and password (as they were when the backup was taken).
 
+**Connections stay live.** Amazon: dev's own keys are in its `.env`, untouched by the refresh.
+eBay: production's eBay sign-ins in the copy are cleared (dev must never use production's), and
+dev's **own** eBay connection is saved just before the copy and put back afterwards, on the same
+seller ("Kept dev's eBay connection for …"), so dev stays connected. Only if dev had no eBay
+connection before does it need connecting once (Products → eBay products). Dev's catalogue is
+replaced too: save it first if it has changes of its own (or add `--discard-dev-catalogue`).
+
 ### When the Amazon sync fails
 
 1. Look at **Settings → Amazon sync**. The error message is shown under the failed run.

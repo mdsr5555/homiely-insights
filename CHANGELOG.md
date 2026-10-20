@@ -39,6 +39,9 @@
     and eBay references only, never buyer details. Migration 0055.
   - Not yet: allocating Promoted Listings Advanced costs per listing from eBay's Marketing API
     reports; until then those charges are shared by revenue (the Breakdown says so).
+- **Refreshing dev from production keeps dev's own eBay connection** (it was cleared with
+  production's sign-ins, so dev said "Not configured yet" until reconnected):
+  scripts/ebay_dev_connection.py saves it before the copy and puts it back after.
 - New permissions: products.image_override (super admin), shipments.freight_paid_any_date (super
   admin), reports.ebay.view (admin, super admin), reports.ebay.settings (super admin),
   reports.ebay.costs (admin, super admin).
