@@ -221,10 +221,11 @@
       <td class="{{ cell }}" data-out="ad">{{ money(t.per_unit(t.ad)) }}</td>
       <td class="{{ cell }}" data-out="ad_spend">{{ money(t.ad) }}</td>
       <td class="px-2 py-2 whitespace-nowrap" data-postage>
-        {% if row.main_postage and not row.missing_postage %}<span title="{{ row.main_postage }}" data-postage-text>{{ row.main_carrier }} · {{ money(t.per_unit(t.postage)) }}</span>{% if row.postage_rates|length > 1 %}<span class="text-xs text-slate-400" data-postage-more> +{{ row.postage_rates|length - 1 }} more</span>{% endif %}
+        {% set prices = row.postage_prices %}{% if prices %}<span title="{{ row.postage_rates.keys()|join(', ') }}" data-postage-text>{% for c in prices %}{{ money(c) }}{{ ' · ' if not loop.last }}{% endfor %}</span>{% if row.missing_postage %}<span class="text-slate-400"> · —</span>{% endif %}
         {% else %}<span class="text-slate-400" data-postage-text>—</span>{% endif %}
         {% if row.postage_manual %}<span class="ml-1 text-[10px] uppercase tracking-wide text-slate-400" data-manual>manual</span>{% endif %}
-        {% if costs_editor %}<button type="button" class="ml-1 text-[11px] text-emerald-800 underline" data-open-breakdown="postage-{{ p.id }}" data-postage-change>Change</button>{% endif %}</td>
+        {% if costs_editor %}<button type="button" class="ml-1 text-[11px] text-emerald-800 underline" data-open-breakdown="postage-{{ p.id }}" data-postage-change>Change</button>{% endif %}
+        {% if prices and not row.missing_postage %}<span class="block text-[11px] text-slate-400" data-postage-sum>{{ money(t.postage) }} total</span>{% endif %}</td>
       <td class="{{ cell }} font-medium" data-out="unit_cost">{{ money(unit_cost) if row.complete else '–' }}</td>
       <td class="{{ cell }}" data-out="price">{{ money(t.price) }}{% if row.points|length > 1 %}<span class="block text-[11px] text-slate-400">average</span>{% endif %}</td>
       <td class="{{ cell }}" data-out="profit">{{ signed(t.price - unit_cost) if row.complete else '–' }}</td>
@@ -239,13 +240,13 @@
     {% for point in row.sorted_points %}{% set pc = point.per_unit(point.total_cost) %}
     <tr class="text-xs text-slate-600" data-price-point="{{ p.master_sku }}@{{ point.price }}" {{ 'hidden' if row.points|length > 1 }} data-prices="prices-{{ p.id }}"
         data-units="{{ point.units }}" data-price="{{ point.price }}" data-fee="{{ point.fee }}" data-ad="{{ point.ad }}"
-        data-postage="{{ point.postage if not point.postage_missing else '' }}">
-      <td class="px-3 py-1.5 pl-12 bg-slate-50 {{ sticky }}">£{{ '{:,.2f}'.format(point.price) }} × {{ point.units|num }} unit{{ 's' if point.units != 1 }}<span class="text-slate-400" data-point-orders> · {{ point.orders|length }} order{{ 's' if point.orders|length != 1 }}</span></td>
+        data-postage="{{ point.postage if not point.postage_missing else '' }}" data-breakdown="breakdown-{{ p.id }}-{{ loop.index }}">
+      <td class="px-3 py-1.5 pl-12 bg-slate-50 {{ sticky }}">£{{ '{:,.2f}'.format(point.price) }} × {{ point.units|num }} unit{{ 's' if point.units != 1 }}<span class="text-slate-400" data-point-orders> · {{ point.orders|length }} order{{ 's' if point.orders|length != 1 }} · {{ point.per_order }} per order</span></td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="product_cost">{{ money(point.per_unit(point.product_cost)) if row.complete else '–' }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="fee">{{ money(point.per_unit(point.fee)) }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="ad">{{ money(point.per_unit(point.ad)) }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="ad_spend">{{ money(point.ad) }}</td>
-      <td class="px-2 py-1.5 bg-slate-50/60 whitespace-nowrap" data-point-postage><span data-out="postage" {% if point.rate_label %}title="{{ point.rate_label }}"{% endif %}>{{ money(point.per_unit(point.postage)) if not point.postage_missing else '—' }}</span>{% if point.postage_manual %}<span class="ml-1 text-[10px] uppercase tracking-wide text-slate-400" data-manual>manual</span>{% endif %}{% if costs_editor %}<button type="button" class="ml-1 text-[11px] text-emerald-800 underline" data-open-breakdown="postage-{{ p.id }}-{{ loop.index }}" data-price-postage-change>Change</button>{% endif %}</td>
+      <td class="px-2 py-1.5 bg-slate-50/60 whitespace-nowrap" data-point-postage>{% if point.postage_missing %}<span class="text-slate-400" data-point-rate>—</span>{% else %}<span data-point-rate>{{ money(point.order_cost) }} / order<span class="text-slate-400"> · {{ point.rate_label }}</span></span>{% if point.shared %}<span class="ml-1 text-[10px] uppercase tracking-wide text-slate-400" data-shared title="The parcel held other products too: this SKU's share (by weight) is used in the figures">shared</span>{% endif %}{% endif %}{% if point.postage_manual %}<span class="ml-1 text-[10px] uppercase tracking-wide text-slate-400" data-manual>manual</span>{% endif %}{% if costs_editor %}<button type="button" class="ml-1 text-[11px] text-emerald-800 underline" data-open-breakdown="postage-{{ p.id }}-{{ loop.index }}" data-price-postage-change>Change</button>{% endif %}{% if not point.postage_missing %}<span class="block text-[11px] text-slate-400" data-point-postage-total>Total {% if not point.shared %}{{ point.orders|length }} × {{ money(point.order_cost) }} = {% endif %}{{ money(point.postage) }}{{ ' (its share)' if point.shared }}</span>{% endif %}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="unit_cost">{{ money(pc) if row.complete else '–' }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="price">{{ money(point.price) }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="profit">{{ signed(point.price - pc) if row.complete else '–' }}</td>
@@ -255,7 +256,7 @@
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="cost">{{ money(point.total_cost) if row.complete else '–' }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="net">{{ signed(point.net) if row.complete else '–' }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="net_pct">{{ signed(point.net_percent, 'percent') if row.complete else '–' }}</td>
-      <td class="bg-slate-50/60"></td>
+      <td class="px-2 py-1.5 bg-slate-50/60 text-right"><button type="button" class="text-[11px] text-emerald-800 underline" data-open-breakdown="breakdown-{{ p.id }}-{{ loop.index }}" data-point-breakdown-link>Breakdown</button></td>
     </tr>
     {% endfor %}
   </tbody>
@@ -268,7 +269,7 @@
       <td class="{{ cell }}" data-out="fee">{{ money(totals.per_unit(totals.fee)) }}</td>
       <td class="{{ cell }}" data-out="ad">{{ money(totals.per_unit(totals.ad)) }}</td>
       <td class="{{ cell }}" data-out="ad_spend">{{ money(totals.ad) }}</td>
-      <td class="px-2 py-2" data-out="postage">{{ money(totals.per_unit(totals.postage)) }}</td>
+      <td class="px-2 py-2" data-out="postage">{{ money(totals.postage) }}</td>
       <td class="{{ cell }}" data-out="unit_cost">{{ money(tc) }}</td>
       <td class="{{ cell }}" data-out="price">{{ money(totals.price) }}</td>
       <td class="{{ cell }}" data-out="profit">{{ signed(totals.price - tc) if tc is not none else '–' }}</td>
@@ -312,6 +313,41 @@
 {% endif %}
 {# ---------------- Breakdowns: exactly how each cost was worked out ---------------- #}
 {% for row in report.rows %}{% set p = row.product %}{% set t = row.total %}
+{% for point in row.sorted_points %}{% set pc = point.per_unit(point.total_cost) %}{% set ok = row.unit_cost is not none and not point.postage_missing %}
+<dialog id="breakdown-{{ p.id }}-{{ loop.index }}" class="rounded-xl border border-slate-200 p-0 w-[min(44rem,calc(100vw-2rem))] backdrop:bg-slate-900/40" data-point-breakdown>
+  <div class="p-4 sm:p-5 text-sm grid gap-3">
+    <div class="flex items-start justify-between gap-3"><h2 class="font-semibold break-all">{{ p.master_sku }} at £{{ '{:,.2f}'.format(point.price) }} · {{ point.units|num }} unit{{ 's' if point.units != 1 }} · {{ point.orders|length }} order{{ 's' if point.orders|length != 1 }} · {{ point.per_order }} per order</h2>
+      <form method="dialog"><button class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" aria-label="Close">✕</button></form></div>
+    {% if point.shares %}<div class="overflow-x-auto"><table class="w-full text-xs tabular-nums" data-point-orders-table>
+      <thead class="text-left text-slate-500"><tr><th class="py-1 pr-2 font-medium">Order</th><th class="py-1 pr-2 font-medium">Date</th>
+        <th class="py-1 pr-2 font-medium text-right">Units</th><th class="py-1 pr-2 font-medium text-right">Parcel weight</th><th class="py-1 pr-2 font-medium">Band</th>
+        <th class="py-1 pr-2 font-medium">Carrier · rate</th><th class="py-1 pr-2 font-medium text-right">Rate</th><th class="py-1 font-medium text-right">Per unit</th></tr></thead>
+      <tbody>{% for s in point.shares[:40] %}<tr class="border-t border-slate-100 align-top" data-point-order>
+        <td class="py-1 pr-2 font-mono">{{ s.order_ref }}</td><td class="py-1 pr-2">{{ s.day|shortdate }}</td>
+        <td class="py-1 pr-2 text-right">{{ s.units|num }}</td>
+        <td class="py-1 pr-2 text-right">{{ '%.2f kg'|format(s.parcel_kg) }}{% if point.shared %}<span class="block text-slate-400">{{ s.parcel_units }} items in the parcel</span>{% endif %}</td>
+        <td class="py-1 pr-2">{{ (s.rate.min_weight_kg or 0)|plain }}–{{ s.rate.max_weight_kg|plain if s.rate.max_weight_kg is not none else 'no limit' }} kg{% if s.manual %} <span class="text-[10px] uppercase text-slate-400">manual</span>{% endif %}</td>
+        <td class="py-1 pr-2">{{ s.rate.label }}</td>
+        <td class="py-1 pr-2 text-right">{{ money(s.order_cost) }}{% if point.shared %}<span class="block text-slate-400">this SKU {{ percent(s.share * 100) }}: {{ money(s.amount) }}</span>{% endif %}</td>
+        <td class="py-1 text-right">{{ money(s.amount / s.units) }}</td></tr>{% endfor %}</tbody></table></div>
+      {% if point.shares|length > 40 %}<p class="text-xs text-slate-500">…and {{ point.shares|length - 40 }} more orders.</p>{% endif %}{% endif %}
+    {% if point.gaps %}<p class="text-slate-500" data-point-gaps>No postage rate covers {% for order_ref, day, kg in point.gaps[:10] %}{{ '%.2f kg'|format(kg) }} (order {{ order_ref }}, {{ day|shortdate }}){{ ', ' if not loop.last }}{% endfor %}{{ '…' if point.gaps|length > 10 }}: add or change a rate's weight band in Settings, or use Change.</p>{% endif %}
+    <dl class="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 tabular-nums border-t border-slate-100 pt-3" data-point-calc>
+      <dt>Price paid per item</dt><dd class="text-right" data-out="price">{{ money(point.price) }}</dd>
+      <dt>Product cost</dt><dd class="text-right" data-out="product_cost">{{ money(point.per_unit(point.product_cost)) if row.unit_cost is not none else '–' }}</dd>
+      <dt>eBay fee</dt><dd class="text-right" data-out="fee">{{ money(point.per_unit(point.fee)) }}</dd>
+      <dt>Ad cost</dt><dd class="text-right" data-out="ad">{{ money(point.per_unit(point.ad)) }}</dd>
+      <dt>Postage {% if point.postage_missing %}(not known){% elif point.shared %}(this SKU's share of each parcel, by weight){% else %}({{ money(point.order_cost) }} ÷ {{ point.per_order }} per order){% endif %}</dt><dd class="text-right" data-out="postage_unit">{{ money(point.per_unit(point.postage)) if not point.postage_missing else '–' }}</dd>
+      <dt class="font-medium">Cost per item</dt><dd class="text-right font-medium" data-out="unit_cost">{{ money(pc) if ok else '–' }}</dd>
+      <dt class="font-medium">Profit per item (price − cost)</dt><dd class="text-right" data-out="profit">{{ signed(point.price - pc) if ok else '–' }}</dd>
+      <dt>Profit %</dt><dd class="text-right" data-out="profit_pct">{{ signed((point.price - pc) / point.price * 100, 'percent') if ok and point.price else '–' }}</dd>
+      <dt>Revenue ({{ point.units|num }} unit{{ 's' if point.units != 1 }})</dt><dd class="text-right" data-out="revenue">{{ money(point.revenue) }}</dd>
+      <dt>Total cost</dt><dd class="text-right" data-out="cost">{{ money(point.total_cost) if ok else '–' }}</dd>
+      <dt class="font-medium">Net</dt><dd class="text-right" data-out="net">{{ signed(point.net) if ok else '–' }}</dd>
+    </dl>
+  </div>
+</dialog>
+{% endfor %}
 {% if costs_editor %}{% for point in row.sorted_points %}{% set chosen = price_overrides.get((p.id, point.gross)) %}
 <dialog id="postage-{{ p.id }}-{{ loop.index }}" class="rounded-xl border border-slate-200 p-0 w-[min(26rem,calc(100vw-2rem))] backdrop:bg-slate-900/40" data-price-postage-dialog>
   <div class="p-4 text-sm grid gap-3">
@@ -463,12 +499,8 @@
     put(scope, "fee", s.units ? s.fee / s.units : null);
     put(scope, "ad", s.units ? s.ad / s.units : null);
     put(scope, "ad_spend", s.ad);
-    if (scope.matches("[data-price-point]")) {
-      const cell = scope.querySelector('[data-out="postage"]');
-      if (cell) cell.textContent = s.postage === null || !s.units ? "—" : money(s.postage / s.units);
-    } else {
-      put(scope, "postage", complete && s.units ? s.postage / s.units : null);
-    }
+    put(scope, "postage_unit", s.postage === null || !s.units ? null : s.postage / s.units);  // a sub-row's Breakdown
+    if (!scope.matches("[data-price-point]")) put(scope, "postage", complete ? s.postage : null);  // the totals row: the total
     put(scope, "unit_cost", complete ? unit : null);
     put(scope, "price", price);
     put(scope, "profit", complete && unit !== null ? price - unit : null, "signed");
@@ -492,6 +524,8 @@
                     product: cost === null ? null : cost * units, postage, complete: cost !== null && postage !== null };
         show(row, p, p.complete);
         put(row, "price", price);
+        const calc = document.getElementById(row.dataset.breakdown);
+        if (calc) { show(calc, p, p.complete); put(calc, "price", price); }
         return p;
       });
       const s = sums(points);
