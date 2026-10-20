@@ -333,9 +333,10 @@ def test_ebay_monthly_report_adds_up_as_you_type_and_fits_the_screen(browser_pag
     assert row.locator('[data-out="net"]').inner_text() == "£10.00"
     foot = page.locator("[data-totals]")
     assert foot.locator('[data-out="net"]').inner_text() == "£10.00" and "(1 of 1 SKUs)" in foot.inner_text()
-    row.locator("[data-postage-change]").click()  # Change: a small window with the rates
-    assert page.locator(f"#postage-{roller.id}").is_visible()
-    page.locator(f"#postage-{roller.id} [aria-label=Close]").click()
+    assert row.locator("[data-postage-change]").count() == 0  # the SKU's row: its total postage, no Change
+    page.locator('[data-sku-row="ROLLER"] [data-price-postage-change]').click()  # Change on the sub-row: a small window
+    assert page.locator(f"#postage-{roller.id}-1").is_visible()
+    page.locator(f"#postage-{roller.id}-1 [aria-label=Close]").click()
     assert page.locator("[data-incomplete-note]").is_hidden()
     page.locator(f'[name="cost-{roller.id}"]').fill("")
     assert row.locator('[data-out="net"]').inner_text() == "–" and foot.locator('[data-out="net"]').inner_text() == "£0.00"

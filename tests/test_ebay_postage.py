@@ -248,9 +248,11 @@ def test_parent_postage_profit_colours_and_no_bold_values(logged_in, db, configu
     for name in ("profit", "profit_pct", "net", "net_pct"):
         assert 'data-tone="down"' in down.split(f'data-out="{name}">')[1][:120] and "text-red-700" in down.split(f'data-out="{name}">')[1][:120]
         assert 'data-tone="up"' in up.split(f'data-out="{name}">')[1][:120] and "text-emerald-700" in up.split(f'data-out="{name}">')[1][:120]
-    # A SKU without sub-rows keeps its price and Change.
-    mat_parent = html.split('data-sku-row="MAT"')[1].split("</tr>")[0]
-    assert "data-postage-change" in mat_parent and ">£4.50<" in mat_parent.split("data-postage-text")[1][:30]
+    # A SKU with one price too: its total on its own row, Change on its sub-row.
+    mat = html.split('data-sku-row="MAT"')[1].split("</tbody>")[0]
+    mat_parent = mat.split("</tr>")[0]
+    assert "Change" not in mat_parent and ">£4.50<" in mat_parent.split("data-postage-text")[1][:120]
+    assert "data-price-postage-change" in mat.split("data-price-point=")[1]
     # No bold on values: only the headers, the SKU name and the Total label.
     table = html.split("data-monthly-report")[1].split("</table>")[0]
     values = table.split("</thead>")[1]
@@ -337,10 +339,17 @@ def test_a_manual_rate_and_back_to_automatic(logged_in, db, configured):
     [row] = er.monthly(db, MONTH, "inc").rows
     assert row.postage_manual and row.total.postage == D("8.00") and by_order(row)["O-1"].manual
     html = logged_in.get("/reports/ebay/monthly").text
-    assert "data-manual" in html and ">£8.00<" in html and "data-postage-automatic" in html
+    body = html.split('data-sku-row="RUG"')[1].split("</tbody>")[0]
+    parent, sub = body.split("data-parent>")[1].split("</tr>")[0], body.split("data-price-point=")[1].split("</tr>")[0]
+    assert "data-manual" not in parent and "Change" not in parent and ">£8.00<" in parent  # the SKU's row: its total only
+    assert "data-manual" in sub and "whole product" in sub and ">£8.00<" in sub  # "manual" on the sub-row it applies to
+    window = html.split(f'id="postage-{rug.id}-1"')[1].split("</dialog>")[0]
+    assert "data-postage-automatic" in window and "Set for the whole product: Royal Mail · Large parcel · £8.00, from" in window
+    assert f'name="effective_from" value="{MONTH:%d/%m/%Y}"' in window.split("data-postage-automatic")[1]
+    assert f'id="postage-{rug.id}"' not in html  # no separate product window any more
     assert db.scalar(select(EbayProductPostage.created_by)) == "Olivia Owner"
-    # Back to automatic (by weight), from the same date.
-    logged_in.post("/reports/ebay/monthly/postage", data=dict(product_id=rug.id, rate_key="", effective_from=(MONTH + timedelta(days=1)).strftime(FMT),
+    # Back to automatic (by weight), from the sub-row's window: from the date the rate was set.
+    logged_in.post("/reports/ebay/monthly/postage", data=dict(product_id=rug.id, rate_key="", effective_from=MONTH.strftime(FMT),
                                                               month=MONTH.strftime("%Y-%m")))
     [row] = er.monthly(db, MONTH, "inc").rows
     assert not row.postage_manual and row.total.postage == D("2.94")
