@@ -1676,9 +1676,11 @@ admins see them (as the Amazon reports); only super admins change Settings; supe
 admins type product costs, choose postage and save the report.
 
 **Settings**
-- **Postage rates**: carrier, service, parcel size (e.g. Large letter, Small parcel), maximum
-  weight (kg), maximum size L×W×H (cm), price (£) and whether the price includes VAT (it does by
-  default). Add, Change and Deactivate.
+- **Postage rates**: carrier, service, parcel size (e.g. Large letter, Small parcel), a weight
+  band (minimum kg, included, to maximum kg, excluded: e.g. Evri 0–1 kg, Royal Mail Tracked 48
+  1–2 kg), maximum size L×W×H (cm), price (£) and whether the price includes VAT (it does by
+  default). Add, Change and Deactivate. Settings lists any **overlapping** bands (two rates both
+  covering e.g. 1.5 kg) or **gaps** (no rate for a weight), so they can be fixed.
 - **eBay fee %**: 13% unless set; used only when eBay's actual fee for a sale isn't available.
 - **Versions, not edits**: every change adds a new version from its **effective-from** date and
   keeps the old one (who and when: "Every version", "Fee % history"). Each sale uses the versions
@@ -1706,11 +1708,22 @@ admins type product costs, choose postage and save the report.
   Product costs** valid on its date, else the product's first known cost (when every cost is
   dated after the sale). Change it if you like.
   What you type is for this report only: it isn't saved as the product's cost.
-- **Postage**: choose the rate per SKU from every active rate in Settings (any month: a sale
-  uses the rate's price valid on its date, or the rate's first price when the rate was set up
-  after the sale). When the product's weight and size are known, the cheapest rate it fits is
-  marked "(suggested)". A month starts with the rates saved with the
-  latest earlier month's report.
+- **Postage, worked out per order**: each eBay order is one parcel. Its weight = units × each
+  master product's weight, for every item in the order (several SKUs: one parcel). The rate is
+  the one whose band fits (min ≤ weight < max) and whose maximum size fits the products (when
+  their sizes are known), with its price on the sale date (a rate set up after the sale: its
+  first price). E.g. rugs of 0.50 kg: 1 rug → Evri (0–1 kg); 2 rugs (1.00 kg) or 3 (1.50 kg) →
+  Royal Mail Tracked 48 (1–2 kg); 4 rugs (2.00 kg) → Evri medium parcel (2–5 kg). The parcel's
+  postage is shared by the items' weight; a SKU's postage per unit is its share over the month ÷
+  its units, and each selling-price row uses its own orders' postage.
+- **The Postage column** shows the rate used (e.g. "Evri · £2.94" per unit), "+1 more" when its
+  orders went by different rates (the Breakdown lists them). **Change** (super admins and
+  admins) sets a rate for the product from a date, marked "manual"; **Back to automatic** goes
+  back to working it out by weight. A product without a weight (or an order with an item without
+  one) shows "—" and stays out of the totals until it has one: add the weight on the master
+  product.
+- **Breakdown → Postage**: each order's parcel weight and items, the rate and band chosen, its
+  postage and this SKU's share.
 - **Live**: as you type a cost or choose postage, cost per item, profit, profit %, total cost,
   net, net % and the totals work themselves out at once. A SKU still missing a product cost or
   postage shows "–" and is **left out of the totals** (the note says how many).

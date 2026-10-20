@@ -39,6 +39,20 @@
     and eBay references only, never buyer details. Migration 0055.
   - Not yet: allocating Promoted Listings Advanced costs per listing from eBay's Marketing API
     reports; until then those charges are shared by revenue (the Breakdown says so).
+- **eBay postage worked out per order from weight** (Reports → eBay reports):
+  - Each eBay order is one parcel: weight = units × each master product's weight (orders with
+    several SKUs combined). The rate whose weight band fits (min included, max excluded) and
+    whose maximum size fits, at its price on the sale date. The parcel's postage is shared by
+    weight; each selling-price row uses its own orders' postage.
+  - The Postage column shows the rate used ("Evri · £2.94", "+1 more" when orders went by
+    different rates) instead of a dropdown. **Change** overrides it for a product from a date
+    ("manual"), **Back to automatic** undoes it. The Breakdown shows each order's parcel weight,
+    rate, postage and share.
+  - A product without a weight shows "—" quietly, out of the totals; no new warnings.
+  - Settings: rates get a minimum weight (the band is min–max); overlapping or gapped bands are
+    listed there only. Migration 0058.
+- **Master products: weights and sizes to 2 decimals** (1.99 kg, 23.50 cm, never 1.9900): saved
+  rounded, inputs in steps of 0.01, stored values rounded by migration 0058.
 - **eBay Monthly report: real advertising cost per unit** from eBay's Promoted Listings reports
   (Marketing API, **sell.marketing**: eBay refuses reports with the read-only scope; the app only
   reads campaigns and asks for reports, any other change is refused. Reconnect eBay to allow it).
