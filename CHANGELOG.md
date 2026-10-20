@@ -81,6 +81,9 @@
     below, grey at zero, never bold (the totals row too). Every value on a row shares one baseline,
     numbers are right-aligned (Postage too: Change sits before the price), sub-rows use the same
     size, padding and columns as their SKU's row, and the secondary grey text is one style.
+  - Fix: changing a sub-row's postage cleared the product costs typed on the page (it reloads the
+    page). They're now carried over (still not saved until Save this report), the page comes back
+    at that product with its sub-rows open, and the button shows "Saving…" while it works.
 - **Master products: weights and sizes to 2 decimals** (1.99 kg, 23.50 cm, never 1.9900): saved
   rounded, inputs in steps of 0.01, stored values rounded by migration 0058.
 - **eBay Monthly report: real advertising cost per unit** from eBay's Promoted Listings reports

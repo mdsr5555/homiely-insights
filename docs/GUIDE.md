@@ -1734,7 +1734,8 @@ admins type product costs, choose postage and save the report.
   order of that product at that price, this month (all its rows at that price), marked "manual",
   with **Back to automatic**. A rate set earlier for the whole product from a date also shows
   "manual" on the sub-rows it applies to; their Change window names it and has **Back to
-  automatic for the whole product**. When no rate's band covers a parcel's weight
+  automatic for the whole product**. A change reloads the report at that product, keeping the
+  product costs typed so far (they're kept for good only with **Save this report**). When no rate's band covers a parcel's weight
   the postage shows "—" (out of the totals) and the Breakdown says which weight isn't covered.
 - **Reading the table**: numbers are right-aligned on one line per row; Cost / item and Price on
   a SKU's row are averages ("average" underneath). Profit / item, Profit %, Net and Net % are green
