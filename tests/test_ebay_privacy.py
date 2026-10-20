@@ -121,6 +121,8 @@ def test_ebay_tables_have_only_reviewed_columns():
         "ebay_ad_spend": {"id", "account_id", "month", "funding_model", "campaign_ref", "listing_ref", "transaction_ref", "sale_type",
                           "ad_fee", "sale_amount", "quantity", "clicks", "impressions"},
         "ebay_api_calls": {"id", "api", "called_at"},
+        # A price row's postage change (a product, a month, a price paid, a rate, who and when).
+        "ebay_price_postage": {"id", "product_id", "month", "price", "rate_key", "created_by", "created_at"},
         # A saved Monthly report: the month, the costs and postage typed in, totals and who saved it.
         "ebay_saved_reports": {"id", "month", "vat", "data", "totals", "saved_by", "saved_at"},
         "ebay_sync_runs": {"id", "account_id", "kind", "status", "started_at", "finished_at", "records", "error",

@@ -131,23 +131,77 @@ def test_a_manual_rate_and_back_to_automatic(logged_in, db, configured):
     assert other.post("/reports/ebay/monthly/postage", data=dict(product_id=rug.id, rate_key=key), follow_redirects=False).status_code == 403
 
 
-def test_a_product_without_weight_shows_a_dash_quietly(logged_in, db, configured):
+def test_an_item_without_weight_counts_as_0_kg_so_a_parcel_without_any_goes_by_the_0_1_kg_band(logged_in, db, configured):
     a, rug, mat = setup(logged_in, db)
     plain = product(db, "PLAIN", name="No weight")
     linked_listing(db, a, "300", "PLAIN", plain)
-    order(db, a, 1, [("300", "PLAIN", 1, "9.00")])
-    order(db, a, 2, [("100", "RUG", 1, "13.00")])
-    report = er.monthly(db, MONTH, "inc")
-    row = {r.product.master_sku: r for r in report.rows}["PLAIN"]
-    assert row.missing_postage and row.total.postage == 0 and report.totals.units == 0  # out of the totals, as now
+    linked_listing(db, a, "400", "STRAY", None)  # an eBay listing not linked to a master product
+    order(db, a, 1, [("300", "PLAIN", 1, "9.00")])  # nothing weighed: 0-1 kg, Evri £2.94
+    order(db, a, 2, [("100", "RUG", 4, "13.00"), ("400", "STRAY", 1, "5.00")])  # 2 kg of rugs + an unweighed item: 2-5 kg
+    rows = {r.product.master_sku: r for r in er.monthly(db, MONTH, "inc").rows}
+    assert not rows["PLAIN"].missing_postage and rows["PLAIN"].total.postage == D("2.94")
+    rug_order = by_order(rows["RUG"])["O-2"]
+    assert (rug_order.parcel_kg, rug_order.rate.service, rug_order.unknown) == (D("2.0"), "Medium parcel", 1)
+    assert rug_order.amount == D("4.50") * 4 / 5  # shared by units when an item's weight isn't known
     html = logged_in.get("/reports/ebay/monthly").text
     body = html.split('data-sku-row="PLAIN"')[1].split("</tbody>")[0]
-    assert ">—<" in body.split("data-postage-text")[1][:40] and "amber" not in body and "red" not in body
-    assert body.count("—") >= 2  # the SKU row and its price point
+    assert "Evri · £2.94" in body and "amber" not in body and "text-red" not in body
+    breakdown = html.split(f'id="breakdown-{rug.id}"')[1].split("</dialog>")[0]
+    assert "1 item without a weight: counted as 0 kg" in breakdown
+
+
+def test_no_rate_for_the_weight_shows_a_dash_quietly(logged_in, db, configured):
+    a, rug, mat = setup(logged_in, db)
+    order(db, a, 1, [("200", "MAT", 6, "20.00")])  # 12 kg: no band goes that far
+    report = er.monthly(db, MONTH, "inc")
+    [row] = report.rows
+    assert row.missing_postage and row.total.postage == 0 and report.totals.units == 0  # out of the totals, as now
+    html = logged_in.get("/reports/ebay/monthly").text
+    body = html.split('data-sku-row="MAT"')[1].split("</tbody>")[0]
+    assert ">—<" in body.split("data-postage-text")[1][:40] and "amber" not in body and "text-red" not in body
     notes = html.split("data-report-notes")[1].split("</div>")[0]
     assert notes.count("amber") == 0 and "still need a product cost or postage" in notes
-    breakdown = html.split(f'id="breakdown-{plain.id}"')[1].split("</dialog>")[0]
-    assert "amber" not in breakdown.split("data-postage-breakdown")[1].split("</dd>")[0]
+    breakdown = html.split(f'id="breakdown-{mat.id}"')[1].split("</dialog>")[0].split("data-postage-breakdown")[1].split("</dd>")[0]
+    assert "No postage rate covers 12.00 kg (order O-1)" in breakdown and "amber" not in breakdown
+
+
+def test_change_the_postage_of_one_price_row(logged_in, db, configured):
+    a, rug, mat = setup(logged_in, db)
+    order(db, a, 1, [("100", "RUG", 1, "13.99")])
+    order(db, a, 2, [("100", "RUG", 1, "12.00")])
+    key = db.scalar(select(EbayPostageRate.rate_key).where(EbayPostageRate.service == "Tracked 48"))
+    form = dict(product_id=rug.id, price="12.00", month=MONTH.strftime("%Y-%m"), vat="ex")
+    assert logged_in.post("/reports/ebay/monthly/price-postage", data=dict(form, rate_key=key), follow_redirects=False).status_code == 303
+    [row] = er.monthly(db, MONTH, "inc").rows
+    points = {p.gross: p for p in row.points.values()}
+    assert points[D("12.00")].postage == D("3.50") and points[D("12.00")].postage_manual  # this price row only
+    assert points[D("13.99")].postage == D("2.94") and not points[D("13.99")].postage_manual
+    assert not row.postage_manual and by_order(row)["O-2"].manual == "price row"
+    # The page: Change next to each price row's postage, its window saying it's for that price only.
+    html = logged_in.get("/reports/ebay/monthly", params={"vat": "ex"}).text
+    assert html.count("data-price-postage-change") == 2 and "Postage for RUG at £12.00" in html and "data-price-postage-automatic" in html
+    # Another month isn't changed; back to automatic.
+    assert er.monthly(db, er.month_start(MONTH - timedelta(days=1)), "inc").rows == []
+    logged_in.post("/reports/ebay/monthly/price-postage", data=dict(form, rate_key=""))
+    [row] = er.monthly(db, MONTH, "inc").rows
+    assert {p.gross: p.postage for p in row.points.values()} == {D("13.99"): D("2.94"), D("12.00"): D("2.94")}
+
+
+def test_ad_spend_with_no_sales_has_its_own_grid_closed_at_first(logged_in, db, configured, monkeypatch):
+    from app.services import ebay_ads
+    from .test_ebay_ads import fake as _fake  # noqa: F401
+    from .test_ebay_ads import FakeEbay, read
+    a, rug, mat = setup(logged_in, db)
+    linked_listing(db, a, "300", "LAMP", product(db, "LAMP", name="Lamp"))
+    order(db, a, 1, [("100", "RUG", 1, "13.00")])
+    monkeypatch.setattr(ebay_ads, "POLL_SECONDS", 0)
+    monkeypatch.setattr(ebay.requests, "request", FakeEbay(cpc=[("P1", "Priority rugs", "300", "900", "12", "0", "0", "7.00")]))
+    read(db, a)
+    html = logged_in.get("/reports/ebay/monthly", params={"vat": "ex"}).text
+    grid = html.split("data-no-sales-grid")[1].split("</details>")[0]
+    assert "<details" in html.split("data-no-sales-grid")[0][-120:] and " open" not in html.split("data-no-sales-grid")[0][-120:]
+    assert "Ad spend with no sales" in grid and "£7.00" in grid and "Priority rugs" in grid and ">300<" in grid and ">12<" in grid
+    assert html.index("data-no-sales-grid") > html.index("</table>")  # at the bottom, after the report
 
 
 def test_rate_versions_by_sale_date(logged_in, db, configured):
@@ -191,3 +245,37 @@ def test_master_product_weights_and_sizes_have_two_decimals(logged_in, db):
     form = logged_in.get(f"/catalogue/{row.id}/edit").text
     weight = form.split('name="weight"')[1].split(">")[0]
     assert 'value="2.00"' in weight and 'step="0.01"' in weight and 'value="23.50"' in form
+
+
+def test_postage_goes_by_the_package_weight_and_size_else_the_products(logged_in, db, configured):
+    a, rug, mat = setup(logged_in, db)
+    boxed = product(db, "BOXED", name="Boxed rug", weight="0.5", packaging_weight="1.2", packaging_weight_unit="kg")
+    linked_listing(db, a, "500", "BOXED", boxed)
+    order(db, a, 1, [("500", "BOXED", 1, "15.00")])  # the package: 1.2 kg (not 0.5 kg): Tracked 48
+    order(db, a, 2, [("100", "RUG", 1, "13.00")])  # no package figures: the rug's own 0.5 kg
+    rows = {r.product.master_sku: r for r in er.monthly(db, MONTH, "inc").rows}
+    assert by_order(rows["BOXED"])["O-1"].rate.service == "Tracked 48" and by_order(rows["RUG"])["O-2"].rate.service == "Small parcel"
+    in_grams = product(db, "GRAMS", weight="900", weight_unit="g", packaging_weight="2500", packaging_weight_unit="g")
+    assert er.product_kg(in_grams) == D("2.5")
+    sized = EbayPostageRate(rate_key=9, carrier="RM", service="Letter", min_weight_kg=D("0"), max_weight_kg=D("1"), price=D("1"),
+                            max_length_cm=D("35"), max_width_cm=D("25"), max_height_cm=D("2.5"), active=True, effective_from=MONTH)
+    flat_in_a_box = product(db, "FLAT-BOX", weight="0.1", length="30", width="20", height="2",
+                            packaging_length="40", packaging_width="30", packaging_height="5")
+    assert not er.fits(sized, D("0.1"), [flat_in_a_box])  # the package doesn't fit, though the product would
+
+
+def test_the_product_form_has_product_and_package_sizes(logged_in, db):
+    response = logged_in.post("/catalogue/new", data=dict(master_sku="RUG-PKG", name="Rug", length="120", width="80", height="1",
+                                                          dimension_unit="cm", weight="0.5", weight_unit="kg", packaging_length="40.255",
+                                                          packaging_width="30", packaging_height="10", packaging_dimension_unit="cm",
+                                                          packaging_weight="0.6", packaging_weight_unit="kg"), follow_redirects=False)
+    assert response.status_code == 303
+    row = db.scalar(select(ProductVariant).where(ProductVariant.master_sku == "RUG-PKG"))
+    assert (row.packaging_length, row.packaging_weight, row.packaging_weight_unit) == (D("40.26"), D("0.60"), "kg")
+    form = logged_in.get(f"/catalogue/{row.id}/edit").text
+    package = form.split("data-package-size")[1].split("</fieldset>")[0]
+    for name in ("packaging_length", "packaging_width", "packaging_height", "packaging_dimension_unit", "packaging_weight", "packaging_weight_unit"):
+        assert f'name="{name}"' in package
+    assert 'value="40.26"' in package and 'value="0.60"' in package and "used for eBay postage" in package
+    page = logged_in.get(f"/catalogue/{row.id}").text
+    assert "Package weight" in page and "0.60 kg" in page and "40.26 x 30.00 x 10.00 cm" in page
