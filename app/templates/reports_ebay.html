@@ -210,7 +210,7 @@
     <th class="px-2 py-2 font-medium text-right">Net %</th><th class="px-2 py-2"></th>
   </tr></thead>
   {% for row in report.rows %}{% set t = row.total %}{% set p = row.product %}{% set unit_cost = t.per_unit(t.total_cost) %}
-  <tbody class="border-t border-slate-100" data-sku-row="{{ p.master_sku }}" data-complete="{{ 'yes' if row.complete else 'no' }}">
+  <tbody id="sku-{{ p.id }}" class="border-t border-slate-100 scroll-mt-10" data-sku-row="{{ p.master_sku }}" data-complete="{{ 'yes' if row.complete else 'no' }}">
     <tr class="[&>td]:align-baseline" data-parent>
       <td class="px-3 py-2 bg-white {{ sticky }}"><div class="flex items-center gap-2 min-w-0">
         {% if row.points|length > 1 %}<button type="button" class="text-slate-400 w-3" aria-expanded="false" data-toggle-prices="prices-{{ p.id }}" aria-label="Show the selling prices">▸</button>{% else %}<span class="w-3"></span>{% endif %}
@@ -535,12 +535,35 @@
     const opener = event.target.closest("[data-open-breakdown]");
     if (opener) { document.getElementById(opener.dataset.openBreakdown).showModal(); return; }
     const toggle = event.target.closest("[data-toggle-prices]");
-    if (!toggle) return;
-    const open = toggle.getAttribute("aria-expanded") !== "true";
+    if (toggle) openPrices(toggle, toggle.getAttribute("aria-expanded") !== "true");
+  });
+  function openPrices(toggle, open) {
     toggle.setAttribute("aria-expanded", open);
     toggle.textContent = open ? "▾" : "▸";
     document.querySelectorAll('[data-prices="' + toggle.dataset.togglePrices + '"]').forEach((row) => { row.hidden = !open; });
+  }
+  // A postage change reloads the page: take the product costs typed so far along (they aren't
+  // saved until Save this report), and show that it's working.
+  document.addEventListener("submit", (event) => {
+    const form = event.target;
+    if (!form.closest("[data-price-postage-dialog]") || form.method === "dialog") return;
+    form.querySelectorAll("[data-carried-cost]").forEach((input) => input.remove());
+    document.querySelectorAll("[data-cost-input]").forEach((box) => {
+      if (!box.value.trim()) return;
+      const input = document.createElement("input");
+      input.type = "hidden"; input.name = box.name; input.value = box.value.trim(); input.dataset.carriedCost = "";
+      form.appendChild(input);
+    });
+    const button = form.querySelector("button:not([type=button])");
+    if (button) { button.disabled = true; button.textContent = "Saving…"; }
   });
+  // Back at the product whose postage was changed, with its sub-rows open.
+  const back = location.hash.match(/^#sku-(\d+)$/);
+  if (back) {
+    const toggle = document.querySelector('#sku-' + back[1] + ' [data-toggle-prices]');
+    if (toggle) openPrices(toggle, true);
+    document.getElementById("sku-" + back[1])?.scrollIntoView({ block: "start" });
+  }
 })();
 </script>
 {% endif %}

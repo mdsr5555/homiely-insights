@@ -355,7 +355,12 @@ def ebay_monthly(request: Request, month: str = "", vat: str = "inc", db: Sessio
     from app.services import ebay_reports
     today = local_today()
     chosen = ebay_reports.parse_month(month, today)
-    report = ebay_reports.monthly(db, chosen, vat)
+    try:  # product costs typed on the page, carried over a postage change (not saved)
+        typed = ebay_reports.read_choices(request.query_params)
+    except ebay_reports.ReportError:
+        typed = {}
+    costs = (ebay_reports._choices(ebay_reports.saved_report(db, chosen))[0] | typed) if typed else None
+    report = ebay_reports.monthly(db, chosen, vat, costs=costs)
     settings = ebay_reports.Settings(db)
     return templates.TemplateResponse(request, "reports_ebay.html", {
         "tab": "monthly", "tabs": EBAY_TABS, "report": report, "months": ebay_reports.month_options(today),
@@ -483,6 +488,18 @@ async def ebay_save_report(request: Request, db: Session = Depends(get_db), user
     return RedirectResponse(back, status_code=303)
 
 
+def _back_to_monthly(form, month: date, vat: str, product_id: str) -> str:
+    """The Monthly report after a postage change: the same month and VAT, the product costs typed
+    on the page (not saved yet) carried over, and back at the product's row."""
+    from app.services import ebay_reports
+    try:
+        typed = ebay_reports.read_choices(form)
+    except ebay_reports.ReportError:
+        typed = {}
+    query = {"month": month.strftime("%Y-%m"), "vat": vat} | {f"cost-{k}": f"{v:.2f}" for k, v in sorted(typed.items())}
+    return f"/reports/ebay/monthly?{urlencode(query)}" + (f"#sku-{product_id}" if product_id.isdigit() else "")
+
+
 @router.post("/ebay/monthly/postage")
 async def ebay_postage_override(request: Request, db: Session = Depends(get_db), user: User = Depends(require("reports.ebay.costs"))):
     """Change a product's eBay postage from a date (a rate), or put it back to automatic (by weight)."""
@@ -490,8 +507,8 @@ async def ebay_postage_override(request: Request, db: Session = Depends(get_db),
     form = await request.form()
     month = ebay_reports.parse_month(str(form.get("month") or ""), local_today())
     vat = "ex" if form.get("vat") == "ex" else "inc"
-    back = f"/reports/ebay/monthly?{urlencode({'month': month.strftime('%Y-%m'), 'vat': vat})}"
     product_id = str(form.get("product_id") or "")
+    back = _back_to_monthly(form, month, vat, product_id)
     product = db.get(ProductVariant, int(product_id)) if product_id.isdigit() else None
     if product is None:
         raise HTTPException(404)
@@ -514,8 +531,8 @@ async def ebay_price_postage(request: Request, db: Session = Depends(get_db), us
     form = await request.form()
     month = ebay_reports.parse_month(str(form.get("month") or ""), local_today())
     vat = "ex" if form.get("vat") == "ex" else "inc"
-    back = f"/reports/ebay/monthly?{urlencode({'month': month.strftime('%Y-%m'), 'vat': vat})}"
     product_id = str(form.get("product_id") or "")
+    back = _back_to_monthly(form, month, vat, product_id)
     product = db.get(ProductVariant, int(product_id)) if product_id.isdigit() else None
     if product is None:
         raise HTTPException(404)
