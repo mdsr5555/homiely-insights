@@ -39,6 +39,24 @@
     and eBay references only, never buyer details. Migration 0055.
   - Not yet: allocating Promoted Listings Advanced costs per listing from eBay's Marketing API
     reports; until then those charges are shared by revenue (the Breakdown says so).
+- **eBay Monthly report: real advertising cost per unit** from eBay's Promoted Listings reports
+  (Marketing API, read-only **sell.marketing.readonly**: reconnect eBay to allow it).
+  - Campaigns (General = cost per sale, Priority = cost per click); the per-sale report (each fee
+    to the exact item sold, halo sales included; the Finances API's fees if eBay can't give it);
+    cost per click per campaign and listing, split across the listing's variations by units sold
+    (else revenue; with no sales kept as "ad spend with no sales"); a listing in several
+    campaigns adds up.
+  - New **Ad spend** column beside Ad / unit; both in cost per item, profit, total cost and net.
+  - At the top: eBay's total ad fees (cost per sale / cost per click), to master products,
+    unlinked listings, spend with no sales, and whether it reconciles; when it was read;
+    "Provisional" until eBay's 72 hours have passed.
+  - Breakdown: each campaign, listing and variation, clicks, impressions, attributed units and
+    sales, the method and share, total ÷ units = per unit, ROAS.
+  - eBay's fees exclude VAT: + 20% "Including VAT". Months on eBay's MST report days.
+  - Finished months are kept for good, the current month read at most once a day, never more
+    than eBay's 200 report calls an hour. **Sync Ads** on Products → eBay products, **Read ad
+    data from eBay** on the report (super admins), and with the scheduled syncs in production.
+    `python -m scripts.ebay_ads 2026-09` reads a month from the server. Migration 0057.
 - **eBay Monthly report works as a live worksheet**:
   - Sales are at the **price the buyer paid**, after a multi-buy or promotion discount (e.g. 2 ×
     £13.49 sold at £13.22 each). eBay's discount amounts are kept per order line (amounts only).

@@ -1722,16 +1722,47 @@ admins type product costs, choose postage and save the report.
   totals row stay in view.
 - **eBay fee**: eBay's actual fee for the sale when it's known (the Finances API, below),
   otherwise the fee % × the price paid (the Breakdown says which).
-- **Ad cost**, per unit: the Promoted Listings Standard fee eBay charged on each sale, plus
-  advertising eBay doesn't tie to a sale (e.g. Promoted Listings Advanced, cost per click): to
-  the listing's product when eBay names the listing, otherwise shared by each product's share
-  of the month's revenue.
+- **Ad / unit** and **Ad spend**: the month's real advertising cost per SKU from eBay's
+  Promoted Listings reports (below), in cost per item, profit, total cost and net. Until a month's
+  reports have been read: the Promoted Listings fees on the sales from the Finances API, plus
+  charges eBay doesn't tie to a sale, to the listing's product or shared by revenue.
 - **Breakdown** (per SKU): exactly how each cost was worked out: the product cost's source
   (typed for this report, or the Product cost tab's shipments, $ amounts, ECB rates and dates),
   how many units had a discount, the fee source
   (actual vs %, with the % version), the postage rate and its version date, and the ad method
   and figures.
 - **Export CSV** and **Export Excel**: the rows, the selling-price rows and the totals.
+
+**Promoted Listings: real ad cost per product (Marketing API)**. eBay's Promoted Listings
+reports are read per month (read-only, permission **sell.marketing.readonly**):
+- **Campaigns**: name, General (cost per sale, with its ad rate) or Priority (cost per click,
+  with its daily budget), status and dates.
+- **Cost per sale**: eBay's per-sale report. Each fee goes to the exact item sold (eBay's
+  transaction ID is the sale's order line), including a **halo** sale where the buyer clicked one
+  listing and bought another item. If eBay can't give that report, the fees on the order lines
+  from the Finances API are used instead (the report says so).
+- **Cost per click**: per campaign and listing: fees, clicks, impressions, attributed sales.
+  A listing's fee is split across its variations by their eBay units sold that month (else by
+  revenue); with no sales at all it's kept as **ad spend with no sales** for that listing (in the
+  totals, never lost). A listing in several campaigns: its fees from all of them add up.
+- **Ad cost per unit** = the SKU's ad spend ÷ all its eBay units sold that month. The
+  **Breakdown** lists each campaign that promoted it (name, type, ad rate or daily budget,
+  listing and variation, clicks, impressions, attributed units and sales, the fee, the method:
+  exact per sale / split by units across N variations / split by revenue, and the share), the
+  total, the per-unit cost and **ROAS** (attributed sales ÷ ad fees).
+- **At the top of the report**: eBay's total ad fees for the month (cost per sale and cost per
+  click), how much went to master products, to unlinked listings and spend with no sales, and
+  whether it **reconciles** (those add up to eBay's total), with when it was read.
+- **VAT**: eBay's ad fees exclude VAT; "Including VAT" adds it (20%).
+- **eBay's report days** run on Mountain Standard Time (UTC-7): a month is 1st 00:00 MST to the
+  next 1st, e.g. 1 a.m. UK time on 1 October is still September.
+- **When**: production reads with the scheduled eBay syncs; on dev, **Sync Ads** (Products → eBay
+  products) or **Read ad data from eBay** on the report (super admins). A month read 72 hours or
+  more after it ended is final and kept for good; until then it's **Provisional: eBay finalises
+  ad data within 72 hours**, read again at most once a day. eBay allows 200 report calls an hour:
+  a read stops before that and carries on next time; a report eBay is still preparing is
+  collected on the next read.
+- Only campaign settings, eBay's IDs and amounts are kept (no buyer details).
 
 **eBay's actual fees (Finances API)**. A new eBay sync, **fees**, reads eBay's transactions: for
 each sale, the final value fee and the Promoted Listings fee; and the advertising charges not tied
