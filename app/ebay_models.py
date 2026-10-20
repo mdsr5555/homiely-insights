@@ -50,6 +50,7 @@ class EbayListing(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
     synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    image_url: Mapped[str | None] = mapped_column(String(500))  # the listing's gallery picture
     variations: Mapped[list['EbayVariation']] = relationship(back_populates='listing')
 
 class EbayVariation(Base):

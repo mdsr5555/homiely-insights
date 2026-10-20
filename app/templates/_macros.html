@@ -34,7 +34,7 @@
 
 {# The SKU's image in a square, or the grey placeholder if there's none (or it fails). #}
 {% macro sku_image(sku, size) -%}
-{{ thumb(sku.master_product.image_urls[0] if sku.catalogue_only and sku.master_product.image_urls else sku.image_url, size) }}
+{{ thumb(sku.display_image, size) }}
 {%- endmacro %}
 
 {# Any product thumbnail: the image in a square, or a neutral grey box of the same size and

@@ -591,8 +591,11 @@ def download_letter(letter_id: int, kind: str, db: Session = Depends(get_db), us
 
 @router.get("/access-log")
 def access_log(request: Request, page_number: int = 1, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    per_page = 100
-    rows = db.scalars(select(AccessLog).order_by(AccessLog.id.desc()).offset((max(page_number, 1) - 1) * per_page).limit(per_page)).all()
+    from sqlalchemy import func
+    from app.services.paging import page_size, paginate
+    raw = request.query_params.get("page", "")
+    number = int(raw) if raw.isdigit() else page_number  # (older links say page_number)
+    pager = paginate(db.scalar(select(func.count()).select_from(AccessLog)) or 0, number, page_size(request, db), "/hr/access-log")
+    rows = db.scalars(select(AccessLog).order_by(AccessLog.id.desc()).offset(pager.offset).limit(pager.per_page)).all()
     employees = {e.id: e for e in db.scalars(select(Employee).where(Employee.id.in_({r.employee_id for r in rows if r.employee_id})))}
-    return page(request, "access_log.html", {"rows": rows, "employees": employees, "page_number": max(page_number, 1),
-                                             "more": len(rows) == per_page})
+    return page(request, "access_log.html", {"rows": rows, "employees": employees, "pager": pager})

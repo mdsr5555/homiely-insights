@@ -34,6 +34,7 @@ CATALOGUE: tuple[Permission, ...] = (
     _p("products.edit", "Products", "AS", "Add and edit catalogue products and variants, archive and restore them"),
     _p("products.map_listings", "Products", "AS", "Link marketplace listings to products, import listings, connect eBay"),
     _p("products.archive", "Products", "AS", "Show SKUs on Overview, archive and unarchive SKUs"),
+    _p("products.image_override", "Products", "S", "Upload a product's picture (shown instead of the Amazon / eBay one) and remove it"),
     _p("product_cost.view", "Products", "MAS", "See Products → Product cost: landed unit costs per SKU, destination and shipment", changes=False),
     _p("product_cost.edit", "Products", "S", "Choose whether Profit & Loss uses landed costs (Reports -> Product costs)"),
     _p("orders.view", "Orders", "RMAS", "See orders, their files and agreements", changes=False),

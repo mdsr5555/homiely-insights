@@ -1082,8 +1082,7 @@ def edit_shipment(
 # ---------------------------------------------------------------- shipment page and actions
 
 
-def _carton_tracking_rows(leg, page):
-    size = 50
+def _carton_tracking_rows(leg, page, size=50):
     total = leg.total_cartons
     pages = max(1, (total + size - 1) // size)
     page = min(max(page, 1), pages)
@@ -1102,9 +1101,12 @@ def carton_tracking_page(shipment_id: int, leg_id: int, request: Request, page: 
     db: Session = Depends(get_db), user: User = Depends(current_user)):
     shipment = _get_shipment(db, shipment_id)
     leg = _get_leg(shipment, leg_id)
-    rows, page, pages = _carton_tracking_rows(leg, page)
+    from app.services.paging import page_size, paginate
+    size = page_size(request, db)
+    rows, page, pages = _carton_tracking_rows(leg, page, size)
     return templates.TemplateResponse(request, "carton_tracking.html", {
         "s": shipment, "leg": leg, "rows": rows, "page": page, "pages": pages,
+        "pager": paginate(leg.total_cartons, page, size, f"/shipments/{shipment.id}/legs/{leg.id}/tracking"),
         "can_edit": can(user, "shipments.edit") and not shipment.cancelled,
         "historical": [t.number for t in leg.tracking if t.carton_number is None],
     })

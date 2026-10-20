@@ -1,0 +1,30 @@
+{# The pager for every paginated list (services/paging.py): Show 25 / 50 / 100 (remembered for
+   you), page numbers with the current one highlighted, Previous / Next. Inside a [data-results]
+   region it changes pages in place (forms.js); otherwise it's ordinary links and a form. #}
+{% macro pager(p, label="Pages", noun="items") -%}
+<nav data-pager aria-label="{{ label }}" class="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm mt-4">
+  <form method="get" action="{{ p.base }}" class="flex items-center gap-1.5 text-slate-600">
+    {% for key, value in p.params.items() %}{% if value not in (none, '') %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endif %}{% endfor %}
+    <label class="flex items-center gap-1.5"><span>Show</span>
+      <select name="per_page" data-page-size data-url="{{ p.url() }}" aria-label="Items per page"
+              class="h-8 rounded-lg border border-slate-300 bg-white px-2 text-sm">
+        {% for n in p.sizes %}<option value="{{ n }}" {{ 'selected' if n == p.per_page }}>{{ n }}</option>{% endfor %}
+      </select></label>
+    <noscript><button class="h-8 rounded-lg border border-slate-300 px-2 text-sm">Go</button></noscript>
+  </form>
+  {% if p.pages > 1 %}
+  <div class="flex flex-wrap items-center gap-1">
+    {% if p.page > 1 %}<a href="{{ p.url(p.page - 1) }}" rel="prev" class="h-8 inline-flex items-center rounded-lg border border-slate-300 bg-white px-2.5 hover:bg-slate-50">Previous</a>
+    {% else %}<span class="h-8 inline-flex items-center rounded-lg border border-slate-200 px-2.5 text-slate-300" aria-disabled="true">Previous</span>{% endif %}
+    {% for n in p.numbers() %}
+      {% if n is none %}<span class="px-1 text-slate-400" aria-hidden="true">…</span>
+      {% elif n == p.page %}<span aria-current="page" data-current-page class="h-8 min-w-8 inline-flex items-center justify-center rounded-lg bg-emerald-600 px-2 font-medium text-white">{{ n }}</span>
+      {% else %}<a href="{{ p.url(n) }}" class="h-8 min-w-8 inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-2 hover:bg-slate-50" aria-label="Page {{ n }}">{{ n }}</a>{% endif %}
+    {% endfor %}
+    {% if p.page < p.pages %}<a href="{{ p.url(p.page + 1) }}" rel="next" class="h-8 inline-flex items-center rounded-lg border border-slate-300 bg-white px-2.5 hover:bg-slate-50">Next</a>
+    {% else %}<span class="h-8 inline-flex items-center rounded-lg border border-slate-200 px-2.5 text-slate-300" aria-disabled="true">Next</span>{% endif %}
+  </div>
+  {% endif %}
+  <span class="text-xs text-slate-500">{{ p.count|num }} {{ noun }}{% if p.pages > 1 %} · page {{ p.page }} of {{ p.pages }}{% endif %}</span>
+</nav>
+{%- endmacro %}

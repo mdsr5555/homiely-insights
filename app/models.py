@@ -108,6 +108,12 @@ class Sku(Base):
         return self.master_product.master_sku if self.master_product else self.seller_sku
 
     @property
+    def display_image(self) -> str | None:
+        """The picture shown for this SKU everywhere: its master product's (one per product, see
+        ProductVariant.display_image), else its own Amazon image."""
+        return self.master_product.display_image if self.master_product else self.image_url
+
+    @property
     def display_name(self):
         return self.master_product.name if self.master_product else self.title
 
@@ -207,6 +213,8 @@ class User(Base):
     mail_blocked: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     # Bumped on password change or disable: logs out every other session of this user.
     session_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # Rows per page in lists (25 / 50 / 100: services/paging.py), remembered for this user.
+    page_size: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -1590,6 +1598,9 @@ class ProductVariant(Base):
     packaging_dimension_unit: Mapped[str] = mapped_column(String(4), default="cm", server_default="cm")
     identifier_reason: Mapped[str | None] = mapped_column(String(500))
     images: Mapped[str] = mapped_column(Text, default="[]", server_default="[]")
+    # A picture a super admin uploaded (file name in UPLOAD_DIR/product-images): shown instead
+    # of the Amazon / eBay one, everywhere (services/product_images.py).
+    image_override: Mapped[str | None] = mapped_column(String(200))
     attributes: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
     version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -1597,10 +1608,45 @@ class ProductVariant(Base):
     family: Mapped[MasterProduct | None] = relationship(back_populates="variants")
     identifiers: Mapped[list["ProductIdentifier"]] = relationship(back_populates="variant", cascade="all, delete-orphan")
     listings: Mapped[list["MarketplaceListing"]] = relationship(back_populates="variant")
+    # Amazon / catalogue SKUs linked to this product (Sku.master_variant_id), for its picture.
+    skus: Mapped[list["Sku"]] = relationship("Sku", primaryjoin="Sku.master_variant_id == ProductVariant.id",
+                                             foreign_keys="Sku.master_variant_id", viewonly=True)
 
     @property
     def gtin(self):
         return self.barcode or next((i.value for i in self.identifiers if i.kind == "GTIN"), "")
+
+    @property
+    def display_image(self) -> str | None:
+        """The product's one picture, the same everywhere (Master products, Stock, Orders,
+        Shipments, pickers, Reports, Product cost): an uploaded override, else its linked Amazon
+        listing's image, else its linked eBay listing's, else the picture saved with the product
+        (older data), else None (the placeholder)."""
+        if self.image_override:
+            from app.services.product_images import override_url
+            return override_url(self)
+        amazon = [s for s in self.skus if not s.catalogue_only and not s.is_parent and s.image_url]
+        if amazon:
+            amazon.sort(key=lambda s: ((s.listing_status or "").lower() != "active", s.id))
+            return amazon[0].image_url
+        ebay = [m.variation.listing for m in self.ebay_mappings
+                if m.status == "confirmed" and m.variation and m.variation.listing and m.variation.listing.image_url]
+        if ebay:
+            ebay.sort(key=lambda listing: (listing.status != "active", listing.id))
+            return ebay[0].image_url
+        return self.image_urls[0] if self.image_urls else None
+
+    @property
+    def image_source(self) -> str:
+        """Where display_image comes from: "uploaded", "amazon", "ebay", "saved" or "none"."""
+        if self.image_override:
+            return "uploaded"
+        if any(not s.catalogue_only and not s.is_parent and s.image_url for s in self.skus):
+            return "amazon"
+        if any(m.status == "confirmed" and m.variation and m.variation.listing and m.variation.listing.image_url
+               for m in self.ebay_mappings):
+            return "ebay"
+        return "saved" if self.image_urls else "none"
 
     @property
     def image_urls(self):

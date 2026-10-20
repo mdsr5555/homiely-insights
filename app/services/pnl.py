@@ -287,13 +287,13 @@ def build(db: Session, filters: Filters, detail: bool = True) -> Report:
         if filters.group == "master" and variant is not None:
             key = f"m{variant.id}"
             if key not in rows:
-                rows[key] = Row(key, variant.master_sku, variant.name, variant.image_urls[0] if variant.image_urls else None,
+                rows[key] = Row(key, variant.master_sku, variant.name, variant.display_image,
                                 variant.id)
             return rows[key]
         key = f"s{sku.id}" if sku else f"x{seller_sku}"
         if key not in rows:
             rows[key] = Row(key, sku.seller_sku if sku else seller_sku, (sku.title or "") if sku else "",
-                            sku.image_url if sku else None, variant.id if variant else None,
+                            sku.display_image if sku else None, variant.id if variant else None,
                             mapped=variant is not None)
         return rows[key]
 

@@ -162,7 +162,7 @@ def stock_page(request:Request,q:str='',sort:str='low',view:str='',db:Session=De
         prediction=SimpleNamespace(units=sum(predicted[id_].units for id_ in source_ids),confidence=confidence)
         status=stock_status(pipeline_units(base.available,base.reserved,base.inbound,**totals),rate,today)
         proxy=SimpleNamespace(id=representative.id if representative else 0,seller_sku=p.master_sku,title=p.name,
-            image_url=p.image_urls[0] if p.image_urls else (representative.image_url if representative else None),
+            image_url=p.display_image,
             listing_status=p.amazon_status.lower(),product_url=f'/catalogue/{p.id}',asin=representative.asin if representative else None,fnsku=representative.fnsku if representative else None)
         # Existing per-SKU forecasts and sales are summed, not re-trained or overwritten.
         totals_by_channel={channel:{period:sum(channel_sales[id_][channel][period] for id_ in source_ids) for period in next(iter(channel_sales.values()))[channel]} for channel in next(iter(channel_sales.values()))} if source_ids else {channel:dict.fromkeys(PERIODS,0) for channel in CHANNELS}

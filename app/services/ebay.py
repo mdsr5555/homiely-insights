@@ -261,7 +261,8 @@ class Client:
                     variations.append(dict(sku=variation.findtext('e:SKU',namespaces=NS),attributes=attrs))
                 site=text('e:Site')
                 if site and site!='UK':continue
-                yield dict(item_id=text('e:ItemID'),sku=text('e:SKU') or None,title=text('e:Title'),status='active',variations=variations)
+                picture=(text('e:PictureDetails/e:GalleryURL') or text('e:PictureDetails/e:PictureURL'))[:500] or None
+                yield dict(item_id=text('e:ItemID'),sku=text('e:SKU') or None,title=text('e:Title'),status='active',variations=variations,image_url=picture)
             pages=int(root.findtext('e:ActiveList/e:PaginationResult/e:TotalNumberOfPages',default='1',namespaces=NS))
             if page>=pages:break
             page+=1
@@ -289,7 +290,7 @@ def upsert_listing(db, account, item, synced=True):
     created=row is None
     if row is None:
         row=EbayListing(account_id=account.id,item_id=item['item_id']);db.add(row);db.flush()
-    for key in ('sku','title','status','marketplace'):
+    for key in ('sku','title','status','marketplace','image_url'):
         if (synced or created) and item.get(key) is not None and item.get(key)!='':setattr(row,key,item[key])
     if synced:row.synced_at=datetime.now(UTC)
     variations=[]

@@ -1,7 +1,7 @@
 """Master catalogue pages; all mutation is local and protected by existing roles."""
 import json
 from urllib.parse import urlencode
-from fastapi import APIRouter, Depends, HTTPException, Request, Form
+from fastapi import APIRouter, Depends, HTTPException, Request, Form, UploadFile, File
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -30,7 +30,7 @@ def listing(db,id):
     return row
 
 
-def page_query(db,q="",category="",status="",marketplace="",sort="updated",page=1,group="",fulfillment=""):
+def page_query(db,q="",category="",status="",marketplace="",sort="updated",page=1,group="",fulfillment="",per_page=25):
     # category is a deprecated compatibility argument; products have optional groups.
     statement=select(ProductVariant)
     if q:
@@ -58,9 +58,9 @@ def page_query(db,q="",category="",status="",marketplace="",sort="updated",page=
     if fulfillment in {'FBA','FBM'}:
         statement=statement.where(ProductVariant.listings.any((MarketplaceListing.provider=='amazon')&(MarketplaceListing.mapping_status=='confirmed')&or_(MarketplaceListing.fulfillment==fulfillment,MarketplaceListing.fulfillment.is_(None)&MarketplaceListing.source_sku.has(Sku.fulfillment_channel==fulfillment))))
     count=db.scalar(select(func.count()).select_from(statement.subquery()))
-    pages=max(1,(count+24)//25);page=min(max(page,1),pages)
+    pages=max(1,(count+per_page-1)//per_page);page=min(max(page,1),pages)
     ordering={'sku':ProductVariant.master_sku.asc(),'name':ProductVariant.name.asc(),'updated':ProductVariant.updated_at.desc()}.get(sort,ProductVariant.updated_at.desc())
-    rows=db.scalars(statement.options(selectinload(ProductVariant.ebay_mappings),selectinload(ProductVariant.group),selectinload(ProductVariant.identifiers),selectinload(ProductVariant.listings)).order_by(ordering,ProductVariant.id).offset((page-1)*25).limit(25)).all()
+    rows=db.scalars(statement.options(selectinload(ProductVariant.ebay_mappings),selectinload(ProductVariant.group),selectinload(ProductVariant.identifiers),selectinload(ProductVariant.listings),selectinload(ProductVariant.skus)).order_by(ordering,ProductVariant.id).offset((page-1)*per_page).limit(per_page)).all()
     return rows,count,page,pages
 
 
@@ -71,11 +71,13 @@ def catalogue_page(request:Request,q:str="",category:str="",status:str="",market
     if view=='amazon':
         from app.routes.products import amazon_listings_page
         return amazon_listings_page(request,q,ticked,archived,fbm,unlinked,db)
-    rows,count,page,pages=page_query(db,q[:200],category[:100],status,marketplace,sort,page,group,fulfillment)
-    def url(number):return '/catalogue?'+urlencode(dict(q=q,group=group,status=status,marketplace=marketplace,sort=sort,fulfillment=fulfillment,page=number))
-    return templates.TemplateResponse(request,"catalogue.html",dict(rows=rows,count=count,page=page,pages=pages,q=q,category=category,status=status,marketplace=marketplace,sort=sort,
+    from app.services.paging import page_size, paginate
+    size=page_size(request,db)
+    rows,count,page,pages=page_query(db,q[:200],category[:100],status,marketplace,sort,page,group,fulfillment,size)
+    pager=paginate(count,page,size,'/catalogue',q=q,group=group,status=status,marketplace=marketplace,sort=sort,fulfillment=fulfillment)
+    return templates.TemplateResponse(request,"catalogue.html",dict(rows=rows,count=count,page=page,pages=pages,pager=pager,q=q,category=category,status=status,marketplace=marketplace,sort=sort,
         statuses=("active","inactive","not-listed","not-available","archived"),groups=db.scalars(select(ProductGroup).order_by(ProductGroup.name)).all(),group=group,
-        fulfillment=fulfillment,previous=url(page-1),following=url(page+1)))
+        fulfillment=fulfillment))
 
 
 @router.get("/api/products")
@@ -163,8 +165,10 @@ def reconciliation(request:Request,provider:str="amazon",mapping_status:str="unm
     if mapping_status=='unmapped':statement=statement.where(MarketplaceListing.variant_id.is_(None))
     elif mapping_status:statement=statement.where(MarketplaceListing.mapping_status==mapping_status)
     if q:statement=statement.where(or_(MarketplaceListing.marketplace_sku.icontains(q[:200],autoescape=True),MarketplaceListing.title.icontains(q[:200],autoescape=True),MarketplaceListing.listing_identifier.icontains(q[:200],autoescape=True)))
-    count=db.scalar(select(func.count()).select_from(statement.subquery()));pages=max(1,(count+24)//25);page=min(max(page,1),pages)
-    rows=db.scalars(statement.options(selectinload(MarketplaceListing.source_sku),selectinload(MarketplaceListing.variant)).order_by(MarketplaceListing.id).offset((page-1)*25).limit(25)).all()
+    from app.services.paging import page_size, paginate
+    count=db.scalar(select(func.count()).select_from(statement.subquery()))
+    pager=paginate(count,page,page_size(request,db),'/catalogue',view='review',mapping_status=mapping_status,q=q);page,pages=pager.page,pager.pages
+    rows=db.scalars(statement.options(selectinload(MarketplaceListing.source_sku),selectinload(MarketplaceListing.variant)).order_by(MarketplaceListing.id).offset(pager.offset).limit(pager.per_page)).all()
     variants=db.scalars(select(ProductVariant).where(ProductVariant.status!='archived').order_by(ProductVariant.master_sku)).all()
     suggested={row.id:service.suggestions(db,row) for row in rows}
     duplicates={row.id:db.scalars(select(MarketplaceListing).where(MarketplaceListing.id!=row.id,MarketplaceListing.observed_gtin==row.observed_gtin)).all() if row.observed_gtin else [] for row in rows}
@@ -172,8 +176,7 @@ def reconciliation(request:Request,provider:str="amazon",mapping_status:str="unm
     inventory_exceptions=unmapped_skus(db) if mapping_status in {'','unmapped'} else []
     flagged={s.id for s in inventory_exceptions}
     listingless=[s for s in service.listingless_skus(db) if s.id not in flagged] if mapping_status in {'','unmapped'} and not q else []
-    return templates.TemplateResponse(request,'catalogue_reconcile.html',dict(inventory_exceptions=inventory_exceptions,listingless=listingless,rows=rows,variants=variants,suggested=suggested,duplicates=duplicates,provider=provider,mapping_status=mapping_status,q=q,page=page,pages=pages,count=count,
-        previous='/catalogue?'+urlencode(dict(view='review',mapping_status=mapping_status,q=q,page=page-1)),following='/catalogue?'+urlencode(dict(view='review',mapping_status=mapping_status,q=q,page=page+1))))
+    return templates.TemplateResponse(request,'catalogue_reconcile.html',dict(inventory_exceptions=inventory_exceptions,listingless=listingless,rows=rows,variants=variants,suggested=suggested,duplicates=duplicates,provider=provider,mapping_status=mapping_status,q=q,page=page,pages=pages,count=count,pager=pager))
 
 
 @router.get("/listings/new")
@@ -380,6 +383,30 @@ def archive(variant_id:int,request:Request,db:Session=Depends(get_db),user=Depen
     row=variant(db,variant_id,True)
     if row.status!='archived':
         before=service.snapshot(row);row.status='archived';row.version+=1;service.ensure_order_sku(db,row);service.audit(db,'product_archived',user,row,before=before,after=service.snapshot(row))
+    return RedirectResponse(f'/catalogue/{row.id}',303)
+
+
+@router.post("/{variant_id}/image")
+async def upload_image(variant_id:int,request:Request,picture:UploadFile=File(None),db:Session=Depends(get_db),user=Depends(require("products.image_override"))):
+    """A picture for this product, shown instead of the Amazon / eBay one everywhere (super admin)."""
+    from app.services import product_images
+    row=variant(db,variant_id)
+    data=await picture.read(product_images.MAX_BYTES+1) if picture else b''
+    try:
+        product_images.save_override(db,row,picture.filename if picture else '',data,user)
+    except product_images.ImageError as exc:
+        db.rollback();flash(request,str(exc),'error')
+        return RedirectResponse(f'/catalogue/{variant_id}',303)
+    db.commit();flash(request,'Picture uploaded: it shows for this product everywhere.')
+    return RedirectResponse(f'/catalogue/{row.id}',303)
+
+
+@router.post("/{variant_id}/image/remove")
+def remove_image(variant_id:int,request:Request,db:Session=Depends(get_db),user=Depends(require("products.image_override"))):
+    from app.services import product_images
+    row=variant(db,variant_id)
+    product_images.remove_override(db,row,user);db.commit()
+    flash(request,'Uploaded picture removed: the Amazon / eBay picture shows again.')
     return RedirectResponse(f'/catalogue/{row.id}',303)
 
 

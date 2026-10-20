@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Amazon products | Homiely Insights{% endblock %}
 {% from "_macros.html" import panel_summary %}
+{% from "_pager.html" import pager as list_pager %}
 {% block content %}
 {% include "_products_header.html" %}
 <p class="text-sm text-slate-500 mb-4">Amazon listings: link each to a master product, or create one after checking it. Confirmed links stay as they are. eBay listings are on the eBay products tab.</p>
@@ -11,6 +12,7 @@
 <p class="text-xs text-slate-500 mb-3">Manual listing records connect an existing marketplace identity to the catalogue; they do not create a master product or publish a listing.</p>
 <p class="text-sm text-slate-500 mb-4">Suggestions need manual confirmation. UNKNOWN regions come from historical merged Amazon data. No changes are sent to marketplaces.</p>
 <form method="get" data-auto-filters data-amazon-filters class="grid gap-2 sm:grid-cols-3 mb-4"><input type="hidden" name="view" value="review"><input type="search" name="q" value="{{ q }}" placeholder="Search SKU, title or ASIN" aria-label="Search Amazon listings" class="{{ input }} sm:col-span-2"><select name="mapping_status" aria-label="Mapping state" class="{{ input }}"><option value="">All mapping states</option>{% for value,label in [('unmapped','Unmapped'),('confirmed','Confirmed'),('rejected','Ignored')] %}<option value="{{ value }}" {{ 'selected' if mapping_status==value }}>{{ label }}</option>{% endfor %}</select></form>
+<div data-results>
 <p class="text-xs text-slate-500 mb-2">{{ count }} Amazon listing{{ 's' if count!=1 }}</p>
 <div class="grid gap-3">
 {% for l in rows %}<section class="rounded-xl bg-white border border-slate-200 p-4 min-w-0">
@@ -25,7 +27,7 @@
 {% endif %}
 </section>{% else %}<p class="text-sm text-slate-500 p-4 rounded-lg bg-white border border-slate-200">{{ 'All Amazon listings are linked.' if mapping_status=='unmapped' and not inventory_exceptions and not q else 'No Amazon listings match these filters.' }} Amazon reports populate observed listings on the next existing sync.</p>{% endfor %}
 </div>
-{% if pages>1 %}<nav class="flex gap-4 text-sm mt-4" aria-label="Reconciliation pages">{% if page>1 %}<a href="{{ previous }}" class="underline text-emerald-800">Previous</a>{% endif %}<span>Page {{ page }} of {{ pages }}</span>{% if page<pages %}<a href="{{ following }}" class="underline text-emerald-800">Next</a>{% endif %}</nav>{% endif %}
+{{ list_pager(pager, "Amazon product pages", "Amazon listings") }}
 {% if listingless %}
 <details id="listingless" class="group mt-5 rounded-xl border border-slate-200 bg-white">
   {{ panel_summary('Amazon SKUs without a listing (' ~ listingless|length ~ ')', 'alert') }}
@@ -52,4 +54,5 @@
   </div>
 </details>
 {% endif %}
+</div>
 {% endblock %}
