@@ -347,3 +347,37 @@ def test_ebay_monthly_report_adds_up_as_you_type_and_fits_the_screen(browser_pag
     with page.expect_navigation():
         page.locator("[data-save-report]").click()
     assert "saved" in page.content() and page.locator(f'[name="cost-{roller.id}"]').input_value() == "5.00"
+
+
+def test_ebay_monthly_lines_up(browser_page, logged_in, db, configured):
+    """Values on a row share one baseline, sub-rows line up with their parent's columns, the
+    page doesn't scroll sideways (the table scrolls in its box), and profit colours live."""
+    from .test_ebay_postage import order, rug_1357, setup
+    from .test_ebay_reports import MONTH
+
+    a, rug, mat = setup(logged_in, db)
+    rug_1357(db, a)
+    order(db, a, 20, [("100", "RUG", 1, "25.00")])
+    page = browser_page
+    lines = """(row) => [...row.querySelectorAll(':scope > td[data-out]')].map((td) => {
+        const range = document.createRange(); range.selectNodeContents(td.querySelector('[data-signed]') || td.firstChild);
+        const r = range.getClientRects()[0]; return [td.dataset.out, Math.round(r.bottom), Math.round(td.getBoundingClientRect().right)]; })"""
+    for width in (1280, 360):
+        page.set_viewport_size({"width": width, "height": 900})
+        page.goto(f"http://localhost/reports/ebay/monthly?month={MONTH:%Y-%m}")
+        page.click('[data-sku-row="RUG"] [data-toggle-prices]')
+        assert page.evaluate("document.documentElement.scrollWidth") <= width
+        parent = page.locator('[data-sku-row="RUG"] [data-parent]').evaluate(lines)
+        assert len({bottom for _, bottom, _ in parent}) == 1, parent  # one baseline
+        for sub in page.locator('[data-sku-row="RUG"] [data-price-point]').all():
+            values = sub.evaluate(lines)
+            assert len({bottom for _, bottom, _ in values}) == 1, values
+            columns = {name: right for name, _, right in parent}
+            assert all(columns[name] == right for name, _, right in values if name in columns) and len(values) >= 13  # the same columns
+    # Live: a product cost that makes the £25.00 row profitable and the £13.57 rows lose money.
+    page.locator(f'[name="cost-{rug.id}"]').fill("12")
+    rows = page.locator('[data-sku-row="RUG"] [data-price-point]')
+    tones = [rows.nth(i).locator('[data-out="net"] [data-signed]').get_attribute("data-tone") for i in range(rows.count())]
+    assert tones[-1] == "up" and set(tones[:-1]) == {"down"}  # £25.00 (fewest units: last) makes money
+    assert "font-medium" not in (rows.nth(rows.count() - 1).locator('[data-out="net"]').inner_html())
+    assert page.locator('[data-sku-row="RUG"] [data-parent] [data-out="unit_cost"] [data-avg]').inner_text() == "average"

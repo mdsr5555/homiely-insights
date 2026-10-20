@@ -178,7 +178,7 @@ def test_each_price_point_uses_its_own_orders_postage(logged_in, db, configured)
     assert 'data-postage="2.94"' in html and 'data-postage="4.50"' in html
     assert "Royal Mail" not in html.split('data-sku-row="RUG"')[1].split("</tbody>")[0].split("data-postage-text")[1][:80]
     parent = html.split('data-sku-row="RUG"')[1].split("data-postage>")[1].split("</td>")[0]
-    assert "£2.94 · £4.50" in parent and "£7.44 total" in parent  # the rates used, the total: no average
+    assert ">£7.44<" in parent and "£2.94" not in parent and "Change" not in parent  # the SKU's total postage; Change on the sub-rows
 
 
 def rug_1357(db, a):
@@ -207,7 +207,7 @@ def test_the_13_57_example_splits_by_units_per_order_and_rate(logged_in, db, con
     html = logged_in.get("/reports/ebay/monthly").text
     body = html.split('data-sku-row="RUG"')[1].split("</tbody>")[0]
     labels = [c.split("</td>")[0] for c in body.split("data-point-label>")[1:]]
-    assert labels == ['£13.57 × 4 units</span><span class="block text-[11px] leading-4 text-slate-400 whitespace-nowrap" data-point-orders>4 orders · 1 per order</span>',
+    assert [x.replace(" font-normal", "") for x in labels] == ['£13.57 × 4 units</span><span class="block text-[11px] leading-4 text-slate-400 whitespace-nowrap" data-point-orders>4 orders · 1 per order</span>',
                       '£13.57 × 2 units</span><span class="block text-[11px] leading-4 text-slate-400 whitespace-nowrap" data-point-orders>1 order · 2 per order</span>',
                       '£13.57 × 6 units</span><span class="block text-[11px] leading-4 text-slate-400 whitespace-nowrap" data-point-orders>2 orders · 3 per order</span>']
     cells = [c.split("</td>")[0] for c in body.split("data-point-postage>")[1:]]
@@ -216,14 +216,59 @@ def test_the_13_57_example_splits_by_units_per_order_and_rate(logged_in, db, con
     assert 'title="Royal Mail · Tracked 48 · £3.50 per order"' in cells[2] and all("Change" in c for c in cells)
     visible = [c.replace(c.split('title="')[1].split('"')[0], "") for c in cells]
     assert not any(x in v for v in visible for x in ("/ order", "Total", "Tracked", "Evri", "£1.75", "£1.17"))
-    # The parent: the rates used and the total postage, not an average.
+    # The parent: the SKU's total postage only (not the rates, not an average), no Change.
     parent = body.split("data-postage>")[1].split("</td>")[0]
-    assert "£2.94 · £3.50" in parent and "£22.26 total" in parent and "£1.55" not in parent
+    assert ">£22.26<" in parent and "£2.94" not in parent and "£1.55" not in parent and "data-postage-change" not in parent
     # Each sub-row has its own Breakdown: its orders and the sums.
     assert body.count("data-point-breakdown-link") == 3
     dialog = html.split(f'id="breakdown-{rug.id}-3"')[1].split("</dialog>")[0]
     assert dialog.count("data-point-order>") == 2 and "1.50 kg" in dialog and "1–2 kg" in dialog and "Royal Mail · Tracked 48" in dialog
     assert "£1.17" in dialog and "(£3.50 ÷ 3 per order)" in dialog and "Profit per item" in dialog and "Cost per item" in dialog
+
+
+def test_parent_postage_profit_colours_and_no_bold_values(logged_in, db, configured):
+    a, rug, mat = setup(logged_in, db)
+    order(db, a, 1, [("100", "RUG", 1, "13.57")])
+    order(db, a, 2, [("100", "RUG", 3, "25.00")])
+    order(db, a, 3, [("200", "MAT", 1, "20.00")])  # one price: no sub-rows to open
+    costs = {rug.id: D("12.00"), mat.id: D("3.00")}  # the rug at £13.57 loses money, at £25.00 makes some
+    report = er.monthly(db, MONTH, "inc", costs=costs)
+    er.save_report(db, MONTH, "inc", costs, None)
+    db.commit()
+    html = logged_in.get("/reports/ebay/monthly").text
+    rug_body = html.split('data-sku-row="RUG"')[1].split("</tbody>")[0]
+    parent = rug_body.split("data-parent>")[1].split("</tr>")[0]
+    postage = parent.split("data-postage>")[1].split("</td>")[0]
+    assert ">£6.44<" in postage and "data-postage-change" not in postage and "Change" not in postage  # £2.94 + £3.50, not the rates
+    unit_cost = parent.split('data-out="unit_cost">')[1].split("</td>")[0]
+    assert "data-avg>average</span>" in unit_cost and "font-medium" not in parent.split('data-out="unit_cost"')[0][-80:]
+    threes, single = report.rows[[r.product.master_sku for r in report.rows].index("RUG")].sorted_points
+    assert single.net < 0 < threes.net
+    up, down = rug_body.split("data-price-point=")[1:]
+    for name in ("profit", "profit_pct", "net", "net_pct"):
+        assert 'data-tone="down"' in down.split(f'data-out="{name}">')[1][:120] and "text-red-700" in down.split(f'data-out="{name}">')[1][:120]
+        assert 'data-tone="up"' in up.split(f'data-out="{name}">')[1][:120] and "text-emerald-700" in up.split(f'data-out="{name}">')[1][:120]
+    # A SKU without sub-rows keeps its price and Change.
+    mat_parent = html.split('data-sku-row="MAT"')[1].split("</tr>")[0]
+    assert "data-postage-change" in mat_parent and ">£4.50<" in mat_parent.split("data-postage-text")[1][:30]
+    # No bold on values: only the headers, the SKU name and the Total label.
+    table = html.split("data-monthly-report")[1].split("</table>")[0]
+    values = table.split("</thead>")[1]
+    assert "font-semibold" not in values and "font-bold" not in values
+    assert values.count("font-medium") == values.count("font-mono text-xs font-medium") + values.count("font-medium\">Total")
+    # Zero is neutral grey.
+    assert 'class="text-slate-500" data-signed data-tone="zero">£0.00<' in str(_signed_zero(logged_in))
+
+
+def _signed_zero(logged_in):
+    """The page's own money / percent / signed macros, on values that round to zero."""
+    from pathlib import Path
+
+    from app.templating import templates
+    source = Path("app/templates/reports_ebay.html").read_text(encoding="utf-8")
+    macros = source[source.index("{% macro money"):source.index("{% set note")]
+    module = templates.env.from_string(macros).make_module()
+    return module.signed(D("0.004")), module.signed(D("-0.04"), "percent")
 
 
 def test_the_parent_row_is_the_sum_of_its_sub_rows(logged_in, db, configured):
@@ -276,7 +321,7 @@ def test_an_order_no_rate_covers_is_its_own_quiet_row(logged_in, db, configured)
     assert rows_of(row) == [(D("13.57"), 1, 1, 1, D("2.94"), "Evri · Small parcel", False), (D("13.57"), 21, 1, 21, None, "", False)]
     html = logged_in.get("/reports/ebay/monthly").text
     body = html.split('data-sku-row="RUG"')[1].split("</tbody>")[0]
-    assert 'data-postage=""' in body and ">—<" in body.split("data-point-postage>")[2][:80] and "amber" not in body and "text-red" not in body
+    assert 'data-postage=""' in body and "data-point-rate>—<" in body.split("data-point-postage>")[2].split("</td>")[0] and "amber" not in body and "text-red" not in body
     dialog = html.split(f'id="breakdown-{rug.id}-2"')[1].split("</dialog>")[0]
     assert "No postage rate takes 10.50 kg (order O-2" in dialog
     assert "Royal Mail · Large parcel (5.00–10.00 kg): 10.50 kg is not below its 10.00 kg maximum" in dialog
