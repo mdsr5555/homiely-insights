@@ -449,6 +449,8 @@ def build(order: PurchaseOrder, company: CompanyProfile | None, terms: Terms) ->
     buyer_rows = [("Business name", buyer_name),
                   ("Registered address", _join(company.address, company.city, company.postcode, company.country)),
                   ("Company number", company.company_number)]
+    if (company.vat_number or "").strip():  # only when it's set (Settings -> Company profile)
+        buyer_rows.append(("VAT number", company.vat_number.strip()))
     parties = Section("Parties", f"This {TITLE} (No. {order.po_number}) is made on {long_date(order.order_date)} between the "
                                  "Supplier and the Buyer below (together the \"Parties\").",
                       [Block("Supplier", pairs=supplier_rows), Block("Buyer", pairs=buyer_rows)], layout="parties")

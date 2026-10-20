@@ -27,6 +27,32 @@ def company(db) -> CompanyProfile:
     return profile
 
 
+def test_our_vat_number_is_in_the_supplier_agreement_only_when_set(db):
+    order = bread_baskets(db)
+    profile, terms = db.get(CompanyProfile, 1), agreement.current_terms(db)
+    buyer = dict(next(b for b in agreement.build(order, profile, terms).sections[0].blocks if b.title == "Buyer").pairs)
+    assert "VAT number" not in buyer
+    profile.vat_number = "GB 123 4567 89"
+    db.commit()
+    buyer = dict(next(b for b in agreement.build(order, profile, terms).sections[0].blocks if b.title == "Buyer").pairs)
+    assert buyer["VAT number"] == "GB 123 4567 89" and buyer["Company number"] == "15760287"
+
+
+def test_our_vat_number_is_in_the_freight_forwarder_agreement_only_when_set(logged_in, db):
+    from app.services import freight_agreement
+    from .test_freight_agreement import complete_shipment
+    shipment = complete_shipment(logged_in, db)
+    profile = db.get(CompanyProfile, 1)
+    customer = lambda: dict(next(b for b in freight_agreement.build(shipment, profile).sections[0].blocks if b.title == "Customer:").pairs)  # noqa: E731
+    assert "VAT Number" not in customer()
+    profile.vat_number = "GB 123 4567 89"
+    db.commit()
+    assert customer()["VAT Number"] == "GB 123 4567 89"
+    profile.vat_number = "  "
+    db.commit()
+    assert "VAT Number" not in customer()
+
+
 def bread_baskets(db, incoterm="EXW", **order_fields) -> PurchaseOrder:
     """BPB-2P-O × 600 at $2.60 and BPB-4P-OO × 150 sets of 2 at $5.20; EXW with free delivery to
     the forwarder; 50% deposit. Everything the agreement needs is filled in."""
