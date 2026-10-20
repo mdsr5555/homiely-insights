@@ -136,7 +136,10 @@ class Settings:
         return (Decimal(version.fee_percent), version) if version else (DEFAULT_FEE_PERCENT, None)
 
     def rate(self, key: int, day: date) -> EbayPostageRate | None:
-        version = _latest(self.rates.get(key, []), day)
+        """The rate's version valid on `day`; before its first version, the first version (rates
+        are usually set up after the sales they price). None once deactivated."""
+        versions = self.rates.get(key, [])
+        version = _latest(versions, day) or (min(versions, key=lambda r: (r.effective_from, r.id)) if versions else None)
         return version if version is not None and version.active else None
 
     def product_rate(self, product_id: int, day: date) -> tuple[EbayPostageRate | None, EbayProductPostage | None]:
@@ -271,6 +274,30 @@ def suggest_rate(product: ProductVariant, rates: list[EbayPostageRate]) -> EbayP
 
 
 # ---------------------------------------------------------------- product costs
+
+
+def saved_product_costs(db) -> dict[int, list[tuple[date, Decimal, str]]]:
+    """Master product -> its costs from Reports -> Product costs (the Amazon Profit & Loss ones):
+    (effective from, £ per unit, where from), oldest first."""
+    from app.models import ProductCost
+    found: dict[int, list[tuple[date, Decimal, str]]] = defaultdict(list)
+    for c in db.scalars(select(ProductCost).order_by(ProductCost.effective_from, ProductCost.id)):
+        found[c.variant_id].append((c.effective_from, Decimal(c.unit_cost_gbp),
+                                    f"Reports → Product costs: £{Decimal(c.unit_cost_gbp):,.2f} from {c.effective_from:%d/%m/%Y}"))
+    return found
+
+
+def cost_on(landed: list, saved: list, day: date) -> tuple[Decimal, str] | None:
+    """A unit's product cost for a sale on `day`: the Private UK landed cost valid then, else the
+    Reports -> Product costs one valid then, else the product's first known cost (landed first)."""
+    for entries in (landed, saved):
+        valid = [e for e in entries if e[0] <= day]
+        if valid:
+            return valid[-1][1], valid[-1][2]
+    for entries in (landed, saved):
+        if entries:
+            return entries[0][1], entries[0][2] + " (its first cost: none dated before the sale)"
+    return None
 
 
 def landed_private_uk(db) -> dict[int, list[tuple[date, Decimal, str]]]:
@@ -539,9 +566,12 @@ def monthly(db, month: date, vat: str = "inc", costs: dict | None = None, rates:
                                                          EbayOrder.order_date >= start, EbayOrder.order_date < end)),
                        links, accounts)
     settings = Settings(db)
-    report.rates = settings.current_rates(min(date.today(), next_month(month) - timedelta(days=1)))
+    # Every rate active now is on offer, whatever the month (each sale is priced with the version
+    # valid on its date, or the rate's first version for earlier dates).
+    report.rates = settings.current_rates(date.today())
     offered = [r.rate_key for r in report.rates]
     landed = landed_private_uk(db)
+    saved_costs = saved_product_costs(db)
     products = {p.id: p for p in db.scalars(select(ProductVariant).where(ProductVariant.id.in_(set(links.values()) or [-1])))}
     fee_rows = {(f.account_id, f.order_ref, f.line_ref): f for f in db.scalars(
         select(EbayLineFee).where(EbayLineFee.order_ref.in_({ref for _, _, ref, _ in lines} or ["-"])))}
@@ -587,9 +617,9 @@ def monthly(db, month: date, vat: str = "inc", costs: dict | None = None, rates:
         point = row.points.get(price) or row.points.setdefault(price, PricePoint(price))
         point.units += units
         point.revenue += price * units
-        found = [e for e in landed.get(product_id, []) if e[0] <= day]
+        found = cost_on(landed.get(product_id, []), saved_costs.get(product_id, []), day)
         if found:
-            _, unit_cost, source = found[-1]
+            unit_cost, source = found
             row.landed_units += units
             row.landed_total += unit_cost * units
             row.landed_sources[source] = row.landed_sources.get(source, 0) + units

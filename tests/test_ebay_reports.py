@@ -361,3 +361,31 @@ def test_finances_are_read_from_the_finances_host(db, configured, monkeypatch):
     [(method, url, params)] = calls
     assert method == "GET" and url == "https://apiz.sandbox.ebay.com/sell/finances/v1/transaction"
     assert params["filter"] == "transactionDate:[2026-09-01T00:00:00.000Z..2026-09-30T00:00:00.000Z]"
+
+
+def test_costs_already_kept_fill_in_the_report_and_rates_set_up_later_are_offered(logged_in, db, configured):
+    """Costs from Reports -> Product costs (the Profit & Loss ones) fill the box, even one dated
+    after the sale (the product's first cost); postage rates set up this month price last month."""
+    from app.models import ProductCost
+    a = account(db)
+    cover(a)
+    mat = product(db, "MAT-PL", name="Mat")
+    linked_listing(db, a, "555", "MAT-PL", mat)
+    sale(db, a, "555", "MAT-PL", 2, "20.00", 1)
+    db.add(ProductCost(variant_id=mat.id, unit_cost_gbp=D("7.2500"), effective_from=date.today()))  # after the sale
+    db.commit()
+    rate(logged_in, price="3.00", effective=date.today())  # set up today, after last month's sales
+    key = db.scalar(select(EbayPostageRate.rate_key))
+    [row] = er.monthly(db, MONTH).rows
+    assert (row.cost_source, row.cost_prefill) == ("landed", D("7.25"))
+    [source] = row.landed_sources
+    assert source.startswith("Reports → Product costs: £7.25") and "its first cost" in source
+    report = er.monthly(db, MONTH, rates={mat.id: key})
+    assert [r.rate_key for r in report.rates] == [key] and report.rows[0].complete
+    assert er.cents(report.rows[0].total.postage) == D("6.00")
+    html = logged_in.get("/reports/ebay/monthly").text
+    assert f'value="{key}"' in html.split(f'name="rate-{mat.id}"')[1].split("</select>")[0] and 'value="7.25"' in html
+    # A cost valid on the sale's date comes first.
+    db.add(ProductCost(variant_id=mat.id, unit_cost_gbp=D("6.00"), effective_from=MONTH))
+    db.commit()
+    assert er.monthly(db, MONTH).rows[0].cost_prefill == D("6.00")

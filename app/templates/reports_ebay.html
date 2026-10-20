@@ -171,7 +171,7 @@
       <td class="px-2 py-2 text-right" data-product-cost>
         <label class="inline-flex items-center gap-0.5 text-slate-500">£<input name="cost-{{ p.id }}" type="text" inputmode="decimal" autocomplete="off" value="{{ '%.2f'|format(row.cost_prefill) if row.cost_prefill is not none else '' }}" placeholder="0.00" aria-label="Product cost for {{ p.master_sku }} (£ per item)" data-cost-input {{ 'disabled' if not costs_editor }}
           class="w-16 h-8 rounded-md border border-slate-300 bg-white px-1.5 text-sm text-right text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"></label>
-        {% if row.cost_source == 'landed' %}<span class="block text-[11px] text-slate-400">Product cost tab</span>{% endif %}</td>
+        {% if row.cost_source == 'landed' %}<span class="block text-[11px] text-slate-400">Product costs</span>{% endif %}</td>
       <td class="{{ cell }}" data-out="fee">{{ money(t.per_unit(t.fee)) }}</td>
       <td class="{{ cell }}" data-out="ad">{{ money(t.per_unit(t.ad)) }}</td>
       <td class="px-2 py-2" data-postage>
@@ -257,9 +257,9 @@
       <div><dt class="font-medium">Selling price</dt><dd class="text-slate-600">What the buyer paid per unit{% if row.discount_units %}: {{ row.discount_units|num }} unit{{ 's' if row.discount_units != 1 }} sold with a multi-buy or promotion discount, at the discounted price{% endif %}.</dd></div>
       <div><dt class="font-medium">Product cost</dt><dd class="text-slate-600">
         {% if row.cost_source == 'entered' %}<p>Entered for this report: {{ money(row.unit_cost) }} per item.</p>
-        {% elif row.cost_source == 'landed' %}<p>From the Product cost tab (Private UK landed cost), {{ money(row.unit_cost) }} per item on average:</p>{% endif %}
+        {% elif row.cost_source == 'landed' %}<p>From the product costs already kept, {{ money(row.unit_cost) }} per item on average:</p>{% endif %}
         {% if row.landed_sources and row.cost_source != 'entered' %}<ul class="list-disc pl-5">{% for source, units in row.landed_sources.items() %}<li>{{ source }} · {{ units|num }} unit{{ 's' if units != 1 }}</li>{% endfor %}</ul>{% endif %}
-        {% if row.missing_cost %}<p class="text-amber-800">Not known yet{% if row.landed_units %} for every sale (the Product cost tab covers {{ row.landed_units|num }} of {{ row.units|num }} units){% endif %}: enter it in the report.</p>{% endif %}</dd></div>
+        {% if row.missing_cost %}<p class="text-amber-800">Not known yet{% if row.landed_units %} for every sale (known for {{ row.landed_units|num }} of {{ row.units|num }} units){% endif %}: enter it in the report.</p>{% endif %}</dd></div>
       <div><dt class="font-medium">eBay fee</dt><dd class="text-slate-600">
         {% if row.fee_sources.actual %}<p>Actual (eBay Finances): {{ row.fee_sources.actual|num }} unit{{ 's' if row.fee_sources.actual != 1 }}.</p>{% endif %}
         {% if row.fee_sources.percent %}<p>Fee % setting × the price paid: {{ row.fee_sources.percent|num }} unit{{ 's' if row.fee_sources.percent != 1 }}{% for percent, since in row.percent_versions %} · {{ percent|plain }}%{{ ' (version from ' ~ since.strftime('%d/%m/%Y') ~ ')' if since else ' (the default)' }}{% endfor %}.</p>{% endif %}
