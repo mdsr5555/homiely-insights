@@ -29,7 +29,8 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from sqlalchemy import func, select
 
 from app.ebay_models import (EbayAdCharge, EbayFeeSetting, EbayLineFee, EbayListing, EbayOrder, EbayOrderLine,
-                             EbayPostageRate, EbayProductCost, EbayProductPostage, EbaySavedReport, EbayVariation, EbayMapping)
+                             EbayPostageRate, EbayPricePostage, EbayProductCost, EbayProductPostage, EbaySavedReport, EbayVariation,
+                             EbayMapping)
 from app.models import CompanyProfile, ProductVariant
 
 DEFAULT_FEE_PERCENT = Decimal("13")
@@ -238,6 +239,32 @@ def set_product_cost(db, product: ProductVariant, cost, effective_from, user) ->
     return row
 
 
+def set_price_postage(db, product: ProductVariant, month: date, price, key: int | None, user) -> EbayPricePostage | None:
+    """Change the postage of one price row (the product's orders at that price paid, incl. VAT,
+    in that month) to a rate, or (key None) put it back to automatic."""
+    price = _decimal(price, "price", "0.01", ZERO, Decimal("100000"))
+    row = db.scalar(select(EbayPricePostage).where(EbayPricePostage.product_id == product.id, EbayPricePostage.month == month,
+                                                   EbayPricePostage.price == price))
+    if key is None:
+        if row is not None:
+            db.delete(row)
+            db.flush()
+        return None
+    if not db.scalar(select(EbayPostageRate.id).where(EbayPostageRate.rate_key == key)):
+        raise ReportError("Choose one of the postage rates.")
+    if row is None:
+        row = EbayPricePostage(product_id=product.id, month=month, price=price, rate_key=key)
+        db.add(row)
+    row.rate_key, row.created_by, row.created_at = key, who(user), datetime.now(UTC)
+    db.flush()
+    return row
+
+
+def price_postage(db, month: date) -> dict:
+    """(product id, price incl. VAT) -> the price row's postage change this month."""
+    return {(r.product_id, cents(r.price)): r for r in db.scalars(select(EbayPricePostage).where(EbayPricePostage.month == month))}
+
+
 def set_product_postage(db, product: ProductVariant, key: int | None, effective_from, user) -> EbayProductPostage:
     """Override a product's postage from a date with a rate, or (key None) go back to automatic."""
     if key is not None and not db.scalar(select(EbayPostageRate.id).where(EbayPostageRate.rate_key == key)):
@@ -323,7 +350,9 @@ class PricePoint:
     fee: Decimal = ZERO
     ad: Decimal = ZERO
     postage: Decimal = ZERO
-    postage_missing: int = 0  # units whose order's postage isn't known (no weight, no rate)
+    postage_missing: int = 0  # units whose order's postage isn't known (no rate for the weight)
+    gross: Decimal | None = None  # this row's price paid per unit, incl. VAT
+    postage_manual: bool = False  # its postage was changed for this price row
 
     @property
     def total_cost(self) -> Decimal:
@@ -358,6 +387,7 @@ class SkuRow:
     postage_shares: list = field(default_factory=list)
     postage_manual: bool = False  # a postage override was used
     postage_missing: int = 0  # units whose order's postage isn't known
+    postage_gaps: list = field(default_factory=list)  # (order, day, kg) with no rate for the weight
     discount_units: int = 0  # units sold with a multi-buy / promotion discount
     ad_pls: Decimal = ZERO
     ad_item: Decimal = ZERO
@@ -592,7 +622,7 @@ def monthly(db, month: date, vat: str = "inc", costs: dict | None = None) -> Rep
         product_id = links.get(line.variation_id)
         parcel = parcels[(account_id, order_ref)]
         if product_id is None or not line.price or not line.quantity:
-            # In the parcel too (its weight counts), though not in the figures.
+            # In the parcel too (its weight counts, 0 kg when it hasn't one), though not in the figures.
             parcel.append(ParcelItem(products.get(product_id), units, None, None, ebay.utc(ordered).date()))
         if product_id is None:
             if line.variation_id in not_tracked:
@@ -614,7 +644,7 @@ def monthly(db, month: date, vat: str = "inc", costs: dict | None = None) -> Rep
         if line.discount:
             row.discount_units += units
         price = cents(gross / divide)
-        point = row.points.get(price) or row.points.setdefault(price, PricePoint(price))
+        point = row.points.get(price) or row.points.setdefault(price, PricePoint(price, gross=cents(gross)))
         point.units += units
         point.revenue += price * units
         found = cost_on(landed.get(product_id, []), saved_costs.get(product_id, []), day)
@@ -624,7 +654,7 @@ def monthly(db, month: date, vat: str = "inc", costs: dict | None = None) -> Rep
             row.landed_total += unit_cost * units
             row.landed_sources[source] = row.landed_sources.get(source, 0) + units
         sales.append((row, point, units))
-        parcel.append(ParcelItem(row.product, units, row, point, day))
+        parcel.append(ParcelItem(row.product, units, row, point, day, cents(gross)))
         # eBay fee: actual, else the fee % then (on the price paid).
         fee = fee_rows.get((account_id, order_ref, line.line_id))
         if fee is not None and (fee.currency or "GBP") == "GBP":
@@ -636,8 +666,9 @@ def monthly(db, month: date, vat: str = "inc", costs: dict | None = None) -> Rep
             point.fee += gross * percent / 100 * units / divide
             row.fee_sources["percent"] += units
             row.percent_versions.add((percent, version.effective_from if version else None))
+    price_rates = {(r.product_id, cents(r.price)): r.rate_key for r in db.scalars(select(EbayPricePostage).where(EbayPricePostage.month == month))}
     for (account_id, order_ref), items in parcels.items():
-        _postage(order_ref, items, settings, rate, divide)
+        _postage(order_ref, items, settings, rate, divide, price_rates)
     # Product cost per unit: entered for this report, else the landed cost (Product cost tab) when
     # every unit has one (its average over the month's sales), else missing.
     for row in rows.values():
@@ -713,6 +744,7 @@ class ParcelItem:
     row: "SkuRow | None"  # None: not in the report's figures (unlinked, not tracked, no price)
     point: "PricePoint | None"
     day: date
+    gross: Decimal | None = None  # the price paid per unit, incl. VAT (a price row's postage change)
 
     @property
     def kg(self) -> Decimal | None:
@@ -726,28 +758,38 @@ class PostageShare:
     """One order's postage, as it reaches one SKU (Breakdown)."""
     order_ref: str
     day: date
-    parcel_kg: Decimal | None
+    parcel_kg: Decimal  # the items whose weight is known
     parcel_units: int
     rate: EbayPostageRate
-    manual: bool
+    manual: str  # "" (by weight), "price row" or "product" (changed)
     order_cost: Decimal  # the parcel's postage (VAT mode applied)
     units: int  # this SKU's units in it
     share: Decimal  # this SKU's part (by weight; by units when a weight isn't known)
     amount: Decimal
+    unknown: int = 0  # items in the parcel without a weight (counted as 0 kg)
 
 
 def product_kg(product: ProductVariant | None) -> Decimal | None:
-    """A master product's weight in kg (from g / lb / oz too); None when it hasn't one."""
-    if product is None or product.weight is None or Decimal(product.weight) <= 0:
+    """A master product's weight for postage in kg (from g / lb / oz too): its package's weight
+    (as posted), else the product's own; None when it has neither."""
+    if product is None:
         return None
-    return _kg(product.weight, product.weight_unit)
+    if product.packaging_weight is not None and Decimal(product.packaging_weight) > 0:
+        return _kg(product.packaging_weight, product.packaging_weight_unit)
+    if product.weight is not None and Decimal(product.weight) > 0:
+        return _kg(product.weight, product.weight_unit)
+    return None
 
 
 def _sides(product: ProductVariant | None) -> list[Decimal] | None:
+    """The parcel's sides for one product, longest first: its package's size, else its own."""
     if product is None:
         return None
-    sides = [_cm(getattr(product, k), product.dimension_unit) for k in ("length", "width", "height")]
-    return sorted(sides, reverse=True) if all(s is not None for s in sides) else None
+    for prefix, unit in (("packaging_", product.packaging_dimension_unit), ("", product.dimension_unit)):
+        sides = [_cm(getattr(product, prefix + k), unit) for k in ("length", "width", "height")]
+        if all(s is not None for s in sides):
+            return sorted(sides, reverse=True)
+    return None
 
 
 def fits(rate: EbayPostageRate, kg: Decimal, products=()) -> bool:
@@ -772,43 +814,55 @@ def choose_rate(rates: list[EbayPostageRate], kg: Decimal, products=()) -> EbayP
     return next((r for r in rates if fits(r, kg, products)), None)
 
 
-def _postage(order_ref: str, items: list[ParcelItem], settings: "Settings", vat: Decimal, divide: Decimal) -> None:
-    """One order is one parcel: its weight is every item's units x weight. The rate: a product's
-    override (manual) if one of its products has one on the sale date, else the band the weight
-    fits (the rate versions valid that day). Its cost is shared by the items' weight (by units
-    when a weight isn't known, possible only with an override). Without either: no postage."""
+def _postage(order_ref: str, items: list[ParcelItem], settings: "Settings", vat: Decimal, divide: Decimal,
+             price_rates: dict) -> None:
+    """One order is one parcel; its weight is every item's units x weight (an item without a
+    weight counts as 0 kg, so a parcel with no known weight goes by the 0-1 kg band). The rate: a
+    price row's change (that product's orders at that price this month), else a product's change
+    from a date, else the band the weight fits (the rate versions valid that day). Its cost is
+    shared by the items' weight (by units when an item's weight isn't known)."""
     mine = [i for i in items if i.row is not None]
     if not mine:
         return
     day = items[0].day
-    weights = [i.kg for i in items]
-    kg = sum(weights, ZERO) if all(w is not None for w in weights) else None
-    manual = None
-    for item in sorted(items, key=lambda i: -(i.kg or 0)):  # the heaviest item's override first
-        if item.product is not None:
-            chosen, override = settings.product_rate(item.product.id, day)
-            if override is not None and chosen is not None:
-                manual = chosen
-                break
-    rate = manual or (choose_rate(settings.current_rates(day), kg, [i.product for i in items]) if kg is not None else None)
+    unknown = sum(1 for i in items if i.kg is None)
+    kg = sum((i.kg for i in items if i.kg is not None), ZERO)
+    rate, manual = None, ""
+    for item in sorted(mine, key=lambda i: -(i.kg or 0)):  # the heaviest item's change first
+        key = price_rates.get((item.row.product.id, item.gross))
+        if key is not None and (found := settings.rate(key, day)) is not None:
+            rate, manual = found, "price row"
+            break
+    if rate is None:
+        for item in sorted(items, key=lambda i: -(i.kg or 0)):
+            if item.product is not None:
+                chosen, override = settings.product_rate(item.product.id, day)
+                if override is not None and chosen is not None:
+                    rate, manual = chosen, "product"
+                    break
+    if rate is None:
+        rate = choose_rate(settings.current_rates(day), kg, [i.product for i in items])
     if rate is None:
         for item in mine:
             item.row.postage_missing += item.units
             item.point.postage_missing += item.units
+            item.row.postage_gaps.append((order_ref, day, kg))
         return
     price = Decimal(rate.price) if rate.includes_vat else Decimal(rate.price) * (1 + vat / 100)
     cost = price / divide
     units = sum(i.units for i in items)
     for item in mine:
-        share = (item.kg / kg) if kg else Decimal(item.units) / units
+        share = (item.kg / kg) if not unknown and kg else Decimal(item.units) / units
         amount = cost * share
         item.point.postage += amount
+        if manual == "price row":
+            item.point.postage_manual = True
         item.row.postage_rates[rate.label] = item.row.postage_rates.get(rate.label, 0) + item.units
         item.row.postage_carrier.setdefault(rate.label, rate.carrier)
-        item.row.postage_manual = item.row.postage_manual or manual is not None
+        item.row.postage_manual = item.row.postage_manual or manual == "product"
         item.row.postage_shares.append(PostageShare(order_ref=order_ref, day=day, parcel_kg=kg, parcel_units=units, rate=rate,
-                                                    manual=manual is not None, order_cost=cost, units=item.units, share=share,
-                                                    amount=amount))
+                                                    manual=manual, order_cost=cost, units=item.units, share=share,
+                                                    amount=amount, unknown=unknown))
 
 
 def band_issues(rates: list[EbayPostageRate]) -> list[str]:

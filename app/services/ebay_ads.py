@@ -508,6 +508,8 @@ class AdMonth:
     unlinked_listings: dict = field(default_factory=lambda: defaultdict(lambda: ZERO))  # listing -> amount
     no_sales: Decimal = ZERO
     no_sales_listings: dict = field(default_factory=lambda: defaultdict(lambda: ZERO))  # (listing, campaign) -> amount
+    no_sales_entries: list = field(default_factory=list)  # [AdEntry] (with listing titles) for the page's grid
+    titles: dict = field(default_factory=dict)  # listing (item ID) -> title
     errors: list = field(default_factory=list)
 
     @property
@@ -594,6 +596,7 @@ def allocate(db, accounts, month: date, lines, links: dict, product_ids: set[int
         else:  # a master product with no eBay units this month (e.g. sold just across the month's edge)
             result.no_sales += entry.amount
             result.no_sales_listings[(listing, entry.campaign)] += entry.amount
+            result.no_sales_entries.append(entry)
 
     def split(s: EbayAdSpend, campaign_name: str, funding: str, terms: str):
         """A listing's fee over its variations sold this month: by units, else revenue, else kept
@@ -609,6 +612,10 @@ def allocate(db, accounts, month: date, lines, links: dict, product_ids: set[int
         if not whole:
             result.no_sales += s.ad_fee
             result.no_sales_listings[(listing, campaign_name)] += s.ad_fee
+            result.no_sales_entries.append(AdEntry(campaign=campaign_name, funding=funding, terms=terms, listing=listing, variation="",
+                                                   method="no sales this month", listing_fee=s.ad_fee, amount=s.ad_fee,
+                                                   clicks=s.clicks, impressions=s.impressions, units=Decimal(s.quantity),
+                                                   sales=s.sale_amount))
             return
         by_product = defaultdict(lambda: [ZERO, []])
         for v in mine:
@@ -639,6 +646,9 @@ def allocate(db, accounts, month: date, lines, links: dict, product_ids: set[int
         else:
             result.cpc_total += s.ad_fee
             split(s, name, CPC, terms)
+    result.titles = dict(db.execute(select(EbayListing.item_id, EbayListing.title).where(
+        EbayListing.account_id.in_(read), EbayListing.item_id.in_({e.listing for e in result.no_sales_entries if e.listing} or ["-"]))).all())
+    result.no_sales_entries.sort(key=lambda e: (-e.amount, e.listing, e.campaign))
     if result.cps_source == "finances":
         # eBay's per-sale report wasn't available: the Promoted Listings fees on the order lines.
         finance = [r for r in records if r.cps_source == "finances"]

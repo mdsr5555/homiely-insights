@@ -362,6 +362,7 @@ def ebay_monthly(request: Request, month: str = "", vat: str = "inc", db: Sessio
         "month": chosen, "vat": report.vat, "rates": report.rates, "today": today,
         "query": urlencode({"month": chosen.strftime("%Y-%m"), "vat": report.vat}), "fee_source": ebay_reports.fee_source,
         "settings": settings, "month_end": ebay_reports.next_month(chosen) - timedelta(days=1),
+        "price_overrides": ebay_reports.price_postage(db, chosen),
         "default_fee": settings.fee_percent(today),
     })
 
@@ -503,6 +504,30 @@ async def ebay_postage_override(request: Request, db: Session = Depends(get_db),
         return RedirectResponse(back, status_code=303)
     db.commit()
     flash(request, f"{product.master_sku}: postage " + ("changed." if key.isdigit() else "back to automatic (by weight)."))
+    return RedirectResponse(back, status_code=303)
+
+
+@router.post("/ebay/monthly/price-postage")
+async def ebay_price_postage(request: Request, db: Session = Depends(get_db), user: User = Depends(require("reports.ebay.costs"))):
+    """Change the postage of one price row (a product's orders at one price, this month), or put it back to automatic."""
+    from app.services import ebay_reports
+    form = await request.form()
+    month = ebay_reports.parse_month(str(form.get("month") or ""), local_today())
+    vat = "ex" if form.get("vat") == "ex" else "inc"
+    back = f"/reports/ebay/monthly?{urlencode({'month': month.strftime('%Y-%m'), 'vat': vat})}"
+    product_id = str(form.get("product_id") or "")
+    product = db.get(ProductVariant, int(product_id)) if product_id.isdigit() else None
+    if product is None:
+        raise HTTPException(404)
+    key = str(form.get("rate_key") or "")
+    try:
+        ebay_reports.set_price_postage(db, product, month, form.get("price"), int(key) if key.isdigit() else None, user)
+    except ebay_reports.ReportError as exc:
+        db.rollback()
+        flash(request, f"{product.master_sku}: {exc}", "error")
+        return RedirectResponse(back, status_code=303)
+    db.commit()
+    flash(request, f"{product.master_sku} at £{form.get('price')}: postage " + ("changed for this month." if key.isdigit() else "back to automatic."))
     return RedirectResponse(back, status_code=303)
 
 
