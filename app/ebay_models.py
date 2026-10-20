@@ -256,6 +256,8 @@ class EbayPostageRate(Base):
     carrier: Mapped[str] = mapped_column(String(80))
     service: Mapped[str] = mapped_column(String(120))
     parcel_size: Mapped[str] = mapped_column(String(60), default='')
+    # The weight band: min_weight_kg <= parcel weight < max_weight_kg (an empty end: no limit).
+    min_weight_kg: Mapped[Decimal | None] = mapped_column(Numeric(8, 3))
     max_weight_kg: Mapped[Decimal | None] = mapped_column(Numeric(8, 3))
     max_length_cm: Mapped[Decimal | None] = mapped_column(Numeric(7, 1))
     max_width_cm: Mapped[Decimal | None] = mapped_column(Numeric(7, 1))
@@ -283,11 +285,12 @@ class EbayFeeSetting(Base):
 
 
 class EbayProductPostage(Base):
-    """Which postage rate a master product goes by, from a date."""
+    """A master product's postage override from a date: the rate its eBay orders go by, or none
+    (back to automatic: worked out from the parcel's weight)."""
     __tablename__ = 'ebay_product_postage'
     id: Mapped[int] = mapped_column(primary_key=True)
     product_id: Mapped[int] = mapped_column(ForeignKey('product_variants.id'), index=True)
-    rate_key: Mapped[int] = mapped_column(Integer)
+    rate_key: Mapped[int | None] = mapped_column(Integer)
     effective_from: Mapped[date] = mapped_column(Date)
     created_by: Mapped[str] = mapped_column(String(320), default='')
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
