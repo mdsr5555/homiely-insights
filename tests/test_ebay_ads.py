@@ -154,8 +154,12 @@ def test_cost_per_click_split_across_five_variations_by_units(db, fake):
     listing(db, a, "376346832042", [(f"V-{n}", f"Colour {n}", p) for n, p in enumerate(products)])
     for n in range(5):
         sale(db, a, "376346832042", f"V-{n}", n + 1, "15.00", n)  # 1 + 2 + 3 + 4 + 5 = 15 units
-    fake(cpc=[("P1", "Priority rugs", "376346832042", "5000", "300", "6", "90.00", "30.00")])
+    ebay_fake = fake(cpc=[("P1", "Priority rugs", "376346832042", "5000", "300", "6", "90.00", "30.00")])
     read(db, a)
+    body = [c[2] for c in ebay_fake.posts() if c[2]["fundingModels"] == ["COST_PER_CLICK"]][0]
+    assert body["reportType"] == "CAMPAIGN_PERFORMANCE_REPORT" and body["campaignIds"] == ["P1", "P2"]
+    assert [d["dimensionKey"] for d in body["dimensions"]] == ["campaign_id", "ad_group_id", "listing_id"]  # eBay's minimum set
+    assert "cpc_ad_fees_listingsite_currency" in body["metricKeys"]
     report = er.monthly(db, MONTH, "ex")
     rows = rows_by_sku(report)
     for n in range(5):

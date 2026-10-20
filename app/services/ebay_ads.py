@@ -268,8 +268,10 @@ REPORTS = {
     CPS: ("TRANSACTION_REPORT",
           [("transaction_id", []), ("listing_id", []), ("campaign_id", ["campaign_name"]), ("sale_type", [])],
           ["ad_fees", "sales", "sale_amount"]),
+    # eBay requires campaign_id, ad_group_id and listing_id for this report (error 35119 without
+    # ad_group_id); a listing in several ad groups or campaigns: its lines add up.
     CPC: ("CAMPAIGN_PERFORMANCE_REPORT",
-          [("campaign_id", ["campaign_name"]), ("listing_id", [])],
+          [("campaign_id", ["campaign_name"]), ("ad_group_id", []), ("listing_id", [])],
           ["cpc_impressions", "cpc_clicks", "cpc_attributed_sales", "cpc_sale_amount_listingsite_currency",
            "cpc_ad_fees_listingsite_currency"]),
 }
