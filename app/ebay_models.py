@@ -180,6 +180,74 @@ class EbayAdCharge(Base):
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class EbayAdCampaign(Base):
+    """A Promoted Listings campaign (Marketing API getCampaigns): General = cost per sale,
+    Priority = cost per click."""
+    __tablename__ = 'ebay_ad_campaigns'
+    __table_args__ = (UniqueConstraint('account_id', 'campaign_ref', name='uq_ebay_ad_campaign'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey('ebay_accounts.id'), index=True)
+    campaign_ref: Mapped[str] = mapped_column(String(100))
+    name: Mapped[str] = mapped_column(String(300), default='')
+    funding_model: Mapped[str] = mapped_column(String(30), default='')  # COST_PER_SALE / COST_PER_CLICK
+    status: Mapped[str] = mapped_column(String(30), default='')
+    marketplace: Mapped[str] = mapped_column(String(30), default='')
+    bid_percentage: Mapped[Decimal | None] = mapped_column(Numeric(7, 2))  # the ad rate (cost per sale)
+    daily_budget: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))  # cost per click
+    budget_currency: Mapped[str | None] = mapped_column(String(3))
+    start_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    end_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class EbayAdMonth(Base):
+    """One account's Promoted Listings data for a month (eBay report days): when it was read,
+    whether it's final (read after eBay's 72-hour reconciliation; never read again) and eBay's
+    totals. A provisional month is read again at most once a day."""
+    __tablename__ = 'ebay_ad_months'
+    __table_args__ = (UniqueConstraint('account_id', 'month', name='uq_ebay_ad_month'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey('ebay_accounts.id'), index=True)
+    month: Mapped[date] = mapped_column(Date, index=True)
+    status: Mapped[str] = mapped_column(String(20), default='pending')  # pending / done / failed
+    final: Mapped[bool] = mapped_column(Boolean, default=False)
+    fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cps_source: Mapped[str] = mapped_column(String(20), default='')  # report / finances / none
+    cps_total: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=0)  # eBay's ad fees, excl. VAT
+    cpc_total: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=0)
+    pending_tasks: Mapped[str | None] = mapped_column(Text)  # report tasks still being prepared (JSON)
+    error: Mapped[str | None] = mapped_column(Text)
+
+
+class EbayAdSpend(Base):
+    """A line of eBay's Promoted Listings reports for a month. Cost per sale: one sale
+    (TRANSACTION_REPORT: eBay's transaction ID, the promoted listing, the fee). Cost per click: one
+    campaign and listing (CAMPAIGN_PERFORMANCE_REPORT: fees, clicks, impressions, attributed
+    sales). Amounts excl. VAT, in the listing site's currency. No buyer details exist in these reports."""
+    __tablename__ = 'ebay_ad_spend'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey('ebay_accounts.id'), index=True)
+    month: Mapped[date] = mapped_column(Date, index=True)
+    funding_model: Mapped[str] = mapped_column(String(30))
+    campaign_ref: Mapped[str | None] = mapped_column(String(100))
+    listing_ref: Mapped[str | None] = mapped_column(String(100), index=True)
+    transaction_ref: Mapped[str | None] = mapped_column(String(100))
+    sale_type: Mapped[str | None] = mapped_column(String(40))  # e.g. direct or halo (cost per sale)
+    ad_fee: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=0)
+    sale_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=0)
+    quantity: Mapped[int] = mapped_column(Integer, default=0)  # attributed units
+    clicks: Mapped[int] = mapped_column(Integer, default=0)
+    impressions: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class EbayApiCall(Base):
+    """One call to a rate-limited eBay API (the Marketing API's reports: 200 an hour)."""
+    __tablename__ = 'ebay_api_calls'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    api: Mapped[str] = mapped_column(String(30))
+    called_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+
+
 class EbayPostageRate(Base):
     """One version of a postage rate; `rate_key` is the rate across its versions."""
     __tablename__ = 'ebay_postage_rates'
