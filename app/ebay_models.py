@@ -113,6 +113,8 @@ class EbayOrderLine(Base):
     evidence_signature: Mapped[str | None] = mapped_column(String(64))
     reconciled_signature: Mapped[str | None] = mapped_column(String(64))
     synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    # The line's discount (multi-buy, promotion): what the buyer actually paid is price - discount.
+    discount: Mapped[Decimal | None] = mapped_column(Numeric(12,2))
     order: Mapped[EbayOrder] = relationship(back_populates='lines')
 
 class EbaySyncRun(Base):
@@ -232,3 +234,16 @@ class EbayProductCost(Base):
     effective_from: Mapped[date] = mapped_column(Date)
     created_by: Mapped[str] = mapped_column(String(320), default='')
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class EbaySavedReport(Base):
+    """A monthly eBay report as saved (Save this report): the product costs and postage rates
+    entered for that month, and its totals then. The latest for a month is the one shown."""
+    __tablename__ = 'ebay_saved_reports'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    month: Mapped[date] = mapped_column(Date, index=True)
+    vat: Mapped[str] = mapped_column(String(3), default='inc')
+    data: Mapped[str] = mapped_column(Text, default='{}')  # {"costs": {product id: "5.00"}, "rates": {product id: rate key}}
+    totals: Mapped[str] = mapped_column(Text, default='{}')
+    saved_by: Mapped[str] = mapped_column(String(320), default='')
+    saved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
