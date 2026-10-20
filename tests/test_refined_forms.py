@@ -137,8 +137,8 @@ def test_tracking_pagination_and_permissions(logged_in,as_manager,db):
     shipment_id=save(logged_in,data)
     db.expire_all();s=db.get(Shipment,shipment_id);leg=s.legs[0]
     url=f'/shipments/{shipment_id}/legs/{leg.id}/tracking'
-    page=logged_in.get(url+'?page=3')
-    assert 'Carton 101' in page.text and 'Page 3 of 3' in page.text
+    page=logged_in.get(url+'?page=3&per_page=50')  # the shared pager: 25 a page unless you choose more
+    assert 'Carton 101' in page.text and 'page 3 of 3' in page.text
     assert as_manager.post(url,data={'carton-101':'TRACK101'}).status_code==200
     # A carton or leg from another shipment cannot be updated through this route.
     assert logged_in.post(url.replace(f'legs/{leg.id}',f'legs/{leg.id+999}'),data={'carton-1':'WRONG'}).status_code==404

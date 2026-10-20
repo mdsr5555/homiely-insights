@@ -2,6 +2,47 @@
 
 ## Unreleased
 
+- **Search filters in place** on Master / eBay / Amazon products, Product cost, the eBay link
+  picker, Reports → Product costs and HR employees: no reload, the search box keeps its focus,
+  filters and page size stay, the address follows (history.replaceState). The cause was the
+  shared auto-filter script submitting the whole form on each keystroke.
+- **One picture per product, everywhere**: an uploaded override, else the linked Amazon listing's
+  picture, else the linked eBay listing's (the eBay listings sync now keeps the gallery picture),
+  else the placeholder. **Super admins** upload a picture (JPG / PNG / WebP, up to 5 MB) or remove
+  it; both logged. Migration 0053.
+- **One pager** for every paginated list: Show 25 / 50 / 100 (remembered per user), page numbers
+  with the current one highlighted, Previous / Next.
+- **Overview**: "Amazon UK top movers", and **eBay top movers** beside it (master products linked
+  to eBay, last 30 days vs the 30 before, at least 5 units), stacked on phones.
+- **Agreements**: our VAT number (Company profile) in the Buyer / Customer details of the Supplier
+  and Freight Forwarder Agreements, when it's set.
+- **Internal notes** on orders and shipments: private, editable at any status, who and when shown,
+  every change in the activity log; never in agreements, Asana, emails or exports. Migration 0054.
+- **Freight paid date**: super admins may set any past date (not a future one), e.g. for a
+  shipment entered late; logged as an override. The rule stays for everyone else.
+- **Stock**: cards aren't greyed out for an inactive Amazon listing; the Units sold row is
+  "Amazon UK" (Stock and SKU pages) with an Inactive badge. New sorts (fewest / most days left,
+  fastest growing, biggest drop, most inbound, name) and filters (status, sold on, has inbound /
+  transit / production, Amazon UK inactive, low-confidence forecast).
+- **Reports → eBay reports**: Overview (coming soon), **Monthly report** and **Settings**.
+  - Settings (super admins change, admins view): postage rates and the eBay fee % (13%), each
+    change a new dated version (who and when kept), so past months never change.
+  - Monthly report: master products only (a note counts unlinked sales left out), one row per SKU
+    opening into one row per selling price (weighted average on the SKU row), product cost
+    (Private UK landed cost at the ECB rate on the shipment date, else a cost entered here),
+    postage (chosen per product, suggested from weight and size), eBay fee (actual, else the %),
+    ad cost (Promoted Listings Standard per sale; other ad charges to their listing, else shared
+    by revenue), VAT toggle, profit / net in green or red, totals, a Breakdown per SKU, CSV and
+    Excel. Missing costs are flagged and left out of the totals.
+  - eBay's actual fees and ad charges come from the eBay **Finances API**: a new **fees** sync
+    (needs the **sell.finances** permission: reconnect eBay on Products → eBay products). Amounts
+    and eBay references only, never buyer details. Migration 0055.
+  - Not yet: allocating Promoted Listings Advanced costs per listing from eBay's Marketing API
+    reports; until then those charges are shared by revenue (the Breakdown says so).
+- New permissions: products.image_override (super admin), shipments.freight_paid_any_date (super
+  admin), reports.ebay.view (admin, super admin), reports.ebay.settings (super admin),
+  reports.ebay.costs (admin, super admin).
+
 - **Profit & Loss sync (sync_finances) no longer stops on an exchange rate it already has.** The
   rates service also returns the working day before a weekend start (e.g. Friday for Saturday),
   which could already be stored outside the range checked, so saving it again failed the whole

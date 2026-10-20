@@ -360,7 +360,8 @@ def test_tabs_each_have_a_url_and_coming_soon(logged_in):
         page = logged_in.get(f"/reports/amazon/{slug}")
         assert page.status_code == 200 and "data-coming-soon" in page.text and 'aria-current=page' in page.text
     assert logged_in.get("/reports/amazon/nope").status_code == 404
-    assert "Coming soon" in logged_in.get("/reports/ebay").text and "Coming soon" in logged_in.get("/reports/tiktok").text
+    assert "Coming soon" in logged_in.get("/reports/ebay/overview").text and "Coming soon" in logged_in.get("/reports/tiktok").text
+    assert logged_in.get("/reports/ebay", follow_redirects=False).headers["location"] == "/reports/ebay/monthly"
     assert logged_in.get("/reports", follow_redirects=False).headers["location"] == "/reports/amazon/profit-loss"
 
 

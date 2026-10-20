@@ -305,9 +305,12 @@ Everyone can see it.
     search box at the top.
 
   It starts on sales in £, 30 days, all products. The total for the period is shown next to the title.
-- **Top movers**: the SKUs whose sales rose or fell the most, comparing the last 30 days with
-  the 30 days before ("new" means it sold nothing before). SKUs selling fewer than 5 units in
-  both periods are left out, because small numbers swing wildly.
+- **Amazon UK top movers**: the SKUs whose Amazon UK sales rose or fell the most, comparing the
+  last 30 days with the 30 days before ("new" means it sold nothing before). SKUs selling fewer
+  than 5 units in both periods are left out, because small numbers swing wildly.
+- **eBay top movers**, beside it (stacked on phones): the same for eBay, by master product (eBay
+  sales linked to a master product only), each order line counted once, net of refunds and
+  cancellations. Until the synced eBay sales history covers both periods it says so instead.
 - **Best sellers**: the top 5 SKUs by units sold in the last 30 days.
 
 The Action needed, Top movers and Best sellers lists show a small picture of each SKU.
@@ -364,7 +367,40 @@ mean anything useful. Hover over (or press and hold) any small label to see its 
 The asterisk footnote at the bottom explains the forecast, confidence and status in plain
 English.
 
+Cards are **never greyed out** because the Amazon listing is inactive: the product may still sell
+on eBay. In **Units sold** the Amazon row is called **Amazon UK** (here and on SKU pages), with a
+small **Inactive** badge when the Amazon UK listing is inactive. Only archived products are hidden.
+
+**Sort**: Low stock first (red, then orange, then green; fewest days left first), Best selling
+first, Fewest days left, Most days left, Fastest growing and Biggest drop (units in the last 30
+days vs the 30 before, Amazon UK and eBay together; a new seller counts as fastest growing), Most
+inbound (Amazon inbound plus in transit), Name A–Z.
+
+**Filters** (the Filters button; a number shows how many are on): status (red / orange / green),
+sold on (Amazon UK / eBay / both: linked to an Amazon SKU / an eBay listing, or sold there in the
+last 30 days), has inbound / in transit / in production, Amazon UK inactive, low-confidence
+forecast. "N of M products match the filters" shows above the cards; Clear filters resets them.
+
 ### Products
+
+**Search** filters as you type (after a short pause) without reloading the page: the search box
+keeps its focus and the other filters and page size stay. The address follows, so a filtered list
+can be bookmarked. This is the same on Master products, eBay products, Amazon products, Product
+cost, the eBay link picker, Reports → Product costs and HR's employee list (Orders, Shipments,
+Stock, Returns and Suppliers already did).
+
+**Lists with pages** (Master / Amazon / eBay products, a destination's carton tracking, HR's access
+log) share one pager: **Show 25 / 50 / 100** (25 at first; your choice is remembered for you),
+page numbers with the current page highlighted, Previous and Next.
+
+**One picture per product, everywhere** (Master products, Stock, Orders, Shipments, pickers,
+Reports, Product cost): a picture a super admin uploaded, otherwise its linked Amazon listing's
+picture, otherwise its linked eBay listing's picture (the eBay listings sync keeps each listing's
+gallery picture), otherwise the grey placeholder. On a product's page, under the picture, it says
+where it comes from. **Super admins** can **Upload picture** (JPG, PNG or WebP, up to 5 MB),
+e.g. for an eBay-only product added by hand, and **Remove override** to go back to the Amazon /
+eBay picture. Both are logged in the product's history. Uploaded pictures are kept in the uploads
+volume, so they're in the backups.
 
 The default Products view is the Master Product list, with optional group filters and a
 settings gear for editing, marketplace links, Stock visibility and archive. Product readers
@@ -711,7 +747,7 @@ can be tagged later the same way.
 ### Reports (main menu; super admins and admins)
 
 **Reports** is a dropdown: **Amazon reports**, **eBay reports** and **TikTok Shop reports**
-(the last two say "Coming soon"). Amazon reports has eight tabs, each with its own address:
+(the last says "Coming soon"; eBay reports: below). Amazon reports has eight tabs, each with its own address:
 Profit & Loss, Sales & Traffic, Inventory Health, Lost & Damaged, Advertising, Search & Brand,
 Returns & Quality and Listing Health. Only **Profit & Loss** is built; the others say what
 they'll show. Other roles don't see Reports at all.
@@ -1625,6 +1661,64 @@ Log in to dev with your production email and password (as they were when the bac
    docker compose exec worker python -m worker.jobs sync_inventory
    ```
 5. Check Settings → Amazon sync shows **success**.
+
+### eBay reports (Reports → eBay reports)
+
+Three tabs: **Overview** (coming soon), **Monthly report** and **Settings**. Super admins and
+admins see them (as the Amazon reports); only super admins change Settings; super admins and
+admins enter product costs and choose postage in the report.
+
+**Settings**
+- **Postage rates**: carrier, service, parcel size (e.g. Large letter, Small parcel), maximum
+  weight (kg), maximum size L×W×H (cm), price (£) and whether the price includes VAT (it does by
+  default). Add, Change and Deactivate.
+- **eBay fee %**: 13% unless set; used only when eBay's actual fee for a sale isn't available.
+- **Versions, not edits**: every change adds a new version from its **effective-from** date and
+  keeps the old one (who and when: "Every version", "Fee % history"). Each sale uses the versions
+  valid on its own date, so **past months never change** when a price changes (date the change
+  from today, as the form suggests).
+
+**Monthly report**
+- **Month**: this month, last month (the default) and the 12 before. **VAT**: including
+  (default) or excluding UK VAT (the Company profile's rate), the same for selling prices, eBay
+  fees, ads and postage; a product cost is a cost and isn't changed.
+- **Master products only**: eBay sales (UK site) linked to a master product, each order line
+  once, net of cancellations and refunds. A note says how many unlinked sales (and units) are
+  left out; link them on Products → eBay products.
+- **One row per master SKU**, which opens (the arrow) into one row per selling price (e.g. £13.99 ×
+  54 units, £13.49 × 10 units). The SKU's row has the totals and the weighted average price.
+- **Columns**: picture and SKU, product cost, eBay fee, ad cost per unit, postage, total cost per
+  item, selling price, profit per item, profit %, units, revenue, total cost, net profit/loss,
+  net %. Profit and net are green or red. A totals row at the bottom.
+- **Product cost**: the product's **Private UK landed cost** (Products → Product cost) valid on
+  the sale's date, converted to £ at the ECB rate on its shipment's date. Without one: a box to
+  enter a cost (kept per product from a date, like the settings). A SKU missing a product cost
+  or postage shows "–" for profit and is **left out of the totals** (the note says how many).
+- **Postage**: choose the rate per product in the report (remembered from a date; the first
+  choice applies from the start of the month you're looking at, a change from today). When the
+  product's weight and size are known, the cheapest rate it fits is marked "(suggested)".
+- **eBay fee**: eBay's actual fee for the sale when it's known (the Finances API, below),
+  otherwise the fee % × the selling price. Under the fee it says which ("Actual (eBay)", "Fee %
+  setting", or both with the units).
+- **Ad cost**, per unit: the Promoted Listings Standard fee eBay charged on each sale, plus
+  advertising eBay doesn't tie to a sale (e.g. Promoted Listings Advanced, cost per click): to
+  the listing's product when eBay names the listing, otherwise shared by each product's share
+  of the month's revenue.
+- **Breakdown** (per SKU): exactly how each cost was worked out: the product cost's source and
+  date (shipment, $ amount, ECB rate and date, or the cost entered and by whom), the fee source
+  (actual vs %, with the % version), the postage rate and its version date, and the ad method
+  and figures.
+- **Export CSV** and **Export Excel**: the rows, the selling-price rows and the totals.
+
+**eBay's actual fees (Finances API)**. A new eBay sync, **fees**, reads eBay's transactions: for
+each sale, the final value fee and the Promoted Listings fee; and the advertising charges not tied
+to a sale. It runs with the eBay sales sync (production; on dev with the **Sync Fees** button).
+Only amounts, fee types and eBay's own order / line / transaction references are kept: never
+anything about the buyer (the eBay privacy checks cover these tables too). It needs eBay's
+**sell.finances** permission (eBay has no read-only version of it; the app only reads). Accounts
+connected before it don't have it: Products → eBay products says "Reconnect this eBay account…",
+nothing breaks, and the report uses the fee % until then. To reconnect: Products → eBay products
+→ **Connect** (the same seller), sign in to eBay and accept the permissions.
 
 ### When a product shows the wrong picture
 
