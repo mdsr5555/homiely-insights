@@ -39,7 +39,7 @@
    One compact row: search (with a magnifier) and the sort pill, both 36px high. #}
 <form method="get" action="/stock" role="search" class="flex items-center gap-2 mb-4"
       hx-get="/stock" hx-trigger="input changed delay:300ms from:#q, change from:#sort, submit"
-      hx-target="#stock-cards" hx-select="#stock-cards" hx-swap="outerHTML" hx-push-url="true">
+      hx-target="#stock-cards" hx-select="#stock-cards" hx-swap="outerHTML" hx-replace-url="true">
   {% if exceptions %}<input type="hidden" name="view" value="unmapped">{% endif %}
   <label class="relative flex-1 min-w-0">
     <span class="sr-only">Search</span>

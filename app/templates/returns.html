@@ -30,7 +30,7 @@
 {# ---------------- Filters (the rest of the page follows them) ---------------- #}
 <form method="get" action="/returns" role="search" class="flex flex-wrap items-center gap-2 mb-4"
       hx-get="/returns" hx-trigger="input changed delay:300ms from:#sku, change, submit"
-      hx-target="#returns-body" hx-select="#returns-body" hx-swap="outerHTML" hx-push-url="true">
+      hx-target="#returns-body" hx-select="#returns-body" hx-swap="outerHTML" hx-replace-url="true">
   <label><span class="sr-only">Marketplace</span>
     <select name="market" class="h-10 rounded-full border border-slate-300 bg-white px-3 text-sm">
       <option value="">UK and FR</option>

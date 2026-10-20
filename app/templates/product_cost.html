@@ -19,6 +19,7 @@
   <input type="search" name="q" value="{{ v.q }}" placeholder="Search SKU or title" aria-label="Search SKU or title" class="{{ input }}">
   <select name="destination" aria-label="Destination" class="{{ input }}"><option value="">All destinations</option>{% for value, text in destinations.items() %}<option value="{{ value }}" {{ 'selected' if v.destination == value }}>{{ text }}</option>{% endfor %}</select>
 </form>
+<div data-results>
 <p class="text-xs text-slate-500 mb-3">{{ groups|length }} {{ 'SKU' if groups|length == 1 else 'SKUs' }} · the latest cost per destination; open a destination for its history.</p>
 
 {% for g in groups %}{% set group_index = loop.index %}
@@ -108,17 +109,18 @@
   </div>
 </dialog>
 {% endfor %}{% endfor %}{% endfor %}
+</div>
 <script>
-document.querySelectorAll("[data-open-breakdown]").forEach((button) => {
-  button.addEventListener("click", () => document.getElementById(button.dataset.openBreakdown).showModal());
-});
-document.querySelectorAll("[data-toggle-history]").forEach((button) => {
-  button.addEventListener("click", () => {
-    const open = button.getAttribute("aria-expanded") !== "true";
-    button.setAttribute("aria-expanded", open);
-    document.getElementById(button.getAttribute("aria-controls")).hidden = !open;
-    button.querySelector("[data-chevron]").classList.toggle("rotate-90", open);
-  });
+// One listener for the page: the list is swapped in place as you search.
+document.addEventListener("click", (event) => {
+  const opener = event.target.closest("[data-open-breakdown]");
+  if (opener) { document.getElementById(opener.dataset.openBreakdown).showModal(); return; }
+  const button = event.target.closest("[data-toggle-history]");
+  if (!button) return;
+  const open = button.getAttribute("aria-expanded") !== "true";
+  button.setAttribute("aria-expanded", open);
+  document.getElementById(button.getAttribute("aria-controls")).hidden = !open;
+  button.querySelector("[data-chevron]").classList.toggle("rotate-90", open);
 });
 </script>
 {% endblock %}

@@ -21,7 +21,7 @@
 <p class="text-sm text-slate-500 mb-4 max-w-3xl">The landed cost of one unit of each master product in GBP (product, shipping, duty and fees to get it into Amazon), from a date. The Profit &amp; Loss uses the cost valid on each sale's day, so a new cost never changes past periods. Amazon SKUs use their master product's cost through the catalogue links.</p>
 
 <div class="flex flex-wrap items-center gap-2 mb-4">
-  <form method="get" class="flex gap-2 min-w-0"><input type="search" name="q" value="{{ q }}" placeholder="Search master SKU or name" aria-label="Search products" class="{{ input }} w-60"><button class="rounded-lg border border-slate-300 px-3 h-9 text-sm">Search</button></form>
+  <form method="get" data-auto-filters class="flex gap-2 min-w-0"><input type="search" name="q" value="{{ q }}" placeholder="Search master SKU or name" aria-label="Search products" class="{{ input }} w-60"><button class="rounded-lg border border-slate-300 px-3 h-9 text-sm">Search</button></form>
   <a href="/reports/product-costs/export.csv" class="ml-auto inline-flex items-center rounded-lg border border-slate-300 px-3 h-9 text-sm hover:bg-slate-50">Export CSV</a>
   <details class="relative" data-menu>
     <summary class="list-none inline-flex items-center rounded-lg border border-slate-300 px-3 h-9 text-sm cursor-pointer hover:bg-slate-50">Import CSV</summary>
@@ -33,6 +33,7 @@
   </details>
 </div>
 
+<div data-results>
 <form method="post" action="/reports/product-costs/bulk" class="rounded-xl bg-white border border-slate-200 min-w-0" data-bulk>
   <div class="flex flex-wrap items-end gap-3 p-4 border-b border-slate-100">
     <p class="text-sm text-slate-600 min-w-0 flex-1">Bulk edit: type new costs in the table, then save them all from one date. Blank boxes are left as they are.</p>
@@ -52,7 +53,7 @@
       {% for variant in variants %}
       {% set now = current[variant.id] %}
       <tr id="cost-{{ variant.id }}" class="scroll-mt-20 target:bg-amber-50" data-variant="{{ variant.id }}">
-        <td class="px-3 py-2 min-w-[14rem]"><div class="flex items-center gap-2 min-w-0">{{ thumb(variant.image_urls[0] if variant.image_urls else none, "w-8 h-8") }}
+        <td class="px-3 py-2 min-w-[14rem]"><div class="flex items-center gap-2 min-w-0">{{ thumb(variant.display_image, "w-8 h-8") }}
           <span class="min-w-0"><span class="block font-mono text-xs font-medium">{{ variant.master_sku }}</span><span class="block text-xs text-slate-500 truncate max-w-[16rem]">{{ variant.name }}</span></span></div></td>
         <td class="px-3 py-2 text-right whitespace-nowrap">
           {% if now %}£{{ '{:,.4f}'.format(now.unit_cost_gbp).rstrip('0').rstrip('.') }}<span class="block text-[11px] text-slate-500">from {{ now.effective_from.strftime('%d/%m/%Y') }}</span>
@@ -73,4 +74,5 @@
   </table>
   </div>
 </form>
+</div>
 {% endblock %}

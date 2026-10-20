@@ -4,7 +4,7 @@
 {% block content %}
 {% set input = "block w-full min-w-0 h-10 rounded-lg border border-slate-300 bg-white px-3 text-base sm:text-sm" %}
 {{ hr_nav('employees') }}
-<form method="get" class="grid gap-3 sm:grid-cols-4 mb-4">
+<form method="get" data-auto-filters class="grid gap-3 sm:grid-cols-4 mb-4">
   <label class="block sm:col-span-2"><span class="sr-only">Search</span><input type="search" name="q" value="{{ q }}" placeholder="Search name, number, job title or email" class="{{ input }}"></label>
   <label class="block"><span class="sr-only">Status</span><select name="status" class="{{ input }}">
     {% for value, label in [('active', 'Active'), ('leaver', 'Leavers'), ('all', 'Everyone')] %}<option value="{{ value }}" {{ 'selected' if status == value }}>{{ label }}</option>{% endfor %}</select></label>
@@ -12,6 +12,7 @@
     <option value="">All departments</option>{% for d in departments %}<option {{ 'selected' if d == department }}>{{ d }}</option>{% endfor %}</select></label>
     <button class="rounded-lg border border-slate-300 px-3 h-10 text-sm">Filter</button></div>
 </form>
+<div data-results>
 <div class="flex items-center justify-between mb-2">
   <p class="text-xs text-slate-500">{{ rows|length }} employee{{ 's' if rows|length != 1 }}</p>
   {% if can(me, 'hr.manage') %}<a href="/hr/employees/new" class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-9 inline-flex items-center text-sm hover:bg-emerald-700">Add employee</a>{% endif %}
@@ -32,5 +33,6 @@
       {% else %}<tr><td colspan="5" class="px-3 py-6 text-center text-slate-500">No employees match.</td></tr>{% endfor %}
     </tbody>
   </table>
+</div>
 </div>
 {% endblock %}

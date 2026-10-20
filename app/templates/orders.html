@@ -17,7 +17,7 @@
 {# Works without JavaScript (press Enter); with htmx the list updates as you type. #}
 <form method="get" action="/orders" role="search" class="flex flex-wrap items-center gap-2 mb-3"
       hx-get="/orders" hx-trigger="input changed delay:300ms from:#q, change from:#status, change from:#supplier, submit"
-      hx-target="#order-list" hx-select="#order-list" hx-swap="outerHTML" hx-push-url="true">
+      hx-target="#order-list" hx-select="#order-list" hx-swap="outerHTML" hx-replace-url="true">
   {% if sku %}<input type="hidden" name="sku_id" value="{{ sku.id }}">{% endif %}
   {% if open %}<input type="hidden" name="open" value="true">{% endif %}
   <label class="relative flex-1 min-w-[12rem]">
