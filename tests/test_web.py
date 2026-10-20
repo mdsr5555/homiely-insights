@@ -179,7 +179,7 @@ def test_overview_sales_trend_movers_and_best_sellers(logged_in, db):
     assert best.index("BPB-2P-O") < best.index("BPB-2P-R")  # 87 vs 29 units
     assert ">87</span>" in best
 
-    movers = html.split("Top movers")[1].split("Best sellers")[0]
+    movers = html.split("Amazon UK top movers")[1].split("eBay top movers")[0]
     assert "Falling" in movers  # 87 vs 90, and 29 vs 30
     assert "-3%" in movers
 
@@ -621,7 +621,7 @@ def test_overview_lists_have_thumbnails(logged_in, db):
     red.image_url = "https://m.media-amazon.com/images/I/red.jpg"
     db.commit()
     html = logged_in.get("/").text
-    for section, end in [("Action needed", "Sales trend"), ("Top movers", "Best sellers"), ("Best sellers", "</main>")]:
+    for section, end in [("Action needed", "Sales trend"), ("Amazon UK top movers", "eBay top movers"), ("Best sellers", "</main>")]:
         part = html.split(section)[1].split(end)[0]
         assert 'w-8 h-8' in part, section
     assert 'src="https://m.media-amazon.com/images/I/red.jpg"' in html.split("Action needed")[1].split("Sales trend")[0]

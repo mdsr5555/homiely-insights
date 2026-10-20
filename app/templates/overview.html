@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import sync_status, sku_image, status_dot %}
+{% from "_macros.html" import sync_status, sku_image, status_dot, thumb %}
 {% from "_icons.html" import icon %}
 {% block content %}
 <div class="flex flex-wrap items-baseline justify-between gap-2 mb-4">
@@ -115,8 +115,8 @@
 
 <div class="grid gap-6 md:grid-cols-2 mb-2">
   {# ---------------- Top movers ---------------- #}
-  <section>
-    <h2 class="text-lg font-semibold mb-2">Top movers</h2>
+  <section data-movers="amazon">
+    <h2 class="text-lg font-semibold mb-2">Amazon UK top movers</h2>
     <div class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4">
       <p class="text-xs text-slate-500 mb-2">Units sold, last {{ movers_days }} days vs the {{ movers_days }} days before</p>
       {% if not rises and not drops %}
@@ -143,6 +143,38 @@
     </div>
   </section>
 
+  {# ---------------- eBay top movers: master products linked to eBay ---------------- #}
+  <section data-movers="ebay">
+    <h2 class="text-lg font-semibold mb-2">eBay top movers</h2>
+    <div class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4">
+      <p class="text-xs text-slate-500 mb-2">Units sold on eBay, last {{ movers_days }} days vs the {{ movers_days }} days before (products linked to eBay)</p>
+      {% if ebay_note %}<p class="text-sm text-slate-500">{{ ebay_note }}</p>
+      {% elif not ebay_rises and not ebay_drops %}
+      <p class="text-sm text-slate-500">No big changes (products selling fewer than 5 units in both periods are left out).</p>
+      {% endif %}
+      {% for title, items in [('Rising', ebay_rises), ('Falling', ebay_drops)] if items %}
+      <h3 class="text-xs font-medium text-slate-500 mt-2 mb-1">{{ title }}</h3>
+      <ul class="divide-y divide-slate-100">
+        {% for m in items %}
+        {% set p = ebay_products[m.sku_id] %}
+        <li>
+          <a href="/catalogue/{{ p.id }}" class="flex items-center gap-2 py-2 hover:bg-slate-50 rounded">
+            {{ thumb(p.display_image, "w-8 h-8") }}
+            <span class="font-mono text-sm truncate min-w-0 flex-1">{{ p.master_sku }}</span>
+            <span class="text-xs text-slate-500 tabular-nums whitespace-nowrap">{{ m.previous|num }} → {{ m.current|num }}</span>
+            <span class="text-sm font-semibold tabular-nums whitespace-nowrap {{ 'text-emerald-700' if m.change > 0 else 'text-red-700' }}">
+              {% if m.change_pct is none %}new{% else %}{{ '+' if m.change_pct > 0 }}{{ m.change_pct|round|int }}%{% endif %}
+            </span>
+          </a>
+        </li>
+        {% endfor %}
+      </ul>
+      {% endfor %}
+    </div>
+  </section>
+</div>
+
+<div class="grid gap-6 md:grid-cols-2 mb-2 mt-6">
   {# ---------------- Best sellers ---------------- #}
   <section>
     <h2 class="text-lg font-semibold mb-2">Best sellers</h2>
