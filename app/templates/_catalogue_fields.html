@@ -1,4 +1,4 @@
 {% macro field(name,label,v,input,required=false,type='text',limit=200) %}
-<label class="block min-w-0"><span class="text-sm text-slate-600">{{ label }}{% if required %} <span class="text-red-600">*</span>{% endif %}</span><input name="{{ name }}" value="{{ v.get(name) if v.get(name) is not none else '' }}" type="{{ type }}" {{ 'required' if required }} {% if type=='number' %}min="0" step="0.0001"{% else %}maxlength="{{ limit }}"{% endif %} class="{{ input }}"></label>
+<label class="block min-w-0"><span class="text-sm text-slate-600">{{ label }}{% if required %} <span class="text-red-600">*</span>{% endif %}</span><input name="{{ name }}" value="{{ v.get(name) if v.get(name) is not none else '' }}" type="{{ type }}" {{ 'required' if required }} {% if type=='number' %}min="0" step="0.01"{% else %}maxlength="{{ limit }}"{% endif %} class="{{ input }}"></label>
 {% endmacro %}
 {% macro area(name,label,v,input,rows=3) %}<label class="block min-w-0"><span class="text-sm text-slate-600">{{ label }}</span><textarea name="{{ name }}" rows="{{ rows }}" maxlength="20000" class="{{ input }}">{{ v.get(name) or '' }}</textarea></label>{% endmacro %}

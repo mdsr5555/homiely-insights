@@ -2,7 +2,7 @@
 import json
 import re
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from urllib.parse import urlsplit
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -82,7 +82,9 @@ def save_variant(db, values, user, variant=None):
     try:
         for key in MEASURES:
             raw=values.get(key) if key in values else getattr(variant,key,None)
-            numeric[key]=_decimal(str(raw) if raw is not None else '',key.replace('_',' '))
+            number=_decimal(str(raw) if raw is not None else '',key.replace('_',' '))
+            # Weights and sizes: exactly 2 decimals (1.99 kg, 23.50 cm), rounded half up.
+            numeric[key]=number.quantize(Decimal('0.01'),rounding=ROUND_HALF_UP) if number is not None else None
     except OrderError as exc:raise CatalogueError(str(exc)) from exc
     units={key:text(values,key,4) or (getattr(variant,key,None) if variant else None) or allowed[1] for key,allowed in UNITS.items()}
     if any(units[key] not in allowed for key,allowed in UNITS.items()):raise CatalogueError("Choose valid weight and dimension units.")

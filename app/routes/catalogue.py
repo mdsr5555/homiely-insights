@@ -362,6 +362,7 @@ def link_ebay(request,db,row,values,user):
 @router.get("/{variant_id}/edit")
 def edit_product_form(variant_id:int,request:Request,db:Session=Depends(get_db),user=Depends(require("products.edit"))):
     row=variant(db,variant_id);values=service.snapshot(row);values.update(version=row.version,images=row.image_urls[0] if row.image_urls else '',status='inactive' if row.status=='draft' else row.status)
+    values.update({k:f"{values[k]:.2f}" for k in service.MEASURES if values.get(k) is not None})  # 1.99, never 1.9900
     return product_form(request,db,values,row)
 
 
