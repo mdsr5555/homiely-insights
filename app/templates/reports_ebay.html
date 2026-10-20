@@ -240,12 +240,12 @@
     <tr class="text-xs text-slate-600" data-price-point="{{ p.master_sku }}@{{ point.price }}" {{ 'hidden' if row.points|length > 1 }} data-prices="prices-{{ p.id }}"
         data-units="{{ point.units }}" data-price="{{ point.price }}" data-fee="{{ point.fee }}" data-ad="{{ point.ad }}"
         data-postage="{{ point.postage if not point.postage_missing else '' }}">
-      <td class="px-3 py-1.5 pl-12 bg-slate-50 {{ sticky }}">£{{ '{:,.2f}'.format(point.price) }} × {{ point.units|num }} unit{{ 's' if point.units != 1 }}</td>
+      <td class="px-3 py-1.5 pl-12 bg-slate-50 {{ sticky }}">£{{ '{:,.2f}'.format(point.price) }} × {{ point.units|num }} unit{{ 's' if point.units != 1 }}<span class="text-slate-400" data-point-orders> · {{ point.orders|length }} order{{ 's' if point.orders|length != 1 }}</span></td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="product_cost">{{ money(point.per_unit(point.product_cost)) if row.complete else '–' }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="fee">{{ money(point.per_unit(point.fee)) }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="ad">{{ money(point.per_unit(point.ad)) }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="ad_spend">{{ money(point.ad) }}</td>
-      <td class="px-2 py-1.5 bg-slate-50/60 whitespace-nowrap" data-point-postage><span data-out="postage">{{ money(point.per_unit(point.postage)) if not point.postage_missing else '—' }}</span>{% if point.postage_manual %}<span class="ml-1 text-[10px] uppercase tracking-wide text-slate-400" data-manual>manual</span>{% endif %}{% if costs_editor %}<button type="button" class="ml-1 text-[11px] text-emerald-800 underline" data-open-breakdown="postage-{{ p.id }}-{{ loop.index }}" data-price-postage-change>Change</button>{% endif %}</td>
+      <td class="px-2 py-1.5 bg-slate-50/60 whitespace-nowrap" data-point-postage><span data-out="postage" {% if point.rate_label %}title="{{ point.rate_label }}"{% endif %}>{{ money(point.per_unit(point.postage)) if not point.postage_missing else '—' }}</span>{% if point.postage_manual %}<span class="ml-1 text-[10px] uppercase tracking-wide text-slate-400" data-manual>manual</span>{% endif %}{% if costs_editor %}<button type="button" class="ml-1 text-[11px] text-emerald-800 underline" data-open-breakdown="postage-{{ p.id }}-{{ loop.index }}" data-price-postage-change>Change</button>{% endif %}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="unit_cost">{{ money(pc) if row.complete else '–' }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="price">{{ money(point.price) }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="profit">{{ signed(point.price - pc) if row.complete else '–' }}</td>
@@ -317,7 +317,7 @@
   <div class="p-4 text-sm grid gap-3">
     <div class="flex items-start justify-between gap-3"><h2 class="font-semibold break-all">Postage for {{ p.master_sku }} at £{{ '{:,.2f}'.format(point.gross) }}</h2>
       <form method="dialog"><button class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" aria-label="Close">✕</button></form></div>
-    <p class="text-xs text-slate-500">For this price row only: {{ point.units|num }} unit{{ 's' if point.units != 1 }} sold at £{{ '{:,.2f}'.format(point.gross) }} in {{ month.strftime('%B %Y') }}. Other prices and months stay as they are.</p>
+    <p class="text-xs text-slate-500">For every order of {{ p.master_sku }} at £{{ '{:,.2f}'.format(point.gross) }} in {{ month.strftime('%B %Y') }} (all its rows at this price). Other prices and months stay as they are.</p>
     <form method="post" action="/reports/ebay/monthly/price-postage" class="grid gap-2" data-price-postage-form>
       <input type="hidden" name="product_id" value="{{ p.id }}"><input type="hidden" name="price" value="{{ point.gross }}">
       <input type="hidden" name="month" value="{{ month.strftime('%Y-%m') }}"><input type="hidden" name="vat" value="{{ vat }}">

@@ -353,6 +353,8 @@ class PricePoint:
     postage_missing: int = 0  # units whose order's postage isn't known (no rate for the weight)
     gross: Decimal | None = None  # this row's price paid per unit, incl. VAT
     postage_manual: bool = False  # its postage was changed for this price row
+    orders: set = field(default_factory=set)  # the eBay orders in this row
+    rate_label: str = ""  # the postage rate its orders went by ("" when not known)
 
     @property
     def total_cost(self) -> Decimal:
@@ -373,7 +375,7 @@ class PricePoint:
 @dataclass
 class SkuRow:
     product: ProductVariant
-    points: dict = field(default_factory=dict)  # selling price -> PricePoint
+    points: dict = field(default_factory=dict)  # (selling price, rate, postage per unit) -> PricePoint
     unit_cost: Decimal | None = None  # the product cost per unit used (None: missing)
     cost_source: str = ""  # "entered" (for this report) or "landed" (Product cost tab)
     landed_sources: dict = field(default_factory=dict)  # description -> units
@@ -447,7 +449,13 @@ class SkuRow:
 
     @property
     def sorted_points(self) -> list[PricePoint]:
-        return sorted(self.points.values(), key=lambda p: (-p.units, -p.price))
+        """A row per price and postage: each price's rows together (the most units first), then
+        by postage per unit ("—", no rate known, last)."""
+        at_price: dict = defaultdict(int)
+        for p in self.points.values():
+            at_price[p.price] += p.units
+        return sorted(self.points.values(), key=lambda p: (-at_price[p.price], -p.price, p.postage_missing > 0,
+                                                           p.per_unit(p.postage) or ZERO, -p.units))
 
     @property
     def ad_units(self) -> Decimal:
@@ -611,7 +619,7 @@ def monthly(db, month: date, vat: str = "inc", costs: dict | None = None) -> Rep
     fee_rows = {(f.account_id, f.order_ref, f.line_ref): f for f in db.scalars(
         select(EbayLineFee).where(EbayLineFee.order_ref.in_({ref for _, _, ref, _ in lines} or ["-"])))}
     rows: dict[int, SkuRow] = {}
-    sales: list = []  # (row, point, day, units) for the product cost once the rows are known
+    sales: list[Sale] = []  # each order line; its price row once its order's postage is known
     pls: list = []  # (row, point, Promoted Listings fee from the Finances API): without the Marketing API's reports
     parcels: dict = defaultdict(list)  # (account, order) -> the order's items: one parcel
 
@@ -643,32 +651,46 @@ def monthly(db, month: date, vat: str = "inc", costs: dict | None = None) -> Rep
         gross = paid / line.quantity
         if line.discount:
             row.discount_units += units
-        price = cents(gross / divide)
-        point = row.points.get(price) or row.points.setdefault(price, PricePoint(price, gross=cents(gross)))
-        point.units += units
-        point.revenue += price * units
+        sale = Sale(row, order_ref, cents(gross / divide), cents(gross), units)
         found = cost_on(landed.get(product_id, []), saved_costs.get(product_id, []), day)
         if found:
             unit_cost, source = found
             row.landed_units += units
             row.landed_total += unit_cost * units
             row.landed_sources[source] = row.landed_sources.get(source, 0) + units
-        sales.append((row, point, units))
-        parcel.append(ParcelItem(row.product, units, row, point, day, cents(gross)))
+        sales.append(sale)
+        parcel.append(ParcelItem(row.product, units, row, sale, day, cents(gross)))
         # eBay fee: actual, else the fee % then (on the price paid).
         fee = fee_rows.get((account_id, order_ref, line.line_id))
         if fee is not None and (fee.currency or "GBP") == "GBP":
-            point.fee += Decimal(fee.final_value_fee) / line.quantity * units / divide
-            pls.append((row, point, Decimal(fee.ad_fee) / line.quantity * units / divide))
+            sale.fee += Decimal(fee.final_value_fee) / line.quantity * units / divide
+            sale.pls = Decimal(fee.ad_fee) / line.quantity * units / divide
             row.fee_sources["actual"] += units
         else:
             percent, version = settings.fee_percent(day)
-            point.fee += gross * percent / 100 * units / divide
+            sale.fee += gross * percent / 100 * units / divide
             row.fee_sources["percent"] += units
             row.percent_versions.add((percent, version.effective_from if version else None))
     price_rates = {(r.product_id, cents(r.price)): r.rate_key for r in db.scalars(select(EbayPricePostage).where(EbayPricePostage.month == month))}
     for (account_id, order_ref), items in parcels.items():
         _postage(order_ref, items, settings, rate, divide, price_rates)
+    # The price rows: orders at the same price whose postage per unit came out the same (same rate,
+    # same units per parcel) share a row; any other postage gets a row of its own (no averages).
+    for sale in sales:
+        each = None if sale.missing else cents(sale.postage / sale.units)
+        key = (sale.price, sale.rate_label, each)
+        row = sale.row
+        point = row.points.get(key) or row.points.setdefault(key, PricePoint(sale.price, gross=sale.gross, rate_label=sale.rate_label))
+        sale.point = point
+        point.units += sale.units
+        point.revenue += sale.price * sale.units
+        point.fee += sale.fee
+        point.postage += sale.postage
+        point.postage_missing += sale.units if sale.missing else 0
+        point.postage_manual = point.postage_manual or sale.manual
+        point.orders.add(sale.order_ref)
+        if sale.pls is not None:
+            pls.append((row, point, sale.pls))
     # Product cost per unit: entered for this report, else the landed cost (Product cost tab) when
     # every unit has one (its average over the month's sales), else missing.
     for row in rows.values():
@@ -676,9 +698,9 @@ def monthly(db, month: date, vat: str = "inc", costs: dict | None = None) -> Rep
             row.unit_cost, row.cost_source = costs[row.product.id], "entered"
         elif row.landed_units and row.landed_units == row.units:
             row.unit_cost, row.cost_source = cents(row.landed_total / row.landed_units), "landed"
-    for row, point, units in sales:
-        if row.unit_cost is not None:
-            point.product_cost += row.unit_cost * units
+    for sale in sales:
+        if sale.row.unit_cost is not None:
+            sale.point.product_cost += sale.row.unit_cost * sale.units
     # Advertising: eBay's Promoted Listings reports when they've been read for the month (exact per
     # sale, cost per click split by units, eBay's fees excl. VAT: + VAT when including it)...
     from app.services import ebay_ads
@@ -738,11 +760,28 @@ def monthly(db, month: date, vat: str = "inc", costs: dict | None = None) -> Rep
 
 
 @dataclass
+class Sale:
+    """One order line in the report; its price row (point) once its order's postage is known."""
+    row: SkuRow
+    order_ref: str
+    price: Decimal  # per unit, VAT mode applied
+    gross: Decimal  # per unit, incl. VAT
+    units: int
+    fee: Decimal = ZERO
+    pls: Decimal | None = None  # Promoted Listings fee from the Finances API (None: no actual fee)
+    postage: Decimal = ZERO
+    missing: bool = False  # no rate covers its order's weight
+    rate_label: str = ""
+    manual: bool = False  # its postage was changed for its price
+    point: "PricePoint | None" = None
+
+
+@dataclass
 class ParcelItem:
     product: ProductVariant | None  # None: an eBay listing not linked to a master product
     units: int
     row: "SkuRow | None"  # None: not in the report's figures (unlinked, not tracked, no price)
-    point: "PricePoint | None"
+    sale: "Sale | None"
     day: date
     gross: Decimal | None = None  # the price paid per unit, incl. VAT (a price row's postage change)
 
@@ -845,7 +884,7 @@ def _postage(order_ref: str, items: list[ParcelItem], settings: "Settings", vat:
     if rate is None:
         for item in mine:
             item.row.postage_missing += item.units
-            item.point.postage_missing += item.units
+            item.sale.missing = True
             item.row.postage_gaps.append((order_ref, day, kg))
         return
     price = Decimal(rate.price) if rate.includes_vat else Decimal(rate.price) * (1 + vat / 100)
@@ -854,9 +893,10 @@ def _postage(order_ref: str, items: list[ParcelItem], settings: "Settings", vat:
     for item in mine:
         share = (item.kg / kg) if not unknown and kg else Decimal(item.units) / units
         amount = cost * share
-        item.point.postage += amount
+        item.sale.postage += amount
+        item.sale.rate_label = rate.label
         if manual == "price row":
-            item.point.postage_manual = True
+            item.sale.manual = True
         item.row.postage_rates[rate.label] = item.row.postage_rates.get(rate.label, 0) + item.units
         item.row.postage_carrier.setdefault(rate.label, rate.carrier)
         item.row.postage_manual = item.row.postage_manual or manual == "product"
@@ -936,6 +976,8 @@ def export_rows(report: Report) -> list[dict]:
                                      f"{row.discount_units} unit(s) with a multi-buy / promotion discount" if row.discount_units else "") if x)
         found.append(_line(row, row.total, row.product.master_sku, row.product.name, row.complete, fee_source(row), row.ad_method, note))
         for point in row.sorted_points:
-            found.append(_line(row, point, f"  {row.product.master_sku} @ £{point.price:,.2f}", "", row.complete))
+            orders = len(point.orders)
+            found.append(_line(row, point, f"  {row.product.master_sku} @ £{point.price:,.2f} · {orders} order{'s' if orders != 1 else ''}",
+                               point.rate_label, row.complete))
     found.append(_line(None, report.totals, "Total", f"{len(report.complete_rows)} of {len(report.rows)} SKUs (those with every cost)", True))
     return found
