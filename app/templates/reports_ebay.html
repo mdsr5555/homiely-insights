@@ -131,12 +131,54 @@
 <div data-results>
 {% set totals = report.totals %}
 {% if report.note %}<p class="rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-sm p-3 mb-4">{{ report.note }}</p>{% endif %}
+{% set ads = report.ads %}
+{% if ads is not none and (report.rows or ads.available) %}{% set f = report.ad_factor %}
+<section class="rounded-xl bg-white border border-slate-200 p-4 mb-3 text-sm" data-ad-summary>
+  <div class="flex flex-wrap items-start justify-between gap-2">
+    <h2 class="font-semibold">eBay ad spend, {{ month.strftime('%B %Y') }} <span class="font-normal text-xs text-slate-500">({{ 'incl.' if vat == 'inc' else 'excl.' }} VAT; eBay's report days run on Mountain Standard Time)</span></h2>
+    {% if ads.available and ads.provisional %}<span class="rounded-full bg-slate-100 text-slate-700 text-xs px-2 py-0.5" data-provisional>Provisional: eBay finalises ad data within 72 hours</span>{% endif %}
+  </div>
+  {% if not report.ads_scope %}
+  <p class="mt-2 text-amber-800" data-ads-reconnect>eBay's Promoted Listings reports need a new read permission (sell.marketing.readonly): reconnect eBay on Products → eBay products. Until then ad costs come from the Finances API.</p>
+  {% endif %}
+  {% if ads.available %}
+  <dl class="mt-2 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-x-4 gap-y-2" data-ad-totals>
+    <div><dt class="text-xs text-slate-500">Total eBay ad fees</dt><dd class="font-semibold" data-ad-total>{{ money(ads.total * f) }}</dd></div>
+    <div><dt class="text-xs text-slate-500">Cost per sale (General)</dt><dd data-ad-cps>{{ money(ads.cps_total * f) }}</dd></div>
+    <div><dt class="text-xs text-slate-500">Cost per click (Priority)</dt><dd data-ad-cpc>{{ money(ads.cpc_total * f) }}</dd></div>
+    <div><dt class="text-xs text-slate-500">To master products</dt><dd data-ad-allocated>{{ money(ads.allocated * f) }}</dd></div>
+    <div><dt class="text-xs text-slate-500">Unlinked listings</dt><dd data-ad-unlinked>{{ money(ads.unlinked * f) }}</dd></div>
+    <div><dt class="text-xs text-slate-500">Ad spend with no sales</dt><dd data-ad-no-sales>{{ money(ads.no_sales * f) }}</dd></div>
+  </dl>
+  <p class="mt-2 text-xs" data-reconciliation>
+    {% if ads.difference == 0 %}<span class="text-emerald-700 font-medium">Reconciled:</span> master products + unlinked listings + spend with no sales = eBay's total.
+    {% else %}<span class="text-red-700 font-medium">Doesn't reconcile:</span> {{ money(ads.difference * f) }} of eBay's total isn't accounted for.{% endif %}
+    {% if ads.fetched_at %}<span class="text-slate-500">Read from eBay {{ ads.fetched_at|localtime }}.</span>{% endif %}
+    {% if ads.cps_source == 'finances' %}<span class="text-amber-800">eBay's per-sale ad report wasn't available: cost per sale fees come from the Finances API.</span>{% endif %}
+  </p>
+  {% if ads.unlinked_listings or ads.no_sales_listings %}
+  <details class="mt-2 text-xs text-slate-600"><summary class="cursor-pointer">Unlinked listings and spend with no sales</summary>
+    <ul class="list-disc pl-5 mt-1">
+      {% for listing, amount in ads.unlinked_listings.items() %}<li>Unlinked listing {{ listing or '(not named)' }}: {{ money(amount * f) }}</li>{% endfor %}
+      {% for (listing, campaign), amount in ads.no_sales_listings.items() %}<li>No sales this month: listing {{ listing or '(not named)' }}, {{ campaign }}: {{ money(amount * f) }}</li>{% endfor %}
+    </ul></details>
+  {% endif %}
+  {% elif report.ads_scope %}
+  <p class="mt-2 text-slate-600" data-ads-not-read>eBay's Promoted Listings data for this month hasn't been read yet{{ ': ad costs come from the Finances API until it is' if report.rows }}.</p>
+  {% endif %}
+  {% if report.ads_scope and can(me, 'reports.ebay.settings') %}
+  <form method="post" action="/reports/ebay/monthly/ads" class="mt-2"><input type="hidden" name="month" value="{{ month.strftime('%Y-%m') }}"><input type="hidden" name="vat" value="{{ vat }}">
+    <button class="rounded-lg border border-slate-300 px-3 h-8 text-xs hover:bg-slate-50" data-fetch-ads>{{ 'Read ad data again' if ads.available else 'Read ad data from eBay' }}</button>
+    <span class="text-xs text-slate-500">A finished month is kept for good; the current one is read at most once a day.</span></form>
+  {% endif %}
+</section>
+{% endif %}
 <div class="grid gap-1 text-xs text-slate-500 mb-3" data-report-notes>
   <p>Master products only: eBay sales (UK site) linked to a master product, {{ month.strftime('%B %Y') }}, net of cancellations and refunds, at the price the buyer paid (after any multi-buy or promotion discount). {{ 'Prices, fees, ads and postage include' if vat == 'inc' else 'Prices, fees, ads and postage exclude' }} UK VAT ({{ report.vat_rate|plain }}%); product costs are costs and don't change.</p>
   {% if report.excluded_lines %}<p data-excluded>{{ report.excluded_lines|num }} unlinked eBay sale{{ 's' if report.excluded_lines != 1 }} ({{ report.excluded_units|num }} unit{{ 's' if report.excluded_units != 1 }}) left out: link their listings on <a href="/ebay?linked=no&status=" class="underline">Products → eBay products</a>.</p>{% endif %}
   {% if report.not_tracked_units %}<p>{{ report.not_tracked_units|num }} unit{{ 's' if report.not_tracked_units != 1 }} on listings marked Not tracked left out.</p>{% endif %}
   {% if not report.fees_available %}<p class="text-amber-800" data-fees-note>eBay's actual fees aren't available yet: the fee % setting ({{ default_fee[0]|plain }}%) is used. Reconnect eBay on Products → eBay products to include actual fees and ad charges.</p>{% endif %}
-  {% if report.shared_ads %}<p>{{ money(report.shared_ads) }} of advertising eBay doesn't tie to a listing is shared by revenue.</p>{% endif %}
+  {% if report.shared_ads and not (ads and ads.available) %}<p>{{ money(report.shared_ads) }} of advertising eBay doesn't tie to a listing is shared by revenue.</p>{% endif %}
   <p data-incomplete-note {{ 'hidden' if not report.rows or report.complete_rows|length == report.rows|length }}><span data-out="incomplete">{{ report.rows|length - report.complete_rows|length }}</span> SKU(s) still need a product cost or postage: they're left out of the totals until they have both.</p>
   {% if report.saved %}<p class="text-slate-600" data-saved>Saved by {{ report.saved.saved_by }} on {{ report.saved.saved_at|localtime }}: its product costs and postage are filled in.</p>{% endif %}
 </div>
@@ -151,11 +193,11 @@
 {# Fits the screen: the table scrolls inside this box, so its sideways scrollbar is always at the
    bottom of the screen; the header row and the product column stay put. #}
 <div class="rounded-xl bg-white border border-slate-200 overflow-auto max-h-[calc(100dvh-9rem)]" data-report-scroll>
-<table class="w-full text-sm tabular-nums min-w-[64rem]" data-monthly-report>
+<table class="w-full text-sm tabular-nums min-w-[70rem]" data-monthly-report>
   <thead class="text-xs text-slate-600 text-left"><tr class="[&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-slate-50 [&>th]:border-b [&>th]:border-slate-200">
     <th class="px-3 py-2 font-medium left-0 !z-20 min-w-[12rem]">Product</th>
     <th class="px-2 py-2 font-medium text-right">Product cost</th><th class="px-2 py-2 font-medium text-right">eBay fee</th>
-    <th class="px-2 py-2 font-medium text-right">Ad / unit</th><th class="px-2 py-2 font-medium">Postage</th>
+    <th class="px-2 py-2 font-medium text-right">Ad / unit</th><th class="px-2 py-2 font-medium text-right">Ad spend</th><th class="px-2 py-2 font-medium">Postage</th>
     <th class="px-2 py-2 font-medium text-right">Cost / item</th><th class="px-2 py-2 font-medium text-right">Price</th>
     <th class="px-2 py-2 font-medium text-right">Profit / item</th><th class="px-2 py-2 font-medium text-right">Profit %</th>
     <th class="px-2 py-2 font-medium text-right">Units</th><th class="px-2 py-2 font-medium text-right">Revenue</th>
@@ -174,6 +216,7 @@
         {% if row.cost_source == 'landed' %}<span class="block text-[11px] text-slate-400">Product costs</span>{% endif %}</td>
       <td class="{{ cell }}" data-out="fee">{{ money(t.per_unit(t.fee)) }}</td>
       <td class="{{ cell }}" data-out="ad">{{ money(t.per_unit(t.ad)) }}</td>
+      <td class="{{ cell }}" data-out="ad_spend">{{ money(t.ad) }}</td>
       <td class="px-2 py-2" data-postage>
         <select name="rate-{{ p.id }}" aria-label="Postage rate for {{ p.master_sku }}" data-rate-select {{ 'disabled' if not costs_editor }}
                 class="h-8 max-w-[10.5rem] rounded-md border border-slate-300 bg-white px-1.5 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500">
@@ -200,6 +243,7 @@
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="product_cost">{{ money(point.per_unit(point.product_cost)) if row.complete else '–' }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="fee">{{ money(point.per_unit(point.fee)) }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="ad">{{ money(point.per_unit(point.ad)) }}</td>
+      <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="ad_spend">{{ money(point.ad) }}</td>
       <td class="px-2 py-1.5 bg-slate-50/60" data-out="postage">{{ money(point.per_unit(point.postage)) if row.complete else '–' }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="unit_cost">{{ money(pc) if row.complete else '–' }}</td>
       <td class="{{ cell }} py-1.5 bg-slate-50/60" data-out="price">{{ money(point.price) }}</td>
@@ -222,6 +266,7 @@
       <td class="{{ cell }}" data-out="product_cost">{{ money(totals.per_unit(totals.product_cost)) }}</td>
       <td class="{{ cell }}" data-out="fee">{{ money(totals.per_unit(totals.fee)) }}</td>
       <td class="{{ cell }}" data-out="ad">{{ money(totals.per_unit(totals.ad)) }}</td>
+      <td class="{{ cell }}" data-out="ad_spend">{{ money(totals.ad) }}</td>
       <td class="px-2 py-2" data-out="postage">{{ money(totals.per_unit(totals.postage)) }}</td>
       <td class="{{ cell }}" data-out="unit_cost">{{ money(tc) }}</td>
       <td class="{{ cell }}" data-out="price">{{ money(totals.price) }}</td>
@@ -266,13 +311,35 @@
         <p>{{ money(t.fee) }} in all, {{ money(t.per_unit(t.fee)) }} per unit.</p></dd></div>
       <div><dt class="font-medium">Postage</dt><dd class="text-slate-600">{% if row.postage_sources %}<ul class="list-disc pl-5">{% for source, units in row.postage_sources.items() %}<li>{{ source }} · {{ units|num }} unit{{ 's' if units != 1 }}</li>{% endfor %}</ul>{% endif %}{% if row.rate_from == 'earlier' %}<p>The rate saved with an earlier month's report.</p>{% endif %}{% if row.missing_postage %}<p class="text-amber-800">Not chosen yet{% if row.postage_invalid %} (the rate wasn't valid on every sale date){% endif %}: choose it in the report.</p>{% endif %}</dd></div>
       <div><dt class="font-medium">Ad cost</dt><dd class="text-slate-600" data-ad-method>
+        {% if row.ad_entries %}{% set f = report.ad_factor %}
+        <div class="overflow-x-auto"><table class="w-full text-xs tabular-nums" data-ad-entries>
+          <thead class="text-left text-slate-500"><tr><th class="py-1 pr-2 font-medium">Campaign</th><th class="py-1 pr-2 font-medium">Listing / variation</th>
+            <th class="py-1 pr-2 font-medium text-right">Clicks</th><th class="py-1 pr-2 font-medium text-right">Impr.</th>
+            <th class="py-1 pr-2 font-medium text-right">Ad units</th><th class="py-1 pr-2 font-medium text-right">Ad sales</th>
+            <th class="py-1 pr-2 font-medium text-right">Fee in campaign</th><th class="py-1 pr-2 font-medium">Method</th>
+            <th class="py-1 pr-2 font-medium text-right">Share</th><th class="py-1 font-medium text-right">To this SKU</th></tr></thead>
+          <tbody>{% for e in row.ad_entries %}<tr class="border-t border-slate-100 align-top" data-ad-entry>
+            <td class="py-1 pr-2">{{ e.campaign }}<span class="block text-slate-400">{{ e.type_label }}{{ ' · ' ~ e.terms if e.terms }}</span></td>
+            <td class="py-1 pr-2">{{ e.listing or '–' }}<span class="block text-slate-400">{{ e.variation }}</span></td>
+            <td class="py-1 pr-2 text-right">{{ e.clicks|num if e.funding == 'COST_PER_CLICK' else '–' }}</td>
+            <td class="py-1 pr-2 text-right">{{ e.impressions|num if e.funding == 'COST_PER_CLICK' else '–' }}</td>
+            <td class="py-1 pr-2 text-right">{{ '%.1f'|format(e.units) if e.units % 1 else e.units|int }}</td>
+            <td class="py-1 pr-2 text-right">{{ money(e.sales) }}</td>
+            <td class="py-1 pr-2 text-right">{{ money(e.listing_fee * f) }}</td>
+            <td class="py-1 pr-2">{{ e.method }}</td>
+            <td class="py-1 pr-2 text-right">{{ percent(e.share * 100) }}</td>
+            <td class="py-1 text-right">{{ money(e.amount * f) }}</td></tr>{% endfor %}</tbody>
+        </table></div>
+        <p class="mt-1" data-ad-sum>Total ad spend {{ money(row.ad_spend) }} ÷ {{ row.units|num }} unit{{ 's' if row.units != 1 }} sold = <strong>{{ money(row.ad_spend / row.units if row.units else none) }}</strong> per unit.
+          Ad-attributed: {{ '%.1f'|format(row.ad_units) if row.ad_units % 1 else row.ad_units|int }} unit(s), {{ money(row.ad_sales) }} of sales; ROAS {{ '%.2f'|format(row.roas) ~ '×' if row.roas is not none else '–' }} (ad sales ÷ eBay's ad fees excl. VAT).</p>
+        {% else %}
         <p>Method: {{ row.ad_method }}.</p>
         <ul class="list-disc pl-5">
           <li>Promoted Listings Standard on these sales: {{ money(row.ad_pls) }}</li>
           <li>Charges eBay ties to this listing: {{ money(row.ad_item) }}</li>
           <li>Share of charges not tied to a listing{% if report.shared_ads and report.all_revenue %} ({{ percent(row.revenue / report.all_revenue * 100) }} of the month's revenue){% endif %}: {{ money(row.ad_shared) }}</li>
         </ul>
-        <p>{{ money(t.ad) }} in all, {{ money(t.per_unit(t.ad)) }} per unit.</p></dd></div>
+        <p>{{ money(t.ad) }} in all, {{ money(t.per_unit(t.ad)) }} per unit.</p>{% endif %}</dd></div>
       <div><dt class="font-medium">VAT</dt><dd class="text-slate-600">{{ 'Including' if vat == 'inc' else 'Excluding' }} UK VAT ({{ report.vat_rate|plain }}%) on prices, fees, ads and postage.</dd></div>
     </dl>
   </div>
@@ -312,6 +379,7 @@
     put(scope, "product_cost", complete && s.units ? s.product / s.units : null);
     put(scope, "fee", s.units ? s.fee / s.units : null);
     put(scope, "ad", s.units ? s.ad / s.units : null);
+    put(scope, "ad_spend", s.ad);
     put(scope, "postage", complete && s.units ? s.postage / s.units : null);
     put(scope, "unit_cost", complete ? unit : null);
     put(scope, "price", price);

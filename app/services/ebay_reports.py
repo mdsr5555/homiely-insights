@@ -376,6 +376,10 @@ class SkuRow:
     ad_item: Decimal = ZERO
     ad_shared: Decimal = ZERO
     suggested: EbayPostageRate | None = None
+    # From eBay's Promoted Listings reports (ebay_ads): each campaign's cost on this product, and
+    # the total (VAT mode applied).
+    ad_entries: list = field(default_factory=list)
+    ad_spend: Decimal = ZERO
 
     @property
     def missing_cost(self) -> bool:
@@ -421,7 +425,27 @@ class SkuRow:
         return sorted(self.points.values(), key=lambda p: (-p.units, -p.price))
 
     @property
+    def ad_units(self) -> Decimal:
+        return sum((e.units for e in self.ad_entries), ZERO)
+
+    @property
+    def ad_sales(self) -> Decimal:
+        return sum((e.sales for e in self.ad_entries), ZERO)
+
+    @property
+    def ad_fees(self) -> Decimal:
+        """eBay's ad fees on this product, excl. VAT (as eBay reports them)."""
+        return sum((e.amount for e in self.ad_entries), ZERO)
+
+    @property
+    def roas(self) -> Decimal | None:
+        """Return on ad spend: ad-attributed sales / ad fees."""
+        return self.ad_sales / self.ad_fees if self.ad_fees else None
+
+    @property
     def ad_method(self) -> str:
+        if self.ad_entries:
+            return "; ".join(sorted({e.method for e in self.ad_entries}))
         parts = []
         if self.ad_pls:
             parts.append("Promoted Listings Standard fees on these sales (actual)")
@@ -447,6 +471,9 @@ class Report:
     fees_available: bool = True
     rates: list = field(default_factory=list)  # the postage rates on offer
     saved: EbaySavedReport | None = None  # this month's saved report, if any
+    ads: object = None  # ebay_ads.AdMonth: eBay's Promoted Listings data for the month
+    ad_factor: Decimal = Decimal("1")  # eBay's ad fees exclude VAT: x 1.2 including VAT
+    ads_scope: bool = True  # every eBay account allows the Marketing API
 
     @property
     def complete_rows(self) -> list[SkuRow]:
@@ -577,6 +604,7 @@ def monthly(db, month: date, vat: str = "inc", costs: dict | None = None, rates:
         select(EbayLineFee).where(EbayLineFee.order_ref.in_({ref for _, _, ref, _ in lines} or ["-"])))}
     rows: dict[int, SkuRow] = {}
     sales: list = []  # (row, point, day, units) for the product cost once the rows are known
+    pls: list = []  # (row, point, Promoted Listings fee from the Finances API): without the Marketing API's reports
 
     def postage_for(key: int, day: date) -> Decimal | None:
         version = settings.rate(key, day)
@@ -628,8 +656,7 @@ def monthly(db, month: date, vat: str = "inc", costs: dict | None = None, rates:
         fee = fee_rows.get((account_id, order_ref, line.line_id))
         if fee is not None and (fee.currency or "GBP") == "GBP":
             point.fee += Decimal(fee.final_value_fee) / line.quantity * units / divide
-            point.ad += Decimal(fee.ad_fee) / line.quantity * units / divide
-            row.ad_pls += Decimal(fee.ad_fee) / line.quantity * units / divide
+            pls.append((row, point, Decimal(fee.ad_fee) / line.quantity * units / divide))
             row.fee_sources["actual"] += units
         else:
             percent, version = settings.fee_percent(day)
@@ -661,7 +688,28 @@ def monthly(db, month: date, vat: str = "inc", costs: dict | None = None, rates:
     for row, point, units in sales:
         if row.unit_cost is not None:
             point.product_cost += row.unit_cost * units
-    # Advertising charges eBay doesn't tie to a sale.
+    # Advertising: eBay's Promoted Listings reports when they've been read for the month (exact per
+    # sale, cost per click split by units, eBay's fees excl. VAT: + VAT when including it)...
+    from app.services import ebay_ads
+    report.ads_scope = all(ebay_ads.has_scope(a) for a in accounts)
+    report.ads = ebay_ads.allocate(db, accounts, month, lines, links, set(rows), ebay.variation_label)
+    report.ad_factor = (1 + rate / 100) if vat == "inc" else Decimal("1")
+    if report.ads.available:
+        for product_id, entries in report.ads.by_product.items():
+            row = rows[product_id]
+            row.ad_entries = sorted(entries, key=lambda e: (e.funding, e.campaign, e.listing))
+            row.ad_spend = row.ad_fees * report.ad_factor
+            for point in row.points.values():
+                point.ad += row.ad_spend * point.units / row.units
+        for row in rows.values():
+            if row.missing_postage:
+                row.suggested = suggest_rate(row.product, report.rates)
+        report.rows = sorted(rows.values(), key=lambda r: (-r.revenue, r.product.master_sku))
+        return report
+    # ...else the Finances API: Promoted Listings fees on the sales, and charges eBay doesn't tie to a sale.
+    for row, point, amount in pls:
+        point.ad += amount
+        row.ad_pls += amount
     charges = list(db.scalars(select(EbayAdCharge).where(EbayAdCharge.account_id.in_([a.id for a in accounts]),
                                                          EbayAdCharge.charge_date >= start, EbayAdCharge.charge_date < end)))
     shared = ZERO
@@ -712,7 +760,7 @@ def _spread(row: SkuRow, amount: Decimal) -> None:
 
 
 COLUMNS = [("sku", "Master SKU"), ("name", "Product"), ("price", "Selling price"), ("units", "Units sold"),
-           ("product_cost", "Product cost per item"), ("fee", "eBay fee per item"), ("ad", "Ad cost per item"),
+           ("product_cost", "Product cost per item"), ("fee", "eBay fee per item"), ("ad", "Ad cost per item"), ("ad_spend", "Ad spend"),
            ("postage", "Postage per item"), ("total_cost", "Total cost per item"), ("profit", "Profit per item"),
            ("profit_percent", "Profit %"), ("revenue", "Total revenue"), ("cost", "Total cost"), ("net", "Net profit/loss"),
            ("net_percent", "Net %"), ("fee_source", "eBay fee source"), ("ad_method", "Ad cost method"), ("note", "Note")]
@@ -723,7 +771,7 @@ def _line(row: SkuRow | None, point: PricePoint, label: str, name: str, complete
     unit_cost = per(point.total_cost)
     return dict(sku=label, name=name, price=cents(point.price), units=point.units,
                 product_cost=cents(per(point.product_cost)) if complete else None, fee=cents(per(point.fee)),
-                ad=cents(per(point.ad)), postage=cents(per(point.postage)) if complete else None,
+                ad=cents(per(point.ad)), ad_spend=cents(point.ad), postage=cents(per(point.postage)) if complete else None,
                 total_cost=cents(unit_cost) if complete else None,
                 profit=cents(point.price - unit_cost) if complete and unit_cost is not None else None,
                 profit_percent=cents((point.price - unit_cost) / point.price * 100) if complete and point.price and unit_cost is not None else None,

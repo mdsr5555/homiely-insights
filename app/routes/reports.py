@@ -480,6 +480,19 @@ async def ebay_save_report(request: Request, db: Session = Depends(get_db), user
     return RedirectResponse(back, status_code=303)
 
 
+@router.post("/ebay/monthly/ads")
+async def ebay_read_ads(request: Request, db: Session = Depends(get_db), user: User = Depends(require("reports.ebay.settings"))):
+    """Read the month's Promoted Listings data from eBay (queued for the worker)."""
+    from app.services import ebay_ads, ebay_reports
+    form = await request.form()
+    month = ebay_reports.parse_month(str(form.get("month") or ""), local_today())
+    vat = "ex" if form.get("vat") == "ex" else "inc"
+    for message in ebay_ads.request_month(db, month):
+        flash(request, message)
+    db.commit()
+    return RedirectResponse(f"/reports/ebay/monthly?{urlencode({'month': month.strftime('%Y-%m'), 'vat': vat})}", status_code=303)
+
+
 # Last: "/{channel}" would otherwise catch /reports/product-costs.
 @router.get("/{channel}")
 def channel_reports(channel: str, request: Request):
