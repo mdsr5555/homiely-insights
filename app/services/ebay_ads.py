@@ -1,6 +1,8 @@
 """eBay Promoted Listings: what advertising really cost, per master product and month.
 
-Read-only, from the Marketing API (scope sell.marketing.readonly):
+From the Marketing API (scope sell.marketing: eBay won't create a report with the read-only
+sell.marketing.readonly). Campaigns are only read: the one write the app makes is asking eBay to
+prepare a report (createReportTask); every other write is refused in `call` before eBay sees it.
 
 - getCampaigns: every campaign (General = cost per sale, Priority = cost per click), its ad rate
   or daily budget and status -> EbayAdCampaign.
@@ -118,7 +120,10 @@ def calls_last_hour(db, now: datetime) -> int:
 
 
 def call(db, client, method: str, path: str, **kwargs):
-    """One Marketing API call, logged; refused before eBay's hourly limit is reached."""
+    """One Marketing API call, logged; refused before eBay's hourly limit is reached. Reads, and
+    asking for a report, only: nothing that could change a campaign."""
+    if not (method == "GET" or (method == "POST" and path == "/ad_report_task")):
+        raise EbayError("Only reading campaigns and reports is allowed.")
     now = datetime.now(UTC)
     if calls_last_hour(db, now) >= CALLS_PER_HOUR - RESERVE:
         raise RateLimited("eBay's limit of 200 ad report calls an hour is reached: the rest is read next hour.")
@@ -397,7 +402,7 @@ def sync(db, account, client, run, summary, now: datetime | None = None, sleep=t
     """Read the months that need it (or the one asked for: run.checkpoint {"month": "2026-09",
     "force": true}), newest first, up to eBay's hourly limit."""
     if not has_scope(account):
-        summary["skipped"] = "Reconnect eBay to allow ad reports (Marketing API, sell.marketing.readonly)."
+        summary["skipped"] = "Reconnect eBay to allow ad reports (Marketing API, sell.marketing)."
         return
     now = now or datetime.now(UTC)
     db.execute(delete(EbayApiCall).where(EbayApiCall.called_at < now - timedelta(days=2)))

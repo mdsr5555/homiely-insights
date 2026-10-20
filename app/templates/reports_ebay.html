@@ -139,7 +139,7 @@
     {% if ads.available and ads.provisional %}<span class="rounded-full bg-slate-100 text-slate-700 text-xs px-2 py-0.5" data-provisional>Provisional: eBay finalises ad data within 72 hours</span>{% endif %}
   </div>
   {% if not report.ads_scope %}
-  <p class="mt-2 text-amber-800" data-ads-reconnect>eBay's Promoted Listings reports need a new read permission (sell.marketing.readonly): reconnect eBay on Products → eBay products. Until then ad costs come from the Finances API.</p>
+  <p class="mt-2 text-amber-800" data-ads-reconnect>eBay's Promoted Listings reports need eBay's Marketing permission (sell.marketing; the app only reads campaigns and asks for reports): reconnect eBay on Products → eBay products. Until then ad costs come from the Finances API.</p>
   {% endif %}
   {% if ads.available %}
   <dl class="mt-2 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-x-4 gap-y-2" data-ad-totals>

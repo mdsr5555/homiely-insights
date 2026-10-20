@@ -25,8 +25,11 @@ INVENTORY_SCOPE = 'https://api.ebay.com/oauth/api_scope/sell.inventory.readonly'
 # eBay has no read-only variant of this scope). Accounts connected before it was added keep
 # working; their fees wait until they're reconnected (services/ebay_finances.py).
 FINANCES_SCOPE = 'https://api.ebay.com/oauth/api_scope/sell.finances'
-# sell.marketing.readonly: Promoted Listings campaigns and reports (services/ebay_ads.py).
-MARKETING_SCOPE = 'https://api.ebay.com/oauth/api_scope/sell.marketing.readonly'
+# sell.marketing: Promoted Listings campaigns and reports (services/ebay_ads.py). eBay refuses to
+# create a report with sell.marketing.readonly (createReportTask: HTTP 403, error 1100), so the
+# full scope is asked for; the app only reads campaigns and creates / downloads reports, and
+# ebay_ads.call refuses any other Marketing API write before it reaches eBay.
+MARKETING_SCOPE = 'https://api.ebay.com/oauth/api_scope/sell.marketing'
 SCOPES = 'https://api.ebay.com/oauth/api_scope https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly '+INVENTORY_SCOPE+' '+FINANCES_SCOPE+' '+MARKETING_SCOPE
 NS = {'e':'urn:ebay:apis:eBLBaseComponents'}
 OAUTH_ERROR_CODES = {'invalid_request','invalid_client','invalid_grant','unauthorized_client',

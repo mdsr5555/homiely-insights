@@ -2,7 +2,7 @@
 
     python -m scripts.ebay_ads 2026-09
 
-For each connected eBay account allowed to (sell.marketing.readonly): campaigns, the per-sale
+For each connected eBay account allowed to (sell.marketing): campaigns, the per-sale
 report (cost per sale) and the campaign / listing report (cost per click) for that month on eBay's
 report days (MST). A finished month already read is kept, not read again. Stays within eBay's 200
 report calls an hour. Read-only towards eBay; prints amounts excl. VAT and the reconciliation.
@@ -41,7 +41,7 @@ def main(argv: list[str]) -> int:
         for account in accounts:
             name = account.display_name or account.seller_name or account.seller_id
             if not ebay_ads.has_scope(account):
-                print(f"{name}: reconnect eBay first (sell.marketing.readonly isn't granted yet).")
+                print(f"{name}: reconnect eBay first (sell.marketing isn't granted yet).")
                 failed = True
                 continue
             if db.scalar(select(EbaySyncRun.id).where(EbaySyncRun.account_id == account.id, EbaySyncRun.kind == "ads",

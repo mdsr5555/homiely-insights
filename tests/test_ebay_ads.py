@@ -364,3 +364,18 @@ def test_a_refused_call_is_named_with_ebays_status_and_error_ids(db, fake, monke
     assert error.count("createReportTask") == 2 and "Access denied" not in error  # eBay's own text is never kept
     db.refresh(a)
     assert a.status == "connected"
+
+
+def test_nothing_that_could_change_a_campaign_is_ever_sent(db, fake):
+    a = account(db)
+    ebay_fake = fake()
+    client = ebay.Client(db, a)
+    for method, path in [("POST", "/ad_campaign"), ("PUT", "/ad_campaign/G1"), ("DELETE", "/ad_report_task/T1"),
+                         ("POST", "/ad_campaign/G1/pause"), ("POST", "/bulk_create_ads_by_listing_id")]:
+        with pytest.raises(ebay.EbayError, match="Only reading"):
+            ebay_ads.call(db, client, method, path, json={})
+    assert ebay_fake.calls == []
+    assert ebay.MARKETING_SCOPE.endswith("/sell.marketing") and ebay.MARKETING_SCOPE in ebay.SCOPES.split()
+    # An account connected with only the read-only scope must reconnect.
+    a.scopes = " ".join(s for s in ebay.SCOPES.split() if s != ebay.MARKETING_SCOPE) + " https://api.ebay.com/oauth/api_scope/sell.marketing.readonly"
+    assert not ebay_ads.has_scope(a)
