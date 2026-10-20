@@ -105,7 +105,7 @@ def listings_json(provider:str="",mapping_status:str="",page:int=1,q:str="",unli
 
 def product_form(request,db,values,row=None,error=None,source=None):
     return templates.TemplateResponse(request,"catalogue_form.html",dict(v=values,product=row,error=error,source=source,
-        groups=db.scalars(select(ProductGroup).order_by(ProductGroup.name)).all(),statuses=("active","inactive"),measures=("weight","length","width","height"),units={k:v for k,v in service.UNITS.items() if not k.startswith("packaging") }),status_code=400 if error else 200)
+        groups=db.scalars(select(ProductGroup).order_by(ProductGroup.name)).all(),statuses=("active","inactive"),measures=("weight","length","width","height"),units=service.UNITS),status_code=400 if error else 200)
 
 
 @router.get("/new")
