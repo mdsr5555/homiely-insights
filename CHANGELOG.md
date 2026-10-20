@@ -16,7 +16,7 @@
   to eBay, last 30 days vs the 30 before, at least 5 units), stacked on phones.
 - **Agreements**: our VAT number (Company profile) in the Buyer / Customer details of the Supplier
   and Freight Forwarder Agreements, when it's set.
-- **Internal notes** on orders and shipments: private, editable at any status, who and when shown,
+- **Internal notes** on orders and shipments (a white panel like the others): private, editable at any status, who and when shown,
   every change in the activity log; never in agreements, Asana, emails or exports. Migration 0054.
 - **Freight paid date**: super admins may set any past date (not a future one), e.g. for a
   shipment entered late; logged as an override. The rule stays for everyone else.
@@ -43,11 +43,13 @@
   - Sales are at the **price the buyer paid**, after a multi-buy or promotion discount (e.g. 2 ×
     £13.49 sold at £13.22 each). eBay's discount amounts are kept per order line (amounts only).
     Migration 0056 queues an eBay sales re-read so past sales get their discount.
-  - **Product cost**: a plain white box (no up/down arrows), filled in from the Product cost tab
-    (Private UK landed cost) when every sale has one. Typed costs are for the report only, not
+  - **Product cost**: a plain white box (no up/down arrows), filled in from the costs already
+    kept: the Private UK landed cost (Products → Product cost), else Reports → Product costs,
+    else the product's first known cost when every cost is dated after the sale. Typed costs are for the report only, not
     saved as product costs.
-  - **Postage**: a plain dropdown per SKU, "(suggested)" from weight and size; starts from the
-    rate saved with an earlier month.
+  - **Postage**: a plain dropdown per SKU with every active rate from Settings, "(suggested)"
+    from weight and size; starts from the rate saved with an earlier month. A rate set up after
+    a month's sales prices them at its first price (the list was empty for past months).
   - Cost per item, profit, profit %, total cost, net, net % and the totals **update as you type**.
   - **Save this report** (super admins, admins) keeps the month's costs and postage with who and
     when; it opens with them next time and exports use them. Migration 0056.

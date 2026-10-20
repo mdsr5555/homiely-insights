@@ -1700,12 +1700,16 @@ admins type product costs, choose postage and save the report.
 - **Columns**: picture and SKU, product cost, eBay fee, ad cost per unit, postage, total cost per
   item, selling price, profit per item, profit %, units, revenue, total cost, net profit/loss,
   net %. Profit and net are green or red. A totals row at the bottom.
-- **Product cost** (£ per item): a box to type it in. It's filled in from the product's
-  **Private UK landed cost** (Products → Product cost: valid on each sale's date, at the ECB rate
-  on its shipment's date; the month's average) when every sale has one; change it if you like.
+- **Product cost** (£ per item): a box to type it in. It's filled in from the costs already kept
+  (the month's average), for each sale: the **Private UK landed cost** valid on its date
+  (Products → Product cost, at the ECB rate on its shipment's date), else the cost in **Reports →
+  Product costs** valid on its date, else the product's first known cost (when every cost is
+  dated after the sale). Change it if you like.
   What you type is for this report only: it isn't saved as the product's cost.
-- **Postage**: choose the rate per SKU. When the product's weight and size are known, the
-  cheapest rate it fits is marked "(suggested)". A month starts with the rates saved with the
+- **Postage**: choose the rate per SKU from every active rate in Settings (any month: a sale
+  uses the rate's price valid on its date, or the rate's first price when the rate was set up
+  after the sale). When the product's weight and size are known, the cheapest rate it fits is
+  marked "(suggested)". A month starts with the rates saved with the
   latest earlier month's report.
 - **Live**: as you type a cost or choose postage, cost per item, profit, profit %, total cost,
   net, net % and the totals work themselves out at once. A SKU still missing a product cost or
