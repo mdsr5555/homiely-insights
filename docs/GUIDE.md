@@ -1697,11 +1697,12 @@ admins type product costs, choose postage and save the report.
 - **The price the buyer paid**: after a multi-buy or promotion discount (e.g. 2 paint rollers
   listed at £13.49 sold at £13.22 each, a row of its own "£13.22 × 2 units"). The fee % is
   worked out on that price too.
-- **One row per master SKU**, which opens (the arrow) into one row per selling price and postage
-  (e.g. £13.57 × 4 units · 4 orders at £2.94 postage, £13.57 × 6 units · 2 orders at £1.17). Orders
-  at the same price whose postage per unit came out the same share a row; any other postage gets a
-  row of its own, so a row's postage is never an average of different parcels. The SKU's row has
-  the totals and the weighted average price.
+- **One row per master SKU**, which opens (the arrow) into sub-rows: orders sharing the selling
+  price, the units per order (parcel size) and the postage rate share one, e.g. "£13.57 × 4 units ·
+  4 orders · 1 per order" (Evri £2.94) and "£13.57 × 6 units · 2 orders · 3 per order" (Tracked 48
+  £3.50). The SKU's row has the totals and the weighted average price. Each sub-row's
+  **Breakdown** lists its orders (date, units, parcel weight, band, carrier, rate, per-unit share)
+  and how its cost per item and profit are worked out.
 - **Columns**: picture and SKU, product cost, eBay fee, ad cost per unit, postage, total cost per
   item, selling price, profit per item, profit %, units, revenue, total cost, net profit/loss,
   net %. Profit and net are green or red. A totals row at the bottom.
@@ -1722,8 +1723,12 @@ admins type product costs, choose postage and save the report.
   Royal Mail Tracked 48 (1–2 kg); 4 rugs (2.00 kg) → Evri medium parcel (2–5 kg). The parcel's
   postage is shared by the items' weight; a SKU's postage per unit is its share over the month ÷
   its units, and each price row uses its own orders' postage (the same for every order in it).
-- **The Postage column** shows the rate used (e.g. "Evri · £2.94" per unit), "+1 more" when its
-  orders went by different rates (the Breakdown lists them). **Change** (super admins and
+- **The Postage column** shows the parcel's rate as set in Settings, per order (e.g. "£3.50 / order ·
+  Royal Mail · Tracked 48") and the sub-row's postage total (orders × rate). The figures divide it
+  by the units in the order (cost / item, profit, total cost, net). An order holding other SKUs
+  shows the full rate tagged "shared"; the SKU's share of it, by weight, is used. The SKU's row
+  shows the rates its orders used (e.g. "£2.94 · £3.50") and its total postage; the totals row the
+  total postage. **Change** (super admins and
   admins), next to the postage: on the SKU's row it sets a rate for the product from a date; on a
   price row (e.g. £13.01 × 4 units) it sets the rate for every order of that product at that price,
   this month (all its rows at that price). Both
