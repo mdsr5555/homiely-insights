@@ -184,7 +184,7 @@ def test_product_costs_are_typed_on_the_page_and_kept_only_by_save_this_report(l
     # A plain text box (no spinner), postage worked out (no dropdown), live sums and the Save button.
     cost_box = html.split(f'name="cost-{rug.id}"')[1].split(">")[0]
     assert 'type="text"' in cost_box and 'inputmode="decimal"' in cost_box and 'value=""' in cost_box and "bg-white" in cost_box
-    assert f'name="rate-{rug.id}"' not in html and "Royal Mail · £1.50" in html and 'data-postage="3.00"' in html
+    assert f'name="rate-{rug.id}"' not in html and "£3.00 / order<span class=\"text-slate-400\"> · Royal Mail" in html and 'data-postage="3.00"' in html
     assert "data-save-report" in html and "Save this report" in html
     assert "Fee % setting" not in html.split("data-monthly-report")[1].split("</table>")[0]  # no fee source under the fee
     assert "still need a product cost or postage" in html
@@ -258,7 +258,7 @@ def test_exports(logged_in, db, configured):
     text = logged_in.get("/reports/ebay/monthly/export.csv").text
     rows = list(csv.reader(io.StringIO(text)))
     assert rows[0][:4] == ["Master SKU", "Product", "Selling price", "Units sold"]
-    assert rows[1][0] == "RUG-GR" and rows[2][0].strip() == "RUG-GR @ £13.99 · 1 order" and rows[-1][0] == "Total"
+    assert rows[1][0] == "RUG-GR" and rows[2][0].strip() == "RUG-GR @ £13.99 · 1 order · 54 per order" and rows[-1][0] == "Total"
     book = load_workbook(io.BytesIO(logged_in.get("/reports/ebay/monthly/export.xlsx").content))
     sheet = book.active
     assert sheet["A1"].value == "Master SKU" and sheet["A2"].value == "RUG-GR" and sheet.cell(sheet.max_row, 1).value == "Total"
@@ -369,7 +369,7 @@ def test_costs_already_kept_fill_in_the_report_and_rates_set_up_later_are_offere
     assert [r.rate_key for r in report.rates] == [key] and report.rows[0].complete
     assert er.cents(report.rows[0].total.postage) == D("3.00")  # one parcel, priced with the rate's first version
     html = logged_in.get("/reports/ebay/monthly").text
-    assert "Royal Mail · £1.50" in html and 'value="7.25"' in html
+    assert "£3.00 / order<span class=\"text-slate-400\"> · Royal Mail" in html and 'value="7.25"' in html
     # A cost valid on the sale's date comes first.
     db.add(ProductCost(variant_id=mat.id, unit_cost_gbp=D("6.00"), effective_from=MONTH))
     db.commit()

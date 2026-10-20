@@ -103,26 +103,101 @@ def test_each_price_point_uses_its_own_orders_postage(logged_in, db, configured)
     html = logged_in.get("/reports/ebay/monthly").text
     assert 'data-postage="2.94"' in html and 'data-postage="4.50"' in html
     assert "Royal Mail" not in html.split('data-sku-row="RUG"')[1].split("</tbody>")[0].split("data-postage-text")[1][:80]
-    assert "Evri · £1.49" in html and "+1 more" in html
+    parent = html.split('data-sku-row="RUG"')[1].split("data-postage>")[1].split("</td>")[0]
+    assert "£2.94 · £4.50" in parent and "£7.44 total" in parent  # the rates used, the total: no average
 
 
-def test_a_price_splits_into_a_row_per_postage_no_averages(logged_in, db, configured):
-    a, rug, mat = setup(logged_in, db)
-    n = 0
-    for qty in (1, 1, 1, 1, 2, 3, 3, 21):  # 4 single rugs, 1 order of 2, 2 orders of 3, 1 order no band covers
-        n += 1
+def rug_1357(db, a):
+    """RUG at £13.57: 4 single orders (Evri £2.94), 2 orders of 3 and 1 of 2 (Tracked 48 £3.50)."""
+    for n, qty in enumerate((1, 1, 1, 1, 3, 3, 2), 1):
         order(db, a, n, [("100", "RUG", qty, "13.57")])
-    [row] = er.monthly(db, MONTH, "inc").rows
-    found = [(p.price, p.units, len(p.orders), None if p.postage_missing else p.per_unit(p.postage).quantize(D("0.01")), p.rate_label)
-             for p in row.sorted_points]
-    assert found == [(D("13.57"), 6, 2, D("1.17"), "Royal Mail · Tracked 48"),  # 2 orders of 3: £3.50 / 3 each, together
-                     (D("13.57"), 2, 1, D("1.75"), "Royal Mail · Tracked 48"),  # 1 order of 2: £3.50 / 2
-                     (D("13.57"), 4, 4, D("2.94"), "Evri · Small parcel"),      # 4 single orders: £2.94 each, together
-                     (D("13.57"), 21, 1, None, "")]                             # 10.5 kg: no rate, its own row
+
+
+def rows_of(row):
+    return [(p.price, p.units, len(p.orders), p.per_order, p.order_cost, p.rate_label, p.shared) for p in row.sorted_points]
+
+
+def test_the_13_57_example_splits_by_units_per_order_and_rate(logged_in, db, configured):
+    a, rug, mat = setup(logged_in, db)
+    rug_1357(db, a)
+    [row] = er.monthly(db, MONTH, "inc", costs={rug.id: D("3.52")}).rows
+    assert rows_of(row) == [(D("13.57"), 4, 4, 1, D("2.94"), "Evri · Small parcel", False),      # 4 single orders together
+                            (D("13.57"), 2, 1, 2, D("3.50"), "Royal Mail · Tracked 48", False),  # same price and rate, 2 per order:
+                            (D("13.57"), 6, 2, 3, D("3.50"), "Royal Mail · Tracked 48", False)]  # kept apart from 3 per order
+    single, two, three = row.sorted_points
+    # The rate per order is shown; per item it's divided by the units in the order for the figures.
+    for point, each in ((single, D("2.94")), (two, D("1.75")), (three, D("3.50") / 3)):
+        assert point.per_unit(point.postage) == each
+        assert point.per_unit(point.total_cost) == D("3.52") + point.per_unit(point.fee) + point.per_unit(point.ad) + each
+        assert point.postage == point.order_cost * len(point.orders)  # the postage total: orders x rate
     html = logged_in.get("/reports/ebay/monthly").text
     body = html.split('data-sku-row="RUG"')[1].split("</tbody>")[0]
-    assert body.count("data-price-point=") == 4 and "× 6 units<span" in body and "· 2 orders" in body and "· 1 order<" in body
-    assert 'data-postage="11.76"' in body and 'data-postage=""' in body  # the row's postage: 4 x £2.94
+    assert "× 4 units<span" in body and "· 4 orders · 1 per order" in body and "· 2 orders · 3 per order" in body and "· 1 order · 2 per order" in body
+    cells = [c.split("</td>")[0] for c in body.split("data-point-postage>")[1:]]
+    assert [c.split("data-point-rate>")[1].split(" / order")[0] for c in cells] == ["£2.94", "£3.50", "£3.50"]
+    assert all("£1.75" not in c.split("data-point-postage-total")[0] and "£1.17" not in c for c in cells)  # never a per-unit figure
+    assert "Royal Mail · Tracked 48" in cells[2] and "Total 2 × £3.50 = £7.00" in cells[2] and "Total 4 × £2.94 = £11.76" in cells[0]
+    # The parent: the rates used and the total postage, not an average.
+    parent = body.split("data-postage>")[1].split("</td>")[0]
+    assert "£2.94 · £3.50" in parent and "£22.26 total" in parent and "£1.55" not in parent
+    # Each sub-row has its own Breakdown: its orders and the sums.
+    assert body.count("data-point-breakdown-link") == 3
+    dialog = html.split(f'id="breakdown-{rug.id}-3"')[1].split("</dialog>")[0]
+    assert dialog.count("data-point-order>") == 2 and "1.50 kg" in dialog and "1–2 kg" in dialog and "Royal Mail · Tracked 48" in dialog
+    assert "£1.17" in dialog and "(£3.50 ÷ 3 per order)" in dialog and "Profit per item" in dialog and "Cost per item" in dialog
+
+
+def test_the_parent_row_is_the_sum_of_its_sub_rows(logged_in, db, configured):
+    a, rug, mat = setup(logged_in, db)
+    rug_1357(db, a)
+    order(db, a, 20, [("100", "RUG", 1, "13.99")])
+    [row] = er.monthly(db, MONTH, "inc", costs={rug.id: D("3.52")}).rows
+    t = row.total
+    for name in ("postage", "fee", "ad", "product_cost", "revenue", "units"):
+        assert getattr(t, name) == sum(getattr(p, name) for p in row.points.values()), name
+    assert t.postage == D("2.94") * 5 + D("3.50") * 3 and row.postage_prices == [D("2.94"), D("3.50")]
+
+
+def test_a_mixed_order_shows_the_full_rate_shared(logged_in, db, configured):
+    a, rug, mat = setup(logged_in, db)
+    order(db, a, 1, [("100", "RUG", 2, "13.57"), ("200", "MAT", 1, "20.00")])  # 1 kg + 2 kg: Evri medium £4.50, shared
+    order(db, a, 2, [("100", "RUG", 2, "13.57")])  # 1 kg on its own: Tracked 48 £3.50
+    rows = {r.product.master_sku: r for r in er.monthly(db, MONTH, "inc").rows}
+    assert rows_of(rows["RUG"]) == [(D("13.57"), 2, 1, 2, D("3.50"), "Royal Mail · Tracked 48", False),
+                                    (D("13.57"), 2, 1, 2, D("4.50"), "Evri · Medium parcel", True)]
+    shared = rows["RUG"].sorted_points[1]
+    assert shared.postage == D("1.50") and rows["MAT"].sorted_points[0].postage == D("3.00")  # each SKU's share by weight
+    html = logged_in.get("/reports/ebay/monthly").text
+    body = html.split('data-sku-row="RUG"')[1].split("</tbody>")[0]
+    cell = body.split("data-point-postage>")[2].split("</td>")[0]
+    assert "£4.50 / order" in cell and "data-shared" in cell and "£1.50 (its share)" in cell
+    dialog = html.split(f'id="breakdown-{rug.id}-2"')[1].split("</dialog>")[0]
+    assert "this SKU 33.3%: £1.50" in dialog and "3 items in the parcel" in dialog and "by weight" in dialog
+
+
+def test_vat_toggle_shows_the_rate_and_figures_the_same_way(logged_in, db, configured):
+    a, rug, mat = setup(logged_in, db)
+    rug_1357(db, a)
+    inc = er.monthly(db, MONTH, "inc").rows[0].sorted_points
+    ex = er.monthly(db, MONTH, "ex").rows[0].sorted_points
+    assert [p.order_cost for p in ex] == [er.cents(D("2.94") / D("1.2")), er.cents(D("3.50") / D("1.2")), er.cents(D("3.50") / D("1.2"))]
+    assert [(p.units, len(p.orders), p.per_order) for p in inc] == [(p.units, len(p.orders), p.per_order) for p in ex]  # the same rows
+    for i, e in zip(inc, ex):
+        assert er.cents(e.postage * D("1.2")) == er.cents(i.postage) and e.revenue * D("1.2") - i.revenue < D("0.05") * e.units
+    html = logged_in.get("/reports/ebay/monthly", params={"vat": "ex"}).text
+    assert "£2.45 / order" in html and "£2.92 / order" in html and "£2.94 / order" not in html
+
+
+def test_an_order_no_rate_covers_is_its_own_quiet_row(logged_in, db, configured):
+    a, rug, mat = setup(logged_in, db)
+    order(db, a, 1, [("100", "RUG", 1, "13.57")])
+    order(db, a, 2, [("100", "RUG", 21, "13.57")])  # 10.5 kg: no band goes that far
+    [row] = er.monthly(db, MONTH, "inc").rows
+    assert rows_of(row) == [(D("13.57"), 1, 1, 1, D("2.94"), "Evri · Small parcel", False), (D("13.57"), 21, 1, 21, None, "", False)]
+    html = logged_in.get("/reports/ebay/monthly").text
+    body = html.split('data-sku-row="RUG"')[1].split("</tbody>")[0]
+    assert 'data-postage=""' in body and ">—<" in body.split("data-point-postage>")[2][:80] and "amber" not in body and "text-red" not in body
+    assert "No postage rate covers 10.50 kg (order O-2" in html.split(f'id="breakdown-{rug.id}-2"')[1].split("</dialog>")[0]
 
 
 def test_a_manual_rate_and_back_to_automatic(logged_in, db, configured):
@@ -135,7 +210,7 @@ def test_a_manual_rate_and_back_to_automatic(logged_in, db, configured):
     [row] = er.monthly(db, MONTH, "inc").rows
     assert row.postage_manual and row.total.postage == D("8.00") and by_order(row)["O-1"].manual
     html = logged_in.get("/reports/ebay/monthly").text
-    assert "data-manual" in html and "Royal Mail · £8.00" in html and "data-postage-automatic" in html
+    assert "data-manual" in html and "£8.00 / order" in html and "data-postage-automatic" in html
     assert db.scalar(select(EbayProductPostage.created_by)) == "Olivia Owner"
     # Back to automatic (by weight), from the same date.
     logged_in.post("/reports/ebay/monthly/postage", data=dict(product_id=rug.id, rate_key="", effective_from=(MONTH + timedelta(days=1)).strftime(FMT),
@@ -164,7 +239,7 @@ def test_an_item_without_weight_counts_as_0_kg_so_a_parcel_without_any_goes_by_t
     assert rug_order.amount == D("4.50") * 4 / 5  # shared by units when an item's weight isn't known
     html = logged_in.get("/reports/ebay/monthly").text
     body = html.split('data-sku-row="PLAIN"')[1].split("</tbody>")[0]
-    assert "Evri · £2.94" in body and "amber" not in body and "text-red" not in body
+    assert "£2.94 / order" in body and "amber" not in body and "text-red" not in body
     breakdown = html.split(f'id="breakdown-{rug.id}"')[1].split("</dialog>")[0]
     assert "1 item without a weight: counted as 0 kg" in breakdown
 

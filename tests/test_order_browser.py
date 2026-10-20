@@ -324,7 +324,7 @@ def test_ebay_monthly_report_adds_up_as_you_type_and_fits_the_screen(browser_pag
     page.goto(f"http://localhost/reports/ebay/monthly?month={MONTH:%Y-%m}")
     row = page.locator('[data-sku-row="ROLLER"] [data-parent]')
     assert row.locator('[data-out="unit_cost"]').inner_text() == "–"
-    assert row.locator("[data-postage-text]").inner_text() == "Royal Mail · £1.50"
+    assert row.locator("[data-postage-text]").inner_text() == "£3.00"  # the parcel's rate, not per item
     page.locator(f'[name="cost-{roller.id}"]').fill("5")
     # £13.22 paid; fee 13% = £1.72; £5.00 + £1.50 + £1.72 = £8.22 an item; profit £5.00.
     assert row.locator('[data-out="price"]').inner_text() == "£13.22"
