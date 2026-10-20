@@ -296,6 +296,20 @@ class EbayProductPostage(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class EbayPricePostage(Base):
+    """Postage changed for one price row of the Monthly report: a master product's orders at one
+    selling price (paid per unit, incl. VAT) in one month go by this rate."""
+    __tablename__ = 'ebay_price_postage'
+    __table_args__ = (UniqueConstraint('product_id', 'month', 'price', name='uq_ebay_price_postage'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey('product_variants.id'), index=True)
+    month: Mapped[date] = mapped_column(Date)
+    price: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    rate_key: Mapped[int] = mapped_column(Integer)
+    created_by: Mapped[str] = mapped_column(String(320), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class EbayProductCost(Base):
     """A product cost entered for the eBay report, when there's no Private UK landed cost."""
     __tablename__ = 'ebay_product_costs'
