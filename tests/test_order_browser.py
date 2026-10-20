@@ -25,8 +25,11 @@ def browser_page(logged_in):
         def serve(route):
             request = route.request
             response = logged_in.request(request.method, request.url.replace("http://localhost", ""),
-                                         content=request.post_data_buffer, headers=request.headers)
+                                         content=request.post_data_buffer, headers=request.headers, follow_redirects=False)
+            if response.is_redirect and "#" not in response.headers.get("location", ""):
+                response = logged_in.get(response.headers["location"].replace("http://testserver", ""))  # followed here, as before
             headers = {k: v for k, v in response.headers.items() if k not in ("content-length", "content-encoding")}
+            # A redirect to a #fragment goes to the browser (which follows it, keeping the fragment).
             route.fulfill(status=response.status_code, headers=headers, body=response.content)
 
         page.route("http://localhost/**", serve)
@@ -382,3 +385,25 @@ def test_ebay_monthly_lines_up(browser_page, logged_in, db, configured):
     assert tones[-1] == "up" and set(tones[:-1]) == {"down"}  # £25.00 (fewest units: last) makes money
     assert "font-medium" not in (rows.nth(rows.count() - 1).locator('[data-out="net"]').inner_html())
     assert page.locator('[data-sku-row="RUG"] [data-parent] [data-out="unit_cost"] [data-avg]').inner_text() == "average"
+
+
+def test_ebay_postage_change_keeps_typed_costs_and_comes_back_to_the_row(browser_page, logged_in, db, configured):
+    from .test_ebay_postage import order, rug_1357, setup
+    from .test_ebay_reports import MONTH
+
+    a, rug, mat = setup(logged_in, db)
+    rug_1357(db, a)
+    page = browser_page
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.goto(f"http://localhost/reports/ebay/monthly?month={MONTH:%Y-%m}")
+    page.locator(f'[name="cost-{rug.id}"]').fill("3.52")
+    page.click('[data-sku-row="RUG"] [data-toggle-prices]')
+    page.locator('[data-sku-row="RUG"] [data-price-postage-change]').nth(1).click()
+    dialog = page.locator(f"#postage-{rug.id}-2")
+    dialog.locator("select[name=rate_key]").select_option(label="Evri · Medium parcel · £4.50")
+    dialog.locator("button", has_text="Use this rate").click()
+    page.wait_for_url(f"**#sku-{rug.id}")
+    assert page.locator(f'[name="cost-{rug.id}"]').input_value() == "3.52"  # not cleared
+    sub = page.locator('[data-sku-row="RUG"] [data-price-point]').nth(1)
+    assert sub.is_visible() and sub.locator("[data-point-rate]").inner_text() == "£4.50"  # its sub-rows open, the new rate
+    assert sub.locator('[data-out="unit_cost"]').inner_text() != "–"  # worked out with the kept cost

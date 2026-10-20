@@ -509,3 +509,25 @@ def test_the_product_form_has_product_and_package_sizes(logged_in, db):
     assert 'value="40.26"' in package and 'value="0.60"' in package and "used for eBay postage" in package
     page = logged_in.get(f"/catalogue/{row.id}").text
     assert "Package weight" in page and "0.60 kg" in page and "40.26 x 30.00 x 10.00 cm" in page
+
+
+def test_a_postage_change_keeps_the_product_costs_typed_so_far(logged_in, db, configured):
+    a, rug, mat = setup(logged_in, db)
+    order(db, a, 1, [("100", "RUG", 1, "13.57")])
+    order(db, a, 2, [("200", "MAT", 1, "20.00")])
+    er.save_report(db, MONTH, "inc", {mat.id: D("3.00")}, None)  # MAT's cost saved before
+    db.commit()
+    key = db.scalar(select(EbayPostageRate.rate_key).where(EbayPostageRate.service == "Tracked 48"))
+    response = logged_in.post("/reports/ebay/monthly/price-postage", follow_redirects=False, data={
+        "product_id": rug.id, "price": "13.57", "month": MONTH.strftime("%Y-%m"), "vat": "inc", "rate_key": key,
+        f"cost-{rug.id}": "3.52", f"cost-{mat.id}": ""})  # RUG's cost typed, not saved
+    back = response.headers["location"]
+    assert response.status_code == 303 and f"cost-{rug.id}=3.52" in back and back.endswith(f"#sku-{rug.id}")
+    html = logged_in.get(back.split("#")[0]).text
+    assert 'value="3.52"' in html.split(f'name="cost-{rug.id}"')[1][:300]  # still there after the change
+    assert 'value="3.00"' in html.split(f'name="cost-{mat.id}"')[1][:300]  # the saved one too
+    assert er.saved_report(db, MONTH) is not None and rug.id not in er._choices(er.saved_report(db, MONTH))[0]  # not saved by this
+    # A typed value that isn't a number is just left out.
+    response = logged_in.post("/reports/ebay/monthly/price-postage", follow_redirects=False, data={
+        "product_id": rug.id, "price": "13.57", "month": MONTH.strftime("%Y-%m"), "vat": "inc", "rate_key": "", f"cost-{rug.id}": "abc"})
+    assert "cost-" not in response.headers["location"] and logged_in.get(response.headers["location"].split("#")[0]).status_code == 200
