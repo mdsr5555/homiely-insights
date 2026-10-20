@@ -111,7 +111,9 @@ def test_ebay_tables_have_only_reviewed_columns():
         "ebay_product_mappings": {"id", "variation_id", "product_id", "status", "updated_by", "created_at", "updated_at"},
         "ebay_orders": {"id", "account_id", "order_id", "order_date", "status", "cancellation_status", "updated_at"},
         "ebay_order_lines": {"id", "order_id", "line_id", "marketplace", "variation_id", "quantity", "cancelled", "refunded",
-                             "net", "price", "currency", "ambiguous", "evidence_signature", "reconciled_signature", "synced_at"},
+                             "net", "price", "discount", "currency", "ambiguous", "evidence_signature", "reconciled_signature", "synced_at"},
+        # A saved Monthly report: the month, the costs and postage typed in, totals and who saved it.
+        "ebay_saved_reports": {"id", "month", "vat", "data", "totals", "saved_by", "saved_at"},
         "ebay_sync_runs": {"id", "account_id", "kind", "status", "started_at", "finished_at", "records", "error",
                            "checkpoint", "summary"},
         "ebay_identity_archives": {"id", "canonical_id", "snapshot", "created_at"},

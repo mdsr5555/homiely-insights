@@ -7,6 +7,8 @@ import os
 
 import pytest
 
+from .test_ebay import configured  # noqa: F401  (a fixture)
+
 pytestmark = pytest.mark.skipif(os.environ.get("BROWSER_TESTS") != "1", reason="optional browser checks")
 
 
@@ -302,3 +304,47 @@ def test_shipment_form_grid_cards_and_mobile_width(browser_page,db):
     page.set_viewport_size({'width':360,'height':900})
     fba=leg.locator('[data-leg-fba]').bounding_box();fc=leg.locator('[data-leg-fc]').bounding_box()
     assert fc['y']>fba['y']  # stacked on a phone
+
+
+def test_ebay_monthly_report_adds_up_as_you_type_and_fits_the_screen(browser_page, db, logged_in, configured):
+    """Type a product cost and choose postage: cost per item, profit, net and the totals update
+    at once; the table scrolls inside a box that fits the screen (sideways scrollbar in view)."""
+    from sqlalchemy import select
+
+    from app.ebay_models import EbayPostageRate
+    from .test_ebay import account, cover
+    from .test_ebay_reports import MONTH, rate, sale
+    from .test_overview_ebay import linked_listing
+    from .test_simple_catalogue import product
+
+    a = account(db)
+    cover(a)
+    roller = product(db, "ROLLER", name="Paint roller")
+    linked_listing(db, a, "444", "ROLLER", roller)
+    sale(db, a, "444", "ROLLER", 2, "13.49", 1, discountedLineItemCost=dict(value="26.44", currency="GBP"))
+    rate(logged_in, price="3.00")
+    key = db.scalar(select(EbayPostageRate.rate_key))
+    page = browser_page
+    page.goto(f"http://localhost/reports/ebay/monthly?month={MONTH:%Y-%m}")
+    row = page.locator('[data-sku-row="ROLLER"] [data-parent]')
+    assert row.locator('[data-out="unit_cost"]').inner_text() == "–"
+    page.locator(f'[name="cost-{roller.id}"]').fill("5")
+    assert row.locator('[data-out="unit_cost"]').inner_text() == "–"  # postage still to choose
+    page.locator(f'[name="rate-{roller.id}"]').select_option(str(key))
+    # £13.22 paid; fee 13% = £1.72; £5.00 + £3.00 + £1.72 = £9.72 an item; profit £3.50.
+    assert row.locator('[data-out="price"]').inner_text() == "£13.22"
+    assert row.locator('[data-out="unit_cost"]').inner_text() == "£9.72"
+    assert row.locator('[data-out="profit"]').inner_text() == "£3.50"
+    assert row.locator('[data-out="net"]').inner_text() == "£7.00"
+    foot = page.locator("[data-totals]")
+    assert foot.locator('[data-out="net"]').inner_text() == "£7.00" and "(1 of 1 SKUs)" in foot.inner_text()
+    assert page.locator("[data-incomplete-note]").is_hidden()
+    page.locator(f'[name="cost-{roller.id}"]').fill("")
+    assert row.locator('[data-out="net"]').inner_text() == "–" and foot.locator('[data-out="net"]').inner_text() == "£0.00"
+    box = page.locator("[data-report-scroll]").bounding_box()
+    assert box["y"] + box["height"] <= 800 and box["width"] <= 360  # inside the screen
+    assert page.evaluate("document.documentElement.scrollWidth") <= 360  # no page-wide sideways scroll
+    page.locator(f'[name="cost-{roller.id}"]').fill("5")
+    with page.expect_navigation():
+        page.locator("[data-save-report]").click()
+    assert "saved" in page.content() and page.locator(f'[name="cost-{roller.id}"]').input_value() == "5.00"
