@@ -258,7 +258,7 @@ def test_exports(logged_in, db, configured):
     text = logged_in.get("/reports/ebay/monthly/export.csv").text
     rows = list(csv.reader(io.StringIO(text)))
     assert rows[0][:4] == ["Master SKU", "Product", "Selling price", "Units sold"]
-    assert rows[1][0] == "RUG-GR" and rows[2][0].strip() == "RUG-GR @ £13.99" and rows[-1][0] == "Total"
+    assert rows[1][0] == "RUG-GR" and rows[2][0].strip() == "RUG-GR @ £13.99 · 1 order" and rows[-1][0] == "Total"
     book = load_workbook(io.BytesIO(logged_in.get("/reports/ebay/monthly/export.xlsx").content))
     sheet = book.active
     assert sheet["A1"].value == "Master SKU" and sheet["A2"].value == "RUG-GR" and sheet.cell(sheet.max_row, 1).value == "Total"

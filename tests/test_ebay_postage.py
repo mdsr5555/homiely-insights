@@ -106,6 +106,25 @@ def test_each_price_point_uses_its_own_orders_postage(logged_in, db, configured)
     assert "Evri · £1.49" in html and "+1 more" in html
 
 
+def test_a_price_splits_into_a_row_per_postage_no_averages(logged_in, db, configured):
+    a, rug, mat = setup(logged_in, db)
+    n = 0
+    for qty in (1, 1, 1, 1, 2, 3, 3, 21):  # 4 single rugs, 1 order of 2, 2 orders of 3, 1 order no band covers
+        n += 1
+        order(db, a, n, [("100", "RUG", qty, "13.57")])
+    [row] = er.monthly(db, MONTH, "inc").rows
+    found = [(p.price, p.units, len(p.orders), None if p.postage_missing else p.per_unit(p.postage).quantize(D("0.01")), p.rate_label)
+             for p in row.sorted_points]
+    assert found == [(D("13.57"), 6, 2, D("1.17"), "Royal Mail · Tracked 48"),  # 2 orders of 3: £3.50 / 3 each, together
+                     (D("13.57"), 2, 1, D("1.75"), "Royal Mail · Tracked 48"),  # 1 order of 2: £3.50 / 2
+                     (D("13.57"), 4, 4, D("2.94"), "Evri · Small parcel"),      # 4 single orders: £2.94 each, together
+                     (D("13.57"), 21, 1, None, "")]                             # 10.5 kg: no rate, its own row
+    html = logged_in.get("/reports/ebay/monthly").text
+    body = html.split('data-sku-row="RUG"')[1].split("</tbody>")[0]
+    assert body.count("data-price-point=") == 4 and "× 6 units<span" in body and "· 2 orders" in body and "· 1 order<" in body
+    assert 'data-postage="11.76"' in body and 'data-postage=""' in body  # the row's postage: 4 x £2.94
+
+
 def test_a_manual_rate_and_back_to_automatic(logged_in, db, configured):
     a, rug, mat = setup(logged_in, db)
     order(db, a, 1, [("100", "RUG", 1, "13.00")])
