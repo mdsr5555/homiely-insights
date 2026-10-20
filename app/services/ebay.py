@@ -114,7 +114,26 @@ def response_error(response, category):
     elif category=='OAuth':message='eBay authorisation failed. Check the Client ID, Client Secret and RuName, or reconnect a revoked seller token.'
     else:message=f'eBay {category} request failed (HTTP {response.status_code}). Check account permissions.'
     error=EbayAuthorizationError if response.status_code in (400,401,403) and category=='OAuth' else EbayError
-    return error(message,status=response.status_code,codes=codes,category=category)
+    found=error(message,status=response.status_code,codes=codes,category=category)
+    found.explanations=_explanations(response)
+    return found
+
+
+def _explanations(response):
+    """eBay's own error text and the fields it names, short and with anything token-like blanked.
+    Kept on the error, never in its message: only callers whose requests hold nothing but their own
+    settings (the Marketing API's report requests) show it."""
+    try:
+        errors=[e for e in response.json().get('errors',[]) if isinstance(e,dict)]
+    except (ValueError, AttributeError, TypeError):
+        return []
+    found=[]
+    for e in errors[:3]:
+        text=' '.join(str(e.get('message') or '').split())[:200]
+        names=[str(p.get('value') or p.get('name') or '')[:60] for p in (e.get('parameters') or []) if isinstance(p,dict)][:5]
+        text=re.sub(r'[A-Za-z0-9+/=_.\-]{40,}','[…]',text+(' ('+', '.join(n for n in names if n)+')' if any(names) else ''))
+        found.append(f"{e.get('errorId','')}: {text}".strip(': '))
+    return found
 
 def token_grant(environment, data, db=None, attempts=1):
     settings=configuration(db)

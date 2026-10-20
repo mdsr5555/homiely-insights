@@ -86,6 +86,19 @@ templates = Jinja2Templates(
     directory=Path(__file__).parent / "templates", context_processors=[_context]
 )
 templates.env.filters["num"] = _num
+
+
+def _fromjson(text):
+    """A JSON object stored as text (e.g. an eBay ad read's month), {} if it isn't one."""
+    import json
+    try:
+        value = json.loads(text or "")
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+templates.env.filters["fromjson"] = _fromjson
 templates.env.filters["localtime"] = _localtime
 templates.env.filters["shorttime"] = _shorttime
 templates.env.filters["shortdate"] = _shortdate

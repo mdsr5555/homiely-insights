@@ -135,7 +135,9 @@ def call(db, client, method: str, path: str, **kwargs):
         # Which call, eBay's HTTP status and error IDs (never eBay's message text: it can echo inputs).
         detail = ", ".join(x for x in (f"HTTP {exc.status}" if exc.status else "",
                                        f"eBay error {'/'.join(exc.codes)}" if exc.codes else "") if x)
-        raise EbayError(f"{_what(method, path)} failed{' (' + detail + ')' if detail else ''}: {exc}",
+        said = "; ".join(getattr(exc, "explanations", []) or [])  # our own report settings only: safe to show
+        raise EbayError(f"{_what(method, path)} failed{' (' + detail + ')' if detail else ''}: "
+                        + (f"eBay says: {said}" if said else str(exc)),
                         status=exc.status, codes=exc.codes, category=exc.category) from None
 
 
@@ -146,6 +148,8 @@ def _what(method: str, path: str) -> str:
         return "Asking for a report (createReportTask)"
     if path.startswith("/ad_report_task"):
         return "Checking a report (getReportTask)"
+    if path.startswith("/ad_report_metadata"):
+        return "Reading what a report offers (getReportMetadataForReportType)"
     return "Downloading a report (getReport)"
 
 
@@ -293,6 +297,11 @@ def check_task(db, client, task: str) -> list[dict] | None:
     if "FAIL" in status:
         raise EbayError(f"eBay couldn't prepare the ad report ({status.lower()}).")
     return None
+
+
+def report_metadata(db, client, report_type: str) -> dict:
+    """What eBay offers for a report type (dimension and metric keys), for diagnosing a refused report."""
+    return call(db, client, "GET", f"/ad_report_metadata/{report_type}").json()
 
 
 def _spend(account, month: date, funding: str, line: dict) -> EbayAdSpend | None:

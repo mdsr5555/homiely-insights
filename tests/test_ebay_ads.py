@@ -351,7 +351,7 @@ def test_a_refused_call_is_named_with_ebays_status_and_error_ids(db, fake, monke
     def refuse_reports(method, url, **kwargs):
         if method == "POST":
             ebay_fake.calls.append((method, url, kwargs.get("json")))
-            return Response(403, body={"errors": [{"errorId": 1100, "message": "Access denied"}]})
+            return Response(403, body={"errors": [{"errorId": 1100, "message": "Access denied v^1.1#i^1#" + "A" * 60}]})
         return ebay_fake(method, url, **kwargs)
     monkeypatch.setattr(ebay.requests, "request", refuse_reports)
     run = EbaySyncRun(account_id=a.id, kind="ads", status="queued", checkpoint=json.dumps({"month": MONTH.strftime("%Y-%m")}))
@@ -361,7 +361,8 @@ def test_a_refused_call_is_named_with_ebays_status_and_error_ids(db, fake, monke
     db.refresh(run)
     assert run.error.startswith("Asking for a report (createReportTask) failed (HTTP 403, eBay error 1100)")
     error = db.scalar(select(EbayAdMonth)).error
-    assert error.count("createReportTask") == 2 and "Access denied" not in error  # eBay's own text is never kept
+    assert error.count("createReportTask") == 2 and "eBay says: 1100: Access denied" in error  # eBay's reason, for report calls
+    assert "A" * 40 not in error and "[…]" in error  # anything token-like is blanked
     db.refresh(a)
     assert a.status == "connected"
 
@@ -379,3 +380,35 @@ def test_nothing_that_could_change_a_campaign_is_ever_sent(db, fake):
     # An account connected with only the read-only scope must reconnect.
     a.scopes = " ".join(s for s in ebay.SCOPES.split() if s != ebay.MARKETING_SCOPE) + " https://api.ebay.com/oauth/api_scope/sell.marketing.readonly"
     assert not ebay_ads.has_scope(a)
+
+
+def test_ebays_reason_for_a_refused_report_is_shown_and_the_page_shows_the_month(logged_in, db, fake, monkeypatch):
+    a, red, blue, mat = shop(db)
+    ebay_fake = fake()
+
+    def refuse(method, url, **kwargs):
+        if method == "POST" and kwargs["json"]["fundingModels"] == ["COST_PER_CLICK"]:
+            return Response(400, body={"errors": [{"errorId": 35119, "message": "The metric key 'cpc_x' is not supported.",
+                                                   "parameters": [{"name": "metricKeys", "value": "cpc_x"}]}]})
+        return ebay_fake(method, url, **kwargs)
+    monkeypatch.setattr(ebay.requests, "request", refuse)
+    run = EbaySyncRun(account_id=a.id, kind="ads", status="queued", checkpoint=json.dumps({"month": MONTH.strftime("%Y-%m"), "force": True}))
+    db.add(run)
+    db.commit()
+    assert not ebay.sync(db, run)
+    db.refresh(run)
+    assert run.error == ("Asking for a report (createReportTask) failed (HTTP 400, eBay error 35119): "
+                         "eBay says: 35119: The metric key 'cpc_x' is not supported. (cpc_x)")
+    page = logged_in.get("/ebay").text
+    assert f"Month: {MONTH:%Y-%m}" in page and "History imported through {" not in page
+
+
+def test_the_metadata_command_lists_what_ebay_offers(db, fake, monkeypatch, capsys):
+    from scripts import ebay_ads as command
+    a = account(db)
+    answer = {"reportType": "CAMPAIGN_PERFORMANCE_REPORT", "dimensionMetadata": [{"dimensionKey": "listing_id", "annotationKeys": ["listing_title"]}],
+              "metricMetadata": [{"metricKey": "cpc_clicks"}]}
+    monkeypatch.setattr(ebay.requests, "request", lambda method, url, **kw: Response(body=answer))
+    assert command.main(["--metadata"]) == 0
+    out = capsys.readouterr().out
+    assert 'dimensions: listing_id ["listing_title"]' in out and "metrics: cpc_clicks" in out

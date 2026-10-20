@@ -1,6 +1,7 @@
 """Read a month's eBay Promoted Listings data now (as Sync Ads does) and print what was found.
 
     python -m scripts.ebay_ads 2026-09
+    python -m scripts.ebay_ads --metadata     what eBay offers for the two reports (keys only)
 
 For each connected eBay account allowed to (sell.marketing): campaigns, the per-sale
 report (cost per sale) and the campaign / listing report (cost per click) for that month on eBay's
@@ -20,7 +21,45 @@ from app.services import ebay_reports as er
 from app.services.api_calls import counting
 
 
+def _keys(data, found=None) -> dict:
+    """Every dimension / metric key in eBay's metadata answer, with the funding models it names."""
+    found = found if found is not None else {}
+    if isinstance(data, dict):
+        key = data.get("dimensionKey") or data.get("metricKey")
+        if key:
+            kind = "dimension" if data.get("dimensionKey") else "metric"
+            extra = data.get("annotationKeys") or data.get("fundingModels") or data.get("fundingModel") or ""
+            found.setdefault(kind, []).append(f"{key}{' ' + json.dumps(extra) if extra else ''}")
+        for value in data.values():
+            _keys(value, found)
+    elif isinstance(data, list):
+        for value in data:
+            _keys(value, found)
+    return found
+
+
+def metadata() -> int:
+    with session_scope() as db:
+        for account in [a for a in ebay._accounts(db) if a.status == "connected" and ebay_ads.has_scope(a)]:
+            client = ebay.Client(db, account)
+            for report_type in ("TRANSACTION_REPORT", "CAMPAIGN_PERFORMANCE_REPORT", "LISTING_PERFORMANCE_REPORT"):
+                try:
+                    data = ebay_ads.report_metadata(db, client, report_type)
+                except ebay.EbayError as exc:
+                    print(f"{report_type}: {exc}")
+                    continue
+                top = {k: v for k, v in data.items() if not isinstance(v, (list, dict))} if isinstance(data, dict) else {}
+                print(f"{report_type}: {json.dumps(top)}")
+                for kind, keys in _keys(data).items():
+                    print(f"  {kind}s: {', '.join(keys)}")
+            return 0
+    print("No connected eBay account allows ad reports.")
+    return 1
+
+
 def main(argv: list[str]) -> int:
+    if argv == ["--metadata"]:
+        return metadata()
     if len(argv) != 1 or len(argv[0]) != 7:
         print(__doc__, file=sys.stderr)
         return 2
