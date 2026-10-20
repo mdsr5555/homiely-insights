@@ -1,6 +1,6 @@
 """Reports -> eBay reports: Settings (versioned postage rates and fee %), the Monthly report
 (price points at the price paid after multi-buy discounts, actual vs % fees, ad cost allocation,
-postage and product costs chosen on the page and kept by Save this report, the Product cost tab
+postage worked out per order from weight, product costs typed and kept by Save this report, the Product cost tab
 prefill, VAT, Breakdown, exports), the Finances API data (no buyer details) and who may see and
 change what."""
 import csv
@@ -35,10 +35,9 @@ def sale(db, a, item, sku, quantity, unit_price, n, day=DAY, line=None, **discou
     db.commit()
 
 
-def save(logged_in, costs=None, rates=None, month=MONTH, vat="inc", status=303):
+def save(logged_in, costs=None, month=MONTH, vat="inc", status=303):
     data = dict(month=month.strftime("%Y-%m"), vat=vat)
     data.update({f"cost-{k}": v for k, v in (costs or {}).items()})
-    data.update({f"rate-{k}": v for k, v in (rates or {}).items()})
     response = logged_in.post("/reports/ebay/monthly/save", data=data, follow_redirects=False)
     assert response.status_code == status
     return response
@@ -53,16 +52,16 @@ def rate(logged_in, carrier="Royal Mail", service="Tracked 48", price="3.00", ef
 
 
 def shop(logged_in, db):
-    """A rug (RUG-GR) on eBay: 54 at £13.99 and 10 at £13.49 last month; its postage and cost set."""
+    """A rug (RUG-GR, 0.5 kg) on eBay: one order of 54 at £13.99 and one of 10 at £13.49 last
+    month; one postage rate with no weight limit (£3.00 a parcel); its cost typed and saved."""
     a = account(db)
     cover(a)
-    rug = product(db, "RUG-GR", name="Green rug")
+    rug = product(db, "RUG-GR", name="Green rug", weight="0.5")
     linked_listing(db, a, "111", "RUG-GR", rug)
     sale(db, a, "111", "RUG-GR", 54, "13.99", 1)
     sale(db, a, "111", "RUG-GR", 10, "13.49", 2)
-    rate(logged_in)
-    key = db.scalar(select(EbayPostageRate.rate_key))
-    save(logged_in, {rug.id: "5.00"}, {rug.id: key})
+    rate(logged_in, max_weight_kg="", max_length_cm="", max_width_cm="", max_height_cm="")
+    save(logged_in, {rug.id: "5.00"})
     return a, rug
 
 
@@ -99,7 +98,7 @@ def test_fee_percent_unless_ebays_actual_fee_is_known(logged_in, db, configured)
 def test_postage_and_fee_versions_never_change_past_months(logged_in, db, configured):
     a, rug = shop(logged_in, db)
     before = er.monthly(db, MONTH).rows[0]
-    assert er.cents(before.total.postage) == D("3.00") * 64
+    assert er.cents(before.total.postage) == D("6.00")  # two orders, two parcels
     key = db.scalar(select(EbayPostageRate.rate_key))
     this_month = er.month_start(date.today())
     # From this month: the rate costs £4.00 and the fee is 15%.
@@ -145,7 +144,8 @@ def test_ad_costs_actual_listing_charges_and_the_rest_shared_by_revenue(logged_i
     html = logged_in.get("/reports/ebay/monthly").text
     breakdown = html.split(f'id="breakdown-{rug.id}"')[1].split("</dialog>")[0]
     assert "Method:" in breakdown and "Share of charges not tied to a listing" in breakdown and "of the month's revenue" in breakdown
-    assert "Entered for this report: £5.00" in breakdown and "Royal Mail · Tracked 48 · Small parcel: £3.00 incl. VAT" in breakdown
+    assert "Entered for this report: £5.00" in breakdown and "Royal Mail · Tracked 48 · Small parcel" in breakdown
+    assert breakdown.count("data-postage-order>") == 2 and "27.00 kg" in breakdown  # 54 x 0.5 kg in one parcel
 
 
 def test_a_multi_buy_discount_is_reported_at_the_price_the_buyer_paid(logged_in, db, configured):
@@ -170,41 +170,37 @@ def test_a_multi_buy_discount_is_reported_at_the_price_the_buyer_paid(logged_in,
     assert ebay.line_discount({"discountedLineItemCost": {"value": "bad"}}, D("1")) == 0
 
 
-def test_costs_and_postage_are_typed_on_the_page_and_kept_only_by_save_this_report(logged_in, db, configured):
+def test_product_costs_are_typed_on_the_page_and_kept_only_by_save_this_report(logged_in, db, configured):
     a = account(db)
     cover(a)
-    rug = product(db, "RUG-NO-COST")
+    rug = product(db, "RUG-NO-COST", weight="1")
     linked_listing(db, a, "333", "RUG-NO-COST", rug)
-    sale(db, a, "333", "RUG-NO-COST", 2, "10.00", 1)
-    rate(logged_in)
-    key = db.scalar(select(EbayPostageRate.rate_key))
+    sale(db, a, "333", "RUG-NO-COST", 2, "10.00", 1)  # one parcel of 2 kg
+    rate(logged_in, max_weight_kg="")
     report = er.monthly(db, MONTH)
     [row] = report.rows
-    assert row.missing_cost and row.missing_postage and report.totals.units == 0 and report.all_units == 2
+    assert row.missing_cost and not row.missing_postage and report.totals.units == 0 and report.all_units == 2
     html = logged_in.get("/reports/ebay/monthly").text
-    # A plain text box (no spinner), a neutral postage list, live sums and the Save button.
+    # A plain text box (no spinner), postage worked out (no dropdown), live sums and the Save button.
     cost_box = html.split(f'name="cost-{rug.id}"')[1].split(">")[0]
     assert 'type="text"' in cost_box and 'inputmode="decimal"' in cost_box and 'value=""' in cost_box and "bg-white" in cost_box
-    assert "amber" not in html.split(f'name="rate-{rug.id}"')[1].split(">")[0]
-    assert "data-postage-options=" in html and "data-save-report" in html and "Save this report" in html
+    assert f'name="rate-{rug.id}"' not in html and "Royal Mail · £1.50" in html and 'data-postage="3.00"' in html
+    assert "data-save-report" in html and "Save this report" in html
     assert "Fee % setting" not in html.split("data-monthly-report")[1].split("</table>")[0]  # no fee source under the fee
     assert "still need a product cost or postage" in html
-    # Worked out with the page's choices without saving anything…
-    live = er.monthly(db, MONTH, costs={rug.id: D("4.50")}, rates={rug.id: key})
+    # Worked out with the page's cost without saving anything…
+    live = er.monthly(db, MONTH, costs={rug.id: D("4.50")})
     assert live.rows[0].complete and live.totals.units == 2 and db.scalar(select(EbaySavedReport)) is None
-    assert live.rows[0].sorted_points[0].postage_options == {key: D("6.00")}
     # …and kept for the month by Save this report.
-    response = save(logged_in, {rug.id: "4.50"}, {rug.id: str(key)})
+    response = save(logged_in, {rug.id: "4.50"})
     assert response.headers["location"] == f"/reports/ebay/monthly?month={MONTH:%Y-%m}&vat=inc"
     record = db.scalar(select(EbaySavedReport))
-    assert record.saved_by == "Olivia Owner" and json.loads(record.data) == {"costs": {str(rug.id): "4.50"}, "rates": {str(rug.id): key}}
-    assert json.loads(record.totals)["net"] == str(er.cents(D("20.00") - D("9.00") - D("6.00") - D("20.00") * D("0.13")))
+    assert record.saved_by == "Olivia Owner" and json.loads(record.data) == {"costs": {str(rug.id): "4.50"}}
+    assert json.loads(record.totals)["net"] == str(er.cents(D("20.00") - D("9.00") - D("3.00") - D("20.00") * D("0.13")))
     report = er.monthly(db, MONTH)
     assert report.rows[0].complete and report.totals.units == 2 and report.saved.id == record.id
     html = logged_in.get("/reports/ebay/monthly").text
     assert 'value="4.50"' in html and "Saved by Olivia Owner" in html
-    # The next month starts with the postage saved before (the costs are typed again).
-    assert er.earlier_rates(db, er.month_start(MONTH + timedelta(days=40))) == {rug.id: key}
     # A bad cost is refused, nothing saved.
     save(logged_in, {rug.id: "abc"}, status=303)
     assert len(db.scalars(select(EbaySavedReport)).all()) == 1
@@ -266,17 +262,6 @@ def test_exports(logged_in, db, configured):
     book = load_workbook(io.BytesIO(logged_in.get("/reports/ebay/monthly/export.xlsx").content))
     sheet = book.active
     assert sheet["A1"].value == "Master SKU" and sheet["A2"].value == "RUG-GR" and sheet.cell(sheet.max_row, 1).value == "Total"
-
-
-def test_suggested_postage_from_weight_and_size(db):
-    small = EbayPostageRate(id=1, rate_key=1, carrier="RM", service="Small", price=D("3"), max_weight_kg=D("2"), max_length_cm=D("45"),
-                            max_width_cm=D("35"), max_height_cm=D("16"), effective_from=MONTH, active=True)
-    big = EbayPostageRate(id=2, rate_key=2, carrier="RM", service="Medium", price=D("5"), max_weight_kg=D("20"), max_length_cm=D("61"),
-                          max_width_cm=D("46"), max_height_cm=D("46"), effective_from=MONTH, active=True)
-    rug = product(db, "RUG-HEAVY", weight="3.2", length="50", width="30", height="10")
-    assert er.suggest_rate(rug, [small, big]).service == "Medium"  # too heavy for Small
-    light = product(db, "RUG-LIGHT", weight="0.5", length="30", width="20", height="5")
-    assert er.suggest_rate(light, [small, big]).service == "Small"
 
 
 @pytest.mark.parametrize("role,view,settings,costs", [("super_admin", 200, 303, 303), ("admin", 200, 403, 303),
@@ -369,22 +354,22 @@ def test_costs_already_kept_fill_in_the_report_and_rates_set_up_later_are_offere
     from app.models import ProductCost
     a = account(db)
     cover(a)
-    mat = product(db, "MAT-PL", name="Mat")
+    mat = product(db, "MAT-PL", name="Mat", weight="1")
     linked_listing(db, a, "555", "MAT-PL", mat)
     sale(db, a, "555", "MAT-PL", 2, "20.00", 1)
     db.add(ProductCost(variant_id=mat.id, unit_cost_gbp=D("7.2500"), effective_from=date.today()))  # after the sale
     db.commit()
-    rate(logged_in, price="3.00", effective=date.today())  # set up today, after last month's sales
+    rate(logged_in, price="3.00", effective=date.today(), max_weight_kg="")  # set up today, after last month's sales
     key = db.scalar(select(EbayPostageRate.rate_key))
     [row] = er.monthly(db, MONTH).rows
     assert (row.cost_source, row.cost_prefill) == ("landed", D("7.25"))
     [source] = row.landed_sources
     assert source.startswith("Reports → Product costs: £7.25") and "its first cost" in source
-    report = er.monthly(db, MONTH, rates={mat.id: key})
+    report = er.monthly(db, MONTH)
     assert [r.rate_key for r in report.rates] == [key] and report.rows[0].complete
-    assert er.cents(report.rows[0].total.postage) == D("6.00")
+    assert er.cents(report.rows[0].total.postage) == D("3.00")  # one parcel, priced with the rate's first version
     html = logged_in.get("/reports/ebay/monthly").text
-    assert f'value="{key}"' in html.split(f'name="rate-{mat.id}"')[1].split("</select>")[0] and 'value="7.25"' in html
+    assert "Royal Mail · £1.50" in html and 'value="7.25"' in html
     # A cost valid on the sale's date comes first.
     db.add(ProductCost(variant_id=mat.id, unit_cost_gbp=D("6.00"), effective_from=MONTH))
     db.commit()
