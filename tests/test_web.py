@@ -353,7 +353,7 @@ def test_sku_page_units_sold_in_last(logged_in, db):
     orange, *_ = seed(db)
     add_sales(db, orange, per_day=2, days=40)
     html = logged_in.get(f"/skus/{orange.id}").text
-    assert ">Amazon</th>" in html and ">eBay</th>" in html and ">TikTok Shop</th>" in html
+    assert ">Amazon UK</th>" in html and ">eBay</th>" in html and ">TikTok Shop</th>" in html
     # 7 days: 6 full days (today has none yet) = 12; 30 days = 58; 3 months and more = 80.
     for value in [12, 58]:
         assert f">{value}</td>" in html

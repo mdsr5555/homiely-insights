@@ -25,7 +25,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 MARKETPLACES = ("UK", "FR")
 # Sales channels, in display order. Only Amazon is synced so far.
 CHANNELS = ("amazon", "ebay", "tiktok")
-CHANNEL_LABELS = {"amazon": "Amazon", "ebay": "eBay", "tiktok": "TikTok Shop"}
+CHANNEL_LABELS = {"amazon": "Amazon UK", "ebay": "eBay", "tiktok": "TikTok Shop"}
 MOVEMENT_TYPES = ("count", "adjust", "sent_to_amazon", "received")
 
 

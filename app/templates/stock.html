@@ -37,11 +37,11 @@
 
 {# Works without JavaScript (press Enter / change the sort); with htmx the cards update as you type.
    One compact row: search (with a magnifier) and the sort pill, both 36px high. #}
-<form method="get" action="/stock" role="search" class="flex items-center gap-2 mb-4"
-      hx-get="/stock" hx-trigger="input changed delay:300ms from:#q, change from:#sort, submit"
+<form method="get" action="/stock" role="search" class="flex flex-wrap items-center gap-2 mb-4" data-stock-toolbar
+      hx-get="/stock" hx-trigger="input changed delay:300ms from:#q, change from:#sort, change from:[data-stock-filters], submit"
       hx-target="#stock-cards" hx-select="#stock-cards" hx-swap="outerHTML" hx-replace-url="true">
   {% if exceptions %}<input type="hidden" name="view" value="unmapped">{% endif %}
-  <label class="relative flex-1 min-w-0">
+  <label class="relative flex-1 min-w-[10rem]">
     <span class="sr-only">Search</span>
     <span class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-slate-400">{{ icon('search', 'w-4 h-4') }}</span>
     <input id="q" type="search" name="q" value="{{ q }}" placeholder="Search SKU or title…" autocomplete="off"
@@ -56,11 +56,30 @@
     </select>
     <span class="pointer-events-none absolute inset-y-0 right-2 flex items-center text-slate-400">{{ icon('chevron-down', 'w-4 h-4') }}</span>
   </label>
+  {% if not exceptions %}
+  <details class="relative shrink-0" data-menu>
+    <summary class="list-none h-10 inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 text-sm cursor-pointer hover:bg-slate-50 {{ 'border-emerald-500 text-emerald-800' if active_filters }}" data-filters-button>
+      Filters{% if active_filters %} <span class="rounded-full bg-emerald-600 text-white text-[11px] px-1.5" data-active-filters>{{ active_filters }}</span>{% endif %}
+    </summary>
+    <div class="absolute right-0 z-30 mt-1 w-72 max-w-[calc(100vw-2rem)] rounded-xl bg-white border border-slate-200 shadow-lg p-3 grid gap-2 text-sm" data-stock-filters>
+      <label class="grid gap-1"><span class="text-xs text-slate-500">Status</span>
+        <select name="status" class="h-9 rounded-lg border border-slate-300 bg-white px-2"><option value="">Any status</option>{% for value, text in status_filters.items() %}<option value="{{ value }}" {{ 'selected' if filters.status == value }}>{{ text }}</option>{% endfor %}</select></label>
+      <label class="grid gap-1"><span class="text-xs text-slate-500">Sold on</span>
+        <select name="sold_on" class="h-9 rounded-lg border border-slate-300 bg-white px-2"><option value="">Anywhere</option>{% for value, text in sold_on_options.items() %}<option value="{{ value }}" {{ 'selected' if filters.sold_on == value }}>{{ text }}</option>{% endfor %}</select></label>
+      <label class="grid gap-1"><span class="text-xs text-slate-500">Has</span>
+        <select name="has" class="h-9 rounded-lg border border-slate-300 bg-white px-2"><option value="">Anything</option>{% for value, text in has_options.items() %}<option value="{{ value }}" {{ 'selected' if filters.has == value }}>{{ text }}</option>{% endfor %}</select></label>
+      <label class="flex items-center gap-2"><input type="checkbox" name="inactive" value="1" {{ 'checked' if filters.inactive }} class="w-4 h-4 accent-emerald-600"> Amazon UK inactive</label>
+      <label class="flex items-center gap-2"><input type="checkbox" name="low_confidence" value="1" {{ 'checked' if filters.low_confidence }} class="w-4 h-4 accent-emerald-600"> Low-confidence forecast</label>
+      {% if active_filters %}<a href="/stock?sort={{ sort }}{{ '&q=' ~ q|urlencode if q }}" class="text-xs text-emerald-800 underline justify-self-start">Clear filters</a>{% endif %}
+    </div>
+  </details>
+  {% endif %}
   <noscript><button class="h-10 rounded-full border border-slate-300 px-4 text-sm">Apply</button></noscript>
 </form>
 
 
 <div id="stock-cards">
+{% if not exceptions and active_filters %}<p class="text-xs text-slate-500 mb-3" data-filtered>{{ cards|length }} of {{ all_count }} products match the filters.</p>{% endif %}
 {% if ebay_warning %}<p class="text-xs text-amber-800 mb-3">{{ ebay_warning }}</p>{% endif %}
 {% if ebay_unlinked and ebay_unlinked.listings %}<p class="text-xs text-slate-500 mb-3" data-ebay-unlinked>{% if ebay_unlinked.listings == 1 %}1 eBay listing isn't{% else %}{{ ebay_unlinked.listings|num }} eBay listings aren't{% endif %} linked to a product. Their sales aren't included{% if ebay_unlinked.units %} (eBay figures exclude {{ ebay_unlinked.units|num }} unmapped unit{{ 's' if ebay_unlinked.units != 1 }} in the last year){% endif %}. {% if can(me, 'products.view') %}<a href="/ebay?linked=no&status=" class="underline">Link them or mark them Not tracked</a>.{% endif %}</p>{% endif %}
   {% if not cards %}
@@ -70,7 +89,7 @@
     {% for card in cards %}
     {% set sku = card.sku %}
     {% set st = card.status %}
-    <section class="min-w-0 rounded-xl bg-white border border-slate-200 p-3 sm:p-4 {{ 'opacity-70' if sku.listing_status == 'inactive' }}">
+    <section class="min-w-0 rounded-xl bg-white border border-slate-200 p-3 sm:p-4" data-stock-card="{{ sku.seller_sku }}">
       <div class="flex items-start gap-2 mb-3">
         {% call sku_heading(sku) %}
           {% if not card.master %}Unmapped | ASIN <span class="font-mono">{{ sku.asin or '–' }}</span>{% endif %}
@@ -105,7 +124,7 @@
       </div>
 
       <h3 class="text-xs font-medium text-slate-500 mb-1">Units sold</h3>
-      {{ channel_sales_table(card.channel_sales if card.channel_sales is defined else sales_by_channel[sku.id], channel_states) }}
+      {{ channel_sales_table(card.channel_sales if card.channel_sales is defined else sales_by_channel[sku.id], channel_states, card.amazon_inactive if card.amazon_inactive is defined else sku.listing_status == 'inactive') }}
     </section>
     {% endfor %}
   </div>
