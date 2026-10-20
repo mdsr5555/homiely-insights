@@ -1096,6 +1096,22 @@ def _carton_tracking_rows(leg, page, size=50):
     return rows, page, pages
 
 
+@router.post("/{shipment_id}/internal-notes")
+def save_internal_notes(shipment_id: int, request: Request, internal_notes: str = Form(""), db: Session = Depends(get_db),
+                        user: User = Depends(require("shipments.edit"))):
+    """Private reminders, at any status (Received and Cancelled too); logged."""
+    from app.services import internal_notes as notes
+    shipment = _get_shipment(db, shipment_id)
+    try:
+        changed = notes.save(shipment, internal_notes, user, shipment.order, shipment)
+    except notes.NotesError as exc:
+        flash(request, str(exc), "error")
+        return RedirectResponse(f"/shipments/{shipment.id}#internal-notes", status_code=303)
+    db.commit()
+    flash(request, "Internal notes saved." if changed else "No change to the internal notes.")
+    return RedirectResponse(f"/shipments/{shipment.id}#internal-notes", status_code=303)
+
+
 @router.get("/{shipment_id}/legs/{leg_id}/tracking")
 def carton_tracking_page(shipment_id: int, leg_id: int, request: Request, page: int = 1,
     db: Session = Depends(get_db), user: User = Depends(current_user)):

@@ -2,6 +2,7 @@
 {% from "_macros.html" import sku_image, order_status_badge, shipment_status_badge, money, activity_timeline %}
 {% from "_icons.html" import icon %}
 {% from "_dates.html" import date_input %}
+{% from "_internal_notes.html" import internal_notes %}
 {% block title %}{{ order.po_number }} · Homiely Insights{% endblock %}
 {% block content %}
 {% set c = order.currency %}
@@ -498,6 +499,9 @@
 </section>
 
 {% endif %}
+{# ---------------- Internal notes (private) ---------------- #}
+{{ internal_notes(order, "/orders/" ~ order.id ~ "/internal-notes", can(me, 'orders.edit')) }}
+
 {# ---------------- Activity ---------------- #}
 {{ activity_timeline(timeline, timeline_shown, show_shipment=true) }}
 

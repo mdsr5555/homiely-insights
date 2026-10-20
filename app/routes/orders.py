@@ -1271,6 +1271,22 @@ def receive_delivery(
     return RedirectResponse(f"/orders/{order_id}#deliveries", status_code=303)
 
 
+@router.post("/{order_id}/internal-notes")
+def save_internal_notes(order_id: int, request: Request, internal_notes: str = Form(""), db: Session = Depends(get_db),
+                        user: User = Depends(require("orders.edit"))):
+    """Private reminders, at any status (Completed too); logged."""
+    from app.services import internal_notes as notes
+    order = _get_order(db, order_id)
+    try:
+        changed = notes.save(order, internal_notes, user, order)
+    except notes.NotesError as exc:
+        flash(request, str(exc), "error")
+        return RedirectResponse(f"/orders/{order.id}#internal-notes", status_code=303)
+    db.commit()
+    flash(request, "Internal notes saved." if changed else "No change to the internal notes.")
+    return RedirectResponse(f"/orders/{order.id}#internal-notes", status_code=303)
+
+
 @router.post("/{order_id}/asana/retry")
 def retry_asana(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("orders.edit"))):
     """Make the task if there isn't one, send any comments that didn't go, and bring it up to date."""

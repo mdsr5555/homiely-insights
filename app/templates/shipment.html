@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import sku_image, shipment_status_badge, activity_timeline %}
 {% from "_icons.html" import icon %}
+{% from "_internal_notes.html" import internal_notes %}
 {% block title %}{{ s.shipment_number }} · Homiely Insights{% endblock %}
 {% block content %}
 {% set note, overdue = arrival %}
@@ -216,6 +217,7 @@
     <form method="post" action="/shipments/{{ s.id }}/agreement/docx"><button class="{{ button }} border border-slate-300">Download Word (.docx)</button></form>
   </div>{% endif %}
 </section>
+{{ internal_notes(s, "/shipments/" ~ s.id ~ "/internal-notes", can(me, 'shipments.edit')) }}
 <section id="attachments" class="rounded-xl bg-white border border-slate-200 p-4 mb-4 grid gap-3">
   <h2 class="font-semibold flex items-center gap-2">{{ icon('paperclip', 'w-4 h-4') }} Attachments</h2>
   {% if can_edit %}

@@ -596,6 +596,11 @@ class PurchaseOrder(Base):
     notes: Mapped[str | None] = mapped_column(Text)
     packaging_notes: Mapped[str | None] = mapped_column(Text)
     label_notes: Mapped[str | None] = mapped_column(Text)
+    # Internal notes: private reminders (services/internal_notes.py), never in agreements,
+    # Asana, emails or exports; who saved them last, and when.
+    internal_notes: Mapped[str | None] = mapped_column(Text)
+    internal_notes_by: Mapped[str | None] = mapped_column(String(320))
+    internal_notes_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
@@ -992,6 +997,11 @@ class Shipment(Base):
     dispatch_date: Mapped[dt.date | None] = mapped_column(Date)
     eta: Mapped[dt.date | None] = mapped_column(Date)  # the earliest leg ETA (kept in step; for sorting)
     notes: Mapped[str | None] = mapped_column(Text)
+    # Internal notes: private reminders (services/internal_notes.py), never in agreements,
+    # Asana, emails or exports; who saved them last, and when.
+    internal_notes: Mapped[str | None] = mapped_column(Text)
+    internal_notes_by: Mapped[str | None] = mapped_column(String(320))
+    internal_notes_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     # Kept in step with the legs (the earliest leg status), or Cancelled for the whole shipment.
     status: Mapped[str] = mapped_column(String(20), default="booked", server_default="booked")
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
