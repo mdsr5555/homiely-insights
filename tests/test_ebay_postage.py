@@ -2,7 +2,7 @@
 one parcel per order shared by weight, price points with their own orders' postage, the manual
 override and back to automatic, a product without weight shown quietly, rate versions by sale
 date, the band check in Settings, and master products' weights and sizes to 2 decimals."""
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
 
 from sqlalchemy import select
@@ -64,6 +64,80 @@ def test_the_rug_examples_pick_the_band_the_parcel_fits(logged_in, db, configure
                       "O-4": (D("2.0"), "Evri · Medium parcel", D("4.50"))}         # 2.00 kg
     assert row.total.postage == D("14.44") and row.main_carrier == "Royal Mail"  # Tracked 48: 5 of 10 units
     assert row.postage_rates == {"Evri · Small parcel": 1, "Royal Mail · Tracked 48": 5, "Evri · Medium parcel": 4}
+
+
+USER_BANDS = [("Evri", "Small", "0", "1", "2.94"), ("Royal Mail", "Tracked 48", "1", "2", "3.75"),
+              ("Evri", "Medium Size", "2", "5", "4.54"), ("Royal Mail", "Large", "5", "10", "8.00")]
+
+
+def user_bands(logged_in, effective=MONTH, **extra):
+    for carrier, service, low, high, price in USER_BANDS:
+        values = dict(carrier=carrier, service=service, parcel_size="", min_weight_kg=low, max_weight_kg=high, price=price,
+                      max_length_cm="", max_width_cm="", max_height_cm="", effective=effective)
+        values.update(extra.get(service, {}))
+        rate(logged_in, **values)
+
+
+def postage_of(db, sku):
+    [row] = [r for r in er.monthly(db, MONTH, "inc").rows if r.product.master_sku == sku]
+    return [(s.parcel_kg, s.rate.label, s.order_cost) for s in row.postage_shares], row
+
+
+def test_weights_exactly_on_each_band_edge(logged_in, db, configured):
+    a = account(db)
+    cover(a)
+    user_bands(logged_in)
+    for n, (sku, kg, qty, unit) in enumerate((("RUG-FF-WG-L", "0.50", 4, "kg"), ("ONE", "1.00", 1, "kg"), ("ALMOST", "0.99", 1, "kg"),
+                                              ("GRAMS", "333.33", 3, "g")), 1):
+        linked_listing(db, a, str(500 + n), sku, product(db, sku, weight=kg, weight_unit=unit))
+        order(db, a, n, [(str(500 + n), sku, qty, "13.01")])
+    assert postage_of(db, "RUG-FF-WG-L")[0] == [(D("2.00"), "Evri · Medium Size", D("4.54"))]  # 4 x 0.50 is exactly 2.00: min included
+    assert postage_of(db, "ONE")[0] == [(D("1.00"), "Royal Mail · Tracked 48", D("3.75"))]
+    assert postage_of(db, "ALMOST")[0] == [(D("0.99"), "Evri · Small", D("2.94"))]
+    assert postage_of(db, "GRAMS")[0] == [(D("1.00"), "Royal Mail · Tracked 48", D("3.75"))]  # 999.99 g: 1.00 kg to 2 decimals
+    assert er.parcel_kg(D("0.50") * 4) == D("2.00") and er.parcel_kg(D("1.995")) == D("2.00")
+
+
+def test_a_band_set_up_after_the_sales_still_sorts_them(logged_in, db, configured):
+    """Bands set up today (a new version from today) apply to last month's sales; the price stays
+    the one valid on the sale's date."""
+    a = account(db)
+    cover(a)
+    for carrier, service, high, price in (("Evri", "Small", "", "2.94"), ("Evri", "Medium Size", "", "4.50")):
+        rate(logged_in, carrier=carrier, service=service, parcel_size="", max_weight_kg=high, price=price,
+             max_length_cm="", max_width_cm="", max_height_cm="", effective=MONTH)  # before bands: no weight limits
+    for r in list(db.scalars(select(EbayPostageRate))):
+        low, high, price = ("0", "1", "2.94") if r.service == "Small" else ("2", "5", "4.54")
+        er.change_rate(db, r.rate_key, dict(carrier=r.carrier, service=r.service, min_weight_kg=low, max_weight_kg=high, price=price,
+                                            effective_from=date.today().strftime(FMT)), None)
+    db.commit()
+    linked_listing(db, a, "501", "RUG-FF-WG-L", product(db, "RUG-FF-WG-L", weight="0.50"))
+    order(db, a, 1, [("501", "RUG-FF-WG-L", 4, "13.01")])
+    found, row = postage_of(db, "RUG-FF-WG-L")
+    assert found == [(D("2.00"), "Evri · Medium Size", D("4.50"))] and not row.missing_postage  # today's band, September's price
+    html = logged_in.get("/reports/ebay/monthly").text
+    assert "2–5 kg" in html.split(f'id="breakdown-{row.product.id}-1"')[1].split("</dialog>")[0]
+
+
+def test_sizes_only_count_when_set_and_say_why_they_dont_fit(logged_in, db, configured):
+    a = account(db)
+    cover(a)
+    user_bands(logged_in, **{"Medium Size": dict(max_length_cm="0", max_width_cm="0", max_height_cm="0")})  # 0: not set
+    big = product(db, "BIG", weight="0.50", packaging_length="90", packaging_width="60", packaging_height="30")
+    linked_listing(db, a, "501", "BIG", big)
+    order(db, a, 1, [("501", "BIG", 4, "13.01")])
+    assert postage_of(db, "BIG")[0] == [(D("2.00"), "Evri · Medium Size", D("4.54"))]
+    # With a maximum size the package is bigger than: no rate, and the Breakdown says why.
+    key = db.scalar(select(EbayPostageRate.rate_key).where(EbayPostageRate.service == "Medium Size"))
+    er.change_rate(db, key, dict(carrier="Evri", service="Medium Size", min_weight_kg="2", max_weight_kg="5", price="4.54",
+                                 max_length_cm="60", max_width_cm="50", max_height_cm="50", effective_from=MONTH.strftime(FMT)), None)
+    db.commit()
+    found, row = postage_of(db, "BIG")
+    assert found == [] and row.missing_postage
+    html = logged_in.get("/reports/ebay/monthly").text
+    dialog = html.split(f'id="breakdown-{big.id}-1"')[1].split("</dialog>")[0]
+    assert "Evri · Medium Size (2.00–5.00 kg): BIG&#39;s package 90 × 60 × 30 cm is bigger than its maximum 60 × 50 × 50 cm" in dialog
+    assert "Evri · Small (0.00–1.00 kg): 2.00 kg is not below its 1.00 kg maximum" in dialog
 
 
 def test_band_edges_min_included_max_excluded(db):
@@ -132,11 +206,16 @@ def test_the_13_57_example_splits_by_units_per_order_and_rate(logged_in, db, con
         assert point.postage == point.order_cost * len(point.orders)  # the postage total: orders x rate
     html = logged_in.get("/reports/ebay/monthly").text
     body = html.split('data-sku-row="RUG"')[1].split("</tbody>")[0]
-    assert "× 4 units<span" in body and "· 4 orders · 1 per order" in body and "· 2 orders · 3 per order" in body and "· 1 order · 2 per order" in body
+    labels = [c.split("</td>")[0] for c in body.split("data-point-label>")[1:]]
+    assert labels == ['£13.57 × 4 units</span><span class="block text-[11px] leading-4 text-slate-400 whitespace-nowrap" data-point-orders>4 orders · 1 per order</span>',
+                      '£13.57 × 2 units</span><span class="block text-[11px] leading-4 text-slate-400 whitespace-nowrap" data-point-orders>1 order · 2 per order</span>',
+                      '£13.57 × 6 units</span><span class="block text-[11px] leading-4 text-slate-400 whitespace-nowrap" data-point-orders>2 orders · 3 per order</span>']
     cells = [c.split("</td>")[0] for c in body.split("data-point-postage>")[1:]]
-    assert [c.split("data-point-rate>")[1].split(" / order")[0] for c in cells] == ["£2.94", "£3.50", "£3.50"]
-    assert all("£1.75" not in c.split("data-point-postage-total")[0] and "£1.17" not in c for c in cells)  # never a per-unit figure
-    assert "Royal Mail · Tracked 48" in cells[2] and "Total 2 × £3.50 = £7.00" in cells[2] and "Total 4 × £2.94 = £11.76" in cells[0]
+    # Just the price (carrier and service as its tooltip) and Change: no "/ order", no totals line.
+    assert [c.split("data-point-rate")[1].split(">")[1].split("<")[0] for c in cells] == ["£2.94", "£3.50", "£3.50"]
+    assert 'title="Royal Mail · Tracked 48 · £3.50 per order"' in cells[2] and all("Change" in c for c in cells)
+    visible = [c.replace(c.split('title="')[1].split('"')[0], "") for c in cells]
+    assert not any(x in v for v in visible for x in ("/ order", "Total", "Tracked", "Evri", "£1.75", "£1.17"))
     # The parent: the rates used and the total postage, not an average.
     parent = body.split("data-postage>")[1].split("</td>")[0]
     assert "£2.94 · £3.50" in parent and "£22.26 total" in parent and "£1.55" not in parent
@@ -170,7 +249,7 @@ def test_a_mixed_order_shows_the_full_rate_shared(logged_in, db, configured):
     html = logged_in.get("/reports/ebay/monthly").text
     body = html.split('data-sku-row="RUG"')[1].split("</tbody>")[0]
     cell = body.split("data-point-postage>")[2].split("</td>")[0]
-    assert "£4.50 / order" in cell and "data-shared" in cell and "£1.50 (its share)" in cell
+    assert ">£4.50<" in cell and "data-shared" in cell and "Total" not in cell
     dialog = html.split(f'id="breakdown-{rug.id}-2"')[1].split("</dialog>")[0]
     assert "this SKU 33.3%: £1.50" in dialog and "3 items in the parcel" in dialog and "by weight" in dialog
 
@@ -185,7 +264,8 @@ def test_vat_toggle_shows_the_rate_and_figures_the_same_way(logged_in, db, confi
     for i, e in zip(inc, ex):
         assert er.cents(e.postage * D("1.2")) == er.cents(i.postage) and e.revenue * D("1.2") - i.revenue < D("0.05") * e.units
     html = logged_in.get("/reports/ebay/monthly", params={"vat": "ex"}).text
-    assert "£2.45 / order" in html and "£2.92 / order" in html and "£2.94 / order" not in html
+    rates = [c.split("data-point-rate")[1].split(">")[1].split("<")[0] for c in html.split("data-point-postage>")[1:]]
+    assert rates == ["£2.45", "£2.92", "£2.92"]
 
 
 def test_an_order_no_rate_covers_is_its_own_quiet_row(logged_in, db, configured):
@@ -197,7 +277,9 @@ def test_an_order_no_rate_covers_is_its_own_quiet_row(logged_in, db, configured)
     html = logged_in.get("/reports/ebay/monthly").text
     body = html.split('data-sku-row="RUG"')[1].split("</tbody>")[0]
     assert 'data-postage=""' in body and ">—<" in body.split("data-point-postage>")[2][:80] and "amber" not in body and "text-red" not in body
-    assert "No postage rate covers 10.50 kg (order O-2" in html.split(f'id="breakdown-{rug.id}-2"')[1].split("</dialog>")[0]
+    dialog = html.split(f'id="breakdown-{rug.id}-2"')[1].split("</dialog>")[0]
+    assert "No postage rate takes 10.50 kg (order O-2" in dialog
+    assert "Royal Mail · Large parcel (5.00–10.00 kg): 10.50 kg is not below its 10.00 kg maximum" in dialog
 
 
 def test_a_manual_rate_and_back_to_automatic(logged_in, db, configured):
@@ -210,7 +292,7 @@ def test_a_manual_rate_and_back_to_automatic(logged_in, db, configured):
     [row] = er.monthly(db, MONTH, "inc").rows
     assert row.postage_manual and row.total.postage == D("8.00") and by_order(row)["O-1"].manual
     html = logged_in.get("/reports/ebay/monthly").text
-    assert "data-manual" in html and "£8.00 / order" in html and "data-postage-automatic" in html
+    assert "data-manual" in html and ">£8.00<" in html and "data-postage-automatic" in html
     assert db.scalar(select(EbayProductPostage.created_by)) == "Olivia Owner"
     # Back to automatic (by weight), from the same date.
     logged_in.post("/reports/ebay/monthly/postage", data=dict(product_id=rug.id, rate_key="", effective_from=(MONTH + timedelta(days=1)).strftime(FMT),
@@ -239,7 +321,7 @@ def test_an_item_without_weight_counts_as_0_kg_so_a_parcel_without_any_goes_by_t
     assert rug_order.amount == D("4.50") * 4 / 5  # shared by units when an item's weight isn't known
     html = logged_in.get("/reports/ebay/monthly").text
     body = html.split('data-sku-row="PLAIN"')[1].split("</tbody>")[0]
-    assert "£2.94 / order" in body and "amber" not in body and "text-red" not in body
+    assert ">£2.94<" in body and "amber" not in body and "text-red" not in body
     breakdown = html.split(f'id="breakdown-{rug.id}"')[1].split("</dialog>")[0]
     assert "1 item without a weight: counted as 0 kg" in breakdown
 
