@@ -170,17 +170,18 @@ def test_alibaba_link_on_the_order_and_the_shipment(logged_in, db):
 # ---------------------------------------------------------------- freight paid on
 
 
-def test_freight_paid_on_rules(logged_in, db):
+def test_freight_paid_on_rules(logged_in, as_admin, db):
+    # Everyone but super admins: not before the shipment was created, nor the order date.
     order, orange, orange_fr = big_order(db)
     today = local_today()
-    no_date = logged_in.post("/shipments/new", data=_form(order, orange, orange_fr, freight_paid="yes", freight_paid_on=""))
+    no_date = as_admin.post("/shipments/new", data=_form(order, orange, orange_fr, freight_paid="yes", freight_paid_on=""))
     assert no_date.status_code == 400 and "Freight paid on: enter the date" in no_date.text
-    early = logged_in.post("/shipments/new", data=_form(order, orange, orange_fr, freight_paid="yes",
+    early = as_admin.post("/shipments/new", data=_form(order, orange, orange_fr, freight_paid="yes",
                                                         freight_paid_on=(today - timedelta(days=1)).strftime("%d/%m/%Y")))
     assert "can&#39;t be before the shipment was created" in early.text or "can't be before the shipment was created" in early.text
     order.order_date = today + timedelta(days=3)
     db.commit()
-    before_order = logged_in.post("/shipments/new", data=_form(order, orange, orange_fr, freight_paid="yes",
+    before_order = as_admin.post("/shipments/new", data=_form(order, orange, orange_fr, freight_paid="yes",
                                                                freight_paid_on=today.strftime("%d/%m/%Y")))
     assert "before the order date" in before_order.text.replace("&#39;", "'")
     order.order_date = today - timedelta(days=10)
@@ -192,6 +193,24 @@ def test_freight_paid_on_rules(logged_in, db):
     assert f"Paid on {today:%d/%m/%Y}" in page or "Paid on " in page
     form = logged_in.get(f"/shipments/{shipment_id}/edit").text
     assert "data-freight-paid-on" in form and 'id="freight_paid_on"' in form
+
+
+def test_super_admins_may_set_any_past_freight_paid_date_logged_as_an_override(logged_in, db):
+    from app.models import Activity
+    order, orange, orange_fr = big_order(db)
+    today = local_today()
+    order.order_date = today - timedelta(days=5)
+    db.commit()
+    future = logged_in.post("/shipments/new", data=_form(order, orange, orange_fr, freight_paid="yes",
+                                                         freight_paid_on=(today + timedelta(days=1)).strftime("%d/%m/%Y")))
+    assert "can't be in the future" in future.text.replace("&#39;", "'")
+    late = (today - timedelta(days=30)).strftime("%d/%m/%Y")  # before the shipment and the order: a shipment entered late
+    shipment_id = create(logged_in, order, {orange: 60, orange_fr: 40}, freight_paid="yes", freight_paid_on=late)
+    shipment = db.get(Shipment, shipment_id)
+    assert shipment.freight_paid_on == today - timedelta(days=30)
+    [entry] = [a for a in db.scalars(select(Activity).where(Activity.shipment_id == shipment_id)) if "override" in a.message]
+    assert entry.message == (f"{shipment.shipment_number}: freight paid on {late}, before the shipment was created "
+                             f"({today:%d/%m/%Y}) and the order date ({order.order_date:%d/%m/%Y}): super admin override")
 
 
 def test_not_paid_clears_the_date_and_the_change_is_logged(logged_in, db):

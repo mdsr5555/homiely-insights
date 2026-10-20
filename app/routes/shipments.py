@@ -817,16 +817,28 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
     alibaba_url = web_link(header["alibaba_url"]) if "alibaba_url" in header else shipment.alibaba_url
     paid = (header.get("freight_paid") == "yes") if "freight_paid" in header else bool(shipment.freight_paid)
     paid_on = None
+    paid_override = None  # why a super admin's date was allowed (logged below)
     if paid:
         paid_on = (_date(header.get("freight_paid_on", ""), "freight paid on") if "freight_paid_on" in header
                    else shipment.freight_paid_on)
         if paid_on is None:
             raise ShipmentError("Freight paid on: enter the date the freight was paid (DD/MM/YYYY).")
         created = shipment.created_at.date() if shipment.created_at else local_today()
+        early = []
         if paid_on < created:
-            raise ShipmentError(f"Freight paid on can't be before the shipment was created ({dates.fmt(created)}).")
+            early.append(f"the shipment was created ({dates.fmt(created)})")
         if order.order_date and paid_on < order.order_date:
-            raise ShipmentError(f"Freight paid on can't be before the order date ({dates.fmt(order.order_date)}).")
+            early.append(f"the order date ({dates.fmt(order.order_date)})")
+        any_past_date = can(user, "shipments.freight_paid_any_date")
+        if paid_on != shipment.freight_paid_on:
+            # Super admins may set any past date (e.g. a shipment entered late), but not a future
+            # one; everyone else: not before the shipment was created, nor the order date.
+            if early and not any_past_date:
+                raise ShipmentError(f"Freight paid on can't be before {early[0]}.")
+            if any_past_date and paid_on > local_today():
+                raise ShipmentError("Freight paid on can't be in the future.")
+            if early:
+                paid_override = "before " + " and ".join(early)
 
     # All good: write it.
     if is_new:
@@ -845,6 +857,9 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
     shipment.notes = header["notes"].strip() or None
     shipment.alibaba_url = alibaba_url
     shipment.freight_paid, shipment.freight_paid_on = paid, paid_on
+    if paid_override:
+        log(order, "shipment", f"{shipment.shipment_number}: freight paid on {dates.fmt(paid_on)}, {paid_override}: "
+                               "super admin override", user, shipment=shipment)
     written = apply_legs(shipment, order, legs)
     if plan is not None:
         packing.save(shipment, plan, written)

@@ -57,6 +57,8 @@ CATALOGUE: tuple[Permission, ...] = (
     _p("shipments.remove_attachments", "Shipments", "AS", "Remove files attached to shipments"),
     _p("shipments.cancel", "Shipments", "AS", "Cancel shipments"),
     _p("shipments.delete", "Shipments", "S", "Delete shipments"),
+    _p("shipments.freight_paid_any_date", "Shipments", "S",
+       "Set a freight paid date before the shipment was created (any past date, e.g. shipments entered late); logged as an override"),
     _p("returns.view", "Returns", "AS", "See Returns", changes=False),
     _p("reports.pl.view", "Reports", "AS", "See Reports: Amazon Profit & Loss and Product costs, and export them", changes=False),
     _p("product_costs.edit", "Reports", "AS", "Edit, import and bulk-update product costs"),
