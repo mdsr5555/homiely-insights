@@ -359,7 +359,7 @@ def ebay_monthly(request: Request, month: str = "", vat: str = "inc", db: Sessio
     settings = ebay_reports.Settings(db)
     return templates.TemplateResponse(request, "reports_ebay.html", {
         "tab": "monthly", "tabs": EBAY_TABS, "report": report, "months": ebay_reports.month_options(today),
-        "month": chosen, "vat": report.vat, "rates": settings.current_rates(today), "today": today,
+        "month": chosen, "vat": report.vat, "rates": report.rates, "today": today,
         "query": urlencode({"month": chosen.strftime("%Y-%m"), "vat": report.vat}), "fee_source": ebay_reports.fee_source,
         "default_fee": settings.fee_percent(today),
     })
@@ -459,33 +459,25 @@ async def ebay_fee(request: Request, db: Session = Depends(get_db), user: User =
                               "eBay fee % saved: a new version from its date.", "/reports/ebay/settings")
 
 
-def _product(db: Session, form) -> ProductVariant:
+@router.post("/ebay/monthly/save")
+async def ebay_save_report(request: Request, db: Session = Depends(get_db), user: User = Depends(require("reports.ebay.costs"))):
+    """Save this month's report as it is on the page: the product costs and postage entered (for
+    this report only), and its totals then."""
     from app.services import ebay_reports
-    raw = str(form.get("product_id") or "")
-    product = db.get(ProductVariant, int(raw)) if raw.isdigit() else None
-    if product is None:
-        raise ebay_reports.ReportError("That product doesn't exist.")
-    return product
-
-
-@router.post("/ebay/product-cost")
-async def ebay_product_cost(request: Request, db: Session = Depends(get_db), user: User = Depends(require("reports.ebay.costs"))):
-    from app.services import ebay_reports
-    return await _ebay_change(request, db, lambda form: ebay_reports.set_product_cost(db, _product(db, form), form.get("unit_cost"),
-                                                                                    form.get("effective_from"), user),
-                              "Product cost saved.", "/reports/ebay/monthly")
-
-
-@router.post("/ebay/postage")
-async def ebay_product_postage(request: Request, db: Session = Depends(get_db), user: User = Depends(require("reports.ebay.costs"))):
-    from app.services import ebay_reports
-
-    def change(form):
-        raw = str(form.get("rate_key") or "")
-        if not raw.isdigit():
-            raise ebay_reports.ReportError("Choose a postage rate.")
-        ebay_reports.set_product_postage(db, _product(db, form), int(raw), form.get("effective_from"), user)
-    return await _ebay_change(request, db, change, "Postage rate saved for this product.", "/reports/ebay/monthly")
+    form = await request.form()
+    month = ebay_reports.parse_month(str(form.get("month") or ""), local_today())
+    vat = "ex" if form.get("vat") == "ex" else "inc"
+    back = f"/reports/ebay/monthly?{urlencode({'month': month.strftime('%Y-%m'), 'vat': vat})}"
+    try:
+        costs, rates = ebay_reports.read_choices(form)
+        record = ebay_reports.save_report(db, month, vat, costs, rates, user)
+    except ebay_reports.ReportError as exc:
+        db.rollback()
+        flash(request, f"{exc} The report wasn't saved.", "error")
+        return RedirectResponse(back, status_code=303)
+    db.commit()
+    flash(request, f"Report for {month:%B %Y} saved ({record.saved_by}).")
+    return RedirectResponse(back, status_code=303)
 
 
 # Last: "/{channel}" would otherwise catch /reports/product-costs.
