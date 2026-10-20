@@ -374,6 +374,7 @@ class PricePoint:
     per_order: int = 0  # this SKU's units in each of its orders (the parcel size)
     order_cost: Decimal | None = None  # the rate's price per order (parcel), VAT mode applied; None: not known
     shared: bool = False  # its orders' parcels also held other items (the SKU's share by weight is used)
+    product_manual: bool = False  # its postage came from a rate set for the whole product
     shares: list = field(default_factory=list)  # PostageShare per order (Breakdown)
     gaps: list = field(default_factory=list)  # (order, day, kg, reasons) no rate covers
 
@@ -724,6 +725,7 @@ def monthly(db, month: date, vat: str = "inc", costs: dict | None = None) -> Rep
         point.postage += sale.postage
         point.postage_missing += sale.units if sale.missing else 0
         point.postage_manual = point.postage_manual or sale.manual
+        point.product_manual = point.product_manual or sale.product_manual
         point.orders.add(sale.order_ref)
         if sale.pls is not None:
             pls.append((row, point, sale.pls))
@@ -813,6 +815,7 @@ class Sale:
     per_order: int = 0  # this SKU's units in the order
     order_cost: Decimal | None = None  # the parcel's postage (VAT mode applied)
     shared: bool = False  # the parcel held other items too
+    product_manual: bool = False  # the product's rate, set from a date, was used
     shares: list = field(default_factory=list)  # PostageShare (Breakdown)
     gaps: list = field(default_factory=list)  # (order, day, kg, reasons) no rate covers
 
@@ -979,6 +982,7 @@ def _postage(order_ref: str, items: list[ParcelItem], settings: "Settings", vat:
         item.sale.shared = any(i.row is not item.row for i in items)
         if manual == "price row":
             item.sale.manual = True
+        item.sale.product_manual = item.sale.product_manual or manual == "product"
         item.row.postage_rates[rate.label] = item.row.postage_rates.get(rate.label, 0) + item.units
         item.row.postage_carrier.setdefault(rate.label, rate.carrier)
         item.row.postage_manual = item.row.postage_manual or manual == "product"

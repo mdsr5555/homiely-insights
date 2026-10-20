@@ -222,9 +222,7 @@
       <td class="{{ cell }}" data-out="ad">{{ money(t.per_unit(t.ad)) }}</td>
       <td class="{{ cell }}" data-out="ad_spend">{{ money(t.ad) }}</td>
       <td class="{{ cell }}" data-postage>
-        {% set prices = row.postage_prices %}{% if row.points|length > 1 %}{% if row.postage_manual %}<span class="mr-1 text-[10px] uppercase tracking-wide text-slate-400" data-manual>manual</span>{% endif %}<span data-postage-text data-postage-total {% if prices %}title="{{ row.postage_rates.keys()|join(', ') }}"{% endif %}>{{ money(t.postage) if prices and not row.missing_postage else '—' }}</span>
-        {% else %}{% if costs_editor %}<button type="button" class="mr-1.5 text-xs text-emerald-800 underline" data-open-breakdown="postage-{{ p.id }}" data-postage-change>Change</button>{% endif %}{% if row.postage_manual %}<span class="mr-1 text-[10px] uppercase tracking-wide text-slate-400" data-manual>manual</span>{% endif %}{% if prices %}<span title="{{ row.postage_rates.keys()|join(', ') }}" data-postage-text>{% for c in prices %}{{ money(c) }}{{ ' · ' if not loop.last }}{% endfor %}</span>{% if row.missing_postage %}<span class="text-slate-400"> · —</span>{% endif %}
-        {% else %}<span class="text-slate-400" data-postage-text>—</span>{% endif %}{% endif %}</td>
+        {% set prices = row.postage_prices %}<span data-postage-text data-postage-total {% if prices %}title="{{ row.postage_rates.keys()|join(', ') }}"{% endif %}>{{ money(t.postage) if prices and not row.missing_postage else '—' }}</span></td>
       <td class="{{ cell }}" data-out="unit_cost">{{ money(unit_cost) if row.complete else '–' }}{% if row.points|length > 1 %}<span class="{{ note }}" data-avg>average</span>{% endif %}</td>
       <td class="{{ cell }}" data-out="price">{{ money(t.price) }}{% if row.points|length > 1 %}<span class="{{ note }}" data-avg>average</span>{% endif %}</td>
       <td class="{{ cell }}" data-out="profit">{{ signed(t.price - unit_cost) if row.complete else '–' }}</td>
@@ -245,7 +243,7 @@
       <td class="{{ cell }} bg-slate-50/60" data-out="fee">{{ money(point.per_unit(point.fee)) }}</td>
       <td class="{{ cell }} bg-slate-50/60" data-out="ad">{{ money(point.per_unit(point.ad)) }}</td>
       <td class="{{ cell }} bg-slate-50/60" data-out="ad_spend">{{ money(point.ad) }}</td>
-      <td class="{{ cell }} bg-slate-50/60" data-point-postage>{% if costs_editor %}<button type="button" class="mr-1.5 text-xs text-emerald-800 underline" data-open-breakdown="postage-{{ p.id }}-{{ loop.index }}" data-price-postage-change>Change</button>{% endif %}{% if point.postage_manual %}<span class="mr-1 text-[10px] uppercase tracking-wide text-slate-400" data-manual>manual</span>{% endif %}{% if point.shared and not point.postage_missing %}<span class="mr-1 text-[10px] uppercase tracking-wide text-slate-400" data-shared title="The parcel held other products too: this SKU's share (by weight) is used in the figures">shared</span>{% endif %}{% if point.postage_missing %}<span class="text-slate-400" data-point-rate>—</span>{% else %}<span data-point-rate title="{{ point.rate_label }} · {{ money(point.order_cost) }} per order">{{ money(point.order_cost) }}</span>{% endif %}</td>
+      <td class="{{ cell }} bg-slate-50/60" data-point-postage>{% if costs_editor %}<button type="button" class="mr-1.5 text-xs text-emerald-800 underline" data-open-breakdown="postage-{{ p.id }}-{{ loop.index }}" data-price-postage-change>Change</button>{% endif %}{% if point.postage_manual or point.product_manual %}<span class="mr-1 text-[10px] uppercase tracking-wide text-slate-400" data-manual title="{{ 'Set for this price with Change' if point.postage_manual else 'Set for the whole product from a date (see Change)' }}">manual</span>{% endif %}{% if point.shared and not point.postage_missing %}<span class="mr-1 text-[10px] uppercase tracking-wide text-slate-400" data-shared title="The parcel held other products too: this SKU's share (by weight) is used in the figures">shared</span>{% endif %}{% if point.postage_missing %}<span class="text-slate-400" data-point-rate>—</span>{% else %}<span data-point-rate title="{{ point.rate_label }} · {{ money(point.order_cost) }} per order">{{ money(point.order_cost) }}</span>{% endif %}</td>
       <td class="{{ cell }} bg-slate-50/60" data-out="unit_cost">{{ money(pc) if row.complete else '–' }}</td>
       <td class="{{ cell }} bg-slate-50/60" data-out="price">{{ money(point.price) }}</td>
       <td class="{{ cell }} bg-slate-50/60" data-out="profit">{{ signed(point.price - pc) if row.complete else '–' }}</td>
@@ -349,7 +347,7 @@
   </div>
 </dialog>
 {% endfor %}
-{% if costs_editor %}{% for point in row.sorted_points %}{% set chosen = price_overrides.get((p.id, point.gross)) %}
+{% if costs_editor %}{% set override = settings.override(p.id, month_end) %}{% for point in row.sorted_points %}{% set chosen = price_overrides.get((p.id, point.gross)) %}
 <dialog id="postage-{{ p.id }}-{{ loop.index }}" class="rounded-xl border border-slate-200 p-0 w-[min(26rem,calc(100vw-2rem))] backdrop:bg-slate-900/40" data-price-postage-dialog>
   <div class="p-4 text-sm grid gap-3">
     <div class="flex items-start justify-between gap-3"><h2 class="font-semibold break-all">Postage for {{ p.master_sku }} at £{{ '{:,.2f}'.format(point.gross) }}</h2>
@@ -370,34 +368,16 @@
       <button class="rounded-lg border border-slate-300 px-3 h-8 text-sm">Back to automatic</button>
       <span class="block mt-1 text-xs text-slate-500">Changed by {{ chosen.created_by }}, {{ chosen.created_at|localtime }}.</span>
     </form>{% endif %}
-  </div>
-</dialog>
-{% endfor %}{% endif %}
-{% if costs_editor %}{% set override = settings.override(p.id, month_end) %}
-<dialog id="postage-{{ p.id }}" class="rounded-xl border border-slate-200 p-0 w-[min(26rem,calc(100vw-2rem))] backdrop:bg-slate-900/40" data-postage-dialog>
-  <div class="p-4 text-sm grid gap-3">
-    <div class="flex items-start justify-between gap-3"><h2 class="font-semibold break-all">Postage for {{ p.master_sku }}</h2>
-      <form method="dialog"><button class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" aria-label="Close">✕</button></form></div>
-    <p class="text-xs text-slate-500">Automatic: worked out per order from the parcel's weight. Choose a rate to use it for this product's orders instead, from a date.</p>
-    <form method="post" action="/reports/ebay/monthly/postage" class="grid gap-2" data-postage-override>
+    {% if override %}{% set fixed = settings.rate(override.rate_key, month_end) %}<form method="post" action="/reports/ebay/monthly/postage" class="border-t border-slate-100 pt-3 grid gap-1" data-postage-automatic>
+      <p class="text-xs text-slate-600">Set for the whole product: {{ fixed.label if fixed else 'a rate' }}{{ ' · ' ~ money(fixed.price) if fixed }}, from {{ override.effective_from|shortdate }} ({{ override.created_by }}). It's used for all its orders since then instead of working postage out by weight{{ ', unless a price has its own rate' }}.</p>
       <input type="hidden" name="product_id" value="{{ p.id }}"><input type="hidden" name="month" value="{{ month.strftime('%Y-%m') }}"><input type="hidden" name="vat" value="{{ vat }}">
-      <label class="block"><span class="block text-xs font-medium text-slate-600 mb-1">Rate</span>
-        <select name="rate_key" required class="block w-full h-9 rounded-lg border border-slate-300 bg-white px-2 text-sm">
-          {% for r in rates %}<option value="{{ r.rate_key }}" {{ 'selected' if override and override.rate_key == r.rate_key }}>{{ r.label }} · {{ money(r.price) }}</option>{% endfor %}
-        </select></label>
-      <label class="block"><span class="block text-xs font-medium text-slate-600 mb-1">From</span>
-        <input name="effective_from" value="{{ month.strftime('%d/%m/%Y') }}" inputmode="numeric" class="block w-full h-9 rounded-lg border border-slate-300 bg-white px-2 text-sm"></label>
-      <button class="justify-self-start rounded-lg bg-emerald-600 text-white px-3 h-9 text-sm">Use this rate</button>
-    </form>
-    {% if override %}<form method="post" action="/reports/ebay/monthly/postage" class="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3" data-postage-automatic>
-      <input type="hidden" name="product_id" value="{{ p.id }}"><input type="hidden" name="month" value="{{ month.strftime('%Y-%m') }}"><input type="hidden" name="vat" value="{{ vat }}"><input type="hidden" name="rate_key" value="">
-      <input name="effective_from" value="{{ month.strftime('%d/%m/%Y') }}" aria-label="Back to automatic from" class="w-28 h-8 rounded-lg border border-slate-300 bg-white px-2 text-sm">
-      <button class="rounded-lg border border-slate-300 px-3 h-8 text-sm">Back to automatic</button>
-      <span class="basis-full text-xs text-slate-500">Now: {{ override.created_by }} chose it from {{ override.effective_from|shortdate }}.</span>
+      <input type="hidden" name="rate_key" value=""><input type="hidden" name="effective_from" value="{{ override.effective_from.strftime('%d/%m/%Y') }}">
+      <button class="justify-self-start rounded-lg border border-slate-300 px-3 h-8 text-sm">Back to automatic for the whole product</button>
     </form>{% endif %}
   </div>
 </dialog>
-{% endif %}
+{% endfor %}{% endif %}
+
 <dialog id="breakdown-{{ p.id }}" class="rounded-xl border border-slate-200 p-0 w-[min(42rem,calc(100vw-2rem))] backdrop:bg-slate-900/40" data-breakdown>
   <div class="p-4 sm:p-5 text-sm">
     <div class="flex items-start justify-between gap-3 mb-3"><h2 class="text-lg font-semibold break-all">{{ p.master_sku }} · {{ month.strftime('%B %Y') }}</h2>
