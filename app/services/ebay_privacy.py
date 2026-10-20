@@ -3,7 +3,8 @@
 Our production keyset is exempt from eBay's account deletion notifications because we don't
 persist eBay buyer data. So an order from the Fulfillment API is cut down to a whitelist the
 moment it arrives (before it's imported, logged or stored): SKU, quantity, price, date, the
-order and line references, the variation's specifics (e.g. Colour: Red), plus the status and refund amounts sales totals need. The buyer
+order and line references, the variation's specifics (e.g. Colour: Red), plus the status and refund amounts sales totals need,
+and each line's discount (multi-buy or promotion: the discounted cost and the discount amounts only). The buyer
 (username, name, addresses, email, phone, tax IDs), shipping instructions and checkout notes are
 dropped. tests/test_ebay_privacy.py fails if any buyer field ever reaches the database or logs.
 """
@@ -57,6 +58,11 @@ def strip_order(order: dict) -> dict:
         entry = {k: line[k] for k in LINE_KEYS if k in line}
         if "lineItemCost" in line:
             entry["lineItemCost"] = _amount(line["lineItemCost"])
+        if "discountedLineItemCost" in line:  # after a multi-buy / promotion discount
+            entry["discountedLineItemCost"] = _amount(line["discountedLineItemCost"])
+        if isinstance(line.get("appliedPromotions"), list):  # the discount amounts only
+            entry["appliedPromotions"] = [{"discountAmount": _amount(p.get("discountAmount"))}
+                                          for p in line["appliedPromotions"] if isinstance(p, dict)]
         if "refunds" in line:
             entry["refunds"] = _refunds(line["refunds"])
         if isinstance(line.get("variationAspects"), list):

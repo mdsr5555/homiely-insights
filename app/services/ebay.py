@@ -473,6 +473,20 @@ def adopt_placeholders(db, variation):
     db.flush()
 
 
+def line_discount(data_line, price):
+    """A line's multi-buy / promotion discount (e.g. 2 x £13.49 sold for 2 x £13.22: £0.54):
+    lineItemCost less discountedLineItemCost, else the promotions' discount amounts; 0 if none."""
+    try:
+        discounted=(data_line.get('discountedLineItemCost') or {}).get('value')
+        if discounted not in (None,'') and price is not None:
+            return max(Decimal('0'),price-Decimal(str(discounted)))
+        total=sum((Decimal(str((p.get('discountAmount') or {}).get('value') or '0')) for p in data_line.get('appliedPromotions') or []
+                   if isinstance(p,dict)),Decimal('0'))
+        return max(Decimal('0'),total)
+    except (InvalidOperation,TypeError,AttributeError):
+        return Decimal('0')
+
+
 def import_order(db, account, data):
     data=strip_order(data)  # never keep eBay buyer data, whatever the caller passed
     order=db.scalar(select(EbayOrder).where(EbayOrder.account_id==account.id,EbayOrder.order_id==data['orderId']))
@@ -512,6 +526,7 @@ def import_order(db, account, data):
         try:line.price=Decimal(cost['value']) if cost.get('value') not in (None,'') else None
         except (InvalidOperation,TypeError):line.price=None
         line.currency=(cost.get('currency') or '')[:3] or None
+        line.discount=line_discount(data_line,line.price)
         signature=hashlib.sha256(json.dumps([data_line['quantity'],order.status,order.cancellation_status,data_line.get('refunds'),data.get('paymentSummary',{}).get('refunds')],sort_keys=True).encode()).hexdigest()
         reconciled=line.reconciled_signature==signature and signature is not None
         previous=(line.cancelled,line.refunded,line.net)
