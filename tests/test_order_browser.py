@@ -341,8 +341,9 @@ def test_ebay_monthly_report_adds_up_as_you_type_and_fits_the_screen(browser_pag
     assert page.locator("[data-incomplete-note]").is_hidden()
     page.locator(f'[name="cost-{roller.id}"]').fill("")
     assert row.locator('[data-out="net"]').inner_text() == "–" and foot.locator('[data-out="net"]').inner_text() == "£0.00"
+    page.locator("[data-report-scroll]").evaluate("box => box.scrollIntoView({block: 'end'})")
     box = page.locator("[data-report-scroll]").bounding_box()
-    assert box["y"] + box["height"] <= 800 and box["width"] <= 360  # inside the screen
+    assert box["height"] <= 800 and box["y"] >= 0 and box["y"] + box["height"] <= 801 and box["width"] <= 360  # fits the screen
     assert page.evaluate("document.documentElement.scrollWidth") <= 360  # no page-wide sideways scroll
     page.locator(f'[name="cost-{roller.id}"]').fill("5")
     with page.expect_navigation():

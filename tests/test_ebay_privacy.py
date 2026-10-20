@@ -112,6 +112,15 @@ def test_ebay_tables_have_only_reviewed_columns():
         "ebay_orders": {"id", "account_id", "order_id", "order_date", "status", "cancellation_status", "updated_at"},
         "ebay_order_lines": {"id", "order_id", "line_id", "marketplace", "variation_id", "quantity", "cancelled", "refunded",
                              "net", "price", "discount", "currency", "ambiguous", "evidence_signature", "reconciled_signature", "synced_at"},
+        # Promoted Listings (Marketing API): campaign settings, eBay's report lines (eBay's IDs and
+        # amounts: no buyer details exist in them), each month's read status, and the call log.
+        "ebay_ad_campaigns": {"id", "account_id", "campaign_ref", "name", "funding_model", "status", "marketplace",
+                              "bid_percentage", "daily_budget", "budget_currency", "start_date", "end_date", "fetched_at"},
+        "ebay_ad_months": {"id", "account_id", "month", "status", "final", "fetched_at", "cps_source", "cps_total", "cpc_total",
+                           "pending_tasks", "error"},
+        "ebay_ad_spend": {"id", "account_id", "month", "funding_model", "campaign_ref", "listing_ref", "transaction_ref", "sale_type",
+                          "ad_fee", "sale_amount", "quantity", "clicks", "impressions"},
+        "ebay_api_calls": {"id", "api", "called_at"},
         # A saved Monthly report: the month, the costs and postage typed in, totals and who saved it.
         "ebay_saved_reports": {"id", "month", "vat", "data", "totals", "saved_by", "saved_at"},
         "ebay_sync_runs": {"id", "account_id", "kind", "status", "started_at", "finished_at", "records", "error",
