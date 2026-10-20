@@ -1698,9 +1698,9 @@ admins type product costs, choose postage and save the report.
   listed at £13.49 sold at £13.22 each, a row of its own "£13.22 × 2 units"). The fee % is
   worked out on that price too.
 - **One row per master SKU**, which opens (the arrow) into sub-rows: orders sharing the selling
-  price, the units per order (parcel size) and the postage rate share one, e.g. "£13.57 × 4 units ·
-  4 orders · 1 per order" (Evri £2.94) and "£13.57 × 6 units · 2 orders · 3 per order" (Tracked 48
-  £3.50). The SKU's row has the totals and the weighted average price. Each sub-row's
+  price, the units per order (parcel size) and the postage rate share one, e.g. "£13.57 × 4 units"
+  with "4 orders · 1 per order" underneath (Evri £2.94), and "£13.57 × 6 units", "2 orders · 3 per
+  order" (Tracked 48 £3.50). The SKU's row has the totals and the weighted average price. Each sub-row's
   **Breakdown** lists its orders (date, units, parcel weight, band, carrier, rate, per-unit share)
   and how its cost per item and profit are worked out.
 - **Columns**: picture and SKU, product cost, eBay fee, ad cost per unit, postage, total cost per
@@ -1712,7 +1712,9 @@ admins type product costs, choose postage and save the report.
   Product costs** valid on its date, else the product's first known cost (when every cost is
   dated after the sale). Change it if you like.
   What you type is for this report only: it isn't saved as the product's cost.
-- **Postage, worked out per order**: each eBay order is one parcel. Its weight = units × each
+- **Postage, worked out per order**: each eBay order is one parcel (its weight to 2 decimals; a
+  rate's weight band and maximum size are always its latest, so bands set up today also sort
+  earlier sales, while the price is the one valid on the sale's date). Its weight = units × each
   master product's **package weight** (Edit product → Package; the product's own weight when it
   has no package weight), for every item in the order (several SKUs: one parcel). An item
   without any weight (e.g. an unlinked eBay listing) counts as 0 kg, so a parcel with no known
@@ -1723,8 +1725,8 @@ admins type product costs, choose postage and save the report.
   Royal Mail Tracked 48 (1–2 kg); 4 rugs (2.00 kg) → Evri medium parcel (2–5 kg). The parcel's
   postage is shared by the items' weight; a SKU's postage per unit is its share over the month ÷
   its units, and each price row uses its own orders' postage (the same for every order in it).
-- **The Postage column** shows the parcel's rate as set in Settings, per order (e.g. "£3.50 / order ·
-  Royal Mail · Tracked 48") and the sub-row's postage total (orders × rate). The figures divide it
+- **The Postage column** shows just the parcel's price as set in Settings (e.g. £3.50; point at it
+  for the carrier and service, the Breakdown has the details). The figures divide it
   by the units in the order (cost / item, profit, total cost, net). An order holding other SKUs
   shows the full rate tagged "shared"; the SKU's share of it, by weight, is used. The SKU's row
   shows the rates its orders used (e.g. "£2.94 · £3.50") and its total postage; the totals row the

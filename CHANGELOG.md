@@ -55,11 +55,11 @@
   - **Change** next to the postage of each price row too (that price row only, this month;
     migration 0059), and **Ad spend with no sales** as a grid at the bottom, closed by default.
   - Sub-rows group orders sharing the selling price, the units per order (parcel size) and the
-    postage rate, e.g. "£13.57 × 6 units · 2 orders · 3 per order". An order no rate covers is its
-    own quiet "—" row; the price's other rows keep their figures.
-  - The Postage column shows the parcel's rate as set in Settings, per order ("£3.50 / order ·
-    Royal Mail · Tracked 48"), with the sub-row's postage total (orders × rate); never a per-unit
-    figure. Cost / item, profit, total cost and net still use it divided by the units in the order.
+    postage rate: "£13.57 × 6 units", with "2 orders · 3 per order" underneath in small grey text.
+    An order no rate covers is its own quiet "—" row; the price's other rows keep their figures.
+  - The Postage column shows just the parcel's price as set in Settings (e.g. £3.75) and Change;
+    the carrier and service are its tooltip, the details are in the Breakdown. Never a per-unit
+    figure: cost / item, profit, total cost and net use it divided by the units in the order.
     Parent rows show the rates used ("£2.94 · £3.50") and the total postage; the totals row the
     total postage. An order with other SKUs shows the full rate tagged "shared"; the SKU's share
     (by weight) is used in the figures. Exports get a Postage rate column.
@@ -67,6 +67,12 @@
     per-unit share) and how cost per item and profit are worked out (live with the product cost).
   - Settings: rates get a minimum weight (the band is min–max); overlapping or gapped bands are
     listed there only. Migration 0058.
+  - Fix: a 2.00 kg parcel (4 × 0.50 kg rugs) showed no postage. Bands set up in Settings start
+    from their effective date (today), so earlier sales still went by the old versions without
+    them. A rate's weight band and maximum size now always come from its latest version (the price
+    still from the version valid on the sale's date). Parcel weights are exact decimals rounded to
+    2 decimals before matching (min included, max excluded); a maximum size of 0 or blank means
+    no size limit. When no rate takes a parcel, the Breakdown says why for each rate.
 - **Master products: weights and sizes to 2 decimals** (1.99 kg, 23.50 cm, never 1.9900): saved
   rounded, inputs in steps of 0.01, stored values rounded by migration 0058.
 - **eBay Monthly report: real advertising cost per unit** from eBay's Promoted Listings reports
