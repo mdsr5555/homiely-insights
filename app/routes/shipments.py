@@ -582,32 +582,16 @@ def _packing(raw: dict, raw_legs: list[dict], order: PurchaseOrder, shipment: Sh
     """The posted packing list, checked (packing.check). Raises ShipmentError."""
     sku_ids = {line.sku_id for line in order.lines}
     names = {line.sku_id: line.display_sku for line in order.lines}
-    saved = {f"t{t.id}": t for t in shipment.carton_types if t.id is not None}
-    types = []
-    for n, row in enumerate(raw["types"]):
-        if not any(v for k, v in row.items() if k not in ("key", "id", "mix")) and not row.get("mix"):
-            continue  # an empty row
-        name = f"Carton type {packing.letter(len(types))}"
-        size = [_decimal(row[k], f"{name}: carton {k}", maximum=10**4) for k in ("length", "width", "height")]
-        weight = _decimal(row["weight"], f"{name}: gross weight per carton", maximum=10**4)
-        type_id = int(row["id"]) if row["id"].isdigit() and f"t{row['id']}" in saved else None
-        mixed = row["sku"] == "mixed"
-        mix = []
-        for item in row.get("mix", []) if mixed else []:
-            if not item["sku"].isdigit():
-                raise ShipmentError(f"{name}: choose the SKU of each line in the mixed carton.")
-            mix.append((int(item["sku"]), _int(item["qty"], f"{name}: units per carton of a mixed SKU") or 0))
-        if mixed and not mix:
-            raise ShipmentError(f"{name}: add the SKUs in the mixed carton (+ Add SKU).")
-        types.append(packing.TypeInput(
-            key=row["key"] or f"row{n}", sku_id=int(row["sku"]) if row["sku"].isdigit() else 0, mix=mix,
-            length=size[0].quantize(Decimal("0.1"), rounding=ROUND_HALF_UP) if size[0] is not None else None,
-            width=size[1].quantize(Decimal("0.1"), rounding=ROUND_HALF_UP) if size[1] is not None else None,
-            height=size[2].quantize(Decimal("0.1"), rounding=ROUND_HALF_UP) if size[2] is not None else None,
-            weight_kg=packing.kg(weight) if weight is not None else None,
-            cartons=_int(row["cartons"], f"{name}: number of cartons") or 0,
-            units_per_carton=0 if mixed else (_int(row["upc"], f"{name}: units per carton") or 0),
-            type_id=type_id, position=len(types)))
+    saved_ids = {t.id for t in shipment.carton_types if t.id is not None}
+    # Each posted row's own key, before a saved type's becomes "t<id>" (so destinations follow it).
+    posted_keys = [row["key"] for row in raw["types"]
+                   if any(v for k, v in row.items() if k not in ("key", "id", "mix")) or row.get("mix")]
+    try:
+        types = packing.parse_types(raw["types"], saved_ids)
+    except packing.PackingError as exc:
+        raise ShipmentError(str(exc)) from exc
+    for t, key in zip(types, posted_keys):
+        t.key = key or t.key
     ship = {}
     for sku, text in raw["ship"].items():
         if not sku.isdigit() or int(sku) not in sku_ids:

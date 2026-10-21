@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_shipment_leg.html" import leg_card, received_leg, content_row %}
+{% from "_carton_types.html" import type_row, mix_row %}
 {% from "_icons.html" import icon %}
 {% from "_dates.html" import date_input %}
 {% block title %}{{ shipment.shipment_number if shipment else 'New shipment' }} · Homiely Insights{% endblock %}
@@ -14,60 +15,6 @@
 {% set grid = "grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4" %}
 {% set heading = "text-lg font-semibold mb-3" %}
 {% set add_button = "inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm text-emerald-700 hover:bg-emerald-50" %}
-{# One carton type of the packing list. SKU: one of the order's, or "Mixed SKUs" (then a small
-   list of SKU + units in one carton replaces Units / carton). #}
-{% macro type_row(t, sku_rows, small) %}
-{% set row_label = "block h-4 leading-4 text-xs text-slate-500" %}
-{% set mixed = t.sku == 'mixed' %}
-<div class="rounded-lg border border-slate-200 p-3 min-w-0" data-type-row>
-  <input type="hidden" name="ct-key" value="{{ t.key }}" data-type-key><input type="hidden" name="ct-id" value="{{ t.id }}">
-  <div class="grid grid-cols-6 sm:grid-cols-12 gap-x-2 gap-y-2 items-start">
-    <div class="col-span-6 sm:col-span-12 lg:hidden flex items-center gap-2 min-w-0"><span class="font-semibold text-sm text-emerald-800" data-type-letter>?</span><span class="text-xs text-slate-500 truncate" data-type-label-short></span></div>
-    <label class="col-span-6 sm:col-span-4 lg:col-span-3 block min-w-0"><span class="{{ row_label }}"><span class="hidden lg:inline font-semibold text-emerald-800" data-type-letter-wide></span> SKU</span>
-      <select name="ct-sku" required data-type="sku" class="{{ small }}">
-        {% if sku_rows|length != 1 %}<option value="">Choose a SKU</option>{% endif %}
-        {% for row in sku_rows %}<option value="{{ row.sku.id }}" {{ 'selected' if t.sku == row.sku.id|string or (sku_rows|length == 1 and not mixed) }}>{{ row.sku.display_sku }}</option>{% endfor %}
-        {% if sku_rows|length > 1 %}<option value="mixed" {{ 'selected' if mixed }}>Mixed SKUs</option>{% endif %}
-      </select></label>
-    {% for key, text, attrs in [('length', 'L (cm)', 'min="0.1" step="0.1" inputmode="decimal"'), ('width', 'W (cm)', 'min="0.1" step="0.1" inputmode="decimal"'),
-        ('height', 'H (cm)', 'min="0.1" step="0.1" inputmode="decimal"')] %}
-    <label class="col-span-2 sm:col-span-2 lg:col-span-1 block min-w-0"><span class="{{ row_label }}">{{ text }}</span>
-      <input name="ct-{{ key }}" value="{{ t[key] }}" type="number" {{ attrs|safe }} required data-type="{{ key }}" class="{{ small }}"></label>
-    {% endfor %}
-    <label class="col-span-2 sm:col-span-2 lg:col-span-1 block min-w-0"><span class="{{ row_label }}">kg / carton</span>
-      <input name="ct-weight" value="{{ t.weight }}" type="number" min="0.01" step="0.01" inputmode="decimal" required data-type="weight" class="{{ small }}"></label>
-    <label class="col-span-2 sm:col-span-2 lg:col-span-1 block min-w-0"><span class="{{ row_label }}">Cartons</span>
-      <input name="ct-cartons" value="{{ t.cartons }}" type="number" min="1" step="1" inputmode="numeric" required data-type="cartons" class="{{ small }}"></label>
-    <label class="col-span-2 sm:col-span-2 lg:col-span-2 block min-w-0" data-upc-field {{ 'hidden' if mixed }}><span class="{{ row_label }}">Units / carton</span>
-      <input name="ct-upc" value="{{ t.upc }}" type="number" min="1" step="1" inputmode="numeric" {{ 'required' if not mixed else 'disabled' }} data-type="upc" class="{{ small }}"></label>
-    <div class="col-span-2 sm:col-span-2 lg:col-span-1 min-w-0"><span class="{{ row_label }}">Units</span>
-      <output class="mt-0.5 h-10 flex items-center justify-end rounded-lg bg-slate-50 border border-transparent px-2 text-base sm:text-sm tabular-nums" data-type-units>0</output></div>
-    <div class="col-span-6 sm:col-span-12 lg:col-span-1 flex lg:block justify-end"><span class="hidden lg:block h-4" aria-hidden="true"></span>
-      <button type="button" data-remove-type class="mt-0.5 inline-flex items-center justify-center rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-700" title="Remove this carton type" aria-label="Remove this carton type">{{ icon('x', 'w-4 h-4') }}</button></div>
-  </div>
-  {# A mixed carton: what one carton holds. #}
-  <div class="mt-3 rounded-lg bg-slate-50 p-3 grid gap-2" data-mix {{ 'hidden' if not mixed }}>
-    <p class="text-xs text-slate-500">In one mixed carton:</p>
-    <div class="grid gap-2" data-mix-rows>
-      {% for item in (t.mix or [{'sku': '', 'qty': ''}, {'sku': '', 'qty': ''}]) %}{{ mix_row(t.key, item, sku_rows, small, mixed) }}{% endfor %}
-    </div>
-    <div><button type="button" data-add-mix class="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-emerald-700 hover:bg-emerald-50">{{ icon('plus', 'w-3.5 h-3.5') }} Add SKU</button></div>
-  </div>
-</div>
-{% endmacro %}
-{% macro mix_row(key, item, sku_rows, small, enabled=true) %}
-<div class="grid grid-cols-[minmax(0,1fr)_6rem_2.25rem] gap-2 items-center" data-mix-row>
-  <label class="block min-w-0"><span class="sr-only">SKU in the mixed carton</span>
-    <select name="ctmix-{{ key }}-sku" {{ 'required' if enabled else 'disabled' }} data-mix-sku class="{{ small }} !mt-0">
-      <option value="">Choose a SKU</option>
-      {% for row in sku_rows %}<option value="{{ row.sku.id }}" {{ 'selected' if item.sku == row.sku.id|string }}>{{ row.sku.display_sku }}</option>{% endfor %}
-    </select></label>
-  <label class="block min-w-0"><span class="sr-only">Units of it in one carton</span>
-    <input name="ctmix-{{ key }}-qty" value="{{ item.qty }}" type="number" min="1" step="1" inputmode="numeric" placeholder="Units" {{ 'required' if enabled else 'disabled' }} data-mix-qty class="{{ small }} !mt-0 text-right"></label>
-  <button type="button" data-remove-mix class="inline-flex items-center justify-center rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-700" title="Remove this SKU" aria-label="Remove this SKU">{{ icon('x', 'w-4 h-4') }}</button>
-</div>
-{% endmacro %}
-
 <a href="{{ '/shipments/' ~ shipment.id if shipment else '/shipments' }}" class="text-sm text-slate-500 hover:underline">← {{ shipment.shipment_number if shipment else 'Shipments' }}</a>
 <h1 class="text-2xl font-semibold mt-2 mb-4">{{ 'Edit ' ~ shipment.shipment_number if shipment else 'New shipment' }}</h1>
 

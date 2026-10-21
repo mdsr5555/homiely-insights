@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Mapping, Sequence
 
-from app.models import ShipmentCartonItem, ShipmentCartonType, ShipmentLegContent
+from app.models import CartonTypeMixin, ShipmentCartonItem, ShipmentCartonType, ShipmentLegContent
 from app.services.orders import plain_number
 
 MAX_TYPES = 26 * 2
@@ -97,6 +97,63 @@ class Packing:
     legs: list[list[Allocation]] = field(default_factory=list)  # per posted (not received) destination
 
 
+def parse_types(rows: Sequence[dict], saved_ids: set[int]) -> list[TypeInput]:
+    """The posted carton types (raw text: key, id, sku, length, width, height, weight, cartons,
+    upc and, for a mixed carton, mix [{sku, qty}]); empty rows are skipped. Raises PackingError,
+    or OrderError for a number that isn't one. A saved type keeps its key ("t<id>")."""
+    from app.services.orders import _decimal, _int
+
+    types = []
+    for n, row in enumerate(rows):
+        if not any(v for k, v in row.items() if k not in ("key", "id", "mix")) and not row.get("mix"):
+            continue  # an empty row
+        name = f"Carton type {letter(len(types))}"
+        size = [_decimal(row[k], f"{name}: carton {k}", maximum=10**4) for k in ("length", "width", "height")]
+        weight = _decimal(row["weight"], f"{name}: gross weight per carton", maximum=10**4)
+        type_id = int(row["id"]) if row["id"].isdigit() and int(row["id"]) in saved_ids else None
+        mixed = row["sku"] == "mixed"
+        mix = []
+        for item in row.get("mix", []) if mixed else []:
+            if not item["sku"].isdigit():
+                raise PackingError(f"{name}: choose the SKU of each line in the mixed carton.")
+            mix.append((int(item["sku"]), _int(item["qty"], f"{name}: units per carton of a mixed SKU") or 0))
+        if mixed and not mix:
+            raise PackingError(f"{name}: add the SKUs in the mixed carton (+ Add SKU).")
+        tenth = lambda v: v.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP) if v is not None else None  # noqa: E731
+        types.append(TypeInput(
+            key=f"t{type_id}" if type_id else (row["key"] or f"row{n}"), sku_id=int(row["sku"]) if row["sku"].isdigit() else 0, mix=mix,
+            length=tenth(size[0]), width=tenth(size[1]), height=tenth(size[2]),
+            weight_kg=kg(weight) if weight is not None else None,
+            cartons=_int(row["cartons"], f"{name}: number of cartons") or 0,
+            units_per_carton=0 if mixed else (_int(row["upc"], f"{name}: units per carton") or 0),
+            type_id=type_id, position=len(types)))
+    return types
+
+
+def read_types(form: Mapping[str, list[str]]) -> list[dict]:
+    """The posted carton types as raw text (ct-<field> lists, ctmix-<key>-sku / -qty for a mixed
+    carton), also used to show the form again after a mistake."""
+    fields = ("key", "id", "sku", "length", "width", "height", "weight", "cartons", "upc")
+    columns = {name: form.get(f"ct-{name}") or [] for name in fields}
+    rows = [{name: (values[n] if n < len(values) else "").strip() for name, values in columns.items()}
+            for n in range(len(columns["key"]))]
+    for row in rows:
+        skus, qtys = form.get(f"ctmix-{row['key']}-sku") or [], form.get(f"ctmix-{row['key']}-qty") or []
+        row["mix"] = [{"sku": skus[n].strip(), "qty": (qtys[n] if n < len(qtys) else "").strip()}
+                      for n in range(len(skus)) if skus[n].strip() or (n < len(qtys) and qtys[n].strip())]
+    return rows
+
+
+def type_rows(saved: Sequence) -> list[dict]:
+    """Saved carton types as the form's raw rows (key "t<id>")."""
+    def text(value) -> str:
+        return plain_number(Decimal(value)) if value not in (None, "") else ""
+    return [{"key": f"t{t.id}", "id": str(t.id), "sku": "mixed" if t.items else str(t.sku_id or ""),
+             "length": text(t.length_cm), "width": text(t.width_cm), "height": text(t.height_cm),
+             "weight": f"{kg(t.weight_kg):.2f}", "cartons": str(t.cartons), "upc": "" if t.items else str(t.units_per_carton or ""),
+             "mix": [{"sku": str(i.sku_id), "qty": str(i.units)} for i in t.items]} for t in saved]
+
+
 def check(packing: Packing, names: Mapping[int, str], sku_ids: set[int], fixed: Mapping[str, int] | None = None,
           locked: Mapping[str, tuple] | None = None) -> None:
     """All the packing list's rules (see the module docstring), or PackingError with what's
@@ -165,7 +222,7 @@ def check(packing: Packing, names: Mapping[int, str], sku_ids: set[int], fixed: 
 
 def _shape(t) -> tuple:
     """What can't change on a type used by a received destination."""
-    if isinstance(t, ShipmentCartonType):
+    if isinstance(t, CartonTypeMixin):  # a saved carton type (a shipment's or a DDP order's)
         return (tuple((sku.id, n) for sku, n in t.per_carton), Decimal(t.length_cm), Decimal(t.width_cm), Decimal(t.height_cm), kg(t.weight_kg))
     return (tuple(t.per_carton), Decimal(t.length), Decimal(t.width), Decimal(t.height), kg(t.weight_kg))
 
