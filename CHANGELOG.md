@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **DDP orders: carton details required**, as on shipments (carton types: SKU or mixed, L × W ×
+  H, gross kg, units per carton, cartons; each delivery destination takes cartons of them), so
+  every unit is on a destination. Save lists what's missing; the server refuses it too. Older DDP
+  orders saved without them show their units and need the carton details on their next save.
+- **Stock tab: Amazon France stock**: Amazon France's FBA stock is now synced (with Amazon UK's;
+  `SALES_MARKETPLACES`) and each card shows it in its own **Amazon France** block (Avail, Resv,
+  Inbound, Unfulf.) when the product has an Amazon France link; then **Our stock (all
+  marketplaces)**: Storage, Transit, Production. Not linked: no France boxes. Forecasts, status
+  and reorder suggestions stay Amazon UK only.
 - **eBay Monthly report: instant VAT switch**: the other VAT view (Including / Excluding VAT) is
   fetched quietly once the page shows, so choosing it swaps at once, and switching back too (kept
   2 minutes; otherwise it's worked out as before). Filters can opt in with `data-prefetch`.

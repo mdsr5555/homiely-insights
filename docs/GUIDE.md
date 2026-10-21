@@ -330,8 +330,12 @@ Each card shows:
 
 - **Status**: a coloured dot next to the SKU (hover or press and hold for its label). Days
   left, dates and the suggested order are on the SKU page and in the Overview's Action needed list.
-- **Stock**: the latest figures from Amazon UK (updated every 2 hours), plus storage, transit
-  and production:
+- **Stock**, in blocks: **Amazon UK** (the latest figures, updated every 2 hours); **Amazon
+  France** (its own stock pool, the same four boxes, zeros included) only when the master product
+  has an Amazon France link, so products not sold in France show no France boxes; then **Our
+  stock (all marketplaces)**: storage, transit and production, which belong to the product, not a
+  marketplace. Forecasts, the status dot and reorder suggestions use Amazon UK's figures only.
+  France stock on a France listing that isn't linked yet shows under **unmapped inventory**:
 
   | Label | Means |
   |---|---|
@@ -1926,8 +1930,8 @@ folder.
 | `SESSION_SECRET` | Long random text that protects login cookies. Make one with `openssl rand -hex 32`. Changing it logs everyone out. Dev has its own (never production's). |
 | `APP_DOMAIN` | The website's address without `https://`: `inventory.homiely.com` (dev: `dev.inventory.homiely.com`). The edge proxy's own `.env` (`/opt/homiely-edge/.env`) decides which addresses get certificates. |
 | `TIMEZONE` | `Europe/London`. Decides what counts as "a day" for sales and when the timetable runs. |
-| `ENABLED_MARKETPLACES` | The Amazon marketplaces for stock (FBA inventory), the Stock tab's boxes, forecasts and reorder suggestions: `UK`. |
-| `SALES_MARKETPLACES` | The Amazon marketplaces whose listings and sales are synced, each kept apart: `UK,FR` (the default). |
+| `ENABLED_MARKETPLACES` | The Amazon marketplace for forecasts, reorder suggestions and the Overview: `UK`. |
+| `SALES_MARKETPLACES` | The Amazon marketplaces whose listings, sales and stock (FBA inventory) are synced, each kept apart: `UK,FR` (the default). France's stock shows in its own block on the Stock tab. |
 | `SMTP_HOST` | Your mail server, e.g. `smtp.hostinger.com`. Leave blank to switch email off (links are then shown on screen). |
 | `SMTP_PORT` | `465` for Hostinger (secure connection); `587` for most others. |
 | `SMTP_USER` | The full mailbox address the app logs in as, e.g. `contact@homiely.com`. |
