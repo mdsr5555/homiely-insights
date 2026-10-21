@@ -150,11 +150,9 @@ class OrderForm:
         balance_terms: str = Form("before_shipment"),
         sample_cost: str = Form(""),
         alibaba_url: str = Form(""),
-        vat_enabled: str = Form(""),
         vat_type: str = Form("percent"),
         vat_value: str = Form(""),
-        misc_enabled: str = Form(""),
-        misc_type: str = Form("percent"),
+        misc_type: str = Form("amount"),
         misc_value: str = Form(""),
         misc_description: str = Form(""),
         form_token: str = Form(""),
@@ -186,8 +184,8 @@ class OrderForm:
             "platform_fee_type": platform_fee_type, "forwarder_id": forwarder_id, "port_of_loading": port_of_loading,
             "lead_time_days": lead_time_days, "domestic_delivery_days": domestic_delivery_days,
             "balance_terms": balance_terms, "sample_cost": sample_cost, "alibaba_url": alibaba_url,
-            "vat_enabled": vat_enabled, "vat_type": vat_type, "vat_value": vat_value, "misc_enabled": misc_enabled,
-            "misc_type": misc_type, "misc_value": misc_value, "misc_description": misc_description,
+            "vat_type": vat_type, "vat_value": vat_value, "misc_type": misc_type, "misc_value": misc_value,
+            "misc_description": misc_description,
         }
         self.token = form_token
         self.lines = LineForm(
@@ -335,8 +333,9 @@ def _header_values(db: Session, order: PurchaseOrder) -> dict[str, str]:
         "incoterm": order.incoterm or "",
         "free_delivery": {True: "yes", False: "no"}.get(order.free_delivery_to_forwarder, ""),
         "customisation": order.customisation or "",
-        "labelling_fee": (plain_number(order.labelling_fee) if order.labelling_fee_type == "percent" else money_text(order.labelling_fee)) or "0",
-        "labelling_fee_type": order.labelling_fee_type or "amount",
+        # An amount in the order's currency (an older order's % shows as what it came to).
+        "labelling_fee": money_text(order.labelling_fee_amount) or "0.00",
+        "labelling_fee_type": "amount",
         "platform_fee": (plain_number(order.platform_fee) if order.platform_fee_type == "percent" else money_text(order.platform_fee)) or "0",
         "platform_fee_type": order.platform_fee_type or "amount",
         "forwarder_id": text(order.forwarder_id),
@@ -348,11 +347,15 @@ def _header_values(db: Session, order: PurchaseOrder) -> dict[str, str]:
         "sample_cost": money_text(order.sample_cost),  # blank: N/A
         "alibaba_url": order.alibaba_url or "",
     }
-    for prefix in ("vat", "misc"):  # VAT and miscellaneous charges: off unless ticked
+    for prefix in ("vat", "misc"):  # VAT and miscellaneous charges: 0 unless filled in
         charge = getattr(order, f"{prefix}_charge")
-        values[f"{prefix}_enabled"] = "yes" if charge.enabled else ""
-        values[f"{prefix}_type"] = charge.kind
-        values[f"{prefix}_value"] = "" if charge.value is None else (plain_number(charge.value) if charge.kind == "percent" else money_text(charge.value))
+        if charge.enabled and charge.kind == "percent":
+            values[f"{prefix}_type"], values[f"{prefix}_value"] = "percent", plain_number(charge.value)
+        elif not charge.enabled:  # none yet: VAT as a %, the charges as an amount
+            values[f"{prefix}_type"], values[f"{prefix}_value"] = ("percent", "0") if prefix == "vat" else ("amount", "0.00")
+        else:  # in the order's currency (an older order's other currency: as converted)
+            values[f"{prefix}_type"] = "amount"
+            values[f"{prefix}_value"] = money_text(getattr(order, f"{prefix}_amount")) or "0.00"
     values["misc_description"] = order.misc_description or ""
     return values
 
@@ -463,9 +466,7 @@ def _details_page(
             "balance_terms": BALANCE_TERMS,
             "currencies": CURRENCIES,
             "symbols": CURRENCY_SYMBOLS,
-            # VAT and miscellaneous charges: a % or a fixed amount; the ECB rates for the live total.
-            "charge_types": order_charges.TYPES,
-            "fx_rates": order_charges.form_rates(db, min(order.order_date or local_today(), local_today()) - timedelta(days=60)),
+
             "error": error,
         },
         status_code=400 if error else 200,
@@ -634,12 +635,11 @@ def _save_details(
     if domestic and not re.fullmatch(r"\d{1,2}(-\d{1,2})?", domestic):
         raise OrderError("Domestic delivery time: business days, e.g. 3 or 2-3.")
     order_date = _date(h["order_date"], "order date", required=True)
-    alibaba_url = web_link(h.get("alibaba_url"), "Alibaba order link")
+    alibaba_url = web_link(h.get("alibaba_url"), "Order link")
     check_shipped_units(order, lines)
-    if charges is None:  # VAT and miscellaneous charges: a % of the goods, or USD / GBP (converted at the ECB rate on the order date)
+    if charges is None:  # VAT and miscellaneous charges: a % of the goods, or an amount in the order's currency
         try:
-            charges = {prefix: order_charges.parse(db, label, h[f"{prefix}_enabled"], h[f"{prefix}_type"], h[f"{prefix}_value"],
-                                                   currency, order_date, h.get(f"{prefix}_description", ""), money_value)
+            charges = {prefix: order_charges.parse(label, h[f"{prefix}_type"], h[f"{prefix}_value"], h.get(f"{prefix}_description", ""), money_value)
                        for prefix, label in (("vat", "VAT"), ("misc", "Miscellaneous charges"))}
         except order_charges.ChargeError as exc:
             raise OrderError(str(exc)) from exc

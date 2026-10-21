@@ -65,8 +65,8 @@
         <option value="">Choose…</option>
         {% for c in currencies %}<option value="{{ c }}" {{ 'selected' if c == h.currency }}>{{ c }} ({{ symbols[c] }})</option>{% endfor %}
       </select></label>
-    <label class="block min-w-0" data-alibaba-field><span class="text-sm text-slate-600">Alibaba order link <span class="text-slate-400">(optional)</span></span>
-      <input name="alibaba_url" type="url" value="{{ h.alibaba_url or '' }}" maxlength="500" pattern="https://.+" placeholder="https://www.alibaba.com/..." autocomplete="off" class="{{ input }}" data-alibaba-url></label>
+    <label class="block min-w-0" data-alibaba-field><span class="text-sm text-slate-600">Order link <span class="text-slate-400">(optional)</span></span>
+      <input name="alibaba_url" type="url" value="{{ h.alibaba_url or '' }}" maxlength="500" pattern="https://.+" placeholder="https://…" autocomplete="off" class="{{ input }}" data-alibaba-url></label>
   </section>
 
   {# ---------------- Lines ---------------- #}
@@ -86,46 +86,41 @@
   </section>
 
   {# ---------------- Payments ---------------- #}
-  <fieldset {{ 'disabled' if locked }} class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4 min-w-0">
-    <h2 class="sm:col-span-2 lg:col-span-4 text-lg font-semibold">Payments</h2>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Labelling fee</span>
-      <span class="mt-1 flex rounded-lg border border-slate-300 overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500">
-        <input id="labelling_fee" name="labelling_fee" value="{{ h.labelling_fee }}" type="number" min="0" step="0.01" inputmode="decimal" data-fee aria-label="Labelling fee" class="w-full min-w-0 px-3 py-2 text-base sm:text-sm border-0 tabular-nums">
-        <select id="labelling_fee_type" name="labelling_fee_type" aria-label="Labelling fee as" class="w-20 shrink-0 px-2 text-base sm:text-sm bg-slate-50 border-0 border-l border-slate-300"><option value="amount" {{ 'selected' if h.labelling_fee_type != 'percent' }}>USD</option><option value="percent" {{ 'selected' if h.labelling_fee_type == 'percent' }}>%</option></select>
-      </span>
-    </label>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Platform fee</span>
-      <span class="mt-1 flex rounded-lg border border-slate-300 overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500">
-        <input id="platform_fee" name="platform_fee" value="{{ h.platform_fee }}" type="number" min="0" step="0.01" inputmode="decimal" data-fee aria-label="Platform fee" class="w-full min-w-0 px-3 py-2 text-base sm:text-sm border-0 tabular-nums">
-        <select id="platform_fee_type" name="platform_fee_type" aria-label="Platform fee as" class="w-20 shrink-0 px-2 text-base sm:text-sm bg-slate-50 border-0 border-l border-slate-300"><option value="amount" {{ 'selected' if h.platform_fee_type != 'percent' }}>USD</option><option value="percent" {{ 'selected' if h.platform_fee_type == 'percent' }}>%</option></select>
-      </span>
-    </label>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Sample cost</span>
-      <span class="relative mt-1 block"><span data-currency-symbol class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-sm text-slate-500">$</span>
-        <input id="sample_cost" name="sample_cost" value="{{ h.sample_cost }}" type="number" min="0" step="0.01" inputmode="decimal" data-fee placeholder="N/A"
-               class="{{ input }} !mt-0 pl-7"></span>
-      </label>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Balance due</span>
-      <select name="balance_terms" class="{{ input }}">
+  {# One currency for the whole order (chosen at the top): every amount is in it; a % (platform
+     fee, VAT, miscellaneous charges) is of the goods total, the deposit's of the order total.
+     Each field: a label, a 40px box and a one-line note, so a row's boxes line up. #}
+  {% set flabel = "block text-sm text-slate-600 truncate" %}
+  {% set note = "block h-4 mt-1 text-xs leading-4 text-slate-500 truncate" %}
+  {% set combo = "mt-1 flex h-10 rounded-lg border border-slate-300 bg-white overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500" %}
+  {% set combo_input = "w-full min-w-0 px-3 text-base sm:text-sm border-0 tabular-nums" %}
+  {% set combo_select = "w-20 shrink-0 px-2 text-base sm:text-sm bg-slate-50 border-0 border-l border-slate-300" %}
+  {% set plain_box = "mt-1 block w-full h-10 min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-base sm:text-sm" %}
+  {% macro amount_box(id, name, value, placeholder="0.00") %}<span class="relative mt-1 block h-10"><span data-currency-symbol class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-sm text-slate-500">{{ symbols.get(h.currency, '$') }}</span>
+        <input id="{{ id }}" name="{{ name }}" value="{{ value }}" type="number" min="0" step="0.01" inputmode="decimal" data-fee placeholder="{{ placeholder }}"
+               class="block w-full h-10 min-w-0 rounded-lg border border-slate-300 bg-white pl-7 pr-3 text-base sm:text-sm tabular-nums"></span>{% endmacro %}
+  {% macro percent_or_amount(id, name, value, type_name, type_value, label) %}<span class="{{ combo }}">
+        <input id="{{ id }}" name="{{ name }}" value="{{ value }}" type="number" min="0" step="0.01" inputmode="decimal" data-fee aria-label="{{ label }}" class="{{ combo_input }}">
+        <select id="{{ type_name }}" name="{{ type_name }}" aria-label="{{ label }} as" data-percent-or-amount class="{{ combo_select }}"><option value="percent" {{ 'selected' if type_value == 'percent' }}>%</option><option value="amount" data-amount-option {{ 'selected' if type_value != 'percent' }}>{{ h.currency or 'USD' }}</option></select>
+      </span>{% endmacro %}
+  <fieldset {{ 'disabled' if locked }} class="rounded-xl bg-white border border-slate-200 p-4 grid gap-x-3 gap-y-2 sm:grid-cols-2 lg:grid-cols-4 items-start min-w-0" data-payments>
+    <h2 class="sm:col-span-2 lg:col-span-4 text-lg font-semibold mb-1">Payments</h2>
+    <label class="block min-w-0" data-pay-field><span class="{{ flabel }}">Labelling fee</span>
+      {{ amount_box("labelling_fee", "labelling_fee", h.labelling_fee) }}<span class="{{ note }}"></span></label>
+    <label class="block min-w-0" data-pay-field><span class="{{ flabel }}">Platform fee</span>
+      {{ percent_or_amount("platform_fee", "platform_fee", h.platform_fee, "platform_fee_type", h.platform_fee_type, "Platform fee") }}<span class="{{ note }}" data-percent-note="platform_fee"></span></label>
+    <label class="block min-w-0" data-pay-field><span class="{{ flabel }}">Sample cost</span>
+      {{ amount_box("sample_cost", "sample_cost", h.sample_cost, "N/A") }}<span class="{{ note }}"></span></label>
+    <label class="block min-w-0" data-pay-field><span class="{{ flabel }}">Balance due</span>
+      <select name="balance_terms" class="{{ plain_box }}">
         {% for value, label in balance_terms.items() %}<option value="{{ value }}" {{ 'selected' if h.balance_terms == value }}>{{ label }}</option>{% endfor %}
-      </select></label>
-    {# VAT and miscellaneous charges: off unless ticked; a % of the goods, or a fixed USD / GBP
-       amount (converted to the order's currency at the ECB rate on the order date). #}
-    {% for prefix, title in [('vat', 'VAT'), ('misc', 'Miscellaneous charges')] %}{% set on = h.get(prefix ~ '_enabled') == 'yes' %}
-    <div class="sm:col-span-2 lg:col-span-4 grid gap-2 sm:grid-cols-[13rem_minmax(0,14rem)_minmax(0,1fr)] items-start" data-charge="{{ prefix }}">
-      <label class="inline-flex items-center gap-2 h-10 text-sm text-slate-700"><input type="checkbox" name="{{ prefix }}_enabled" value="yes" {{ 'checked' if on }} class="w-4 h-4 accent-emerald-600" data-charge-on> {{ title }}</label>
-      <label class="block min-w-0" data-charge-field {{ 'hidden' if not on }}><span class="sr-only">{{ title }}</span>
-        <span class="flex rounded-lg border border-slate-300 overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500">
-          <input name="{{ prefix }}_value" value="{{ h.get(prefix ~ '_value', '') }}" type="number" min="0" step="0.01" inputmode="decimal" {{ 'required' if on }} aria-label="{{ title }} value" data-charge-value class="w-full min-w-0 px-3 py-2 text-base sm:text-sm border-0 tabular-nums">
-          <select name="{{ prefix }}_type" aria-label="{{ title }} as" data-charge-type class="w-20 shrink-0 px-2 text-base sm:text-sm bg-slate-50 border-0 border-l border-slate-300">
-            {% for value, text in charge_types.items() %}<option value="{{ value }}" {{ 'selected' if h.get(prefix ~ '_type', 'percent') == value }}>{{ text }}</option>{% endfor %}
-          </select>
-        </span>
-        <span class="block text-xs text-slate-500 mt-1 tabular-nums" data-charge-note></span></label>
-      {% if prefix == 'misc' %}<label class="block min-w-0" data-charge-field {{ 'hidden' if not on }}><span class="sr-only">What the miscellaneous charges are for</span>
-        <input name="misc_description" value="{{ h.get('misc_description', '') }}" maxlength="200" placeholder="What for, e.g. Custom inserts" autocomplete="off" class="w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white"></label>{% endif %}
-    </div>
-    {% endfor %}
+      </select><span class="{{ note }}"></span></label>
+    {# VAT and miscellaneous charges: like the fees, 0 unless filled in. #}
+    <label class="block min-w-0" data-pay-field data-charge="vat"><span class="{{ flabel }}">VAT</span>
+      {{ percent_or_amount("vat_value", "vat_value", h.get('vat_value') or '0', "vat_type", h.get('vat_type', 'percent'), "VAT") }}<span class="{{ note }}" data-percent-note="vat_value"></span></label>
+    <label class="block min-w-0" data-pay-field data-charge="misc"><span class="{{ flabel }}">Miscellaneous charges</span>
+      {{ percent_or_amount("misc_value", "misc_value", h.get('misc_value') or '0.00', "misc_type", h.get('misc_type', 'amount'), "Miscellaneous charges") }}<span class="{{ note }}" data-percent-note="misc_value"></span></label>
+    <label class="block min-w-0 sm:col-span-2" data-pay-field><span class="{{ flabel }}">Miscellaneous charges: what for</span>
+      <input name="misc_description" value="{{ h.get('misc_description', '') }}" maxlength="200" placeholder="e.g. Custom inserts" autocomplete="off" class="{{ plain_box }}"><span class="{{ note }}"></span></label>
     <div class="sm:col-span-2 lg:col-span-4 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm tabular-nums grid gap-0.5">
       <div class="flex justify-between gap-2"><span>Goods</span><span id="breakdown-goods">–</span></div>
       <div class="flex justify-between gap-2" id="breakdown-labelling-row"><span>Labelling fee</span><span id="breakdown-labelling">–</span></div>
@@ -135,21 +130,21 @@
       <div class="flex justify-between gap-2" id="breakdown-misc-row" hidden><span>Miscellaneous charges</span><span id="breakdown-misc">–</span></div>
       <div class="flex justify-between gap-2 font-semibold border-t border-slate-200 pt-0.5"><span>Order total</span><span id="total-value">–</span></div>
     </div>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Deposit <span class="text-red-600" aria-hidden="true">*</span></span>
-      <span class="mt-1 flex rounded-lg border border-slate-300 overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500">
-        <input id="deposit_value" name="deposit_value" data-required-message="Deposit amount or percentage is required before generating the Supplier Agreement." value="{{ h.deposit_value }}" type="number" min="0" step="0.01" inputmode="decimal" required aria-label="Deposit" class="w-full min-w-0 px-3 py-2 text-base sm:text-sm border-0 tabular-nums">
-        <select id="deposit_type" name="deposit_type" aria-label="Deposit as" class="w-20 shrink-0 px-2 text-base sm:text-sm bg-slate-50 border-0 border-l border-slate-300"><option value="amount" {{ 'selected' if h.deposit_type != 'percent' }}>USD</option><option value="percent" {{ 'selected' if h.deposit_type == 'percent' }}>%</option></select>
-      </span><span class="block text-xs text-slate-500 mt-1">Deposit: <strong id="deposit-amount"></strong></span>
+    <label class="block min-w-0" data-pay-field data-pay-row="deposit"><span class="{{ flabel }}">Deposit <span class="text-red-600" aria-hidden="true">*</span></span>
+      <span class="{{ combo }}">
+        <input id="deposit_value" name="deposit_value" data-required-message="Deposit amount or percentage is required before generating the Supplier Agreement." value="{{ h.deposit_value }}" type="number" min="0" step="0.01" inputmode="decimal" required aria-label="Deposit" class="{{ combo_input }}">
+        <select id="deposit_type" name="deposit_type" aria-label="Deposit as" data-percent-or-amount class="{{ combo_select }}"><option value="amount" data-amount-option {{ 'selected' if h.deposit_type != 'percent' }}>{{ h.currency or 'USD' }}</option><option value="percent" {{ 'selected' if h.deposit_type == 'percent' }}>%</option></select>
+      </span><span class="{{ note }}">Deposit: <strong id="deposit-amount"></strong></span>
     </label>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Deposit paid on</span>
-      {{ date_input("deposit_paid_date", h.deposit_paid_date, input, id="deposit_paid_date") }}</label>
-    <div class="min-w-0">
-      <span class="text-sm text-slate-600">Balance</span>
-      <div class="mt-1 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 font-semibold tabular-nums" id="balance-amount">–</div>
-      <span class="block text-xs text-slate-500 mt-0.5">Order total (goods, fees and charges) minus the deposit.</span>
+    <label class="block min-w-0" data-pay-field data-pay-row="deposit"><span class="{{ flabel }}">Deposit paid on</span>
+      {{ date_input("deposit_paid_date", h.deposit_paid_date, plain_box, id="deposit_paid_date") }}<span class="{{ note }}"></span></label>
+    <div class="min-w-0" data-pay-field data-pay-row="deposit">
+      <span class="{{ flabel }}">Balance</span>
+      <div class="mt-1 h-10 flex items-center rounded-lg bg-slate-50 border border-slate-200 px-3 font-semibold tabular-nums" id="balance-amount">–</div>
+      <span class="{{ note }}" title="The order total (goods, fees and charges) minus the deposit">Order total minus the deposit</span>
     </div>
-    <label class="block min-w-0"><span class="text-sm text-slate-600">Balance paid on</span>
-      {{ date_input("balance_paid_date", h.balance_paid_date, input, id="balance_paid_date") }}</label>
+    <label class="block min-w-0" data-pay-field data-pay-row="deposit"><span class="{{ flabel }}">Balance paid on</span>
+      {{ date_input("balance_paid_date", h.balance_paid_date, plain_box, id="balance_paid_date") }}<span class="{{ note }}"></span></label>
   </fieldset>
 
   {# ---------------- Delivery terms ---------------- #}
@@ -212,7 +207,6 @@
       {% set types = ddp_types|selectattr('key')|list %}
       <div class="rounded-lg border border-slate-200 p-3 grid gap-2 min-w-0" data-ddp-packing data-divisor="{{ ddp_divisor }}">
         <p class="text-sm font-medium text-slate-700">Carton details <span class="font-normal text-slate-500">(optional: add them now or once the supplier confirms)</span></p>
-        <p class="text-xs text-slate-500">One row per carton type: its SKU (or a mix of SKUs), carton size, gross weight, cartons and units in each. Together they pack the order's units per SKU; each destination below then takes cartons of them. They give each destination's weight, CBM and chargeable weight for the product cost, which shows Incomplete until they're in.</p>
         <div id="ddp-types" class="grid gap-2 min-w-0">{% for t in types %}{{ type_row(t, ddp_sku_rows, small) }}{% endfor %}</div>
         <template id="ddp-type-template">{{ type_row({'key': '__key__', 'id': '', 'sku': '', 'length': '', 'width': '', 'height': '', 'weight': '', 'cartons': '', 'upc': '', 'mix': []}, ddp_sku_rows, small) }}</template>
         <template id="ddp-mix-template">{{ mix_row('__key__', {'sku': '', 'qty': ''}, ddp_sku_rows, small) }}</template>
@@ -276,38 +270,14 @@
   const num = (el) => { const v = parseFloat(el && el.value); return isNaN(v) ? 0 : v; };
   const money = (v) => (symbols[currency.value] || "") + v.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-  // VAT and miscellaneous charges, in the order's currency: a % of the goods, or a fixed USD / GBP
-  // amount at the ECB rate on the order date (worked out again on saving).
-  const fx = {{ fx_rates|tojson }};
-  function toGbp(cur, iso) {
-    if (cur === "GBP") return 1;
-    const table = fx[cur] || {};
-    for (let back = 0; back <= 10 && iso; back++) {
-      const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - back);
-      const key = d.toISOString().slice(0, 10);
-      if (table[key]) return table[key];
-    }
-    return null;
-  }
+  // VAT and miscellaneous charges, in the order's currency: a % of the goods, or an amount.
   function charge(prefix, goods) {
     const box = form.querySelector('[data-charge="' + prefix + '"]');
-    const on = box.querySelector("[data-charge-on]").checked, kind = box.querySelector("[data-charge-type]").value;
-    const valueBox = box.querySelector("[data-charge-value]"), value = num(valueBox), note = box.querySelector("[data-charge-note]");
-    box.querySelectorAll("[data-charge-field]").forEach((f) => { f.hidden = !on; });
-    valueBox.required = on;
+    const kind = box.querySelector("[data-percent-or-amount]").value, valueBox = box.querySelector("input"), value = num(valueBox);
     valueBox.max = kind === "percent" ? "100" : "";
-    let amount = 0;
-    if (!on) note.textContent = "";
-    else if (kind === "percent") { amount = Math.round(goods * value) / 100; note.textContent = value ? value + "% of the goods: " + money(amount) : ""; }
-    else if (kind === currency.value) { amount = value; note.textContent = ""; }
-    else {
-      const a = toGbp(kind, isoOf(orderDate.value)), b = toGbp(currency.value, isoOf(orderDate.value));
-      amount = a && b ? Math.round(value * a / b * 100) / 100 : 0;
-      note.textContent = !value ? "" : a && b ? kind + " " + value.toFixed(2) + " = " + money(amount) + " at the ECB rate on the order date"
-        : "Converted to " + (currency.value || "the order's currency") + " at the ECB rate on the order date when saved.";
-    }
+    const amount = kind === "percent" ? Math.round(goods * Math.min(value, 100)) / 100 : value;
     document.getElementById("breakdown-" + prefix).textContent = money(amount);
-    document.getElementById("breakdown-" + prefix + "-row").hidden = !on || !amount;
+    document.getElementById("breakdown-" + prefix + "-row").hidden = !amount;
     return amount;
   }
   form.querySelectorAll("[data-charge]").forEach((box) => { box.addEventListener("input", recalc); box.addEventListener("change", recalc); });
@@ -340,7 +310,7 @@
     document.getElementById("total-units").textContent = units.toLocaleString("en-GB");
     // The order total (and so the deposit and balance) includes the fees.
     const labellingValue = num(document.getElementById("labelling_fee"));
-    const labelling = document.getElementById("labelling_fee_type").value === "percent" ? total * labellingValue / 100 : labellingValue;
+    const labelling = labellingValue;  // an amount in the order's currency
     // The platform fee: a fixed amount, or a % of the goods total.
     const platformValue = num(document.getElementById("platform_fee"));
     const platformPercent = document.getElementById("platform_fee_type").value === "percent";
@@ -397,14 +367,23 @@
   checkDates();
   currency.addEventListener("change", recalc);
 
-  // Currency symbols inside the price fields; % or the symbol for the deposit.
+  // One currency for the whole order: its symbol inside the amount fields, and the "% or
+  // currency" choices offer % or that currency only. A %'s note says what it comes to.
   function symbolsUpdate() {
     const symbol = symbols[currency.value] || "";
     form.querySelectorAll("[data-currency-symbol]").forEach((s) => { s.textContent = symbol; });
-    ['labelling_fee_type','platform_fee_type','deposit_type'].forEach(id => {
-      document.getElementById(id).querySelector('[value=amount]').textContent = currency.value || 'USD';
+    form.querySelectorAll("[data-amount-option]").forEach((o) => { o.textContent = currency.value || "USD"; });
+  }
+  function percentNotes() {
+    const goods = num({ value: (document.getElementById("breakdown-goods").textContent || "").replace(/[^0-9.]/g, "") });
+    form.querySelectorAll("[data-percent-note]").forEach((note) => {
+      const input = document.getElementById(note.dataset.percentNote), kind = input.closest("[data-pay-field]").querySelector("[data-percent-or-amount]").value;
+      note.textContent = kind === "percent" && num(input) ? num(input) + "% of the goods: " + money(Math.round(goods * Math.min(num(input), 100)) / 100) : "";
     });
   }
+  form.addEventListener("input", () => setTimeout(percentNotes));
+  form.addEventListener("change", () => setTimeout(percentNotes));
+  setTimeout(percentNotes);
   form.addEventListener("change", symbolsUpdate);
   document.getElementById("add-line").addEventListener("click", () => setTimeout(symbolsUpdate));
   symbolsUpdate();
