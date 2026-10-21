@@ -670,7 +670,7 @@ when: creation, status changes, every changed field as old → new ("Currency: U
 files added or removed. The latest few show; **Show all** opens the rest. A shipment's entries
 also appear on its order.
 
-**Supplier Agreement** (EXW and FOB orders, In production or later): a professional agreement
+**Supplier Agreement** (EXW, FOB and DDP orders, In production or later; DDP has its own, below): a professional agreement
 for the supplier to sign, made **entirely from the app's data**, so nothing is typed by hand
 and no figure can be mistyped. On the order page, **Supplier Agreement** (top) jumps to its
 panel:
@@ -711,8 +711,28 @@ X of Y" at the bottom and your logo at the top. The app checks the totals add up
 and fees make the order total; deposit and balance make the total) before making it, and
 every amount shows the currency and two decimals.
 
-**DDP orders** show "DDP agreement template coming soon": a separate DDP agreement
-(manufacturing plus delivery) will follow, and later one for freight forwarders.
+**DDP orders** get the **Supplier Agreement (DDP)**: the Supplier manufactures the goods and
+delivers them, duty paid, to the order's delivery destinations. It looks exactly like the EXW /
+FOB agreement (same header, party cards, tables, footer and signing panels; "Delivered Duty Paid
+(DDP), China to the UK and France" under the title) and is downloaded, previewed and stored the
+same way. Its sections: Parties; Product details; Pricing & payment terms (DDP unit prices, fees,
+sample cost, VAT and charges only when above 0, the all-inclusive DDP price, payment terms, price
+guarantee); Manufacturing, shipping & delivery (lead time and expected ready date, shipping
+method, the **packing list** and **cartons per destination** with each address, FBA shipment ID
+and FC code, export and import customs with the **importer of record**, final delivery, tracking);
+Packaging & labelling (packaging notes, barcode lines, label notes); Quality control & inspection;
+Risk, liability & insurance; Dispute resolution; Term & termination; Signatures. Anything the
+order doesn't have is left out, never shown as a [placeholder].
+
+Its checklist adds to the EXW / FOB one: the carton details with every unit on a destination;
+for each destination its address, ETA and (Amazon) FBA shipment ID; the **importer of record**
+(and, when it's us, the **EORI number** in the Company profile); the transport mode and shipping
+date. A missing vessel / flight ("To be advised") or FC code (left out) is only a warning.
+They're all in the order form's **Delivery destinations**: a **Shipping** box (importer of
+record: Supplier, Supplier's freight forwarder or Buyer (us, with our EORI number); transport
+mode; shipping date; vessel / flight) and an **ETA** on each destination. The shipping date is
+also the dispatch date the **Mark ready for shipment** dialog starts from (its ETA starts from
+the latest destination ETA).
 
 **To change the standard wording** (pricing and adjustments, the EXW and FOB shipping
 clauses, quality control, defects, disputes, amendments, governing law, and the carton rules):
@@ -1025,7 +1045,7 @@ taken back out.
 ### Templates (account menu; super admins edit, admins view)
 
 Every template is a panel, closed until you open it, in two groups: **Agreements** (Supplier
-Agreement, Freight Forwarder Agreement) and **HR letters** (employment confirmation, salary
+Agreement, Supplier Agreement (DDP), Freight Forwarder Agreement) and **HR letters** (employment confirmation, salary
 confirmation, reference, leaver confirmation). Each panel's header shows the template's name,
 when and by whom it was last edited, and its version. Open it to see the text, **Save as a new
 version** (super admins), **Preview (sample PDF)**, which shows a sample with the text in the
@@ -1033,7 +1053,9 @@ form whether saved or not, and the **Version history** (for agreements: who chan
 clauses and when, with the old and new wording).
 
 Agreement clauses: one point per line; a line starting with "- " is a sub-point; freight
-clauses can use {route}. New agreements use the latest version; ones already made keep theirs
+clauses can use {route}; DDP clauses {origin} (the supplier's country), {importer} (the import
+clause: the importer-of-record clause for the order's choice, each of the three editable) and
+{eori} (our EORI number). New agreements use the latest version; ones already made keep theirs
 (the version is noted in the order's activity, not printed on the agreement). HR letters: one
 paragraph per line, with placeholders such as {name}, {salary} (in the employee's pay
 currency), {employed} ("employed", or "engaged" for a contractor) and {deductions} ("National
@@ -1120,7 +1142,7 @@ backup's HR part by hand:
 Open it from your initials in the top right → **Settings**.
 
 - **Company profile** (super admins only): your legal company name, trading name, company and
-  VAT numbers, registered address, contact details, and who signs agreements (name and job
+  VAT numbers, EORI number (DDP orders where we're the importer of record), registered address, contact details, and who signs agreements (name and job
   title). Used as the buyer on Supplier Agreements.
 - **Logo**: upload a PNG, JPG or WebP (up to 2 MB). It replaces the word "Homiely" in the top
   bar and appears in emails. You can remove it again.
@@ -1384,6 +1406,7 @@ homiely-insights/
       asana.py             the Asana task for each order: comments at every stage, sections
       ddp.py               DDP delivery destinations: checks, saving, receiving
       agreement.py         the Supplier Agreement (checklist, PDF and Word)
+      ddp_agreement.py     the Supplier Agreement for DDP orders (its clauses: ddp_terms.py)
       trends.py            top movers and best sellers (Overview)
       accounts.py          roles, invites, password links, reset requests
       email.py             sending email

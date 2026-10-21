@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Supplier Agreement for DDP orders**: every incoterm now makes one. Same look as the EXW / FOB
+  agreement (shared generator; their output is unchanged, checked against snapshots), with the
+  DDP clauses from docs/reference/ddp-supplier-agreement-clauses.md, filled from the order: lines,
+  fees / VAT / charges (only above 0), payment terms, lead time, shipping method, the packing list
+  and cartons per destination (addresses, FBA shipment IDs, FC codes), customs with the importer
+  of record, packaging and label notes. Download PDF / Word, Preview and Generate as for EXW / FOB,
+  with its own checklist. **Templates → Supplier Agreement (DDP)**: the editable clauses, version
+  history and a sample preview. Sample: docs/samples/ddp-supplier-agreement-sample.pdf.
+- **DDP shipping details** (order form, Delivery destinations): importer of record (Supplier /
+  Supplier's freight forwarder / Buyer with our EORI number), transport mode, shipping date,
+  vessel / flight and each destination's ETA (migration 0066). **Company profile: EORI number.**
 - **One-off sync shows its progress** (`python -m worker.main --once`): "Step 1 of 4: listings…"
   and "… done (2 min 10 s)" for listings, stock, sales and returns, and while Amazon prepares a
   report, "still waiting … (3 min so far; it gives up after 30)" about every minute, so a long
