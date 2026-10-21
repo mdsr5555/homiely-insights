@@ -10,7 +10,8 @@ responsibilities for the incoterm, quality, defects, disputes, amendments, gover
 carton rules) live in Templates (account menu), version-stamped; until one is saved, the
 defaults below.
 
-DDP orders get their own template later. Freight agreements reuse these output renderers.
+DDP orders have their own (services/ddp_agreement.py, clauses in services/ddp_terms.py): it
+shares the checks, party details and both output renderers here, as Freight agreements do.
 """
 import base64
 import io
@@ -26,7 +27,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import AgreementTerms, CompanyProfile, PurchaseOrder, PurchaseOrderLine, Supplier
-from app.services import freight_terms, order_charges, supplier_countries
+from app.services import ddp_terms, freight_terms, order_charges, supplier_countries
 from app.services.company import missing_labels
 from app.services.labels import gtin_for
 from app.services.logo import find_logo
@@ -103,12 +104,15 @@ CARTONS_TO_CONFIRM = ("Carton quantity, dimensions and gross weight to be confir
 PLACEHOLDERS = ("place", "port", "forwarder", "within")
 
 # Every clause in Templates (account menu), saved together as one version: the Supplier
-# Agreement's, then the Freight Forwarding Service Agreement's (services/freight_terms.py).
-ALL_TERMS = {**TERMS, **freight_terms.TERMS}
+# Agreement's, the Freight Forwarding Service Agreement's (services/freight_terms.py) and the
+# DDP Supplier Agreement's (services/ddp_terms.py).
+ALL_TERMS = {**TERMS, **freight_terms.TERMS, **ddp_terms.TERMS}
 
 
 def allowed_placeholders(key: str) -> tuple[str, ...]:
-    return freight_terms.PLACEHOLDERS if key in freight_terms.TERMS else PLACEHOLDERS
+    if key in freight_terms.TERMS:
+        return freight_terms.PLACEHOLDERS
+    return ddp_terms.PLACEHOLDERS if key in ddp_terms.TERMS else PLACEHOLDERS
 
 
 def fill(text: str, values: dict[str, str]) -> str:
@@ -247,7 +251,7 @@ class Check:
 
 
 def applies(order: PurchaseOrder) -> bool:
-    """This template is for EXW and FOB orders (DDP has its own, coming)."""
+    """This template is for EXW and FOB orders (DDP has its own: services/ddp_agreement.py)."""
     return order.incoterm in AGREEMENT_INCOTERMS
 
 
@@ -270,11 +274,23 @@ def checklist(order: PurchaseOrder, company: CompanyProfile | None) -> list[Chec
     """Everything the agreement needs, in the order it appears. Generating is blocked until
     every check that isn't a warning is ok."""
     edit = f"/orders/{order.id}/edit"
-    supplier: Supplier | None = order.supplier
-    supplier_edit = f"/suppliers/{supplier.id}/edit" if supplier else "/suppliers"
     checks: list[Check] = []
     checks.append(Check("Incoterm EXW or FOB", order.incoterm in AGREEMENT_INCOTERMS,
                         "" if order.incoterm else "no incoterm yet", edit))
+    checks += common_checks(order, company)
+    if order.incoterm == "FOB":
+        checks.append(Check("Port of loading (FOB)", bool((order.port_of_loading or "").strip()), "", edit))
+    checks += barcode_checks(order)
+    return checks
+
+
+def common_checks(order: PurchaseOrder, company: CompanyProfile | None) -> list[Check]:
+    """The checks every Supplier Agreement shares (EXW, FOB and DDP): the supplier's details,
+    the Company profile, the lines, the deposit and the lead time."""
+    edit = f"/orders/{order.id}/edit"
+    supplier: Supplier | None = order.supplier
+    supplier_edit = f"/suppliers/{supplier.id}/edit" if supplier else "/suppliers"
+    checks: list[Check] = []
     # The registration details the supplier's country needs (services/supplier_countries.py).
     country_fields = supplier_countries.fields(supplier.country if supplier else None)
     lacking = {f.name for f in supplier_countries.missing(supplier)} if supplier else {f.name for f in country_fields if f.required}
@@ -298,13 +314,15 @@ def checklist(order: PurchaseOrder, company: CompanyProfile | None) -> list[Chec
     checks.append(Check("Deposit", order.deposit_value is not None,
                         "Deposit amount or percentage is required before generating the Supplier Agreement." if order.deposit_value is None else "", edit))
     checks.append(Check("Production lead time", bool(order.lead_time_days), "", edit))
-    if order.incoterm == "FOB":
-        checks.append(Check("Port of loading (FOB)", bool((order.port_of_loading or "").strip()), "", edit))
+    return checks
+
+
+def barcode_checks(order: PurchaseOrder) -> list[Check]:
     no_barcode = [line.display_sku for line in order.lines if not gtin_for(line.sku)]
     if no_barcode:
-        checks.append(Check("Barcodes (GTIN)", False, f"no GTIN for {', '.join(no_barcode)}: add it on the product (Products)",
-                            None, warning=True))
-    return checks
+        return [Check("Barcodes (GTIN)", False, f"no GTIN for {', '.join(no_barcode)}: add it on the product (Products)",
+                      None, warning=True)]
+    return []
 
 
 def ready(checks: list[Check]) -> bool:
@@ -420,7 +438,7 @@ def build(order: PurchaseOrder, company: CompanyProfile | None, terms: Terms) ->
     """The whole agreement from the data. Raises AgreementError if it doesn't apply, isn't
     complete, or its figures don't reconcile."""
     if order.incoterm == "DDP":
-        raise AgreementError("DDP agreement template coming soon: this one is for EXW and FOB orders.")
+        raise AgreementError("This agreement is for EXW and FOB orders: DDP orders have their own (services/ddp_agreement.py).")
     checks = checklist(order, company)
     if not ready(checks):
         if order.deposit_value is None:
@@ -448,18 +466,7 @@ def build(order: PurchaseOrder, company: CompanyProfile | None, terms: Terms) ->
                "deposit": deposit, "balance": balance, "line_totals": line_totals}
 
     # ---- parties
-    # The registration details as the supplier's country names them (UK: the Companies House
-    # registered name; China: the USCC; Pakistan: the SECP number, NTN and STRN when given).
-    registered = (supplier.registered_name or "").strip() if supplier.country == "United Kingdom" else ""
-    supplier_rows = [("Business name", registered or supplier.company or supplier.name),
-                     ("Address", _join(supplier.address, supplier.city, supplier.country)),
-                     *supplier_countries.agreement_rows(supplier)]
-    buyer_name = company.legal_name + (f" (trading as {company.trading_name})" if company.trading_name else "")
-    buyer_rows = [("Business name", buyer_name),
-                  ("Registered address", _join(company.address, company.city, company.postcode, company.country)),
-                  ("Company number", company.company_number)]
-    if (company.vat_number or "").strip():  # only when it's set (Settings -> Company profile)
-        buyer_rows.append(("VAT number", company.vat_number.strip()))
+    supplier_rows, buyer_rows = supplier_party(supplier), buyer_party(company)
     parties = Section("Parties", f"This {TITLE} (No. {order.po_number}) is made on {long_date(order.order_date)} between the "
                                  "Supplier and the Buyer below (together the \"Parties\").",
                       [Block("Supplier", pairs=supplier_rows), Block("Buyer", pairs=buyer_rows)], layout="parties")
@@ -573,15 +580,46 @@ def build(order: PurchaseOrder, company: CompanyProfile | None, terms: Terms) ->
             continue
         general.blocks.append(Block(TERMS[key][0], bullets=terms.bullets(key)))
 
-    signatories = [
-        Signatory("Buyer", company.legal_name, company.signatory_name, company.signatory_title),
-        Signatory("Supplier", registered or supplier.company or supplier.name, supplier.representative_name,
-                  supplier.representative_title or ""),
-    ]
+    signatories = signing_parties(supplier, company)
     sections = [parties, products, pricing, manufacturing, packaging, general,
                 Section("Signatures", "IN WITNESS WHEREOF, the Parties have signed this Agreement on the date first written above.",
                         layout="signatures")]
     return Agreement(order.po_number, long_date(order.order_date), terms.version, sections, signatories, currency, figures)
+
+
+# ---------------------------------------------------------------- shared by every Supplier Agreement (EXW, FOB and DDP)
+
+
+def supplier_name(supplier: Supplier) -> str:
+    """The supplier's name as the agreement shows it (UK: the Companies House registered name)."""
+    registered = (supplier.registered_name or "").strip() if supplier.country == "United Kingdom" else ""
+    return registered or supplier.company or supplier.name
+
+
+def supplier_party(supplier: Supplier) -> list[tuple[str, str]]:
+    """The Supplier's party card: the registration details as its country names them (UK: the
+    registered name; China: the USCC; Pakistan: the SECP number, NTN and STRN when given)."""
+    return [("Business name", supplier_name(supplier)),
+            ("Address", _join(supplier.address, supplier.city, supplier.country)),
+            *supplier_countries.agreement_rows(supplier)]
+
+
+def buyer_party(company: CompanyProfile) -> list[tuple[str, str]]:
+    """The Buyer's party card (the Company profile)."""
+    buyer_name = company.legal_name + (f" (trading as {company.trading_name})" if company.trading_name else "")
+    rows = [("Business name", buyer_name),
+            ("Registered address", _join(company.address, company.city, company.postcode, company.country)),
+            ("Company number", company.company_number)]
+    if (company.vat_number or "").strip():  # only when it's set (Settings -> Company profile)
+        rows.append(("VAT number", company.vat_number.strip()))
+    return rows
+
+
+def signing_parties(supplier: Supplier, company: CompanyProfile) -> list[Signatory]:
+    return [
+        Signatory("Buyer", company.legal_name, company.signatory_name, company.signatory_title),
+        Signatory("Supplier", supplier_name(supplier), supplier.representative_name, supplier.representative_title or ""),
+    ]
 
 
 # ---------------------------------------------------------------- outputs
@@ -769,7 +807,7 @@ def docx(doc: Agreement) -> bytes:
         document.add_paragraph(f"{n}. {name}", style=small)
 
     numeric = {"Quantity", "Unit price", "Amount", "Units per carton", "Gross weight (kg)", "Cartons", "Units",
-               "Rate/kg", "Weight (kg)", "Total", "kg / carton", "Gross kg", "CBM"}
+               "Rate/kg", "Weight (kg)", "Total", "kg / carton", "Gross kg", "CBM", "Unit price (DDP)", "Line total"}
 
     def data_table(t: Table):
         rows = [t.header] + t.rows + ([t.total] if t.total else [])
