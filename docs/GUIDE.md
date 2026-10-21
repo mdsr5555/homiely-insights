@@ -2444,9 +2444,18 @@ For one SKU at one destination of a shipment:
 - **Card processing fee**: a fixed 3% on the whole unit cost (not a setting), for suppliers
   outside the United Kingdom (paid by card on Alibaba). A UK supplier (country United Kingdom)
   has none: its Breakdown says "Card fee: not applicable (UK supplier)".
-- **Any order currency**: every figure is in the order's currency (USD, GBP or CNY); a shipment's
-  freight (USD) is converted at the ECB rate on the shipment's date. The page shows the cost in
-  that currency, with the other one underneath at today's ECB rate (GBP: ≈ $; USD: ≈ £).
+- **Any order currency**: every figure is worked out in the order's currency (USD, GBP or CNY);
+  a shipment's freight (USD) is converted at the ECB rate on the shipment's date. The page always
+  shows **USD on the left and GBP on the right** (rows, history and Breakdown): a small "paid in"
+  tag marks the order's own currency, the other is at today's ECB rate.
+- **VAT** (UK suppliers charge it; the order's VAT field) is kept apart: the cost shown excludes
+  it; the Breakdown shows the VAT per unit and the cost including it. The eBay Monthly report and
+  Amazon Profit & Loss use the cost including VAT when "Including VAT" is chosen. Costs typed in
+  the reports are excluding VAT, with the product's latest order's VAT added when VAT is included.
+- **DDP orders** show from In production on, one row per SKU and delivery destination (or one
+  per SKU, "Incomplete: missing delivery destinations", until they have one). To see where an
+  order's rows are: `python -m scripts.product_cost_check PO-2026-NNN` (a newer order with the
+  same SKU and destination puts the older one in that row's history).
 
 The formulas:
 - **Unit manufacturing cost** = (inventory + manufacturer commission + manufacturer misc) ÷ units.

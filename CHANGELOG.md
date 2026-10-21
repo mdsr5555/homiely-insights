@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- **Products → Amazon products**: fix: "All mapping states" showed nothing (the filters leave
+  empty values out of the address, so it came back as Unmapped); it's now a value of its own and
+  shows every listing. New **marketplace filter**: All Amazon, Amazon UK, Amazon France,
+  Marketplace unknown (to find France's listings and link them under Amazon France). Listings
+  without a marketplace (old merged data) get theirs from their SKU's sales, stock or returns when
+  it's clear (migration 0064 reports it; `python -m scripts.amazon_unknown_regions [--apply]`
+  checks again); the rest are listed and have an **Assign** (Amazon UK / Amazon France) button.
+- **Product cost: USD left, GBP right**, for every row, the history and the Breakdown, whatever
+  the order was paid in; a small "paid in GBP" / "paid in USD" tag marks the order's own currency,
+  the other is at today's ECB rate.
+- **VAT paid to suppliers** (UK suppliers; the order's VAT field): landed costs are kept excluding
+  VAT with the VAT apart (split by units). The Breakdown shows the cost excl. VAT, the VAT and the
+  cost incl. VAT. The **eBay Monthly report** and **Amazon Profit & Loss** follow their VAT
+  toggle: with VAT, the cost including that VAT; without, excluding it. Costs typed in the reports
+  are kept excluding VAT, with the VAT of the product's latest order added when VAT is included
+  (the eBay cost box says "incl. VAT 20%"); suppliers without VAT cost the same both ways.
+- **DDP orders on Product cost**: a DDP order with no delivery destination (with units) yet now
+  shows a row per SKU, "Incomplete: missing delivery destinations", instead of nothing; completed
+  DDP orders from China (USD, 3% card fee) and the UK (GBP, no card fee) both show.
+  `python -m scripts.product_cost_check PO-2026-NNN` says where an order's rows are (or why not):
+  an older order's row sits in its destination's history when a newer order has the same SKU.
 - **Amazon France alongside Amazon UK**: listings and sales (orders reports) are synced for both,
   each kept under its own marketplace (SALES_MARKETPLACES, default UK,FR; production on the usual
   schedule, dev by hand: `python -m scripts.amazon_fr_sync [--days N]`). A master product's
