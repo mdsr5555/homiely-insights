@@ -9,7 +9,7 @@
    as it is (a small "paid in" tag says which), the other at today's ECB rate, display only. #}
 {% macro amt(c, value) %}{{ cost_money(c.currency, value) }}{% endmacro %}
 {% macro paid_tag(c) %}<span class="rounded bg-slate-100 px-1 text-[10px] font-normal text-slate-500 align-middle" data-paid-in title="The order was paid in {{ c.currency }}; the other figure is converted at today's ECB rate">paid in {{ c.currency }}</span>{% endmacro %}
-{% macro both(c, value, strong=false) %}{% set p = fx.pair(c.currency, value) %}<span class="inline-grid grid-cols-[6.5rem_6.5rem] gap-x-2 text-right tabular-nums {{ 'font-semibold' if strong }}" data-both><span data-usd>{{ p[0] }}</span><span data-gbp>{{ p[1] }}</span>{% if strong %}<span class="{{ 'col-start-1' if c.currency == 'USD' else 'col-start-2' }} -mt-0.5 leading-none">{{ paid_tag(c) }}</span>{% endif %}</span>{% endmacro %}
+{% macro both(c, value, strong=false, tag=none) %}{% set p = fx.pair(c.currency, value) %}<span class="inline-grid grid-cols-[6.5rem_6.5rem] gap-x-2 text-right tabular-nums {{ 'font-semibold' if strong }}" data-both><span data-usd>{{ p[0] }}</span><span data-gbp>{{ p[1] }}</span>{% if (strong if tag is none else tag) %}<span class="{{ 'col-start-1' if c.currency == 'USD' else 'col-start-2' }} -mt-0.5 leading-none">{{ paid_tag(c) }}</span>{% endif %}</span>{% endmacro %}
 {% macro rate_text() %}1 USD = {{ rate.usd_to_gbp|dp2 }} GBP, ECB, {{ rate.day.strftime('%d/%m/%Y') }}{% endmacro %}
 {% macro cost(c, size='') %}{% if c.total is none %}<span class="text-amber-800 text-sm" data-incomplete>Incomplete: missing {{ c.missing|join(', ') }}</span>
 {%- else %}<span data-cost-main>{{ both(c, c.total, true) }}</span>{% endif %}{% endmacro %}
@@ -37,7 +37,7 @@
     {% for r in g.rows %}{% set c = r.latest %}{% set hid = 'history-' ~ group_index ~ '-' ~ r.destination %}
     <li data-destination-row="{{ g.sku.display_sku }}|{{ r.destination }}">
       <div class="grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[10rem_minmax(0,1fr)_auto] gap-x-3 gap-y-1 items-center px-3 py-2.5">
-        <button type="button" class="flex items-center gap-1.5 min-w-0 text-left text-sm font-medium text-slate-800" aria-expanded="false" aria-controls="{{ hid }}" data-toggle-history>
+        <button type="button" class="flex items-center gap-1.5 min-w-0 rounded text-left text-sm font-medium text-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500" aria-expanded="false" aria-controls="{{ hid }}" data-toggle-history>
           <svg class="w-4 h-4 shrink-0 text-slate-400 transition-transform" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" data-chevron><path fill-rule="evenodd" d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.17 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z" clip-rule="evenodd"/></svg>
           <span class="truncate">{{ r.label }}</span></button>
         <div class="text-right tabular-nums min-w-0 sm:order-last">{{ cost(c) }}</div>
@@ -52,14 +52,19 @@
         </div>
       </div>
       <div id="{{ hid }}" hidden class="border-t border-slate-100 bg-slate-50/70 px-3 py-2" data-history>
-        <p class="text-xs font-medium text-slate-500 mb-1">History, newest first</p>
+        <p class="text-xs font-medium text-slate-500 mb-1 pl-5">History, newest first</p>
         <ul class="divide-y divide-slate-200/70">
           {% for e in r.entries %}
-          <li class="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 items-center py-1.5 text-sm" data-history-entry="{{ e.reference }}">
-            <span class="min-w-0"><span class="block text-xs text-slate-500">{{ e.day|shortdate if e.day else '–' }}</span>
-              <span class="block font-mono text-xs break-all">{{ source(e) }}</span></span>
-            <span class="text-right tabular-nums">{% if e.total is none %}<span class="text-amber-800 text-xs">Incomplete</span>{% else %}{{ both(e, e.total, true) }}{% endif %}</span>
-            <button type="button" class="text-emerald-800 underline text-sm" data-open-breakdown="{{ breakdown_id(e) }}">Breakdown</button>
+          {# The same columns as the destination row: (its label), date, references and Breakdown, then USD | GBP. #}
+          <li class="grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[10rem_minmax(0,1fr)_auto] gap-x-3 gap-y-1 items-center py-2 text-sm" data-history-entry="{{ e.reference }}">
+            {# Phones: the date beside the cost (as the destination's label), references below. #}
+            <span class="text-xs text-slate-500 tabular-nums pl-5 sm:invisible" aria-hidden="true">{{ e.day|shortdate if e.day else '–' }}</span>
+            <div class="text-right tabular-nums min-w-0 sm:order-last" data-history-cost>{% if e.total is none %}<span class="text-amber-800 text-xs">Incomplete</span>{% else %}{{ both(e, e.total, false, true) }}{% endif %}</div>
+            <div class="col-span-2 sm:col-span-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 min-w-0 pl-5 sm:pl-0">
+              <span class="hidden sm:inline tabular-nums">{{ e.day|shortdate if e.day else '–' }}</span>
+              <span class="font-mono">{{ source(e) }}</span>
+              <button type="button" class="text-sm text-emerald-800 underline" data-open-breakdown="{{ breakdown_id(e) }}">Breakdown</button>
+            </div>
           </li>
           {% endfor %}
         </ul>
