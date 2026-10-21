@@ -176,8 +176,9 @@ you never need to type stock or sales figures in.
 
 **Address:** https://inventory.homiely.com
 
-**Marketplaces:** Amazon UK only for now. Amazon France is built in but switched off (see
-`ENABLED_MARKETPLACES` in [section 7](#7-configuration-env)).
+**Marketplaces:** Amazon UK for stock, forecasts and reorder suggestions; Amazon France for its
+listings, sales (Units sold, return rates) and returns (see `ENABLED_MARKETPLACES` and
+`SALES_MARKETPLACES` in [section 7](#7-configuration-env)).
 
 ---
 
@@ -216,9 +217,9 @@ The worker runs these jobs by itself:
 
 | Job | When | What it fetches |
 |---|---|---|
-| **sync_listings** | Every day at 05:00, and when the worker starts | Your full list of Amazon listings (every SKU, active or not, with its title). Then it asks Amazon's catalogue which ASINs are "parents" (so they're hidden) and fetches each product's main image and barcode (GTIN / EAN / UPC). |
+| **sync_listings** | Every day at 05:00, and when the worker starts | Your full list of Amazon listings for **UK and France** (every SKU, active or not, with its title; each kept under its own marketplace). Then it asks Amazon's catalogue which ASINs are "parents" (so they're hidden) and fetches each product's main image and barcode (GTIN / EAN / UPC). |
 | **sync_inventory** | Every 2 hours, and when the worker starts | Current FBA stock for every SKU: available, reserved, inbound, unfulfillable. |
-| **sync_sales** | Every 3 hours (00:00, 03:00 … 21:00) | Orders from the last 3 days, totalled into units sold per SKU per day. It re-reads 3 days because orders change after the fact (for example, cancellations). |
+| **sync_sales** | Every 3 hours (00:00, 03:00 … 21:00) | Orders from the last 3 days for **UK and France** (each under its own marketplace), totalled into units sold per SKU per day. It re-reads 3 days because orders change after the fact (for example, cancellations). |
 | **backfill_sales** | Only when you run it by hand, normally once | The last 365 days of orders, so the sales figures and forecasts have a full year of history. |
 | **sync_returns** | Every day at 06:30 | Customer returns (FBA and FBM) for **UK and France** from the last 45 days, whatever marketplaces are switched on (`RETURNS_MARKETPLACES`). |
 | **backfill_returns** | Only when you run it by hand, normally once | The last 12 months of returns (about an hour: Amazon allows about one report a minute). |
@@ -344,7 +345,10 @@ Each card shows:
 
 - **Forecast (90 days)**: units expected to sell in the next 90 days, allowing for the season,
   with a **High / Medium / Low confidence** badge (explained below).
-- **Units sold**: a small table with a row per sales channel (Amazon, eBay, TikTok Shop)
+- **Units sold**: a small table with a row per sales channel: **Amazon UK**, **Amazon France**
+  (when the master product has an Amazon France link; otherwise **Not linked yet**), **eBay**
+  and **TikTok Shop**. France's sales are never in the stock boxes, forecasts or reorder
+  suggestions, which stay on Amazon UK (France's FBA stock is a separate pool)
   and all five columns 7D · 30D · 3M · 6M · 1Y visible together (today included).
   Unconnected channels show **Not configured yet**; connected eBay accounts awaiting their
   first sales import show **Not synced yet**. Incomplete or ambiguous eBay periods show a
@@ -510,10 +514,10 @@ open the order.
   and the balance can't be paid before the deposit. Also: a **sample cost** (blank means N/A;
   otherwise added to the order total like the fees) and when the **balance is due** (before
   shipment, against a copy of the B/L, or on delivery). **VAT** and **Miscellaneous charges**
-  are off unless ticked; then each is a **%** of the goods total or a fixed **USD** / **GBP**
-  amount (miscellaneous charges with a short description of what for). An amount in another
-  currency than the order's is converted at the ECB rate on the order date (the working day
-  before, at a weekend), shown both ways, and kept with the order. Both are in the order total,
+  are fields like the fees (0 until filled in): each a **%** of the goods total or an amount in
+  the order's currency (miscellaneous charges with a short description of what for). **One
+  currency for the whole order**: every amount in Payments is in the currency chosen at the top,
+  and each % choice offers % or that currency only. Both are in the order total,
   deposit and balance, on the order page, in the Supplier Agreement (their own lines, only when
   there) and the activity log. The Product cost includes the miscellaneous charges (split by
   units) but not VAT (reclaimable; its Breakdown shows it apart);
@@ -850,10 +854,10 @@ Company profile**.
 
 Returns has two tabs: **Amazon returns** and **eBay returns** (coming soon).
 
-Amazon customer returns for **UK and France** (FBA and FBM), synced every morning; France is
-included even while its stock and sales aren't shown. No buyer details are kept (no name or
-address): only what came back, when, why, its condition, Amazon's status and the customer's
-comment. The order number itself isn't kept either, only a one-way key of it.
+Amazon customer returns for **UK and France** (FBA and FBM), synced every morning. No buyer
+details are kept (no name, address, email or phone): only the Amazon order ID, what came back,
+when, why, its condition, Amazon's status, the fulfilment centre, the licence plate number and the
+customer's comment.
 
 **Each return is under its own order's marketplace.** With the unified EU account, Amazon's UK
 and France returns reports both list every return. The sync reads both and stores each return
@@ -869,15 +873,20 @@ the copies removed):
 docker compose exec worker python -m scripts.fix_returns
 ```
 
-- **Summary cards** (Amazon UK, Amazon FR): units returned in the last 7, 30 and 90 days, and
-  the **return rate**: units returned ÷ units sold in the same period. A marketplace whose
-  sales aren't synced (France while `ENABLED_MARKETPLACES` is UK only) shows no rate.
+- **Summary cards** (Amazon UK, Amazon France), always both: units returned in the last 7, 30
+  and 90 days, and the **return rate**: units returned ÷ units sold in the same period and
+  marketplace (France's from its synced sales).
+- **Marketplace filter**: Amazon UK (the default), Amazon France, or Amazon UK + France. Everything
+  below the cards follows it.
 - **Most returned SKUs** (with pictures): units returned, return rate and the most common
   reason, for the chosen period.
 - **Reasons** and **Condition** (Amazon's disposition: sellable, defective, damaged…): simple
   bars. FBM returns don't report a condition.
 - **The returns**, newest first, with filters: marketplace, period (7 days to 1 year), SKU or
-  ASIN, and reason.
+  ASIN, and reason. Each shows the order ID, return date, SKU and picture, quantity, reason,
+  condition, status, fulfilment centre, licence plate number, the customer's comment and the
+  SKU's return rate in the chosen marketplace. Returns synced before these details were kept show
+  "–" until the sync reads their period again.
 
 Each **SKU page** has a **Returns** section: its return rate over the last 90 days and its
 latest returns.
@@ -1570,6 +1579,23 @@ Then open Reports → Amazon reports → Profit & Loss, choose **Last 3 months**
 difference usually means an event type we don't map yet (the worker log names it: "Financial
 events of an unmapped kind skipped") or money posted right on a settlement's boundary.
 
+### Sync Amazon France now (dev, or to load its history)
+
+Production syncs Amazon France with the UK on the usual schedule. On dev (no schedule), or to load
+France's sales history for return rates, run the listings (UK and France) and France's sales for
+the last N days (default 90; a year: `--days 365`, about 12 minutes):
+
+```
+cd /opt/homiely-dev && docker compose run --rm -T --no-deps web python -m scripts.amazon_fr_sync --days 365
+```
+
+Then check which existing Amazon links belong to France (a report; add `--apply` to move the clear
+ones; uncertain ones are only listed):
+
+```
+cd /opt/homiely-dev && docker compose run --rm -T --no-deps web python -m scripts.amazon_fr_links
+```
+
 ### Check the logs
 
 ```
@@ -1901,7 +1927,8 @@ folder.
 | `SESSION_SECRET` | Long random text that protects login cookies. Make one with `openssl rand -hex 32`. Changing it logs everyone out. Dev has its own (never production's). |
 | `APP_DOMAIN` | The website's address without `https://`: `inventory.homiely.com` (dev: `dev.inventory.homiely.com`). The edge proxy's own `.env` (`/opt/homiely-edge/.env`) decides which addresses get certificates. |
 | `TIMEZONE` | `Europe/London`. Decides what counts as "a day" for sales and when the timetable runs. |
-| `ENABLED_MARKETPLACES` | Which Amazon marketplaces to sync and show: `UK` for now; `UK,FR` turns France on. |
+| `ENABLED_MARKETPLACES` | The Amazon marketplaces for stock (FBA inventory), the Stock tab's boxes, forecasts and reorder suggestions: `UK`. |
+| `SALES_MARKETPLACES` | The Amazon marketplaces whose listings and sales are synced, each kept apart: `UK,FR` (the default). |
 | `SMTP_HOST` | Your mail server, e.g. `smtp.hostinger.com`. Leave blank to switch email off (links are then shown on screen). |
 | `SMTP_PORT` | `465` for Hostinger (secure connection); `587` for most others. |
 | `SMTP_USER` | The full mailbox address the app logs in as, e.g. `contact@homiely.com`. |
@@ -2414,7 +2441,12 @@ For one SKU at one destination of a shipment:
   actual and volumetric, L×W×H ÷ 6000 for sea) × its rate per kg, or its agreed weight.
 - **Alibaba commission, shipping**: the shipment's platform fee, plus the destination's
   **miscellaneous charges**.
-- **Card processing fee**: a fixed 3% on the whole unit cost (not a setting).
+- **Card processing fee**: a fixed 3% on the whole unit cost (not a setting), for suppliers
+  outside the United Kingdom (paid by card on Alibaba). A UK supplier (country United Kingdom)
+  has none: its Breakdown says "Card fee: not applicable (UK supplier)".
+- **Any order currency**: every figure is in the order's currency (USD, GBP or CNY); a shipment's
+  freight (USD) is converted at the ECB rate on the shipment's date. The page shows the cost in
+  that currency, with the other one underneath at today's ECB rate (GBP: ≈ $; USD: ≈ £).
 
 The formulas:
 - **Unit manufacturing cost** = (inventory + manufacturer commission + manufacturer misc) ÷ units.

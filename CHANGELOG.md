@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+- **Amazon France alongside Amazon UK**: listings and sales (orders reports) are synced for both,
+  each kept under its own marketplace (SALES_MARKETPLACES, default UK,FR; production on the usual
+  schedule, dev by hand: `python -m scripts.amazon_fr_sync [--days N]`). A master product's
+  Marketplace connections have separate **Amazon UK**, **Amazon France** and **eBay** sections; a
+  France listing (e.g. FBA-FRF-BLK-01-FR) links on its own (Link Amazon France lists France's
+  listings only). Existing links that clearly belong to France (France sales, stock or returns, or
+  a France SKU name, and nothing in the UK) move under Amazon France; uncertain ones are listed,
+  not moved (migration 0063 reports both; `python -m scripts.amazon_fr_links [--apply]` checks
+  again later). Stock cards' **Units sold**: Amazon UK, Amazon France ("Not linked yet" without a
+  France link), eBay, TikTok Shop. The stock boxes, forecasts and reorder suggestions stay on
+  Amazon UK (France's FBA stock is a separate pool).
+- **Returns tab**: the marketplace filter offers Amazon UK (default), Amazon France and Amazon UK +
+  France; the most returned SKUs and every list follow it (the UK and France summary cards stay).
+  Each return shows the order ID, return date, SKU and picture, quantity, reason, condition,
+  status, fulfilment centre, licence plate number and the customer's comment, with the SKU's
+  return rate in the chosen marketplace (France's from its synced sales). Still no buyer details
+  (name, address, email, phone). Migration 0063 (the new details fill in as the returns sync
+  reads each period again).
+- **Product cost in any currency**: orders in GBP (or CNY) now get a cost, in the order's currency
+  (£ main with ≈ $ underneath; $ main with ≈ £), at today's ECB rate for the other one; USD
+  freight on a shipment is converted at the ECB rate on its date. The **3% card processing fee**
+  only applies to suppliers outside the United Kingdom; UK suppliers' breakdowns say "Card fee:
+  not applicable (UK supplier)". Profit & Loss and the eBay report use a GBP cost as it is.
+- **Payments: one currency for the whole order**: VAT and Miscellaneous charges are plain fields
+  like the fees (no tick boxes, 0 until filled in; the charges keep their "what for" box). Every
+  amount is in the order's currency; Platform fee, VAT, Misc charges and Deposit choose % or that
+  currency only; Labelling fee and Sample cost are amounts. The Deposit row's four fields share
+  one height and line (notes underneath no longer push them out of line).
+- **Order form**: "Alibaba order link" is now **Order link**; the DDP carton section's long help
+  paragraph is gone.
 - **DDP orders: carton details** (Move to production / Edit), as on shipments: carton types (one
   SKU or Mixed SKUs, L × W × H cm, gross kg per carton to 2 decimals, cartons, units per carton,
   units) that together pack the order's units per SKU, and each delivery destination's contents
