@@ -17,7 +17,7 @@ same form; each is received on the order page. The order's Asana task gets a com
 every stage (services/asana.py).
 """
 import re
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -49,7 +49,7 @@ from app.models import (
     is_backwards,
 )
 from app.routes.shipments import posted_form
-from app.services import agreement, asana, dates, ddp, documents, idempotency
+from app.services import agreement, asana, dates, ddp, documents, idempotency, order_charges, packing
 from app.services.accounts import can
 from app.services.permissions import role_can
 from app.services.activity import log, order_changes, order_snapshot
@@ -150,6 +150,13 @@ class OrderForm:
         balance_terms: str = Form("before_shipment"),
         sample_cost: str = Form(""),
         alibaba_url: str = Form(""),
+        vat_enabled: str = Form(""),
+        vat_type: str = Form("percent"),
+        vat_value: str = Form(""),
+        misc_enabled: str = Form(""),
+        misc_type: str = Form("percent"),
+        misc_value: str = Form(""),
+        misc_description: str = Form(""),
         form_token: str = Form(""),
         line_sku: list[str] = Form([]),
         line_units: list[str] = Form([]),
@@ -179,6 +186,8 @@ class OrderForm:
             "platform_fee_type": platform_fee_type, "forwarder_id": forwarder_id, "port_of_loading": port_of_loading,
             "lead_time_days": lead_time_days, "domestic_delivery_days": domestic_delivery_days,
             "balance_terms": balance_terms, "sample_cost": sample_cost, "alibaba_url": alibaba_url,
+            "vat_enabled": vat_enabled, "vat_type": vat_type, "vat_value": vat_value, "misc_enabled": misc_enabled,
+            "misc_type": misc_type, "misc_value": misc_value, "misc_description": misc_description,
         }
         self.token = form_token
         self.lines = LineForm(
@@ -339,6 +348,12 @@ def _header_values(db: Session, order: PurchaseOrder) -> dict[str, str]:
         "sample_cost": money_text(order.sample_cost),  # blank: N/A
         "alibaba_url": order.alibaba_url or "",
     }
+    for prefix in ("vat", "misc"):  # VAT and miscellaneous charges: off unless ticked
+        charge = getattr(order, f"{prefix}_charge")
+        values[f"{prefix}_enabled"] = "yes" if charge.enabled else ""
+        values[f"{prefix}_type"] = charge.kind
+        values[f"{prefix}_value"] = "" if charge.value is None else (plain_number(charge.value) if charge.kind == "percent" else money_text(charge.value))
+    values["misc_description"] = order.misc_description or ""
     return values
 
 
@@ -398,8 +413,10 @@ def _details_page(
     user: User,
     ddp_rows: list[dict],
     error: str | None = None,
+    ddp_types: list[dict] | None = None,
 ):
-    """The full form. mode: "submit" (Move to production) or "edit" (later stages)."""
+    """The full form. mode: "submit" (Move to production) or "edit" (later stages). `ddp_types`:
+    the DDP carton types as posted (else the order's saved ones)."""
     sku_ids = {int(line["sku"]) for line in lines if line.get("sku", "").isdigit()}
     supplier_id = int(header["supplier_id"]) if header.get("supplier_id", "").isdigit() else None
     chosen = db.get(Supplier, supplier_id) if supplier_id else None
@@ -427,6 +444,10 @@ def _details_page(
             "amazon_destinations": AMAZON_DESTINATIONS,
             "ddp_rows": ddp_rows,
             "ddp_skus": ddp_skus,
+            # DDP carton details (optional): the carton types as posted, else as saved.
+            "ddp_types": ddp_types if ddp_types is not None else packing.type_rows(order.ddp_carton_types),
+            "ddp_sku_rows": [{"sku": s} for s in ddp_skus],
+            "ddp_divisor": ddp.VOLUMETRIC_DIVISOR,
             "company_address": company_address(get_profile(db)),
             "h": header,
             "lines": lines or [dict.fromkeys(LINE_FIELDS, "")],
@@ -442,6 +463,9 @@ def _details_page(
             "balance_terms": BALANCE_TERMS,
             "currencies": CURRENCIES,
             "symbols": CURRENCY_SYMBOLS,
+            # VAT and miscellaneous charges: a % or a fixed amount; the ECB rates for the live total.
+            "charge_types": order_charges.TYPES,
+            "fx_rates": order_charges.form_rates(db, min(order.order_date or local_today(), local_today()) - timedelta(days=60)),
             "error": error,
         },
         status_code=400 if error else 200,
@@ -527,14 +551,16 @@ def _save_new(db: Session, order: PurchaseOrder, form: NewOrderForm, user: User)
 
 
 def _save_details(
-    db: Session, order: PurchaseOrder, form: OrderForm, user: User, commercial: bool, ddp_raw: list[dict]
+    db: Session, order: PurchaseOrder, form: OrderForm, user: User, commercial: bool, ddp_raw: list[dict],
+    ddp_types: list[dict] | None = None,
 ) -> list[tuple[str, bytes]]:
     """Check and write the full form onto `order` (status untouched). Raises OrderError.
 
     `commercial=False` (inventory managers, once submitted): the supplier, currency, incoterm,
     unit prices, fees, deposit and payment dates stay as they are, whatever was posted, and
     SKUs can't be added or removed (they'd need a price). `ddp_raw`: the posted DDP delivery
-    destinations (ddp.read_rows). Returns the checked attachment files.
+    destinations (ddp.read_rows); `ddp_types`: its posted carton types (packing.read_types), optional.
+    Returns the checked attachment files.
     """
     h = form.header
     allowed = _accepted_sku_ids(db, {line.sku_id for line in order.lines})
@@ -566,7 +592,9 @@ def _save_details(
             raise OrderError("The platform fee can't be more than 100% of the goods.")
         balance_terms = h["balance_terms"] if h["balance_terms"] in BALANCE_TERMS else "before_shipment"
         sample_cost = money_value(h["sample_cost"], "Sample cost")  # blank: N/A
+        charges = None  # read below, once the order date is known
     else:
+        charges = {"vat": order.vat_charge, "misc": order.misc_charge}
         supplier, currency, incoterm = order.supplier, order.currency, order.incoterm
         free_delivery = order.free_delivery_to_forwarder
         deposit_type, deposit_value = order.deposit_type or "percent", order.deposit_value
@@ -608,11 +636,19 @@ def _save_details(
     order_date = _date(h["order_date"], "order date", required=True)
     alibaba_url = web_link(h.get("alibaba_url"), "Alibaba order link")
     check_shipped_units(order, lines)
-    # The order total includes the fees, so the deposit and balance do too.
+    if charges is None:  # VAT and miscellaneous charges: a % of the goods, or USD / GBP (converted at the ECB rate on the order date)
+        try:
+            charges = {prefix: order_charges.parse(db, label, h[f"{prefix}_enabled"], h[f"{prefix}_type"], h[f"{prefix}_value"],
+                                                   currency, order_date, h.get(f"{prefix}_description", ""), money_value)
+                       for prefix, label in (("vat", "VAT"), ("misc", "Miscellaneous charges"))}
+        except order_charges.ChargeError as exc:
+            raise OrderError(str(exc)) from exc
+    # The order total includes the fees and charges, so the deposit and balance do too.
     goods = sum((cents(line.units * line.unit_price) for line in lines), start=Decimal("0"))  # rounded lines add up
     platform_amount = (goods * platform_fee / 100).quantize(Decimal("0.01")) if platform_fee_type == "percent" else platform_fee
     labelling_amount = (goods * labelling_fee / 100).quantize(Decimal("0.01")) if labelling_fee_type == "percent" else labelling_fee
-    total = goods + labelling_amount + platform_amount + (sample_cost or Decimal("0"))
+    total = (goods + labelling_amount + platform_amount + (sample_cost or Decimal("0"))
+             + charges["vat"].amount(goods, currency) + charges["misc"].amount(goods, currency))
     if commercial and deposit_value is None:
         raise OrderError("Deposit amount or percentage is required before generating the Supplier Agreement.")
     check_deposit(deposit_type, deposit_value, total)
@@ -628,13 +664,15 @@ def _save_details(
     if incoterm == "DDP":
         sku_ids = {line.sku_id for line in lines}
         received_ids = {str(d.id) for d in order.ddp_destinations if d.received}  # these can't change
-        destinations = [
-            ddp.parse_row(raw, n, sku_ids) for n, raw in enumerate(ddp_raw, 1) if raw["id"] not in received_ids
-        ]
+        open_rows = [raw for raw in ddp_raw if raw["id"] not in received_ids]
+        destinations = [ddp.parse_row(raw, n, sku_ids) for n, raw in enumerate(open_rows, 1)]
         ordered: dict[int, int] = {}
         for line in lines:
             ordered[line.sku_id] = ordered.get(line.sku_id, 0) + line.units
         names = {s.id: s.display_sku for s in db.scalars(select(Sku).where(Sku.id.in_(sku_ids)))}
+        # Carton details (optional): the carton types pack the order's units per SKU, and each
+        # destination's units follow from its cartons.
+        ddp_plan = ddp.apply_packing(order, ordered, ddp_types or [], open_rows, destinations, names)
         ddp.check_destinations(ordered, names, destinations, ddp.received_units_by_sku(order))
     elif any(d.received for d in order.ddp_destinations):
         raise OrderError("Some delivery destinations have been received, so the incoterm can't change from DDP.")
@@ -666,6 +704,14 @@ def _save_details(
     order.platform_fee_type = platform_fee_type
     order.balance_terms = balance_terms
     order.sample_cost = sample_cost
+    for prefix, charge in charges.items():
+        setattr(order, f"{prefix}_enabled", charge.enabled)
+        setattr(order, f"{prefix}_type", charge.kind if charge.enabled else None)
+        setattr(order, f"{prefix}_value", charge.value if charge.enabled else None)
+        setattr(order, f"{prefix}_converted", charge.converted if charge.enabled else None)
+        setattr(order, f"{prefix}_rate", charge.rate if charge.enabled else None)
+        setattr(order, f"{prefix}_rate_date", charge.rate_day if charge.enabled else None)
+    order.misc_description = (charges["misc"].description or None) if charges["misc"].enabled else None
     order.alibaba_url = alibaba_url
     order.forwarder_id = forwarder.id if forwarder else None
     order.forwarder = forwarder
@@ -674,7 +720,7 @@ def _save_details(
     order.domestic_delivery_days = domestic or None
     apply_lines(order, lines, db)
     if destinations is not None:
-        ddp.apply_destinations(order, destinations)
+        ddp.apply_destinations(order, destinations, ddp.save_packing(order, ddp_plan))
     else:
         ddp.clear_destinations(order)
     return files
@@ -848,14 +894,15 @@ def submit_order(
     if not can_submit(user, order):
         raise _forbidden()
     before = order_snapshot(order)
-    ddp_raw = ddp.read_rows(posted)
+    ddp_raw, ddp_types = ddp.read_rows(posted), packing.read_types(posted)
     try:
-        files = _save_details(db, order, form, user, commercial=True, ddp_raw=ddp_raw)
+        files = _save_details(db, order, form, user, commercial=True, ddp_raw=ddp_raw, ddp_types=ddp_types)
         move(order, "submit", user)
     except OrderError as exc:
         db.rollback()
         return _details_page(
-            request, db, _get_order(db, order_id), "submit", form.header, form.line_rows(), user, ddp_raw, str(exc)
+            request, db, _get_order(db, order_id), "submit", form.header, form.line_rows(), user, ddp_raw, str(exc),
+            ddp_types=ddp_types,
         )
     _log_changes(db, order, before, user)
     _attach(order, files, user)
@@ -907,13 +954,14 @@ def edit_order(
         flash(request, idempotency.REPEAT_MESSAGE)
         return RedirectResponse(again, status_code=303)
     before = order_snapshot(order)
-    ddp_raw = ddp.read_rows(posted)
+    ddp_raw, ddp_types = ddp.read_rows(posted), packing.read_types(posted)
     try:
-        files = _save_details(db, order, form, user, commercial=can_edit_commercials(user, order), ddp_raw=ddp_raw)
+        files = _save_details(db, order, form, user, commercial=can_edit_commercials(user, order), ddp_raw=ddp_raw, ddp_types=ddp_types)
     except OrderError as exc:
         db.rollback()
         return _details_page(
-            request, db, _get_order(db, order_id), "edit", form.header, form.line_rows(), user, ddp_raw, str(exc)
+            request, db, _get_order(db, order_id), "edit", form.header, form.line_rows(), user, ddp_raw, str(exc),
+            ddp_types=ddp_types,
         )
     _log_changes(db, order, before, user)
     _attach(order, files, user)

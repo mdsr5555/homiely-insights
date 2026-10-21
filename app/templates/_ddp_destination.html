@@ -1,8 +1,26 @@
 {# A DDP delivery destination on the order form (also the <template> "+ Add destination"
-   copies). `row` is a dict of posted / saved values; `skus` the SKUs on the order's lines. #}
+   copies). `row` is a dict of posted / saved values; `skus` the SKUs on the order's lines;
+   `types` the order's carton types: with them, the destination takes cartons of a type (its
+   units follow), without them its units per SKU are typed. #}
 {% from "_icons.html" import icon %}
 
-{% macro ddp_row(row, skus, destinations, amazon_destinations, input) %}
+{# Cartons of one carton type for a destination, with "N of M left" (worked out as you type). #}
+{% macro ddp_content(i, c, types, input) %}
+<div class="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2.5rem] sm:grid-cols-[minmax(0,1fr)_8rem_8rem_2.5rem] gap-x-2 gap-y-1 items-start" data-ddp-content>
+  <label class="block min-w-0 col-span-2 sm:col-span-1"><span class="sr-only">Carton type</span>
+    <select name="dest-{{ i }}-content-type" required data-ddp-content-type data-current="{{ c.type }}" class="{{ input }} !mt-0">
+      <option value="">Choose a carton type</option>
+      {% for t in types %}<option value="{{ t.key }}" {{ 'selected' if t.key == c.type }}>{{ t.key }}</option>{% endfor %}
+    </select></label>
+  <button type="button" data-remove-ddp-content class="sm:order-last h-9 w-9 inline-flex items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-700" title="Remove these cartons" aria-label="Remove these cartons">{{ icon('x', 'w-4 h-4') }}</button>
+  <label class="block min-w-0"><span class="sr-only">Number of cartons</span>
+    <input name="dest-{{ i }}-content-cartons" value="{{ c.cartons }}" type="number" min="1" step="1" inputmode="numeric" required data-ddp-content-cartons class="{{ input }} !mt-0 tabular-nums text-right">
+    <span class="block text-[11px] text-slate-500 tabular-nums mt-0.5 text-right" data-ddp-content-left></span></label>
+  <div class="col-span-2 sm:col-span-1 h-10 rounded-lg bg-slate-50 px-3 flex items-center justify-end text-sm tabular-nums text-slate-700 whitespace-nowrap" data-ddp-content-units aria-live="polite">–</div>
+</div>
+{% endmacro %}
+
+{% macro ddp_row(row, skus, destinations, amazon_destinations, input, types=[]) %}
 {% set i = row.index %}
 {% set amazon = row.destination in amazon_destinations %}
 <div class="rounded-lg border border-slate-200 p-3 grid gap-3" data-ddp-row>
@@ -29,13 +47,26 @@
       <p class="col-span-2 text-xs text-slate-500" data-ddp-message>{% if row.fc_code %}Fulfilment centre {{ row.fc_code }}.{% else %}Look up fills in the fulfilment centre (and its address if we've delivered there before); otherwise type the address.{% endif %}</p>
     </div>
   </div>
-  <div>
+  {# With carton details: cartons of the order's carton types (the units follow from them). #}
+  <div data-ddp-cartons {{ 'hidden' if not types }}>
+    <span class="text-sm text-slate-600">Cartons</span>
+    <div class="mt-1 grid gap-2" data-ddp-contents>
+      {% for c in row.get('contents') or [] %}{{ ddp_content(i, c, types, input) }}{% endfor %}
+    </div>
+    <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+      <button type="button" data-add-ddp-content class="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-emerald-700 hover:bg-emerald-50">{{ icon('plus', 'w-3.5 h-3.5') }} Add cartons</button>
+      <p class="text-xs text-slate-600 tabular-nums" data-ddp-totals aria-live="polite"></p>
+    </div>
+    <p class="text-xs text-slate-500 tabular-nums mt-1" data-ddp-skus></p>
+  </div>
+  {# Without carton details (yet): the units per SKU, typed. #}
+  <div data-ddp-units-block {{ 'hidden' if types }}>
     <span class="text-sm text-slate-600">Units per SKU</span>
     <div class="mt-1 grid gap-2 grid-cols-2 sm:grid-cols-4">
       {% for sku in skus %}
       <label class="block min-w-0"><span class="block text-xs font-mono text-slate-600 truncate" title="{{ sku.display_sku }}">{{ sku.display_sku }}</span>
         <input name="dest-{{ i }}-units-{{ sku.id }}" value="{{ row.units.get(sku.id|string, '') }}" type="number" min="0" step="1" inputmode="numeric"
-               data-ddp-units data-sku="{{ sku.id }}" class="{{ input }} !mt-0.5 tabular-nums">
+               data-ddp-units data-sku="{{ sku.id }}" {{ 'disabled' if types }} class="{{ input }} !mt-0.5 tabular-nums">
         <span data-units-hint class="block text-[11px] text-slate-500 tabular-nums"></span></label>
       {% else %}
       <p class="col-span-full text-xs text-slate-500">Add the order's lines first.</p>
@@ -47,9 +78,10 @@
 
 {% macro received_row(row) %}
 {% set d = row.row %}
-<div class="rounded-lg border border-emerald-200 bg-emerald-50/50 p-3 text-sm">
+<div class="rounded-lg border border-emerald-200 bg-emerald-50/50 p-3 text-sm" data-ddp-received data-contents='{{ row.get("contents", [])|tojson }}' data-units='{{ row.units|tojson }}'>
   <p class="font-semibold">{{ d.destination_label }} <span class="ml-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] px-2 py-0.5 font-normal">Received</span></p>
   <p class="text-slate-600 whitespace-pre-line break-words">{{ d.address or '' }}</p>
   <p class="text-slate-600">{% for line in d.lines %}{{ line.sku.display_sku }} × {{ line.units|num }}{{ ', ' if not loop.last }}{% endfor %} · received, so it can't change.</p>
+  {% if d.contents %}<p class="text-slate-600">{% for c in d.contents %}{{ c.cartons|num }} × {{ c.carton_type.label }}{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
 </div>
 {% endmacro %}

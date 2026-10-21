@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_order_line.html" import order_line %}
-{% from "_ddp_destination.html" import ddp_row, received_row %}
+{% from "_ddp_destination.html" import ddp_row, received_row, ddp_content %}
+{% from "_carton_types.html" import type_row, mix_row %}
 {% from "_dates.html" import date_input %}
 {% from "_icons.html" import icon %}
 {% block title %}{{ ('Move to production: ' if mode == 'submit' else 'Edit ') ~ order.po_number }} · Homiely Insights{% endblock %}
@@ -64,7 +65,7 @@
         <option value="">Choose…</option>
         {% for c in currencies %}<option value="{{ c }}" {{ 'selected' if c == h.currency }}>{{ c }} ({{ symbols[c] }})</option>{% endfor %}
       </select></label>
-    <label class="block min-w-0 sm:col-span-2 lg:col-span-4" data-alibaba-field><span class="text-sm text-slate-600">Alibaba order link <span class="text-slate-400">(optional)</span></span>
+    <label class="block min-w-0" data-alibaba-field><span class="text-sm text-slate-600">Alibaba order link <span class="text-slate-400">(optional)</span></span>
       <input name="alibaba_url" type="url" value="{{ h.alibaba_url or '' }}" maxlength="500" pattern="https://.+" placeholder="https://www.alibaba.com/..." autocomplete="off" class="{{ input }}" data-alibaba-url></label>
   </section>
 
@@ -108,11 +109,30 @@
       <select name="balance_terms" class="{{ input }}">
         {% for value, label in balance_terms.items() %}<option value="{{ value }}" {{ 'selected' if h.balance_terms == value }}>{{ label }}</option>{% endfor %}
       </select></label>
+    {# VAT and miscellaneous charges: off unless ticked; a % of the goods, or a fixed USD / GBP
+       amount (converted to the order's currency at the ECB rate on the order date). #}
+    {% for prefix, title in [('vat', 'VAT'), ('misc', 'Miscellaneous charges')] %}{% set on = h.get(prefix ~ '_enabled') == 'yes' %}
+    <div class="sm:col-span-2 lg:col-span-4 grid gap-2 sm:grid-cols-[13rem_minmax(0,14rem)_minmax(0,1fr)] items-start" data-charge="{{ prefix }}">
+      <label class="inline-flex items-center gap-2 h-10 text-sm text-slate-700"><input type="checkbox" name="{{ prefix }}_enabled" value="yes" {{ 'checked' if on }} class="w-4 h-4 accent-emerald-600" data-charge-on> {{ title }}</label>
+      <label class="block min-w-0" data-charge-field {{ 'hidden' if not on }}><span class="sr-only">{{ title }}</span>
+        <span class="flex rounded-lg border border-slate-300 overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500">
+          <input name="{{ prefix }}_value" value="{{ h.get(prefix ~ '_value', '') }}" type="number" min="0" step="0.01" inputmode="decimal" {{ 'required' if on }} aria-label="{{ title }} value" data-charge-value class="w-full min-w-0 px-3 py-2 text-base sm:text-sm border-0 tabular-nums">
+          <select name="{{ prefix }}_type" aria-label="{{ title }} as" data-charge-type class="w-20 shrink-0 px-2 text-base sm:text-sm bg-slate-50 border-0 border-l border-slate-300">
+            {% for value, text in charge_types.items() %}<option value="{{ value }}" {{ 'selected' if h.get(prefix ~ '_type', 'percent') == value }}>{{ text }}</option>{% endfor %}
+          </select>
+        </span>
+        <span class="block text-xs text-slate-500 mt-1 tabular-nums" data-charge-note></span></label>
+      {% if prefix == 'misc' %}<label class="block min-w-0" data-charge-field {{ 'hidden' if not on }}><span class="sr-only">What the miscellaneous charges are for</span>
+        <input name="misc_description" value="{{ h.get('misc_description', '') }}" maxlength="200" placeholder="What for, e.g. Custom inserts" autocomplete="off" class="w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white"></label>{% endif %}
+    </div>
+    {% endfor %}
     <div class="sm:col-span-2 lg:col-span-4 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm tabular-nums grid gap-0.5">
       <div class="flex justify-between gap-2"><span>Goods</span><span id="breakdown-goods">–</span></div>
       <div class="flex justify-between gap-2" id="breakdown-labelling-row"><span>Labelling fee</span><span id="breakdown-labelling">–</span></div>
       <div class="flex justify-between gap-2" id="breakdown-platform-row"><span>Platform fee</span><span id="breakdown-platform">–</span></div>
       <div class="flex justify-between gap-2" id="breakdown-sample-row"><span>Sample cost</span><span id="breakdown-sample">–</span></div>
+      <div class="flex justify-between gap-2" id="breakdown-vat-row" hidden><span>VAT</span><span id="breakdown-vat">–</span></div>
+      <div class="flex justify-between gap-2" id="breakdown-misc-row" hidden><span>Miscellaneous charges</span><span id="breakdown-misc">–</span></div>
       <div class="flex justify-between gap-2 font-semibold border-t border-slate-200 pt-0.5"><span>Order total</span><span id="total-value">–</span></div>
     </div>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Deposit <span class="text-red-600" aria-hidden="true">*</span></span>
@@ -126,7 +146,7 @@
     <div class="min-w-0">
       <span class="text-sm text-slate-600">Balance</span>
       <div class="mt-1 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 font-semibold tabular-nums" id="balance-amount">–</div>
-      <span class="block text-xs text-slate-500 mt-0.5">Order total (goods and fees) minus the deposit.</span>
+      <span class="block text-xs text-slate-500 mt-0.5">Order total (goods, fees and charges) minus the deposit.</span>
     </div>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Balance paid on</span>
       {{ date_input("balance_paid_date", h.balance_paid_date, input, id="balance_paid_date") }}</label>
@@ -187,10 +207,31 @@
     <fieldset id="ddp-destinations" class="grid gap-2 min-w-0" {{ 'hidden disabled' if h.incoterm != 'DDP' }}>
       <legend class="text-sm font-medium text-slate-700">Delivery destinations</legend>
       <p class="text-xs text-slate-500">With DDP the supplier delivers, so there are no shipments to create. Add each place it delivers to and the units per SKU (filled in from the planned split). Amazon destinations need their FBA shipment ID; Private UK starts with our address from the company profile. Once the order is ready for shipment the units count as Transit until each destination is received.</p>
-      <div id="ddp-rows" class="grid gap-2">
-        {% for row in ddp_rows %}{% if row.received %}{{ received_row(row) }}{% else %}{{ ddp_row(row, ddp_skus, destinations, amazon_destinations, input) }}{% endif %}{% endfor %}
+      {# Carton details (optional, e.g. once the supplier confirms them): carton types packing the
+         order's units per SKU, as on shipments; each destination then takes cartons of them. #}
+      {% set types = ddp_types|selectattr('key')|list %}
+      <div class="rounded-lg border border-slate-200 p-3 grid gap-2 min-w-0" data-ddp-packing data-divisor="{{ ddp_divisor }}">
+        <p class="text-sm font-medium text-slate-700">Carton details <span class="font-normal text-slate-500">(optional: add them now or once the supplier confirms)</span></p>
+        <p class="text-xs text-slate-500">One row per carton type: its SKU (or a mix of SKUs), carton size, gross weight, cartons and units in each. Together they pack the order's units per SKU; each destination below then takes cartons of them. They give each destination's weight, CBM and chargeable weight for the product cost, which shows Incomplete until they're in.</p>
+        <div id="ddp-types" class="grid gap-2 min-w-0">{% for t in types %}{{ type_row(t, ddp_sku_rows, small) }}{% endfor %}</div>
+        <template id="ddp-type-template">{{ type_row({'key': '__key__', 'id': '', 'sku': '', 'length': '', 'width': '', 'height': '', 'weight': '', 'cartons': '', 'upc': '', 'mix': []}, ddp_sku_rows, small) }}</template>
+        <template id="ddp-mix-template">{{ mix_row('__key__', {'sku': '', 'qty': ''}, ddp_sku_rows, small) }}</template>
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <button type="button" id="add-ddp-type" class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm text-emerald-700 hover:bg-emerald-50">{{ icon('plus', 'w-4 h-4') }} Add carton type</button>
+          <p class="text-sm text-slate-700 tabular-nums" id="ddp-packing-summary" aria-live="polite"></p>
+        </div>
+        <ul class="text-sm tabular-nums grid gap-0.5" id="ddp-sku-checks" aria-live="polite"></ul>
       </div>
-      <template id="ddp-template">{{ ddp_row({'index': '__i__', 'id': '', 'destination': 'amazon_uk', 'address': '', 'fba': '', 'fc_code': '', 'units': {}}, ddp_skus, destinations, amazon_destinations, input) }}</template>
+      <div class="rounded-lg px-3 py-2 text-sm bg-red-50 text-red-800 border border-red-200" id="ddp-problems" tabindex="-1" hidden>
+        <p class="font-medium">Carton details: please fix these before saving:</p>
+        <ul class="list-disc pl-5 mt-1 grid gap-0.5" id="ddp-problem-list"></ul>
+      </div>
+      <div id="ddp-rows" class="grid gap-2">
+        {% for row in ddp_rows %}{% if row.received %}{{ received_row(row) }}{% else %}{{ ddp_row(row, ddp_skus, destinations, amazon_destinations, input, types) }}{% endif %}{% endfor %}
+      </div>
+      <template id="ddp-template">{{ ddp_row({'index': '__i__', 'id': '', 'destination': 'amazon_uk', 'address': '', 'fba': '', 'fc_code': '', 'units': {}, 'contents': []}, ddp_skus, destinations, amazon_destinations, input, types) }}</template>
+      <template id="ddp-content-template">{{ ddp_content('__i__', {'type': '', 'cartons': ''}, types, input) }}</template>
+      <p class="text-sm tabular-nums" id="ddp-allocation" aria-live="polite"></p>
       <div><button type="button" id="add-ddp" class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm text-emerald-700 hover:bg-emerald-50">{{ icon('plus', 'w-4 h-4') }} Add destination</button></div>
       <p id="ddp-limit" class="text-xs text-red-700 font-medium" aria-live="polite"></p>
       <p class="text-xs text-slate-500">SKUs added to the lines just now appear here once the order is saved. A new destination starts with the units not yet on the rows above it.</p>
@@ -235,6 +276,43 @@
   const num = (el) => { const v = parseFloat(el && el.value); return isNaN(v) ? 0 : v; };
   const money = (v) => (symbols[currency.value] || "") + v.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+  // VAT and miscellaneous charges, in the order's currency: a % of the goods, or a fixed USD / GBP
+  // amount at the ECB rate on the order date (worked out again on saving).
+  const fx = {{ fx_rates|tojson }};
+  function toGbp(cur, iso) {
+    if (cur === "GBP") return 1;
+    const table = fx[cur] || {};
+    for (let back = 0; back <= 10 && iso; back++) {
+      const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - back);
+      const key = d.toISOString().slice(0, 10);
+      if (table[key]) return table[key];
+    }
+    return null;
+  }
+  function charge(prefix, goods) {
+    const box = form.querySelector('[data-charge="' + prefix + '"]');
+    const on = box.querySelector("[data-charge-on]").checked, kind = box.querySelector("[data-charge-type]").value;
+    const valueBox = box.querySelector("[data-charge-value]"), value = num(valueBox), note = box.querySelector("[data-charge-note]");
+    box.querySelectorAll("[data-charge-field]").forEach((f) => { f.hidden = !on; });
+    valueBox.required = on;
+    valueBox.max = kind === "percent" ? "100" : "";
+    let amount = 0;
+    if (!on) note.textContent = "";
+    else if (kind === "percent") { amount = Math.round(goods * value) / 100; note.textContent = value ? value + "% of the goods: " + money(amount) : ""; }
+    else if (kind === currency.value) { amount = value; note.textContent = ""; }
+    else {
+      const a = toGbp(kind, isoOf(orderDate.value)), b = toGbp(currency.value, isoOf(orderDate.value));
+      amount = a && b ? Math.round(value * a / b * 100) / 100 : 0;
+      note.textContent = !value ? "" : a && b ? kind + " " + value.toFixed(2) + " = " + money(amount) + " at the ECB rate on the order date"
+        : "Converted to " + (currency.value || "the order's currency") + " at the ECB rate on the order date when saved.";
+    }
+    document.getElementById("breakdown-" + prefix).textContent = money(amount);
+    document.getElementById("breakdown-" + prefix + "-row").hidden = !on || !amount;
+    return amount;
+  }
+  form.querySelectorAll("[data-charge]").forEach((box) => { box.addEventListener("input", recalc); box.addEventListener("change", recalc); });
+  orderDate.addEventListener("input", () => recalc());
+
   function recalc() {
     let units = 0, total = 0;
     lines.querySelectorAll("[data-line]").forEach((line) => {
@@ -277,7 +355,8 @@
     const sample = num(document.getElementById("sample_cost"));
     document.getElementById("breakdown-sample").textContent = money(sample);
     document.getElementById("breakdown-sample-row").hidden = !sample;
-    total += labelling + platform + sample;
+    const goods = total, vat = charge("vat", goods), misc = charge("misc", goods);
+    total += labelling + platform + sample + vat + misc;
     document.getElementById("total-value").textContent = money(total);
     const dv = num(document.getElementById("deposit_value"));
     const deposit = document.getElementById("deposit_type").value === "percent" ? total * Math.min(dv, 100) / 100 : Math.min(dv, total);
@@ -404,7 +483,7 @@
     const totals = {};
     for (const row of ddpRows.querySelectorAll("[data-ddp-row]")) {
       if (row === stopAt) break;
-      row.querySelectorAll("[data-ddp-units]").forEach((u) => { totals[u.dataset.sku] = (totals[u.dataset.sku] || 0) + num(u); });
+      row.querySelectorAll("[data-ddp-units]:not(:disabled)").forEach((u) => { totals[u.dataset.sku] = (totals[u.dataset.sku] || 0) + num(u); });
     }
     return totals;
   }
@@ -488,6 +567,220 @@
   lines.addEventListener("input", ddpFromSplit);
   form.querySelectorAll("[data-incoterm]").forEach((r) => r.addEventListener("change", ddpFromSplit));
   ddpRefresh();
+
+  // ---- DDP carton details (optional): carton types packing the order's units per SKU, as on
+  // shipments; each destination then takes cartons of them (its units follow), with "N of M
+  // left" as you type. Problems are listed only on Save. Without carton types, each destination's
+  // units per SKU are typed instead.
+  const ddpTypes = document.getElementById("ddp-types"), packBox = form.querySelector("[data-ddp-packing]");
+  const divisor = Number(packBox.dataset.divisor) || 6000;
+  const int = (el) => { const v = parseInt(el && el.value, 10); return isNaN(v) ? 0 : v; };
+  const fmt = (v, d) => v.toLocaleString("en-GB", { minimumFractionDigits: d, maximumFractionDigits: d });
+  const plain = (v) => v.toLocaleString("en-GB", { maximumFractionDigits: 1 }).replace(/,/g, "");
+  const letterOf = (n) => { let s = ""; n += 1; while (n > 0) { n -= 1; s = String.fromCharCode(65 + (n % 26)) + s; n = Math.floor(n / 26); } return s; };
+  const skuName = {};
+  document.getElementById("ddp-type-template").content.querySelectorAll('[data-type="sku"] option').forEach((o) => { if (o.value && o.value !== "mixed") skuName[o.value] = o.textContent.trim(); });
+  let typeNext = 0;
+  function cartonTypes() {
+    return Array.from(ddpTypes.querySelectorAll("[data-type-row]")).map((row, n) => {
+      const get = (k) => row.querySelector('[data-type="' + k + '"]');
+      const t = { row, n, key: row.querySelector("[data-type-key]").value, letter: letterOf(n), sku: get("sku").value,
+                  length: num(get("length")), width: num(get("width")), height: num(get("height")),
+                  weight: Math.round(num(get("weight")) * 100) / 100, cartons: int(get("cartons")) };
+      t.mixed = t.sku === "mixed";
+      t.perCarton = t.mixed
+        ? Array.from(row.querySelectorAll("[data-mix-row]")).map((r) => [r.querySelector("[data-mix-sku]").value, int(r.querySelector("[data-mix-qty]"))]).filter(([s, q]) => s || q)
+        : [[t.sku, int(get("upc"))]];
+      t.upc = t.perCarton.reduce((sum, [, q]) => sum + q, 0);
+      t.units = t.cartons * t.upc;
+      const size = [t.length, t.width, t.height].map(plain).join("×");
+      t.label = t.mixed ? t.letter + " · Mixed (" + t.perCarton.map(([s, q]) => q + "× " + (skuName[s] || "SKU?")).join(" + ") + ") · " + size
+        : t.letter + " · " + (skuName[t.sku] || "SKU?") + " · " + size + " · " + t.upc + "/ctn";
+      t.chargeable = Math.max(t.weight, t.length * t.width * t.height / divisor);  // per carton
+      return t;
+    });
+  }
+  function showMix(row) {
+    const mixed = row.querySelector('[data-type="sku"]').value === "mixed";
+    row.querySelector("[data-mix]").hidden = !mixed;
+    row.querySelector("[data-upc-field]").hidden = mixed;
+    const upc = row.querySelector('[data-type="upc"]');
+    upc.disabled = mixed; upc.required = !mixed;
+    row.querySelectorAll("[data-mix-sku], [data-mix-qty]").forEach((f) => { f.disabled = !mixed; f.required = mixed; });
+  }
+  // Received destinations keep their cartons (they count against their types); ones received
+  // without cartons take their units out of what the carton types pack.
+  function received() {
+    const fixed = {}, units = {};
+    ddpRows.querySelectorAll("[data-ddp-received]").forEach((r) => {
+      const contents = JSON.parse(r.dataset.contents || "[]");
+      contents.forEach((c) => { fixed[c.type] = (fixed[c.type] || 0) + (parseInt(c.cartons, 10) || 0); });
+      if (!contents.length) Object.entries(JSON.parse(r.dataset.units || "{}")).forEach(([s, u]) => { units[s] = (units[s] || 0) + (parseInt(u, 10) || 0); });
+    });
+    return { fixed, units };
+  }
+  function indexOf(row) { return row.querySelector('input[name$="-id"]').name.split("-")[1]; }
+  function addContent(row, preset) {
+    row.querySelector("[data-ddp-contents]").insertAdjacentHTML("beforeend", document.getElementById("ddp-content-template").innerHTML.replaceAll("__i__", indexOf(row)));
+    const content = row.querySelector("[data-ddp-contents]").lastElementChild;
+    ddpPack();
+    if (preset) {  // the first carton type that still has cartons, all of them
+      const all = cartonTypes(), used = usedCartons(content);
+      const free = all.find((t) => t.cartons - (used[t.key] || 0) > 0);
+      if (free) { content.querySelector("[data-ddp-content-type]").value = free.key; content.querySelector("[data-ddp-content-cartons]").value = free.cartons - (used[free.key] || 0); }
+    }
+    ddpPack();
+  }
+  function usedCartons(except) {
+    const used = Object.assign({}, received().fixed);
+    ddpRows.querySelectorAll("[data-ddp-content]").forEach((c) => {
+      if (c === except) return;
+      const k = c.querySelector("[data-ddp-content-type]").value;
+      used[k] = (used[k] || 0) + int(c.querySelector("[data-ddp-content-cartons]"));
+    });
+    return used;
+  }
+  function packed(all) {
+    const found = {};
+    all.forEach((t) => t.perCarton.forEach(([s, q]) => { if (s) found[s] = (found[s] || 0) + t.cartons * q; }));
+    return found;
+  }
+  function toPack() {  // sku id -> units the carton types should pack
+    const want = orderedBySku(), skip = received().units;
+    Object.keys(skip).forEach((s) => { want[s] = Math.max((want[s] || 0) - skip[s], 0); });
+    return want;
+  }
+  function ddpPack() {
+    const all = cartonTypes(), byKey = {}, mode = all.length > 0;
+    all.forEach((t) => { byKey[t.key] = t; });
+    all.forEach((t) => {
+      t.row.querySelector("[data-type-letter]").textContent = t.letter;
+      t.row.querySelector("[data-type-letter-wide]").textContent = t.letter + " ·";
+      t.row.querySelector("[data-type-label-short]").textContent = t.label;
+      t.row.querySelector("[data-type-units]").textContent = fmt(t.units, 0);
+    });
+    let cartons = 0, gross = 0, cbm = 0;
+    all.forEach((t) => { cartons += t.cartons; gross += t.cartons * t.weight; cbm += t.cartons * t.length * t.width * t.height / 1e6; });
+    document.getElementById("ddp-packing-summary").textContent = mode ? all.length + " carton type" + (all.length === 1 ? "" : "s") + " · "
+      + fmt(cartons, 0) + " cartons · " + fmt(gross, 2) + " kg · " + fmt(cbm, 3) + " m³" : "No carton details yet.";
+    // Per SKU: packed of the order's units (neutral while typing).
+    const got = packed(all), want = toPack();
+    const checks = document.getElementById("ddp-sku-checks");
+    checks.replaceChildren(...(mode ? Object.keys(Object.assign({}, want, got)).filter((s) => want[s] || got[s]).map((s) => {
+      const li = document.createElement("li"), ok = (got[s] || 0) === (want[s] || 0);
+      li.className = ok ? "text-emerald-700" : "text-slate-700";
+      li.textContent = (skuName[s] || "SKU") + ": " + fmt(got[s] || 0, 0) + " of " + fmt(want[s] || 0, 0) + " units packed" + (ok ? " ✓" : "");
+      return li;
+    }) : []));
+    // Destinations: cartons (with carton details) or units typed (without).
+    const used = usedCartons();
+    ddpRows.querySelectorAll("[data-ddp-row]").forEach((row) => {
+      row.querySelector("[data-ddp-cartons]").hidden = !mode;
+      row.querySelector("[data-ddp-units-block]").hidden = mode;
+      row.querySelectorAll("[data-ddp-units]").forEach((u) => { u.disabled = mode; });
+      row.querySelectorAll("[data-ddp-content-type], [data-ddp-content-cartons]").forEach((f) => { f.disabled = !mode; });
+      if (mode && !row.querySelector("[data-ddp-content]")) { addContent(row, true); return; }
+      let units = 0, count = 0, kg = 0, m3 = 0, charge = 0;
+      const skus = {};
+      row.querySelectorAll("[data-ddp-content]").forEach((c) => {
+        const select = c.querySelector("[data-ddp-content-type]"), value = select.value || select.dataset.current || "";
+        const wanted = [["", "Choose a carton type"]].concat(all.map((t) => [t.key, t.label]));
+        if (select.options.length !== wanted.length || wanted.some(([v, text], i) => select.options[i].value !== v || select.options[i].text !== text)) {
+          select.replaceChildren(...wanted.map(([v, text]) => new Option(text, v)));
+          select.value = byKey[value] ? value : "";
+        }
+        const countBox = c.querySelector("[data-ddp-content-cartons]");
+        if (!select.value && !countBox.value) {  // an empty row takes the first carton type with cartons free
+          const free = all.find((t) => t.cartons - (used[t.key] || 0) > 0);
+          if (free) { select.value = free.key; countBox.value = free.cartons - (used[free.key] || 0); used[free.key] = free.cartons; }
+        }
+        select.dataset.current = select.value;
+        const t = byKey[select.value], n = int(countBox), hint = c.querySelector("[data-ddp-content-left]");
+        if (!t) { hint.textContent = ""; c.querySelector("[data-ddp-content-units]").textContent = "–"; return; }
+        const left = t.cartons - (used[t.key] || 0);
+        hint.textContent = left >= 0 ? fmt(left, 0) + " of " + fmt(t.cartons, 0) + " left" : fmt(-left, 0) + " more than its " + fmt(t.cartons, 0);
+        c.querySelector("[data-ddp-content-units]").textContent = fmt(n * t.upc, 0) + " units";
+        units += n * t.upc; count += n; kg += n * t.weight; m3 += n * t.length * t.width * t.height / 1e6; charge += n * t.chargeable;
+        t.perCarton.forEach(([s, q]) => { if (s) skus[s] = (skus[s] || 0) + n * q; });
+      });
+      row.querySelector("[data-ddp-totals]").textContent = mode ? fmt(units, 0) + " units · " + fmt(count, 0) + " cartons · " + fmt(kg, 2) + " kg · "
+        + fmt(m3, 3) + " m³ · chargeable " + fmt(charge, 2) + " kg" : "";
+      row.querySelector("[data-ddp-skus]").textContent = Object.entries(skus).map(([s, u]) => (skuName[s] || s) + ": " + fmt(u, 0)).join(" · ");
+    });
+    const unallocated = all.filter((t) => t.cartons - (used[t.key] || 0) > 0)
+      .map((t) => { const left = t.cartons - (used[t.key] || 0); return fmt(left, 0) + " carton" + (left === 1 ? "" : "s") + " of type " + t.letter + " not yet allocated"; });
+    const status = document.getElementById("ddp-allocation");
+    status.textContent = !mode ? "" : unallocated.length ? unallocated.join(" · ") : "Every carton is allocated ✓";
+    status.className = "text-sm tabular-nums " + (unallocated.length ? "text-slate-600" : "text-emerald-700");
+    if (form.dataset.ddpChecked) showDdpProblems(ddpProblems());
+  }
+  function ddpProblems() {
+    const all = cartonTypes(), found = [];
+    if (!all.length || ddpBox.disabled) return found;
+    const got = packed(all), want = toPack(), used = usedCartons();
+    all.forEach((t) => {
+      if (!t.mixed) return;
+      const seen = new Set();
+      t.perCarton.forEach(([s]) => { if (s && seen.has(s)) found.push("Carton type " + t.letter + ": each SKU once in a mixed carton."); seen.add(s); });
+      if (t.perCarton.length < 2) found.push("Carton type " + t.letter + ": a mixed carton needs at least two SKUs (or choose one SKU).");
+    });
+    Object.keys(Object.assign({}, want, got)).forEach((s) => {
+      const g = got[s] || 0, w = want[s] || 0;
+      if (g < w) found.push((skuName[s] || "A SKU") + ": " + fmt(g, 0) + " of " + fmt(w, 0) + " units packed: " + fmt(w - g, 0) + " units not packed.");
+      if (g > w) found.push((skuName[s] || "A SKU") + ": " + fmt(g, 0) + " units packed, more than the " + fmt(w, 0) + " on the order.");
+    });
+    all.forEach((t) => {
+      const u = used[t.key] || 0;
+      if (u > t.cartons) found.push("Carton type " + t.letter + ": " + fmt(u, 0) + " cartons across the destinations, but it has " + fmt(t.cartons, 0) + ".");
+      else if (u < t.cartons) found.push(fmt(t.cartons - u, 0) + " carton" + (t.cartons - u === 1 ? "" : "s") + " of type " + t.letter + " not yet allocated to a delivery destination.");
+    });
+    return found;
+  }
+  function showDdpProblems(found) {
+    const box = document.getElementById("ddp-problems");
+    document.getElementById("ddp-problem-list").replaceChildren(...found.map((text) => { const li = document.createElement("li"); li.textContent = text; return li; }));
+    box.hidden = !found.length;
+    return box;
+  }
+  form.addEventListener("submit", (e) => {
+    const found = ddpProblems();
+    if (!found.length) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    form.dataset.ddpChecked = "1";
+    const box = showDdpProblems(found);
+    box.scrollIntoView({ block: "center" }); box.focus();
+  }, true);
+  document.getElementById("add-ddp-type").addEventListener("click", () => {
+    ddpTypes.insertAdjacentHTML("beforeend", document.getElementById("ddp-type-template").innerHTML.replaceAll("__key__", "n" + (typeNext++)));
+    showMix(ddpTypes.lastElementChild);
+    ddpPack();
+  });
+  ddpTypes.addEventListener("click", (e) => {
+    const remove = e.target.closest("[data-remove-type]");
+    if (remove) { remove.closest("[data-type-row]").remove(); ddpPack(); return; }
+    const addMix = e.target.closest("[data-add-mix]");
+    if (addMix) {
+      const row = addMix.closest("[data-type-row]");
+      row.querySelector("[data-mix-rows]").insertAdjacentHTML("beforeend", document.getElementById("ddp-mix-template").innerHTML.replaceAll("__key__", row.querySelector("[data-type-key]").value));
+      ddpPack(); return;
+    }
+    const removeMix = e.target.closest("[data-remove-mix]");
+    if (removeMix) { removeMix.closest("[data-mix-row]").remove(); ddpPack(); }
+  });
+  ddpTypes.addEventListener("change", (e) => { if (e.target.matches('[data-type="sku"]')) showMix(e.target.closest("[data-type-row]")); ddpPack(); });
+  ddpTypes.addEventListener("input", ddpPack);
+  ddpTypes.querySelectorAll("[data-type-row]").forEach(showMix);
+  ddpRows.addEventListener("click", (e) => {
+    const add = e.target.closest("[data-add-ddp-content]");
+    if (add) { addContent(add.closest("[data-ddp-row]"), true); return; }
+    const remove = e.target.closest("[data-remove-ddp-content]");
+    if (remove) { remove.closest("[data-ddp-content]").remove(); ddpPack(); }
+  });
+  ddpRows.addEventListener("input", ddpPack);
+  ddpRows.addEventListener("change", ddpPack);
+  lines.addEventListener("input", ddpPack);
+  document.getElementById("add-ddp").addEventListener("click", () => setTimeout(ddpPack));
+  ddpPack();
 
   // Label notes: rebuilt from the chosen SKUs until someone edits the box by hand.
   const skuLabels = {{ sku_labels|tojson }};
