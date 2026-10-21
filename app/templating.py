@@ -110,6 +110,14 @@ templates.env.globals["CHANNEL_LABELS"] = CHANNEL_LABELS
 templates.env.globals["PERIOD_LABELS"] = PERIODS
 templates.env.globals["PERIOD_SHORT"] = {7: "7d", 30: "30d", 90: "3m", 180: "6m", 365: "1y"}
 templates.env.globals["CURRENCY_SYMBOLS"] = CURRENCY_SYMBOLS
+
+
+def _charge_text(*args):
+    from app.services.order_charges import text
+    return text(*args)
+
+
+templates.env.globals["charge_text"] = _charge_text  # an order's VAT / miscellaneous charge, as it reads
 templates.env.filters["plain"] = plain_number
 
 

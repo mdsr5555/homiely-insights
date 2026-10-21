@@ -276,12 +276,15 @@
 {# ---------------- Payments ---------------- #}
 <section class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
   <h2 class="text-lg font-semibold mb-3">Payments</h2>
-  {% if order.labelling_fee or order.platform_fee_amount %}
+  {% if order.labelling_fee or order.platform_fee_amount or order.vat_enabled or order.misc_enabled %}
   <dl class="mb-3 rounded-lg bg-slate-50 px-3 py-2 text-sm tabular-nums grid gap-0.5">
     <div class="flex justify-between gap-2"><dt>Goods</dt><dd>{{ money(order.goods_total, c) }}</dd></div>
     {% if order.labelling_fee %}<div class="flex justify-between gap-2"><dt>Labelling fee</dt><dd>{{ money(order.labelling_fee_amount, c) }}</dd></div>{% endif %}
     {% if order.platform_fee_amount %}<div class="flex justify-between gap-2"><dt>Platform fee{% if order.platform_fee_type == 'percent' %} ({{ order.platform_fee|plain }}% of the goods){% endif %}</dt><dd>{{ money(order.platform_fee_amount, c) }}</dd></div>{% endif %}
     {% if order.sample_cost is not none %}<div class="flex justify-between gap-2"><dt>Sample cost</dt><dd>{{ money(order.sample_cost, c) }}</dd></div>{% endif %}
+    {% for prefix, title in [('vat', 'VAT'), ('misc', 'Miscellaneous charges')] %}{% set ch = order.vat_charge if prefix == 'vat' else order.misc_charge %}{% if ch.enabled %}{% set amount = order.vat_amount if prefix == 'vat' else order.misc_amount %}
+    <div class="flex justify-between gap-2" data-order-charge="{{ prefix }}"><dt>{{ title }}{% if prefix == 'misc' and ch.description %}: {{ ch.description }}{% endif %} <span class="text-slate-500">({{ charge_text(ch.kind, ch.value, order.currency, amount, ch.rate, ch.rate_day) }})</span></dt><dd>{{ money(amount, c) }}</dd></div>
+    {% endif %}{% endfor %}
     <div class="flex justify-between gap-2 font-semibold border-t border-slate-200 pt-0.5"><dt>Order total</dt><dd>{{ money(order.total_value, c) }}</dd></div>
   </dl>
   {% endif %}

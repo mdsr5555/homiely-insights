@@ -117,6 +117,12 @@ def order_snapshot(order: PurchaseOrder) -> dict[str, object]:
     snap["Platform fee"] = (
         f"{show(order.platform_fee)}%" if order.platform_fee_type == "percent" else money(order.platform_fee)
     )
+    from app.services.order_charges import text as charge_text
+    for prefix, title in (("vat", "VAT"), ("misc", "Miscellaneous charges")):
+        charge = getattr(order, f"{prefix}_charge")
+        amount = getattr(order, f"{prefix}_amount")
+        snap[title] = charge_text(charge.kind, charge.value, order.currency, amount, charge.rate, charge.rate_day) if charge.enabled else None
+    snap["Miscellaneous charges, what for"] = order.misc_description if order.misc_enabled else None
     snap["Alibaba order link"] = order.alibaba_url
     for n, d in enumerate(order.ddp_destinations, 1):
         name = f"DDP destination {n} ({d.destination_label})"
