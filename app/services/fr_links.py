@@ -4,8 +4,9 @@ Amazon France units sold. Only when it's clear; anything uncertain is listed, ne
 
 A linked Amazon listing belongs to Amazon France when its SKU has France's own evidence (sales,
 stock or returns in the FR marketplace) or a France SKU name (FR as its own part, e.g.
-FBA-FRF-BLK-01-FR, or FRF), and no UK evidence (UK sales, stock or returns). It's uncertain when
-it has both, or when the same SKU is also recorded under Amazon France already.
+FBA-FRF-BLK-01-FR; never "FRF" alone, a product code, nor a SKU marked UK or GB, e.g.
+FBM-FRF-BLK-01-UK), and no UK evidence (UK sales, stock or returns). It's uncertain when it has
+both, or when the same SKU is also recorded under Amazon France already.
 
 Plain SQL on columns that exist since migration 0062, because migration 0063 runs it.
 """
@@ -17,7 +18,13 @@ from dataclasses import dataclass, field
 
 from sqlalchemy import text as sql
 
-FRANCE_NAME = re.compile(r"(^|[-_. ])FR([-_. ]|$)|FRF", re.IGNORECASE)
+FRANCE_NAME = re.compile(r"(^|[-_. ])FR([-_. ]|$)", re.IGNORECASE)
+UK_NAME = re.compile(r"(^|[-_. ])(UK|GB)([-_. ]|$)", re.IGNORECASE)
+
+
+def france_name(code: str | None) -> bool:
+    """A SKU named for France: FR as its own part (FBA-FRF-BLK-01-FR), and not marked UK / GB."""
+    return bool(FRANCE_NAME.search(code or "")) and not UK_NAME.search(code or "")
 
 
 @dataclass
@@ -54,7 +61,7 @@ def move(conn, apply: bool = True) -> Report:
     for r in rows:
         code = r["marketplace_sku"] or r["listing_key"]
         sku = r["source_sku_id"]
-        named, fr_seen, uk_seen = bool(FRANCE_NAME.search(code or "")), sku in france, sku in uk
+        named, fr_seen, uk_seen = france_name(code), sku in france, sku in uk
         if not (named or fr_seen):
             continue
         why = " and ".join(x for x in ("France sales, stock or returns" if fr_seen else "", "a France SKU name" if named else "") if x)
@@ -116,3 +123,33 @@ def resolve_unknown(conn, apply: bool = True) -> UnknownReport:
         if apply:
             conn.execute(sql("UPDATE marketplace_listings SET region = :m WHERE id = :id"), {"m": market, "id": r["id"]})
     return report
+
+
+def undo_wrong_moves(conn, apply: bool = True) -> list[str]:
+    """Links migration 0063 moved under Amazon France by a SKU name the corrected rule no longer
+    reads as France (e.g. FBM-FRF-BLK-01-UK: "FRF" is a product code), without France evidence of
+    their own: put back where they were."""
+    france = _evidence(conn, "FR")
+    found = []
+    rows = conn.execute(sql(
+        "SELECT h.id AS history_id, h.previous, l.id, l.marketplace_sku, l.listing_key, l.source_sku_id, l.seller_account "
+        "FROM product_mapping_history h JOIN marketplace_listings l ON l.id = h.listing_id "
+        "WHERE h.action = 'listing_region_moved' AND l.region = 'FR' ORDER BY h.id")).mappings().all()
+    for r in rows:
+        code = r["marketplace_sku"] or r["listing_key"]
+        if france_name(code) or r["source_sku_id"] in france:
+            continue
+        previous = (json.loads(r["previous"] or "{}").get("region") or "UK")
+        twin = conn.execute(sql("SELECT id FROM marketplace_listings WHERE provider = 'amazon' AND region = :r AND seller_account = :a "
+                                "AND listing_key = :k AND id <> :id"), {"r": previous, "a": r["seller_account"], "k": r["listing_key"], "id": r["id"]}).first()
+        if twin:
+            found.append(f"{code}: left under Amazon France (also recorded under {previous}: check it on Products -> Amazon products)")
+            continue
+        found.append(f"{code}: back under {previous}")
+        if apply:
+            conn.execute(sql("UPDATE marketplace_listings SET region = :r WHERE id = :id"), {"r": previous, "id": r["id"]})
+            conn.execute(sql("INSERT INTO product_mapping_history (variant_id, listing_id, action, previous, current, reason, user_id, user_name) "
+                             "SELECT variant_id, id, 'listing_region_moved', :prev, :cur, :why, NULL, 'Automatic' FROM marketplace_listings WHERE id = :id"),
+                         {"id": r["id"], "prev": json.dumps({"region": "FR"}), "cur": json.dumps({"region": previous}),
+                          "why": "Moved under Amazon France by its SKU name by mistake (FRF is a product code): put back"})
+    return found
