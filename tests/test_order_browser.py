@@ -476,3 +476,26 @@ def test_payments_rows_line_up(browser_page, logged_in, db, configured):
             fees = page.evaluate(boxes, ':not([data-pay-row])')[:4]
             assert len({t for t, _ in fees}) == 1 and len({h for _, h in fees}) == 1, fees
         assert page.evaluate("document.documentElement.scrollWidth") <= width
+
+
+def test_ebay_vat_switch_is_instant_from_a_ready_copy(browser_page, logged_in, db, configured):
+    """The other VAT view is fetched quietly once the page shows; choosing it swaps at once (no
+    new request), and switching back is instant too."""
+    from .test_ebay_reports import MONTH, shop
+
+    shop(logged_in, db)
+    page = browser_page
+    page.set_viewport_size({"width": 1280, "height": 900})
+    asked = []
+    page.on("request", lambda r: asked.append(r.url) if "/reports/ebay/monthly" in r.url else None)
+    page.goto(f"http://localhost/reports/ebay/monthly?month={MONTH:%Y-%m}&vat=inc")
+    page.wait_for_function("() => performance.getEntriesByType('resource').some(e => e.name.includes('vat=ex'))")
+    before = len(asked)
+    page.locator("label", has_text="Excluding VAT").click()
+    page.wait_for_url("**vat=ex**")
+    assert "Prices, fees, ads and postage exclude UK VAT" in page.locator("[data-results]").inner_text()
+    page.locator("label", has_text="Including VAT").click()
+    page.wait_for_url("**vat=inc**")
+    page.wait_for_timeout(200)
+    switched = [u for u in asked[before:] if "vat=" in u and "monthly?" in u]
+    assert all("vat=" in u for u in switched) and len([u for u in switched if u.endswith("vat=ex") or "vat=ex&" in u]) == 0  # no new request for it
