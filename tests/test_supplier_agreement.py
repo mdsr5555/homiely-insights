@@ -212,8 +212,8 @@ def test_a_registration_number_that_isnt_18_characters_is_only_a_warning(logged_
     assert "11 characters" in warning.detail and agreement.ready(checks)
     # Saving a supplier with a short number works, with a note.
     page = logged_in.post(f"/suppliers/{order.supplier_id}/edit",
-                          data={"type": "goods", "name": "Henan Jinhong", "registration_number": "123"}).text
-    assert "Check the registration number: it has 3 characters, but a Chinese USCC has 18." in unescape(page)
+                          data={"type": "goods", "name": "Henan Jinhong", "country": "China", "registration_number": "123"}).text
+    assert "Check: The USCC has 3 characters; a Chinese USCC has 18." in unescape(page)
     db.expire_all()
     assert db.get(Supplier, order.supplier_id).registration_number == "123"
 

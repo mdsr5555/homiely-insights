@@ -236,9 +236,10 @@ def test_the_worker_fetches_usd_rates_from_the_first_shipment(logged_in, db):
 
     def fetch(currency, start, end):
         asked.append((currency, start, end))
-        return {date.today() - timedelta(days=n): D("0.79") for n in range(0, 12)}
+        return {start + timedelta(days=n): D("0.79") for n in range((end - start).days + 1)}
     assert finance_jobs._sync_usd_rates(fetch=fetch) >= 10
-    first = shipment.created_at.date()
+    # From the first shipment or order (orders' charges in another currency), whichever is first.
+    first = min(shipment.created_at.date(), shipment.order.order_date)
     assert asked == [("USD", min(first, date.today()) - timedelta(days=10), date.today())]  # the rate before a weekend too
     db.expire_all()
     assert landed_cost.today_rate(db).usd_to_gbp == D("0.79")

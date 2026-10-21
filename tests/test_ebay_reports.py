@@ -211,7 +211,7 @@ def test_the_private_uk_landed_cost_comes_first_in_gbp_at_the_ecb_rate(logged_in
     from app.services import landed_cost
     a, rug = shop(logged_in, db)
     fake = SimpleNamespace(leg=SimpleNamespace(destination="private_uk"), total=D("6.11"), day=MONTH - timedelta(days=20),
-                           sku=SimpleNamespace(master_variant_id=rug.id), shipment=SimpleNamespace(shipment_number="SH-2026-001"),
+                           sku=SimpleNamespace(master_variant_id=rug.id), reference="SH-2026-001",
                            order=SimpleNamespace(po_number="PO-2026-001"))
     monkeypatch.setattr(landed_cost, "all_costs", lambda db: [fake])
     monkeypatch.setattr(landed_cost.Rates, "load", classmethod(lambda cls, db, since=None: cls({fake.day: D("0.80")})))

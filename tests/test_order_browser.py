@@ -407,3 +407,47 @@ def test_ebay_postage_change_keeps_typed_costs_and_comes_back_to_the_row(browser
     sub = page.locator('[data-sku-row="RUG"] [data-price-point]').nth(1)
     assert sub.is_visible() and sub.locator("[data-point-rate]").inner_text() == "£4.50"  # its sub-rows open, the new rate
     assert sub.locator('[data-out="unit_cost"]').inner_text() != "–"  # worked out with the kept cost
+
+
+def test_ddp_carton_details_live_hints_and_problems_on_save(browser_page, logged_in, db, configured):
+    from .test_super_admin_ddp import ddp_order
+
+    order, orange, orange_fr = ddp_order(logged_in, db)
+    page = browser_page
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.goto(f"http://localhost/orders/{order.id}/edit")
+    rows = page.locator("[data-ddp-row]")
+    assert rows.first.locator("[data-ddp-units-block]").is_visible() and not rows.first.locator("[data-ddp-cartons]").is_visible()
+    page.click("#add-ddp-type")  # carton details: the destinations now take cartons
+    t = page.locator("#ddp-types [data-type-row]").first
+    t.locator('[data-type="sku"]').select_option(str(orange.id))
+    for name, value in (("length", "50"), ("width", "40"), ("height", "30"), ("weight", "12"), ("cartons", "6"), ("upc", "10")):
+        t.locator(f'[data-type="{name}"]').fill(value)
+    assert rows.first.locator("[data-ddp-cartons]").is_visible() and not rows.first.locator("[data-ddp-units-block]").is_visible()
+    first = rows.first.locator("[data-ddp-content]").first
+    assert first.locator("[data-ddp-content-type]").input_value() != ""  # a new destination row starts with free cartons
+    first.locator("[data-ddp-content-cartons]").fill("4")
+    assert first.locator("[data-ddp-content-left]").inner_text() == "2 of 6 left"
+    assert "72.00" not in rows.first.locator("[data-ddp-totals]").inner_text() and "48.00 kg" in rows.first.locator("[data-ddp-totals]").inner_text()
+    assert page.locator("#ddp-problems").is_hidden()  # no errors while typing
+    page.locator("button", has_text="Save order").click()
+    assert page.locator("#ddp-problems").is_visible()  # listed on Save, nothing sent
+    problems = page.locator("#ddp-problem-list").inner_text()
+    assert "BPB-2P-O: 60 of 100 units packed" in problems and page.url.endswith("/edit")
+
+
+def test_supplier_country_switches_the_agreement_fields(browser_page, logged_in, db):
+    page = browser_page
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.goto("http://localhost/suppliers/new")
+    label = lambda name: page.locator(f'[data-detail="{name}"]')  # noqa: E731
+    page.select_option("#country", "United Kingdom")
+    assert label("registered_name").is_visible() and label("vat_number").is_visible() and label("ntn").is_hidden()
+    assert label("registration_number").locator("[data-detail-label]").inner_text() == "Company registration number (CRN)"
+    page.fill("#registration_number", "123")
+    assert "8 characters" in label("registration_number").locator("[data-detail-warning]").inner_text()
+    page.select_option("#country", "Pakistan")
+    assert label("ntn").is_visible() and label("strn").is_visible() and label("registered_name").is_hidden()
+    assert label("registration_number").locator("[data-detail-label]").inner_text() == "SECP company registration number (CUIN)"
+    page.select_option("#country", "China")
+    assert "18" in label("registration_number").locator("[data-detail-warning]").inner_text()
