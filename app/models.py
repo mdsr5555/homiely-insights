@@ -402,6 +402,8 @@ TRANSIT_STATUSES = ("booked", "in_transit", "delivered")
 SHIPMENT_DESTINATIONS = {"amazon_uk": "Amazon UK", "amazon_fr": "Amazon FR", "private_uk": "Private UK"}
 AMAZON_DESTINATIONS = ("amazon_uk", "amazon_fr")
 TRANSPORT_MODES = {"sea": "Sea", "air": "Air", "rail": "Rail", "truck": "Truck"}
+# DDP orders: who is the importer of record (the DDP Supplier Agreement's import clause).
+IMPORTERS = {"supplier": "Supplier", "forwarder": "Supplier's freight forwarder", "buyer": "Buyer (us, with our EORI number)"}
 COURIERS = {
     "dpd": "DPD",
     "ups": "UPS",
@@ -577,6 +579,12 @@ class PurchaseOrder(Base):
     # destinations (ddp_destinations). Dates are set when marked Ready for shipment.
     ddp_dispatch_date: Mapped[dt.date | None] = mapped_column(Date)
     ddp_eta: Mapped[dt.date | None] = mapped_column(Date)
+    # The DDP Supplier Agreement's shipping details (Move to production / Edit): who is the
+    # importer of record (IMPORTERS), the transport mode (TRANSPORT_MODES) and the vessel /
+    # flight; the shipping date is ddp_dispatch_date, each destination has its ETA.
+    importer_of_record: Mapped[str | None] = mapped_column(String(12))
+    ddp_transport_mode: Mapped[str | None] = mapped_column(String(10))
+    ddp_vessel: Mapped[str | None] = mapped_column(String(100))
     deposit_type: Mapped[str | None] = mapped_column(String(10))  # percent / amount
     deposit_value: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     deposit_paid_date: Mapped[dt.date | None] = mapped_column(Date)
@@ -861,6 +869,7 @@ class DdpDestination(Base):
     amazon_status: Mapped[str | None] = mapped_column(String(30))
     amazon_checked_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     received_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    eta: Mapped[dt.date | None] = mapped_column(Date)  # for the DDP Supplier Agreement
 
     order: Mapped[PurchaseOrder] = relationship(back_populates="ddp_destinations")
     lines: Mapped[list["DdpDestinationLine"]] = relationship(
@@ -1562,6 +1571,8 @@ class CompanyProfile(Base):
     website: Mapped[str | None] = mapped_column(String(500))
     signatory_name: Mapped[str | None] = mapped_column(String(200))
     signatory_title: Mapped[str | None] = mapped_column(String(200))
+    # For DDP orders where we're the importer of record (the DDP Supplier Agreement).
+    eori_number: Mapped[str | None] = mapped_column(String(30))
     # VAT, for reports: sales and refunds are shown excluding VAT at these rates (percent)
     # when the company is VAT-registered.
     vat_registered: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
