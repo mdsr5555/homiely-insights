@@ -121,7 +121,7 @@ def latest_stock(session: Session, sku_ids: Sequence[int] | None = None) -> list
             InventorySnapshot.marketplace,
             func.max(InventorySnapshot.captured_at).label("captured_at"),
         )
-        .where(InventorySnapshot.marketplace.in_(get_settings().marketplaces))
+        .where(InventorySnapshot.marketplace.in_(get_settings().stock_marketplace_list))
         .group_by(InventorySnapshot.sku_id, InventorySnapshot.marketplace)
     )
     if sku_ids is not None:

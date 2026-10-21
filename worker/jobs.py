@@ -167,7 +167,7 @@ def refresh_catalog(only_unchecked: bool) -> int:
 def _sync_inventory() -> int:
     total = 0
     failures: list[str] = []
-    for marketplace in get_settings().marketplaces:
+    for marketplace in get_settings().stock_marketplace_list:
         # Each marketplace is saved on its own, so one failing doesn't lose the other.
         try:
             captured_at = datetime.now(UTC)

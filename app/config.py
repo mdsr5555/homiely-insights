@@ -35,8 +35,9 @@ class Settings(BaseSettings):
     session_secret: SecretStr = SecretStr("")
     app_domain: str = "inventory.homiely.com"
     timezone: str = "Europe/London"
-    # Comma-separated, e.g. "UK" or "UK,FR". Stock (FBA inventory), the Stock tab's boxes,
-    # forecasts and reorder suggestions use these (Amazon UK: France's stock is a separate pool).
+    # Comma-separated, e.g. "UK" or "UK,FR". Forecasts, reorder suggestions and the Overview use
+    # these (Amazon UK). Stock (FBA inventory) is synced for these and SALES_MARKETPLACES: each
+    # marketplace's stock is its own pool, shown apart on the Stock tab.
     enabled_marketplaces: str = "UK"
     # Returns are synced for these, whatever ENABLED_MARKETPLACES says (the Returns tab).
     returns_marketplaces: str = "UK,FR"
@@ -236,6 +237,12 @@ class Settings(BaseSettings):
     @property
     def returns_marketplace_list(self) -> tuple[str, ...]:
         return parse_marketplaces(self.returns_marketplaces)
+
+    @property
+    def stock_marketplace_list(self) -> tuple[str, ...]:
+        """Stock (FBA inventory): the same marketplaces as listings and sales (UK first). Only
+        the first counts for forecasts and reorder suggestions; the others are shown apart."""
+        return self.sales_marketplace_list
 
     @property
     def sales_marketplace_list(self) -> tuple[str, ...]:
