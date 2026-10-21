@@ -294,3 +294,25 @@ def test_listings_without_a_marketplace_get_one_from_their_sales_or_are_listed(d
     lines = report.lines()
     assert lines[0].startswith("Amazon listings without a marketplace: 2 got their marketplace, 2 to assign by hand")
     assert any("SOLD-BOTH: sales, stock or returns in both" in l for l in lines) and any("NEVER-SOLD: no sales" in l for l in lines)
+
+
+def test_frf_is_a_product_code_not_france_and_wrong_moves_go_back(db):
+    assert fr_links.france_name("FBA-FRF-BLK-01-FR") and fr_links.france_name("RUG FR")
+    for code in ("FBM-FRF-BLK-01-UK", "FRF-03-WG-MS-BK", "FBA-FRF-BLK-01-GB", "FRFRAME-1"):
+        assert not fr_links.france_name(code), code
+    p = product(db, "FRF-BLK-01-UK")
+    uk = link(db, amazon_sku(db, "FBM-FRF-BLK-01-UK", "B0DXM68B7W"), p)
+    assert fr_links.move(db.connection()).moved == []  # not France: stays under the UK
+    # One moved by the old rule (by name, no France evidence) goes back; a real one stays.
+    real = link(db, amazon_sku(db, "FBA-FRF-BLK-01-FR", "B0DXM68B7W"), p)
+    for row in (uk, real):
+        db.execute(select(MarketplaceListing).where(MarketplaceListing.id == row.id))
+        row.region = "FR"
+        db.add(ProductMappingHistory(variant_id=p.id, listing_id=row.id, action="listing_region_moved",
+                                     previous='{"region": "UK"}', current='{"region": "FR"}', reason="old rule", user_name="Automatic"))
+    db.commit()
+    found = fr_links.undo_wrong_moves(db.connection())
+    db.commit()
+    db.expire_all()
+    assert found == ["FBM-FRF-BLK-01-UK: back under UK"]
+    assert db.get(MarketplaceListing, uk.id).region == "UK" and db.get(MarketplaceListing, real.id).region == "FR"
