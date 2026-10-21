@@ -29,7 +29,8 @@ def returns_page(
     settings = get_settings()
     marketplaces = settings.returns_marketplace_list
     days = days if days in returns.PERIODS else 30
-    market = market.upper() if market.upper() in marketplaces else ""
+    # The filter: Amazon UK (default), Amazon France, or both (ALL).
+    market = market.upper() if market.upper() in (*marketplaces, returns.ALL_MARKETS) else marketplaces[0]
     data = returns.page_data(db, local_today(), marketplaces, market, days, sku, reason)
     return templates.TemplateResponse(
         request,
@@ -38,7 +39,7 @@ def returns_page(
             **data,
             "marketplaces": marketplaces,
             # Marketplaces whose sales aren't synced have no return rate.
-            "sales_synced": set(settings.marketplaces),
+            "sales_synced": set(settings.sales_marketplace_list),
             "market": market,
             "days": days,
             "sku": sku,
@@ -46,6 +47,9 @@ def returns_page(
             "periods": returns.PERIODS,
             "reason_label": returns.reason_label,
             "disposition_label": returns.disposition_label,
+            "market_names": returns.MARKET_NAMES, "all_markets": returns.ALL_MARKETS,
+            # "Amazon UK + France"
+            "all_label": "Amazon " + " + ".join(returns.MARKET_NAMES.get(m, m).removeprefix("Amazon ") for m in marketplaces),
             "synced_at": returns.synced_at(db),
             "tab": "amazon",
         },

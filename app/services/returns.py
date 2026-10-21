@@ -6,8 +6,10 @@ Reports (synced daily by the worker for RETURNS_MARKETPLACES, default UK and FR)
   detailed-disposition, status, customer-comments…);
 - FBM: GET_FLAT_FILE_RETURNS_DATA_BY_RETURN_DATE (Return request date, Merchant SKU, ASIN,
   Return quantity, Return reason, Return request status…).
-Only what was returned is kept: never the buyer's name, address or order number (only a
-one-way key of the order number, to tell which marketplace the return belongs to).
+Only the return itself is kept: the Amazon order ID, what was returned, when, why, its condition
+and status, the fulfilment centre, the licence plate number and the customer's comment. Never the
+buyer's name, address, email or phone (the reports' buyer and address columns are skipped). The
+order ID's one-way key (order_key) still tells which marketplace a return belongs to.
 
 Marketplace: with the unified EU account the UK and France reports both list every return, so
 each return is put under its own order's marketplace (the orders report's sales channel, kept
@@ -35,6 +37,8 @@ FBM_RETURNS_REPORT = "GET_FLAT_FILE_RETURNS_DATA_BY_RETURN_DATE"
 REPORTS = {"fba": FBA_RETURNS_REPORT, "fbm": FBM_RETURNS_REPORT}
 
 PERIODS = {7: "7 days", 30: "30 days", 90: "3 months", 180: "6 months", 365: "1 year"}
+MARKET_NAMES = {"UK": "Amazon UK", "FR": "Amazon France"}
+ALL_MARKETS = "ALL"  # the filter's "Amazon UK + France"
 SUMMARY_DAYS = (7, 30, 90)
 LIST_LIMIT = 200
 
@@ -105,8 +109,11 @@ class ReturnRow:
     disposition: str | None
     status: str | None
     comment: str | None
-    order_key: str | None = None  # order_key(order id): never the order number itself
+    order_key: str | None = None  # order_key(order id): its marketplace
     currency: str | None = None  # FBM: the order's currency
+    order_id: str | None = None  # Amazon's order ID (not personal: no buyer details)
+    fulfillment_center: str | None = None  # FBA: the fulfilment centre that took it back, e.g. BHX4
+    license_plate: str | None = None  # FBA: the licence plate number (LPN) of the returned unit
 
 
 ORDER_KEY_PEPPER = b"homiely-amazon-order-v1"
@@ -209,8 +216,8 @@ def _quantity(value: str) -> int:
 
 
 def parse_fba_returns(text: str, tz: str) -> list[ReturnRow]:
-    """GET_FBA_FULFILLMENT_CUSTOMER_RETURNS_DATA. The order id becomes a one-way key (for the
-    marketplace); the fulfilment centre and licence plate are ignored on purpose."""
+    """GET_FBA_FULFILLMENT_CUSTOMER_RETURNS_DATA: with the order ID (and its one-way key, for the
+    marketplace), the fulfilment centre and the licence plate number."""
     found = []
     for row in _rows(text):
         day = parse_when(_pick(row, "return-date", "return date"), tz)
@@ -222,14 +229,16 @@ def parse_fba_returns(text: str, tz: str) -> list[ReturnRow]:
             quantity=_quantity(_pick(row, "quantity")), reason=_pick(row, "reason")[:200] or None,
             disposition=_pick(row, "detailed-disposition", "disposition")[:40] or None,
             status=_pick(row, "status")[:100] or None, comment=_pick(row, "customer-comments", "customer comments") or None,
-            order_key=order_key(_pick(row, "order-id", "order id")),
+            order_key=order_key(_pick(row, "order-id", "order id")), order_id=_pick(row, "order-id", "order id")[:40] or None,
+            fulfillment_center=_pick(row, "fulfillment-center-id", "fulfillment center id", "fulfilment-centre-id")[:20] or None,
+            license_plate=_pick(row, "license-plate-number", "license plate number", "lpn")[:40] or None,
         ))
     return found
 
 
 def parse_fbm_returns(text: str, tz: str) -> list[ReturnRow]:
-    """GET_FLAT_FILE_RETURNS_DATA_BY_RETURN_DATE. The order id becomes a one-way key; the buyer,
-    addresses, tracking and amounts are ignored on purpose."""
+    """GET_FLAT_FILE_RETURNS_DATA_BY_RETURN_DATE: with the order ID (and its one-way key); the
+    buyer, addresses, tracking and amounts are skipped on purpose."""
     found = []
     for row in _rows(text):
         day = parse_when(_pick(row, "return request date", "return-request-date", "return date"), tz)
@@ -242,7 +251,7 @@ def parse_fbm_returns(text: str, tz: str) -> list[ReturnRow]:
             reason=_pick(row, "return reason", "return-reason", "reason")[:200] or None, disposition=None,
             status=_pick(row, "return request status", "return-request-status", "status")[:100] or None,
             comment=_pick(row, "customer comments", "customer-comments", "buyer comments") or None,
-            order_key=order_key(_pick(row, "order id", "order-id")),
+            order_key=order_key(_pick(row, "order id", "order-id")), order_id=_pick(row, "order id", "order-id")[:40] or None,
             currency=(_pick(row, "currency code", "currency-code", "currency").upper() or None),
         ))
     return found
@@ -367,12 +376,46 @@ def breakdown(rows: list[AmazonReturn], label) -> list[dict]:
     return [{"label": k, "units": v, "share": round(100 * v / total)} for k, v in counts.most_common()]
 
 
+def sku_rates(session: Session, today: date, days: int, marketplaces, rows: list[AmazonReturn]) -> dict[int, float | None]:
+    """Each SKU's return rate over the period in these marketplaces: its units returned (all its
+    returns in the period, not just the ones listed) ÷ its units sold."""
+    sku_ids = {r.sku_id for r in rows if r.sku_id}
+    if not sku_ids:
+        return {}
+    first = since(today, days)
+    returned: dict[int, int] = defaultdict(int)
+    for sku_id, n in session.execute(
+        select(AmazonReturn.sku_id, func.sum(AmazonReturn.quantity))
+        .where(AmazonReturn.return_date >= first, AmazonReturn.marketplace.in_(marketplaces), AmazonReturn.sku_id.in_(sku_ids))
+        .group_by(AmazonReturn.sku_id)
+    ):
+        returned[sku_id] = int(n or 0)
+    sold: dict[int, int] = defaultdict(int)
+    for sku_id, n in session.execute(
+        select(DailySales.sku_id, func.sum(DailySales.units))
+        .where(DailySales.channel == "amazon", DailySales.date >= first, DailySales.date <= today,
+               DailySales.marketplace.in_(marketplaces), DailySales.sku_id.in_(sku_ids))
+        .group_by(DailySales.sku_id)
+    ):
+        sold[sku_id] = int(n or 0)
+    return {sku_id: rate(returned[sku_id], sold[sku_id]) for sku_id in sku_ids}
+
+
+def chosen_markets(market: str, marketplaces) -> list[str]:
+    """The filter: one marketplace (UK by default), or ALL for both."""
+    if market == ALL_MARKETS:
+        return list(marketplaces)
+    return [market] if market in marketplaces else list(marketplaces)[:1]
+
+
 def page_data(session: Session, today: date, marketplaces, market: str = "", days: int = 30,
               sku_text: str = "", reason: str = "") -> dict:
-    chosen = [market] if market in marketplaces else list(marketplaces)
+    chosen = chosen_markets(market, marketplaces)
     rows = _filtered(session, today, days, chosen, sku_text, reason)
     all_in_period = _filtered(session, today, days, chosen)
     return {
+        "chosen": chosen,
+        "rates": sku_rates(session, today, days, chosen, rows[:LIST_LIMIT]),
         "summary": summary(session, today, marketplaces),
         "top": top_skus(session, today, days, chosen),
         "reasons": breakdown(all_in_period, lambda r: reason_label(r.reason)),

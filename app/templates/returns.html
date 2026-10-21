@@ -5,13 +5,13 @@
 {% block content %}
 <h1 class="text-2xl font-semibold mb-3">Returns</h1>
 {% include "_returns_tabs.html" %}
-<p class="text-sm text-slate-500 mb-4">Amazon customer returns (FBA and FBM) for {{ marketplaces|join(' and ') }}, updated every morning{% if synced_at %} (last {{ synced_at|localtime }}){% endif %}. Return rate = units returned ÷ units sold in the same period. No buyer details are kept.</p>
+<p class="text-sm text-slate-500 mb-4">Amazon customer returns (FBA and FBM) for {{ marketplaces|map('replace', 'UK', 'Amazon UK')|map('replace', 'FR', 'Amazon France')|join(' and ') }}, updated every morning{% if synced_at %} (last {{ synced_at|localtime }}){% endif %}. Return rate = units returned ÷ units sold in the same period and marketplace. No buyer details are kept (no name, address, email or phone).</p>
 
 {# ---------------- Summary cards: one per marketplace ---------------- #}
 <div class="grid gap-3 sm:grid-cols-2 mb-6" id="returns-summary">
   {% for m in marketplaces %}
   <section class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4 min-w-0" data-returns-card="{{ m }}">
-    <h2 class="font-semibold mb-2">Amazon {{ m }}</h2>
+    <h2 class="font-semibold mb-2">{{ market_names.get(m, 'Amazon ' ~ m) }}</h2>
     <div class="grid grid-cols-3 gap-2 text-center">
       {% for c in summary[m] %}
       <div class="rounded-lg bg-slate-50 px-1 py-2 min-w-0">
@@ -32,9 +32,9 @@
       hx-get="/returns" hx-trigger="input changed delay:300ms from:#sku, change, submit"
       hx-target="#returns-body" hx-select="#returns-body" hx-swap="outerHTML" hx-replace-url="true">
   <label><span class="sr-only">Marketplace</span>
-    <select name="market" class="h-10 rounded-full border border-slate-300 bg-white px-3 text-sm">
-      <option value="">UK and FR</option>
-      {% for m in marketplaces %}<option value="{{ m }}" {{ 'selected' if m == market }}>Amazon {{ m }}</option>{% endfor %}
+    <select name="market" class="h-10 rounded-full border border-slate-300 bg-white px-3 text-sm" data-market-filter>
+      {% for m in marketplaces %}<option value="{{ m }}" {{ 'selected' if m == market }}>{{ market_names.get(m, 'Amazon ' ~ m) }}</option>{% endfor %}
+      {% if marketplaces|length > 1 %}<option value="{{ all_markets }}" {{ 'selected' if market == all_markets }}>{{ all_label }}</option>{% endif %}
     </select></label>
   <label><span class="sr-only">Period</span>
     <select name="days" class="h-10 rounded-full border border-slate-300 bg-white px-3 text-sm">
@@ -104,17 +104,26 @@
   {% if rows %}
   <ul class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100 text-sm">
     {% for r in rows %}
-    <li class="px-3 sm:px-4 py-2.5" data-return-row>
-      <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-        <span class="tabular-nums text-slate-500">{{ r.return_date|shortdate }}</span>
-        <span class="rounded-full bg-slate-100 px-1.5 text-[11px]">{{ r.marketplace }} · {{ r.channel|upper }}</span>
-        {% if r.sku_id %}<a href="/skus/{{ r.sku_id }}" class="font-mono font-semibold hover:underline break-all">{{ r.seller_sku }}</a>{% else %}<span class="font-mono font-semibold break-all">{{ r.seller_sku }}</span>{% endif %}
-        <span class="tabular-nums">× {{ r.quantity }}</span>
+    <li class="flex items-start gap-3 px-3 sm:px-4 py-2.5" data-return-row>
+      {% if r.sku %}{{ sku_image(r.sku, "w-10 h-10") }}{% else %}<span class="w-10 h-10 shrink-0 rounded-lg bg-slate-100 flex items-center justify-center text-slate-400">{{ icon('undo', 'w-4 h-4') }}</span>{% endif %}
+      <div class="min-w-0 flex-1">
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          {% if r.sku_id %}<a href="/skus/{{ r.sku_id }}" class="font-mono font-semibold hover:underline break-all">{{ r.seller_sku }}</a>{% else %}<span class="font-mono font-semibold break-all">{{ r.seller_sku }}</span>{% endif %}
+          <span class="tabular-nums">× {{ r.quantity }}</span>
+          <span class="rounded-full bg-slate-100 px-1.5 text-[11px]">{{ market_names.get(r.marketplace, r.marketplace) }} · {{ r.channel|upper }}</span>
+          {% if r.sku_id %}<span class="text-xs text-slate-600" data-return-rate>{% set sr = rates.get(r.sku_id) %}{% if sr is not none %}<strong class="tabular-nums">{{ sr }}%</strong> return rate{% else %}no rate (no sales){% endif %}</span>{% endif %}
+        </div>
+        <dl class="mt-1 grid grid-cols-[auto_minmax(0,1fr)] sm:grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-xs text-slate-600" data-return-details>
+          <dt class="text-slate-500">Order</dt><dd class="font-mono break-all">{{ r.order_id or '–' }}</dd>
+          <dt class="text-slate-500">Returned</dt><dd class="tabular-nums">{{ r.return_date|shortdate }}</dd>
+          <dt class="text-slate-500">Reason</dt><dd class="break-words">{{ reason_label(r.reason) }}</dd>
+          <dt class="text-slate-500">Condition</dt><dd class="break-words">{{ disposition_label(r.disposition) }}</dd>
+          <dt class="text-slate-500">Status</dt><dd class="break-words">{{ r.status or '–' }}</dd>
+          <dt class="text-slate-500">Fulfilment centre</dt><dd class="font-mono">{{ r.fulfillment_center or '–' }}</dd>
+          <dt class="text-slate-500">Licence plate</dt><dd class="font-mono break-all">{{ r.license_plate or '–' }}</dd>
+        </dl>
+        {% if r.comment %}<p class="text-xs text-slate-700 mt-1 italic break-words">“{{ r.comment }}”</p>{% endif %}
       </div>
-      <div class="text-xs text-slate-600 mt-0.5 break-words">
-        {{ reason_label(r.reason) }} · {{ disposition_label(r.disposition) }}{% if r.status %} · {{ r.status }}{% endif %}
-      </div>
-      {% if r.comment %}<p class="text-xs text-slate-700 mt-0.5 italic break-words">“{{ r.comment }}”</p>{% endif %}
     </li>
     {% endfor %}
   </ul>
