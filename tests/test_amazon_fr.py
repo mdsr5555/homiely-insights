@@ -9,7 +9,9 @@ from html import unescape
 
 from sqlalchemy import select
 
-from app.models import AmazonReturn, DailySales, MarketplaceListing, ProductMappingHistory, Sku
+from datetime import UTC, datetime
+
+from app.models import AmazonReturn, DailySales, InventorySnapshot, MarketplaceListing, ProductMappingHistory, Sku
 from app.services import amazon, fr_links, returns
 from app.services import catalogue as c
 from app.services.sales import local_today, sales_by_channel, sales_totals
@@ -190,6 +192,55 @@ def test_units_sold_rows_and_france_not_linked_yet(logged_in, db):
     today = local_today()
     assert sales_totals(db, [uk_sku.id, fr_sku.id], today)[fr_sku.id][7] == 0
     assert sales_by_channel(db, [fr_sku.id], today)[fr_sku.id]["amazon_fr"][7] == 2
+
+
+def snapshot(db, sku, marketplace, available, inbound=0):
+    db.add(InventorySnapshot(sku_id=sku.id, marketplace=marketplace, captured_at=datetime.now(UTC), fulfillable=available,
+                             inbound_shipped=inbound))
+    db.commit()
+
+
+def test_stock_is_synced_for_uk_and_france(db, monkeypatch):
+    france_on(monkeypatch)
+    asked = []
+    monkeypatch.setattr(amazon, "iter_inventory_summaries", lambda m: asked.append(m) or [])
+    monkeypatch.setattr(jobs, "refresh_catalog", lambda only_unchecked: 0)
+    monkeypatch.setattr(jobs, "prune_snapshots", lambda session, now: 0)  # Postgres SQL
+    jobs._sync_inventory()
+    assert asked == ["UK", "FR"]
+
+
+def test_stock_cards_show_amazon_france_apart_only_when_linked(logged_in, db, monkeypatch):
+    france_on(monkeypatch)
+    p = product(db, "RUG-BLK")
+    uk_sku = amazon_sku(db, "RUG-BLK", "B0UK000001")
+    link(db, uk_sku, p)
+    snapshot(db, uk_sku, "UK", 120, inbound=50)
+
+    def card():
+        page = unescape(logged_in.get("/stock").text)
+        return page.split('data-stock-card="RUG-BLK"')[1].split("</section>")[0]
+
+    def figures(html, block):
+        return html.split(f'data-market-figures="{block}"')[1].split("<h3")[0] if f'data-market-figures="{block}"' in html else ""
+
+    # Not linked to Amazon France: Amazon UK and our own stock only, no France zeros.
+    html = card()
+    assert ">Amazon UK<" in html and "Amazon France</h3>" not in html and 'data-market-figures="FR"' not in html
+    assert "data-shared-block" in html and "Our stock (all marketplaces)" in html
+    assert ">120<" in figures(html, "UK") and ">50<" in figures(html, "UK")
+    # Linked, no France stock reported yet: its four boxes, at 0.
+    fr_sku = amazon_sku(db, "FBA-FRF-BLK-01-FR", "B0FR000001")
+    link(db, fr_sku, p, region="FR")
+    html = card()
+    assert ">Amazon France<" in html and figures(html, "FR").count(">0<") == 4
+    # France's own stock: its own block, never added to the UK's.
+    snapshot(db, fr_sku, "FR", 18, inbound=6)
+    html = card()
+    assert ">18<" in figures(html, "FR") and ">6<" in figures(html, "FR")
+    assert ">120<" in figures(html, "UK") and ">18<" not in figures(html, "UK")
+    # Blocks in order: Amazon UK, Amazon France, then our stock (storage, transit, production).
+    assert html.index('data-market-block="UK"') < html.index('data-market-block="FR"') < html.index("data-shared-block")
 
 
 # ---------------------------------------------------------------- Returns
