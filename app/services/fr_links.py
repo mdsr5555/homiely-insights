@@ -1,0 +1,75 @@
+"""Amazon links recorded under the UK (or without a marketplace) that belong to Amazon France:
+moved under Amazon France, so they show in the product's Amazon France section and count in its
+Amazon France units sold. Only when it's clear; anything uncertain is listed, never guessed.
+
+A linked Amazon listing belongs to Amazon France when its SKU has France's own evidence (sales,
+stock or returns in the FR marketplace) or a France SKU name (FR as its own part, e.g.
+FBA-FRF-BLK-01-FR, or FRF), and no UK evidence (UK sales, stock or returns). It's uncertain when
+it has both, or when the same SKU is also recorded under Amazon France already.
+
+Plain SQL on columns that exist since migration 0062, because migration 0063 runs it.
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+
+from sqlalchemy import text as sql
+
+FRANCE_NAME = re.compile(r"(^|[-_. ])FR([-_. ]|$)|FRF", re.IGNORECASE)
+
+
+@dataclass
+class Report:
+    moved: list[str] = field(default_factory=list)
+    uncertain: list[str] = field(default_factory=list)
+
+    def lines(self, dry_run: bool = False) -> list[str]:
+        verb = "would move" if dry_run else "moved"
+        found = [f"Amazon France links: {len(self.moved)} {verb} under Amazon France, {len(self.uncertain)} uncertain (left as they are)."]
+        found += [f"  {verb}: {m}" for m in self.moved]
+        found += [f"  uncertain: {u}" for u in self.uncertain]
+        return found
+
+
+def _evidence(conn, marketplace: str) -> set[int]:
+    """SKU ids with sales, stock or returns in this marketplace."""
+    found: set[int] = set()
+    for table in ("daily_sales", "inventory_snapshots", "amazon_returns"):
+        found |= {r[0] for r in conn.execute(sql(f"SELECT DISTINCT sku_id FROM {table} WHERE marketplace = :m AND sku_id IS NOT NULL"),
+                                             {"m": marketplace})}
+    return found
+
+
+def move(conn, apply: bool = True) -> Report:
+    """Move the clear ones (apply=False: only report what would happen)."""
+    report = Report()
+    france, uk = _evidence(conn, "FR"), _evidence(conn, "UK")
+    rows = conn.execute(sql(
+        "SELECT id, region, seller_account, listing_key, marketplace_sku, variant_id, source_sku_id FROM marketplace_listings "
+        "WHERE provider = 'amazon' AND mapping_status = 'confirmed' AND (region IS NULL OR region <> 'FR') ORDER BY listing_key, id")).mappings().all()
+    twins = {(r[0], r[1]) for r in conn.execute(sql(
+        "SELECT seller_account, listing_key FROM marketplace_listings WHERE provider = 'amazon' AND region = 'FR'"))}
+    for r in rows:
+        code = r["marketplace_sku"] or r["listing_key"]
+        sku = r["source_sku_id"]
+        named, fr_seen, uk_seen = bool(FRANCE_NAME.search(code or "")), sku in france, sku in uk
+        if not (named or fr_seen):
+            continue
+        why = " and ".join(x for x in ("France sales, stock or returns" if fr_seen else "", "a France SKU name" if named else "") if x)
+        if (r["seller_account"], r["listing_key"]) in twins:
+            report.uncertain.append(f"{code}: also recorded under Amazon France already (check which link is right)")
+            continue
+        if uk_seen:
+            report.uncertain.append(f"{code}: {why}, but also UK sales, stock or returns")
+            continue
+        report.moved.append(f"{code} ({why})")
+        if not apply:
+            continue
+        conn.execute(sql("UPDATE marketplace_listings SET region = 'FR' WHERE id = :id"), {"id": r["id"]})
+        conn.execute(sql("INSERT INTO product_mapping_history (variant_id, listing_id, action, previous, current, reason, user_id, user_name) "
+                         "VALUES (:v, :id, 'listing_region_moved', :prev, :cur, :why, NULL, 'Automatic')"),
+                     {"v": r["variant_id"], "id": r["id"], "prev": json.dumps({"region": r["region"] or ""}),
+                      "cur": json.dumps({"region": "FR"}), "why": f"An Amazon France listing ({why}): moved under Amazon France"})
+    return report
