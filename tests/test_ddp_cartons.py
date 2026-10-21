@@ -171,3 +171,27 @@ def test_alibaba_link_is_the_size_of_the_other_fields(logged_in, db):
     date_class = html.split('name="order_date"')[1].split('class="')[1].split('"')[0]
     assert alibaba_class == date_class.replace(" pr-10", "") or alibaba_class.split()[:6] == date_class.split()[:6]
     assert header is not None
+
+
+def test_without_carton_details_a_destination_asks_for_no_units(logged_in, db):
+    order, orange, orange_fr = ddp_order(logged_in, db)
+    html = logged_in.get(f"/orders/{order.id}/edit").text
+    template = html.split('id="ddp-template"')[1].split("</template>")[0]
+    assert "units-__i__" not in template and "data-ddp-units " not in template and "Its units come with the carton details" in template  # no units boxes
+    saved = html.split('id="ddp-rows"')[1].split('id="ddp-template"')[0]
+    assert "data-ddp-saved-units" in saved and "BPB-2P-O × 60" in saved  # saved earlier: shown, kept
+    # Saved again without units (as the form sends it): the destinations keep theirs.
+    data = order_form(order.supplier, [(orange, 100, "2"), (orange_fr, 40, "2")], incoterm="DDP")
+    data.update(destinations_with_cartons(("amazon_uk", [], AMAZON_ADDRESS, FBA_ID, order.ddp_destinations[0].id),
+                                          ("private_uk", [], STORE_ADDRESS, "", order.ddp_destinations[1].id),
+                                          ("private_uk", [], STORE_ADDRESS, "")))  # a new one, no units yet
+    for key in [k for k in data if k.endswith("content-type") or k.endswith("content-cartons")]:
+        data.pop(key)
+    assert logged_in.post(f"/orders/{order.id}/edit", data=data, follow_redirects=False).status_code == 303
+    order = fresh(db, order.id)
+    assert [d.total_units for d in order.ddp_destinations] == [60, 50, 0]
+    # A destination with no units can't be marked received yet.
+    logged_in.post(f"/orders/{order.id}/ready", data={"ddp_dispatch_date": "2026-10-10", "ddp_eta": "2026-11-20"})
+    empty = fresh(db, order.id).ddp_destinations[2]
+    page = unescape(receive_delivery(logged_in, fresh(db, order.id), empty, []).text)
+    assert "has no units yet: add the order's carton details (Edit) first." in page

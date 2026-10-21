@@ -126,7 +126,6 @@ def test_ddp_delivery_destinations_are_checked(logged_in, db):
         ((uk, ("amazon_fr", {orange_fr: 40}, AMAZON_ADDRESS, FR_FBA_ID)), "The Amazon FR address needs a French postcode (5 digits)."),
         ((("private_uk", {orange: 40}, "Coventry", ""),), "Delivery destination 1 (Private UK): The Private UK address needs a UK postcode."),
         ((("private_uk", {orange: 40}, "", ""),), "Enter the full delivery address for Private UK."),
-        ((uk, ("private_uk", {}, STORE_ADDRESS, "")), "Delivery destination 2 (Private UK): add at least one unit."),
         ((uk, ("private_uk", {orange: 41}, STORE_ADDRESS, "")),
          "BPB-2P-O: 101 units across the delivery destinations is more than the 100 on the order."),
     ]:
