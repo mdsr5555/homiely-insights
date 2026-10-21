@@ -113,7 +113,7 @@ def parse_row(raw: dict, n: int, sku_ids: set[int]) -> DestinationInput:
 
 def check_destinations(
     ordered: Mapping[int, int], names: Mapping[int, str], destinations: Sequence[DestinationInput],
-    locked: Mapping[int, int] | None = None,
+    locked: Mapping[int, int] | None = None, cartons: bool = True,
 ) -> None:
     """At least one destination, each with units; per SKU, the destinations together can't
     take more than the order has. `locked`: units on destinations already received."""
@@ -123,7 +123,7 @@ def check_destinations(
         raise OrderError(f"Up to {MAX_DESTINATIONS} delivery destinations.")
     totals: dict[int, int] = defaultdict(int, locked or {})
     for n, d in enumerate(destinations, 1):
-        if not any(d.contents.values()):
+        if cartons and not any(d.contents.values()):  # without carton details yet, units come later
             raise OrderError(f"Delivery destination {n} ({SHIPMENT_DESTINATIONS[d.destination]}): add at least one unit.")
         for sku_id, units in d.contents.items():
             totals[sku_id] += units
@@ -290,6 +290,8 @@ def receive_destination(
     Private UK units go into storage. Returns warnings about any shortfall."""
     if d.received:
         raise OrderError(f"{d.destination_label} has already been received.")
+    if not d.lines:
+        raise OrderError(f"{d.destination_label} has no units yet: add the order's carton details (Edit) first.")
     if order.status not in ("ready_for_shipment", "completed"):
         raise OrderError("Mark the order ready for shipment first.")
     shortfalls = []

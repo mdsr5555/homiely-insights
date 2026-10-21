@@ -201,7 +201,7 @@
        it when the commercial terms are locked; disabled (not checked or sent) unless DDP. #}
     <fieldset id="ddp-destinations" class="grid gap-2 min-w-0" {{ 'hidden disabled' if h.incoterm != 'DDP' }}>
       <legend class="text-sm font-medium text-slate-700">Delivery destinations</legend>
-      <p class="text-xs text-slate-500">With DDP the supplier delivers, so there are no shipments to create. Add each place it delivers to and the units per SKU (filled in from the planned split). Amazon destinations need their FBA shipment ID; Private UK starts with our address from the company profile. Once the order is ready for shipment the units count as Transit until each destination is received.</p>
+      <p class="text-xs text-slate-500">With DDP the supplier delivers, so there are no shipments to create. Add each place it delivers to; its units come with the carton details (cartons of each carton type), now or once the supplier confirms them. Amazon destinations need their FBA shipment ID; Private UK starts with our address from the company profile. Once the order is ready for shipment the units count as Transit until each destination is received.</p>
       {# Carton details (optional, e.g. once the supplier confirms them): carton types packing the
          order's units per SKU, as on shipments; each destination then takes cartons of them. #}
       {% set types = ddp_types|selectattr('key')|list %}

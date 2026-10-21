@@ -59,19 +59,12 @@
     </div>
     <p class="text-xs text-slate-500 tabular-nums mt-1" data-ddp-skus></p>
   </div>
-  {# Without carton details (yet): the units per SKU, typed. #}
+  {# Without carton details (yet): no units to type; they come with the cartons. A destination
+     saved earlier with units shows them. #}
   <div data-ddp-units-block {{ 'hidden' if types }}>
-    <span class="text-sm text-slate-600">Units per SKU</span>
-    <div class="mt-1 grid gap-2 grid-cols-2 sm:grid-cols-4">
-      {% for sku in skus %}
-      <label class="block min-w-0"><span class="block text-xs font-mono text-slate-600 truncate" title="{{ sku.display_sku }}">{{ sku.display_sku }}</span>
-        <input name="dest-{{ i }}-units-{{ sku.id }}" value="{{ row.units.get(sku.id|string, '') }}" type="number" min="0" step="1" inputmode="numeric"
-               data-ddp-units data-sku="{{ sku.id }}" {{ 'disabled' if types }} class="{{ input }} !mt-0.5 tabular-nums">
-        <span data-units-hint class="block text-[11px] text-slate-500 tabular-nums"></span></label>
-      {% else %}
-      <p class="col-span-full text-xs text-slate-500">Add the order's lines first.</p>
-      {% endfor %}
-    </div>
+    {% set saved = row.get('units') or {} %}
+    {% if saved %}<p class="text-xs text-slate-600" data-ddp-saved-units>Units: {% for sku in skus %}{% if saved.get(sku.id|string) %}{{ sku.display_sku }} × {{ saved.get(sku.id|string) }}{{ ', ' if not loop.last }}{% endif %}{% endfor %} <span class="text-slate-400">(add carton details to change them)</span></p>
+    {% else %}<p class="text-xs text-slate-500" data-ddp-no-units>Its units come with the carton details (add them above, now or once the supplier confirms).</p>{% endif %}
   </div>
 </div>
 {% endmacro %}

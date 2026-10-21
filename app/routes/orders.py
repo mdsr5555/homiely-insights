@@ -673,7 +673,14 @@ def _save_details(
         # Carton details (optional): the carton types pack the order's units per SKU, and each
         # destination's units follow from its cartons.
         ddp_plan = ddp.apply_packing(order, ordered, ddp_types or [], open_rows, destinations, names)
-        ddp.check_destinations(ordered, names, destinations, ddp.received_units_by_sku(order))
+        if ddp_plan is None:
+            # No carton details yet: the form asks for no units (they come with the cartons); a
+            # destination saved earlier with units keeps them. Units sent anyway are still read.
+            saved = {d.id: {line.sku_id: line.units for line in d.lines} for d in order.ddp_destinations}
+            for d in destinations:
+                if not d.contents:
+                    d.contents = {s: n for s, n in saved.get(d.destination_id, {}).items() if s in sku_ids}
+        ddp.check_destinations(ordered, names, destinations, ddp.received_units_by_sku(order), cartons=False)
     elif any(d.received for d in order.ddp_destinations):
         raise OrderError("Some delivery destinations have been received, so the incoterm can't change from DDP.")
     files = []
