@@ -145,7 +145,9 @@ def test_every_date_field_has_a_picker_and_no_hint_lines(logged_in, db):
     html = logged_in.get(f"/orders/{order.id}/submit").text
     for hint in ("DD/MM/YYYY</span>", "Not before the order date", "When the supplier says"):
         assert hint not in html, hint
-    assert html.count("data-date-open tabindex") == 3  # order, deposit and balance dates; ready is calculated
+    # Order, deposit and balance dates (ready is calculated); in the DDP section (hidden unless
+    # DDP): the shipping date and each destination's ETA (one row and the new-row template).
+    assert html.count("data-date-open tabindex") == 6
 
 
 def test_date_rules_are_checked_live(logged_in, db):

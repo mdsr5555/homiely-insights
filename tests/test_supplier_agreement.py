@@ -170,11 +170,13 @@ def test_generating_stores_pdf_and_word_and_logs_it(logged_in, db):
 
 
 def test_ddp_orders_are_not_this_template(logged_in, db):
+    """DDP orders have their own (tests/test_ddp_agreement.py): this one refuses them, and the
+    order page shows the DDP checklist instead (blocked until the DDP details are in)."""
     order = bread_baskets(db, incoterm="DDP")
-    with pytest.raises(agreement.AgreementError, match="DDP agreement template coming soon"):
+    with pytest.raises(agreement.AgreementError, match="DDP orders have their own"):
         agreement.build(order, db.get(CompanyProfile, 1), agreement.default_terms())
     page = logged_in.get(f"/orders/{order.id}").text
-    assert "DDP agreement template coming soon" in page and "data-generate-agreement" not in page
+    assert "data-ddp-agreement" in page and "Importer of record" in page and "data-generate-agreement" not in page
     logged_in.post(f"/orders/{order.id}/agreement")
     assert logged_in.get(f"/orders/{order.id}/agreement/preview").status_code == 409
     db.expire_all()

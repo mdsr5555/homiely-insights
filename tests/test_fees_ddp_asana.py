@@ -147,8 +147,8 @@ def test_ddp_delivery_destinations_are_checked(logged_in, db):
     for text in ["Delivery destinations", FR_FBA_ID, "91090 Lisses", "Hams Hall", "DDP destination 1 (Amazon UK) added (60 units)"]:
         assert text in page, text
     assert "Create shipment" not in page and "FBA ID missing" not in page
-    # DDP orders get their own agreement template later.
-    assert "DDP agreement template coming soon" in page
+    # DDP orders have their own Supplier Agreement (DDP).
+    assert "data-ddp-agreement" in page and "Importer of record" in page
 
 
 def test_ddp_destinations_can_be_changed_by_anyone_until_received(logged_in, as_manager, db):
