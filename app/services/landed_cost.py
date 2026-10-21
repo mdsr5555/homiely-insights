@@ -22,7 +22,8 @@ For one SKU in one destination of a shipment:
   unit shipping cost      = (forwarder -> destination + supplier -> forwarder + shipping
                              commission + destination misc) ÷ units
   total unit cost         = (unit manufacturing + unit shipping) × (1 + card fee %), the card
-                            processing fee being a fixed 3%
+                            processing fee being a fixed 3% for suppliers outside the United
+                            Kingdom (paid by card on Alibaba); UK suppliers have none
 
 A SKU's share of a destination with several SKUs: its part of the destination's chargeable
 weight, from the cartons (each carton type's chargeable weight = the higher of its gross and
@@ -38,9 +39,12 @@ reference; it says it's incomplete until the order's carton details are in.
 A row missing something (no rate per kg, no unit price, an order not in USD…) says what, and
 has no total, rather than a wrong number.
 
-GBP is shown, not stored: on the page at today's ECB rate (display only), and in Profit & Loss at
-the ECB rate on the shipment's date. The worker fetches the rates daily
-(worker/finance_jobs.sync_usd_rates); without them it's USD only.
+Every figure is in the order's currency (USD, GBP or CNY). Freight, pickup and the forwarder's
+fees are in USD: for an order in another currency they're converted at the ECB rate on the
+shipment's date (missing that rate, the row says so). The page shows the cost in the order's
+currency with the other one underneath at today's ECB rate (GBP orders: ≈ $; others: ≈ £; display
+only); Profit & Loss converts to GBP at the ECB rate on the shipment's date. The worker fetches the
+rates daily (worker/finance_jobs.sync_usd_rates).
 """
 from __future__ import annotations
 
@@ -59,7 +63,9 @@ from app.services.orders import plain_number
 
 ZERO = Decimal("0")
 CENT = Decimal("0.01")
-CARD_FEE_PERCENT = Decimal("3")  # the card processing fee, on the whole unit cost
+CARD_FEE_PERCENT = Decimal("3")  # the card processing fee, on the whole unit cost (not for UK suppliers)
+NO_CARD_FEE_COUNTRIES = ("United Kingdom",)  # suppliers paid by bank transfer, not by card on Alibaba
+SYMBOLS = {"USD": "$", "GBP": "£", "CNY": "¥"}
 TODAY_RATE_DAYS = 7  # "today's rate": the newest ECB rate, if it's from the last week
 
 
@@ -78,17 +84,40 @@ class Rate:
 
 
 class Rates:
-    """The stored ECB USD -> GBP rates."""
+    """The stored ECB rates to GBP: USD (by_day), and any other currency loaded (others)."""
 
-    def __init__(self, by_day: dict[date, Decimal]):
+    def __init__(self, by_day: dict[date, Decimal], others: dict[str, dict[date, Decimal]] | None = None):
         self.by_day = by_day
+        self.others = others or {}
 
     @classmethod
-    def load(cls, db: Session, since: date | None = None) -> "Rates":
-        query = select(AmazonFxRate).where(AmazonFxRate.currency == "USD")
+    def load(cls, db: Session, since: date | None = None, currencies=("USD",)) -> "Rates":
+        query = select(AmazonFxRate).where(AmazonFxRate.currency.in_(currencies))
         if since is not None:
             query = query.where(AmazonFxRate.date >= since)
-        return cls({r.date: Decimal(r.rate_to_gbp) for r in db.scalars(query)})
+        found: dict[str, dict[date, Decimal]] = defaultdict(dict)
+        for r in db.scalars(query):
+            found[r.currency][r.date] = Decimal(r.rate_to_gbp)
+        usd = found.pop("USD", {})
+        return cls(usd, dict(found))
+
+    def to_gbp(self, currency: str, day: date, within: int = 10) -> tuple[Decimal, date] | None:
+        """1 unit of `currency` in GBP on `day` (or the working day before), with that day."""
+        if currency == "GBP":
+            return Decimal("1"), day
+        table = self.by_day if currency == "USD" else self.others.get(currency, {})
+        for back in range(within + 1):
+            candidate = day - timedelta(days=back)
+            if candidate in table:
+                return table[candidate], candidate
+        return None
+
+    def convert(self, amount: Decimal, from_currency: str, to_currency: str, day: date, within: int = 10) -> Decimal | None:
+        """`amount` in another currency at the ECB rates on `day` (via GBP); None without a rate."""
+        if from_currency == to_currency:
+            return amount
+        a, b = self.to_gbp(from_currency, day, within), self.to_gbp(to_currency, day, within)
+        return amount * a[0] / b[0] if a and b else None
 
     def on(self, day: date, within: int = 10) -> Rate | None:
         """The rate for a day, or the latest working day before it (weekends, holidays)."""
@@ -103,6 +132,33 @@ def today_rate(db: Session, today: date | None = None) -> Rate | None:
     """Today's rate for showing GBP (display only): the newest from the last week, or None (USD only)."""
     today = today or date.today()
     return Rates.load(db, since=today - timedelta(days=TODAY_RATE_DAYS)).on(today, TODAY_RATE_DAYS)
+
+
+@dataclass
+class TodayFx:
+    """The other currency under a cost, at today's ECB rate (display only): ≈ $ under a GBP
+    cost, ≈ £ under any other."""
+    rates: Rates
+    today: date
+
+    @classmethod
+    def load(cls, db: Session, today: date | None = None) -> "TodayFx":
+        today = today or date.today()
+        return cls(Rates.load(db, since=today - timedelta(days=TODAY_RATE_DAYS), currencies=("USD", "CNY")), today)
+
+    def other(self, currency: str | None, value: Decimal | None) -> str:
+        if value is None:
+            return ""
+        target = "USD" if currency == "GBP" else "GBP"
+        found = self.rates.convert(Decimal(value), currency or "USD", target, self.today, TODAY_RATE_DAYS)
+        return f"≈ {SYMBOLS[target]}{cents(found):,.2f}" if found is not None else ""
+
+
+def money(currency: str | None, value: Decimal | None) -> str:
+    """An amount in the cost's currency, to 2 decimals: "$6.45", "£4.20" (– when missing)."""
+    if value is None:
+        return "–"
+    return f"{'−' if value < 0 else ''}{SYMBOLS.get(currency or 'USD', (currency or '') + ' ')}{abs(cents(Decimal(value))):,.2f}"
 
 
 @dataclass
@@ -135,6 +191,17 @@ class Cost:
     cartons: list = field(default_factory=list)  # [(cartons, size text, kg per carton)]
     card_fee_percent: Decimal = CARD_FEE_PERCENT
     missing: list[str] = field(default_factory=list)
+    fx_note: str = ""  # a non-USD order: how its USD freight was converted
+
+    @property
+    def currency(self) -> str:
+        """Every figure's currency: the order's."""
+        return self.order.currency or "USD"
+
+    @property
+    def no_card_fee(self) -> bool:
+        """A UK supplier: paid by bank transfer, no card processing fee."""
+        return self.card_fee_percent == 0
 
     @property
     def ddp(self) -> bool:
@@ -216,7 +283,34 @@ def _chargeable_by_sku(leg: ShipmentLeg, divisor: Decimal) -> dict[int, Decimal]
     return None
 
 
-def shipment_costs(shipment: Shipment, fee_percent: Decimal = CARD_FEE_PERCENT) -> list[Cost]:
+def card_fee_for(order: PurchaseOrder, fee_percent: Decimal = CARD_FEE_PERCENT) -> Decimal:
+    """The card processing fee % for an order: none for UK suppliers (country United Kingdom)."""
+    supplier = order.supplier
+    return ZERO if supplier is not None and (supplier.country or "") in NO_CARD_FEE_COUNTRIES else fee_percent
+
+
+def _freight_in_order_currency(c: Cost, rates: "Rates | None") -> None:
+    """An order not in USD: its share of the USD freight, pickup, forwarder fees and misc,
+    converted at the ECB rate on the shipment's date (or the row says the rate is missing)."""
+    if c.currency == "USD" or c.shipment is None:
+        return
+    day = c.day
+    found = rates.to_gbp("USD", day) if rates and day else None
+    to = rates.to_gbp(c.currency, day) if rates and day else None
+    if not found or not to:
+        c.missing.append(f"ECB rate USD → {c.currency}" + (f" for {day:%d/%m/%Y}" if day else ""))
+        return
+    factor = found[0] / to[0]
+    for name in ("supplier_to_forwarder", "shipping_commission", "destination_misc"):
+        setattr(c, name, getattr(c, name) * factor)
+    if c.freight is not None:
+        c.freight *= factor
+    if c.rate_per_kg is not None:
+        c.rate_per_kg *= factor
+    c.fx_note = f"Freight in USD at {factor:.4f} {c.currency} (ECB, {min(found[1], to[1]):%d/%m/%Y})"
+
+
+def shipment_costs(shipment: Shipment, fee_percent: Decimal = CARD_FEE_PERCENT, rates: "Rates | None" = None) -> list[Cost]:
     """Every SKU in every destination of a shipment, with its landed unit cost."""
     order = shipment.order
     found: list[Cost] = []
@@ -244,9 +338,9 @@ def shipment_costs(shipment: Shipment, fee_percent: Decimal = CARD_FEE_PERCENT) 
             sku_of[line.sku_id] = line.sku
         total_weight = sum((weights or {}).values(), ZERO)
         for sku_id, units in by_sku.items():
-            c = Cost(shipment, leg, order, sku_of[sku_id], units, card_fee_percent=fee_percent)
-            if order.currency != "USD":
-                c.missing.append(f"order in {order.currency or 'no currency'} (USD only)")
+            c = Cost(shipment, leg, order, sku_of[sku_id], units, card_fee_percent=card_fee_for(order, fee_percent))
+            if not order.currency:
+                c.missing.append("the order's currency")
             total_price, priced_units = prices.get(sku_id, [ZERO, 0])
             if priced_units:
                 c.unit_price = total_price / priced_units
@@ -279,6 +373,7 @@ def shipment_costs(shipment: Shipment, fee_percent: Decimal = CARD_FEE_PERCENT) 
             c.destination_misc = Decimal(leg.misc_amount or 0) * c.share
             c.cartons = [(g.cartons, "×".join(plain_number(v) for v in (g.length_cm, g.width_cm, g.height_cm)),
                           g.weight_kg) for g in leg.cartons]
+            _freight_in_order_currency(c, rates)
             found.append(c)
     return found
 
@@ -320,9 +415,9 @@ def ddp_costs(order: PurchaseOrder, fee_percent: Decimal = CARD_FEE_PERCENT) -> 
             by_sku[line.sku_id] += line.units
             sku_of[line.sku_id] = line.sku
         for sku_id, units in by_sku.items():
-            c = Cost(None, d, order, sku_of[sku_id], units, card_fee_percent=fee_percent, freight=ZERO)
-            if order.currency != "USD":
-                c.missing.append(f"order in {order.currency or 'no currency'} (USD only)")
+            c = Cost(None, d, order, sku_of[sku_id], units, card_fee_percent=card_fee_for(order, fee_percent), freight=ZERO)
+            if not order.currency:
+                c.missing.append("the order's currency")
             total_price, priced_units = prices.get(sku_id, [ZERO, 0])
             if priced_units:
                 c.unit_price = total_price / priced_units
@@ -348,7 +443,8 @@ def all_costs(db: Session) -> list[Cost]:
     """Every shipment's landed costs (cancelled ones left out) and every DDP order's, newest first."""
     shipments = db.scalars(select(Shipment).where(Shipment.status != "cancelled").options(
         selectinload(Shipment.legs), selectinload(Shipment.order).selectinload(PurchaseOrder.lines)))
-    rows = [c for s in shipments for c in shipment_costs(s)]
+    rates = Rates.load(db, currencies=("USD", "CNY"))  # freight for orders in another currency
+    rows = [c for s in shipments for c in shipment_costs(s, rates=rates)]
     orders = db.scalars(select(PurchaseOrder).where(PurchaseOrder.incoterm == "DDP", PurchaseOrder.status != "finding_supplier",
                                                     PurchaseOrder.status != "cancelled")
                         .options(selectinload(PurchaseOrder.lines), selectinload(PurchaseOrder.ddp_destinations)))
@@ -375,7 +471,8 @@ class DestinationRow:
     def previous(self) -> Cost | None:
         """The newest cost from an earlier order (a later shipment of the same order isn't a
         new price)."""
-        return next((c for c in self.entries[1:] if c.order.id != self.latest.order.id and c.total is not None), None)
+        return next((c for c in self.entries[1:] if c.order.id != self.latest.order.id and c.total is not None
+                     and c.currency == self.latest.currency), None)  # only like with like
 
     @property
     def change(self) -> Decimal | None:
@@ -460,24 +557,35 @@ class WithLanded:
         return self.book.history(variant_id)
 
 
+def to_gbp(rates: Rates, c: Cost) -> tuple[Decimal | None, str]:
+    """A landed cost in GBP (a GBP order's as it is; others at the ECB rate on its date), and
+    how, e.g. "USD 6.45 at 0.7954 (ECB 02/10/2026)"."""
+    if c.total is None or c.day is None:
+        return None, ""
+    if c.currency == "GBP":
+        return c.total, f"GBP {c.total:,.2f}"
+    found = rates.to_gbp(c.currency, c.day)
+    if found is None:
+        return None, ""
+    return cents(c.total * found[0]), f"{c.currency} {c.total:,.2f} at {found[0]:.4f} (ECB {found[1]:%d/%m/%Y})"
+
+
 def with_landed(db: Session, book, marketplace: str):
     """`book` with landed costs added, when that's switched on (CompanyProfile.landed_costs_in_pnl)."""
     profile = db.get(CompanyProfile, 1)
     if not (profile and profile.landed_costs_in_pnl):
         return book
     destination = MARKETPLACE_DESTINATION.get(marketplace)
-    rates = Rates.load(db)
+    rates = Rates.load(db, currencies=("USD", "CNY"))
     entries: dict[int, list[LandedEntry]] = defaultdict(list)
     for c in all_costs(db):
         variant_id = c.sku.master_variant_id
         if c.leg.destination != destination or c.total is None or not variant_id or c.day is None:
             continue
-        rate = rates.on(c.day)
-        if rate is None:
+        gbp, note = to_gbp(rates, c)
+        if gbp is None:
             continue  # no ECB rate for that date (yet): left out rather than guessed
-        entries[variant_id].append(LandedEntry(
-            rate.gbp(c.total), c.day,
-            f"Landed: {c.reference} → {c.leg.destination_label}, USD {c.total:,.2f} at {rate.usd_to_gbp:.4f} (ECB {rate.day:%d/%m/%Y})"))
+        entries[variant_id].append(LandedEntry(gbp, c.day, f"Landed: {c.reference} → {c.leg.destination_label}, {note}"))
     for variant_id in entries:
         entries[variant_id].sort(key=lambda e: e.effective_from)
     return WithLanded(book, dict(entries))

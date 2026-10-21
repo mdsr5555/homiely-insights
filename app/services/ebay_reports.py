@@ -338,17 +338,16 @@ def landed_private_uk(db) -> dict[int, list[tuple[date, Decimal, str]]]:
     """Master product -> its Private UK landed costs in GBP: (shipment date, £ per unit, where from),
     oldest first. Converted at the ECB rate on the shipment's date; one without a rate yet is left out."""
     from app.services import landed_cost
-    rates = landed_cost.Rates.load(db)
+    rates = landed_cost.Rates.load(db, currencies=("USD", "CNY"))
     found: dict[int, list[tuple[date, Decimal, str]]] = defaultdict(list)
     for c in landed_cost.all_costs(db):
         if c.leg.destination != "private_uk" or c.total is None or c.day is None or not c.sku.master_variant_id:
             continue
-        rate = rates.on(c.day)
-        if rate is None:
+        gbp, how = landed_cost.to_gbp(rates, c)
+        if gbp is None:
             continue
-        found[c.sku.master_variant_id].append((c.day, rate.gbp(c.total),
-            f"Private UK landed cost, {c.reference} ({c.order.po_number}, {c.day:%d/%m/%Y}): "
-            f"${c.total:,.2f} at {rate.usd_to_gbp:.4f} (ECB {rate.day:%d/%m/%Y})"))
+        found[c.sku.master_variant_id].append((c.day, gbp,
+            f"Private UK landed cost, {c.reference} ({c.order.po_number}, {c.day:%d/%m/%Y}): {how}"))
     for entries in found.values():
         entries.sort(key=lambda e: e[0])
     return found
