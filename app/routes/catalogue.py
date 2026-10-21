@@ -67,7 +67,8 @@ def page_query(db,q="",category="",status="",marketplace="",sort="updated",page=
 @router.get("")
 def catalogue_page(request:Request,q:str="",category:str="",status:str="",marketplace:str="",sort:str="updated",page:int=1,group:str="",fulfillment:str="",view:str="",ticked:bool=False,archived:bool=False,fbm:bool=False,unlinked:bool=False,db:Session=Depends(get_db)):
     if view=='review':
-        return reconciliation(request,'amazon',request.query_params.get('mapping_status','unmapped'),q,page,db)
+        return reconciliation(request,'amazon',request.query_params.get('mapping_status','unmapped'),q,page,db,
+                              request.query_params.get('marketplace','all'))
     if view=='amazon':
         from app.routes.products import amazon_listings_page
         return amazon_listings_page(request,q,ticked,archived,fbm,unlinked,db)
@@ -156,30 +157,43 @@ async def create_product(request:Request,db:Session=Depends(get_db),user=Depends
     return RedirectResponse(result,303)
 
 
+# Products -> Amazon products filters. "all" is a real value: the page's filters leave empty
+# values out of the address, so an empty "all" would come back as the default (Unmapped).
+MAPPING_FILTERS={'all':'All mapping states','unmapped':'Unmapped','confirmed':'Confirmed','rejected':'Ignored'}
+MARKETPLACE_FILTERS={'all':'All Amazon','UK':'Amazon UK','FR':'Amazon France','UNKNOWN':'Marketplace unknown'}
+
+
 @router.get("/reconcile")
-def reconciliation(request:Request,provider:str="amazon",mapping_status:str="unmapped",q:str="",page:int=1,db:Session=Depends(get_db)):
-    """Products -> Amazon products: Amazon listings only (eBay ones are on Products -> eBay)."""
+def reconciliation(request:Request,provider:str="amazon",mapping_status:str="unmapped",q:str="",page:int=1,db:Session=Depends(get_db),marketplace:str="all"):
+    """Products -> Amazon products: Amazon listings only (eBay ones are on Products -> eBay),
+    filtered by mapping state (every one with All) and marketplace (UK, France, unknown, all)."""
     if request.url.path=='/catalogue/reconcile':
         params=dict(request.query_params);params['view']='review';params.pop('provider',None)
         return RedirectResponse('/catalogue?'+urlencode(params),303)
     provider='amazon'
     statement=select(MarketplaceListing).where(or_(MarketplaceListing.source_sku_id.is_(None),MarketplaceListing.source_sku.has(Sku.is_parent.is_(False))))
     statement=statement.where(MarketplaceListing.provider==provider)
+    mapping_status=mapping_status if mapping_status in MAPPING_FILTERS else ('all' if mapping_status=='' else 'unmapped')
     if mapping_status=='unmapped':statement=statement.where(MarketplaceListing.variant_id.is_(None))
-    elif mapping_status:statement=statement.where(MarketplaceListing.mapping_status==mapping_status)
+    elif mapping_status!='all':statement=statement.where(MarketplaceListing.mapping_status==mapping_status)
+    marketplace=marketplace if marketplace in MARKETPLACE_FILTERS else 'all'
+    if marketplace=='UNKNOWN':statement=statement.where(or_(MarketplaceListing.region.is_(None),func.upper(MarketplaceListing.region).in_(list(UNKNOWN_REGIONS))))
+    elif marketplace!='all':statement=statement.where(MarketplaceListing.region==marketplace)
     if q:statement=statement.where(or_(MarketplaceListing.marketplace_sku.icontains(q[:200],autoescape=True),MarketplaceListing.title.icontains(q[:200],autoescape=True),MarketplaceListing.listing_identifier.icontains(q[:200],autoescape=True)))
     from app.services.paging import page_size, paginate
     count=db.scalar(select(func.count()).select_from(statement.subquery()))
-    pager=paginate(count,page,page_size(request,db),'/catalogue',view='review',mapping_status=mapping_status,q=q);page,pages=pager.page,pager.pages
+    pager=paginate(count,page,page_size(request,db),'/catalogue',view='review',mapping_status=mapping_status,marketplace=marketplace,q=q);page,pages=pager.page,pager.pages
     rows=db.scalars(statement.options(selectinload(MarketplaceListing.source_sku),selectinload(MarketplaceListing.variant)).order_by(MarketplaceListing.id).offset(pager.offset).limit(pager.per_page)).all()
     variants=db.scalars(select(ProductVariant).where(ProductVariant.status!='archived').order_by(ProductVariant.master_sku)).all()
     suggested={row.id:service.suggestions(db,row) for row in rows}
     duplicates={row.id:db.scalars(select(MarketplaceListing).where(MarketplaceListing.id!=row.id,MarketplaceListing.observed_gtin==row.observed_gtin)).all() if row.observed_gtin else [] for row in rows}
     from app.routes.stock import unmapped_skus
-    inventory_exceptions=unmapped_skus(db) if mapping_status in {'','unmapped'} else []
+    exceptions_shown=mapping_status in {'all','unmapped'} and marketplace in {'all','UK'}
+    inventory_exceptions=unmapped_skus(db) if exceptions_shown else []
     flagged={s.id for s in inventory_exceptions}
-    listingless=[s for s in service.listingless_skus(db) if s.id not in flagged] if mapping_status in {'','unmapped'} and not q else []
-    return templates.TemplateResponse(request,'catalogue_reconcile.html',dict(inventory_exceptions=inventory_exceptions,listingless=listingless,rows=rows,variants=variants,suggested=suggested,duplicates=duplicates,provider=provider,mapping_status=mapping_status,q=q,page=page,pages=pages,count=count,pager=pager))
+    listingless=[s for s in service.listingless_skus(db) if s.id not in flagged] if exceptions_shown and not q else []
+    return templates.TemplateResponse(request,'catalogue_reconcile.html',dict(inventory_exceptions=inventory_exceptions,listingless=listingless,rows=rows,variants=variants,suggested=suggested,duplicates=duplicates,provider=provider,mapping_status=mapping_status,q=q,page=page,pages=pages,count=count,pager=pager,
+        marketplace=marketplace,mapping_filters=MAPPING_FILTERS,marketplace_filters=MARKETPLACE_FILTERS))
 
 
 @router.get("/listings/new")
@@ -214,6 +228,30 @@ async def create_listing(request:Request,db:Session=Depends(get_db),user=Depends
         db.rollback();return templates.TemplateResponse(request,'catalogue_listing_form.html',dict(v=values,error=str(exc) if isinstance(exc,service.CatalogueError) else 'That listing identity already exists.'),status_code=400)
     flash(request,'Local listing saved. No marketplace changes were sent.')
     return RedirectResponse('/catalogue/reconcile?mapping_status=',303)
+
+
+@router.post('/listings/{listing_id}/region')
+async def assign_region(listing_id:int,request:Request,db:Session=Depends(get_db),user=Depends(require('products.map_listings'))):
+    """An Amazon listing recorded without a marketplace (old merged data): say which it is (UK or
+    France). Refused when that marketplace already has the same SKU (the listings sync merges those)."""
+    values=await values_from(request)
+    if (again:=claim(db,values,user,f'catalogue:region:{listing_id}')):return again
+    row=listing(db,listing_id)
+    region=str(values.get('region','')).upper()
+    back='/catalogue?view=review&marketplace=UNKNOWN&mapping_status=all'
+    if row.provider!='amazon' or (row.region or '').upper() not in UNKNOWN_REGIONS or region not in {'UK','FR'}:
+        flash(request,'Only an Amazon listing without a marketplace can be given one (Amazon UK or Amazon France).','error')
+        return RedirectResponse(back,303)
+    twin=db.scalar(select(MarketplaceListing.id).where(MarketplaceListing.provider=='amazon',MarketplaceListing.region==region,
+        MarketplaceListing.seller_account==row.seller_account,MarketplaceListing.listing_key==row.listing_key))
+    if twin:
+        flash(request,f'{row.marketplace_sku} is already recorded under {region}: the next listings sync merges them.','error')
+        return RedirectResponse(back,303)
+    before=service.listing_snapshot(row);row.region=region
+    service.audit(db,'listing_region_assigned',user,row.variant,row,before,service.listing_snapshot(row),'Marketplace assigned by hand')
+    idempotency.done(db,values.get('form_token'),back);db.commit()
+    flash(request,f"{row.marketplace_sku}: {'Amazon France' if region=='FR' else 'Amazon UK'}.")
+    return RedirectResponse(back,303)
 
 
 @router.post("/listings/{listing_id}/{action}")
