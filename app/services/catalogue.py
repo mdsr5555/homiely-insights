@@ -270,6 +270,9 @@ def merge_unknown_amazon_links(db, skus=None, user=None) -> MergeReport:
     return report
 
 
+CONFIRM_ANYWAY="If it's still the same product, write why in the reason box and confirm again."
+
+
 def connect(db, listing, variant, user, reason="", expected=None):
     reason=str(reason or "").strip()
     if len(reason)>500:raise CatalogueError("Mapping reason is too long.")
@@ -287,7 +290,7 @@ def connect(db, listing, variant, user, reason="", expected=None):
     if observed and variant.gtin:
         try:conflict=gtin(observed)[1]!=gtin(variant.gtin)[1]
         except CatalogueError:conflict=False
-        if conflict and not reason:raise CatalogueError("The listing GTIN conflicts with this product. Confirm an override reason.")
+        if conflict and not reason:raise CatalogueError(f"GTIN: the Amazon listing has {observed}, {variant.master_sku} has {variant.gtin}. {CONFIRM_ANYWAY}")
     if sku and sku.fnsku:
         conflicting=db.scalar(select(Sku.id).where(Sku.fnsku==sku.fnsku,Sku.is_parent.is_(False),Sku.master_variant_id.is_not(None),Sku.master_variant_id!=variant.id,Sku.id!=sku.id))
         if conflicting:raise CatalogueError('This Amazon stock pool is linked to another Master SKU. Resolve that mapping first.')
@@ -295,7 +298,7 @@ def connect(db, listing, variant, user, reason="", expected=None):
         others=db.scalars(select(MarketplaceListing).where(MarketplaceListing.source_sku_id==sku.id,MarketplaceListing.id!=listing.id,MarketplaceListing.variant_id.is_not(None))).all()
         if any(other.variant_id!=variant.id for other in others):raise CatalogueError("This legacy SKU has a confirmed mapping to a different product. Resolve it first.")
     warnings=mapping_warnings(db,listing,variant)
-    if warnings and not reason:raise CatalogueError(' '.join(warnings)+' Review the identifiers and enter an override reason to confirm.')
+    if warnings and not reason:raise CatalogueError(' '.join(warnings)+' '+CONFIRM_ANYWAY)
     before=listing_snapshot(listing)
     listing.variant=variant;listing.variant_id=variant.id;listing.mapping_status="confirmed"
     if sku:sku.master_variant_id=variant.id
@@ -346,25 +349,40 @@ def suggestions(db, listing):
     return sorted(ranked.values(),key=lambda x:(x[1],x[0].master_sku))[:10]
 
 
+ATTRIBUTES={'colour':'Colour','size':'Size','material':'Material'}
+
+
+def same_attribute(a,b):
+    """Written the same way: case, spaces and a decimal comma ("22,9 cm" / "22.9cm") don't count."""
+    def norm(value):return re.sub(r'\s+','',str(value)).replace(',','.').casefold()
+    return norm(a)==norm(b)
+
+
 def mapping_warnings(db,listing,product):
-    """Evidence requiring explicit review; ASIN alone never establishes identity."""
+    """Evidence requiring explicit review; ASIN alone never establishes identity. Each one names
+    the field and both values, so the person confirming knows exactly what differs."""
     warnings=[]
     sku=listing.source_sku
     observed=listing.observed_gtin or (sku.gtin if sku else None)
     if observed and product.gtin:
         try:
-            if gtin(observed)[1]!=gtin(product.gtin)[1]:warnings.append('GTIN conflicts with this Master Product.')
-        except CatalogueError: warnings.append('The marketplace barcode is not a validated GTIN.')
+            if gtin(observed)[1]!=gtin(product.gtin)[1]:warnings.append(f'GTIN: the Amazon listing has {observed}, {product.master_sku} has {product.gtin}.')
+        except CatalogueError: warnings.append(f"GTIN: the Amazon listing's barcode {observed} is not a valid GTIN.")
     if listing.provider=='amazon' and listing.listing_identifier:
         if sku and sku.asin and sku.asin!=listing.listing_identifier:
-            warnings.append('ASIN differs from the source Amazon record.')
+            warnings.append(f'ASIN: the listing has {listing.listing_identifier}, its Amazon SKU record has {sku.asin}.')
         related=db.scalars(select(MarketplaceListing).where(MarketplaceListing.provider=='amazon',MarketplaceListing.region==listing.region,MarketplaceListing.seller_account==listing.seller_account,MarketplaceListing.mapping_status=='confirmed',MarketplaceListing.id!=listing.id,or_(MarketplaceListing.listing_identifier==listing.listing_identifier,MarketplaceListing.variant_id==product.id))).all()
-        if any(l.listing_identifier==listing.listing_identifier and l.variant_id!=product.id for l in related):
-            warnings.append('This ASIN is linked to another Master Product in this account and marketplace; check SKU and fulfilment context.')
-        if any(l.variant_id==product.id and l.listing_identifier and l.listing_identifier!=listing.listing_identifier for l in related):
-            warnings.append('ASIN differs from this product\'s existing connection in this account and marketplace.')
-    if sku and any(getattr(sku,k) and getattr(product,k) and getattr(sku,k).casefold()!=getattr(product,k).casefold() for k in ('colour','size','material')):
-        warnings.append('Product attributes differ from the marketplace record.')
+        others=sorted({l.variant.master_sku for l in related if l.listing_identifier==listing.listing_identifier and l.variant_id!=product.id and l.variant})
+        if others:
+            warnings.append(f'ASIN {listing.listing_identifier} is already linked to {", ".join(others)} in this marketplace; check the SKU and FBA / FBM.')
+        own=sorted({l.listing_identifier for l in related if l.variant_id==product.id and l.listing_identifier and l.listing_identifier!=listing.listing_identifier})
+        if own:
+            warnings.append(f'ASIN: this listing is {listing.listing_identifier}, but {product.master_sku} is already linked to {", ".join(own)} in this marketplace.')
+    if sku:
+        for k,label in ATTRIBUTES.items():
+            theirs,ours=getattr(sku,k),getattr(product,k)
+            if theirs and ours and not same_attribute(theirs,ours):
+                warnings.append(f'{label}: the Amazon listing says "{theirs}", {product.master_sku} says "{ours}".')
     return warnings
 
 

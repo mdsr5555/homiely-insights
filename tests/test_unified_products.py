@@ -67,7 +67,7 @@ def test_asin_context_conflicts_need_reason_and_never_auto_link(logged_in,db):
     candidate=c.upsert_listing(db,dict(provider='amazon',region='UK',seller_account=c.AMAZON_ACCOUNT,marketplace_sku='FIRST-FBM',listing_identifier='B012345678'));candidate.fulfillment='FBM';db.commit()
     assert c.suggestions(db,candidate)[0][0].id==p.id and candidate.variant_id is None
     response=logged_in.post(f'/catalogue/{other.id}/link',data={'provider':'amazon','listing_id':candidate.id})
-    assert response.status_code==400 and 'ASIN is linked to another Master Product' in response.text
+    assert response.status_code==400 and 'ASIN B012345678 is already linked to FIRST in this marketplace' in response.text
     db.expire_all();assert db.get(MarketplaceListing,candidate.id).variant_id is None
     response=logged_in.post(f'/catalogue/{other.id}/link',data={'provider':'amazon','listing_id':candidate.id,'reason':'Verified distinct physical product and fulfilment context'},follow_redirects=False)
     assert response.status_code==303
