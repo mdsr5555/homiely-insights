@@ -26,7 +26,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import AgreementTerms, CompanyProfile, PurchaseOrder, PurchaseOrderLine, Supplier
-from app.services import freight_terms
+from app.services import freight_terms, order_charges, supplier_countries
 from app.services.company import missing_labels
 from app.services.labels import gtin_for
 from app.services.logo import find_logo
@@ -275,11 +275,16 @@ def checklist(order: PurchaseOrder, company: CompanyProfile | None) -> list[Chec
     checks: list[Check] = []
     checks.append(Check("Incoterm EXW or FOB", order.incoterm in AGREEMENT_INCOTERMS,
                         "" if order.incoterm else "no incoterm yet", edit))
-    reg = (supplier.registration_number or "").strip() if supplier else ""
-    checks.append(Check("Supplier: business registration number", bool(reg), "", supplier_edit))
-    if reg and len(reg) != USCC_LENGTH:
-        checks.append(Check("Supplier: registration number length", False,
-                            f"it has {len(reg)} characters; a Chinese USCC has {USCC_LENGTH}", supplier_edit, warning=True))
+    # The registration details the supplier's country needs (services/supplier_countries.py).
+    country_fields = supplier_countries.fields(supplier.country if supplier else None)
+    lacking = {f.name for f in supplier_countries.missing(supplier)} if supplier else {f.name for f in country_fields if f.required}
+    for f in country_fields:
+        if f.name in ("representative_name", "representative_title") or not f.required:
+            continue
+        label = "Supplier: business registration number" if f.name == "registration_number" else f"Supplier: {f.label}"
+        checks.append(Check(label, f.name not in lacking, f.label if f.name in lacking and f.name == "registration_number" else "", supplier_edit))
+    for note in (supplier_countries.warnings(supplier.country, supplier) if supplier else []):
+        checks.append(Check("Supplier: registration details", False, note, supplier_edit, warning=True))
     address_ok = bool(supplier and (supplier.address or "").strip() and (supplier.city or "").strip() and (supplier.country or "").strip())
     checks.append(Check("Supplier: address, city and country", address_ok, "", supplier_edit))
     checks.append(Check("Supplier: authorised representative", bool(supplier and (supplier.representative_name or "").strip()),
@@ -432,19 +437,23 @@ def build(order: PurchaseOrder, company: CompanyProfile | None, terms: Terms) ->
     line_totals = [line.line_total for line in lines]
     goods = sum(line_totals, Decimal("0"))
     labelling, platform, sample = order.labelling_fee_amount, order.platform_fee_amount, order.sample_cost
-    total = goods + labelling + platform + (sample or Decimal("0"))
+    vat, misc = order.vat_amount, order.misc_amount
+    total = goods + labelling + platform + (sample or Decimal("0")) + vat + misc
     deposit, balance = order.deposit_amount, order.balance_amount
     if goods != order.goods_total or total != order.total_value:
         raise AgreementError("The line totals and fees don't add up to the order total: check the order.")
     if deposit + balance != total:
         raise AgreementError("The deposit and balance don't add up to the order total: check the order.")
-    figures = {"goods": goods, "labelling": labelling, "platform": platform, "sample": sample, "total": total,
+    figures = {"goods": goods, "labelling": labelling, "platform": platform, "sample": sample, "vat": vat, "misc": misc, "total": total,
                "deposit": deposit, "balance": balance, "line_totals": line_totals}
 
     # ---- parties
-    supplier_rows = [("Business name", supplier.company or supplier.name),
+    # The registration details as the supplier's country names them (UK: the Companies House
+    # registered name; China: the USCC; Pakistan: the SECP number, NTN and STRN when given).
+    registered = (supplier.registered_name or "").strip() if supplier.country == "United Kingdom" else ""
+    supplier_rows = [("Business name", registered or supplier.company or supplier.name),
                      ("Address", _join(supplier.address, supplier.city, supplier.country)),
-                     ("Business registration number", supplier.registration_number.strip())]
+                     *supplier_countries.agreement_rows(supplier)]
     buyer_name = company.legal_name + (f" (trading as {company.trading_name})" if company.trading_name else "")
     buyer_rows = [("Business name", buyer_name),
                   ("Registered address", _join(company.address, company.city, company.postcode, company.country)),
@@ -486,6 +495,15 @@ def build(order: PurchaseOrder, company: CompanyProfile | None, terms: Terms) ->
                  else "Platform fee")
         price_rows.append(["", label, "", "", money(currency, platform)])
     price_rows.append(["", "Sample cost", "", "", money(currency, sample) if sample is not None else "N/A"])
+    # VAT and miscellaneous charges: their own lines, only when the order has them.
+    for prefix, title in (("vat", "VAT"), ("misc", "Miscellaneous charges")):
+        charge = getattr(order, f"{prefix}_charge")
+        if not charge.enabled:
+            continue
+        amount = vat if prefix == "vat" else misc
+        what = f": {charge.description}" if prefix == "misc" and charge.description else ""
+        price_rows.append(["", f"{title}{what} ({order_charges.text(charge.kind, charge.value, currency, amount, charge.rate, charge.rate_day)})",
+                           "", "", money(currency, amount)])
     price_table = Table(["SKU", "Item", "Quantity", "Unit price", "Amount"], price_rows,
                         total=["", "Order total", "", "", money(currency, total)], widths=[16, 34, 12, 18, 20])
     pricing = Section("Pricing and payment", blocks=[
@@ -557,7 +575,7 @@ def build(order: PurchaseOrder, company: CompanyProfile | None, terms: Terms) ->
 
     signatories = [
         Signatory("Buyer", company.legal_name, company.signatory_name, company.signatory_title),
-        Signatory("Supplier", supplier.company or supplier.name, supplier.representative_name,
+        Signatory("Supplier", registered or supplier.company or supplier.name, supplier.representative_name,
                   supplier.representative_title or ""),
     ]
     sections = [parties, products, pricing, manufacturing, packaging, general,
