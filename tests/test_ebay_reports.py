@@ -210,7 +210,7 @@ def test_the_private_uk_landed_cost_comes_first_in_gbp_at_the_ecb_rate(logged_in
     from types import SimpleNamespace
     from app.services import landed_cost
     a, rug = shop(logged_in, db)
-    fake = SimpleNamespace(leg=SimpleNamespace(destination="private_uk"), total=D("6.11"), day=MONTH - timedelta(days=20),
+    fake = SimpleNamespace(leg=SimpleNamespace(destination="private_uk"), total=D("6.11"), total_inc_vat=D("6.11"), unit_vat=0, day=MONTH - timedelta(days=20),
                            sku=SimpleNamespace(master_variant_id=rug.id), reference="SH-2026-001", currency="USD",
                            order=SimpleNamespace(po_number="PO-2026-001"))
     monkeypatch.setattr(landed_cost, "all_costs", lambda db: [fake])

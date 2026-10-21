@@ -231,3 +231,66 @@ def test_returns_filter_uk_by_default_then_france_then_both(logged_in, db):
     assert "FBA-FRF-BLK-01-FR" in top and "RUG-UK" not in top  # the most returned SKUs follow the filter
     body = unescape(logged_in.get("/returns", params={"market": "ALL"}).text).split('id="returns-body"')[1]
     assert "FBA-FRF-BLK-01-FR" in body and "RUG-UK" in body
+
+
+# ---------------------------------------------------------------- Products -> Amazon products
+
+
+def test_amazon_products_all_mapping_states_and_the_marketplace_filter(logged_in, db):
+    p = product(db, "RUG-BLK")
+    confirmed = link(db, amazon_sku(db, "RUG-BLK", "B0UK000001"), p)
+    listing(db, amazon_sku(db, "FBA-FRF-BLK-01-FR", "B0FR000001"), "FR")  # unmapped, France
+    old = c.upsert_listing(db, dict(provider="amazon", region="UNKNOWN", seller_account=c.AMAZON_ACCOUNT,
+                                    marketplace_sku="OLD-SKU", listing_identifier="B0OLD00001", title="Old"))
+    db.commit()
+
+    def shown(**params):
+        html = logged_in.get("/catalogue", params={"view": "review", **params}).text
+        return {code for code in ("RUG-BLK", "FBA-FRF-BLK-01-FR", "OLD-SKU") if f">{code} <" in html or f">{code}<" in html}
+
+    # "All mapping states" is a value of its own ("all"): every listing, whatever its state.
+    html = logged_in.get("/catalogue", params={"view": "review"}).text
+    assert '<option value="all"' in html.split('name="mapping_status"')[1].split("</select>")[0]
+    assert shown(mapping_status="all") == {"RUG-BLK", "FBA-FRF-BLK-01-FR", "OLD-SKU"}
+    assert shown() == {"FBA-FRF-BLK-01-FR", "OLD-SKU"}  # the default: unmapped
+    assert shown(mapping_status="confirmed") == {"RUG-BLK"}
+    # Marketplace: Amazon UK / Amazon France / All Amazon (and the old ones without one).
+    market = html.split('name="marketplace"')[1].split("</select>")[0]
+    assert [o.split(">", 1)[1].split("<")[0] for o in market.split("<option")[1:]] == ["All Amazon", "Amazon UK", "Amazon France", "Marketplace unknown"]
+    assert shown(mapping_status="all", marketplace="FR") == {"FBA-FRF-BLK-01-FR"}
+    assert shown(mapping_status="all", marketplace="UK") == {"RUG-BLK"}
+    assert shown(mapping_status="all", marketplace="UNKNOWN") == {"OLD-SKU"}
+    assert confirmed.region == "UK" and old.region == "UNKNOWN"
+    # Assigned by hand: Amazon France.
+    assert "data-assign-region" in logged_in.get("/catalogue", params={"view": "review", "marketplace": "UNKNOWN", "mapping_status": "all"}).text
+    logged_in.post(f"/catalogue/listings/{old.id}/region", data={"region": "FR"})
+    db.expire_all()
+    assert db.get(MarketplaceListing, old.id).region == "FR"
+    assert shown(mapping_status="all", marketplace="FR") == {"FBA-FRF-BLK-01-FR", "OLD-SKU"}
+
+
+def test_listings_without_a_marketplace_get_one_from_their_sales_or_are_listed(db):
+    def unknown(code, asin):
+        sku = amazon_sku(db, code, asin)
+        row = c.upsert_listing(db, dict(provider="amazon", region="UNKNOWN", seller_account=c.AMAZON_ACCOUNT,
+                                        marketplace_sku=code, listing_identifier=asin, title=code))
+        row.source_sku = sku
+        db.commit()
+        return row, sku
+    uk_row, uk_sku = unknown("SOLD-UK", "B0X0000001")
+    sale(db, uk_sku, "UK", 2)
+    fr_row, fr_sku = unknown("SOLD-FR", "B0X0000002")
+    sale(db, fr_sku, "FR", 1)
+    both_row, both_sku = unknown("SOLD-BOTH", "B0X0000003")
+    sale(db, both_sku, "UK", 1)
+    sale(db, both_sku, "FR", 1)
+    none_row, _ = unknown("NEVER-SOLD", "B0X0000004")
+    report = fr_links.resolve_unknown(db.connection(), apply=False)
+    assert db.get(MarketplaceListing, uk_row.id).region == "UNKNOWN"  # a report first
+    report = fr_links.resolve_unknown(db.connection())
+    db.commit()
+    db.expire_all()
+    assert [db.get(MarketplaceListing, r.id).region for r in (uk_row, fr_row, both_row, none_row)] == ["UK", "FR", "UNKNOWN", "UNKNOWN"]
+    lines = report.lines()
+    assert lines[0].startswith("Amazon listings without a marketplace: 2 got their marketplace, 2 to assign by hand")
+    assert any("SOLD-BOTH: sales, stock or returns in both" in l for l in lines) and any("NEVER-SOLD: no sales" in l for l in lines)

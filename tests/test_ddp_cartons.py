@@ -133,7 +133,8 @@ def test_ddp_landed_cost_is_goods_and_charges_over_units_plus_the_card_fee(logge
     page = unescape(logged_in.get("/products/cost").text)
     dialog = page.split(f'id="cost-o{order.id}-{uk.leg.id}-{orange.id}"')[1].split("</dialog>")[0]
     for text in ["None: DDP, the supplier delivers", "Delivery (DDP: in the supplier's price)", "Order misc charges (share)",
-                 "VAT, reclaimable (share, not in the cost)", "Chargeable weight (destination, ÷ 6000)", "72.00 kg", "0.360 m³", "$2.47"]:
+                 "VAT paid to the supplier (per unit, its share)", "Total unit cost incl. VAT", "Chargeable weight (destination, ÷ 6000)",
+                 "72.00 kg", "0.360 m³", "$2.47"]:
         assert text in dialog, text
     assert "Forwarder" not in dialog and "Rate / kg" not in dialog
 
