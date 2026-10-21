@@ -5,18 +5,19 @@
 {% set input = "w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white" %}
 {% include "_products_header.html" %}
 {# Every amount, weight and rate per kg to 2 decimals; worked out at full precision. #}
-{# Every amount in the cost's own currency (the order's); the other one underneath at today's ECB
-   rate (GBP: ≈ $; others: ≈ £), display only. #}
+{# Every amount as USD (left) and GBP (right), whatever the order was paid in: its own currency
+   as it is (a small "paid in" tag says which), the other at today's ECB rate, display only. #}
 {% macro amt(c, value) %}{{ cost_money(c.currency, value) }}{% endmacro %}
-{% macro alt(c, value) %}{{ fx.other(c.currency, value) }}{% endmacro %}
+{% macro paid_tag(c) %}<span class="rounded bg-slate-100 px-1 text-[10px] font-normal text-slate-500 align-middle" data-paid-in title="The order was paid in {{ c.currency }}; the other figure is converted at today's ECB rate">paid in {{ c.currency }}</span>{% endmacro %}
+{% macro both(c, value, strong=false) %}{% set p = fx.pair(c.currency, value) %}<span class="inline-grid grid-cols-[6.5rem_6.5rem] gap-x-2 text-right tabular-nums {{ 'font-semibold' if strong }}" data-both><span data-usd>{{ p[0] }}</span><span data-gbp>{{ p[1] }}</span>{% if strong %}<span class="{{ 'col-start-1' if c.currency == 'USD' else 'col-start-2' }} -mt-0.5 leading-none">{{ paid_tag(c) }}</span>{% endif %}</span>{% endmacro %}
 {% macro rate_text() %}1 USD = {{ rate.usd_to_gbp|dp2 }} GBP, ECB, {{ rate.day.strftime('%d/%m/%Y') }}{% endmacro %}
 {% macro cost(c, size='') %}{% if c.total is none %}<span class="text-amber-800 text-sm" data-incomplete>Incomplete: missing {{ c.missing|join(', ') }}</span>
-{%- else %}<span class="font-semibold {{ size }}" data-cost-main>{{ amt(c, c.total) }}</span>{% if alt(c, c.total) %} <span class="text-xs text-slate-500 whitespace-nowrap" data-cost-other title="At today's ECB rate">{{ alt(c, c.total) }}</span>{% endif %}{% endif %}{% endmacro %}
+{%- else %}<span data-cost-main>{{ both(c, c.total, true) }}</span>{% endif %}{% endmacro %}
 {% macro breakdown_id(c) %}cost-{{ c.breakdown_key }}{% endmacro %}
 {% macro source(c) %}<a href="/orders/{{ c.order.id }}" class="text-emerald-800 underline">{{ c.order.po_number }}</a> · {% if c.ddp %}<span data-ddp-source>DDP</span>{% else %}<a href="/shipments/{{ c.shipment.id }}" class="text-emerald-800 underline">{{ c.shipment.shipment_number }}</a>{% endif %}{% endmacro %}
 
-<p class="text-sm text-slate-500 mb-2">The landed cost of one unit of each SKU at each destination, worked out from its order and shipment: inventory, commissions, supplier → forwarder and forwarder → destination shipping, miscellaneous charges and the card processing fee ({{ card_fee|plain }}%, suppliers outside the UK only). Each cost is in its order's currency. DDP orders: delivery is in the supplier's price, so no shipping. VAT is left out (reclaimable). Read-only: it follows the orders and shipments.</p>
-{% if rate %}<p class="text-xs text-slate-500 mb-4" data-today-rate>GBP (≈) at today's rate: {{ rate_text() }}. Display only.</p>{% else %}<div class="mb-4"></div>{% endif %}
+<p class="text-sm text-slate-500 mb-2">The landed cost of one unit of each SKU at each destination, worked out from its order and shipment: inventory, commissions, supplier → forwarder and forwarder → destination shipping, miscellaneous charges and the card processing fee ({{ card_fee|plain }}%, suppliers outside the UK only). USD on the left, GBP on the right: "paid in" marks the order's own currency, the other is converted at today's ECB rate. DDP orders: delivery is in the supplier's price, so no shipping. Excluding VAT: the Breakdown shows any VAT paid to the supplier and the cost including it. Read-only: it follows the orders and shipments.</p>
+{% if rate %}<p class="text-xs text-slate-500 mb-4" data-today-rate>Today's rate: {{ rate_text() }}. Display only.</p>{% else %}<p class="text-xs text-slate-500 mb-4" data-today-rate>No ECB rate from the last week yet: only the order's own currency is shown.</p>{% endif %}
 
 <form method="get" data-auto-filters class="grid gap-2 sm:grid-cols-[minmax(0,1fr)_14rem] mb-2" data-cost-filters>
   <input type="search" name="q" value="{{ v.q }}" placeholder="Search SKU or title" aria-label="Search SKU or title" class="{{ input }}">
@@ -30,15 +31,16 @@
   <header class="flex items-center gap-3 px-3 py-2.5 bg-slate-50 border-b border-slate-200 min-w-0">
     {{ sku_image(g.sku, "w-10 h-10") }}
     <div class="min-w-0"><p class="font-mono text-sm font-medium break-all" data-group-sku>{{ g.sku.display_sku }}</p><p class="text-xs text-slate-500 truncate">{{ g.sku.title or '' }}</p></div>
+    <span class="ml-auto hidden sm:inline-grid grid-cols-[6.5rem_6.5rem] gap-x-2 text-right text-xs font-medium text-slate-500" data-currency-heads><span>USD</span><span>GBP</span></span>
   </header>
   <ul class="divide-y divide-slate-100">
     {% for r in g.rows %}{% set c = r.latest %}{% set hid = 'history-' ~ group_index ~ '-' ~ r.destination %}
     <li data-destination-row="{{ g.sku.display_sku }}|{{ r.destination }}">
-      <div class="grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[10rem_minmax(9rem,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 items-center px-3 py-2.5">
+      <div class="grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[10rem_minmax(0,1fr)_auto] gap-x-3 gap-y-1 items-center px-3 py-2.5">
         <button type="button" class="flex items-center gap-1.5 min-w-0 text-left text-sm font-medium text-slate-800" aria-expanded="false" aria-controls="{{ hid }}" data-toggle-history>
           <svg class="w-4 h-4 shrink-0 text-slate-400 transition-transform" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" data-chevron><path fill-rule="evenodd" d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.17 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z" clip-rule="evenodd"/></svg>
           <span class="truncate">{{ r.label }}</span></button>
-        <div class="text-right sm:text-left tabular-nums min-w-0">{{ cost(c) }}</div>
+        <div class="text-right tabular-nums min-w-0 sm:order-last">{{ cost(c) }}</div>
         <div class="col-span-2 sm:col-span-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 min-w-0 pl-5 sm:pl-0">
           <span>{{ c.day|shortdate if c.day else '–' }}</span>
           <span class="font-mono">{{ source(c) }}</span>
@@ -46,7 +48,7 @@
           <span class="{{ 'text-rose-700' if r.change > 0 else ('text-emerald-700' if r.change < 0 else '') }}" data-change title="Against {{ before.order.po_number }} ({{ amt(before, before.total) }}, {{ before.day|shortdate if before.day else '–' }})">{% if r.change > 0 %}↑ {{ '%.1f'|format(r.change) }}%{% elif r.change < 0 %}↓ {{ '%.1f'|format(-r.change) }}%{% else %}No change{% endif %}</span>
           {% endif %}
           <span data-earlier>{{ 'No earlier entries' if not r.earlier else (r.earlier ~ ' earlier ' ~ ('entry' if r.earlier == 1 else 'entries')) }}</span>
-          <button type="button" class="ml-auto text-sm text-emerald-800 underline" data-open-breakdown="{{ breakdown_id(c) }}">Breakdown</button>
+          <button type="button" class="text-sm text-emerald-800 underline" data-open-breakdown="{{ breakdown_id(c) }}">Breakdown</button>
         </div>
       </div>
       <div id="{{ hid }}" hidden class="border-t border-slate-100 bg-slate-50/70 px-3 py-2" data-history>
@@ -56,7 +58,7 @@
           <li class="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 items-center py-1.5 text-sm" data-history-entry="{{ e.reference }}">
             <span class="min-w-0"><span class="block text-xs text-slate-500">{{ e.day|shortdate if e.day else '–' }}</span>
               <span class="block font-mono text-xs break-all">{{ source(e) }}</span></span>
-            <span class="text-right tabular-nums">{% if e.total is none %}<span class="text-amber-800 text-xs">Incomplete</span>{% else %}<span class="font-medium">{{ amt(e, e.total) }}</span>{% if alt(e, e.total) %}<span class="block text-xs text-slate-500">{{ alt(e, e.total) }}</span>{% endif %}{% endif %}</span>
+            <span class="text-right tabular-nums">{% if e.total is none %}<span class="text-amber-800 text-xs">Incomplete</span>{% else %}{{ both(e, e.total, true) }}{% endif %}</span>
             <button type="button" class="text-emerald-800 underline text-sm" data-open-breakdown="{{ breakdown_id(e) }}">Breakdown</button>
           </li>
           {% endfor %}
@@ -88,43 +90,47 @@
     <dl class="grid grid-cols-[minmax(0,11rem)_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm mb-4">
       {% for k, val in rows_ %}<dt class="text-slate-500">{{ k }}</dt><dd class="break-words">{% if k == 'Alibaba order' and c.order.alibaba_url %}<a href="{{ val }}" target="_blank" rel="noopener noreferrer" class="text-emerald-800 underline">Open on Alibaba</a>{% else %}{{ val }}{% endif %}</dd>{% endfor %}
     </dl>
-    <table class="w-full text-sm tabular-nums">
+    {# Money rows are (label, amount, True): shown as USD | GBP; the others (label, text) span both. #}
+    <table class="w-full text-sm tabular-nums" data-breakdown-table>
+      <thead><tr class="text-xs text-slate-500"><th class="py-1 text-left font-medium"></th><th class="py-1 text-right font-medium w-28">USD{% if c.currency == 'USD' %}{{ paid_tag(c) }}{% endif %}</th><th class="py-1 text-right font-medium w-28">GBP{% if c.currency == 'GBP' %}{{ paid_tag(c) }}{% endif %}</th></tr></thead>
       <tbody class="divide-y divide-slate-100">
-        {% set ddp_rows = [
-          ('Units', c.units|num), ('Unit price', amt(c, c.unit_price)), ('Inventory cost', amt(c, c.inventory_cost)),
-          ('Alibaba commission, manufacturer' ~ (' (' ~ (c.manufacturer_commission_percent|plain) ~ '%)' if c.manufacturer_commission_percent is not none else ''), amt(c, c.manufacturer_commission)),
-          ('Manufacturer misc charges (share)', amt(c, c.manufacturer_misc)),
-          ('Order misc charges (share)' ~ (': ' ~ c.order.misc_description if c.order.misc_description else ''), amt(c, c.order_misc)),
-          ('Delivery (DDP: in the supplier\'s price)', amt(c, 0)),
+        {% set card_row = ('Card fee', 'not applicable (UK supplier)') if c.no_card_fee else ('Card processing fee (' ~ (c.card_fee_percent|plain) ~ '%)', c.card_fee, True) %}
+        {% set start = [
+          ('Units', c.units|num), ('Unit price', c.unit_price, True), ('Inventory cost', c.inventory_cost, True),
+          ('Alibaba commission, manufacturer' ~ (' (' ~ (c.manufacturer_commission_percent|plain) ~ '%)' if c.manufacturer_commission_percent is not none else ''), c.manufacturer_commission, True),
+          ('Manufacturer misc charges (share)', c.manufacturer_misc, True),
+          ('Order misc charges (share)' ~ (': ' ~ c.order.misc_description if c.order.misc_description else ''), c.order_misc, True),
+        ] %}
+        {% set ddp_rows = start + [
+          ('Delivery (DDP: in the supplier\'s price)', 0, True),
           ('Cartons (for reference)', (c.cartons|map('first')|sum ~ ' (' ~ (c.cartons|map(attribute=1)|join(', ')) ~ ' cm)') if c.cartons else 'not entered yet'),
           ('Weight per carton', (c.cartons|map(attribute=2)|map('kg')|join(', ') ~ ' kg') if c.cartons else '–'),
           ('Gross weight (destination)', c.gross_kg|kg ~ ' kg'), ('CBM (destination)', '{:.3f} m³'.format(c.cbm)),
           ('Chargeable weight (destination, ÷ 6000)', c.chargeable_kg|kg ~ ' kg'),
-          ('Unit manufacturing cost', amt(c, c.unit_manufacturing)),
-          ('Card fee' if c.no_card_fee else 'Card processing fee (' ~ (c.card_fee_percent|plain) ~ '%)', 'not applicable (UK supplier)' if c.no_card_fee else amt(c, c.card_fee)),
+          ('Unit manufacturing cost', c.unit_manufacturing, True), card_row,
         ] %}
-        {% for k, val in (ddp_rows if c.ddp else [
-          ('Units', c.units|num), ('Unit price', amt(c, c.unit_price)), ('Inventory cost', amt(c, c.inventory_cost)),
-          ('Alibaba commission, manufacturer' ~ (' (' ~ (c.manufacturer_commission_percent|plain) ~ '%)' if c.manufacturer_commission_percent is not none else ''), amt(c, c.manufacturer_commission)),
-          ('Manufacturer misc charges (share)', amt(c, c.manufacturer_misc)),
-          ('Order misc charges (share)' ~ (': ' ~ c.order.misc_description if c.order.misc_description else ''), amt(c, c.order_misc)),
-          ('Shipping, supplier → forwarder (share)', amt(c, c.supplier_to_forwarder)),
-          ('Rate / kg', amt(c, c.rate_per_kg) if c.rate_per_kg is not none else 'missing'),
+        {% set shipment_rows = start + [
+          ('Shipping, supplier → forwarder (share)', c.supplier_to_forwarder, True),
+          ('Rate / kg', c.rate_per_kg, True) if c.rate_per_kg is not none else ('Rate / kg', 'missing'),
           ('Cartons', c.cartons|map('first')|sum ~ ' (' ~ (c.cartons|map(attribute=1)|join(', ')) ~ ' cm)'),
           ('Weight per carton', c.cartons|map(attribute=2)|map('kg')|join(', ') ~ ' kg'),
           ('Volumetric weight (destination)', c.volumetric_kg|kg ~ ' kg'), ('Actual weight (destination)', c.gross_kg|kg ~ ' kg'),
           ('Chargeable weight (destination)', c.chargeable_kg|kg ~ ' kg'), ('Share of the destination', '{:.1f}%'.format(c.share * 100)),
-          ('Shipping, forwarder → destination (share)', amt(c, c.freight)),
-          ('Alibaba commission, shipping' ~ (' (' ~ (c.shipping_commission_percent|plain) ~ '%)' if c.shipping_commission_percent is not none else ''), amt(c, c.shipping_commission)),
-          ('Destination misc charges (share)' ~ (': ' ~ c.leg.misc_description if c.leg.misc_description else ''), amt(c, c.destination_misc)),
-          ('Unit manufacturing cost', amt(c, c.unit_manufacturing)), ('Unit shipping cost', amt(c, c.unit_shipping)),
-          ('Card fee' if c.no_card_fee else 'Card processing fee (' ~ (c.card_fee_percent|plain) ~ '%)', 'not applicable (UK supplier)' if c.no_card_fee else amt(c, c.card_fee)),
-        ]) %}
-        <tr><td class="py-1 pr-3 text-slate-600">{{ k }}</td><td class="py-1 text-right" data-breakdown-value>{{ val }}</td></tr>
+          ('Shipping, forwarder → destination (share)', c.freight, True),
+          ('Alibaba commission, shipping' ~ (' (' ~ (c.shipping_commission_percent|plain) ~ '%)' if c.shipping_commission_percent is not none else ''), c.shipping_commission, True),
+          ('Destination misc charges (share)' ~ (': ' ~ c.leg.misc_description if c.leg.misc_description else ''), c.destination_misc, True),
+          ('Unit manufacturing cost', c.unit_manufacturing, True), ('Unit shipping cost', c.unit_shipping, True), card_row,
+        ] %}
+        {% for row in (ddp_rows if c.ddp else shipment_rows) %}
+        {% if row|length == 3 %}{% set p = fx.pair(c.currency, row[1]) %}<tr><td class="py-1 pr-3 text-slate-600">{{ row[0] }}</td><td class="py-1 text-right" data-breakdown-usd>{{ p[0] }}</td><td class="py-1 text-right" data-breakdown-gbp>{{ p[1] }}</td></tr>
+        {% else %}<tr><td class="py-1 pr-3 text-slate-600">{{ row[0] }}</td><td class="py-1 text-right" colspan="2" data-breakdown-value>{{ row[1] }}</td></tr>{% endif %}
         {% endfor %}
-        {% if c.fx_note %}<tr data-breakdown-fx><td class="py-1 pr-3 text-slate-600" colspan="2">{{ c.fx_note }}</td></tr>{% endif %}
-        {% if c.order.vat_enabled %}<tr data-breakdown-vat><td class="py-1 pr-3 text-slate-600">VAT, reclaimable (share, not in the cost)</td><td class="py-1 text-right text-slate-500">{{ amt(c, c.vat) }}</td></tr>{% endif %}
-        <tr class="font-semibold border-t-2 border-slate-300"><td class="py-1.5 align-top">Total unit cost</td><td class="py-1.5 text-right" data-breakdown-total>{% if c.total is none %}Incomplete: missing {{ c.missing|join(', ') }}{% else %}{{ amt(c, c.total) }}{% if alt(c, c.total) %}<span class="block text-xs font-normal text-slate-500" data-breakdown-other>{{ alt(c, c.total) }} at today's ECB rate</span>{% endif %}{% endif %}</td></tr>
+        {% if c.fx_note %}<tr data-breakdown-fx><td class="py-1 pr-3 text-slate-600" colspan="3">{{ c.fx_note }}</td></tr>{% endif %}
+        {% set t = fx.pair(c.currency, c.total) %}
+        <tr class="font-semibold border-t-2 border-slate-300"><td class="py-1.5 align-top">Total unit cost{{ ' (excl. VAT)' if c.unit_vat }}</td>{% if c.total is none %}<td class="py-1.5 text-right" colspan="2" data-breakdown-total>Incomplete: missing {{ c.missing|join(', ') }}</td>{% else %}<td class="py-1.5 text-right" data-breakdown-total>{{ t[0] }}</td><td class="py-1.5 text-right" data-breakdown-total-gbp>{{ t[1] }}</td>{% endif %}</tr>
+        {% if c.unit_vat %}{% set v = fx.pair(c.currency, c.unit_vat) %}{% set i = fx.pair(c.currency, c.total_inc_vat) %}
+        <tr data-breakdown-vat><td class="py-1 pr-3 text-slate-600">VAT paid to the supplier (per unit, its share)</td><td class="py-1 text-right">{{ v[0] }}</td><td class="py-1 text-right">{{ v[1] }}</td></tr>
+        <tr class="font-medium" data-breakdown-inc-vat><td class="py-1 pr-3">Total unit cost incl. VAT</td>{% if c.total_inc_vat is none %}<td class="py-1 text-right" colspan="2">–</td>{% else %}<td class="py-1 text-right">{{ i[0] }}</td><td class="py-1 text-right">{{ i[1] }}</td>{% endif %}</tr>{% endif %}
       </tbody>
     </table>
   </div>

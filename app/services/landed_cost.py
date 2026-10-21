@@ -146,6 +146,18 @@ class TodayFx:
         today = today or date.today()
         return cls(Rates.load(db, since=today - timedelta(days=TODAY_RATE_DAYS), currencies=("USD", "CNY")), today)
 
+    def pair(self, currency: str | None, value: Decimal | None) -> tuple[str, str]:
+        """An amount as USD and GBP (the page's two columns): the order's own currency as it is,
+        the other at today's ECB rate ("–" without a rate)."""
+        if value is None:
+            return "–", "–"
+        found = []
+        for target in ("USD", "GBP"):
+            amount = Decimal(value) if (currency or "USD") == target else self.rates.convert(
+                Decimal(value), currency or "USD", target, self.today, TODAY_RATE_DAYS)
+            found.append(money(target, amount) if amount is not None else "–")
+        return found[0], found[1]
+
     def other(self, currency: str | None, value: Decimal | None) -> str:
         if value is None:
             return ""
@@ -239,6 +251,18 @@ class Cost:
         if self.unit_manufacturing is None or self.unit_shipping is None:
             return None
         return (self.unit_manufacturing + self.unit_shipping) * self.card_fee_percent / 100
+
+    @property
+    def unit_vat(self) -> Decimal:
+        """The order's VAT on one unit (its share by units): kept apart from the cost."""
+        return self.vat / self.units if self.units else ZERO
+
+    @property
+    def total_inc_vat(self) -> Decimal | None:
+        """The landed unit cost including the VAT paid to the supplier (UK suppliers charge it)."""
+        if self.missing or self.unit_manufacturing is None or self.unit_shipping is None:
+            return None
+        return cents((self.unit_manufacturing + self.unit_shipping) * (1 + self.card_fee_percent / 100) + self.unit_vat)
 
     @property
     def total(self) -> Decimal | None:
@@ -395,6 +419,24 @@ def _share_order_charges(c: Cost, order: PurchaseOrder, manufacturer_misc: Decim
     c.vat = Decimal(order.vat_amount or 0) * share
 
 
+@dataclass
+class UnplacedLine:
+    sku_id: int
+    units: int
+    sku: Sku
+
+
+class UnplacedDestination:
+    """A DDP order with no delivery destination yet: its units, shown (Incomplete) until it has one."""
+    destination = "unassigned"
+    destination_label = "No delivery destination yet"
+    contents: list = []
+    lines: list = []
+
+    def __init__(self, order: PurchaseOrder):
+        self.id = f"none{order.id}"
+
+
 def ddp_costs(order: PurchaseOrder, fee_percent: Decimal = CARD_FEE_PERCENT) -> list[Cost]:
     """Every SKU at every delivery destination of a DDP order: delivery is in the supplier's
     price (no shipping cost), with the destination's cartons and weights for reference."""
@@ -408,10 +450,25 @@ def ddp_costs(order: PurchaseOrder, fee_percent: Decimal = CARD_FEE_PERCENT) -> 
             prices[line.sku_id][0] += Decimal(line.unit_price) * line.units
             prices[line.sku_id][1] += line.units
     platform_percent, manufacturer_misc = _order_charges(order)
+    # Never missing from the page: an order with no delivery destination (with units) yet gets a
+    # row per SKU of its own, Incomplete until it has one.
+    placed: dict[int, int] = defaultdict(int)
     for d in order.ddp_destinations:
+        for line in d.lines:
+            placed[line.sku_id] += line.units
+    unplaced: dict[int, int] = defaultdict(int)
+    sku_by_id = {}
+    for line in order.lines:
+        unplaced[line.sku_id] += line.units
+        sku_by_id[line.sku_id] = line.sku
+    unplaced = {s: n - placed.get(s, 0) for s, n in unplaced.items() if n - placed.get(s, 0) > 0 and sku_by_id.get(s) is not None}
+    pending = [UnplacedDestination(order)] if unplaced and not any(d.lines for d in order.ddp_destinations) else []
+    for d in [*order.ddp_destinations, *pending]:
         by_sku: dict[int, int] = defaultdict(int)
         sku_of = {}
-        for line in d.lines:
+        lines = d.lines if not isinstance(d, UnplacedDestination) else [
+            UnplacedLine(sku_id=s, units=n, sku=sku_by_id[s]) for s, n in unplaced.items()]
+        for line in lines:
             by_sku[line.sku_id] += line.units
             sku_of[line.sku_id] = line.sku
         for sku_id, units in by_sku.items():
@@ -428,7 +485,9 @@ def ddp_costs(order: PurchaseOrder, fee_percent: Decimal = CARD_FEE_PERCENT) -> 
                 c.manufacturer_commission_percent = platform_percent
                 c.manufacturer_commission = c.inventory_cost * platform_percent / 100
             _share_order_charges(c, order, manufacturer_misc, units, order_units)
-            if d.contents:  # the carton details, for reference (delivery is in the price)
+            if isinstance(d, UnplacedDestination):
+                c.missing.append("delivery destinations (add where the supplier delivers)")
+            elif d.contents:  # the carton details, for reference (delivery is in the price)
                 c.gross_kg, c.volumetric_kg = d.gross_kg, d.volumetric_kg(VOLUMETRIC_DIVISOR)
                 c.chargeable_kg, c.cbm = d.chargeable_kg(VOLUMETRIC_DIVISOR), d.cbm
                 c.cartons = [(x.cartons, "×".join(plain_number(v) for v in (x.carton_type.length_cm, x.carton_type.width_cm, x.carton_type.height_cm)),
@@ -557,35 +616,106 @@ class WithLanded:
         return self.book.history(variant_id)
 
 
-def to_gbp(rates: Rates, c: Cost) -> tuple[Decimal | None, str]:
+def to_gbp(rates: Rates, c: Cost, include_vat: bool = False) -> tuple[Decimal | None, str]:
     """A landed cost in GBP (a GBP order's as it is; others at the ECB rate on its date), and
-    how, e.g. "USD 6.45 at 0.7954 (ECB 02/10/2026)"."""
-    if c.total is None or c.day is None:
+    how, e.g. "USD 6.45 at 0.7954 (ECB 02/10/2026)". `include_vat`: the cost including the VAT
+    paid to the supplier (the same when there was none)."""
+    total = c.total_inc_vat if include_vat else c.total
+    if total is None or c.day is None:
         return None, ""
+    vat = " incl. VAT" if include_vat and c.unit_vat else ""
     if c.currency == "GBP":
-        return c.total, f"GBP {c.total:,.2f}"
+        return total, f"GBP {total:,.2f}{vat}"
     found = rates.to_gbp(c.currency, c.day)
     if found is None:
         return None, ""
-    return cents(c.total * found[0]), f"{c.currency} {c.total:,.2f} at {found[0]:.4f} (ECB {found[1]:%d/%m/%Y})"
+    return cents(total * found[0]), f"{c.currency} {total:,.2f}{vat} at {found[0]:.4f} (ECB {found[1]:%d/%m/%Y})"
 
 
-def with_landed(db: Session, book, marketplace: str):
-    """`book` with landed costs added, when that's switched on (CompanyProfile.landed_costs_in_pnl)."""
+def product_vat_rates(db: Session) -> dict[int, Decimal]:
+    """Master product -> the VAT rate its latest order was charged (VAT ÷ goods, e.g. 0.20), for
+    costs typed by hand: they're excluding VAT, and get this added when VAT is included. Products
+    whose latest order had no VAT (e.g. Chinese suppliers) aren't listed (0)."""
+    from app.models import PurchaseOrderLine
+    rows = db.execute(select(PurchaseOrderLine, PurchaseOrder).join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderLine.order_id)
+                      .where(PurchaseOrder.status.not_in(("finding_supplier", "cancelled")))
+                      .order_by(PurchaseOrder.order_date, PurchaseOrder.id)).all()
+    latest: dict[int, PurchaseOrder] = {}
+    for line, order in rows:
+        variant_id = line.master_variant_id or (line.sku.master_variant_id if line.sku else None)
+        if variant_id:
+            latest[variant_id] = order  # the newest wins
+    found = {}
+    for variant_id, order in latest.items():
+        goods = order.goods_total
+        if order.vat_enabled and goods:
+            found[variant_id] = Decimal(order.vat_amount) / goods
+    return found
+
+
+@dataclass(frozen=True)
+class VatEntry:
+    """A product cost (manual or landed) with the VAT paid to the supplier added."""
+    unit_cost_gbp: Decimal
+    effective_from: date
+    notes: str
+    created_by: str = "Product cost"
+
+
+class WithVat:
+    """Costs including the VAT paid to the supplier (Profit & Loss with VAT included): landed
+    costs their own incl-VAT figure; manual ones (excluding VAT) plus the rate of the product's
+    latest order, when it had VAT."""
+
+    def __init__(self, book, rates: dict[int, Decimal], landed_inc: dict[int, list[LandedEntry]] | None = None):
+        self.book, self.rates, self.landed_inc = book, rates, landed_inc
+
+    def entry(self, variant_id, day):
+        found = self.book.entry(variant_id, day)
+        if found is None:
+            return None
+        if isinstance(found, LandedEntry) and self.landed_inc is not None:
+            options = [e for e in self.landed_inc.get(variant_id or -1, []) if e.effective_from <= day]
+            return options[-1] if options else found
+        rate = self.rates.get(variant_id or -1)
+        if not rate:
+            return found
+        notes = getattr(found, "notes", "") or ""
+        return VatEntry(cents(Decimal(found.unit_cost_gbp) * (1 + rate)), found.effective_from,
+                        (notes + "; " if notes else "") + f"+ VAT {rate * 100:.0f}% (the latest order's)",
+                        getattr(found, "created_by", "Product cost") or "Product cost")
+
+    def cost(self, variant_id, day):
+        found = self.entry(variant_id, day)
+        return found.unit_cost_gbp if found else None
+
+    def history(self, variant_id):
+        return self.book.history(variant_id)
+
+
+def with_landed(db: Session, book, marketplace: str, include_vat: bool = False):
+    """`book` with landed costs added, when that's switched on (CompanyProfile.landed_costs_in_pnl).
+    `include_vat`: every cost including the VAT paid to the supplier (WithVat)."""
     profile = db.get(CompanyProfile, 1)
-    if not (profile and profile.landed_costs_in_pnl):
-        return book
-    destination = MARKETPLACE_DESTINATION.get(marketplace)
-    rates = Rates.load(db, currencies=("USD", "CNY"))
+    landed_on = bool(profile and profile.landed_costs_in_pnl)
     entries: dict[int, list[LandedEntry]] = defaultdict(list)
-    for c in all_costs(db):
-        variant_id = c.sku.master_variant_id
-        if c.leg.destination != destination or c.total is None or not variant_id or c.day is None:
-            continue
-        gbp, note = to_gbp(rates, c)
-        if gbp is None:
-            continue  # no ECB rate for that date (yet): left out rather than guessed
-        entries[variant_id].append(LandedEntry(gbp, c.day, f"Landed: {c.reference} → {c.leg.destination_label}, {note}"))
-    for variant_id in entries:
-        entries[variant_id].sort(key=lambda e: e.effective_from)
-    return WithLanded(book, dict(entries))
+    entries_inc: dict[int, list[LandedEntry]] = defaultdict(list)
+    if landed_on:
+        destination = MARKETPLACE_DESTINATION.get(marketplace)
+        rates = Rates.load(db, currencies=("USD", "CNY"))
+        for c in all_costs(db):
+            variant_id = c.sku.master_variant_id
+            if c.leg.destination != destination or c.total is None or not variant_id or c.day is None:
+                continue
+            gbp, note = to_gbp(rates, c)
+            if gbp is None:
+                continue  # no ECB rate for that date (yet): left out rather than guessed
+            entries[variant_id].append(LandedEntry(gbp, c.day, f"Landed: {c.reference} → {c.leg.destination_label}, {note}"))
+            if include_vat:
+                gbp_inc, note_inc = to_gbp(rates, c, include_vat=True)
+                entries_inc[variant_id].append(LandedEntry(gbp_inc, c.day, f"Landed: {c.reference} → {c.leg.destination_label}, {note_inc}"))
+        for found in (entries, entries_inc):
+            for variant_id in found:
+                found[variant_id].sort(key=lambda e: e.effective_from)
+    costs = WithLanded(book, dict(entries)) if landed_on else book
+    return WithVat(costs, product_vat_rates(db), dict(entries_inc)) if include_vat else costs
