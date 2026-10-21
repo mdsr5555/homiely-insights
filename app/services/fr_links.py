@@ -73,3 +73,46 @@ def move(conn, apply: bool = True) -> Report:
                      {"v": r["variant_id"], "id": r["id"], "prev": json.dumps({"region": r["region"] or ""}),
                       "cur": json.dumps({"region": "FR"}), "why": f"An Amazon France listing ({why}): moved under Amazon France"})
     return report
+
+
+@dataclass
+class UnknownReport:
+    assigned: list[str] = field(default_factory=list)
+    unresolved: list[str] = field(default_factory=list)
+
+    def lines(self, dry_run: bool = False) -> list[str]:
+        verb = "would get" if dry_run else "got"
+        found = [f"Amazon listings without a marketplace: {len(self.assigned)} {verb} their marketplace, "
+                 f"{len(self.unresolved)} to assign by hand (Products -> Amazon products, Marketplace unknown)."]
+        found += [f"  {verb}: {a}" for a in self.assigned]
+        found += [f"  to assign: {u}" for u in self.unresolved]
+        return found
+
+
+def resolve_unknown(conn, apply: bool = True) -> UnknownReport:
+    """Amazon listings recorded without a marketplace (old merged data, UNKNOWN): the marketplace
+    their SKU has sales, stock or returns in, when it's only one (UK or France). The listings
+    sync already merges one into its marketplace's record when that marketplace's listings report
+    has it; the rest, with no evidence or evidence in both, are listed to assign by hand."""
+    report = UnknownReport()
+    france, uk = _evidence(conn, "FR"), _evidence(conn, "UK")
+    rows = conn.execute(sql(
+        "SELECT id, seller_account, listing_key, marketplace_sku, source_sku_id FROM marketplace_listings "
+        "WHERE provider = 'amazon' AND (region IS NULL OR UPPER(region) IN ('', 'UNKNOWN', 'N/A')) ORDER BY listing_key, id")).mappings().all()
+    regional = {(r[0], r[1], r[2]) for r in conn.execute(sql(
+        "SELECT seller_account, listing_key, region FROM marketplace_listings WHERE provider = 'amazon' AND region IN ('UK', 'FR')"))}
+    for r in rows:
+        code = r["marketplace_sku"] or r["listing_key"]
+        sku = r["source_sku_id"]
+        found = [m for m, seen in (("UK", sku in uk), ("FR", sku in france)) if seen]
+        if len(found) != 1:
+            report.unresolved.append(f"{code}: " + ("sales, stock or returns in both the UK and France" if found else "no sales, stock or returns in either"))
+            continue
+        market = found[0]
+        if (r["seller_account"], r["listing_key"], market) in regional:
+            report.unresolved.append(f"{code}: already recorded under {market} too (the listings sync merges them)")
+            continue
+        report.assigned.append(f"{code} -> {'Amazon France' if market == 'FR' else 'Amazon UK'}")
+        if apply:
+            conn.execute(sql("UPDATE marketplace_listings SET region = :m WHERE id = :id"), {"m": market, "id": r["id"]})
+    return report
