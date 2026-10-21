@@ -227,7 +227,7 @@ def test_stock_cards_show_amazon_france_apart_only_when_linked(logged_in, db, mo
     # Not linked to Amazon France: Amazon UK and our own stock only, no France zeros.
     html = card()
     assert ">Amazon UK<" in html and "Amazon France</h3>" not in html and 'data-market-figures="FR"' not in html
-    assert "data-shared-block" in html and "Our stock (all marketplaces)" in html
+    assert "data-shared-block" in html and ">Our stock<" in html
     assert ">120<" in figures(html, "UK") and ">50<" in figures(html, "UK")
     # Linked, no France stock reported yet: its four boxes, at 0.
     fr_sku = amazon_sku(db, "FBA-FRF-BLK-01-FR", "B0FR000001")

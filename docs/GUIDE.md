@@ -333,7 +333,7 @@ Each card shows:
 - **Stock**, in blocks: **Amazon UK** (the latest figures, updated every 2 hours); **Amazon
   France** (its own stock pool, the same four boxes, zeros included) only when the master product
   has an Amazon France link, so products not sold in France show no France boxes; then **Our
-  stock (all marketplaces)**: storage, transit and production, which belong to the product, not a
+  stock**: storage, transit and production, which belong to the product, not a
   marketplace. Forecasts, the status dot and reorder suggestions use Amazon UK's figures only.
   France stock on a France listing that isn't linked yet shows under **unmapped inventory**:
 

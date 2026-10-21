@@ -112,7 +112,7 @@
         {{ figure("Unfulf.", "Unfulfillable", s.unfulfillable|num, warn=s.unfulfillable > 0) }}
       </div>
       {% endfor %}
-      {% if card.master %}<h3 class="text-xs font-medium text-slate-500 mb-1.5" data-shared-block>Our stock (all marketplaces)</h3>{% endif %}
+      {% if card.master %}<h3 class="text-xs font-medium text-slate-500 mb-1.5" data-shared-block>Our stock</h3>{% endif %}
       <div class="grid grid-cols-3 gap-1.5 mb-3" data-shared-figures>
         {{ figure("Storage", "In our storage unit (received shipments to Private UK)", card.storage|num, muted=not card.storage) }}
         {{ figure("Transit", "On their way to our storage unit (Private UK shipment destinations and DDP deliveries), not yet received. Amazon-bound units are in Inbound instead. Click to see the shipments.", card.transit|num, href=("/shipments?master_product_id=" ~ card.master.id ~ "&open=1") if card.master else ("/shipments?sku_id=" ~ sku.id ~ "&open=1")) }}
