@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **One-off sync shows its progress** (`python -m worker.main --once`): "Step 1 of 4: listings…"
+  and "… done (2 min 10 s)" for listings, stock, sales and returns, and while Amazon prepares a
+  report, "still waiting … (3 min so far; it gives up after 30)" about every minute, so a long
+  wait no longer looks like a hang.
 - **Product cost: history lines up**: each history entry uses its destination row's columns (date
   and references under the row's, USD and GBP exactly under the row's and the header's, the
   "paid in" tag no longer cut off); on phones, the date beside the cost and the references below.
