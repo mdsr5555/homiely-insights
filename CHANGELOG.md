@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **eBay Monthly report: instant VAT switch**: the other VAT view (Including / Excluding VAT) is
+  fetched quietly once the page shows, so choosing it swaps at once, and switching back too (kept
+  2 minutes; otherwise it's worked out as before). Filters can opt in with `data-prefetch`.
+- **DDP delivery destinations: no units to type**: without carton details a destination only
+  needs its address (and FBA shipment ID); its units come with the carton details (cartons of
+  each type). A destination saved earlier with units keeps and shows them; one without units can't
+  be marked received until the carton details are in.
 - **Fix: Amazon France links by SKU name**: migration 0063 read "FRF" in a SKU as France, but it's
   a product code, so FBM-FRF-BLK-01-UK was moved under Amazon France. Only "FR" as its own part of
   a SKU counts now (FBA-FRF-BLK-01-FR), never one marked UK or GB; migration 0065 puts back the
