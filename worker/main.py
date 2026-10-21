@@ -9,6 +9,7 @@ only, APP_ENV=prod); elsewhere the worker waits idle.
 """
 import logging
 import sys
+import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -47,10 +48,26 @@ def add_jobs(scheduler, settings: Settings, now: datetime) -> list[str]:
             "sync_fee_estimates"]
 
 
+ONCE_STEPS = (("listings", "sync_listings"), ("stock", "sync_inventory"), ("sales", "sync_sales"), ("returns", "sync_returns"))
+
+
 def run_once() -> bool:
-    """One sync of everything, in order. True if all of it worked."""
-    results = [jobs.sync_listings(), jobs.sync_inventory(), jobs.sync_sales(), jobs.sync_returns()]
+    """One sync of everything, in order, saying where it is (each step can wait minutes for
+    Amazon's reports). True if all of it worked."""
+    results = []
+    for n, (name, job) in enumerate(ONCE_STEPS, 1):
+        log.info("Step %s of %s: %s…", n, len(ONCE_STEPS), name)
+        started = time.monotonic()
+        ok = getattr(jobs, job)()
+        results.append(ok)
+        log.info("Step %s of %s: %s %s (%s)", n, len(ONCE_STEPS), name, "done" if ok else "FAILED (see above)",
+                 _took(time.monotonic() - started))
+    log.info("One-off sync finished: %s", "all done" if all(results) else "some steps failed")
     return all(results)
+
+
+def _took(seconds: float) -> str:
+    return f"{seconds:.0f} s" if seconds < 60 else f"{seconds // 60:.0f} min {seconds % 60:.0f} s"
 
 
 def main(argv: list[str]) -> int:

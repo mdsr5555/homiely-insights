@@ -126,6 +126,9 @@ def decode_report(data: bytes) -> str:
         return data.decode("cp1252", errors="replace")
 
 
+REPORT_PROGRESS_SECONDS = 60  # "still waiting" in the log while Amazon prepares a report
+
+
 def fetch_report(
     marketplace: str,
     report_type: str,
@@ -147,6 +150,7 @@ def fetch_report(
     if end is not None:
         params["dataEndTime"] = end.isoformat()
     report_id = with_backoff(lambda: api.create_report(**params)).payload["reportId"]
+    log.info("Amazon %s: %s requested, waiting for Amazon to prepare it…", marketplace, report_type)
 
     waited = 0
     while True:
@@ -162,6 +166,9 @@ def fetch_report(
             raise TimeoutError(f"Amazon report {report_type} ({report_id}) not ready after 30 minutes")
         sleep(REPORT_POLL_SECONDS)
         waited += REPORT_POLL_SECONDS
+        if waited % REPORT_PROGRESS_SECONDS < REPORT_POLL_SECONDS:  # a sign of life, about every minute
+            log.info("Amazon %s: still waiting for %s (%s, %d min so far; it gives up after %d)", marketplace,
+                     report_type, (status or "queued").lower().replace("_", " "), waited // 60, REPORT_TIMEOUT_SECONDS // 60)
 
     document = with_backoff(lambda: api.get_report_document(report["reportDocumentId"])).payload
     response = requests.get(document["url"], timeout=120)
