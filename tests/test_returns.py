@@ -37,16 +37,17 @@ def test_fba_report_keeps_what_was_returned_and_no_buyer_details():
     assert (first.reason, first.disposition, first.status, first.comment) == (
         "DEFECTIVE", "CUSTOMER_DAMAGED", "Unit returned to inventory", "Lid was cracked")
     assert rows[1].comment is None
-    kept = " ".join(str(v) for r in rows for v in vars(r).values())
-    for private in ("203-1234567-1234567", "LPN123", "LTN1"):
-        assert private not in kept
+    # The order ID, fulfilment centre and licence plate are kept (the Returns tab shows them);
+    # the product name and FNSKU aren't needed and no buyer details exist in this report.
+    assert (first.order_id, first.fulfillment_center, first.license_plate) == ("203-1234567-1234567", "LTN1", "LPN123")
 
 
 def test_fbm_report_by_return_date():
     [row] = returns.parse_fbm_returns(FBM_REPORT, TZ)
     assert (row.channel, row.return_date, row.seller_sku, row.asin, row.quantity) == ("fbm", date(2026, 9, 28), "FBM-1", "B0OTHER001", 1)
     assert (row.reason, row.status, row.disposition) == ("Bought by mistake", "Approved", None)
-    assert "Jane Doe" not in str(vars(row)) and "205-1112223" not in str(vars(row))
+    assert "Jane Doe" not in str(vars(row)) and "1Z999" not in str(vars(row))  # no buyer, no tracking
+    assert row.order_id == "205-1112223-3334445"
     # Comma-separated works too, and rows without a date or SKU are skipped.
     csv_text = "Return request date,Merchant SKU,Return quantity\n2026-09-27,FBM-2,3\n,FBM-3,1\n"
     assert [(r.seller_sku, r.quantity) for r in returns.parse_fbm_returns(csv_text, TZ)] == [("FBM-2", 3)]
@@ -103,14 +104,14 @@ def test_summary_top_skus_and_breakdowns(db):
 
     [top] = returns.top_skus(db, today, 30, ("UK",))
     assert (top["seller_sku"], top["returned"], top["rate"], top["reason"]) == ("BPB-2P-O", 4, 4.0, "Defective / doesn't work")
-    data = returns.page_data(db, today, ("UK", "FR"), days=30)
+    data = returns.page_data(db, today, ("UK", "FR"), market="ALL", days=30)
     assert [(b["label"], b["units"]) for b in data["reasons"]] == [("Defective / doesn't work", 4), ("No longer needed", 1)]
     assert [(b["label"], b["share"]) for b in data["dispositions"]] == [("Defective", 80), ("Sellable", 20)]
     # Filters: marketplace, reason, SKU text, period.
     assert sum(r.quantity for r in returns.page_data(db, today, ("UK", "FR"), market="FR")["rows"]) == 1
-    assert len(returns.page_data(db, today, ("UK", "FR"), reason="No longer needed")["rows"]) == 1
-    assert returns.page_data(db, today, ("UK", "FR"), sku_text="nothing-like-it")["rows"] == []
-    assert len(returns.page_data(db, today, ("UK", "FR"), days=90)["rows"]) == 4
+    assert len(returns.page_data(db, today, ("UK", "FR"), market="ALL", reason="No longer needed")["rows"]) == 1
+    assert returns.page_data(db, today, ("UK", "FR"), market="ALL", sku_text="nothing-like-it")["rows"] == []
+    assert len(returns.page_data(db, today, ("UK", "FR"), market="ALL", days=90)["rows"]) == 4
 
 
 def fake_reports(monkeypatch, texts):

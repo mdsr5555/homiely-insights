@@ -451,3 +451,28 @@ def test_supplier_country_switches_the_agreement_fields(browser_page, logged_in,
     assert label("registration_number").locator("[data-detail-label]").inner_text() == "SECP company registration number (CUIN)"
     page.select_option("#country", "China")
     assert "18" in label("registration_number").locator("[data-detail-warning]").inner_text()
+
+
+def test_payments_rows_line_up(browser_page, logged_in, db, configured):
+    """Deposit, Deposit paid on, Balance and Balance paid on: the same height and line, whatever
+    their notes say; the same for the fees row. At desktop and phone widths."""
+    from .test_orders import add_supplier, make_order
+    from .test_web import seed
+
+    orange, *_ = seed(db)
+    order = make_order(db, add_supplier(db), orange, 100)
+    page = browser_page
+    boxes = """(row) => [...document.querySelectorAll('[data-payments] [data-pay-field]' + row)].map((f) => {
+        const box = f.querySelector('input:not([type=hidden]), select, #balance-amount').closest('[data-date-field], .flex.h-10, .relative.h-10') || f.querySelector('select, input, #balance-amount');
+        const r = box.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height)]; })"""
+    for width in (1280, 390):
+        page.set_viewport_size({"width": width, "height": 900})
+        page.goto(f"http://localhost/orders/{order.id}/edit")
+        page.fill("#deposit_value", "30")
+        deposit_row = page.evaluate(boxes, '[data-pay-row="deposit"]')
+        assert len(deposit_row) == 4 and len({h for _, h in deposit_row}) == 1, deposit_row  # one height
+        if width == 1280:
+            assert len({t for t, _ in deposit_row}) == 1, deposit_row  # one line
+            fees = page.evaluate(boxes, ':not([data-pay-row])')[:4]
+            assert len({t for t, _ in fees}) == 1 and len({h for _, h in fees}) == 1, fees
+        assert page.evaluate("document.documentElement.scrollWidth") <= width

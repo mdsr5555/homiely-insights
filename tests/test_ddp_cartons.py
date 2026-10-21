@@ -119,7 +119,7 @@ def test_ddp_landed_cost_is_goods_and_charges_over_units_plus_the_card_fee(logge
     order, orange, orange_fr = ddp_order(logged_in, db)
     a, b = packed(orange, orange_fr)
     data = form(order, orange, orange_fr, [a, b], [("amazon_uk", [("a", 6)], AMAZON_ADDRESS, FBA_ID), ("private_uk", [("b", 8)], STORE_ADDRESS, "")],
-                vat_enabled="yes", vat_value="20", misc_enabled="yes", misc_type="USD", misc_value="56")
+                vat_type="percent", vat_value="20", misc_type="amount", misc_value="56")
     assert logged_in.post(f"/orders/{order.id}/edit", data=data, follow_redirects=False).status_code == 303
     order = fresh(db, order.id)
     costs = {(c.leg.destination, c.sku.id): c for c in landed_cost.ddp_costs(order)}

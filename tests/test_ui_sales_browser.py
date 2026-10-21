@@ -58,8 +58,9 @@ def test_shipment_fees_collection_and_order_payment_layout(browser_page,db):
         assert page.locator('[name=incoterm]').evaluate_all('(fields)=>fields.every(field=>!field.closest("label").querySelector(".text-red-600"))')
         assert page.locator('#deposit_value').get_attribute('required') is not None
         assert page.locator('#lead_time_days').get_attribute('required') is not None
-        for key in ('labelling_fee','platform_fee','deposit_value'):
+        for key in ('platform_fee','vat_value','misc_value','deposit_value'):  # % or the order's currency
             assert page.locator('#'+key).evaluate('(field)=>field.parentElement.querySelectorAll("select").length===1')
+        assert page.locator('#labelling_fee').evaluate('(field)=>field.parentElement.querySelectorAll("select").length===0')  # an amount
         assert page.locator('[data-deposit-unit],[data-platform-unit]').count()==0
         if width==1280:
             top=page.locator('#labelling_fee').bounding_box()['y']

@@ -578,7 +578,7 @@ def test_units_sold_table_shows_other_channels_in_grey(logged_in, db):
     db.commit()
     html = logged_in.get("/stock?view=unmapped").text
     table = html.split("Units sold per sales channel")[1].split("</table>")[0]
-    assert re.search(r'text-slate-400">\s*<th scope="row" class="[^"]*font-normal">eBay', table)
+    assert re.search(r'text-slate-400" data-units-row="ebay">\s*<th scope="row" class="[^"]*font-normal">eBay', table)
     tiktok = table.split(">TikTok Shop</th>")[1].split("</tr>")[0]
     assert 'colspan="5"' in tiktok and 'Not configured yet' in tiktok
     assert db.scalar(select(DailySales.units).where(DailySales.channel=='tiktok'))==5

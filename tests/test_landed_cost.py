@@ -226,7 +226,7 @@ def test_gbp_at_todays_ecb_rate_or_usd_only(logged_in, db):
     page = unescape(logged_in.get("/products/cost").text)
     assert f"1 USD = 0.80 GBP, ECB, {day:%d/%m/%Y}" in page
     assert "≈ £5.13" in page  # $6.45 × 0.7954, to the penny
-    assert f"≈ £5.13 at today's rate (1 USD = 0.80 GBP, ECB, {day:%d/%m/%Y})" in page  # in the Breakdown
+    assert "≈ £5.13 at today's ECB rate" in page  # in the Breakdown
 
 
 def test_the_worker_fetches_usd_rates_from_the_first_shipment(logged_in, db):

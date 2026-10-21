@@ -211,15 +211,15 @@ def test_the_private_uk_landed_cost_comes_first_in_gbp_at_the_ecb_rate(logged_in
     from app.services import landed_cost
     a, rug = shop(logged_in, db)
     fake = SimpleNamespace(leg=SimpleNamespace(destination="private_uk"), total=D("6.11"), day=MONTH - timedelta(days=20),
-                           sku=SimpleNamespace(master_variant_id=rug.id), reference="SH-2026-001",
+                           sku=SimpleNamespace(master_variant_id=rug.id), reference="SH-2026-001", currency="USD",
                            order=SimpleNamespace(po_number="PO-2026-001"))
     monkeypatch.setattr(landed_cost, "all_costs", lambda db: [fake])
-    monkeypatch.setattr(landed_cost.Rates, "load", classmethod(lambda cls, db, since=None: cls({fake.day: D("0.80")})))
+    monkeypatch.setattr(landed_cost.Rates, "load", classmethod(lambda cls, db, since=None, currencies=("USD",): cls({fake.day: D("0.80")})))
     [row] = er.monthly(db, MONTH, costs={}).rows  # nothing typed for this report
     assert row.cost_source == "landed" and row.cost_prefill == er.cents(D("6.11") * D("0.80"))  # £4.89 a unit
     assert er.cents(row.total.product_cost) == er.cents(D("6.11") * D("0.80")) * 64
     [source] = row.landed_sources
-    assert source.startswith("Private UK landed cost, SH-2026-001 (PO-2026-001") and "$6.11 at 0.8000 (ECB" in source
+    assert source.startswith("Private UK landed cost, SH-2026-001 (PO-2026-001") and "USD 6.11 at 0.8000 (ECB" in source
     [row] = er.monthly(db, MONTH).rows  # the saved report's £5.00 comes first
     assert (row.cost_source, row.unit_cost, row.cost_prefill) == ("entered", D("5.00"), D("5.00"))
 
