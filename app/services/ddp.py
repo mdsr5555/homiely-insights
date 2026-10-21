@@ -111,6 +111,10 @@ def parse_row(raw: dict, n: int, sku_ids: set[int]) -> DestinationInput:
     )
 
 
+# DDP orders always have carton details (as shipments do): the units of each destination come from them.
+CARTONS_NEEDED = "Carton details: add the order's carton types (size, gross weight, units per carton, number of cartons) and allocate their cartons to the delivery destinations."
+
+
 def check_destinations(
     ordered: Mapping[int, int], names: Mapping[int, str], destinations: Sequence[DestinationInput],
     locked: Mapping[int, int] | None = None, cartons: bool = True,
@@ -139,7 +143,7 @@ def apply_packing(order: PurchaseOrder, ordered_units: Mapping[int, int], raw_ty
                   names: Mapping[int, str]) -> "packing.Packing | None":
     """The posted carton details, checked (packing.check, against the order's units per SKU), and
     each posted destination's units per SKU worked out from its cartons. None: no carton details
-    (yet): the destinations keep the units typed for them. Raises OrderError."""
+    (the caller refuses that unless every unit was received already). Raises OrderError."""
     saved = {t.id for t in order.ddp_carton_types if t.id is not None}
     try:
         types = packing.parse_types(raw_types, saved)

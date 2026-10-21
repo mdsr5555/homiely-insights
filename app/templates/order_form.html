@@ -201,12 +201,12 @@
        it when the commercial terms are locked; disabled (not checked or sent) unless DDP. #}
     <fieldset id="ddp-destinations" class="grid gap-2 min-w-0" {{ 'hidden disabled' if h.incoterm != 'DDP' }}>
       <legend class="text-sm font-medium text-slate-700">Delivery destinations</legend>
-      <p class="text-xs text-slate-500">With DDP the supplier delivers, so there are no shipments to create. Add each place it delivers to; its units come with the carton details (cartons of each carton type), now or once the supplier confirms them. Amazon destinations need their FBA shipment ID; Private UK starts with our address from the company profile. Once the order is ready for shipment the units count as Transit until each destination is received.</p>
-      {# Carton details (optional, e.g. once the supplier confirms them): carton types packing the
+      <p class="text-xs text-slate-500">With DDP the supplier delivers, so there are no shipments to create. Add the carton details (as on shipments: size, gross weight, units per carton, number of cartons), then each place it delivers to and the cartons it takes. Amazon destinations need their FBA shipment ID; Private UK starts with our address from the company profile. Once the order is ready for shipment the units count as Transit until each destination is received.</p>
+      {# Carton details (required): carton types packing the
          order's units per SKU, as on shipments; each destination then takes cartons of them. #}
       {% set types = ddp_types|selectattr('key')|list %}
       <div class="rounded-lg border border-slate-200 p-3 grid gap-2 min-w-0" data-ddp-packing data-divisor="{{ ddp_divisor }}">
-        <p class="text-sm font-medium text-slate-700">Carton details <span class="font-normal text-slate-500">(optional: add them now or once the supplier confirms)</span></p>
+        <p class="text-sm font-medium text-slate-700">Carton details <span class="text-red-600">*</span></p>
         <div id="ddp-types" class="grid gap-2 min-w-0">{% for t in types %}{{ type_row(t, ddp_sku_rows, small) }}{% endfor %}</div>
         <template id="ddp-type-template">{{ type_row({'key': '__key__', 'id': '', 'sku': '', 'length': '', 'width': '', 'height': '', 'weight': '', 'cartons': '', 'upc': '', 'mix': []}, ddp_sku_rows, small) }}</template>
         <template id="ddp-mix-template">{{ mix_row('__key__', {'sku': '', 'qty': ''}, ddp_sku_rows, small) }}</template>
@@ -547,7 +547,7 @@
   form.querySelectorAll("[data-incoterm]").forEach((r) => r.addEventListener("change", ddpFromSplit));
   ddpRefresh();
 
-  // ---- DDP carton details (optional): carton types packing the order's units per SKU, as on
+  // ---- DDP carton details (required): carton types packing the order's units per SKU, as on
   // shipments; each destination then takes cartons of them (its units follow), with "N of M
   // left" as you type. Problems are listed only on Save. Without carton types, each destination's
   // units per SKU are typed instead.
@@ -695,7 +695,11 @@
   }
   function ddpProblems() {
     const all = cartonTypes(), found = [];
-    if (!all.length || ddpBox.disabled) return found;
+    if (ddpBox.disabled) return found;
+    if (!all.length) {
+      if (Object.values(toPack()).some((n) => n > 0)) found.push("Carton details: add the order's carton types (size, gross weight, units per carton, number of cartons) and allocate their cartons to the delivery destinations.");
+      return found;
+    }
     const got = packed(all), want = toPack(), used = usedCartons();
     all.forEach((t) => {
       if (!t.mixed) return;

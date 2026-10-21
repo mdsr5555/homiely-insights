@@ -540,19 +540,18 @@ open the order.
     - Amazon UK / FR: the **FBA shipment ID** (required, starts with FBA) and the fulfilment
       centre address. **Look up** asks Amazon which fulfilment centre the FBA shipment goes to
       and fills in its address if we've delivered there before; otherwise type it.
-    Every address needs its postcode (a 5-digit code postal for Amazon FR), and the rows
-    together can't have more units of a SKU than the order. Under each units box a grey hint
-    says "of 500 total" on the first destination and "200 remaining" on later ones.
-    **Carton details** (optional: now, or once the supplier confirms them), as on shipments:
+    Every address needs its postcode (a 5-digit code postal for Amazon FR).
+    **Carton details** (required, as on shipments: the order can't be saved without them):
     **+ Add carton type** for each carton type (SKU or Mixed SKUs, L × W × H cm, gross kg per
     carton, cartons, units per carton); together they must pack exactly the order's units per
-    SKU. Each destination then takes **cartons** of a type instead of typed units ("4 of 6 left"
-    under the box as you type; problems are listed only when you save), and shows its units,
+    SKU. Each destination takes **cartons** of a type (no typed units; "4 of 6 left" under the
+    box as you type; problems are listed when you save), so every unit is on a destination, and
+    shows its units,
     cartons, gross weight, CBM and chargeable weight (higher of gross and L × W × H ÷ 6000 per
     carton). The Product cost for a DDP order is (goods + commission + the order's fees and
     miscellaneous charges, its share) ÷ units × 1.03, with no shipping (delivery is in the
-    supplier's price) and the cartons and weights shown for reference; it says **Incomplete**
-    until the carton details are in;
+    supplier's price) and the cartons and weights shown for reference (an older order saved
+    without carton details says **Incomplete** until they're added);
 - **customisation**: logo, flyer or insert, custom packaging and so on;
 - **packaging notes**, filled in with the standard export carton text;
 - **label notes**, filled in with "Please stick the correct barcode on every individual unit:"

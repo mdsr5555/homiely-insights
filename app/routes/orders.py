@@ -670,17 +670,15 @@ def _save_details(
         for line in lines:
             ordered[line.sku_id] = ordered.get(line.sku_id, 0) + line.units
         names = {s.id: s.display_sku for s in db.scalars(select(Sku).where(Sku.id.in_(sku_ids)))}
-        # Carton details (optional): the carton types pack the order's units per SKU, and each
+        # Carton details (required): the carton types pack the order's units per SKU, and each
         # destination's units follow from its cartons.
         ddp_plan = ddp.apply_packing(order, ordered, ddp_types or [], open_rows, destinations, names)
-        if ddp_plan is None:
-            # No carton details yet: the form asks for no units (they come with the cartons); a
-            # destination saved earlier with units keeps them. Units sent anyway are still read.
-            saved = {d.id: {line.sku_id: line.units for line in d.lines} for d in order.ddp_destinations}
-            for d in destinations:
-                if not d.contents:
-                    d.contents = {s: n for s, n in saved.get(d.destination_id, {}).items() if s in sku_ids}
-        ddp.check_destinations(ordered, names, destinations, ddp.received_units_by_sku(order), cartons=False)
+        received = ddp.received_units_by_sku(order)
+        if ddp_plan is None and any(n > received.get(s, 0) for s, n in ordered.items()):
+            # Only an order whose units were all received (before carton details existed) has none.
+            ddp.check_destinations(ordered, names, destinations, received, cartons=False)
+            raise OrderError(ddp.CARTONS_NEEDED)
+        ddp.check_destinations(ordered, names, destinations, received)
     elif any(d.received for d in order.ddp_destinations):
         raise OrderError("Some delivery destinations have been received, so the incoterm can't change from DDP.")
     files = []

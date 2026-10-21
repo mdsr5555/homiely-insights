@@ -63,8 +63,8 @@
      saved earlier with units shows them. #}
   <div data-ddp-units-block {{ 'hidden' if types }}>
     {% set saved = row.get('units') or {} %}
-    {% if saved %}<p class="text-xs text-slate-600" data-ddp-saved-units>Units: {% for sku in skus %}{% if saved.get(sku.id|string) %}{{ sku.display_sku }} × {{ saved.get(sku.id|string) }}{{ ', ' if not loop.last }}{% endif %}{% endfor %} <span class="text-slate-400">(add carton details to change them)</span></p>
-    {% else %}<p class="text-xs text-slate-500" data-ddp-no-units>Its units come with the carton details (add them above, now or once the supplier confirms).</p>{% endif %}
+    {% if saved %}<p class="text-xs text-slate-600" data-ddp-saved-units>Units: {% for sku in skus %}{% if saved.get(sku.id|string) %}{{ sku.display_sku }} × {{ saved.get(sku.id|string) }}{{ ', ' if not loop.last }}{% endif %}{% endfor %} <span class="text-slate-400">(add the carton details to save the order)</span></p>
+    {% else %}<p class="text-xs text-slate-500" data-ddp-no-units>Its units come with the carton details: add a carton type above, then its cartons here.</p>{% endif %}
   </div>
 </div>
 {% endmacro %}
