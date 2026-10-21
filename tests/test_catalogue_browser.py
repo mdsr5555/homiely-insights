@@ -126,3 +126,48 @@ def test_searchable_amazon_selector_keyboard_and_gear_controls(browser_page,db):
         page.locator('[data-product-settings] [name=show_in_stock][type=checkbox]').uncheck()
     page.goto('http://localhost/stock')
     assert 'BROWSER' not in page.locator('main').inner_text()
+
+
+def test_amazon_products_refused_link_keeps_filters_and_shows_on_the_card(browser_page,db):
+    """Filter (France, FBA, a search), confirm a link whose colour differs: the page comes back
+    with the same filters, scrolled to that listing, the message on its card and the product
+    still chosen; with a reason it links."""
+    from app.models import Sku
+    from app.services import catalogue as c
+    page=browser_page
+    p=c.save_variant(db,dict(master_sku='BPB-2P-R',name='Bread Proofing Basket - Round',status='active',show_in_stock='yes'),None);p.colour='Natural'
+    for n,(code,channel) in enumerate((('BPB-2P-R - Fr','FBA'),('BPB-2P-R - Fr FBM','FBM'))):
+        sku=Sku(seller_sku=code,asin=f'B0FR00000{n}',title='Panier à pain rond',colour='Naturel',fulfillment_channel=channel);db.add(sku);db.flush()
+        row=c.upsert_listing(db,dict(provider='amazon',region='FR',seller_account=c.AMAZON_ACCOUNT,marketplace_sku=code,listing_identifier=sku.asin,title=sku.title));row.source_sku=sku
+        if channel=='FBA':fba=row
+    db.commit()
+    page.set_viewport_size(dict(width=1050,height=900))
+    page.goto('http://localhost/catalogue?view=review')
+    page.locator('[data-marketplace-filter]').select_option('FR')
+    page.wait_for_url('**marketplace=FR**')
+    page.locator('[data-fulfilment-filter]').select_option('FBA')
+    page.wait_for_url('**fulfillment=FBA**')
+    page.locator('input[type=search][name=q]').fill('BPB')
+    page.wait_for_url('**q=BPB**')
+    assert page.locator('main').get_by_text('BPB-2P-R - Fr FBM').count()==0
+    card=page.locator(f'#listing-{fba.id}')
+    card.locator('[name=variant_id]').select_option(str(p.id))
+    card.get_by_role('button',name='Confirm mapping').click()
+    page.locator('[data-listing-problem]').wait_for()
+    assert page.locator('[data-marketplace-filter]').input_value()=='FR'
+    assert page.locator('[data-fulfilment-filter]').input_value()=='FBA'
+    assert page.locator('input[type=search][name=q]').input_value()=='BPB'
+    card=page.locator(f'#listing-{fba.id}')
+    assert 'Colour: the Amazon listing says "Naturel", BPB-2P-R says "Natural".' in card.inner_text()
+    assert card.locator('[name=variant_id]').input_value()==str(p.id)
+    assert page.url.endswith(f'#listing-{fba.id}') and 0<=page.evaluate(f"document.getElementById('listing-{fba.id}').getBoundingClientRect().top")<page.viewport_size['height']
+    if os.environ.get('SHOT'):
+        page.screenshot(path=os.environ['SHOT']+'-desktop.png')
+        page.set_viewport_size(dict(width=375,height=900));page.locator(f'#listing-{fba.id}').scroll_into_view_if_needed()
+        page.screenshot(path=os.environ['SHOT']+'-phone.png',full_page=False)
+        page.set_viewport_size(dict(width=1050,height=900))
+    assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+    card.get_by_label('Mapping reason').fill('Same basket, French listing')
+    card.get_by_role('button',name='Confirm mapping').click()
+    page.get_by_text('Mapping saved.').wait_for()
+    assert page.locator('[data-marketplace-filter]').input_value()=='FR' and page.locator('input[type=search][name=q]').input_value()=='BPB'
