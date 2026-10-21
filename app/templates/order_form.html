@@ -202,6 +202,26 @@
     <fieldset id="ddp-destinations" class="grid gap-2 min-w-0" {{ 'hidden disabled' if h.incoterm != 'DDP' }}>
       <legend class="text-sm font-medium text-slate-700">Delivery destinations</legend>
       <p class="text-xs text-slate-500">With DDP the supplier delivers, so there are no shipments to create. Add the carton details (as on shipments: size, gross weight, units per carton, number of cartons), then each place it delivers to and the cartons it takes. Amazon destinations need their FBA shipment ID; Private UK starts with our address from the company profile. Once the order is ready for shipment the units count as Transit until each destination is received.</p>
+      {# Shipping details for the DDP Supplier Agreement (its checklist asks for them; the
+         shipping date is also the dispatch date asked for when it's marked ready). #}
+      <div class="rounded-lg border border-slate-200 p-3 grid gap-3 sm:grid-cols-2 min-w-0" data-ddp-shipping>
+        <p class="sm:col-span-2 text-sm font-medium text-slate-700">Shipping <span class="font-normal text-slate-500">(for the Supplier Agreement)</span></p>
+        <label class="block min-w-0"><span class="text-sm text-slate-600">Importer of record</span>
+          <select name="importer_of_record" class="{{ input }}" data-ddp-importer>
+            <option value="">Choose who imports</option>
+            {% for value, label in importers.items() %}<option value="{{ value }}" {{ 'selected' if h.importer_of_record == value }}>{{ label }}</option>{% endfor %}
+          </select></label>
+        <label class="block min-w-0"><span class="text-sm text-slate-600">Transport mode</span>
+          <select name="ddp_transport_mode" class="{{ input }}" data-ddp-transport>
+            <option value="">Choose</option>
+            {% for value, label in transport_modes.items() %}<option value="{{ value }}" {{ 'selected' if h.ddp_transport_mode == value }}>{{ label }}</option>{% endfor %}
+          </select></label>
+        <label class="block min-w-0"><span class="text-sm text-slate-600">Shipping date</span>
+          {{ date_input("ddp_shipping_date", h.ddp_shipping_date, input, attrs="data-ddp-shipping-date") }}</label>
+        <label class="block min-w-0"><span class="text-sm text-slate-600">Vessel / flight <span class="text-slate-400">(optional: "To be advised" until known)</span></span>
+          <input name="ddp_vessel" value="{{ h.ddp_vessel }}" maxlength="100" autocomplete="off" class="{{ input }}" data-ddp-vessel></label>
+        <p class="sm:col-span-2 text-xs text-slate-500">Each destination's ETA is with the destination below.</p>
+      </div>
       {# Carton details (required): carton types packing the
          order's units per SKU, as on shipments; each destination then takes cartons of them. #}
       {% set types = ddp_types|selectattr('key')|list %}
@@ -223,7 +243,7 @@
       <div id="ddp-rows" class="grid gap-2">
         {% for row in ddp_rows %}{% if row.received %}{{ received_row(row) }}{% else %}{{ ddp_row(row, ddp_skus, destinations, amazon_destinations, input, types) }}{% endif %}{% endfor %}
       </div>
-      <template id="ddp-template">{{ ddp_row({'index': '__i__', 'id': '', 'destination': 'amazon_uk', 'address': '', 'fba': '', 'fc_code': '', 'units': {}, 'contents': []}, ddp_skus, destinations, amazon_destinations, input, types) }}</template>
+      <template id="ddp-template">{{ ddp_row({'index': '__i__', 'id': '', 'destination': 'amazon_uk', 'address': '', 'fba': '', 'fc_code': '', 'eta': '', 'units': {}, 'contents': []}, ddp_skus, destinations, amazon_destinations, input, types) }}</template>
       <template id="ddp-content-template">{{ ddp_content('__i__', {'type': '', 'cartons': ''}, types, input) }}</template>
       <p class="text-sm tabular-nums" id="ddp-allocation" aria-live="polite"></p>
       <div><button type="button" id="add-ddp" class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm text-emerald-700 hover:bg-emerald-50">{{ icon('plus', 'w-4 h-4') }} Add destination</button></div>

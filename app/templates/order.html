@@ -324,17 +324,14 @@
 {% endif %}
 
 {# ---------------- Attachments ---------------- #}
-{# ---------------- The Supplier Agreement (EXW / FOB): checklist, preview, generate ---------------- #}
+{# ---------------- The Supplier Agreement (EXW / FOB / DDP): checklist, preview, generate ---------------- #}
 {% if has_agreement %}
 <section id="agreement" class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
   <h2 class="text-lg font-semibold mb-1">Supplier Agreement</h2>
   {% if not agreement_applies %}
-  {% if order.is_ddp %}
-  <p class="text-sm text-slate-600" data-ddp-agreement>DDP agreement template coming soon: a separate agreement for DDP orders (manufacturing plus delivery) will follow. The Supplier Agreement here is for EXW and FOB orders.</p>
+  <p class="text-sm text-slate-600">Choose the incoterm (EXW, FOB or DDP) with <strong>Edit</strong> first.</p>
   {% else %}
-  <p class="text-sm text-slate-600">Choose the incoterm (EXW or FOB) with <strong>Edit</strong> first.</p>
-  {% endif %}
-  {% else %}
+  {% if order.is_ddp %}<p class="text-sm text-slate-600 mb-1" data-ddp-agreement>DDP: the Supplier manufactures and delivers, duty paid, to the delivery destinations (Supplier Agreement (DDP) in Templates).</p>{% endif %}
   {% set blocking = agreement_checks|rejectattr('ok')|rejectattr('warning')|list %}
   <p class="text-sm text-slate-500 mb-2">Made entirely from this order, its supplier, the SKUs and the company profile, so there's nothing to type. Everything below must be filled in first.</p>
   <ul class="grid gap-1 text-sm mb-3" data-agreement-checklist>
@@ -517,7 +514,7 @@
     <p class="sm:col-span-2 text-sm text-slate-600">DDP: the supplier delivers. Its Private UK units then count as Transit until received.</p>
     {% set field = "mt-1 w-full rounded-lg border border-slate-300 px-3 text-base sm:text-sm bg-white" %}
     <label class="block min-w-0"><span class="text-sm text-slate-600">Dispatch date</span>
-      {{ date_input("ddp_dispatch_date", today|ukdate, field, required=true, attrs="data-ready-dispatch") }}</label>
+      {{ date_input("ddp_dispatch_date", (order.ddp_dispatch_date or today)|ukdate, field, required=true, attrs="data-ready-dispatch") }}</label>
     <label class="block min-w-0"><span class="text-sm text-slate-600">ETA</span>
       {{ date_input("ddp_eta", default_eta|ukdate, field, required=true, attrs="data-ready-eta") }}</label>
     <div class="sm:col-span-2 flex justify-end gap-2">

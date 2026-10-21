@@ -3,8 +3,7 @@ shipments an order lists where it delivers: per destination the address, for Ama
 shipment ID (required) and the units per SKU. They count as Transit once the order is ready
 for shipment, until each is received, the same way as shipment legs.
 
-Carton details (optional, e.g. once the supplier confirms them): the order's carton
-distribution, as on shipments (services/packing.py): carton types (one SKU or a mix, size,
+Carton details (required, as on shipments): the order's carton distribution, as on shipments (services/packing.py): carton types (one SKU or a mix, size,
 gross weight, cartons, units per carton) packing exactly the order's units per SKU, and each
 destination's contents as cartons of a type (its units per SKU then follow from them). They give
 each destination's gross weight, CBM and chargeable weight, for the landed cost (which says it's
@@ -14,7 +13,7 @@ import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from sqlalchemy.orm import Session
 
@@ -31,7 +30,7 @@ from app.models import (
     User,
 )
 from app.services.activity import log
-from app.services import packing
+from app.services import dates, packing
 from app.services.addresses import address_problem
 from app.services.orders import OrderError, _int
 from app.services.shipments import ShipmentError, required_fba_id
@@ -51,6 +50,7 @@ class DestinationInput:
     contents: dict[int, int] = field(default_factory=dict)  # sku_id -> units
     destination_id: int | None = None  # an existing destination being edited
     cartons: list = field(default_factory=list)  # [packing.Allocation]: cartons of the order's carton types
+    eta: date | None = None  # for the DDP Supplier Agreement
 
 
 def _one(form: Mapping[str, list[str]], key: str) -> str:
@@ -72,6 +72,7 @@ def read_rows(form: Mapping[str, list[str]]) -> list[dict]:
             "address": _one(form, prefix + "address"),
             "fba": _one(form, prefix + "fba").upper(),
             "fc_code": _one(form, prefix + "fc_code").upper()[:10],
+            "eta": _one(form, prefix + "eta"),
             "units": {key[len(prefix) + len("units-"):]: _one(form, key) for key in form if key.startswith(prefix + "units-")},
         })
         kinds, counts = form.get(prefix + "content-type") or [], form.get(prefix + "content-cartons") or []
@@ -101,8 +102,13 @@ def parse_row(raw: dict, n: int, sku_ids: set[int]) -> DestinationInput:
             raise OrderError(f"{label}: that SKU isn't on this order.")
         if units:
             contents[int(sku)] = units
+    try:
+        eta = dates.parse(raw.get("eta"), f"{label}: ETA")
+    except dates.DateError as exc:
+        raise OrderError(str(exc)) from exc
     return DestinationInput(
         destination=destination,
+        eta=eta,
         address=raw["address"],
         fba_shipment_id=fba,
         fc_code=(raw["fc_code"] or None) if destination in AMAZON_DESTINATIONS else None,
@@ -232,6 +238,7 @@ def apply_destinations(order: PurchaseOrder, destinations: Sequence[DestinationI
             row = DdpDestination()
         row.destination = d.destination
         row.address = d.address
+        row.eta = d.eta
         changed = row.fba_shipment_id != d.fba_shipment_id
         if changed:  # Amazon's status was for the old ID
             row.amazon_status, row.amazon_checked_at = None, None
@@ -271,7 +278,7 @@ def default_rows(order: PurchaseOrder, company_address: str) -> list[dict]:
             if planned:
                 units[str(line.sku_id)] = str(int(units.get(str(line.sku_id), "0")) + planned)
         rows.append({
-            "index": len(rows), "id": "", "destination": destination, "fba": "", "fc_code": "",
+            "index": len(rows), "id": "", "destination": destination, "fba": "", "fc_code": "", "eta": "",
             "address": company_address if destination == "private_uk" else "", "units": units, "received": False,
             "contents": [],
         })
@@ -281,7 +288,7 @@ def default_rows(order: PurchaseOrder, company_address: str) -> list[dict]:
 def row_for(d: DdpDestination, i: int) -> dict:
     return {
         "index": i, "id": str(d.id), "destination": d.destination, "address": d.address or "",
-        "fba": d.fba_shipment_id or "", "fc_code": d.fc_code or "",
+        "fba": d.fba_shipment_id or "", "fc_code": d.fc_code or "", "eta": dates.fmt(d.eta),
         "units": {str(line.sku_id): str(line.units) for line in d.lines}, "received": d.received, "row": d,
         "contents": [{"type": f"t{c.carton_type_id}", "cartons": str(c.cartons)} for c in d.contents],
     }

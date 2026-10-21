@@ -34,11 +34,13 @@ from app.models import (
     BALANCE_TERMS,
     CURRENCIES,
     CURRENCY_SYMBOLS,
+    IMPORTERS,
     INCOTERMS,
     ORDER_STATUSES,
     PRODUCTION_STATUSES,
     ROLES,
     SHIPMENT_DESTINATIONS,
+    TRANSPORT_MODES,
     PurchaseOrder,
     PurchaseOrderAttachment,
     PurchaseOrderLine,
@@ -49,7 +51,7 @@ from app.models import (
     is_backwards,
 )
 from app.routes.shipments import posted_form
-from app.services import agreement, asana, dates, ddp, documents, idempotency, order_charges, packing
+from app.services import agreement, asana, dates, ddp, ddp_agreement, documents, idempotency, order_charges, packing
 from app.services.accounts import can
 from app.services.permissions import role_can
 from app.services.activity import log, order_changes, order_snapshot
@@ -155,6 +157,10 @@ class OrderForm:
         misc_type: str = Form("amount"),
         misc_value: str = Form(""),
         misc_description: str = Form(""),
+        importer_of_record: str = Form(""),
+        ddp_transport_mode: str = Form(""),
+        ddp_shipping_date: str = Form(""),
+        ddp_vessel: str = Form(""),
         form_token: str = Form(""),
         line_sku: list[str] = Form([]),
         line_units: list[str] = Form([]),
@@ -186,6 +192,9 @@ class OrderForm:
             "balance_terms": balance_terms, "sample_cost": sample_cost, "alibaba_url": alibaba_url,
             "vat_type": vat_type, "vat_value": vat_value, "misc_type": misc_type, "misc_value": misc_value,
             "misc_description": misc_description,
+            # DDP shipping details (the DDP Supplier Agreement), in the delivery destinations' fieldset.
+            "importer_of_record": importer_of_record, "ddp_transport_mode": ddp_transport_mode,
+            "ddp_shipping_date": ddp_shipping_date, "ddp_vessel": ddp_vessel,
         }
         self.token = form_token
         self.lines = LineForm(
@@ -357,6 +366,8 @@ def _header_values(db: Session, order: PurchaseOrder) -> dict[str, str]:
             values[f"{prefix}_type"] = "amount"
             values[f"{prefix}_value"] = money_text(getattr(order, f"{prefix}_amount")) or "0.00"
     values["misc_description"] = order.misc_description or ""
+    values.update(importer_of_record=order.importer_of_record or "", ddp_transport_mode=order.ddp_transport_mode or "",
+                  ddp_shipping_date=dates.fmt(order.ddp_dispatch_date), ddp_vessel=order.ddp_vessel or "")
     return values
 
 
@@ -443,6 +454,8 @@ def _details_page(
             # Inventory managers see the agreed commercial terms read-only once it's submitted.
             "locked": not can_edit_commercials(user, order),
             "incoterms": INCOTERMS,
+            "importers": IMPORTERS,
+            "transport_modes": TRANSPORT_MODES,
             "destinations": SHIPMENT_DESTINATIONS,
             "amazon_destinations": AMAZON_DESTINATIONS,
             "ddp_rows": ddp_rows,
@@ -662,6 +675,13 @@ def _save_details(
     # DDP: the supplier delivers, so the order lists where: address, FBA ID, units per SKU.
     destinations = None
     if incoterm == "DDP":
+        # The shipping details for the DDP Supplier Agreement (its checklist asks for them).
+        importer = h["importer_of_record"] if h["importer_of_record"] in IMPORTERS else None
+        transport = h["ddp_transport_mode"] if h["ddp_transport_mode"] in TRANSPORT_MODES else None
+        shipping_date = _date(h["ddp_shipping_date"], "shipping date")
+        vessel = " ".join(h["ddp_vessel"].split())
+        if len(vessel) > 100:
+            raise OrderError("Vessel / flight: too long (100 characters at most).")
         sku_ids = {line.sku_id for line in lines}
         received_ids = {str(d.id) for d in order.ddp_destinations if d.received}  # these can't change
         open_rows = [raw for raw in ddp_raw if raw["id"] not in received_ids]
@@ -725,6 +745,8 @@ def _save_details(
     order.domestic_delivery_days = domestic or None
     apply_lines(order, lines, db)
     if destinations is not None:
+        order.importer_of_record, order.ddp_transport_mode, order.ddp_vessel = importer, transport, vessel or None
+        order.ddp_dispatch_date = shipping_date if shipping_date or order.status == "in_production" else order.ddp_dispatch_date
         ddp.apply_destinations(order, destinations, ddp.save_packing(order, ddp_plan))
     else:
         ddp.clear_destinations(order)
@@ -1040,6 +1062,8 @@ def order_page(order_id: int, request: Request, db: Session = Depends(get_db), u
                 k: v for k, v in ORDER_STATUSES.items() if backwards_ok or not is_backwards(order.status, k)
             },
             "incoterms": INCOTERMS,
+            "importers": IMPORTERS,
+            "transport_modes": TRANSPORT_MODES,
             "destinations": SHIPMENT_DESTINATIONS,
             "can_submit": can_submit(user, order),
             # Retry Asana: no task yet, or something that didn't reach it.
@@ -1053,11 +1077,11 @@ def order_page(order_id: int, request: Request, db: Session = Depends(get_db), u
             "all_planned": order.status == "ready_for_shipment" and not completion_problems(order),
             "can_receive_ddp": can(user, "orders.submit") and order.status in ("ready_for_shipment", "completed"),
             # An order moved on with "Override for testing" may lack a supplier etc.: no agreement then.
-            # The Supplier Agreement panel: EXW / FOB orders in production or later.
+            # The Supplier Agreement panel: EXW / FOB / DDP orders in production or later.
             "has_agreement": order.status in AGREEMENT_STATUSES and not _agreement_missing(order),
-            "agreement_applies": agreement.applies(order),
+            "agreement_applies": agreement.applies(order) or ddp_agreement.applies(order),
             "balance_terms": BALANCE_TERMS,
-            "agreement_checks": agreement.checklist(order, company) if agreement.applies(order) else [],
+            "agreement_checks": _agreement_checks(order, company),
             "agreement_files": [a for a in order.attachments if a.filename.startswith(agreement.TITLE)],
             "company_missing": missing_labels(company),
             "can_override": can(user, "orders.status_override"),
@@ -1072,7 +1096,8 @@ def order_page(order_id: int, request: Request, db: Session = Depends(get_db), u
             "open_dialog": request.query_params.get("open") if request.query_params.get("open") in ("ready-dialog",) else None,
             "arrivals": {s.id: arrival_note(s.eta, today) for s in order.shipments},
             "ddp_arrival": arrival_note(order.ddp_eta, today) if order.is_ddp and order.ddp_eta else None,
-            "default_eta": default_eta(today),
+            # The latest destination ETA (the DDP shipping details), else the usual estimate.
+            "default_eta": max((d.eta for d in order.ddp_destinations if d.eta), default=None) or default_eta(today),
             "timeline": timeline,
             "timeline_shown": TIMELINE_SHOWN,
         },
@@ -1361,12 +1386,20 @@ def _agreement_missing(order: PurchaseOrder) -> bool:
     return order.supplier_id is None or order.order_date is None or not order.currency
 
 
+def _agreement_checks(order: PurchaseOrder, company) -> list:
+    """The Supplier Agreement's checklist: the DDP one for DDP orders, else EXW / FOB's."""
+    if ddp_agreement.applies(order):
+        return ddp_agreement.checklist(order, company)
+    return agreement.checklist(order, company) if agreement.applies(order) else []
+
+
 def _agreement_doc(db: Session, order: PurchaseOrder) -> agreement.Agreement:
-    """The order's Supplier Agreement, or 404 / 409 with the reason."""
+    """The order's Supplier Agreement (DDP orders: the DDP one), or 404 / 409 with the reason."""
     if order.status not in AGREEMENT_STATUSES or _agreement_missing(order):
         raise HTTPException(status_code=404, detail="No agreement until the order is in production with a supplier, order date and currency")
     try:
-        return agreement.build(order, get_profile(db), agreement.current_terms(db))
+        build = ddp_agreement.build if ddp_agreement.applies(order) else agreement.build
+        return build(order, get_profile(db), agreement.current_terms(db))
     except agreement.AgreementError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 

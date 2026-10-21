@@ -3,6 +3,7 @@
    `types` the order's carton types: with them, the destination takes cartons of a type (its
    units follow), without them its units per SKU are typed. #}
 {% from "_icons.html" import icon %}
+{% from "_dates.html" import date_input %}
 
 {# Cartons of one carton type for a destination, with "N of M left" (worked out as you type). #}
 {% macro ddp_content(i, c, types, input) %}
@@ -46,6 +47,8 @@
       <input type="hidden" name="dest-{{ i }}-fc_code" value="{{ row.fc_code }}" data-ddp-fc>
       <p class="col-span-2 text-xs text-slate-500" data-ddp-message>{% if row.fc_code %}Fulfilment centre {{ row.fc_code }}.{% else %}Look up fills in the fulfilment centre (and its address if we've delivered there before); otherwise type the address.{% endif %}</p>
     </div>
+    <label class="block min-w-0"><span class="text-sm text-slate-600">ETA <span class="text-slate-400">(for the Supplier Agreement)</span></span>
+      {{ date_input("dest-" ~ i ~ "-eta", row.get('eta') or '', input, attrs="data-ddp-eta") }}</label>
   </div>
   {# With carton details: cartons of the order's carton types (the units follow from them). #}
   <div data-ddp-cartons {{ 'hidden' if not types }}>

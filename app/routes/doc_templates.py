@@ -1,4 +1,4 @@
-"""Templates (user menu): Agreements (Supplier, Freight Forwarder) and HR letters (app/hr/letters.py).
+"""Templates (user menu): Agreements (Supplier, Supplier (DDP), Freight Forwarder) and HR letters (app/hr/letters.py).
 
 Each template has its editable standard clauses, its version history (who changed which
 clauses, when, with the old and new wording) and a Preview that renders a sample PDF from the
@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.auth import require
 from app.db import get_db
 from app.models import User
-from app.services import agreement, documents, freight_terms, template_samples
+from app.services import agreement, ddp_terms, documents, freight_terms, template_samples
 from app.services.company import get_profile
 from app.templating import flash, templates
 
@@ -23,11 +23,16 @@ router = APIRouter(prefix="/templates", dependencies=[Depends(require("templates
 KINDS = {
     "supplier": ("Supplier Agreement", {key: title for key, (title, _) in agreement.TERMS.items()},
                  template_samples.supplier_agreement),
+    "ddp": ("Supplier Agreement (DDP)", {key: title for key, (title, _) in ddp_terms.TERMS.items()},
+            template_samples.ddp_supplier_agreement),
     "freight": ("Freight Forwarder Agreement", {key: title for key, (title, _) in freight_terms.TERMS.items()},
                 template_samples.freight_forwarder_agreement),
 }
 NOTES = {
     "supplier": "Used for EXW and FOB orders. Only the shipping clause for the order's incoterm appears in an agreement.",
+    "ddp": ("Used for DDP orders: the Supplier manufactures and delivers, duty paid. Only the importer-of-record clause for the "
+            "order's choice appears, in place of {importer}. {origin} becomes the supplier's country (e.g. \"China\"); "
+            "{eori} our EORI number from the Company profile."),
     "freight": "Used for every shipment's agreement with its freight forwarder. {route} becomes e.g. \"China to the UK and France\".",
 }
 
