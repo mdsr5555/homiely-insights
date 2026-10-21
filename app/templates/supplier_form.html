@@ -36,24 +36,32 @@
     <textarea name="address" rows="2" maxlength="1000" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base">{{ v.get('address', '') }}</textarea>
   </label>
   {{ field("city", "City", maxlength=100) }}
-  {{ field("country", "Country", maxlength=100) }}
+  {% set country = v.get('country', '') %}
+  <label class="block min-w-0"><span class="text-sm text-slate-600">Country</span>
+    <select name="country" id="country" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white" data-country>
+      <option value="">Choose…</option>
+      {% for c in countries %}<option value="{{ c }}" {{ 'selected' if c == country }}>{{ c }}</option>{% endfor %}
+      {% if country and country not in countries %}<option value="{{ country }}" selected>{{ country }} (not in the list: choose one)</option>{% endif %}
+    </select></label>
   {{ field("contact_person", "Contact person") }}
   {{ field("email", "Email", type="email", maxlength=320) }}
   {{ field("phone", "Phone / WeChat", maxlength=100) }}
   {{ field("website", "Website / Alibaba link", type="url", maxlength=500, hint="Starts with https://") }}
 
-  {# For the Supplier Agreement (goods suppliers): who they are officially and who signs. #}
+  {# For the Supplier Agreement: who they are officially and who signs. The fields follow the
+     country (services/supplier_countries.py); ones the country doesn't use are hidden, their
+     values kept. #}
   <fieldset class="sm:col-span-2 grid gap-4 sm:grid-cols-3 rounded-lg border border-slate-200 p-3" id="agreement-details">
     <legend class="px-1 text-sm font-medium text-slate-700">For the Supplier Agreement</legend>
-    <label class="block min-w-0">
-      <span class="text-sm text-slate-600">Business registration number</span>
-      <input name="registration_number" id="registration_number" value="{{ v.get('registration_number', '') }}" maxlength="50" autocomplete="off"
-             class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white font-mono">
-      <span class="block text-xs text-slate-500 mt-0.5">In China the USCC (统一社会信用代码), 18 characters.</span>
-      <span class="block text-xs text-amber-800 mt-0.5" id="uscc-warning" aria-live="polite"></span>
+    {% for name in detail_fields %}{% set f = shown_fields.get(name) %}
+    <label class="block min-w-0" data-detail="{{ name }}" {{ 'hidden' if not f }}>
+      <span class="text-sm text-slate-600 sm:min-h-10 sm:flex sm:items-end" data-detail-label>{{ f.label if f else name }}</span>
+      <input name="{{ name }}" id="{{ name }}" value="{{ v.get(name, '') }}" maxlength="{{ 50 if name == 'registration_number' else (30 if name in ('vat_number', 'ntn', 'strn') else 200) }}" autocomplete="off"
+             class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white {{ 'font-mono' if name in ('registration_number', 'vat_number', 'ntn', 'strn') }}">
+      <span class="block text-xs text-slate-500 mt-0.5" data-detail-hint>{{ f.hint if f else '' }}</span>
+      {% if name in ('registration_number', 'vat_number') %}<span class="block text-xs text-amber-800 mt-0.5" data-detail-warning aria-live="polite"></span>{% endif %}
     </label>
-    {{ field("representative_name", "Authorised representative", hint="Who signs for them.") }}
-    {{ field("representative_title", "Designation", hint="e.g. Director, Sales Manager.") }}
+    {% endfor %}
   </fieldset>
 
   {# Freight forwarders: their own volumetric divisors (blank = the usual one for that method). #}
@@ -109,16 +117,33 @@
   document.querySelectorAll("[data-supplier-type]").forEach((r) => r.addEventListener("change", sync));
   sync();
 })();
-// A Chinese USCC has 18 characters: say so (it's only a warning, the form still saves).
+// The Supplier Agreement details follow the country: its fields, labels and hints; format
+// notes (only warnings, the form still saves): a Chinese USCC has 18 characters, a UK CRN 8,
+// a UK VAT number starts with GB.
 (function () {
-  const reg = document.getElementById("registration_number");
-  const warning = document.getElementById("uscc-warning");
-  const check = () => {
-    const n = reg.value.trim().length;
-    warning.textContent = n && n !== 18 ? `This has ${n} characters; a Chinese USCC has 18. Check it before making an agreement.` : "";
-  };
-  reg.addEventListener("input", check);
-  check();
+  const fieldsByCountry = {{ country_fields|tojson }};
+  const country = document.getElementById("country");
+  const reg = document.getElementById("registration_number"), vat = document.getElementById("vat_number");
+  const note = (input, text) => { input.closest("label").querySelector("[data-detail-warning]").textContent = text; };
+  function check() {
+    const c = country.value, n = reg.value.trim().length, crn = reg.value.trim().toUpperCase().replace(/\s/g, "");
+    note(reg, c === "China" && n && n !== 18 ? `This has ${n} characters; a Chinese USCC has 18. Check it before making an agreement.`
+      : c === "United Kingdom" && n && !/^(\d{8}|[A-Z]{2}\d{6})$/.test(crn) ? "A UK company registration number has 8 characters, e.g. 12345678 or SC123456." : "");
+    const v = vat.value.trim().toUpperCase().replace(/\s/g, "");
+    note(vat, c === "United Kingdom" && v && !/^GB(\d{9}|\d{12}|GD\d{3}|HA\d{3})$/.test(v) ? "A UK VAT number looks like GB123456789." : "");
+  }
+  function show() {
+    const list = fieldsByCountry[country.value] || fieldsByCountry[""];
+    document.querySelectorAll("[data-detail]").forEach((label) => {
+      const f = list.find((x) => x.name === label.dataset.detail);
+      label.hidden = !f;
+      if (f) { label.querySelector("[data-detail-label]").textContent = f.label; label.querySelector("[data-detail-hint]").textContent = f.hint; }
+    });
+    check();
+  }
+  country.addEventListener("change", show);
+  [reg, vat].forEach((input) => input.addEventListener("input", check));
+  show();
 })();
 (function () {
   const field = document.getElementById("tags-field");
