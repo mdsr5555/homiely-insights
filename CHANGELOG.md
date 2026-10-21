@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Fix: Amazon France links by SKU name**: migration 0063 read "FRF" in a SKU as France, but it's
+  a product code, so FBM-FRF-BLK-01-UK was moved under Amazon France. Only "FR" as its own part of
+  a SKU counts now (FBA-FRF-BLK-01-FR), never one marked UK or GB; migration 0065 puts back the
+  links moved by name alone (without France sales, stock or returns of their own) and reports them.
 - **Products → Amazon products**: fix: "All mapping states" showed nothing (the filters leave
   empty values out of the address, so it came back as Unmapped); it's now a value of its own and
   shows every listing. New **marketplace filter**: All Amazon, Amazon UK, Amazon France,
