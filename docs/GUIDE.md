@@ -2649,6 +2649,20 @@ confirmed scoped seller-SKU links and known physical pools; it never guesses fro
 prefixes or names. Stock warnings count genuine unresolved inventory SKUs, rather than
 all legacy unbridged listing/sales records.
 
+Filters: search, **marketplace** (All Amazon, Amazon UK, Amazon France, Marketplace unknown),
+**mapping state** and **fulfilment** (FBA and FBM, FBA only, FBM only: the listing's own
+fulfilment, else its Amazon SKU's). They stay as they are after Confirm mapping, Ignore,
+Disconnect or Assign, and the page returns to the same results page.
+
+**Confirm mapping** checks the listing against the chosen master product. When something
+differs it isn't linked, and the listing's own card shows exactly what, with both values, e.g.
+*Colour: the Amazon listing says "Naturel", BPB-2P-R says "Natural".* (also the GTIN, and an
+ASIN already linked to another product or different from the product's other link in that
+marketplace). The page scrolls to that card, keeping the product you chose and the reason you
+typed. If it's still the same product (a French listing often has French attribute values),
+write why in the reason box and confirm again: the reason is kept in the product's history.
+Case, spaces and a decimal comma don't count as differences ("22,9 cm" and "22.9cm" match).
+
 Click a Master SKU on Stock to open its product; inventory managers retain their existing
 read-only SKU access. Card quantities and forecasts remain unchanged. Find forecast,
 confidence and stock-status explanations in **Help & Guide** in your avatar/profile menu.

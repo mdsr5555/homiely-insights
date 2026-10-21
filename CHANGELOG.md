@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Products → Amazon products**: a refused link now says exactly what differs (e.g. *Colour: the
+  Amazon listing says "Naturel", BPB-2P-R says "Natural".*), on that listing's card, keeping the
+  chosen product and reason; "22,9 cm" / "22.9cm" and case no longer count as differences. The
+  search and filters stay after every action (they used to reset to All Amazon). New **FBA / FBM**
+  filter.
 - **Supplier Agreement for DDP orders**: every incoterm now makes one. Same look as the EXW / FOB
   agreement (shared generator; their output is unchanged, checked against snapshots), with the
   DDP clauses from docs/reference/ddp-supplier-agreement-clauses.md, filled from the order: lines,
