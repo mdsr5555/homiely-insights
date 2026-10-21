@@ -102,16 +102,18 @@
       </div>
 
 
+      {# One block per Amazon marketplace (each its own stock pool), then our own stock, shared. #}
       {% for code, s in card.stock.items() %}
-      {% if card.stock|length > 1 %}<h3 class="text-xs font-medium text-slate-500 mb-1.5">{{ market(code) }}</h3>{% endif %}
-      <div class="grid grid-cols-3 sm:grid-cols-4 gap-1.5 mb-3">
+      {% if card.master or card.stock|length > 1 %}<h3 class="text-xs font-medium text-slate-500 mb-1.5" data-market-block="{{ code }}">{{ market_names.get(code, code) }}</h3>{% endif %}
+      <div class="grid grid-cols-3 sm:grid-cols-4 gap-1.5 mb-3" data-market-figures="{{ code }}">
         {{ figure("Avail", "Available", s.available|num, strong=true) }}
         {{ figure("Resv", "Reserved", s.reserved|num) }}
         {{ figure("Inbound", "Inbound: Amazon's own figure (working, shipped and receiving), exactly as Amazon reports it", s.inbound|num) }}
         {{ figure("Unfulf.", "Unfulfillable", s.unfulfillable|num, warn=s.unfulfillable > 0) }}
       </div>
       {% endfor %}
-      <div class="grid grid-cols-3 gap-1.5 mb-3">
+      {% if card.master %}<h3 class="text-xs font-medium text-slate-500 mb-1.5" data-shared-block>Our stock (all marketplaces)</h3>{% endif %}
+      <div class="grid grid-cols-3 gap-1.5 mb-3" data-shared-figures>
         {{ figure("Storage", "In our storage unit (received shipments to Private UK)", card.storage|num, muted=not card.storage) }}
         {{ figure("Transit", "On their way to our storage unit (Private UK shipment destinations and DDP deliveries), not yet received. Amazon-bound units are in Inbound instead. Click to see the shipments.", card.transit|num, href=("/shipments?master_product_id=" ~ card.master.id ~ "&open=1") if card.master else ("/shipments?sku_id=" ~ sku.id ~ "&open=1")) }}
         {{ figure("Production", "On in-production and ready-for-shipment purchase orders, not yet on a shipment destination (or DDP delivery destination). Orders still finding a supplier don't count. Click to see the orders.", card.production|num, href=("/orders?master_product_id=" ~ card.master.id ~ "&open=1") if card.master else ("/orders?sku_id=" ~ sku.id ~ "&open=1")) }}
