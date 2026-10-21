@@ -10,9 +10,10 @@
 {% macro rate_text() %}1 USD = {{ rate.usd_to_gbp|dp2 }} GBP, ECB, {{ rate.day.strftime('%d/%m/%Y') }}{% endmacro %}
 {% macro cost(c, size='') %}{% if c.total is none %}<span class="text-amber-800 text-sm" data-incomplete>Incomplete: missing {{ c.missing|join(', ') }}</span>
 {%- else %}<span class="font-semibold {{ size }}" data-cost-usd>{{ usd(c.total) }}</span>{% if rate %} <span class="text-xs text-slate-500 whitespace-nowrap" data-cost-gbp title="At today's rate ({{ rate_text() }})">{{ gbp(c.total) }}</span>{% endif %}{% endif %}{% endmacro %}
-{% macro breakdown_id(c) %}cost-{{ c.shipment.id }}-{{ c.leg.id }}-{{ c.sku.id }}{% endmacro %}
+{% macro breakdown_id(c) %}cost-{{ c.breakdown_key }}{% endmacro %}
+{% macro source(c) %}<a href="/orders/{{ c.order.id }}" class="text-emerald-800 underline">{{ c.order.po_number }}</a> · {% if c.ddp %}<span data-ddp-source>DDP</span>{% else %}<a href="/shipments/{{ c.shipment.id }}" class="text-emerald-800 underline">{{ c.shipment.shipment_number }}</a>{% endif %}{% endmacro %}
 
-<p class="text-sm text-slate-500 mb-2">The landed cost of one unit of each SKU at each destination, worked out from its order and shipment: inventory, commissions, supplier → forwarder and forwarder → destination shipping, miscellaneous charges and the card processing fee ({{ card_fee|plain }}%). Read-only: it follows the orders and shipments.</p>
+<p class="text-sm text-slate-500 mb-2">The landed cost of one unit of each SKU at each destination, worked out from its order and shipment: inventory, commissions, supplier → forwarder and forwarder → destination shipping, miscellaneous charges and the card processing fee ({{ card_fee|plain }}%). DDP orders: delivery is in the supplier's price, so no shipping. VAT is left out (reclaimable). Read-only: it follows the orders and shipments.</p>
 {% if rate %}<p class="text-xs text-slate-500 mb-4" data-today-rate>GBP (≈) at today's rate: {{ rate_text() }}. Display only.</p>{% else %}<div class="mb-4"></div>{% endif %}
 
 <form method="get" data-auto-filters class="grid gap-2 sm:grid-cols-[minmax(0,1fr)_14rem] mb-2" data-cost-filters>
@@ -37,10 +38,10 @@
           <span class="truncate">{{ r.label }}</span></button>
         <div class="text-right sm:text-left tabular-nums min-w-0">{{ cost(c) }}</div>
         <div class="col-span-2 sm:col-span-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 min-w-0 pl-5 sm:pl-0">
-          <span>{{ c.shipment.created_at|shortdate }}</span>
-          <span class="font-mono"><a href="/orders/{{ c.order.id }}" class="text-emerald-800 underline">{{ c.order.po_number }}</a> · <a href="/shipments/{{ c.shipment.id }}" class="text-emerald-800 underline">{{ c.shipment.shipment_number }}</a></span>
+          <span>{{ c.day|shortdate if c.day else '–' }}</span>
+          <span class="font-mono">{{ source(c) }}</span>
           {% if r.change is not none %}{% set before = r.previous %}
-          <span class="{{ 'text-rose-700' if r.change > 0 else ('text-emerald-700' if r.change < 0 else '') }}" data-change title="Against {{ before.order.po_number }} ({{ usd(before.total) }}, {{ before.shipment.created_at|shortdate }})">{% if r.change > 0 %}↑ {{ '%.1f'|format(r.change) }}%{% elif r.change < 0 %}↓ {{ '%.1f'|format(-r.change) }}%{% else %}No change{% endif %}</span>
+          <span class="{{ 'text-rose-700' if r.change > 0 else ('text-emerald-700' if r.change < 0 else '') }}" data-change title="Against {{ before.order.po_number }} ({{ usd(before.total) }}, {{ before.day|shortdate if before.day else '–' }})">{% if r.change > 0 %}↑ {{ '%.1f'|format(r.change) }}%{% elif r.change < 0 %}↓ {{ '%.1f'|format(-r.change) }}%{% else %}No change{% endif %}</span>
           {% endif %}
           <span data-earlier>{{ 'No earlier entries' if not r.earlier else (r.earlier ~ ' earlier ' ~ ('entry' if r.earlier == 1 else 'entries')) }}</span>
           <button type="button" class="ml-auto text-sm text-emerald-800 underline" data-open-breakdown="{{ breakdown_id(c) }}">Breakdown</button>
@@ -50,9 +51,9 @@
         <p class="text-xs font-medium text-slate-500 mb-1">History, newest first</p>
         <ul class="divide-y divide-slate-200/70">
           {% for e in r.entries %}
-          <li class="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 items-center py-1.5 text-sm" data-history-entry="{{ e.shipment.shipment_number }}">
-            <span class="min-w-0"><span class="block text-xs text-slate-500">{{ e.shipment.created_at|shortdate }}</span>
-              <span class="block font-mono text-xs break-all"><a href="/orders/{{ e.order.id }}" class="text-emerald-800 underline">{{ e.order.po_number }}</a> · <a href="/shipments/{{ e.shipment.id }}" class="text-emerald-800 underline">{{ e.shipment.shipment_number }}</a></span></span>
+          <li class="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 items-center py-1.5 text-sm" data-history-entry="{{ e.reference }}">
+            <span class="min-w-0"><span class="block text-xs text-slate-500">{{ e.day|shortdate if e.day else '–' }}</span>
+              <span class="block font-mono text-xs break-all">{{ source(e) }}</span></span>
             <span class="text-right tabular-nums">{% if e.total is none %}<span class="text-amber-800 text-xs">Incomplete</span>{% else %}<span class="font-medium">{{ usd(e.total) }}</span>{% if rate %}<span class="block text-xs text-slate-500">{{ gbp(e.total) }}</span>{% endif %}{% endif %}</span>
             <button type="button" class="text-emerald-800 underline text-sm" data-open-breakdown="{{ breakdown_id(e) }}">Breakdown</button>
           </li>
@@ -74,22 +75,38 @@
     <div class="flex items-start justify-between gap-3 mb-3"><h2 class="text-lg font-semibold break-all">{{ c.sku.display_sku }} → {{ c.leg.destination_label }}</h2>
       <form method="dialog"><button class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" aria-label="Close">✕</button></form></div>
     {% set rows_ = [
-      ('Order', c.order.po_number), ('Shipment', c.shipment.shipment_number),
+      ('Order', c.order.po_number), ('Shipment', c.shipment.shipment_number if not c.ddp else 'None: DDP, the supplier delivers'),
       ('Inventory payment date', (c.order.deposit_paid_date|shortdate if c.order.deposit_paid_date else '–') ~ (' (balance ' ~ (c.order.balance_paid_date|shortdate) ~ ')' if c.order.balance_paid_date else '')),
       ('Sourced by', (c.order.assignee.name or c.order.assignee.email) if c.order.assignee else '–'),
       ('Alibaba order', c.order.alibaba_url or '–'),
+    ] + ([
       ('Forwarder', c.shipment.forwarder.name if c.shipment.forwarder else '–'), ('Forwarder reference', c.shipment.forwarder_ref or '–'),
       ('Forwarder payment date', c.shipment.freight_paid_on|shortdate if c.shipment.freight_paid_on else '–'),
-    ] %}
+    ] if not c.ddp else []) %}
     <dl class="grid grid-cols-[minmax(0,11rem)_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm mb-4">
       {% for k, val in rows_ %}<dt class="text-slate-500">{{ k }}</dt><dd class="break-words">{% if k == 'Alibaba order' and c.order.alibaba_url %}<a href="{{ val }}" target="_blank" rel="noopener noreferrer" class="text-emerald-800 underline">Open on Alibaba</a>{% else %}{{ val }}{% endif %}</dd>{% endfor %}
     </dl>
     <table class="w-full text-sm tabular-nums">
       <tbody class="divide-y divide-slate-100">
-        {% for k, val in [
+        {% set ddp_rows = [
           ('Units', c.units|num), ('Unit price', usd(c.unit_price)), ('Inventory cost', usd(c.inventory_cost)),
           ('Alibaba commission, manufacturer' ~ (' (' ~ (c.manufacturer_commission_percent|plain) ~ '%)' if c.manufacturer_commission_percent is not none else ''), usd(c.manufacturer_commission)),
-          ('Manufacturer misc charges (share)', usd(c.manufacturer_misc)), ('Shipping, supplier → forwarder (share)', usd(c.supplier_to_forwarder)),
+          ('Manufacturer misc charges (share)', usd(c.manufacturer_misc)),
+          ('Order misc charges (share)' ~ (': ' ~ c.order.misc_description if c.order.misc_description else ''), usd(c.order_misc)),
+          ('Delivery (DDP: in the supplier\'s price)', usd(0)),
+          ('Cartons (for reference)', (c.cartons|map('first')|sum ~ ' (' ~ (c.cartons|map(attribute=1)|join(', ')) ~ ' cm)') if c.cartons else 'not entered yet'),
+          ('Weight per carton', (c.cartons|map(attribute=2)|map('kg')|join(', ') ~ ' kg') if c.cartons else '–'),
+          ('Gross weight (destination)', c.gross_kg|kg ~ ' kg'), ('CBM (destination)', '{:.3f} m³'.format(c.cbm)),
+          ('Chargeable weight (destination, ÷ 6000)', c.chargeable_kg|kg ~ ' kg'),
+          ('Unit manufacturing cost', usd(c.unit_manufacturing)),
+          ('Card processing fee (' ~ (c.card_fee_percent|plain) ~ '%)', usd(c.card_fee)),
+        ] %}
+        {% for k, val in (ddp_rows if c.ddp else [
+          ('Units', c.units|num), ('Unit price', usd(c.unit_price)), ('Inventory cost', usd(c.inventory_cost)),
+          ('Alibaba commission, manufacturer' ~ (' (' ~ (c.manufacturer_commission_percent|plain) ~ '%)' if c.manufacturer_commission_percent is not none else ''), usd(c.manufacturer_commission)),
+          ('Manufacturer misc charges (share)', usd(c.manufacturer_misc)),
+          ('Order misc charges (share)' ~ (': ' ~ c.order.misc_description if c.order.misc_description else ''), usd(c.order_misc)),
+          ('Shipping, supplier → forwarder (share)', usd(c.supplier_to_forwarder)),
           ('Rate / kg', usd(c.rate_per_kg) if c.rate_per_kg is not none else 'missing'),
           ('Cartons', c.cartons|map('first')|sum ~ ' (' ~ (c.cartons|map(attribute=1)|join(', ')) ~ ' cm)'),
           ('Weight per carton', c.cartons|map(attribute=2)|map('kg')|join(', ') ~ ' kg'),
@@ -100,9 +117,10 @@
           ('Destination misc charges (share)' ~ (': ' ~ c.leg.misc_description if c.leg.misc_description else ''), usd(c.destination_misc)),
           ('Unit manufacturing cost', usd(c.unit_manufacturing)), ('Unit shipping cost', usd(c.unit_shipping)),
           ('Card processing fee (' ~ (c.card_fee_percent|plain) ~ '%)', usd(c.card_fee)),
-        ] %}
+        ]) %}
         <tr><td class="py-1 pr-3 text-slate-600">{{ k }}</td><td class="py-1 text-right" data-breakdown-value>{{ val }}</td></tr>
         {% endfor %}
+        {% if c.order.vat_enabled %}<tr data-breakdown-vat><td class="py-1 pr-3 text-slate-600">VAT, reclaimable (share, not in the cost)</td><td class="py-1 text-right text-slate-500">{{ usd(c.vat) }}</td></tr>{% endif %}
         <tr class="font-semibold border-t-2 border-slate-300"><td class="py-1.5 align-top">Total unit cost</td><td class="py-1.5 text-right" data-breakdown-total>{% if c.total is none %}Incomplete: missing {{ c.missing|join(', ') }}{% else %}{{ usd(c.total) }}{% if rate %}<span class="block text-xs font-normal text-slate-500" data-breakdown-gbp>{{ gbp(c.total) }} at today's rate ({{ rate_text() }})</span>{% endif %}{% endif %}</td></tr>
       </tbody>
     </table>

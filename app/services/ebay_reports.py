@@ -347,7 +347,7 @@ def landed_private_uk(db) -> dict[int, list[tuple[date, Decimal, str]]]:
         if rate is None:
             continue
         found[c.sku.master_variant_id].append((c.day, rate.gbp(c.total),
-            f"Private UK landed cost, {c.shipment.shipment_number} ({c.order.po_number}, {c.day:%d/%m/%Y}): "
+            f"Private UK landed cost, {c.reference} ({c.order.po_number}, {c.day:%d/%m/%Y}): "
             f"${c.total:,.2f} at {rate.usd_to_gbp:.4f} (ECB {rate.day:%d/%m/%Y})"))
     for entries in found.values():
         entries.sort(key=lambda e: e[0])

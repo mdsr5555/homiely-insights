@@ -8,6 +8,8 @@ For one SKU in one destination of a shipment:
   manufacturer commission = inventory cost × the order's platform fee, when it's a %
   manufacturer misc     = (labelling fee + a fixed platform fee + sample cost) ÷ all the order's
                           units × these units
+  order misc charges    = the order's miscellaneous charges (Payments) ÷ all its units × these
+                          units; the order's VAT is left out (reclaimable), shown in the Breakdown
   supplier -> forwarder = the shipment's pickup fee ÷ the shipment's units × these units
   forwarder -> destination = the destination's freight (chargeable weight × rate per kg, or its
                           agreed weight × rate) × this SKU's share of its chargeable weight
@@ -15,7 +17,8 @@ For one SKU in one destination of a shipment:
                           freight + pickup), or a fixed fee split by units, × the same share
   destination misc      = the destination's miscellaneous charges × the same share
 
-  unit manufacturing cost = (inventory + manufacturer commission + manufacturer misc) ÷ units
+  unit manufacturing cost = (inventory + manufacturer commission + manufacturer misc + order misc
+                             charges) ÷ units
   unit shipping cost      = (forwarder -> destination + supplier -> forwarder + shipping
                              commission + destination misc) ÷ units
   total unit cost         = (unit manufacturing + unit shipping) × (1 + card fee %), the card
@@ -24,6 +27,13 @@ For one SKU in one destination of a shipment:
 A SKU's share of a destination with several SKUs: its part of the destination's chargeable
 weight, from the cartons (each carton type's chargeable weight = the higher of its gross and
 volumetric weight; a mixed carton's split by the units inside). One SKU: all of it.
+
+DDP orders (no shipments: the supplier delivers, delivery included in its price): one row per
+SKU and delivery destination, unit shipping cost 0, so
+  total unit cost = (inventory + commission + manufacturer misc + order misc charges) ÷ units
+                    × (1 + card fee %)
+with the destination's cartons, gross, volumetric and chargeable weight and CBM shown for
+reference; it says it's incomplete until the order's carton details are in.
 
 A row missing something (no rate per kg, no unit price, an order not in USD…) says what, and
 has no total, rather than a wrong number.
@@ -43,7 +53,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.amazon_finance_models import AmazonFxRate
-from app.models import SHIPMENT_DESTINATIONS, CompanyProfile, PurchaseOrder, Shipment, ShipmentLeg, Sku
+from app.models import SHIPMENT_DESTINATIONS, CompanyProfile, DdpDestination, PurchaseOrder, Shipment, ShipmentLeg, Sku
 from app.services import freight
 from app.services.orders import plain_number
 
@@ -97,9 +107,10 @@ def today_rate(db: Session, today: date | None = None) -> Rate | None:
 
 @dataclass
 class Cost:
-    """One SKU in one destination of one shipment, with every input (for the Breakdown)."""
-    shipment: Shipment
-    leg: ShipmentLeg
+    """One SKU in one destination of one shipment (or of a DDP order: no shipment, the leg is
+    its delivery destination), with every input (for the Breakdown)."""
+    shipment: Shipment | None
+    leg: "ShipmentLeg | DdpDestination"
     order: PurchaseOrder
     sku: Sku
     units: int
@@ -108,6 +119,9 @@ class Cost:
     manufacturer_commission: Decimal = ZERO
     manufacturer_commission_percent: Decimal | None = None
     manufacturer_misc: Decimal = ZERO
+    order_misc: Decimal = ZERO  # the order's miscellaneous charges, this SKU's share (by units)
+    vat: Decimal = ZERO  # the order's VAT, this SKU's share: reclaimable, not in the cost
+    cbm: Decimal = ZERO  # the destination's
     supplier_to_forwarder: Decimal = ZERO
     freight: Decimal | None = None  # forwarder -> destination, this SKU's share
     shipping_commission: Decimal = ZERO
@@ -123,14 +137,28 @@ class Cost:
     missing: list[str] = field(default_factory=list)
 
     @property
+    def ddp(self) -> bool:
+        """A DDP order's delivery destination: delivery is in the supplier's price."""
+        return self.shipment is None
+
+    @property
     def complete(self) -> bool:
         return not self.missing
+
+    @property
+    def reference(self) -> str:
+        """Where it came from: the shipment number, or the order's for DDP."""
+        return self.shipment.shipment_number if self.shipment is not None else f"{self.order.po_number} (DDP)"
+
+    @property
+    def breakdown_key(self) -> str:
+        return (f"s{self.shipment.id}" if self.shipment is not None else f"o{self.order.id}") + f"-{self.leg.id}-{self.sku.id}"
 
     @property
     def unit_manufacturing(self) -> Decimal | None:
         if self.inventory_cost is None or not self.units:
             return None
-        return (self.inventory_cost + self.manufacturer_commission + self.manufacturer_misc) / self.units
+        return (self.inventory_cost + self.manufacturer_commission + self.manufacturer_misc + self.order_misc) / self.units
 
     @property
     def unit_shipping(self) -> Decimal | None:
@@ -155,7 +183,15 @@ class Cost:
 
     @property
     def day(self) -> date | None:
+        """The shipment's date; for DDP the dispatch date, else the order date."""
+        if self.shipment is None:
+            return self.order.ddp_dispatch_date or self.order.order_date
         return self.shipment.created_at.date() if self.shipment.created_at else None
+
+    @property
+    def sort_key(self) -> tuple:
+        when = self.shipment.created_at.date() if self.shipment is not None and self.shipment.created_at else (self.day or date.min)
+        return (when, self.shipment.id if self.shipment is not None else 0, self.order.id)
 
     @property
     def key(self) -> tuple:
@@ -193,9 +229,7 @@ def shipment_costs(shipment: Shipment, fee_percent: Decimal = CARD_FEE_PERCENT) 
         if line.unit_price is not None:
             prices[line.sku_id][0] += Decimal(line.unit_price) * line.units
             prices[line.sku_id][1] += line.units
-    platform_percent = Decimal(order.platform_fee or 0) if order.platform_fee_type == "percent" else None
-    manufacturer_misc = Decimal(order.labelling_fee_amount or 0) + Decimal(order.sample_cost or 0) + (
-        Decimal(order.platform_fee or 0) if order.platform_fee_type != "percent" else ZERO)
+    platform_percent, manufacturer_misc = _order_charges(order)
     pickup = summary["pickup"] or ZERO
     ship_fee_type, ship_fee = shipment.platform_fee_type or "none", Decimal(shipment.platform_fee_value or 0)
     for leg in shipment.legs:
@@ -222,7 +256,7 @@ def shipment_costs(shipment: Shipment, fee_percent: Decimal = CARD_FEE_PERCENT) 
             if platform_percent is not None and c.inventory_cost is not None:
                 c.manufacturer_commission_percent = platform_percent
                 c.manufacturer_commission = c.inventory_cost * platform_percent / 100
-            c.manufacturer_misc = manufacturer_misc * units / order_units if order_units else ZERO
+            _share_order_charges(c, order, manufacturer_misc, units, order_units)
             c.supplier_to_forwarder = pickup * units / shipment_units if shipment_units else ZERO
             if weights is None or total_weight <= 0:
                 c.missing.append("packing list (several SKUs in its cartons)")
@@ -249,12 +283,77 @@ def shipment_costs(shipment: Shipment, fee_percent: Decimal = CARD_FEE_PERCENT) 
     return found
 
 
+def _order_charges(order: PurchaseOrder) -> tuple[Decimal | None, Decimal]:
+    """The platform fee as a % (None when it's fixed) and the manufacturer misc: labelling fee,
+    a fixed platform fee and the sample cost."""
+    platform_percent = Decimal(order.platform_fee or 0) if order.platform_fee_type == "percent" else None
+    manufacturer_misc = Decimal(order.labelling_fee_amount or 0) + Decimal(order.sample_cost or 0) + (
+        Decimal(order.platform_fee or 0) if order.platform_fee_type != "percent" else ZERO)
+    return platform_percent, manufacturer_misc
+
+
+def _share_order_charges(c: Cost, order: PurchaseOrder, manufacturer_misc: Decimal, units: int, order_units: int) -> None:
+    """This row's share (by units) of the order's manufacturer misc, misc charges and VAT."""
+    share = Decimal(units) / order_units if order_units else ZERO
+    c.manufacturer_misc = manufacturer_misc * share
+    c.order_misc = Decimal(order.misc_amount or 0) * share
+    c.vat = Decimal(order.vat_amount or 0) * share
+
+
+def ddp_costs(order: PurchaseOrder, fee_percent: Decimal = CARD_FEE_PERCENT) -> list[Cost]:
+    """Every SKU at every delivery destination of a DDP order: delivery is in the supplier's
+    price (no shipping cost), with the destination's cartons and weights for reference."""
+    from app.services.ddp import VOLUMETRIC_DIVISOR
+
+    found: list[Cost] = []
+    order_units = sum(line.units for line in order.lines) or 0
+    prices: dict[int, list] = defaultdict(lambda: [ZERO, 0])
+    for line in order.lines:
+        if line.unit_price is not None:
+            prices[line.sku_id][0] += Decimal(line.unit_price) * line.units
+            prices[line.sku_id][1] += line.units
+    platform_percent, manufacturer_misc = _order_charges(order)
+    for d in order.ddp_destinations:
+        by_sku: dict[int, int] = defaultdict(int)
+        sku_of = {}
+        for line in d.lines:
+            by_sku[line.sku_id] += line.units
+            sku_of[line.sku_id] = line.sku
+        for sku_id, units in by_sku.items():
+            c = Cost(None, d, order, sku_of[sku_id], units, card_fee_percent=fee_percent, freight=ZERO)
+            if order.currency != "USD":
+                c.missing.append(f"order in {order.currency or 'no currency'} (USD only)")
+            total_price, priced_units = prices.get(sku_id, [ZERO, 0])
+            if priced_units:
+                c.unit_price = total_price / priced_units
+                c.inventory_cost = c.unit_price * units
+            else:
+                c.missing.append("unit price")
+            if platform_percent is not None and c.inventory_cost is not None:
+                c.manufacturer_commission_percent = platform_percent
+                c.manufacturer_commission = c.inventory_cost * platform_percent / 100
+            _share_order_charges(c, order, manufacturer_misc, units, order_units)
+            if d.contents:  # the carton details, for reference (delivery is in the price)
+                c.gross_kg, c.volumetric_kg = d.gross_kg, d.volumetric_kg(VOLUMETRIC_DIVISOR)
+                c.chargeable_kg, c.cbm = d.chargeable_kg(VOLUMETRIC_DIVISOR), d.cbm
+                c.cartons = [(x.cartons, "×".join(plain_number(v) for v in (x.carton_type.length_cm, x.carton_type.width_cm, x.carton_type.height_cm)),
+                              x.carton_type.weight_kg) for x in d.contents]
+            else:
+                c.missing.append("carton details")
+            found.append(c)
+    return found
+
+
 def all_costs(db: Session) -> list[Cost]:
-    """Every shipment's landed costs (cancelled ones left out), newest first."""
+    """Every shipment's landed costs (cancelled ones left out) and every DDP order's, newest first."""
     shipments = db.scalars(select(Shipment).where(Shipment.status != "cancelled").options(
         selectinload(Shipment.legs), selectinload(Shipment.order).selectinload(PurchaseOrder.lines)))
     rows = [c for s in shipments for c in shipment_costs(s)]
-    return sorted(rows, key=lambda c: (c.shipment.created_at, c.shipment.id), reverse=True)
+    orders = db.scalars(select(PurchaseOrder).where(PurchaseOrder.incoterm == "DDP", PurchaseOrder.status != "finding_supplier",
+                                                    PurchaseOrder.status != "cancelled")
+                        .options(selectinload(PurchaseOrder.lines), selectinload(PurchaseOrder.ddp_destinations)))
+    rows += [c for o in orders for c in ddp_costs(o)]
+    return sorted(rows, key=lambda c: c.sort_key, reverse=True)
 
 
 @dataclass
@@ -378,7 +477,7 @@ def with_landed(db: Session, book, marketplace: str):
             continue  # no ECB rate for that date (yet): left out rather than guessed
         entries[variant_id].append(LandedEntry(
             rate.gbp(c.total), c.day,
-            f"Landed: {c.shipment.shipment_number} → {c.leg.destination_label}, USD {c.total:,.2f} at {rate.usd_to_gbp:.4f} (ECB {rate.day:%d/%m/%Y})"))
+            f"Landed: {c.reference} → {c.leg.destination_label}, USD {c.total:,.2f} at {rate.usd_to_gbp:.4f} (ECB {rate.day:%d/%m/%Y})"))
     for variant_id in entries:
         entries[variant_id].sort(key=lambda e: e.effective_from)
     return WithLanded(book, dict(entries))
