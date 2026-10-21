@@ -413,11 +413,18 @@ def test_ddp_carton_details_live_hints_and_problems_on_save(browser_page, logged
     from .test_super_admin_ddp import ddp_order
 
     order, orange, orange_fr = ddp_order(logged_in, db)
+    for d in order.ddp_destinations:  # saved before carton details were required
+        d.contents.clear()
+    order.ddp_carton_types.clear()
+    db.commit()
     page = browser_page
     page.set_viewport_size({"width": 1280, "height": 900})
     page.goto(f"http://localhost/orders/{order.id}/edit")
     rows = page.locator("[data-ddp-row]")
     assert rows.first.locator("[data-ddp-units-block]").is_visible() and not rows.first.locator("[data-ddp-cartons]").is_visible()
+    page.locator("button", has_text="Save order").click()  # carton details are required
+    assert page.locator("#ddp-problems").is_visible() and page.url.endswith("/edit")
+    assert "Carton details: add the order's carton types" in page.locator("#ddp-problem-list").inner_text()
     page.click("#add-ddp-type")  # carton details: the destinations now take cartons
     t = page.locator("#ddp-types [data-type-row]").first
     t.locator('[data-type="sku"]').select_option(str(orange.id))
@@ -429,7 +436,8 @@ def test_ddp_carton_details_live_hints_and_problems_on_save(browser_page, logged
     first.locator("[data-ddp-content-cartons]").fill("4")
     assert first.locator("[data-ddp-content-left]").inner_text() == "2 of 6 left"
     assert "72.00" not in rows.first.locator("[data-ddp-totals]").inner_text() and "48.00 kg" in rows.first.locator("[data-ddp-totals]").inner_text()
-    assert page.locator("#ddp-problems").is_hidden()  # no errors while typing
+    # Once Save was tried, the list follows the typing: the carton details are there now.
+    assert "Carton details: add" not in page.locator("#ddp-problem-list").inner_text()
     page.locator("button", has_text="Save order").click()
     assert page.locator("#ddp-problems").is_visible()  # listed on Save, nothing sent
     problems = page.locator("#ddp-problem-list").inner_text()

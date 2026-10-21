@@ -1,6 +1,6 @@
 """DDP orders' carton details (Move to production / Edit): the carton distribution, as on
 shipments (carton types packing the order's units per SKU; each delivery destination takes
-cartons of them), checked on Save; optional until the supplier confirms. Each destination's gross
+cartons of them), checked on Save; required (as on shipments). Each destination's gross
 weight, CBM and chargeable weight; the DDP landed cost ((goods + order charges) ÷ units × 1.03,
 delivery in the supplier's price, VAT left out), Incomplete until the carton details are in. And
 the Alibaba order link field's size."""
@@ -58,19 +58,41 @@ def packed(orange, orange_fr):
     return [("a", orange, "50", "40", "30", "12", "6", "10"), ("b", "mixed", "60", "40", "40", "15", "8", [(orange, 5), (orange_fr, 5)])]
 
 
-def test_carton_details_are_optional_and_the_cost_is_incomplete_until_they_re_in(logged_in, db):
-    order, orange, orange_fr = ddp_order(logged_in, db)  # destinations with units, no cartons
-    assert order.ddp_carton_types == []
+def without_cartons(order, orange, orange_fr, *destinations) -> dict:
+    """The form with delivery destinations but no carton details (and no units: the form sends none)."""
+    data = order_form(order.supplier, [(orange, 100, "2"), (orange_fr, 40, "2")], incoterm="DDP")
+    data.update(destinations_with_cartons(*destinations))
+    for key in [k for k in data if k.endswith("content-type") or k.endswith("content-cartons")]:
+        data.pop(key)
+    return data
+
+
+def test_carton_details_are_required_and_older_orders_without_them_are_incomplete(logged_in, db):
+    order, orange, orange_fr = ddp_order(logged_in, db)
+    assert len(order.ddp_carton_types) == 4 and all(d.contents for d in order.ddp_destinations)
+    # Saved without carton details: refused, nothing changes.
+    data = without_cartons(order, orange, orange_fr, ("amazon_uk", [], AMAZON_ADDRESS, FBA_ID, order.ddp_destinations[0].id),
+                           ("private_uk", [], STORE_ADDRESS, "", order.ddp_destinations[1].id))
+    response = logged_in.post(f"/orders/{order.id}/edit", data=data)
+    assert response.status_code == 400 and "Carton details: add the order's carton types" in unescape(response.text)
+    assert len(fresh(db, order.id).ddp_carton_types) == 4
+    # A DDP order saved before carton details were required (units typed, no cartons).
+    for d in order.ddp_destinations:
+        d.contents.clear()
+    order.ddp_carton_types.clear()
+    db.commit()
+    order = fresh(db, order.id)
     costs = landed_cost.ddp_costs(order)
-    assert {(c.leg.destination, c.sku.id, c.units) for c in costs} == {("amazon_uk", orange.id, 60), ("private_uk", orange.id, 40),
-                                                                       ("private_uk", orange_fr.id, 10)}
+    assert {(c.leg.destination, c.sku.id, c.units) for c in costs} == {("amazon_uk", orange.id, 60), ("amazon_uk", orange_fr.id, 30),
+                                                                       ("private_uk", orange.id, 40), ("private_uk", orange_fr.id, 10)}
     assert all(c.total is None and c.missing == ["carton details"] for c in costs)
     page = unescape(logged_in.get("/products/cost").text)
     assert "Incomplete: missing carton details" in page and "DDP" in page
     html = logged_in.get(f"/orders/{order.id}/edit").text
     assert "data-ddp-packing" in html and 'id="add-ddp-type"' in html and 'id="ddp-type-template"' in html
-    assert html.count("data-type-row>") == 1  # only the template: none saved yet
+    assert html.count("data-type-row>") == 1  # only the template: none saved
     assert 'data-ddp-cartons hidden' in html and "data-ddp-units-block >" in html or "data-ddp-units-block>" in html
+    assert "Carton details <span class=\"text-red-600\">*</span>" in html  # required
 
 
 def test_ddp_carton_distribution_is_checked_on_save(logged_in, db):
@@ -79,6 +101,7 @@ def test_ddp_carton_distribution_is_checked_on_save(logged_in, db):
     uk = lambda contents: ("amazon_uk", contents, AMAZON_ADDRESS, FBA_ID)  # noqa: E731
     store = lambda contents: ("private_uk", contents, STORE_ADDRESS, "")  # noqa: E731
     a, b = packed(orange, orange_fr)
+    saved = [t.id for t in order.ddp_carton_types]
     for types, destinations, message in [
         ([("a", orange, "50", "40", "30", "12", "5", "10"), b], [uk([("a", 5)]), store([("b", 8)])],
          "BPB-2P-O: 90 of 100 units packed: 10 units not packed."),
@@ -93,7 +116,7 @@ def test_ddp_carton_distribution_is_checked_on_save(logged_in, db):
     ]:
         response = logged_in.post(edit, data=form(order, orange, orange_fr, types, destinations))
         assert response.status_code == 400 and message in unescape(response.text), message
-    assert fresh(db, order.id).ddp_carton_types == []  # nothing was saved
+    assert [t.id for t in fresh(db, order.id).ddp_carton_types] == saved  # nothing was saved
 
     response = logged_in.post(edit, data=form(order, orange, orange_fr, [a, b], [uk([("a", 6)]), store([("b", 8)])]),
                               follow_redirects=False)
@@ -175,23 +198,25 @@ def test_alibaba_link_is_the_size_of_the_other_fields(logged_in, db):
 
 def test_without_carton_details_a_destination_asks_for_no_units(logged_in, db):
     order, orange, orange_fr = ddp_order(logged_in, db)
+    for d in order.ddp_destinations:  # saved before carton details were required
+        d.contents.clear()
+    order.ddp_carton_types.clear()
+    db.commit()
     html = logged_in.get(f"/orders/{order.id}/edit").text
     template = html.split('id="ddp-template"')[1].split("</template>")[0]
     assert "units-__i__" not in template and "data-ddp-units " not in template and "Its units come with the carton details" in template  # no units boxes
     saved = html.split('id="ddp-rows"')[1].split('id="ddp-template"')[0]
     assert "data-ddp-saved-units" in saved and "BPB-2P-O × 60" in saved  # saved earlier: shown, kept
-    # Saved again without units (as the form sends it): the destinations keep theirs.
-    data = order_form(order.supplier, [(orange, 100, "2"), (orange_fr, 40, "2")], incoterm="DDP")
-    data.update(destinations_with_cartons(("amazon_uk", [], AMAZON_ADDRESS, FBA_ID, order.ddp_destinations[0].id),
-                                          ("private_uk", [], STORE_ADDRESS, "", order.ddp_destinations[1].id),
-                                          ("private_uk", [], STORE_ADDRESS, "")))  # a new one, no units yet
-    for key in [k for k in data if k.endswith("content-type") or k.endswith("content-cartons")]:
-        data.pop(key)
-    assert logged_in.post(f"/orders/{order.id}/edit", data=data, follow_redirects=False).status_code == 303
-    order = fresh(db, order.id)
-    assert [d.total_units for d in order.ddp_destinations] == [60, 50, 0]
-    # A destination with no units can't be marked received yet.
+    # Saving it again needs the carton details.
+    data = without_cartons(order, orange, orange_fr, ("amazon_uk", [], AMAZON_ADDRESS, FBA_ID, order.ddp_destinations[0].id),
+                           ("private_uk", [], STORE_ADDRESS, "", order.ddp_destinations[1].id))
+    response = logged_in.post(f"/orders/{order.id}/edit", data=data)
+    assert response.status_code == 400 and "Carton details: add the order's carton types" in unescape(response.text)
+    # A destination with no units can't be marked received.
     logged_in.post(f"/orders/{order.id}/ready", data={"ddp_dispatch_date": "2026-10-10", "ddp_eta": "2026-11-20"})
-    empty = fresh(db, order.id).ddp_destinations[2]
-    page = unescape(receive_delivery(logged_in, fresh(db, order.id), empty, []).text)
+    order = fresh(db, order.id)
+    empty = order.ddp_destinations[1]
+    empty.lines.clear()
+    db.commit()
+    page = unescape(receive_delivery(logged_in, fresh(db, order.id), fresh(db, order.id).ddp_destinations[1], []).text)
     assert "has no units yet: add the order's carton details (Edit) first." in page

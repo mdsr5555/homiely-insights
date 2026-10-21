@@ -126,8 +126,8 @@ def test_ddp_delivery_destinations_are_checked(logged_in, db):
         ((uk, ("amazon_fr", {orange_fr: 40}, AMAZON_ADDRESS, FR_FBA_ID)), "The Amazon FR address needs a French postcode (5 digits)."),
         ((("private_uk", {orange: 40}, "Coventry", ""),), "Delivery destination 1 (Private UK): The Private UK address needs a UK postcode."),
         ((("private_uk", {orange: 40}, "", ""),), "Enter the full delivery address for Private UK."),
-        ((uk, ("private_uk", {orange: 41}, STORE_ADDRESS, "")),
-         "BPB-2P-O: 101 units across the delivery destinations is more than the 100 on the order."),
+        ((uk, ("private_uk", {orange: 41}, STORE_ADDRESS, "")), "BPB-2P-O: 101 units packed, more than the 100 on the order."),
+        ((uk, ("private_uk", {orange: 39}, STORE_ADDRESS, "")), "BPB-2P-O: 99 of 100 units packed: 1 units not packed."),
     ]:
         response = logged_in.post(submit, data=ddp_form(supplier, orange, orange_fr, *destinations))
         assert response.status_code == 400 and message in unescape(response.text), message
@@ -173,18 +173,21 @@ def test_ddp_destinations_can_be_changed_by_anyone_until_received(logged_in, as_
     logged_in.post(f"/orders/{order.id}/ready", data={"ddp_dispatch_date": "2026-10-06", "ddp_eta": "2026-11-20"})
     receive_delivery(logged_in, order, fresh(db, order.id).ddp_destinations[1], [50, 40])
     data = order_form(supplier, [(orange, 100, "2"), (orange_fr, 40, "2")], incoterm="DDP")
-    data.update(dest_fields(("amazon_uk", {orange: 51}, AMAZON_ADDRESS, FBA_ID, uk_id)))
+    order = fresh(db, order.id)
+    data.update(dest_fields(("amazon_uk", {orange: 51}, AMAZON_ADDRESS, FBA_ID, uk_id), keep=order))
     response = logged_in.post(f"/orders/{order.id}/edit", data=data)
-    assert "BPB-2P-O: 101 units across the delivery destinations is more than the 100 on the order." in unescape(response.text)
+    assert "BPB-2P-O: 101 units packed, more than the 100 on the order." in unescape(response.text)
     data = order_form(supplier, [(orange, 100, "2"), (orange_fr, 40, "2")], incoterm="FOB")
     response = logged_in.post(f"/orders/{order.id}/edit", data=data)
     assert "Some delivery destinations have been received, so the incoterm can't change from DDP." in unescape(response.text)
-    # Leaving out the received one keeps it.
+    # Leaving out the received one keeps it (its carton types are posted again, as the form does).
     data = order_form(supplier, [(orange, 100, "2"), (orange_fr, 40, "2")], incoterm="DDP")
-    data.update(dest_fields(("amazon_uk", {orange: 45}, AMAZON_ADDRESS, FBA_ID, uk_id)))
-    assert logged_in.post(f"/orders/{order.id}/edit", data=data, follow_redirects=False).status_code == 303
+    data.update(dest_fields(("amazon_uk", {orange: 50}, "Amazon LTN1\n1 Airport Way\nLuton LU1 3AA", FBA_ID, uk_id), keep=order))
+    response = logged_in.post(f"/orders/{order.id}/edit", data=data, follow_redirects=False)
+    assert response.status_code == 303, unescape(response.text)
     order = fresh(db, order.id)
-    assert [(d.id, d.total_units, d.received) for d in order.ddp_destinations] == [(private_id, 90, True), (uk_id, 45, False)]
+    assert [(d.id, d.total_units, d.received) for d in order.ddp_destinations] == [(private_id, 90, True), (uk_id, 50, False)]
+    assert "Luton" in order.ddp_destinations[1].address
 
 
 def test_ddp_amazon_destinations_without_an_fba_id_are_flagged(logged_in, db):
