@@ -8,10 +8,50 @@
    it's an ordinary form / link. */
 (function () {
   const swaps = new WeakMap();  // region selector -> the request in flight
+  // Ready-made results for a filter's other values (data-prefetch="vat"): fetched quietly once
+  // the page is shown, so switching to them is instant. url -> {html, at}; kept 2 minutes.
+  const ready = new Map();
+  const FRESH_MS = 120000;
 
-  async function load(url, selector) {
+  function show(region, fresh, url) {
+    region.replaceWith(fresh);
+    history.replaceState(history.state, '', url);
+    window.homielyEnhance(fresh);
+    document.dispatchEvent(new CustomEvent('homiely:results', { detail: fresh }));
+  }
+
+  async function prefetch(form, selector) {
+    const name = form.dataset.prefetch;
+    if (!name || !window.fetch) return;
+    const current = urlFor(form);
+    const values = [...form.querySelectorAll(`[name="${name}"]`)].flatMap((f) => (f.tagName === 'SELECT' ? [...f.options].map((o) => o.value) : [f.value]));
+    for (const value of new Set(values)) {
+      const copy = new FormData(form);
+      copy.set(name, value);
+      const url = urlFor(form, copy);
+      if (url === current || (ready.has(url) && Date.now() - ready.get(url).at < FRESH_MS)) continue;
+      try {
+        const response = await fetch(url, { headers: { 'X-Homiely-Partial': '1' } });
+        if (!response.ok || response.redirected) continue;
+        const html = await response.text();
+        const fresh = new DOMParser().parseFromString(html, 'text/html').querySelector(selector);
+        if (fresh) ready.set(url, { html: fresh.outerHTML, at: Date.now() });
+      } catch (error) { /* only a head start: the normal request still works */ }
+    }
+  }
+
+  async function load(url, selector, form) {
     const region = document.querySelector(selector);
     if (!region || !window.fetch || !window.DOMParser) { location.href = url; return; }
+    const cached = ready.get(url);
+    if (cached && Date.now() - cached.at < FRESH_MS) {
+      swaps.get(region)?.abort();
+      ready.set(location.pathname + location.search, { html: region.outerHTML, at: Date.now() });  // back again: instant too
+      const fresh = new DOMParser().parseFromString(cached.html, 'text/html').querySelector(selector);
+      show(region, fresh, url);
+      if (form) prefetch(form, selector);
+      return;
+    }
     swaps.get(region)?.abort();
     const controller = new AbortController();
     swaps.set(region, controller);
@@ -22,10 +62,8 @@
       const page = new DOMParser().parseFromString(await response.text(), 'text/html');
       const fresh = page.querySelector(selector);
       if (!fresh) { location.href = url; return; }
-      region.replaceWith(fresh);
-      history.replaceState(history.state, '', url);
-      window.homielyEnhance(fresh);
-      document.dispatchEvent(new CustomEvent('homiely:results', { detail: fresh }));
+      show(region, fresh, url);
+      if (form) prefetch(form, selector);
     } catch (error) {
       if (error.name !== 'AbortError') location.href = url;
     } finally {
@@ -33,9 +71,9 @@
     }
   }
 
-  function urlFor(form) {
+  function urlFor(form, data) {
     const params = new URLSearchParams();
-    for (const [key, value] of new FormData(form)) if (value !== '' && key !== 'page') params.append(key, value);
+    for (const [key, value] of (data || new FormData(form))) if (value !== '' && key !== 'page') params.append(key, value);
     const base = form.getAttribute('action') || location.pathname;
     const query = params.toString();
     return base + (query ? '?' + query : '');
@@ -44,7 +82,9 @@
   document.querySelectorAll('[data-auto-filters]').forEach((form) => {
     const selector = form.dataset.autoFilters || '[data-results]';
     let timer;
-    const apply = () => { clearTimeout(timer); load(urlFor(form), selector); };
+    const apply = () => { clearTimeout(timer); load(urlFor(form), selector, form); };
+    // The other values of a data-prefetch filter, ready before they're chosen.
+    if (form.dataset.prefetch) setTimeout(() => prefetch(form, selector), 300);
     form.addEventListener('input', (event) => {
       if (event.target.matches('input[type="text"], input[type="search"], input:not([type])')) {
         clearTimeout(timer); timer = setTimeout(apply, 300);

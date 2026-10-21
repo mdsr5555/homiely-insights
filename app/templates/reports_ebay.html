@@ -122,7 +122,7 @@
 {% else %}
 {# ---------------- Monthly report ---------------- #}
 {% set costs_editor = can(me, 'reports.ebay.costs') %}
-<form method="get" action="/reports/ebay/monthly" data-auto-filters class="flex flex-wrap items-end gap-3 mb-4" data-monthly-filters>
+<form method="get" action="/reports/ebay/monthly" data-auto-filters data-prefetch="vat" class="flex flex-wrap items-end gap-3 mb-4" data-monthly-filters>
   <label class="block min-w-[12rem]"><span class="{{ label }}">Month</span>
     <select name="month" class="{{ input }}">{% for m, text in months %}<option value="{{ m.strftime('%Y-%m') }}" {{ 'selected' if m == month }}>{{ text }}</option>{% endfor %}</select></label>
   <fieldset class="block"><legend class="{{ label }}">VAT</legend>
