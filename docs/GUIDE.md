@@ -509,7 +509,14 @@ open the order.
   that total (the form shows the breakdown). Payment dates can't be before the order date,
   and the balance can't be paid before the deposit. Also: a **sample cost** (blank means N/A;
   otherwise added to the order total like the fees) and when the **balance is due** (before
-  shipment, against a copy of the B/L, or on delivery);
+  shipment, against a copy of the B/L, or on delivery). **VAT** and **Miscellaneous charges**
+  are off unless ticked; then each is a **%** of the goods total or a fixed **USD** / **GBP**
+  amount (miscellaneous charges with a short description of what for). An amount in another
+  currency than the order's is converted at the ECB rate on the order date (the working day
+  before, at a weekend), shown both ways, and kept with the order. Both are in the order total,
+  deposit and balance, on the order page, in the Supplier Agreement (their own lines, only when
+  there) and the activity log. The Product cost includes the miscellaneous charges (split by
+  units) but not VAT (reclaimable; its Breakdown shows it apart);
 - **production lead time** in days from the deposit (enter the supplier's agreed number of days).
   The optional **domestic delivery time to forwarder** in business days (e.g. 2-3) appears only
   for EXW with free delivery Yes. Choosing No or another incoterm clears it;
@@ -531,7 +538,17 @@ open the order.
       and fills in its address if we've delivered there before; otherwise type it.
     Every address needs its postcode (a 5-digit code postal for Amazon FR), and the rows
     together can't have more units of a SKU than the order. Under each units box a grey hint
-    says "of 500 total" on the first destination and "200 remaining" on later ones;
+    says "of 500 total" on the first destination and "200 remaining" on later ones.
+    **Carton details** (optional: now, or once the supplier confirms them), as on shipments:
+    **+ Add carton type** for each carton type (SKU or Mixed SKUs, L × W × H cm, gross kg per
+    carton, cartons, units per carton); together they must pack exactly the order's units per
+    SKU. Each destination then takes **cartons** of a type instead of typed units ("4 of 6 left"
+    under the box as you type; problems are listed only when you save), and shows its units,
+    cartons, gross weight, CBM and chargeable weight (higher of gross and L × W × H ÷ 6000 per
+    carton). The Product cost for a DDP order is (goods + commission + the order's fees and
+    miscellaneous charges, its share) ÷ units × 1.03, with no shipping (delivery is in the
+    supplier's price) and the cartons and weights shown for reference; it says **Incomplete**
+    until the carton details are in;
 - **customisation**: logo, flyer or insert, custom packaging and so on;
 - **packaging notes**, filled in with the standard export carton text;
 - **label notes**, filled in with "Please stick the correct barcode on every individual unit:"
@@ -714,10 +731,17 @@ products) and **freight forwarders** (who ship them). Filter by type, search by 
 company, contact, city or country.
 
 **Add supplier** asks for the type and name (required) and, optionally, company, address, city,
-country, contact person, email, phone / WeChat, website / Alibaba link and notes, and for the
-Supplier Agreement the **business registration number** (in China the USCC: the form warns if
-it isn't 18 characters, but still saves), the **authorised representative** who signs, and
-their **designation**. Goods
+**country** (China, Pakistan or United Kingdom; more can be added in
+`app/services/supplier_countries.py`), contact person, email, phone / WeChat, website / Alibaba
+link and notes. The **For the Supplier Agreement** box follows the country:
+- **China**: the USCC (business registration number; warns if it isn't 18 characters);
+- **United Kingdom**: the Companies House registered name, the company registration number (CRN;
+  warns if it isn't 8 characters like 12345678 or SC123456) and the VAT number (optional, GB…);
+- **Pakistan**: the SECP company registration number (CUIN), the NTN and the STRN (optional);
+- every country: the **authorised representative** who signs, and their **designation**.
+Warnings never stop it saving; the Supplier Agreement uses the country's labels and needs its
+required fields. Suppliers saved before the list whose country didn't match it are listed at
+the top of the Suppliers page: edit each and choose its country (their details are kept). Goods
 suppliers no longer have a default currency or production days: new orders start in USD and
 you enter production lead time on the order; the expected ready date is calculated.
 

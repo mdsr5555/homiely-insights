@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+- **DDP orders: carton details** (Move to production / Edit), as on shipments: carton types (one
+  SKU or Mixed SKUs, L × W × H cm, gross kg per carton to 2 decimals, cartons, units per carton,
+  units) that together pack the order's units per SKU, and each delivery destination's contents
+  as cartons of a type, with "N of M left" as you type and problems listed only on Save (checked
+  again on the server). Each destination shows its units, cartons, gross weight, CBM and
+  chargeable weight (higher of gross and L × W × H ÷ 6000 per carton). Optional: they can be added
+  once the supplier confirms; until then destinations take units per SKU as before. Received
+  destinations keep their cartons. Migration 0062.
+- **Product cost for DDP orders**: a row per SKU and delivery destination: (goods + commission +
+  the order's fees and miscellaneous charges, its share by units) ÷ units × 1.03 card fee, no
+  shipping (delivery is in the supplier's price); the cartons, weights and CBM are shown for
+  reference. "Incomplete: missing carton details" until they're in.
+- **VAT and miscellaneous charges** on orders (Payments): each off unless ticked, then a % of the
+  goods or a fixed USD / GBP amount (miscellaneous charges with a short description). An amount in
+  another currency than the order's is converted at the ECB rate on the order date (the working
+  day before when it's a weekend or holiday), both shown, and kept with the order. They're in the
+  order total, deposit and balance, the order page, the Supplier Agreement (own lines, only when
+  present) and the activity log; the same locks as the other prices after submission. Landed costs
+  include the miscellaneous charges (split by units) and leave VAT out, shown separately as "VAT,
+  reclaimable". The daily ECB rate fetch now also covers order dates and CNY orders. Migration 0061.
+- **Suppliers: country dropdown** (China, Pakistan, United Kingdom; a list in the code) with each
+  country's Supplier Agreement details: China the USCC (warning if not 18 characters); United
+  Kingdom the Companies House registered name, company registration number (CRN, warning if not
+  8 characters like 12345678 or SC123456) and optional VAT number (GB…); Pakistan the SECP
+  registration number (CUIN), NTN and optional STRN; all with the authorised representative and
+  designation. The agreement shows the right labels and fields, and checks the required ones.
+  Existing suppliers' country text is matched to the list ("UK", "PRC", "china"…); any that
+  doesn't match keeps its text and details and is listed on the Suppliers page (and by
+  `python -m scripts.supplier_countries`) to choose by hand. Migration 0060.
+- **Alibaba order link** on the order form: the same size as the other fields in its section.
 - **Search filters in place** on Master / eBay / Amazon products, Product cost, the eBay link
   picker, Reports → Product costs and HR employees: no reload, the search box keeps its focus,
   filters and page size stay, the address follows (history.replaceState). The cause was the
