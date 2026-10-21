@@ -217,7 +217,7 @@
         {{ thumb(p.display_image, "w-8 h-8") }}<span class="min-w-0"><a href="/catalogue/{{ p.id }}" class="block font-mono text-xs font-medium hover:underline">{{ p.master_sku }}</a><span class="block text-xs text-slate-500 truncate max-w-[9rem]">{{ p.name }}</span></span></div></td>
       <td class="px-2 py-1 text-right whitespace-nowrap" data-product-cost>
         <label class="inline-flex items-baseline gap-0.5 text-slate-500">£<input name="cost-{{ p.id }}" type="text" inputmode="decimal" autocomplete="off" value="{{ '%.2f'|format(row.cost_prefill) if row.cost_prefill is not none else '' }}" placeholder="0.00" aria-label="Product cost for {{ p.master_sku }} (£ per item)" data-cost-input {{ 'disabled' if not costs_editor }}
-          class="w-16 h-7 rounded-md border border-slate-300 bg-white px-1.5 py-0 text-sm text-right text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"></label></td>
+          class="w-16 h-7 rounded-md border border-slate-300 bg-white px-1.5 py-0 text-sm text-right text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"></label>{% if row.vat_rate %}<span class="block text-[11px] leading-4 text-slate-400 whitespace-nowrap" data-cost-vat title="The VAT paid to the supplier, from the product's latest order">incl. VAT {{ '%.0f'|format(row.vat_rate * 100) }}%</span>{% endif %}</td>
       <td class="{{ cell }}" data-out="fee">{{ money(t.per_unit(t.fee)) }}</td>
       <td class="{{ cell }}" data-out="ad">{{ money(t.per_unit(t.ad)) }}</td>
       <td class="{{ cell }}" data-out="ad_spend">{{ money(t.ad) }}</td>

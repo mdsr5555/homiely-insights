@@ -267,7 +267,8 @@ def build(db: Session, filters: Filters, detail: bool = True) -> Report:
             return Decimal(event.amount)
         return (Decimal(event.amount_gbp) * from_gbp(event.posted_date)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     from app.services.landed_cost import with_landed
-    costs = with_landed(db, CostBook.load(db), filters.marketplace)  # manual costs, else landed (when switched on)
+    # Manual costs, else landed (when switched on); with VAT included, the VAT paid to the supplier too.
+    costs = with_landed(db, CostBook.load(db), filters.marketplace, include_vat=filters.vat != "excl")
     skus = {s.id: s for s in db.scalars(select(Sku))}
     variants = {v.id: v for v in db.scalars(select(ProductVariant))}
     rows: dict[str, Row] = {}

@@ -357,6 +357,7 @@ def ebay_monthly(request: Request, month: str = "", vat: str = "inc", db: Sessio
     chosen = ebay_reports.parse_month(month, today)
     try:  # product costs typed on the page, carried over a postage change (not saved)
         typed = ebay_reports.read_choices(request.query_params)
+        typed = ebay_reports.typed_to_ex(typed, "ex" if vat == "ex" else "inc", ebay_reports.vat_rates_for(db, "ex" if vat == "ex" else "inc"))
     except ebay_reports.ReportError:
         typed = {}
     costs = (ebay_reports._choices(ebay_reports.saved_report(db, chosen))[0] | typed) if typed else None
@@ -477,7 +478,7 @@ async def ebay_save_report(request: Request, db: Session = Depends(get_db), user
     vat = "ex" if form.get("vat") == "ex" else "inc"
     back = f"/reports/ebay/monthly?{urlencode({'month': month.strftime('%Y-%m'), 'vat': vat})}"
     try:
-        costs = ebay_reports.read_choices(form)
+        costs = ebay_reports.typed_to_ex(ebay_reports.read_choices(form), vat, ebay_reports.vat_rates_for(db, vat))  # kept excluding VAT
         record = ebay_reports.save_report(db, month, vat, costs, user)
     except ebay_reports.ReportError as exc:
         db.rollback()

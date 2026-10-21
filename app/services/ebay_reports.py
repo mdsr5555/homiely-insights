@@ -310,15 +310,34 @@ def _cm(value, unit) -> Decimal | None:
 # ---------------------------------------------------------------- product costs
 
 
-def saved_product_costs(db) -> dict[int, list[tuple[date, Decimal, str]]]:
+def saved_product_costs(db, vat_rates: dict | None = None) -> dict[int, list[tuple[date, Decimal, str]]]:
     """Master product -> its costs from Reports -> Product costs (the Amazon Profit & Loss ones):
-    (effective from, £ per unit, where from), oldest first."""
+    (effective from, £ per unit, where from), oldest first. They're excluding VAT; `vat_rates`
+    (VAT included): plus the VAT rate of the product's latest order, when it had VAT."""
     from app.models import ProductCost
     found: dict[int, list[tuple[date, Decimal, str]]] = defaultdict(list)
     for c in db.scalars(select(ProductCost).order_by(ProductCost.effective_from, ProductCost.id)):
-        found[c.variant_id].append((c.effective_from, Decimal(c.unit_cost_gbp),
-                                    f"Reports → Product costs: £{Decimal(c.unit_cost_gbp):,.2f} from {c.effective_from:%d/%m/%Y}"))
+        cost, note = Decimal(c.unit_cost_gbp), ""
+        rate = (vat_rates or {}).get(c.variant_id)
+        if rate:
+            cost, note = cents(cost * (1 + rate)), f" + VAT {rate * 100:.0f}%"
+        found[c.variant_id].append((c.effective_from, cost,
+                                    f"Reports → Product costs: £{Decimal(c.unit_cost_gbp):,.2f}{note} from {c.effective_from:%d/%m/%Y}"))
     return found
+
+
+def vat_rates_for(db, vat: str) -> dict[int, Decimal]:
+    """With VAT included: each product's VAT rate (its latest order's), for costs kept excluding
+    VAT. Excluding VAT: none."""
+    from app.services import landed_cost
+    return landed_cost.product_vat_rates(db) if vat == "inc" else {}
+
+
+def typed_to_ex(costs: dict, vat: str, rates: dict) -> dict:
+    """Product costs typed on the page (in the page's VAT mode) as kept: excluding VAT."""
+    if vat != "inc":
+        return costs
+    return {k: (cents(v / (1 + rates[k])) if rates.get(k) else v) for k, v in costs.items()}
 
 
 def cost_on(landed: list, saved: list, day: date) -> tuple[Decimal, str] | None:
@@ -334,16 +353,17 @@ def cost_on(landed: list, saved: list, day: date) -> tuple[Decimal, str] | None:
     return None
 
 
-def landed_private_uk(db) -> dict[int, list[tuple[date, Decimal, str]]]:
+def landed_private_uk(db, include_vat: bool = False) -> dict[int, list[tuple[date, Decimal, str]]]:
     """Master product -> its Private UK landed costs in GBP: (shipment date, £ per unit, where from),
-    oldest first. Converted at the ECB rate on the shipment's date; one without a rate yet is left out."""
+    oldest first. Converted at the ECB rate on the shipment's date; one without a rate yet is left out.
+    `include_vat`: including the VAT paid to the supplier (UK suppliers)."""
     from app.services import landed_cost
     rates = landed_cost.Rates.load(db, currencies=("USD", "CNY"))
     found: dict[int, list[tuple[date, Decimal, str]]] = defaultdict(list)
     for c in landed_cost.all_costs(db):
         if c.leg.destination != "private_uk" or c.total is None or c.day is None or not c.sku.master_variant_id:
             continue
-        gbp, how = landed_cost.to_gbp(rates, c)
+        gbp, how = landed_cost.to_gbp(rates, c, include_vat=include_vat)
         if gbp is None:
             continue
         found[c.sku.master_variant_id].append((c.day, gbp,
@@ -405,6 +425,7 @@ class SkuRow:
     product: ProductVariant
     points: dict = field(default_factory=dict)  # (selling price, rate, postage per unit) -> PricePoint
     unit_cost: Decimal | None = None  # the product cost per unit used (None: missing)
+    vat_rate: Decimal | None = None  # VAT included: the VAT rate in the product cost (its latest order's)
     cost_source: str = ""  # "entered" (for this report) or "landed" (Product cost tab)
     landed_sources: dict = field(default_factory=dict)  # description -> units
     landed_units: int = 0
@@ -646,8 +667,11 @@ def monthly(db, month: date, vat: str = "inc", costs: dict | None = None) -> Rep
     settings = Settings(db)
     # The rates a product's postage can be changed to (every rate active now).
     report.rates = settings.current_rates(date.today())
-    landed = landed_private_uk(db)
-    saved_costs = saved_product_costs(db)
+    # Product costs follow the VAT toggle: with VAT, the VAT paid to the supplier is in them (landed
+    # costs their own; costs kept excluding VAT get the rate of the product's latest order).
+    vat_rates = vat_rates_for(db, vat)
+    landed = landed_private_uk(db, include_vat=vat == "inc")
+    saved_costs = saved_product_costs(db, vat_rates)
     products = {p.id: p for p in db.scalars(select(ProductVariant).where(ProductVariant.id.in_(set(links.values()) or [-1])))}
     fee_rows = {(f.account_id, f.order_ref, f.line_ref): f for f in db.scalars(
         select(EbayLineFee).where(EbayLineFee.order_ref.in_({ref for _, _, ref, _ in lines} or ["-"])))}
@@ -731,8 +755,11 @@ def monthly(db, month: date, vat: str = "inc", costs: dict | None = None) -> Rep
     # Product cost per unit: entered for this report, else the landed cost (Product cost tab) when
     # every unit has one (its average over the month's sales), else missing.
     for row in rows.values():
-        if row.product.id in costs:
-            row.unit_cost, row.cost_source = costs[row.product.id], "entered"
+        row.vat_rate = vat_rates.get(row.product.id)  # the cost box is incl. this VAT (VAT included)
+        if row.product.id in costs:  # kept excluding VAT
+            product_rate = vat_rates.get(row.product.id)
+            row.unit_cost = cents(costs[row.product.id] * (1 + product_rate)) if product_rate else costs[row.product.id]
+            row.cost_source = "entered"
         elif row.landed_units and row.landed_units == row.units:
             row.unit_cost, row.cost_source = cents(row.landed_total / row.landed_units), "landed"
     for sale in sales:
