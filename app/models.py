@@ -26,6 +26,9 @@ MARKETPLACES = ("UK", "FR")
 # Sales channels, in display order. Only Amazon is synced so far.
 CHANNELS = ("amazon", "ebay", "tiktok")
 CHANNEL_LABELS = {"amazon": "Amazon UK", "ebay": "eBay", "tiktok": "TikTok Shop"}
+# The Units sold table's rows, in order: Amazon France is Amazon's FR marketplace (its own
+# listings links; never in the stock boxes, forecasts or reorder suggestions, which are UK).
+UNITS_SOLD_ROWS = {"amazon": "Amazon UK", "amazon_fr": "Amazon France", "ebay": "eBay", "tiktok": "TikTok Shop"}
 MOVEMENT_TYPES = ("count", "adjust", "sent_to_amazon", "received")
 
 
@@ -1615,8 +1618,8 @@ RETURN_CHANNELS = ("fba", "fbm")
 
 class AmazonReturn(Base):
     """One customer return from Amazon's returns reports (FBA and FBM), synced daily for the
-    RETURNS_MARKETPLACES. No buyer details are kept: no name, address or order number, only
-    what was returned, when, why, its condition and the customer's comment."""
+    RETURNS_MARKETPLACES. No buyer details are kept (no name, address, email or phone): only the
+    order ID, what was returned, when, why, its condition, where and the customer's comment."""
 
     __tablename__ = "amazon_returns"
     __table_args__ = (
@@ -1640,8 +1643,12 @@ class AmazonReturn(Base):
     status: Mapped[str | None] = mapped_column(String(100))
     comment: Mapped[str | None] = mapped_column(Text)  # the customer's own words
     synced_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    # The order it came from, as a one-way key (returns.order_key), never the order number.
+    # The order it came from: its one-way key (returns.order_key, for the marketplace) and, from
+    # migration 0063, Amazon's order ID (not personal data: no buyer details are kept).
     order_key: Mapped[str | None] = mapped_column(String(64))
+    order_id: Mapped[str | None] = mapped_column(String(40))
+    fulfillment_center: Mapped[str | None] = mapped_column(String(20))  # FBA: e.g. BHX4
+    license_plate: Mapped[str | None] = mapped_column(String(40))  # FBA: the returned unit's LPN
     # How its marketplace was decided (returns.attribute): order (its order's sales channel),
     # currency (FBM report), report (only that marketplace's report had it) or unknown (home).
     attributed_by: Mapped[str | None] = mapped_column(String(10))

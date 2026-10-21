@@ -35,10 +35,14 @@ class Settings(BaseSettings):
     session_secret: SecretStr = SecretStr("")
     app_domain: str = "inventory.homiely.com"
     timezone: str = "Europe/London"
-    # Comma-separated, e.g. "UK" or "UK,FR". Only these are synced and shown.
+    # Comma-separated, e.g. "UK" or "UK,FR". Stock (FBA inventory), the Stock tab's boxes,
+    # forecasts and reorder suggestions use these (Amazon UK: France's stock is a separate pool).
     enabled_marketplaces: str = "UK"
     # Returns are synced for these, whatever ENABLED_MARKETPLACES says (the Returns tab).
     returns_marketplaces: str = "UK,FR"
+    # Listings and sales (orders reports) are synced for these, each kept under its own
+    # marketplace: Amazon France's for its listings links, Units sold and return rates.
+    sales_marketplaces: str = "UK,FR"
     # Stock status (PLAN.md section 8). Lead time: red below this many days of stock, and
     # the gap between "order by" and "run out". Target cover: orange below this many days,
     # and how many days a suggested order should last after it arrives.
@@ -219,7 +223,7 @@ class Settings(BaseSettings):
     def base_url(self) -> str:
         return (self.app_base_url or f"https://{self.app_domain}").rstrip("/")
 
-    @field_validator("enabled_marketplaces", "returns_marketplaces")
+    @field_validator("enabled_marketplaces", "returns_marketplaces", "sales_marketplaces")
     @classmethod
     def _check_marketplaces(cls, value: str) -> str:
         parse_marketplaces(value)
@@ -232,6 +236,11 @@ class Settings(BaseSettings):
     @property
     def returns_marketplace_list(self) -> tuple[str, ...]:
         return parse_marketplaces(self.returns_marketplaces)
+
+    @property
+    def sales_marketplace_list(self) -> tuple[str, ...]:
+        """Listings and sales: the enabled marketplaces and SALES_MARKETPLACES (UK first)."""
+        return parse_marketplaces(",".join((*self.marketplaces, *parse_marketplaces(self.sales_marketplaces))))
 
 
 @lru_cache

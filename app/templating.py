@@ -11,7 +11,7 @@ from fastapi import Request
 from fastapi.templating import Jinja2Templates
 
 from app.config import get_settings
-from app.models import CHANNEL_LABELS, CURRENCY_SYMBOLS
+from app.models import CHANNEL_LABELS, CURRENCY_SYMBOLS, UNITS_SOLD_ROWS
 from app.services.accounts import can
 from app.services.forecast import PERIODS
 from app.services.logo import logo_url
@@ -107,6 +107,7 @@ templates.env.globals["form_token"] = _form_token
 templates.env.globals["DATE_HINT"] = "DD/MM/YYYY"
 # Available in every template and macro.
 templates.env.globals["CHANNEL_LABELS"] = CHANNEL_LABELS
+templates.env.globals["UNITS_SOLD_ROWS"] = UNITS_SOLD_ROWS
 templates.env.globals["PERIOD_LABELS"] = PERIODS
 templates.env.globals["PERIOD_SHORT"] = {7: "7d", 30: "30d", 90: "3m", 180: "6m", 365: "1y"}
 templates.env.globals["CURRENCY_SYMBOLS"] = CURRENCY_SYMBOLS

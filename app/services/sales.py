@@ -45,11 +45,21 @@ def sales_by_channel(
     session: Session, sku_ids: Sequence[int], today: date
 ) -> dict[int, dict[str, dict[int, int]]]:
     """sku_id -> channel -> {7: units, 30: units, ...}: units sold in the last N days, today
-    included, for every channel (zeros for channels with no sales)."""
+    included, for every channel (zeros for channels with no sales), and "amazon_fr": Amazon
+    France's (its own row; the main marketplace's figures and forecasts leave it out)."""
     totals = {
-        sku_id: {channel: dict.fromkeys(PERIODS, 0) for channel in CHANNELS} for sku_id in sku_ids
+        sku_id: {channel: dict.fromkeys(PERIODS, 0) for channel in (*CHANNELS, "amazon_fr")} for sku_id in sku_ids
     }
     since = today - timedelta(days=max(PERIODS) - 1)
+    # Amazon France: its own row (Units sold), never in the UK figures below.
+    for sku_id, day, units in session.execute(
+        select(DailySales.sku_id, DailySales.date, DailySales.units).where(
+            DailySales.sku_id.in_(sku_ids), DailySales.channel == "amazon", DailySales.marketplace == "FR",
+            DailySales.date >= since)
+    ):
+        for period in PERIODS:
+            if day > today - timedelta(days=period):
+                totals[sku_id]["amazon_fr"][period] += units
     rows = session.execute(
         select(DailySales.sku_id, DailySales.channel, DailySales.date, DailySales.units).where(
             DailySales.sku_id.in_(sku_ids),

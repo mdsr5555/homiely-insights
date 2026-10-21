@@ -90,9 +90,12 @@ def variants_json(request:Request,q:str="",page:int=1,db:Session=Depends(get_db)
 
 
 @router.get("/api/listings")
-def listings_json(provider:str="",mapping_status:str="",page:int=1,q:str="",unlinked:bool=False,product_id:int|None=None,db:Session=Depends(get_db)):
+def listings_json(provider:str="",mapping_status:str="",page:int=1,q:str="",unlinked:bool=False,product_id:int|None=None,region:str="",db:Session=Depends(get_db)):
     statement=select(MarketplaceListing)
     if provider:statement=statement.where(MarketplaceListing.provider==provider)
+    # Amazon France apart from the UK (and older records without a marketplace).
+    if region.upper()=='FR':statement=statement.where(MarketplaceListing.region=='FR')
+    elif region.upper()=='UK':statement=statement.where(MarketplaceListing.region!='FR')
     if mapping_status:statement=statement.where(MarketplaceListing.mapping_status==mapping_status)
     if unlinked:statement=statement.where(MarketplaceListing.variant_id.is_(None))
     if q:
@@ -298,18 +301,27 @@ def ebay_link_page(request,db,row,q='',error=None,values=None,status_code=200):
         error=error,v=values or {}),status_code=status_code)
 
 
+def amazon_available(db,region):
+    """Unlinked Amazon listings of one marketplace: France's (FR), or the UK's (UK, and older
+    records without a marketplace)."""
+    statement=select(MarketplaceListing).where(MarketplaceListing.provider=='amazon',MarketplaceListing.variant_id.is_(None))
+    statement=statement.where(MarketplaceListing.region=='FR') if region=='FR' else statement.where(MarketplaceListing.region!='FR')
+    return db.scalars(statement.order_by(MarketplaceListing.marketplace_sku).limit(100)).all()
+
+
 @router.get('/{variant_id}/link')
-def link_form(variant_id:int,request:Request,provider:str='amazon',q:str='',db:Session=Depends(get_db),user=Depends(require('products.map_listings'))):
+def link_form(variant_id:int,request:Request,provider:str='amazon',region:str='UK',q:str='',db:Session=Depends(get_db),user=Depends(require('products.map_listings'))):
     row=variant(db,variant_id)
     if provider not in {'amazon','ebay'}:raise HTTPException(400,'Choose Amazon or eBay.')
     if provider=='ebay':return ebay_link_page(request,db,row,q)
-    available=db.scalars(select(MarketplaceListing).where(MarketplaceListing.provider==provider,MarketplaceListing.variant_id.is_(None)).order_by(MarketplaceListing.marketplace_sku).limit(100)).all()
-    return templates.TemplateResponse(request,'catalogue_link.html',dict(p=row,provider=provider,available=available,error=None,v={}))
+    region='FR' if region.upper()=='FR' else 'UK'
+    return templates.TemplateResponse(request,'catalogue_link.html',dict(p=row,provider=provider,region=region,available=amazon_available(db,region),error=None,v={}))
 
 
 @router.post('/{variant_id}/link')
 async def link_product(variant_id:int,request:Request,db:Session=Depends(get_db),user=Depends(require('products.map_listings'))):
     values=await values_from(request);provider=values.get('provider','amazon');row=variant(db,variant_id)
+    region='FR' if str(values.get('region','UK')).upper()=='FR' else 'UK'
     if provider not in {'amazon','ebay'}:raise HTTPException(400,'Choose Amazon or eBay.')
     if (again:=claim(db,values,user,f'catalogue:link:{variant_id}')):return again
     if provider=='ebay':return link_ebay(request,db,row,values,user)
@@ -317,7 +329,7 @@ async def link_product(variant_id:int,request:Request,db:Session=Depends(get_db)
         selected=values.get('listing_id','')
         if selected.isdigit():
             source=listing(db,int(selected))
-            if source.provider!=provider:raise service.CatalogueError('Choose a listing from the selected marketplace.')
+            if source.provider!=provider or ((source.region or '').upper()=='FR')!=(region=='FR'):raise service.CatalogueError('Choose a listing from the selected marketplace.')
             if source.variant_id not in {None,row.id}:raise service.CatalogueError('This listing is already linked to another product. Review it on the Amazon products tab.')
         else:raise service.CatalogueError('Please select an Amazon listing.')
         row=variant(db,variant_id,True)
@@ -325,8 +337,7 @@ async def link_product(variant_id:int,request:Request,db:Session=Depends(get_db)
         result=f'/catalogue/{row.id}';idempotency.done(db,values.get('form_token'),result);db.commit()
     except (service.CatalogueError,IntegrityError) as exc:
         db.rollback()
-        available=db.scalars(select(MarketplaceListing).where(MarketplaceListing.provider==provider,MarketplaceListing.variant_id.is_(None)).order_by(MarketplaceListing.marketplace_sku).limit(100)).all()
-        return templates.TemplateResponse(request,'catalogue_link.html',dict(p=row,provider=provider,available=available,error=str(exc) if isinstance(exc,service.CatalogueError) else 'This listing conflicts with an existing link.',v=values),status_code=400)
+        return templates.TemplateResponse(request,'catalogue_link.html',dict(p=row,provider=provider,region=region,available=amazon_available(db,region),error=str(exc) if isinstance(exc,service.CatalogueError) else 'This listing conflicts with an existing link.',v=values),status_code=400)
     return RedirectResponse(result,303)
 
 
@@ -438,7 +449,8 @@ def product_details(variant_id:int,request:Request,db:Session=Depends(get_db)):
     amazon_shown=[l for l in amazon if (l.region or '').upper() not in UNKNOWN_REGIONS or (l.seller_account,l.marketplace_sku,l.listing_identifier) not in regional]
     amazon_older={(l.seller_account,l.marketplace_sku,l.listing_identifier) for l in amazon if l not in amazon_shown}
     return templates.TemplateResponse(request,'catalogue_detail.html',dict(p=row,skus=skus,stock=stock,storage=storage_units(db,ids),shipments=shipments,history=history,attributes=json.loads(row.attributes),
-        ebay_linked=ebay_linked,ebay_waiting=ebay_links.catalogue_links(db,row.id),amazon_shown=amazon_shown,amazon_older=amazon_older,unknown_regions=UNKNOWN_REGIONS,variation_label=ebay.variation_label,amazon_domains=AMAZON_DOMAINS))
+        ebay_linked=ebay_linked,ebay_waiting=ebay_links.catalogue_links(db,row.id),amazon_shown=amazon_shown,amazon_older=amazon_older,
+        amazon_uk=[l for l in amazon_shown if (l.region or '').upper()!='FR'],amazon_fr=[l for l in amazon_shown if (l.region or '').upper()=='FR'],unknown_regions=UNKNOWN_REGIONS,variation_label=ebay.variation_label,amazon_domains=AMAZON_DOMAINS))
 
 
 @router.post('/{variant_id}/restore')

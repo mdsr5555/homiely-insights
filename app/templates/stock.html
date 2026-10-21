@@ -124,7 +124,8 @@
       </div>
 
       <h3 class="text-xs font-medium text-slate-500 mb-1">Units sold</h3>
-      {{ channel_sales_table(card.channel_sales if card.channel_sales is defined else sales_by_channel[sku.id], channel_states, card.amazon_inactive if card.amazon_inactive is defined else sku.listing_status == 'inactive') }}
+      {% set states = dict(channel_states, amazon_fr='' if card.fr_linked else 'Not linked yet') if card.fr_linked is defined else channel_states %}
+      {{ channel_sales_table(card.channel_sales if card.channel_sales is defined else sales_by_channel[sku.id], states, card.amazon_inactive if card.amazon_inactive is defined else sku.listing_status == 'inactive') }}
     </section>
     {% endfor %}
   </div>

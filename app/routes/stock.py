@@ -168,6 +168,10 @@ def stock_page(request:Request,q:str='',sort:str='low',view:str='',status:str=''
     ebay_before,_=ebay.units_by_product(db,before_first,before_last)
     try:ebay_linked=set(ebay.product_links(db,ebay._accounts(db))[0].values())
     except ebay.EbayError:ebay_linked=set()
+    # Amazon France: units sold only for master products with an Amazon France link.
+    from app.models import MarketplaceListing
+    fr_linked=set(db.scalars(select(MarketplaceListing.variant_id).where(MarketplaceListing.provider=='amazon',
+        MarketplaceListing.region=='FR',MarketplaceListing.mapping_status=='confirmed')))
     for p in products:
         sources=by_product[p.id];source_ids=[s.id for s in sources]
         representative=next((s for s in sources if not s.catalogue_only),sources[0] if sources else None)
@@ -185,7 +189,7 @@ def stock_page(request:Request,q:str='',sort:str='low',view:str='',status:str=''
             image_url=p.display_image,display_image=p.display_image,
             listing_status=None,product_url=f'/catalogue/{p.id}',asin=representative.asin if representative else None,fnsku=representative.fnsku if representative else None)
         # Existing per-SKU forecasts and sales are summed, not re-trained or overwritten.
-        totals_by_channel={channel:{period:sum(channel_sales[id_][channel][period] for id_ in source_ids) for period in next(iter(channel_sales.values()))[channel]} for channel in next(iter(channel_sales.values()))} if source_ids else {channel:dict.fromkeys(PERIODS,0) for channel in CHANNELS}
+        totals_by_channel={channel:{period:sum(channel_sales[id_][channel][period] for id_ in source_ids) for period in next(iter(channel_sales.values()))[channel]} for channel in next(iter(channel_sales.values()))} if source_ids else {channel:dict.fromkeys(PERIODS,0) for channel in (*CHANNELS,"amazon_fr")}
         totals_by_channel["ebay"]=ebay_sales[p.id]
         master_sales[p.id]=totals_by_channel
         amazon_now=totals_by_channel['amazon'][GROWTH_DAYS] or 0
@@ -195,7 +199,7 @@ def stock_page(request:Request,q:str='',sort:str='low',view:str='',status:str=''
         growth=None if not now and not before else (None if not before else (now-before)/before*100)
         sold_on_amazon=any(not s.catalogue_only for s in sources) or bool(amazon_now)
         sold_on_ebay=p.id in ebay_linked or bool(ebay_now)
-        cards.append(dict(sku=proxy,channel_sales=totals_by_channel,master=p,stock={primary:base,**{m:v for m,v in stock.items() if m!=primary and not v.is_empty}},rate=rate,forecast=prediction,pools=pools[p.id],status=card_status,
+        cards.append(dict(sku=proxy,channel_sales=totals_by_channel,master=p,fr_linked=p.id in fr_linked,stock={primary:base,**{m:v for m,v in stock.items() if m!=primary and not v.is_empty}},rate=rate,forecast=prediction,pools=pools[p.id],status=card_status,
                           amazon_inactive=amazon_inactive,units_now=now,units_before=before,growth=growth,new_seller=bool(now) and not before,
                           inbound=base.inbound+totals['transit'],sold_on_amazon=sold_on_amazon,sold_on_ebay=sold_on_ebay,**totals))
     # Filters.

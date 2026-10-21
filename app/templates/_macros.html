@@ -83,6 +83,8 @@
 {# Units sold per channel and period: rows Amazon / eBay / TikTok Shop, columns 7d … 1y.
    A channel with no sales at all (not connected yet) is shown in grey. Fits 360px. #}
 {# amazon_inactive: the Amazon UK listing is inactive (a small badge; the product may still sell elsewhere). #}
+{# Units sold per channel: Amazon UK, Amazon France, eBay, TikTok Shop (in that order). A
+   channel's state (e.g. "Not linked yet") shows instead of its numbers. #}
 {% macro channel_sales_table(by_channel, states=none, amazon_inactive=false) -%}
 <table class="w-full table-fixed text-xs tabular-nums">
   <caption class="sr-only">Units sold per sales channel</caption>
@@ -95,14 +97,15 @@
     </tr>
   </thead>
   <tbody>
-    {% for channel, label in CHANNEL_LABELS.items() %}
-    {% set row = by_channel[channel] %}
+    {% for channel, label in UNITS_SOLD_ROWS.items() %}
+    {% set row = by_channel.get(channel) or {} %}
     {% set idle = row.values()|select("number")|sum == 0 and channel != 'amazon' %}
-    <tr class="border-t border-slate-100 {{ 'text-slate-400' if idle }}">
+    <tr class="border-t border-slate-100 {{ 'text-slate-400' if idle }}" data-units-row="{{ channel }}">
       <th scope="row" class="text-left py-1.5 truncate {{ 'font-normal' if idle else 'font-medium' }}">{{ label }}{% if channel == 'amazon' and amazon_inactive %} <span class="ml-0.5 align-middle inline-block rounded-full bg-slate-200 text-slate-600 text-[10px] font-normal px-1.5 py-px" data-amazon-inactive title="The Amazon UK listing is inactive">Inactive</span>{% endif %}</th>
       {% set state = states.get(channel, '') if states else ('Not configured yet' if channel=='tiktok' else '') %}
+      {% if not row and not state %}{% set state = 'Not linked yet' %}{% endif %}
       {% if state %}<td colspan="5" class="py-1.5 text-center text-slate-500">{{ state }}</td>
-      {% else %}{% for days in PERIOD_SHORT %}<td data-sales-days="{{ days }}" class="text-right py-1.5" title="{{ 'Not synced or incomplete' if row[days] is none else 'Net units sold' }}">{{ row[days]|num if row[days] is not none else '—' }}</td>{% endfor %}{% endif %}
+      {% else %}{% for days in PERIOD_SHORT %}<td data-sales-days="{{ days }}" class="text-right py-1.5" title="{{ 'Not synced or incomplete' if row.get(days) is none else 'Net units sold' }}">{{ row[days]|num if row.get(days) is not none else '—' }}</td>{% endfor %}{% endif %}
     </tr>
     {% endfor %}
   </tbody>

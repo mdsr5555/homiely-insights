@@ -292,8 +292,11 @@ def merge_listings(per_marketplace: list[list[dict[str, Any]]]) -> list[dict[str
 
 
 def _sync_listings() -> int:
+    """Every SALES_MARKETPLACES marketplace's listings (UK and France): each recorded under its
+    own marketplace in the catalogue (a France listing links to a master product on its own)."""
     per_marketplace = []
-    for marketplace in get_settings().marketplaces:
+    marketplaces = get_settings().sales_marketplace_list
+    for marketplace in marketplaces:
         listings = amazon.parse_listings(amazon.fetch_listings_report(marketplace))
         log.info("sync_listings %s: %s listings", marketplace, len(listings))
         per_marketplace.append(listings)
@@ -306,7 +309,7 @@ def _sync_listings() -> int:
     try:
         from app.services.catalogue import mirror_amazon
         with session_scope() as session:
-            for marketplace, listings in zip(get_settings().marketplaces, per_marketplace):
+            for marketplace, listings in zip(marketplaces, per_marketplace):
                 mirror_amazon(session, listings, marketplace)
     except Exception as exc:
         log.warning("Master catalogue mirror skipped (%s)", type(exc).__name__)
@@ -424,10 +427,19 @@ def _local_end(day: date) -> datetime:
 def _sync_sales() -> int:
     today = _local_today()
     first_day = today - timedelta(days=SALES_SYNC_DAYS)
-    return sum(
-        _sync_sales_range(m, first_day, today + timedelta(days=1))
-        for m in get_settings().marketplaces
-    )
+    # Each marketplace on its own (UK and France): one failing doesn't lose the other.
+    total, failures = 0, []
+    for m in get_settings().sales_marketplace_list:
+        try:
+            total += _sync_sales_range(m, first_day, today + timedelta(days=1))
+        except amazon.AmazonConfigError:
+            raise
+        except Exception as exc:
+            log.exception("sync_sales %s failed", m)
+            failures.append(f"{m}: {type(exc).__name__}: {exc}")
+    if failures:
+        raise RuntimeError(f"{total} rows saved, but: " + " | ".join(failures))
+    return total
 
 
 def _amazon_refuses_dates(exc: Exception) -> bool:
@@ -459,7 +471,7 @@ def _backfill_sales(
     today = _local_today()
     chunks = day_chunks(today - timedelta(days=365 * years), today + timedelta(days=1))[::-1]
     rows = 0
-    for marketplace in get_settings().marketplaces:
+    for marketplace in get_settings().sales_marketplace_list:
         empty_run = 0
         for i, (first_day, end_day) in enumerate(chunks):
             if i:
@@ -532,6 +544,7 @@ def _store_returns(channel: str, first_day: date, end_day: date, attributed: lis
                     sku_id=matched.get(r.seller_sku), seller_sku=r.seller_sku, asin=r.asin, quantity=r.quantity,
                     reason=r.reason, disposition=r.disposition, status=r.status, comment=r.comment,
                     order_key=r.order_key, attributed_by=how, synced_at=datetime.now(UTC),
+                    order_id=r.order_id, fulfillment_center=r.fulfillment_center, license_plate=r.license_plate,
                 ))
                 written[market] = written.get(market, 0) + 1
     return written
