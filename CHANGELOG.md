@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Product cost: history lines up**: each history entry uses its destination row's columns (date
+  and references under the row's, USD and GBP exactly under the row's and the header's, the
+  "paid in" tag no longer cut off); on phones, the date beside the cost and the references below.
 - **DDP orders: carton details required**, as on shipments (carton types: SKU or mixed, L × W ×
   H, gross kg, units per carton, cartons; each delivery destination takes cartons of them), so
   every unit is on a destination. Save lists what's missing; the server refuses it too. Older DDP
