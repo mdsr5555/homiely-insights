@@ -507,3 +507,24 @@ def test_ebay_vat_switch_is_instant_from_a_ready_copy(browser_page, logged_in, d
     page.wait_for_timeout(200)
     switched = [u for u in asked[before:] if "vat=" in u and "monthly?" in u]
     assert all("vat=" in u for u in switched) and len([u for u in switched if u.endswith("vat=ex") or "vat=ex&" in u]) == 0  # no new request for it
+
+
+def test_product_cost_history_lines_up_with_its_destination_row(browser_page, logged_in, db):
+    """History rows use the destination row's columns: the date and references start where the
+    row's do, and USD / GBP sit exactly under the row's (and the header's), at desktop width."""
+    from .test_super_admin_ddp import ddp_order
+
+    ddp_order(logged_in, db)
+    page = browser_page
+    page.set_viewport_size({"width": 1100, "height": 900})
+    page.goto("http://localhost/products/cost")
+    page.locator("[data-toggle-history]").first.click()
+    row = page.locator("[data-destination-row]").first
+    left = lambda locator: round(locator.bounding_box()["x"])  # noqa: E731
+    right = lambda locator: round(locator.bounding_box()["x"] + locator.bounding_box()["width"])  # noqa: E731
+    entry = row.locator("[data-history-entry]").first
+    for column in ("[data-usd]", "[data-gbp]"):
+        assert right(entry.locator(column)) == right(row.locator(column).first)
+    head = page.locator("[data-currency-heads]").first
+    assert right(head) == right(row.locator("[data-gbp]").first)
+    assert left(entry.locator("a").first) > left(row.locator("[data-toggle-history]"))  # under the date column, not the label
