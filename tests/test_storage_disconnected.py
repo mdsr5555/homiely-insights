@@ -74,6 +74,8 @@ def test_old_automatic_entries_are_excluded_and_hand_entries_still_count(logged_
     spec = importlib.util.spec_from_file_location("m0069", path)
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
+    listed = db.execute(text(migration.LISTED)).all()  # what it prints: the master SKU when there is one
+    assert len(listed) == 3 and {row[2] for row in listed} == {orange.display_sku}
     db.execute(text(f"UPDATE storage_movements SET excluded = true WHERE {migration.AUTOMATIC}"))
     db.commit()
     kept = {m.note: m.excluded for m in movements(db)}

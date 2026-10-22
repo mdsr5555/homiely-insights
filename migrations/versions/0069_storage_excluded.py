@@ -20,15 +20,18 @@ depends_on = None
 
 AUTOMATIC = """(type = 'received' OR shipment_id IS NOT NULL OR order_id IS NOT NULL
                 OR note LIKE 'Received from %' OR note LIKE 'Reversed: %')"""
+# Each automatic entry, with the master SKU when there is one (catalogue-only SKUs have internal names).
+LISTED = (
+    "SELECT m.id, m.created_at, COALESCE(p.master_sku, s.seller_sku), m.type, m.quantity, m.note "
+    f"FROM (SELECT * FROM storage_movements WHERE {AUTOMATIC}) m JOIN skus s ON s.id = m.sku_id "
+    "LEFT JOIN product_variants p ON p.id = s.master_variant_id ORDER BY 3, m.created_at, m.id"
+)
 
 
 def upgrade():
     op.add_column("storage_movements", sa.Column("excluded", sa.Boolean(), nullable=False, server_default=sa.false()))
     bind = op.get_bind()
-    rows = bind.execute(sa.text(
-        "SELECT m.id, m.created_at, s.seller_sku, m.type, m.quantity, m.note FROM storage_movements m "
-        f"JOIN skus s ON s.id = m.sku_id WHERE {AUTOMATIC} ORDER BY s.seller_sku, m.created_at, m.id"
-    )).all()
+    rows = bind.execute(sa.text(LISTED)).all()
     bind.execute(sa.text(f"UPDATE storage_movements SET excluded = true WHERE {AUTOMATIC}"))
     print(f"0069 Storage: {len(rows)} automatic entr{'y' if len(rows) == 1 else 'ies'} kept but excluded from Storage figures.")
     totals = {}
