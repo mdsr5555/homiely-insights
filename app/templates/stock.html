@@ -118,15 +118,12 @@
         {{ figure("Transit", "On their way to our storage unit (Private UK shipment destinations and DDP deliveries), not yet received. Amazon-bound units are in Inbound instead. Click to see the shipments.", card.transit|num, href=("/shipments?master_product_id=" ~ card.master.id ~ "&open=1") if card.master else ("/shipments?sku_id=" ~ sku.id ~ "&open=1")) }}
         {{ figure("Production", "On in-production and ready-for-shipment purchase orders, not yet on a shipment destination (or DDP delivery destination). Orders still finding a supplier don't count. Click to see the orders.", card.production|num, href=("/orders?master_product_id=" ~ card.master.id ~ "&open=1") if card.master else ("/orders?sku_id=" ~ sku.id ~ "&open=1")) }}
       </div>
-      <h3 class="flex items-center gap-1 text-xs font-medium text-slate-500 mb-1">Forecast ({{ forecast_days }} days){% call info("About the forecast", align="left") %}Based on all marketplaces (Amazon UK, Amazon France and eBay) combined. <a href="/help#forecast" class="text-emerald-700 underline">How this is worked out</a>{% endcall %}</h3>
-      <div class="flex flex-wrap items-center gap-x-2 gap-y-1 {{ 'mb-1' if card.split else 'mb-3' }}">
+      <h3 class="flex items-center gap-1 text-xs font-medium text-slate-500 mb-1">Forecast ({{ forecast_days }} days){% call info("About the forecast", align="left") %}Based on all marketplaces (Amazon UK, Amazon France and eBay) combined.{% if card.split %}<span class="block mt-1" data-forecast-split>Last {{ history_days }} days: {% for label, units in card.split.items() %}{{ label }} {{ units|num }}{{ ' · ' if not loop.last }}{% endfor %}</span>{% endif %} <a href="/help#forecast" class="text-emerald-700 underline">How this is worked out</a>{% endcall %}</h3>
+      <div class="flex flex-wrap items-center gap-x-2 gap-y-1 mb-3">
         <span class="text-lg font-semibold tabular-nums">{{ card.forecast.units|num }}</span>
         <span class="text-sm text-slate-600">units expected to sell</span>
         {{ confidence_badge(card.forecast.confidence) }}
       </div>
-      {% if card.split %}
-      <p class="text-xs text-slate-500 mb-3" data-forecast-split>All marketplaces, last {{ history_days }} days: {% for label, units in card.split.items() %}{{ label }} {{ units|num }}{{ ' · ' if not loop.last }}{% endfor %}</p>
-      {% endif %}
 
       <h3 class="text-xs font-medium text-slate-500 mb-1">Units sold</h3>
       {% set states = dict(channel_states, amazon_fr='' if card.fr_linked else 'Not linked yet') if card.fr_linked is defined else channel_states %}

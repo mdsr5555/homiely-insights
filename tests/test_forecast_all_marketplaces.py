@@ -65,7 +65,10 @@ def test_the_forecast_combines_amazon_uk_amazon_france_and_ebay(logged_in, db, b
     html = card(logged_in.get("/stock").text, "BASKET")
     # 4 a day x 90 days (Amazon UK alone would say 180).
     assert re.search(r'text-lg font-semibold tabular-nums">360<', html)
-    assert "All marketplaces, last 180 days: Amazon UK 120 · Amazon France 60 · eBay 60" in html
+    # The split is behind the forecast's (i), not on the card.
+    panel = html.split("data-forecast-split>")[1].split("</span>")[0]
+    assert panel == "Last 180 days: Amazon UK 120 · Amazon France 60 · eBay 60"
+    assert html.index("data-forecast-split") < html.index("units expected to sell")  # inside the (i), not on the card
     # Days left = (300 + 100 Amazon stock) / 4 a day = 100: Healthy, the same for each of its SKUs.
     statuses = sku_statuses(db, [uk, fr], local_today())
     for status, rate in statuses.values():
