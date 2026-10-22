@@ -10,6 +10,29 @@
   UK. Now it goes under the only marketplace its SKU sells in (else is listed in), so e.g.
   FBA-FRF-BLK-01-FR's returns count for France. Returns already stored are put right by
   `scripts.fix_returns`.
+- **Forecast uses all marketplaces**: the 90-day forecast, days left, run-out date and suggested
+  order use Amazon UK, Amazon France and eBay sales combined, per master product (replacing the
+  rule that left eBay and France out); days left counts Amazon stock in every marketplace. The
+  explanations (Stock card, SKU page, Help) say so, and the SKU page's forecast has a **Breakdown
+  by marketplace** (units in the last 30 and 180 days, share). A SKU's status is its master product's.
+- **Stock status thresholds** (Overview's Action needed and Stock card dots): **Order now** (red)
+  at 10 days or fewer, **Order soon** (orange) up to 60, **Healthy** (green, was "OK") over 60.
+  Settings `ORDER_NOW_DAYS` (10) and `ORDER_SOON_DAYS` (60); `LEAD_TIME_DAYS` / `TARGET_COVER_DAYS`
+  now only set the order-by date and suggested order.
+- **Orders and Shipments lists sorted by status.** With "All statuses", orders go Finding supplier
+  → In production → Ready for shipment → Completed, with Cancelled last; shipments go Booked → In
+  transit → Delivered → Received, with Cancelled last. Within each status, the newest is first.
+- **Storage disconnected** (until it's redesigned; `STORAGE_AUTOMATION=false`, the default):
+  receiving a shipment leg or DDP delivery (Private UK included), completing an order and
+  reversing a receipt no longer change Storage. The automatic entries already made are kept but
+  marked excluded (migration `0069` lists each one and the units it took off per SKU), so Stock
+  cards' Storage shows only what was entered by hand (0 if none). The code stays, behind the setting.
+- **eBay Monthly report: opens on this month** (earlier months in the list), with a **money
+  summary** at the top: sales revenue, refunds, eBay selling fees, ad fees, shipping labels bought
+  through eBay, other eBay charges and the net payout, from eBay's Finances API (no buyer data).
+  Each follows the VAT toggle and shows the change vs last month; **Breakdown** lists the
+  transaction types behind each figure. Migration `0068` adds the table; the first eBay fees sync
+  after deploying reads a year back to fill it.
 
 ## v0.7.0 (22 October 2026)
 
