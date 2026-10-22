@@ -66,7 +66,9 @@ def save_variant(db, values, user, variant=None):
         raise CatalogueError("That Master SKU is already assigned.")
     name=text(values,"name",200,True)
     status=text(values,"status",10) or "active"
-    if status not in STATUSES:raise CatalogueError("Choose a valid product status.")
+    # A product keeps the status it has (the edit form doesn't change it), "draft" included:
+    # older products were created as drafts and must still save.
+    if status not in STATUSES and not (variant and status==variant.status):raise CatalogueError("Choose a valid product status.")
     pack=text(values,"pack_qty",9) or str(variant.pack_qty if variant else 1)
     if not pack.isdigit() or not 1<=int(pack)<=1000000:raise CatalogueError("Pack quantity must be between 1 and 1,000,000.")
     identifier=text(values,"gtin",20)

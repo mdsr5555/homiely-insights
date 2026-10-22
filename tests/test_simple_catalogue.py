@@ -197,6 +197,20 @@ def test_legacy_hidden_metadata_survives_simple_edit(logged_in,db):
     assert p.attributes=='{"legacy": "keep"}' and p.family.name=='Old family'
 
 
+def test_a_draft_product_saves_and_stays_draft(logged_in,db):
+    """Older products were created as drafts; the edit form (no status field) must still save
+    them, keeping the status ("Choose a valid product status" stopped every save before)."""
+    p=product(db,'GE-10M-BK-N40-S1');p.status='draft';db.commit()
+    form=logged_in.get(f'/catalogue/{p.id}/edit').text
+    assert 'name="status"' not in form
+    data=dict(name='Garden Edging Border',master_sku=p.master_sku,gtin='',version=p.version,show_in_stock='yes',colour='Black',
+              package_length='29',package_width='28',package_height='12',package_weight='2')
+    response=logged_in.post(f'/catalogue/{p.id}/edit',data=data,follow_redirects=False)
+    assert response.status_code==303,response.text
+    db.expire_all();p=db.get(ProductVariant,p.id)
+    assert p.status=='draft' and p.name=='Garden Edging Border' and p.colour=='Black'
+
+
 def test_direct_link_permissions_and_unlink_preserves_inventory(logged_in,as_manager,db):
     from .conftest import make_user,new_client,log_in
     p=product(db);sku,*_=seed(db);listing=link(db,sku,p)
