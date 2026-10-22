@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "hr/_hr.html" import hr_nav with context %}
 {% block title %}HR Management · Homiely Insights{% endblock %}
+{% from "_macros.html" import info %}
 {% block content %}
 {{ hr_nav('home') }}
 <section class="grid gap-3 sm:grid-cols-3 mb-5">
@@ -18,8 +19,7 @@
 </section>
 
 <section class="rounded-xl bg-white border border-slate-200 p-4" data-reminders>
-  <h2 class="text-sm font-semibold mb-2">Reminders</h2>
-  <p class="text-xs text-slate-500 mb-3">Probation ending within 30 days, right to work expiring or a follow-up check due within 60 days (or overdue), and contracts ending within 60 days.</p>
+  <h2 class="flex items-center justify-between gap-2 text-sm font-semibold mb-2">Reminders{% call info("About reminders") %}Probation ending within 30 days, right to work expiring or a follow-up check due within 60 days (or overdue), and contracts ending within 60 days.{% endcall %}</h2>
   {% if reminders %}
   <ul class="divide-y divide-slate-100 text-sm">
     {% for r in reminders %}

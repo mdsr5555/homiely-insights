@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% block title %}Connect eBay | Homiely{% endblock %}
 {% block content %}
+{% from "_macros.html" import info %}
 <a href="/ebay" class="text-sm text-emerald-800 underline">Back to eBay Products</a>
 <div class="max-w-2xl mx-auto mt-4 grid gap-4">
   <h1 class="text-xl font-semibold">Connect eBay account</h1>
   <section class="rounded-xl border border-slate-200 bg-white p-4">
-    <h2 class="font-semibold">1. Developer application</h2>
-    <p class="text-sm text-slate-500 mt-2">Get your App ID, Cert ID and OAuth RuName from <a href="https://developer.ebay.com/my/keys" target="_blank" rel="noopener noreferrer" class="underline">eBay Developer Portal application keys</a>. Choose the same environment as your keyset. Set its accepted callback to this application's HTTPS address followed by /ebay/callback.</p>
+    <div class="flex items-center justify-between gap-2"><h2 class="font-semibold">1. Developer application</h2>{% call info("How to set it up") %}Get your App ID, Cert ID and OAuth RuName from <a href="https://developer.ebay.com/my/keys" target="_blank" rel="noopener noreferrer" class="underline">eBay Developer Portal application keys</a>. Choose the same environment as your keyset. Set its accepted callback to this application's HTTPS address followed by /ebay/callback. Stored values are masked and never returned to the browser. Changing configuration requires seller reconnection. Dev shares production's keyset (with its own RuName, token key and seller connection) and only syncs when you press Sync. We never store eBay buyer data.{% endcall %}</div>
     {% if not encryption_ready %}<p role="alert" class="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Secure eBay storage is not configured on this server. Ask the server administrator to configure the eBay encryption key using <a class="underline" href="/help#ebay">the setup guide</a>. You cannot enter or retrieve that key here.</p>{% endif %}
     {% if server_configured %}<p class="mt-3 text-sm text-emerald-800">Developer configuration is managed through the server environment. Saved UI credentials are not used.</p>{% endif %}<form method="post" action="/ebay/setup" autocomplete="off" class="mt-4 grid gap-3">
       <input type="hidden" name="nonce" value="{{ nonce }}">
@@ -16,14 +16,12 @@
         <label class="block min-w-0"><span class="text-sm text-slate-600">{{ label }}</span><input name="{{ name }}" type="{{ 'password' if name=='client_secret' else 'text' }}" {{ 'required' if not saved }} maxlength="2000" autocomplete="{{ 'new-password' if name=='client_secret' else 'off' }}" placeholder="{{ 'Saved securely (leave blank to keep)' if saved else label }}" class="mt-1 w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm"></label>
       {% endfor %}
       <label class="text-sm text-slate-600">Environment<select name="environment" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2">{% for value,label in [('sandbox','Sandbox'),('production','Production')] %}<option value="{{ value }}" {{ 'selected' if ebay_environment==value }}>{{ label }}</option>{% endfor %}</select></label>
-      <p class="text-xs text-slate-500">Stored values are masked and never returned to the browser. Changing configuration requires seller reconnection. Dev shares production's keyset (with its own RuName, token key and seller connection) and only syncs when you press Sync. We never store eBay buyer data.</p>
       <button class="justify-self-start rounded-lg bg-emerald-600 text-white px-3 py-2 text-sm">Save developer configuration</button>
       </fieldset>
     </form>
   </section>
   <section class="rounded-xl border border-slate-200 bg-white p-4">
-    <h2 class="font-semibold">2. Authorise seller account</h2>
-    <p class="text-sm text-slate-500 mt-2">Sign in on eBay and grant access. After connection, import products, confirm their Homiely mappings and import available sales history.</p>
+    <div class="flex items-center justify-between gap-2"><h2 class="font-semibold">2. Authorise seller account</h2>{% call info("About authorising") %}Sign in on eBay and grant access. After connection, import products, confirm their Homiely mappings and import available sales history.{% endcall %}</div>
     {% if accounts %}<p class="text-sm mt-2">Reconnect an existing connection on <a class="underline" href="/ebay">eBay Products</a> to preserve its mappings and history. Seller identity is not fetched during authorisation; sign in to the original seller account.</p>{% endif %}{% if accounts %}<p class="text-sm mt-2 font-medium" data-reconnect-first>Same seller (including after dev is refreshed from production)? Use <a class="underline" href="/ebay">Reconnect</a> on its connection, not a new one.</p><details class="mt-3 text-sm"><summary class="cursor-pointer text-slate-600">Connect a different eBay seller (rare)</summary>{% endif %}<form method="post" action="/ebay/connect" class="mt-3">{% if accounts %}<label class="block text-sm mb-2"><input type="checkbox" name="new_seller" value="true" required> This is a different seller; create a separate connection. If it turns out to be the same seller, its syncs stop with a message instead of counting sales twice.</label>{% endif %}<button {{ 'disabled' if not (configured and encryption_ready) }} class="rounded-lg bg-emerald-600 text-white px-3 py-2 text-sm disabled:opacity-50">Continue to eBay</button></form>{% if accounts %}</details>{% endif %}
   </section>
 </div>

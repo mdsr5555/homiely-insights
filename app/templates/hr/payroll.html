@@ -2,13 +2,13 @@
 {% from "hr/_hr.html" import hr_nav with context %}
 {% from "_dates.html" import date_input %}
 {% block title %}Payroll · HR Management{% endblock %}
+{% from "_macros.html" import info %}
 {% block content %}
 {% set input = "block w-full min-w-0 h-10 rounded-lg border border-slate-300 bg-white px-3 text-base sm:text-sm" %}
 {{ hr_nav('payroll') }}
 {% if can(me, 'payroll.manage') %}
 <section class="rounded-xl bg-white border border-slate-200 p-4 sm:p-5 mb-4">
-  <h2 class="text-sm font-semibold mb-1">Run payroll</h2>
-  <p class="text-xs text-slate-500 mb-3">Creates a draft payslip for every active employee paid at that frequency, pre-filled from their last payslip (or their pay details). Check and edit each one, then approve the run to lock them.</p>
+  <h2 class="flex items-center justify-between gap-2 text-sm font-semibold mb-3">Run payroll{% call info("About running payroll") %}Creates a draft payslip for every active employee paid at that frequency, pre-filled from their last payslip (or their pay details). Check and edit each one, then approve the run to lock them.{% endcall %}</h2>
   <form method="post" class="grid gap-3 sm:grid-cols-4 items-end" data-new-run>
     <label class="block"><span class="block text-xs text-slate-600 mb-1">Frequency</span><select name="frequency" class="{{ input }}" data-frequency>{% for value, text in frequencies.items() %}<option value="{{ value }}">{{ text }}</option>{% endfor %}</select></label>
     <label class="block" data-monthly><span class="block text-xs text-slate-600 mb-1">Month</span><input type="month" name="month" value="{{ month }}" class="{{ input }}"></label>
@@ -31,8 +31,7 @@
   </table>
 </div>
 <section id="tax-years" class="rounded-xl bg-white border border-slate-200 p-4 sm:p-5 mt-4 scroll-mt-20" data-tax-years>
-  <h2 class="text-sm font-semibold mb-1">Tax years by country</h2>
-  <p class="text-xs text-slate-500 mb-3">When each country's tax year starts, for year-to-date figures on payslips and the payroll retention period. The countries your employees work in are listed.</p>
+  <h2 class="flex items-center justify-between gap-2 text-sm font-semibold mb-3">Tax years by country{% call info("About tax years") %}When each country's tax year starts, for year-to-date figures on payslips and the payroll retention period. The countries your employees work in are listed.{% endcall %}</h2>
   <form method="post" action="/hr/payroll/tax-years" class="grid gap-2 text-sm">
     {% for code, name, start, default in tax_years %}
     <div class="flex flex-wrap items-center gap-2" data-country="{{ code }}">

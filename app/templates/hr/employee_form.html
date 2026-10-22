@@ -2,13 +2,13 @@
 {% from "hr/_hr.html" import hr_nav with context %}
 {% from "_dates.html" import date_input %}
 {% block title %}{{ 'Edit ' ~ employee.display_name if employee else 'Add employee' }} · HR Management{% endblock %}
+{% from "_macros.html" import info %}
 {% block content %}
 {% set input = "block w-full min-w-0 h-10 rounded-lg border border-slate-300 bg-white px-3 text-base sm:text-sm" %}
 {% set label_class = "block text-xs font-medium text-slate-600 mb-1" %}
 {{ hr_nav('employees') }}
 <a href="{{ '/hr/employees/' ~ employee.id if employee else '/hr/employees' }}" class="text-sm text-slate-500 hover:underline">← {{ employee.display_name if employee else 'Employees' }}</a>
-<h2 class="text-xl font-semibold mt-2 mb-1">{{ 'Edit ' ~ employee.display_name if employee else 'Add employee' }}</h2>
-<p class="text-sm text-slate-500 mb-4">Date of birth, ID and tax numbers, NI number, bank details and the right-to-work document reference are encrypted. UK-only details (tax code, NI, student loan, pension, right to work) appear when the country is the United Kingdom.{% if employee %} They're never shown here: leave them blank to keep what's saved.{% endif %} The employee number is given automatically.</p>
+<h2 class="flex items-center justify-between gap-2 text-xl font-semibold mt-2 mb-3">{{ 'Edit ' ~ employee.display_name if employee else 'Add employee' }}{% call info("About these details") %}Date of birth, ID and tax numbers, NI number, bank details and the right-to-work document reference are encrypted. UK-only details (tax code, NI, student loan, pension, right to work) appear when the country is the United Kingdom.{% if employee %} They're never shown here: leave them blank to keep what's saved.{% endif %} The employee number is given automatically.{% endcall %}</h2>
 {% if error %}<div class="mb-4 rounded-lg px-4 py-3 text-sm bg-red-50 text-red-800 border border-red-200" role="alert">{{ error }} Nothing was saved.</div>{% endif %}
 <form method="post" class="grid gap-4 max-w-4xl" autocomplete="off" data-employee-form>
   {% for section, names in field_sections.items() %}
@@ -35,7 +35,7 @@
       </label>
       {% endfor %}
     </div>
-    {% if section == 'Pay' %}<p class="text-xs text-slate-500 mt-3">Payslips are in the pay currency. Tax (and, in the UK, NI) figures are entered by hand from Basic PAYE Tools, your payroll provider or local adviser; these details pre-fill new payslips.</p>{% endif %}
+    {% if section == 'Pay' %}<div class="flex justify-end mt-2">{% call info("About pay details") %}Payslips are in the pay currency. Tax (and, in the UK, NI) figures are entered by hand from Basic PAYE Tools, your payroll provider or local adviser; these details pre-fill new payslips.{% endcall %}</div>{% endif %}
     {% if section == 'Right to work' %}<p class="text-xs text-slate-500 mt-3">Upload the check evidence on the employee page (Documents, type "Right to work").</p>{% endif %}
   </section>
   {% endfor %}

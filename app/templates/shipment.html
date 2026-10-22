@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import sku_image, shipment_status_badge, activity_timeline %}
+{% from "_macros.html" import sku_image, shipment_status_badge, activity_timeline, info %}
 {% from "_icons.html" import icon %}
 {% from "_internal_notes.html" import internal_notes %}
 {% from "_dates.html" import date_input %}
@@ -245,9 +245,9 @@
   {% endfor %}
   <p class="text-sm">Freight subtotal {{ '%.2f'|format(freight_summary.freight) }} · Pickup (once) {{ '%.2f'|format(freight_summary.pickup) }} · Platform {{ '%.2f'|format(freight_summary.platform) }}{% if s.platform_fee_type == 'percent' %} ({{ s.platform_fee_value|plain }}% of {{ 'freight' if s.platform_fee_base == 'freight' else 'freight + pickup' }}){% endif %}</p>
   <p class="font-semibold">{{ 'Grand total USD %.2f'|format(freight_summary.total) if freight_summary.complete else 'Grand total pending agreed rates for every destination' }}</p>
-  <h3 class="font-medium">Freight Forwarder Agreement</h3>
+  <div class="flex items-center justify-between gap-2"><h3 class="font-medium">Freight Forwarder Agreement</h3>
+  {% call info("About the Freight Forwarder Agreement") %}Made from this shipment, its freight forwarder, the order and the company profile, with the clauses in Templates → Freight Forwarder Agreement. Everything below must be filled in first.{% endcall %}</div>
   {% set blocking = agreement_checks|rejectattr('ok')|rejectattr('warning')|list %}
-  <p class="text-sm text-slate-600">Made from this shipment, its freight forwarder, the order and the company profile, with the clauses in Templates → Freight Forwarder Agreement. Everything below must be filled in first.</p>
   <ul class="grid gap-1 text-sm" data-agreement-checklist>
     {% for c in agreement_checks %}
     <li class="flex items-start gap-2">

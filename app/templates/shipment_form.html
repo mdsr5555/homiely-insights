@@ -3,6 +3,7 @@
 {% from "_carton_types.html" import type_row, mix_row %}
 {% from "_icons.html" import icon %}
 {% from "_dates.html" import date_input %}
+{% from "_macros.html" import info %}
 {% block title %}{{ shipment.shipment_number if shipment else 'New shipment' }} · Homiely Insights{% endblock %}
 {% block content %}
 {# The same look as the order's Move to production form: white cards, a plain heading each,
@@ -97,8 +98,8 @@
 
   {# ---------------- 3 Carton distribution: the packing list ---------------- #}
   <section class="{{ card }}" data-card="cartons">
-    <h2 class="{{ heading }}">Carton distribution</h2>
-    <p class="text-sm text-slate-500 -mt-1 mb-3">One row per carton type: its SKU (or a mix of SKUs), carton size, gross weight, how many cartons and the units in each. Destinations then take cartons of these types.</p>
+    <div class="flex items-start justify-between gap-2"><h2 class="{{ heading }}">Carton distribution</h2>
+    {% call info("About carton distribution") %}One row per carton type: its SKU (or a mix of SKUs), carton size, gross weight, how many cartons and the units in each. Destinations then take cartons of these types.{% endcall %}</div>
     <div id="carton-types" class="grid gap-3 min-w-0">
       {% for t in carton_types %}{{ type_row(t, sku_rows, small) }}{% endfor %}
     </div>

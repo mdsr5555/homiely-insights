@@ -1,16 +1,14 @@
 {% extends "base.html" %}
 {% block title %}Amazon products | Homiely Insights{% endblock %}
-{% from "_macros.html" import panel_summary %}
+{% from "_macros.html" import info, panel_summary %}
 {% from "_pager.html" import pager as list_pager %}
 {% block content %}
+{% set tab_info %}Amazon listings: link each to a master product, or create one after checking it. Confirmed links stay as they are. eBay listings are on the eBay products tab. Suggestions need manual confirmation. UNKNOWN regions come from historical merged Amazon data. No changes are sent to marketplaces.{% endset %}
 {% include "_products_header.html" %}
-<p class="text-sm text-slate-500 mb-4">Amazon listings: link each to a master product, or create one after checking it. Confirmed links stay as they are. eBay listings are on the eBay products tab.</p>
 {% if inventory_exceptions %}<section class="rounded-xl border border-amber-200 bg-amber-50 p-4 mb-4"><h2 class="font-medium mb-2">Unmapped inventory</h2><ul class="space-y-2 text-sm">{% for sku in inventory_exceptions %}<li class="flex flex-wrap justify-between gap-2"><a href="/skus/{{ sku.id }}" class="font-mono underline">{{ sku.seller_sku }}</a>{% if can(me,'products.map_listings') %}<a href="/catalogue/listings/new?source_sku_id={{ sku.id }}" class="text-emerald-800 underline">Review listing identity</a>{% endif %}</li>{% endfor %}</ul></section>{% endif %}
 {% set input="w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white" %}
 {% set editor=can(me,'products.map_listings') %}
-<div class="flex flex-wrap items-center justify-between gap-3 mb-3"><h2 class="font-semibold">Amazon products</h2>{% if editor %}<a href="/catalogue/listings/new" class="text-sm text-emerald-800 underline">Record an Amazon listing manually</a>{% endif %}</div>
-<p class="text-xs text-slate-500 mb-3">Manual listing records connect an existing marketplace identity to the catalogue; they do not create a master product or publish a listing.</p>
-<p class="text-sm text-slate-500 mb-4">Suggestions need manual confirmation. UNKNOWN regions come from historical merged Amazon data. No changes are sent to marketplaces.</p>
+<div class="flex flex-wrap items-center justify-between gap-3 mb-3"><h2 class="font-semibold">Amazon products</h2>{% if editor %}<span class="inline-flex items-center gap-1"><a href="/catalogue/listings/new" class="text-sm text-emerald-800 underline">Record an Amazon listing manually</a>{% call info("About manual listings") %}Manual listing records connect an existing marketplace identity to the catalogue; they do not create a master product or publish a listing.{% endcall %}</span>{% endif %}</div>
 <form method="get" data-auto-filters data-amazon-filters class="grid gap-2 sm:grid-cols-5 mb-4"><input type="hidden" name="view" value="review"><input type="search" name="q" value="{{ q }}" placeholder="Search SKU, title or ASIN" aria-label="Search Amazon listings" class="{{ input }} sm:col-span-2"><select name="marketplace" aria-label="Marketplace" class="{{ input }}" data-marketplace-filter>{% for value,label in marketplace_filters.items() %}<option value="{{ value }}" {{ 'selected' if marketplace==value }}>{{ label }}</option>{% endfor %}</select><select name="mapping_status" aria-label="Mapping state" class="{{ input }}">{% for value,label in mapping_filters.items() %}<option value="{{ value }}" {{ 'selected' if mapping_status==value }}>{{ label }}</option>{% endfor %}</select><select name="fulfillment" aria-label="Fulfilment" class="{{ input }}" data-fulfilment-filter>{% for value,label in fulfilment_filters.items() %}<option value="{{ value }}" {{ 'selected' if fulfillment==value }}>{{ label }}</option>{% endfor %}</select></form>
 <div data-results>
 <p class="text-xs text-slate-500 mb-2">{{ count }} Amazon listing{{ 's' if count!=1 }}</p>
@@ -34,7 +32,7 @@
 <details id="listingless" class="group mt-5 rounded-xl border border-slate-200 bg-white">
   {{ panel_summary('Amazon SKUs without a listing (' ~ listingless|length ~ ')', 'alert') }}
   <div class="px-4 pb-4">
-  <p class="text-sm text-slate-500 mb-3">Amazon's inventory report lists these SKUs, but its listings report doesn't. Most are <span class="font-mono">Stickered.MSKU…</span> SKUs that Amazon makes itself when units are relabelled with Amazon barcodes. They're never offered when ordering. Record a listing to link one to a master product, or ignore it. Ignored SKUs move to the Ignored list, and nothing is deleted.</p>
+  <div class="flex justify-end -mt-1 mb-1">{% call info("About SKUs without a listing") %}Amazon's inventory report lists these SKUs, but its listings report doesn't. Most are <span class="font-mono">Stickered.MSKU…</span> SKUs that Amazon makes itself when units are relabelled with Amazon barcodes. They're never offered when ordering. Record a listing to link one to a master product, or ignore it. Ignored SKUs move to the Ignored list, and nothing is deleted.{% endcall %}</div>
   <ul class="divide-y divide-slate-100">
   {% for sku in listingless %}
     <li class="py-2 flex flex-wrap items-center justify-between gap-2 min-w-0">

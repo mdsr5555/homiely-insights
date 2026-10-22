@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import thumb %}
+{% from "_macros.html" import thumb, info %}
 {% from "_dates.html" import date_input %}
 {% block title %}eBay reports · {{ tabs[tab] }} · Homiely Insights{% endblock %}
 {# The Monthly report is a wide worksheet: it uses the whole screen width. #}
@@ -27,8 +27,12 @@
 {% macro signed(value, kind='money') -%}{%- set r = ((value * (100 if kind == 'money' else 10))|round(0, 'common')) if value is not none else 0 -%}
 <span class="{{ 'text-emerald-700' if r > 0 else 'text-red-700' if r < 0 else 'text-slate-500' }}" data-signed data-tone="{{ 'up' if r > 0 else 'down' if r < 0 else 'zero' }}">{{ (money(value if r != 0 else 0) if kind == 'money' else percent(value if r != 0 else 0)) if value is not none else '–' }}</span>{%- endmacro %}
 {% set note = "block text-[11px] leading-4 font-normal text-slate-400 whitespace-nowrap" %}
-<h1 class="text-2xl font-semibold mb-1">eBay reports</h1>
-<p class="text-sm text-slate-500 mb-4">Profit from eBay sales, by master product. Reports open to super admins and admins.</p>
+<div class="flex items-center justify-between gap-2 mb-4">
+  <h1 class="text-2xl font-semibold">eBay reports</h1>
+  {% call info("About eBay reports") %}<span class="block max-h-[60vh] overflow-y-auto space-y-2"><span class="block">Profit from eBay sales, by master product. Reports open to super admins and admins.</span>
+    {% if tab == 'settings' %}<span class="block">Every change adds a new version from its effective date; the old one is kept (who and when). Reports use the version valid on each sale's date, so past months don't change when a price does. A postage rate's weight band and maximum size always come from its latest version: a band set up now also sorts earlier sales.{% if not can(me, 'reports.ebay.settings') %} Only super admins change these.{% endif %}</span>{% endif %}
+</span>{% endcall %}
+</div>
 <nav aria-label="eBay reports" class="-mx-4 px-4 sm:mx-0 sm:px-0 overflow-x-auto mb-5 border-b border-slate-200" data-report-tabs>
   <div class="flex gap-1 min-w-max text-sm">
     {% for slug, name in tabs.items() %}
@@ -47,7 +51,7 @@
 
 {% elif tab == 'settings' %}
 {% set editor = can(me, 'reports.ebay.settings') %}
-<p class="text-sm text-slate-500 mb-4 max-w-3xl">Every change adds a new version from its effective date; the old one is kept (who and when). Reports use the version valid on each sale's date, so past months don't change when a price does. A postage rate's weight band and maximum size always come from its latest version: a band set up now also sorts earlier sales.{% if not editor %} Only super admins change these.{% endif %}</p>
+
 
 <section class="rounded-xl bg-white border border-slate-200 p-4 mb-4" data-fee-setting>
   <h2 class="font-semibold mb-1">eBay fee %</h2>
@@ -68,8 +72,7 @@
 </section>
 
 <section class="rounded-xl bg-white border border-slate-200 p-4 mb-4" data-postage-rates>
-  <h2 class="font-semibold mb-1">Postage rates</h2>
-  <p class="text-xs text-slate-500 mb-3">Each eBay order is one parcel: its weight (units × each master product's weight) picks the rate whose band fits, from the minimum (included) up to the maximum (excluded), and whose maximum size fits.</p>
+  <h2 class="flex items-center justify-between gap-2 font-semibold mb-3">Postage rates{% call info("About postage rates") %}Each eBay order is one parcel: its weight (units × each master product's weight) picks the rate whose band fits, from the minimum (included) up to the maximum (excluded), and whose maximum size fits.{% endcall %}</h2>
   {% if band_issues %}<ul class="mb-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs p-3 grid gap-1 list-disc pl-6" data-band-issues>{% for issue in band_issues %}<li>{{ issue }}</li>{% endfor %}</ul>{% endif %}
   {% if latest %}
   <div class="overflow-x-auto -mx-4 sm:mx-0">
@@ -218,7 +221,7 @@
 </section>
 {% endif %}
 <div class="grid gap-1 text-xs text-slate-500 mb-3" data-report-notes>
-  <p>Master products only: eBay sales (UK site) linked to a master product, {{ month.strftime('%B %Y') }}, net of cancellations and refunds, at the price the buyer paid (after any multi-buy or promotion discount). {{ 'Prices, fees, ads and postage include' if vat == 'inc' else 'Prices, fees, ads and postage exclude' }} UK VAT ({{ report.vat_rate|plain }}%); product costs are costs and don't change.</p>
+  <p class="flex items-center gap-1">{{ 'Prices, fees, ads and postage include' if vat == 'inc' else 'Prices, fees, ads and postage exclude' }} UK VAT ({{ report.vat_rate|plain }}%); product costs are costs and don't change.{% call info("About these figures", align="left") %}Master products only: eBay sales (UK site) linked to a master product, {{ month.strftime('%B %Y') }}, net of cancellations and refunds, at the price the buyer paid (after any multi-buy or promotion discount). The figures update as you type. Product costs typed here are for this report only; Save this report keeps them with {{ month.strftime('%B %Y') }}'s report (exports use the saved report). Postage is worked out per order; Change sets it for a product or a price row.{% endcall %}</p>
   {% if report.excluded_lines %}<p data-excluded>{{ report.excluded_lines|num }} unlinked eBay sale{{ 's' if report.excluded_lines != 1 }} ({{ report.excluded_units|num }} unit{{ 's' if report.excluded_units != 1 }}) left out: link their listings on <a href="/ebay?linked=no&status=" class="underline">Products → eBay products</a>.</p>{% endif %}
   {% if report.not_tracked_units %}<p>{{ report.not_tracked_units|num }} unit{{ 's' if report.not_tracked_units != 1 }} on listings marked Not tracked left out.</p>{% endif %}
   {% if not report.fees_available %}<p class="text-amber-800" data-fees-note>eBay's actual fees aren't available yet: the fee % setting ({{ default_fee[0]|plain }}%) is used. Reconnect eBay on Products → eBay products to include actual fees and ad charges.</p>{% endif %}
@@ -327,7 +330,6 @@
   </div>
   {% if costs_editor %}<button class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-9 text-sm hover:bg-emerald-700" data-save-report>Save this report</button>{% endif %}
 </div>
-<p class="text-xs text-slate-500 mt-1">The figures update as you type. Product costs typed here are for this report only; Save this report keeps them with {{ month.strftime('%B %Y') }}'s report (exports use the saved report). Postage is worked out per order; Change sets it for a product or a price row.</p>
 </form>
 
 {% if ads and ads.available and ads.no_sales_entries %}{% set f = report.ad_factor %}

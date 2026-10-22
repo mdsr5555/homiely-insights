@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% from "_macros.html" import sku_heading %}
+{% from "_macros.html" import info, sku_heading %}
 {% from "_icons.html" import icon %}
 {% block title %}Products · Homiely Insights{% endblock %}
 {% block content %}
 {% set editor = can(me, 'products.archive') %}
+{% set tab_info %}Original Amazon listings and inventory. Unlinked listings need a verified Master Product connection.{% endset %}
 {% include "_products_header.html" %}
-<p class="text-sm text-slate-500 mb-4">Original Amazon listings and inventory. Unlinked listings need a verified Master Product connection.</p>
 {# Works without JavaScript (press Enter); with htmx the list updates as you type. #}
 <form method="get" action="/catalogue" class="flex flex-col sm:flex-row sm:items-center gap-3 mb-4"
       hx-get="/catalogue" hx-trigger="input changed delay:300ms from:#q, change from:#ticked, change from:#archived, change from:#fbm, change from:#unlinked, submit"

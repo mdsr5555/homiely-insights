@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import sync_status, sku_image, status_dot, thumb %}
+{% from "_macros.html" import sync_status, sku_image, status_dot, thumb, info %}
 {% from "_icons.html" import icon %}
 {% block content %}
 <div class="flex flex-wrap items-baseline justify-between gap-2 mb-4">
@@ -116,9 +116,8 @@
 <div class="grid gap-6 md:grid-cols-2 mb-2">
   {# ---------------- Top movers ---------------- #}
   <section data-movers="amazon">
-    <h2 class="text-lg font-semibold mb-2">Amazon UK top movers</h2>
+    <h2 class="flex items-center justify-between gap-2 text-lg font-semibold mb-2">Amazon UK top movers{% call info("About top movers") %}Units sold, last {{ movers_days }} days vs the {{ movers_days }} days before{% endcall %}</h2>
     <div class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4">
-      <p class="text-xs text-slate-500 mb-2">Units sold, last {{ movers_days }} days vs the {{ movers_days }} days before</p>
       {% if not rises and not drops %}
       <p class="text-sm text-slate-500">No big changes (SKUs selling fewer than 5 units in both periods are left out).</p>
       {% endif %}
@@ -145,9 +144,8 @@
 
   {# ---------------- eBay top movers: master products linked to eBay ---------------- #}
   <section data-movers="ebay">
-    <h2 class="text-lg font-semibold mb-2">eBay top movers</h2>
+    <h2 class="flex items-center justify-between gap-2 text-lg font-semibold mb-2">eBay top movers{% call info("About eBay top movers") %}Units sold on eBay, last {{ movers_days }} days vs the {{ movers_days }} days before (products linked to eBay){% endcall %}</h2>
     <div class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4">
-      <p class="text-xs text-slate-500 mb-2">Units sold on eBay, last {{ movers_days }} days vs the {{ movers_days }} days before (products linked to eBay)</p>
       {% if ebay_note %}<p class="text-sm text-slate-500">{{ ebay_note }}</p>
       {% elif not ebay_rises and not ebay_drops %}
       <p class="text-sm text-slate-500">No big changes (products selling fewer than 5 units in both periods are left out).</p>
@@ -177,9 +175,8 @@
 <div class="grid gap-6 md:grid-cols-2 mb-2 mt-6">
   {# ---------------- Best sellers ---------------- #}
   <section>
-    <h2 class="text-lg font-semibold mb-2">Best sellers</h2>
+    <h2 class="flex items-center justify-between gap-2 text-lg font-semibold mb-2">Best sellers{% call info("About best sellers") %}Most units sold, last {{ movers_days }} days{% endcall %}</h2>
     <div class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4">
-      <p class="text-xs text-slate-500 mb-2">Most units sold, last {{ movers_days }} days</p>
       {% if best %}
       <ol class="divide-y divide-slate-100">
         {% for sku_id, units in best %}

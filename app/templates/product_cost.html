@@ -3,7 +3,6 @@
 {% block title %}Product cost · Products · Homiely Insights{% endblock %}
 {% block content %}
 {% set input = "w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white" %}
-{% include "_products_header.html" %}
 {# Every amount, weight and rate per kg to 2 decimals; worked out at full precision. #}
 {# Every amount as USD (left) and GBP (right), whatever the order was paid in: its own currency
    as it is (a small "paid in" tag says which), the other at today's ECB rate, display only. #}
@@ -16,8 +15,9 @@
 {% macro breakdown_id(c) %}cost-{{ c.breakdown_key }}{% endmacro %}
 {% macro source(c) %}<a href="/orders/{{ c.order.id }}" class="text-emerald-800 underline">{{ c.order.po_number }}</a> · {% if c.ddp %}<span data-ddp-source>DDP</span>{% else %}<a href="/shipments/{{ c.shipment.id }}" class="text-emerald-800 underline">{{ c.shipment.shipment_number }}</a>{% endif %}{% endmacro %}
 
-<p class="text-sm text-slate-500 mb-2">The landed cost of one unit of each SKU at each destination, worked out from its order and shipment: inventory, commissions, supplier → forwarder and forwarder → destination shipping, miscellaneous charges and the card processing fee ({{ card_fee|plain }}%, suppliers outside the UK only). USD on the left, GBP on the right: "paid in" marks the order's own currency, the other is converted at today's ECB rate. DDP orders: delivery is in the supplier's price, so no shipping. Excluding VAT: the Breakdown shows any VAT paid to the supplier and the cost including it. Read-only: it follows the orders and shipments.</p>
-{% if rate %}<p class="text-xs text-slate-500 mb-4" data-today-rate>Today's rate: {{ rate_text() }}. Display only.</p>{% else %}<p class="text-xs text-slate-500 mb-4" data-today-rate>No ECB rate from the last week yet: only the order's own currency is shown.</p>{% endif %}
+{% set tab_info %}The landed cost of one unit of each SKU at each destination, worked out from its order and shipment: inventory, commissions, supplier → forwarder and forwarder → destination shipping, miscellaneous charges and the card processing fee ({{ card_fee|plain }}%, suppliers outside the UK only). USD on the left, GBP on the right: "paid in" marks the order's own currency, the other is converted at today's ECB rate. DDP orders: delivery is in the supplier's price, so no shipping. Excluding VAT: the Breakdown shows any VAT paid to the supplier and the cost including it. Read-only: it follows the orders and shipments.{% if rate %} Today's rate: {{ rate_text() }}, display only.{% else %} No ECB rate from the last week yet: only the order's own currency is shown.{% endif %}{% endset %}
+{% include "_products_header.html" %}
+
 
 <form method="get" data-auto-filters class="grid gap-2 sm:grid-cols-[minmax(0,1fr)_14rem] mb-2" data-cost-filters>
   <input type="search" name="q" value="{{ v.q }}" placeholder="Search SKU or title" aria-label="Search SKU or title" class="{{ input }}">

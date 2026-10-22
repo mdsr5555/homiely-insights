@@ -33,6 +33,11 @@
   Each follows the VAT toggle and shows the change vs last month; **Breakdown** lists the
   transaction types behind each figure. Migration `0068` adds the table; the first eBay fees sync
   after deploying reads a year back to fill it.
+- **Explanations behind an ⓘ icon, everywhere**: page and section intros, "how this is worked out"
+  notes and long field help no longer sit on the screen; an ⓘ at the end of the title row, tab bar
+  or section heading shows them on hover or click (another click, a click outside or Escape closes
+  it; it fits a phone). Warnings, empty states, live figures and short form hints stay visible.
+  The Products header's "Your products and marketplace connections." line went too.
 
 ## v0.7.0 (22 October 2026)
 

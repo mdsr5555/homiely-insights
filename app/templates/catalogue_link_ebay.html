@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% from "_catalogue_fields.html" import field %}
+{% from "_macros.html" import info %}
 {% block title %}Link eBay | Products{% endblock %}
 {% block content %}
 {% set input="mt-1 w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white" %}
-<a href="/catalogue/{{ p.id }}" class="text-sm text-emerald-800 underline">{{ p.master_sku }}</a><h1 class="text-2xl font-semibold mt-2 mb-1">Link eBay</h1>
-<p class="text-sm text-slate-500 mb-4">Choose the eBay listing (and variation) that sells {{ p.master_sku }}. The link is the same one the eBay products tab shows, and its sales count on Stock. No changes are sent to eBay.</p>
+<a href="/catalogue/{{ p.id }}" class="text-sm text-emerald-800 underline">{{ p.master_sku }}</a><div class="flex items-center justify-between gap-2 mt-2 mb-4"><h1 class="text-2xl font-semibold">Link eBay</h1>{% call info() %}Choose the eBay listing (and variation) that sells {{ p.master_sku }}. The link is the same one the eBay products tab shows, and its sales count on Stock. No changes are sent to eBay.{% endcall %}</div>
 {% if error %}<p role="alert" class="p-3 rounded-lg bg-red-50 text-red-800 mb-4">{{ error }} Nothing was saved.</p>{% endif %}
 <form method="get" data-auto-filters class="mb-3"><input type="hidden" name="provider" value="ebay"><input type="search" name="q" value="{{ q }}" aria-label="Search eBay listings" placeholder="Search item ID, title, SKU or variation (Colour, Pack...)" class="{{ input }}"></form>
 <div data-results><ul class="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100" data-ebay-choices>

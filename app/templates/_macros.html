@@ -255,3 +255,17 @@
   {{ icon('chevron-down', 'w-4 h-4', 'ml-auto text-slate-400 transition-transform group-open:rotate-180') }}
 </summary>
 {%- endmacro %}
+
+
+{# An explanation behind an (i) icon instead of text on the page: shown on hover, focus or a
+   click / tap (another click, a click outside or Escape closes it). Put it in a corner: the end
+   of a page's title row, a section's heading or a toolbar.
+   {% call info("About product costs") %}The landed cost of …{% endcall %}
+   align: which edge of the icon the panel lines up with ("right": it opens leftwards). #}
+{% macro info(label="About this page", align="right") -%}
+{% from "_icons.html" import icon %}
+<span class="info-tip relative inline-flex align-middle shrink-0" data-info>
+  <button type="button" class="info-tip-button inline-flex items-center justify-center w-7 h-7 rounded-full text-slate-400 hover:text-emerald-700 hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500" aria-label="{{ label }}" title="{{ label }}" aria-expanded="false" data-info-button>{{ icon('info', 'w-[18px] h-[18px]') }}</button>
+  <span role="tooltip" class="info-tip-panel absolute top-full mt-1.5 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-lg border border-slate-200 bg-white px-3.5 py-3 text-sm font-normal text-slate-600 text-left leading-relaxed shadow-lg whitespace-normal {{ 'right-0' if align == 'right' else 'left-0' }}" data-info-panel>{{ caller() }}</span>
+</span>
+{%- endmacro %}

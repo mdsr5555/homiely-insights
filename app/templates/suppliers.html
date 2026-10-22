@@ -1,17 +1,20 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
+{% from "_macros.html" import info %}
 {% block title %}Suppliers · Homiely Insights{% endblock %}
 {% block content %}
 {% set editor = can(me, 'suppliers.edit') %}
-<div class="flex flex-wrap items-center justify-between gap-3 mb-1">
+<div class="flex flex-wrap items-center justify-between gap-3 mb-4">
   <h1 class="text-2xl font-semibold">Suppliers</h1>
+  <span class="inline-flex items-center gap-2">
+  {% call info() %}One list of goods suppliers (who make the products) and freight forwarders (who ship them). Ones used by an order or shipment can't be deleted, only deactivated, so old orders keep their details. Tags are managed in one place: <a href="/tags" class="text-emerald-700 underline">Tags</a> (in the menu under your initials).{% endcall %}
   {% if editor %}
   <a href="/suppliers/new{{ '?type=' ~ type if type }}" class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 text-white font-medium px-4 py-2.5 text-sm hover:bg-emerald-700">
     {{ icon('plus', 'w-4 h-4') }} Add supplier
   </a>
   {% endif %}
+  </span>
 </div>
-<p class="text-sm text-slate-500 mb-4">One list of goods suppliers (who make the products) and freight forwarders (who ship them). Ones used by an order or shipment can't be deleted, only deactivated, so old orders keep their details.</p>
 {% if editor and unmatched_countries %}
 <div class="mb-4 rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm" data-unmatched-countries>
   <p class="font-medium">Choose a country for {{ unmatched_countries|length }} supplier{{ 's' if unmatched_countries|length != 1 }}</p>
@@ -116,5 +119,4 @@
   {% endif %}
 </div>
 
-<p class="mt-4 text-sm text-slate-500">Tags are managed in one place: <a href="/tags" class="text-emerald-700 underline">Tags</a> (in the menu under your initials).</p>
 {% endblock %}

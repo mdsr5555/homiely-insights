@@ -1,18 +1,18 @@
 {% extends "base.html" %}
-{% from "_macros.html" import sku_image, order_status_badge, money %}
+{% from "_macros.html" import sku_image, order_status_badge, money, info %}
 {% from "_icons.html" import icon %}
 {% block title %}Orders · Homiely Insights{% endblock %}
 {% block content %}
 {% set editor = can(me, 'orders.create') %}
-<div class="flex flex-wrap items-center justify-between gap-3 mb-1">
-  <h1 class="text-2xl font-semibold">Orders</h1>
+<div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+  <div class="flex items-center gap-1.5"><h1 class="text-2xl font-semibold">Orders</h1>
+  {% call info("About orders", align="left") %}Purchase orders to our goods suppliers, by status: Finding supplier → In production → Ready for shipment → Completed, then Cancelled; newest first within each. Units on in-production and ready orders that aren't on a shipment yet count as <strong class="font-medium">Production</strong> on the Stock tab.{% endcall %}</div>
   {% if editor %}
   <a href="/orders/new" class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 text-white font-medium px-4 py-2.5 text-sm hover:bg-emerald-700">
     {{ icon('plus', 'w-4 h-4') }} New order
   </a>
   {% endif %}
 </div>
-<p class="text-sm text-slate-500 mb-4">Purchase orders to our goods suppliers, newest first: Finding supplier → In production → Ready for shipment → Completed. Units on in-production and ready orders that aren't on a shipment yet count as <strong class="font-medium">Production</strong> on the Stock tab.</p>
 
 {# Works without JavaScript (press Enter); with htmx the list updates as you type. #}
 <form method="get" action="/orders" role="search" class="flex flex-wrap items-center gap-2 mb-3"

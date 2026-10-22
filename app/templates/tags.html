@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
+{% from "_macros.html" import info %}
 {% block title %}Tags · Homiely Insights{% endblock %}
 {% block content %}
 {% set editor = can(me, 'tags.edit') %}
-<h1 class="text-2xl font-semibold mb-1">Tags</h1>
-<p class="text-sm text-slate-500 mb-4">One list of tags for goods suppliers and freight forwarders (and more things later), usually the products they make or handle. Tag something on its own form; here you see what uses each tag{% if editor %}, add tags and change their name or colour{% endif %}{% if can(me, 'tags.delete') %}, or delete one (it's taken off everything, which stays){% endif %}.</p>
+<div class="flex items-center justify-between gap-2 mb-4"><h1 class="text-2xl font-semibold">Tags</h1>{% call info() %}One list of tags for goods suppliers and freight forwarders (and more things later), usually the products they make or handle. Tag something on its own form; here you see what uses each tag{% if editor %}, add tags and change their name or colour{% endif %}{% if can(me, 'tags.delete') %}, or delete one (it's taken off everything, which stays){% endif %}.{% endcall %}</div>
 
 {% if editor %}
 <form method="post" action="/tags" class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4 mb-4 grid gap-3 sm:grid-cols-[1fr_auto_auto] sm:items-end" data-new-tag>

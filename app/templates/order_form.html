@@ -4,18 +4,17 @@
 {% from "_carton_types.html" import type_row, mix_row %}
 {% from "_dates.html" import date_input %}
 {% from "_icons.html" import icon %}
+{% from "_macros.html" import info %}
 {% block title %}{{ ('Move to production: ' if mode == 'submit' else 'Edit ') ~ order.po_number }} · Homiely Insights{% endblock %}
 {% block content %}
 {% set input = "mt-1 w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white" %}
 {% set small = "mt-0.5 w-full min-w-0 rounded-lg border border-slate-300 px-2 py-1.5 text-base sm:text-sm bg-white tabular-nums" %}
 
 <a href="/orders/{{ order.id }}" class="text-sm text-slate-500 hover:underline">← {{ order.po_number }}</a>
-<h1 class="text-2xl font-semibold mt-2 mb-1">{{ ('Move to production: ' if mode == 'submit' else 'Edit ') ~ order.po_number }}</h1>
+<div class="flex items-center gap-1.5 mt-2 mb-1"><h1 class="text-2xl font-semibold">{{ ('Move to production: ' if mode == 'submit' else 'Edit ') ~ order.po_number }}</h1>
+{% call info("About this form", align="left") %}{% if mode == 'submit' %}Fill in the supplier, prices, payments and packing details, then <strong class="font-medium">Submit order</strong> to move it to In production. Each line shows its target unit price (USD) under the price, for comparison.{% else %}Change the order's details. Its status only changes with the buttons on the order page.{% endif %}{% endcall %}</div>
 {% if locked %}<div class="mb-4 rounded-lg px-4 py-3 text-sm bg-slate-50 text-slate-700 border border-slate-200">This order has been submitted, so its supplier, currency, incoterm, unit prices, fees, deposit and payment dates are read-only for you (admins can change them). You can still change units, packing, the split, delivery destinations, dates, notes and files.</div>{% endif %}
-<p class="text-sm text-slate-500 mb-4">
-  {% if mode == 'submit' %}Fill in the supplier, prices, payments and packing details, then <strong class="font-medium">Submit order</strong> to move it to In production.{% if order.target_date %} Target date: {{ order.target_date|shortdate }}.{% endif %} Each line shows its target unit price (USD) under the price, for comparison.
-  {% else %}Change the order's details. Its status only changes with the buttons on the order page.{% endif %}
-</p>
+{% if mode == 'submit' and order.target_date %}<p class="text-sm text-slate-500 mb-4">Target date: {{ order.target_date|shortdate }}.</p>{% else %}<div class="mb-4"></div>{% endif %}
 
 {% if error %}<div class="mb-4 rounded-lg px-4 py-3 text-sm bg-red-50 text-red-800 border border-red-200" role="alert">{{ error }} Nothing was saved{% if request.method == 'POST' %}; if you chose files, please choose them again{% endif %}.</div>{% endif %}
 
@@ -200,8 +199,7 @@
     {# DDP: where the supplier delivers. Its own fieldset, so inventory managers can still change
        it when the commercial terms are locked; disabled (not checked or sent) unless DDP. #}
     <fieldset id="ddp-destinations" class="grid gap-2 min-w-0" {{ 'hidden disabled' if h.incoterm != 'DDP' }}>
-      <legend class="text-sm font-medium text-slate-700">Delivery destinations</legend>
-      <p class="text-xs text-slate-500">With DDP the supplier delivers, so there are no shipments to create. Add the carton details (as on shipments: size, gross weight, units per carton, number of cartons), then each place it delivers to and the cartons it takes. Amazon destinations need their FBA shipment ID; Private UK starts with our address from the company profile. Once the order is ready for shipment the units count as Transit until each destination is received.</p>
+      <legend class="text-sm font-medium text-slate-700 flex items-center gap-1">Delivery destinations {% call info("About delivery destinations", align="left") %}With DDP the supplier delivers, so there are no shipments to create. Add the carton details (as on shipments: size, gross weight, units per carton, number of cartons), then each place it delivers to and the cartons it takes. Amazon destinations need their FBA shipment ID; Private UK starts with our address from the company profile. Once the order is ready for shipment the units count as Transit until each destination is received. SKUs added to the lines just now appear here once the order is saved. A new destination starts with the units not yet on the rows above it.{% endcall %}</legend>
       {# Shipping details for the DDP Supplier Agreement (its checklist asks for them; the
          shipping date is also the dispatch date asked for when it's marked ready). #}
       <div class="rounded-lg border border-slate-200 p-3 grid gap-3 sm:grid-cols-2 min-w-0" data-ddp-shipping>
@@ -248,7 +246,6 @@
       <p class="text-sm tabular-nums" id="ddp-allocation" aria-live="polite"></p>
       <div><button type="button" id="add-ddp" class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm text-emerald-700 hover:bg-emerald-50">{{ icon('plus', 'w-4 h-4') }} Add destination</button></div>
       <p id="ddp-limit" class="text-xs text-red-700 font-medium" aria-live="polite"></p>
-      <p class="text-xs text-slate-500">SKUs added to the lines just now appear here once the order is saved. A new destination starts with the units not yet on the rows above it.</p>
     </fieldset>
     <label class="block min-w-0"><span class="text-sm text-slate-600">Customisation</span>
       <textarea name="customisation" rows="3" maxlength="5000" class="{{ input }}" placeholder="Logo, flyer or insert, custom packaging…">{{ h.customisation }}</textarea></label>

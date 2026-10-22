@@ -1,18 +1,18 @@
 {% extends "base.html" %}
-{% from "_macros.html" import sku_image, shipment_status_badge %}
+{% from "_macros.html" import sku_image, shipment_status_badge, info %}
 {% from "_icons.html" import icon %}
 {% block title %}Shipments · Homiely Insights{% endblock %}
 {% block content %}
 {% set editor = can(me, 'shipments.edit') %}
-<div class="flex flex-wrap items-center justify-between gap-3 mb-1">
-  <h1 class="text-2xl font-semibold">Shipments</h1>
+<div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+  <div class="flex items-center gap-1.5"><h1 class="text-2xl font-semibold">Shipments</h1>
+  {% call info("About shipments", align="left") %}Goods on their way from suppliers to Amazon UK, Amazon FR or our storage unit, by status: Booked → In transit → Delivered → Received, then Cancelled; newest first within each. Units to our storage unit (Private UK) count as <strong class="font-medium">Transit</strong> on the Stock tab until received; Amazon-bound units are in Amazon's own <strong class="font-medium">Inbound</strong>.{% endcall %}</div>
   {% if editor %}
   <a href="/shipments/new" class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 text-white font-medium px-4 py-2.5 text-sm hover:bg-emerald-700">
     {{ icon('plus', 'w-4 h-4') }} New shipment
   </a>
   {% endif %}
 </div>
-<p class="text-sm text-slate-500 mb-4">Goods on their way from suppliers to Amazon UK, Amazon FR or our storage unit; ones on the way first. Units to our storage unit (Private UK) count as <strong class="font-medium">Transit</strong> on the Stock tab until received; Amazon-bound units are in Amazon's own <strong class="font-medium">Inbound</strong>.</p>
 
 {# Works without JavaScript (press Enter); with htmx the list updates as you type. #}
 <form method="get" action="/shipments" role="search" class="flex flex-wrap items-center gap-2 mb-3"
