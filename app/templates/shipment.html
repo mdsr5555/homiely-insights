@@ -2,6 +2,56 @@
 {% from "_macros.html" import sku_image, shipment_status_badge, activity_timeline %}
 {% from "_icons.html" import icon %}
 {% from "_internal_notes.html" import internal_notes %}
+{% from "_dates.html" import date_input %}
+{% set reversal = "Its receipt is reversed: units it added to storage are taken back out (with reversing entries, the history stays) and count in Transit again. The order's status doesn't change." %}
+
+{# A status dropdown's option: saves at once, or asks first (status_select.js): Received opens
+   its received-units form, Cancelled and moving back a small confirmation. #}
+{% macro status_option(value, label, current, subject, receive_dialog, reverses, cancel_text="") %}
+  {% if value == current %}<option value="{{ value }}" selected>{{ label }}</option>
+  {% elif value == 'received' %}<option value="{{ value }}" data-dialog="{{ receive_dialog }}">{{ label }}</option>
+  {% elif value == 'cancelled' %}<option value="{{ value }}" data-confirm-title="Cancel {{ subject }}?" data-confirm-ok="Yes, cancel it"
+      data-confirm-text="{{ cancel_text }}{{ (' Received destinations: ' ~ reversal) if reverses }}">{{ label }}</option>
+  {% elif is_backwards(current, value) %}<option value="{{ value }}" data-confirm-title="Move {{ subject }} back to {{ label }}?" data-confirm-ok="Move back"
+      data-confirm-text="{{ status_labels[current] }} → {{ label }}.{{ (' ' ~ reversal) if reverses }}">{{ label }}</option>
+  {% else %}<option value="{{ value }}">{{ label }}</option>{% endif %}
+{% endmacro %}
+
+{% macro saved(control) %}{% if saved_status == control %}<span data-saved role="status" class="text-xs font-medium text-emerald-700">Saved</span>{% endif %}{% endmacro %}
+
+{# The received-units form (a dialog): every line of these destinations, filled in with the
+   units shipped. #}
+{% macro receive_dialog(id, action, legs, title) %}
+<dialog id="{{ id }}" class="rounded-xl p-0 w-[min(36rem,calc(100vw-2rem))] backdrop:bg-slate-900/40" data-receive-dialog>
+  <form method="post" action="{{ action }}" data-receive-form class="p-4 grid gap-3">
+    <input type="hidden" name="form_token" value="{{ form_token() }}">
+    <h2 class="text-lg font-semibold">{{ title }}</h2>
+    <p class="text-sm text-slate-600">Enter the units that actually arrived (filled in with the units shipped).{% if legs|selectattr('destination', 'equalto', 'private_uk')|list %} Private UK units are added to the storage unit's stock.{% endif %}</p>
+    {% for leg in legs %}
+    <div class="min-w-0">
+      {% if legs|length > 1 %}<h3 class="text-sm font-medium text-slate-700">{{ leg.destination_label }}</h3>{% endif %}
+      <ul class="divide-y divide-slate-100">
+        {% for line in leg.lines %}
+        <li class="flex items-center gap-3 py-2">
+          <div class="min-w-0 flex-1"><span class="font-mono text-sm break-all">{{ line.display_sku }}</span>
+            <span class="block text-xs text-slate-500 tabular-nums">{{ line.units|num }} shipped</span></div>
+          <input type="hidden" name="line_id" value="{{ line.id }}">
+          <label class="w-24 shrink-0"><span class="sr-only">Units of {{ line.display_sku }} received</span>
+            <input name="received" value="{{ line.units }}" type="number" min="0" step="1" inputmode="numeric" required data-shipped="{{ line.units }}"
+                   class="w-full rounded-lg border border-slate-300 px-2 text-right tabular-nums text-base sm:text-sm bg-white data-[short]:border-red-400 data-[short]:bg-red-50"></label>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endfor %}
+    <p class="text-sm text-red-700 font-medium" data-shortfall aria-live="polite"></p>
+    <div class="flex justify-end gap-2">
+      <button type="button" data-close class="rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700 hover:bg-slate-50">Cancel</button>
+      <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 py-2 text-sm hover:bg-emerald-700">Mark received</button>
+    </div>
+  </form>
+</dialog>
+{% endmacro %}
 {% block title %}{{ s.shipment_number }} · Homiely Insights{% endblock %}
 {% block content %}
 {% set note, overdue = arrival %}
@@ -11,17 +61,23 @@
 
 <div class="flex flex-wrap items-center gap-x-3 gap-y-2 mt-2 mb-1">
   <h1 class="text-2xl font-semibold font-mono">{{ s.shipment_number }}</h1>
-  {{ shipment_status_badge(s) }}
+  {% if can_edit and shipment_choices|length > 1 %}
+  <form method="post" action="/shipments/{{ s.id }}/status" class="flex items-center gap-2" data-shipment-status>
+    <label class="sr-only" for="shipment-status">Status of {{ s.shipment_number }}</label>
+    <select id="shipment-status" name="status" data-status-select class="h-9 rounded-full border border-slate-300 bg-white pl-3 pr-8 text-sm font-medium">
+      {% set reverses = any_direction and s.received_legs > 0 %}
+      {% for value, label in shipment_choices.items() %}{{ status_option(value, label, s.status, s.shipment_number, 'receive-shipment', reverses,
+          "Its units go back to " ~ s.order.po_number ~ " as not shipped.") }}{% endfor %}
+    </select>
+    <noscript><button class="rounded-lg border border-slate-300 px-3 py-1.5 text-sm">Save</button></noscript>
+    {{ saved('shipment') }}
+  </form>
+  {% else %}{{ shipment_status_badge(s) }}{% endif %}
   {% if s.legs|length > 1 and not s.cancelled %}<span class="text-sm text-slate-600">{{ s.progress_label }}</span>{% endif %}
   {% if s.in_transit %}<span class="text-sm {{ 'text-red-700 font-semibold' if overdue else 'text-slate-600' }}">{{ note }}</span>{% endif %}
   <div class="ml-auto flex flex-wrap gap-2">
     {% if can_edit and not s.cancelled %}
     <a href="/shipments/{{ s.id }}/edit" class="{{ button }} border border-slate-300 hover:bg-slate-50">{{ icon('pencil', 'w-4 h-4') }} Edit</a>
-    {% endif %}
-    {% if can_cancel and not s.cancelled and s.received_legs == 0 %}
-    <form method="post" action="/shipments/{{ s.id }}/cancel" onsubmit="return confirm('Cancel {{ s.shipment_number }}? Its units go back to the order as not shipped.')">
-      <button class="{{ button }} border border-red-300 text-red-700 hover:bg-red-50">Cancel shipment</button>
-    </form>
     {% endif %}
     {% if can_delete %}
     <button type="button" data-open="delete-dialog" class="{{ button }} border border-red-300 text-red-700 hover:bg-red-50" title="Delete shipment">{{ icon('trash', 'w-4 h-4') }}<span class="sr-only">Delete shipment</span></button>
@@ -76,17 +132,21 @@
     <h2 class="text-lg font-semibold">{{ leg.destination_label }}</h2>
     <span class="rounded-full px-2 py-0.5 text-[11px] font-medium {{ 'bg-emerald-100 text-emerald-800' if leg.status == 'received' else 'bg-sky-100 text-sky-800' }}">{{ leg.status_label }}</span>
     {% if leg.in_transit %}<span class="text-sm {{ 'text-red-700 font-semibold' if leg_overdue else 'text-slate-600' }}">{{ leg_note }}</span>{% endif %}
-    {% if can_edit and leg.in_transit %}
-    <form method="post" action="/shipments/{{ s.id }}/legs/{{ leg.id }}/status" class="ml-auto flex items-center gap-2">
-      <label class="sr-only" for="leg-status-{{ leg.id }}">Status</label>
-      <select id="leg-status-{{ leg.id }}" name="status" class="rounded-lg border border-slate-300 px-3 text-base sm:text-sm bg-white">
-        {% for value, label in leg_statuses.items() %}<option value="{{ value }}" {{ 'selected' if value == leg.status }}>{{ label }}</option>{% endfor %}
+    {% if can_edit and not s.cancelled and s.legs|length > 1 and leg_choices[leg.id]|length > 1 %}
+    <form method="post" action="/shipments/{{ s.id }}/legs/{{ leg.id }}/status" class="ml-auto flex items-center gap-2" data-leg-status>
+      <label class="sr-only" for="leg-status-{{ leg.id }}">Status of {{ leg.destination_label }}</label>
+      <select id="leg-status-{{ leg.id }}" name="status" data-status-select class="h-9 rounded-lg border border-slate-300 px-3 text-base sm:text-sm bg-white">
+        {% for value, label in leg_choices[leg.id].items() %}{{ status_option(value, label, leg.status, s.shipment_number ~ " " ~ leg.destination_label, 'receive-leg-' ~ leg.id, leg.status == 'received') }}{% endfor %}
       </select>
-      <button class="rounded-lg border border-slate-300 px-3 text-sm hover:bg-slate-50">Change status</button>
+      <noscript><button class="rounded-lg border border-slate-300 px-3 py-1.5 text-sm">Save</button></noscript>
+      {{ saved('leg-' ~ leg.id) }}
     </form>
     {% endif %}
   </div>
 
+  {% if leg.receipt_reversed_at and leg.status != 'received' %}
+  <p class="mb-3 rounded-lg px-3 py-2 text-sm bg-amber-50 text-amber-900 border border-amber-200" data-receipt-reversed>Receipt reversed on {{ leg.receipt_reversed_at|localtime }}: its units count in Transit again until it's received again.</p>
+  {% endif %}
   {% if leg.needs_fba_id %}
   <div class="mb-3 flex items-start gap-2 rounded-lg px-3 py-2 text-sm bg-amber-50 text-amber-900 border border-amber-200">
     {{ icon('alert', 'w-4 h-4 mt-0.5') }}
@@ -143,12 +203,8 @@
     </div>
   </div>
 
-  {# Contents, and receiving #}
-  {% set receiving = can_edit and leg.in_transit %}
+  {# Contents (receiving: the status dropdown's Received opens its received-units form) #}
   <h3 class="text-sm font-medium text-slate-600 mt-3 mb-1">Contents</h3>
-  {% if receiving %}<form method="post" action="/shipments/{{ s.id }}/legs/{{ leg.id }}/receive" data-receive-form
-        onsubmit="return confirm('Mark {{ leg.destination_label }} received with these units?{{ ' They will be added to storage.' if leg.destination == 'private_uk' }}')">{% endif %}
-  {% if receiving %}<input type="hidden" name="form_token" value="{{ form_token() }}">{% endif %}
   <ul class="divide-y divide-slate-100">
     {% for line in leg.lines %}
     <li class="flex items-center gap-3 py-2">
@@ -163,25 +219,18 @@
         <div class="{{ 'text-red-700 font-medium' if line.shortfall else 'text-emerald-700' }}">{{ line.received_units|num }} received{% if line.shortfall %} ({{ line.shortfall|num }} short){% endif %}</div>
         {% endif %}
       </div>
-      {% if receiving %}
-      <input type="hidden" name="line_id" value="{{ line.id }}">
-      <label class="w-24 shrink-0"><span class="sr-only">Units of {{ line.display_sku }} received</span>
-        <input name="received" value="{{ line.units }}" type="number" min="0" step="1" inputmode="numeric" required data-shipped="{{ line.units }}"
-               class="w-full rounded-lg border border-slate-300 px-2 text-right tabular-nums text-base sm:text-sm bg-white data-[short]:border-red-400 data-[short]:bg-red-50"></label>
-      {% endif %}
     </li>
     {% endfor %}
   </ul>
-  {% if receiving %}
-    <div class="mt-3 flex flex-wrap items-center gap-3">
-      <p class="text-sm text-red-700 font-medium" data-shortfall aria-live="polite"></p>
-      <button class="ml-auto rounded-lg bg-emerald-600 text-white font-medium px-4 py-2 text-sm hover:bg-emerald-700">Mark received</button>
-    </div>
-    <p class="text-xs text-slate-500 mt-1">Enter the units that actually arrived (filled in with the units shipped).{% if leg.destination == 'private_uk' %} They're added to the storage unit's stock.{% endif %}</p>
-  </form>
-  {% endif %}
 </section>
+{% if can_receive and not s.cancelled and leg.status != 'received' and s.legs|length > 1 %}
+{{ receive_dialog('receive-leg-' ~ leg.id, '/shipments/' ~ s.id ~ '/legs/' ~ leg.id ~ '/receive', [leg], 'Mark ' ~ leg.destination_label ~ ' received') }}
+{% endif %}
 {% endfor %}
+{% set unreceived = s.legs|rejectattr('status', 'equalto', 'received')|list %}
+{% if can_receive and not s.cancelled and unreceived %}
+{{ receive_dialog('receive-shipment', '/shipments/' ~ s.id ~ '/receive', unreceived, 'Mark ' ~ s.shipment_number ~ ' received') }}
+{% endif %}
 
 <section id="freight" class="rounded-xl bg-white border border-slate-200 p-4 mb-4 grid gap-3">
   <h2 class="font-semibold">Freight costs (USD)</h2>
@@ -257,6 +306,38 @@
 </dialog>
 {% endif %}
 
+{% if complete_prompt %}
+<dialog data-prompt id="complete-prompt" class="rounded-xl p-0 w-[min(30rem,calc(100vw-2rem))] backdrop:bg-slate-900/40">
+  <form method="post" action="/orders/{{ s.order.id }}/complete" class="p-4 grid gap-3">
+    <h2 class="text-lg font-semibold">All units of {{ s.order.po_number }} are now on shipments.</h2>
+    <p class="text-sm text-slate-600">Mark the order as Completed?</p>
+    {% if s.order.balance_paid_date is none %}
+    <input type="hidden" name="needs_balance_paid" value="1">
+    <label class="block"><span class="text-sm text-slate-600">Balance paid on <span class="text-red-600" aria-hidden="true">*</span></span>
+      {{ date_input("balance_paid_date", "", "mt-1 w-full rounded-lg border border-slate-300 px-3 text-base sm:text-sm bg-white", required=true, attrs="data-balance-paid") }}
+      <span class="block text-xs text-slate-500 mt-1">Required to complete it: the order doesn't have one yet.</span></label>
+    {% endif %}
+    <div class="flex justify-end gap-2">
+      <button type="button" data-close class="rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700 hover:bg-slate-50">Not now</button>
+      <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 py-2 text-sm hover:bg-emerald-700">Mark completed</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+{% if transit_prompt %}
+<dialog data-prompt id="transit-prompt" class="rounded-xl p-0 w-[min(30rem,calc(100vw-2rem))] backdrop:bg-slate-900/40">
+  <form method="post" action="/shipments/{{ s.id }}/in-transit" class="p-4 grid gap-3">
+    <h2 class="text-lg font-semibold">Freight is paid.</h2>
+    <p class="text-sm text-slate-600">Change status from Booked to In transit?{% if s.legs|length > 1 %} Every destination that's Booked moves to In transit.{% endif %}</p>
+    <div class="flex justify-end gap-2">
+      <button type="button" data-close class="rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700 hover:bg-slate-50">Not now</button>
+      <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 py-2 text-sm hover:bg-emerald-700">Yes, in transit</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+
+{% include "_status_confirm.html" %}
 <script>
 (function () {
   document.querySelectorAll("[data-receive-form]").forEach((form) => {

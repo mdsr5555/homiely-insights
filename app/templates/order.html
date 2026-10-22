@@ -16,7 +16,15 @@
 <div class="flex flex-wrap items-center gap-x-3 gap-y-2 mt-2 mb-1">
   <h1 class="text-2xl font-semibold font-mono">{{ order.po_number }}</h1>
   {{ order_status_badge(order) }}
-  {% if order.is_test %}<span class="rounded-full bg-fuchsia-100 text-fuchsia-800 border border-fuchsia-300 px-2 py-0.5 text-xs font-bold tracking-wide" title="Moved on with Override for testing: left out of Stock, Production, Transit, forecasts and the Overview">TEST</span>{% endif %}
+  {% if reversed_receipts %}
+<div class="mb-4 rounded-lg px-4 py-3 text-sm bg-amber-50 text-amber-900 border border-amber-200" data-receipt-reversed>
+  <strong class="font-semibold">A receipt was reversed.</strong>
+  {% for leg in reversed_receipts %}<a href="/shipments/{{ leg.shipment.id }}#leg-{{ leg.id }}" class="underline font-mono">{{ leg.shipment.shipment_number }}</a> {{ leg.destination_label }} ({{ leg.status_label|lower }}){{ ', ' if not loop.last }}{% endfor %}
+  was received, then moved back by a super admin; its units count in Transit again. The order's status wasn't changed{% if order.status == 'completed' %}: it's still Completed{% endif %}.
+</div>
+{% endif %}
+
+{% if order.is_test %}<span class="rounded-full bg-fuchsia-100 text-fuchsia-800 border border-fuchsia-300 px-2 py-0.5 text-xs font-bold tracking-wide" title="Moved on with Override for testing: left out of Stock, Production, Transit, forecasts and the Overview">TEST</span>{% endif %}
   {% if order.status in ('in_production', 'ready_for_shipment') and order.shipped_units %}<span class="text-sm text-slate-600 tabular-nums">{{ order.shipped_units|num }} / {{ order.total_units|num }} on shipments</span>{% endif %}
   {# Stage actions: each asks for confirmation and is logged in the activity log. #}
   <div class="ml-auto flex flex-wrap gap-2">
@@ -56,8 +64,28 @@
       <button class="{{ button }} border border-red-300 text-red-700 hover:bg-red-50">Cancel order</button>
     </form>
     {% endif %}
-    {% if can_change_status %}
-    <button type="button" data-open="status-dialog" class="{{ button }} border border-slate-300 hover:bg-slate-50">Change status</button>
+    {% if can_change_status and status_choices|length > 1 %}
+    {# Saves as soon as a status is chosen; Completed, Cancelled and moving back ask first. #}
+    <form method="post" action="/orders/{{ order.id }}/status" class="flex items-center gap-2" data-order-status>
+      <label class="sr-only" for="order-status">Status of {{ order.po_number }}</label>
+      <select id="order-status" name="status" data-status-select class="h-10 rounded-lg border border-slate-300 bg-white px-3 text-base sm:text-sm">
+        {% for value, label in status_choices.items() %}
+        {% if value == order.status %}<option value="{{ value }}" selected>{{ label }}</option>
+        {% elif value == 'completed' %}<option value="{{ value }}" data-confirm-title="Mark {{ order.po_number }} as Completed?" data-confirm-ok="Mark completed"
+            data-confirm-text="{{ order.status_label }} → Completed. Nothing on the order is removed, and the change is kept in the activity log.">{{ label }}</option>
+        {% elif value == 'cancelled' %}<option value="{{ value }}" data-confirm-title="Cancel {{ order.po_number }}?" data-confirm-ok="Yes, cancel it"
+            data-confirm-text="{{ order.status_label }} → Cancelled. Nothing on the order is removed, and the change is kept in the activity log.">{{ label }}</option>
+        {% elif is_backwards(order.status, value) %}<option value="{{ value }}" data-confirm-title="Move {{ order.po_number }} back to {{ label }}?" data-confirm-ok="Move back"
+            data-confirm-text="{{ order.status_label }} → {{ label }}. Nothing on the order is removed, and the change is kept in the activity log.">{{ label }}</option>
+        {% else %}<option value="{{ value }}">{{ label }}</option>{% endif %}
+        {% endfor %}
+      </select>
+      <noscript><button class="{{ button }} border border-slate-300">Save</button></noscript>
+      {% if saved_status %}<span data-saved role="status" class="text-xs font-medium text-emerald-700">Saved</span>{% endif %}
+    </form>
+    {% if can_override %}
+    <button type="button" data-open="status-dialog" class="{{ button }} border border-fuchsia-200 text-fuchsia-800 hover:bg-fuchsia-50">Override for testing…</button>
+    {% endif %}
     {% endif %}
     {% if can_delete %}
     <button type="button" data-open="delete-dialog" class="{{ button }} border border-red-300 text-red-700 hover:bg-red-50" title="Delete order">{{ icon('trash', 'w-4 h-4') }}<span class="sr-only">Delete order</span></button>
@@ -69,6 +97,14 @@
   {% else %}Finding a supplier{% endif %}
   {% if order.assignee %} · assigned to <strong class="font-medium">{{ order.assignee.name or order.assignee.email }}</strong>{% endif %}
 </p>
+
+{% if reversed_receipts %}
+<div class="mb-4 rounded-lg px-4 py-3 text-sm bg-amber-50 text-amber-900 border border-amber-200" data-receipt-reversed>
+  <strong class="font-semibold">A receipt was reversed.</strong>
+  {% for leg in reversed_receipts %}<a href="/shipments/{{ leg.shipment.id }}#leg-{{ leg.id }}" class="underline font-mono">{{ leg.shipment.shipment_number }}</a> {{ leg.destination_label }} ({{ leg.status_label|lower }}){{ ', ' if not loop.last }}{% endfor %}
+  was received, then moved back by a super admin; its units count in Transit again. The order's status wasn't changed{% if order.status == 'completed' %}: it's still Completed{% endif %}.
+</div>
+{% endif %}
 
 {% if order.is_test %}
 <div class="mb-4 rounded-lg px-4 py-3 text-sm bg-fuchsia-50 text-fuchsia-900 border border-fuchsia-200">
@@ -540,7 +576,7 @@
   </form>
 </dialog>
 {% endif %}
-{% if can_change_status %}
+{% if can_change_status and can_override %}
 <dialog id="status-dialog" class="{{ dialog }}">
   <form method="post" action="/orders/{{ order.id }}/status" class="p-4 grid gap-3">
     <h2 class="text-lg font-semibold">Change the status of {{ order.po_number }}</h2>
@@ -587,6 +623,7 @@
   </form>
 </dialog>
 {% endif %}
+{% include "_status_confirm.html" %}
 <script>
 (function () {
   document.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => document.getElementById(b.dataset.open).showModal()));
