@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## v0.7.0 (22 October 2026)
+
+From v0.6.1: database 0051 -> 0067 (docs/RELEASE-v0.7.0.md). Rehearsed on dev with production's data
+on 22 October: every order and shipment total unchanged.
 
 - **Shipment and order status: one dropdown** (no Change status button). Simple changes save at
   once ("Saved"); Received (with the received-units form), Completed, Cancelled and any move back
