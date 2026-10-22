@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Fix: draft master products couldn't be saved** ("Choose a valid product status. Nothing was
+  saved."): older products created as drafts (e.g. GE-10M-BK-N40-S1) now save from Edit Product
+  and keep their status.
+
 ## v0.7.0 (22 October 2026)
 
 From v0.6.1: database 0051 -> 0067 (docs/RELEASE-v0.7.0.md). Rehearsed on dev with production's data
