@@ -409,7 +409,7 @@ def test_inventory_sync_checks_fba_legs_with_amazon(logged_in, db, monkeypatch):
     assert amazon.parse_inbound_shipments({"ShipmentData": [{"ShipmentId": "FBA1", "ShipmentStatus": "SHIPPED"}]}) == {"FBA1": "SHIPPED"}
 
 
-def test_receiving_adds_private_uk_units_to_storage_and_suggests_completing(logged_in, db):
+def test_receiving_adds_private_uk_units_to_storage_and_suggests_completing(logged_in, as_manager, db):
     order, orange, orange_fr = big_order(db)
     tick(db, orange)
     uk = create(logged_in, order, {orange: 60, orange_fr: 40}, fba_shipment_id=FBA_ID)
@@ -429,8 +429,9 @@ def test_receiving_adds_private_uk_units_to_storage_and_suggests_completing(logg
     assert re.search(r'leading-tight">Storage</div>\s*<div class="[^"]*">38</div>', html)
     assert ">0</div>" in html.split(f'href="/shipments?sku_id={orange.id}&amp;open=1"')[1].split("</a>")[0]
 
-    # A received leg can't change status, and can't be received twice.
-    set_leg(logged_in, db, private, "in_transit")
+    # A received leg can't change status (only super admins: test_shipment_status_dropdowns), and
+    # can't be received twice.
+    set_leg(as_manager, db, private, "in_transit")
     assert legs_of(db, private)[0].status == "received"
     assert "already been received" in unescape(receive(logged_in, db, private, [40]).text)
 

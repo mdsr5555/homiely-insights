@@ -46,11 +46,11 @@ def test_super_admin_can_move_an_order_to_any_status(logged_in, as_admin, db):
     assert order.supplier_id == supplier.id and order.currency == "USD" and order.lines[0].unit_price == 2
     # Admins can change it too, but only forwards (or to Cancelled).
     page = as_admin.get(f"/orders/{order.id}").text
-    options = page.split('id="status-dialog"')[1].split("</select>")[0]
+    options = page.split('id="order-status"')[1].split("</select>")[0]
     assert 'value="in_production"' in options and 'value="cancelled"' in options
     as_admin.post(f"/orders/{order.id}/status", data={"status": "in_production"})
     assert fresh(db, order.id).status == "in_production"
-    options = as_admin.get(f"/orders/{order.id}").text.split('id="status-dialog"')[1].split("</select>")[0]
+    options = as_admin.get(f"/orders/{order.id}").text.split('id="order-status"')[1].split("</select>")[0]
     assert 'value="finding_supplier"' not in options and 'value="completed"' in options
     assert as_admin.post(f"/orders/{order.id}/status", data={"status": "finding_supplier"}).status_code == 403
     assert fresh(db, order.id).status == "in_production"
