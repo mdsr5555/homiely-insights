@@ -1224,6 +1224,10 @@ class ShipmentLeg(Base):
     eta: Mapped[dt.date | None] = mapped_column(Date)
     status: Mapped[str] = mapped_column(String(20), default="booked", server_default="booked")
     received_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    # A super admin moved it back from Received (its storage units reversed): it counts in
+    # Transit again, even on a completed order, and the order page notes it. Cleared when it's
+    # received again.
+    receipt_reversed_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
 
     shipment: Mapped[Shipment] = relationship(back_populates="legs")
     lines: Mapped[list["ShipmentLine"]] = relationship(
