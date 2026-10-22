@@ -427,8 +427,13 @@ def landed(db) -> list[str]:
     lines = [f"Landed costs: {len(rows)} (SKU per destination per shipment), {len(complete)} complete, "
              f"{len(rows) - len(complete)} incomplete"]
     missing = defaultdict(int)
-    for c in sorted(rows, key=lambda c: (c.shipment.shipment_number, c.leg.destination, c.sku.display_sku)):
-        where = f"  {c.shipment.shipment_number} ({c.order.po_number}) -> {c.leg.destination_label}: {c.sku.display_sku}"
+
+    def source(c):  # a shipment, or (DDP orders: the supplier delivers) the order itself
+        shipment = getattr(c, "shipment", None)
+        return shipment.shipment_number if shipment is not None else f"DDP {c.order.po_number}"
+
+    for c in sorted(rows, key=lambda c: (source(c), c.leg.destination, c.sku.display_sku)):
+        where = f"  {source(c)} ({c.order.po_number}) -> {c.leg.destination_label}: {c.sku.display_sku}"
         if c.total is None:
             lines.append(f"{where}: INCOMPLETE, missing {', '.join(c.missing)}")
             for m in c.missing:

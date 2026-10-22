@@ -102,6 +102,15 @@ def test_shipments_without_a_packing_list_and_incomplete_landed_costs_are_listed
     assert lines[-1].startswith("To fill in: ")
 
 
+def test_landed_costs_of_ddp_orders_have_no_shipment(db):
+    """A DDP order's landed costs come from its delivery destinations (no shipment): listed as
+    "DDP PO-..." (v0.7.0's rehearsal stopped here)."""
+    from .test_ddp_agreement import ddp_baskets
+    order = ddp_baskets(db)
+    lines = rr.landed(db)
+    assert any(line.startswith(f"  DDP {order.po_number} ({order.po_number}) -> ") for line in lines), lines
+
+
 def test_the_checklist_names_real_orders_and_shipments_with_their_figures(logged_in, db):
     order, shipment = two_shipments(logged_in, db)
     before = json.loads(json.dumps(rr.snapshot(db)))
