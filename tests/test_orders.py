@@ -470,7 +470,7 @@ def test_orders_list_search_and_filters(logged_in, db):
     make_order(db, other, orange_fr, 40, status="ready_for_shipment")
 
     html = logged_in.get("/orders").text
-    assert html.index("PO-2026-002") < html.index("PO-2026-001")  # newest first
+    assert html.index("PO-2026-001") < html.index("PO-2026-002")  # by status: In production before Ready for shipment
     assert "$200.00" in html and f"Ready ≈ 15/11/{local_today().year}" in html and "In production" in html
     options = html.split('name="status"')[1].split("</select>")[0]
     assert [label for label in ["Finding supplier", "In production", "Ready for shipment", "Shipped", "Completed", "Cancelled", "Draft"]

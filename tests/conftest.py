@@ -132,6 +132,14 @@ def as_manager(db):
 
 
 @pytest.fixture
+def storage_on(monkeypatch):
+    """STORAGE_AUTOMATION on (off by default until Storage is redesigned): receipts change Storage."""
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "storage_automation", True)
+
+
+@pytest.fixture
 def mailbox(monkeypatch):
     """Pretend SMTP is set up and collect the emails 'sent'."""
     from app.config import get_settings

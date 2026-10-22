@@ -153,7 +153,7 @@ def test_override_for_testing_needs_a_reason_and_makes_a_test_order(logged_in, a
     assert logged_in.get("/stock").status_code == 200 and logged_in.get("/").status_code == 200
 
 
-def test_test_orders_are_left_out_of_every_figure(logged_in, db):
+def test_test_orders_are_left_out_of_every_figure(logged_in, db, storage_on):
     order, orange, orange_fr = big_order(db)  # 100 + 40 units, ready for shipment
     private = create(logged_in, order, {orange: 40}, destination="private_uk")
     create(logged_in, order, {orange: 60}, destination="private_uk")  # on its way: Transit

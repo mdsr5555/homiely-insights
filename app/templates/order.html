@@ -245,7 +245,7 @@
     <h2 class="text-lg font-semibold">Delivery destinations</h2>
     {% if order.ddp_destinations %}<span class="text-sm text-slate-600 tabular-nums">{{ order.ddp_destinations|selectattr('received')|list|length }} of {{ order.ddp_destinations|length }} received</span>{% endif %}
   </div>
-  {% if order.status == 'ready_for_shipment' %}<p class="text-xs text-slate-500 mb-2">The supplier delivers (DDP). Units to Private UK count as Transit until received, then go into storage; Amazon-bound units show in Amazon's own Inbound.</p>{% endif %}
+  {% if order.status == 'ready_for_shipment' %}<p class="text-xs text-slate-500 mb-2">The supplier delivers (DDP). Units to Private UK count as Transit until received{{ ', then go into storage' if storage_automation }}; Amazon-bound units show in Amazon's own Inbound.</p>{% endif %}
   <div class="grid gap-3 sm:grid-cols-2">
     {% for d in order.ddp_destinations %}
     <div class="rounded-lg border {{ 'border-emerald-200 bg-emerald-50/40' if d.received else 'border-slate-200' }} p-3 text-sm grid gap-1.5" id="delivery-{{ d.id }}">
@@ -262,7 +262,7 @@
       </ul>
       {% if can_receive_ddp and not d.received and d.lines %}
       <form method="post" action="/orders/{{ order.id }}/deliveries/{{ d.id }}/receive" class="mt-1 grid gap-2 rounded-lg bg-slate-50 p-2"
-            onsubmit="return confirm('Mark {{ d.destination_label }} received?{{ ' The units go into storage.' if d.destination == 'private_uk' }}')">
+            onsubmit="return confirm('Mark {{ d.destination_label }} received?{{ ' The units go into storage.' if d.destination == 'private_uk' and storage_automation }}')">
         <input type="hidden" name="form_token" value="{{ form_token() }}">
         <span class="text-xs text-slate-600">Units that arrived</span>
         {% for line in d.lines %}
@@ -612,7 +612,7 @@
       {% if order.shipments %}<li>its {{ order.shipments|length }} shipment{{ 's' if order.shipments|length != 1 }}: {{ order.shipments|map(attribute='shipment_number')|join(', ') }};</li>{% endif %}
       {% if order.attachments %}<li>{{ order.attachments|length }} attached file{{ 's' if order.attachments|length != 1 }};</li>{% endif %}
       {% if order.asana_task_url %}<li>its <a href="{{ order.asana_task_url }}" target="_blank" rel="noopener noreferrer" class="underline">Asana task</a>;</li>{% endif %}
-      <li>any units its shipments (or DDP deliveries) added to storage: they're taken back out, so stock stays right.</li>
+      {% if storage_automation %}<li>any units its shipments (or DDP deliveries) added to storage: they're taken back out, so stock stays right.</li>{% endif %}
     </ul>
     <label class="block"><span class="text-sm text-slate-600">Type <strong class="font-mono">{{ order.po_number }}</strong> to confirm</span>
       <input name="confirm" id="delete-confirm" autocomplete="off" data-expected="{{ order.po_number }}" class="mt-1 w-full rounded-lg border border-slate-300 px-3 font-mono text-base sm:text-sm bg-white"></label>
