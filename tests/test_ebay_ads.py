@@ -197,7 +197,7 @@ def test_spend_with_no_sales_is_kept_and_the_total_reconciles(logged_in, db, fak
     assert er.cents(ads.allocated) == D("7.00") and ads.difference == 0  # 1.00 + 6.00 split red 1 : blue 2
     rows = rows_by_sku(report)
     assert er.cents(rows["RUG-BLUE"].ad_fees) == D("4.00") and er.cents(rows["RUG-RED"].ad_fees) == D("3.00")
-    html = logged_in.get("/reports/ebay/monthly", params={"vat": "ex"}).text
+    html = logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}", "vat": "ex"}).text
     summary = html.split("data-ad-summary")[1].split("</section>")[0]
     assert "£17.00" in summary and "Reconciled:" in summary and "Ad spend with no sales" in summary and "£7.00" in summary
     assert "No sales this month: listing 300, Priority rugs: £7.00" in summary and "Unlinked listing 400: £3.00" in summary
@@ -296,7 +296,7 @@ def test_without_the_marketing_scope_nothing_is_called_and_the_page_says_reconne
     ebay_fake = fake()
     run = read(db, a)
     assert ebay_fake.calls == [] and "Reconnect eBay" in json.loads(run.summary)["skipped"] and a.status == "connected"
-    assert "data-ads-reconnect" in logged_in.get("/reports/ebay/monthly").text
+    assert "data-ads-reconnect" in logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}"}).text
     assert "Sync Ads" not in logged_in.get("/ebay").text
 
 

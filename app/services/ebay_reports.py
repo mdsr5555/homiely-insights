@@ -81,7 +81,7 @@ def parse_month(value: str | None, today: date) -> date:
         chosen = month_start(date.fromisoformat((value or "") + ("-01" if value and len(value) == 7 else "")))
     except ValueError:
         chosen = None
-    return chosen if chosen in options else options[1]  # last month by default
+    return chosen if chosen in options else options[0]  # this month by default
 
 
 # ---------------------------------------------------------------- versions
@@ -818,6 +818,146 @@ def monthly(db, month: date, vat: str = "inc", costs: dict | None = None) -> Rep
         report.unallocated_ads = shared
     report.rows = sorted(rows.values(), key=lambda r: (-r.revenue, r.product.master_sku))
     return report
+
+
+# ---------------------------------------------------------------- the month's summary (Finances API)
+# Every eBay transaction in the month (all listings, linked or not), as eBay booked it:
+#   sales revenue  sales: what the buyers paid (the amount paid out + the fees eBay took from it)
+#   refunds        refunds (net of any fees eBay gave back)
+#   selling fees   the fees taken from sales (final value fee etc.) + fee charges (not ads)
+#   ad fees        Promoted Listings fees taken from sales + advertising charges
+#   postage labels labels bought through eBay
+#   other charges  anything else: subscriptions, credits, disputes, adjustments…
+#   net payout     the sum of them all: revenue − refunds − fees − ads − labels − other
+# Withdrawals and failed transactions aren't in it.
+
+SUMMARY_FIGURES = [("revenue", "Sales revenue", True), ("refunds", "Refunds", False), ("selling", "eBay selling fees", False),
+                   ("ads", "Ad fees", False), ("labels", "Shipping labels", False), ("other", "Other eBay charges", False),
+                   ("net", "Net payout", True)]
+NOT_IN_SUMMARY = {"WITHDRAWAL", "PAYOUT"}
+TYPE_LABELS = {"SALE": "Sales", "REFUND": "Refunds", "SHIPPING_LABEL": "Shipping labels", "NON_SALE_CHARGE": "Charge",
+               "CREDIT": "eBay credits", "DISPUTE": "Disputes", "ADJUSTMENT": "Adjustments", "TRANSFER": "Transfers",
+               "LOAN_REPAYMENT": "Loan repayments", "PURCHASE": "Purchases"}
+
+
+def _tidy(code: str) -> str:
+    return (code or "other").replace("_", " ").capitalize()
+
+
+@dataclass
+class SummaryFigure:
+    key: str
+    label: str
+    amount: Decimal
+    previous: Decimal | None  # last month's; None when last month has no data
+    up_is_good: bool
+
+    @property
+    def change(self) -> Decimal | None:
+        return None if self.previous is None else self.amount - self.previous
+
+    @property
+    def change_percent(self) -> Decimal | None:
+        return None if not self.previous else (self.amount - self.previous) / abs(self.previous) * 100
+
+
+@dataclass
+class FinanceSummary:
+    month: date
+    vat: str
+    available: bool = False  # some eBay account allows the Finances API
+    note: str = ""
+    figures: list[SummaryFigure] = field(default_factory=list)
+    # figure key -> [(what, transactions, amount)]: each figure's transaction (and fee) types
+    breakdown: dict[str, list[tuple[str, int, Decimal]]] = field(default_factory=dict)
+    transactions: int = 0
+    other_currency: int = 0  # transactions not in GBP, left out
+
+    def figure(self, key: str) -> SummaryFigure:
+        return next(f for f in self.figures if f.key == key)
+
+
+def _month_totals(db, account_ids, month: date, divide: Decimal) -> tuple[dict, dict, int, int]:
+    """(figure -> amount, figure -> {what: [transactions, amount]}, transactions, other currency)."""
+    from app.ebay_models import EbayFinanceTransaction
+    start = datetime.combine(month, datetime.min.time(), tzinfo=UTC)
+    end = datetime.combine(next_month(month), datetime.min.time(), tzinfo=UTC)
+    totals = {key: ZERO for key, _, _ in SUMMARY_FIGURES}
+    parts: dict[str, dict[str, list]] = {key: {} for key, _, _ in SUMMARY_FIGURES}
+    count = other_currency = 0
+
+    def add(key: str, what: str, amount: Decimal, n: int = 1):
+        totals[key] += amount
+        entry = parts[key].setdefault(what, [0, ZERO])
+        entry[0] += n
+        entry[1] += amount
+
+    for t in db.scalars(select(EbayFinanceTransaction).where(EbayFinanceTransaction.account_id.in_(account_ids or [-1]),
+                                                             EbayFinanceTransaction.transaction_date >= start,
+                                                             EbayFinanceTransaction.transaction_date < end)):
+        kind = t.transaction_type.upper()
+        if kind in NOT_IN_SUMMARY or (t.status or "").upper() == "FAILED":
+            continue
+        if (t.currency or "GBP") != "GBP":
+            other_currency += 1
+            continue
+        count += 1
+        amount = Decimal(t.amount) / divide  # to the seller: a cost is negative
+        add("net", TYPE_LABELS.get(kind, _tidy(kind)), amount)
+        if kind == "SALE":
+            fees = {k: Decimal(v) / divide for k, v in json.loads(t.fee_types or "{}").items()}
+            add("revenue", "Sales (amount paid out + fees taken)", amount + sum(fees.values(), ZERO))
+            for fee_type, value in sorted(fees.items()):
+                if value:
+                    add("ads" if is_ad_fee(fee_type) else "selling", f"Taken from sales: {_tidy(fee_type)}", value)
+        elif kind == "REFUND":
+            add("refunds", "Refunds", -amount)
+        elif kind == "SHIPPING_LABEL":
+            add("labels", "Shipping labels", -amount)
+        elif kind == "NON_SALE_CHARGE":
+            fee_type = t.fee_type or ""
+            key = "ads" if is_ad_fee(fee_type) else "other" if "SUBSCRIPTION" in fee_type.upper() else "selling"
+            add(key, f"Charge: {_tidy(fee_type)}", -amount)
+        else:
+            add("other", TYPE_LABELS.get(kind, _tidy(kind)), -amount)
+    return totals, parts, count, other_currency
+
+
+def is_ad_fee(fee_type: str) -> bool:
+    from app.services.ebay_finances import is_ad
+    return is_ad(fee_type)
+
+
+def finance_summary(db, month: date, vat: str = "inc") -> FinanceSummary:
+    """The month's eBay money in large figures, each against last month (see above)."""
+    from app.ebay_models import EbayFinanceTransaction
+    from app.services import ebay, ebay_finances
+    vat = "ex" if vat == "ex" else "inc"
+    summary = FinanceSummary(month=month, vat=vat)
+    try:
+        accounts = ebay._accounts(db)
+    except ebay.EbayError:
+        return summary
+    if not accounts:
+        return summary
+    summary.available = any(ebay_finances.has_scope(a) for a in accounts)
+    if not summary.available:
+        summary.note = "eBay's money summary needs eBay's Finances permission: reconnect eBay on Products → eBay products."
+        return summary
+    divide = (1 + vat_rate(db) / 100) if vat == "ex" else Decimal("1")
+    ids = [a.id for a in accounts]
+    totals, parts, summary.transactions, summary.other_currency = _month_totals(db, ids, month, divide)
+    before, _, before_count, _ = _month_totals(db, ids, previous_month(month), divide)
+    had_before = before_count > 0
+    summary.figures = [SummaryFigure(key, label, cents(totals[key]), cents(before[key]) if had_before else None, good)
+                       for key, label, good in SUMMARY_FIGURES]
+    summary.breakdown = {key: [(what, n, cents(amount)) for what, (n, amount) in sorted(found.items())]
+                         for key, found in parts.items()}
+    if not summary.transactions:
+        read = db.scalar(select(func.count(EbayFinanceTransaction.id)).where(EbayFinanceTransaction.account_id.in_(ids)))
+        summary.note = ("No eBay transactions in " + month.strftime("%B %Y") + "." if read
+                        else "eBay's transactions haven't been read yet: they come with the next eBay fees sync.")
+    return summary
 
 
 # ---------------------------------------------------------------- postage, per order (one parcel)

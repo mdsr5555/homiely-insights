@@ -115,7 +115,7 @@ def test_a_band_set_up_after_the_sales_still_sorts_them(logged_in, db, configure
     order(db, a, 1, [("501", "RUG-FF-WG-L", 4, "13.01")])
     found, row = postage_of(db, "RUG-FF-WG-L")
     assert found == [(D("2.00"), "Evri · Medium Size", D("4.50"))] and not row.missing_postage  # today's band, September's price
-    html = logged_in.get("/reports/ebay/monthly").text
+    html = logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}"}).text
     assert "2–5 kg" in html.split(f'id="breakdown-{row.product.id}-1"')[1].split("</dialog>")[0]
 
 
@@ -134,7 +134,7 @@ def test_sizes_only_count_when_set_and_say_why_they_dont_fit(logged_in, db, conf
     db.commit()
     found, row = postage_of(db, "BIG")
     assert found == [] and row.missing_postage
-    html = logged_in.get("/reports/ebay/monthly").text
+    html = logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}"}).text
     dialog = html.split(f'id="breakdown-{big.id}-1"')[1].split("</dialog>")[0]
     assert "Evri · Medium Size (2.00–5.00 kg): BIG&#39;s package 90 × 60 × 30 cm is bigger than its maximum 60 × 50 × 50 cm" in dialog
     assert "Evri · Small (0.00–1.00 kg): 2.00 kg is not below its 1.00 kg maximum" in dialog
@@ -174,7 +174,7 @@ def test_each_price_point_uses_its_own_orders_postage(logged_in, db, configured)
     points = {p.price: p for p in row.points.values()}
     assert points[D("13.99")].postage == D("2.94") and points[D("12.00")].postage == D("4.50")
     assert er.cents(row.total.postage / row.units) == D("1.49")  # £7.44 over 5 units
-    html = logged_in.get("/reports/ebay/monthly").text
+    html = logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}"}).text
     assert 'data-postage="2.94"' in html and 'data-postage="4.50"' in html
     assert "Royal Mail" not in html.split('data-sku-row="RUG"')[1].split("</tbody>")[0].split("data-postage-text")[1][:80]
     parent = html.split('data-sku-row="RUG"')[1].split("data-postage>")[1].split("</td>")[0]
@@ -204,7 +204,7 @@ def test_the_13_57_example_splits_by_units_per_order_and_rate(logged_in, db, con
         assert point.per_unit(point.postage) == each
         assert point.per_unit(point.total_cost) == D("3.52") + point.per_unit(point.fee) + point.per_unit(point.ad) + each
         assert point.postage == point.order_cost * len(point.orders)  # the postage total: orders x rate
-    html = logged_in.get("/reports/ebay/monthly").text
+    html = logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}"}).text
     body = html.split('data-sku-row="RUG"')[1].split("</tbody>")[0]
     labels = [c.split("</td>")[0] for c in body.split("data-point-label>")[1:]]
     assert [x.replace(" font-normal", "") for x in labels] == ['£13.57 × 4 units</span><span class="block text-[11px] leading-4 text-slate-400 whitespace-nowrap" data-point-orders>4 orders · 1 per order</span>',
@@ -235,7 +235,7 @@ def test_parent_postage_profit_colours_and_no_bold_values(logged_in, db, configu
     report = er.monthly(db, MONTH, "inc", costs=costs)
     er.save_report(db, MONTH, "inc", costs, None)
     db.commit()
-    html = logged_in.get("/reports/ebay/monthly").text
+    html = logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}"}).text
     rug_body = html.split('data-sku-row="RUG"')[1].split("</tbody>")[0]
     parent = rug_body.split("data-parent>")[1].split("</tr>")[0]
     postage = parent.split("data-postage>")[1].split("</td>")[0]
@@ -293,7 +293,7 @@ def test_a_mixed_order_shows_the_full_rate_shared(logged_in, db, configured):
                                     (D("13.57"), 2, 1, 2, D("4.50"), "Evri · Medium parcel", True)]
     shared = rows["RUG"].sorted_points[1]
     assert shared.postage == D("1.50") and rows["MAT"].sorted_points[0].postage == D("3.00")  # each SKU's share by weight
-    html = logged_in.get("/reports/ebay/monthly").text
+    html = logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}"}).text
     body = html.split('data-sku-row="RUG"')[1].split("</tbody>")[0]
     cell = body.split("data-point-postage>")[2].split("</td>")[0]
     assert ">£4.50<" in cell and "data-shared" in cell and "Total" not in cell
@@ -310,7 +310,7 @@ def test_vat_toggle_shows_the_rate_and_figures_the_same_way(logged_in, db, confi
     assert [(p.units, len(p.orders), p.per_order) for p in inc] == [(p.units, len(p.orders), p.per_order) for p in ex]  # the same rows
     for i, e in zip(inc, ex):
         assert er.cents(e.postage * D("1.2")) == er.cents(i.postage) and e.revenue * D("1.2") - i.revenue < D("0.05") * e.units
-    html = logged_in.get("/reports/ebay/monthly", params={"vat": "ex"}).text
+    html = logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}", "vat": "ex"}).text
     rates = [c.split("data-point-rate")[1].split(">")[1].split("<")[0] for c in html.split("data-point-postage>")[1:]]
     assert rates == ["£2.45", "£2.92", "£2.92"]
 
@@ -321,7 +321,7 @@ def test_an_order_no_rate_covers_is_its_own_quiet_row(logged_in, db, configured)
     order(db, a, 2, [("100", "RUG", 21, "13.57")])  # 10.5 kg: no band goes that far
     [row] = er.monthly(db, MONTH, "inc").rows
     assert rows_of(row) == [(D("13.57"), 1, 1, 1, D("2.94"), "Evri · Small parcel", False), (D("13.57"), 21, 1, 21, None, "", False)]
-    html = logged_in.get("/reports/ebay/monthly").text
+    html = logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}"}).text
     body = html.split('data-sku-row="RUG"')[1].split("</tbody>")[0]
     assert 'data-postage=""' in body and "data-point-rate>—<" in body.split("data-point-postage>")[2].split("</td>")[0] and "amber" not in body and "text-red" not in body
     dialog = html.split(f'id="breakdown-{rug.id}-2"')[1].split("</dialog>")[0]
@@ -338,7 +338,7 @@ def test_a_manual_rate_and_back_to_automatic(logged_in, db, configured):
     assert response.status_code == 303
     [row] = er.monthly(db, MONTH, "inc").rows
     assert row.postage_manual and row.total.postage == D("8.00") and by_order(row)["O-1"].manual
-    html = logged_in.get("/reports/ebay/monthly").text
+    html = logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}"}).text
     body = html.split('data-sku-row="RUG"')[1].split("</tbody>")[0]
     parent, sub = body.split("data-parent>")[1].split("</tr>")[0], body.split("data-price-point=")[1].split("</tr>")[0]
     assert "data-manual" not in parent and "Change" not in parent and ">£8.00<" in parent  # the SKU's row: its total only
@@ -353,7 +353,7 @@ def test_a_manual_rate_and_back_to_automatic(logged_in, db, configured):
                                                               month=MONTH.strftime("%Y-%m")))
     [row] = er.monthly(db, MONTH, "inc").rows
     assert not row.postage_manual and row.total.postage == D("2.94")
-    assert "data-manual" not in logged_in.get("/reports/ebay/monthly").text
+    assert "data-manual" not in logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}"}).text
     # Only those who may change costs: an admin may, an inventory manager can't open eBay reports.
     from .conftest import log_in, make_user, new_client
     make_user(db, "im@example.com", role="inventory_manager")
@@ -373,7 +373,7 @@ def test_an_item_without_weight_counts_as_0_kg_so_a_parcel_without_any_goes_by_t
     rug_order = by_order(rows["RUG"])["O-2"]
     assert (rug_order.parcel_kg, rug_order.rate.service, rug_order.unknown) == (D("2.0"), "Medium parcel", 1)
     assert rug_order.amount == D("4.50") * 4 / 5  # shared by units when an item's weight isn't known
-    html = logged_in.get("/reports/ebay/monthly").text
+    html = logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}"}).text
     body = html.split('data-sku-row="PLAIN"')[1].split("</tbody>")[0]
     assert ">£2.94<" in body and "amber" not in body and "text-red" not in body
     breakdown = html.split(f'id="breakdown-{rug.id}"')[1].split("</dialog>")[0]
@@ -386,7 +386,7 @@ def test_no_rate_for_the_weight_shows_a_dash_quietly(logged_in, db, configured):
     report = er.monthly(db, MONTH, "inc")
     [row] = report.rows
     assert row.missing_postage and row.total.postage == 0 and report.totals.units == 0  # out of the totals, as now
-    html = logged_in.get("/reports/ebay/monthly").text
+    html = logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}"}).text
     body = html.split('data-sku-row="MAT"')[1].split("</tbody>")[0]
     assert ">—<" in body.split("data-postage-text")[1][:40] and "amber" not in body and "text-red" not in body
     notes = html.split("data-report-notes")[1].split("</div>")[0]
@@ -408,7 +408,7 @@ def test_change_the_postage_of_one_price_row(logged_in, db, configured):
     assert points[D("13.99")].postage == D("2.94") and not points[D("13.99")].postage_manual
     assert not row.postage_manual and by_order(row)["O-2"].manual == "price row"
     # The page: Change next to each price row's postage, its window saying it's for that price only.
-    html = logged_in.get("/reports/ebay/monthly", params={"vat": "ex"}).text
+    html = logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}", "vat": "ex"}).text
     assert html.count("data-price-postage-change") == 2 and "Postage for RUG at £12.00" in html and "data-price-postage-automatic" in html
     # Another month isn't changed; back to automatic.
     assert er.monthly(db, er.month_start(MONTH - timedelta(days=1)), "inc").rows == []
@@ -427,7 +427,7 @@ def test_ad_spend_with_no_sales_has_its_own_grid_closed_at_first(logged_in, db, 
     monkeypatch.setattr(ebay_ads, "POLL_SECONDS", 0)
     monkeypatch.setattr(ebay.requests, "request", FakeEbay(cpc=[("P1", "Priority rugs", "300", "900", "12", "0", "0", "7.00")]))
     read(db, a)
-    html = logged_in.get("/reports/ebay/monthly", params={"vat": "ex"}).text
+    html = logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}", "vat": "ex"}).text
     grid = html.split("data-no-sales-grid")[1].split("</details>")[0]
     assert "<details" in html.split("data-no-sales-grid")[0][-120:] and " open" not in html.split("data-no-sales-grid")[0][-120:]
     assert "Ad spend with no sales" in grid and "£7.00" in grid and "Priority rugs" in grid and ">300<" in grid and ">12<" in grid
@@ -460,7 +460,7 @@ def test_settings_flags_overlapping_and_gapped_bands(logged_in, db, configured):
     assert "Overlap: Royal Mail · Tracked 48" in issues and "DPD · Next day" in issues and "both cover 1.5 kg to 2 kg" in issues
     assert "Gap: no rate covers 10 kg to 12 kg" in issues
     assert "Min weight (kg, included)" in settings and "Max weight (kg, excluded)" in settings
-    assert "data-band-issues" not in logged_in.get("/reports/ebay/monthly").text  # Settings only
+    assert "data-band-issues" not in logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}"}).text  # Settings only
 
 
 def test_master_product_weights_and_sizes_have_two_decimals(logged_in, db):

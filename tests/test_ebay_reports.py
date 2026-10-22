@@ -21,7 +21,7 @@ from .test_ebay import account, configured, cover  # noqa: F401  (configured: a 
 from .test_overview_ebay import linked_listing
 from .test_simple_catalogue import product
 
-MONTH = er.previous_month(date.today())  # the report's default month: last month
+MONTH = er.previous_month(date.today())  # last month (the report opens on this month: tests pass it)
 DAY = MONTH + timedelta(days=9)
 FMT = "%d/%m/%Y"
 
@@ -74,7 +74,7 @@ def test_price_points_grouped_under_one_row_per_sku(logged_in, db, configured):
     t = row.total
     assert t.units == 64 and t.revenue == D("13.99") * 54 + D("13.49") * 10
     assert t.price == t.revenue / 64  # the weighted average price
-    html = logged_in.get("/reports/ebay/monthly").text
+    html = logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}"}).text
     assert 'data-sku-row="RUG-GR"' in html and "£13.99 × 54 units" in html and "£13.49 × 10 units" in html
     assert "average" in html
 
@@ -141,7 +141,7 @@ def test_ad_costs_actual_listing_charges_and_the_rest_shared_by_revenue(logged_i
     assert er.cents(rows["RUG-GR"].ad_shared) == er.cents(D("94.04") * rows["RUG-GR"].revenue / revenue)
     assert er.cents(rows["RUG-GR"].ad_shared + rows["MAT-1"].ad_shared) == D("94.04")
     assert "share of charges not tied to a listing, by revenue" in rows["RUG-GR"].ad_method
-    html = logged_in.get("/reports/ebay/monthly").text
+    html = logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}"}).text
     breakdown = html.split(f'id="breakdown-{rug.id}"')[1].split("</dialog>")[0]
     assert "Method:" in breakdown and "Share of charges not tied to a listing" in breakdown and "of the month's revenue" in breakdown
     assert "Entered for this report: £5.00" in breakdown and "Royal Mail · Tracked 48 · Small parcel" in breakdown
@@ -163,7 +163,7 @@ def test_a_multi_buy_discount_is_reported_at_the_price_the_buyer_paid(logged_in,
     assert sorted((p.price, p.units) for p in row.sorted_points) == [(D("13.00"), 3), (D("13.22"), 2), (D("13.49"), 1)]
     assert row.discount_units == 5 and row.total.revenue == D("13.49") + D("26.44") + D("39.00")
     assert er.cents(row.total.fee) == er.cents(row.total.revenue * D("0.13"))  # the fee % on the price paid
-    html = logged_in.get("/reports/ebay/monthly").text
+    html = logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}"}).text
     assert "£13.22 × 2 units" in html and "multi-buy or promotion discount" in html
     from .test_ebay_privacy import everything_stored
     assert "Buy 2, save 2%" not in everything_stored(db)  # only the amounts are kept
@@ -180,7 +180,7 @@ def test_product_costs_are_typed_on_the_page_and_kept_only_by_save_this_report(l
     report = er.monthly(db, MONTH)
     [row] = report.rows
     assert row.missing_cost and not row.missing_postage and report.totals.units == 0 and report.all_units == 2
-    html = logged_in.get("/reports/ebay/monthly").text
+    html = logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}"}).text
     # A plain text box (no spinner), postage worked out (no dropdown), live sums and the Save button.
     cost_box = html.split(f'name="cost-{rug.id}"')[1].split(">")[0]
     assert 'type="text"' in cost_box and 'inputmode="decimal"' in cost_box and 'value=""' in cost_box and "bg-white" in cost_box
@@ -199,7 +199,7 @@ def test_product_costs_are_typed_on_the_page_and_kept_only_by_save_this_report(l
     assert json.loads(record.totals)["net"] == str(er.cents(D("20.00") - D("9.00") - D("3.00") - D("20.00") * D("0.13")))
     report = er.monthly(db, MONTH)
     assert report.rows[0].complete and report.totals.units == 2 and report.saved.id == record.id
-    html = logged_in.get("/reports/ebay/monthly").text
+    html = logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}"}).text
     assert 'value="4.50"' in html and "Saved by Olivia Owner" in html
     # A bad cost is refused, nothing saved.
     save(logged_in, {rug.id: "abc"}, status=303)
@@ -232,7 +232,7 @@ def test_the_vat_toggle_applies_to_prices_fees_ads_and_postage(logged_in, db, co
     assert er.cents(ex.total.postage) == er.cents(inc.total.postage / D("1.2"))
     assert er.cents(ex.total.fee) == er.cents(inc.total.fee / D("1.2"))
     assert ex.total.product_cost == inc.total.product_cost  # a cost: not changed
-    assert "exclude UK VAT" in logged_in.get("/reports/ebay/monthly", params={"vat": "ex"}).text
+    assert "exclude UK VAT" in logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}", "vat": "ex"}).text
 
 
 def test_unlinked_sales_are_left_out_with_a_note(logged_in, db, configured):
@@ -241,7 +241,7 @@ def test_unlinked_sales_are_left_out_with_a_note(logged_in, db, configured):
     sale(db, a, "999", "STRAY", 3, "9.99", 1)
     report = er.monthly(db, MONTH)
     assert (report.excluded_lines, report.excluded_units) == (1, 3) and [r.product.master_sku for r in report.rows] == ["RUG-GR"]
-    assert "1 unlinked eBay sale (3 units) left out" in logged_in.get("/reports/ebay/monthly").text
+    assert "1 unlinked eBay sale (3 units) left out" in logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}"}).text
 
 
 def test_months_offered_and_the_default(logged_in, db):
@@ -249,17 +249,17 @@ def test_months_offered_and_the_default(logged_in, db):
     options = er.month_options(today)
     assert len(options) == 14 and options[0][0] == date(2026, 10, 1) and options[1][0] == date(2026, 9, 1)
     assert options[-1][0] == date(2025, 9, 1)
-    assert er.parse_month("", today) == date(2026, 9, 1) and er.parse_month("2026-08", today) == date(2026, 8, 1)
-    assert er.parse_month("2020-01", today) == date(2026, 9, 1)  # not offered: last month
+    assert er.parse_month("", today) == date(2026, 10, 1) and er.parse_month("2026-08", today) == date(2026, 8, 1)
+    assert er.parse_month("2020-01", today) == date(2026, 10, 1)  # not offered: this month
 
 
 def test_exports(logged_in, db, configured):
     shop(logged_in, db)
-    text = logged_in.get("/reports/ebay/monthly/export.csv").text
+    text = logged_in.get("/reports/ebay/monthly/export.csv", params={"month": f"{MONTH:%Y-%m}"}).text
     rows = list(csv.reader(io.StringIO(text)))
     assert rows[0][:4] == ["Master SKU", "Product", "Selling price", "Units sold"]
     assert rows[1][0] == "RUG-GR" and rows[2][0].strip() == "RUG-GR @ £13.99 · 1 order · 54 per order" and rows[-1][0] == "Total"
-    book = load_workbook(io.BytesIO(logged_in.get("/reports/ebay/monthly/export.xlsx").content))
+    book = load_workbook(io.BytesIO(logged_in.get("/reports/ebay/monthly/export.xlsx", params={"month": f"{MONTH:%Y-%m}"}).content))
     sheet = book.active
     assert sheet["A1"].value == "Master SKU" and sheet["A2"].value == "RUG-GR" and sheet.cell(sheet.max_row, 1).value == "Total"
 
@@ -368,7 +368,7 @@ def test_costs_already_kept_fill_in_the_report_and_rates_set_up_later_are_offere
     report = er.monthly(db, MONTH)
     assert [r.rate_key for r in report.rates] == [key] and report.rows[0].complete
     assert er.cents(report.rows[0].total.postage) == D("3.00")  # one parcel, priced with the rate's first version
-    html = logged_in.get("/reports/ebay/monthly").text
+    html = logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}"}).text
     assert "per order\">£3.00<" in html and 'value="7.25"' in html
     # A cost valid on the sale's date comes first.
     db.add(ProductCost(variant_id=mat.id, unit_cost_gbp=D("6.00"), effective_from=MONTH))
