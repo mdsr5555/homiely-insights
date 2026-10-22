@@ -55,6 +55,7 @@ from app.services.shipments import (
     ShipmentError,
     apply_legs,
     arrival_note,
+    booked_to_in_transit,
     cancel_shipment,
     carton_totals,
     check_dates,
@@ -68,10 +69,14 @@ from app.services.shipments import (
     known_address,
     next_shipment_number,
     parse_tracking,
+    is_backwards,
+    leg_choices,
     receive_leg,
     remaining_by_sku,
     required_fba_id,
     set_leg_status,
+    set_shipment_status,
+    shipment_choices,
     sync_order_shipped,
     tracking_url,
 )
@@ -582,32 +587,16 @@ def _packing(raw: dict, raw_legs: list[dict], order: PurchaseOrder, shipment: Sh
     """The posted packing list, checked (packing.check). Raises ShipmentError."""
     sku_ids = {line.sku_id for line in order.lines}
     names = {line.sku_id: line.display_sku for line in order.lines}
-    saved = {f"t{t.id}": t for t in shipment.carton_types if t.id is not None}
-    types = []
-    for n, row in enumerate(raw["types"]):
-        if not any(v for k, v in row.items() if k not in ("key", "id", "mix")) and not row.get("mix"):
-            continue  # an empty row
-        name = f"Carton type {packing.letter(len(types))}"
-        size = [_decimal(row[k], f"{name}: carton {k}", maximum=10**4) for k in ("length", "width", "height")]
-        weight = _decimal(row["weight"], f"{name}: gross weight per carton", maximum=10**4)
-        type_id = int(row["id"]) if row["id"].isdigit() and f"t{row['id']}" in saved else None
-        mixed = row["sku"] == "mixed"
-        mix = []
-        for item in row.get("mix", []) if mixed else []:
-            if not item["sku"].isdigit():
-                raise ShipmentError(f"{name}: choose the SKU of each line in the mixed carton.")
-            mix.append((int(item["sku"]), _int(item["qty"], f"{name}: units per carton of a mixed SKU") or 0))
-        if mixed and not mix:
-            raise ShipmentError(f"{name}: add the SKUs in the mixed carton (+ Add SKU).")
-        types.append(packing.TypeInput(
-            key=row["key"] or f"row{n}", sku_id=int(row["sku"]) if row["sku"].isdigit() else 0, mix=mix,
-            length=size[0].quantize(Decimal("0.1"), rounding=ROUND_HALF_UP) if size[0] is not None else None,
-            width=size[1].quantize(Decimal("0.1"), rounding=ROUND_HALF_UP) if size[1] is not None else None,
-            height=size[2].quantize(Decimal("0.1"), rounding=ROUND_HALF_UP) if size[2] is not None else None,
-            weight_kg=packing.kg(weight) if weight is not None else None,
-            cartons=_int(row["cartons"], f"{name}: number of cartons") or 0,
-            units_per_carton=0 if mixed else (_int(row["upc"], f"{name}: units per carton") or 0),
-            type_id=type_id, position=len(types)))
+    saved_ids = {t.id for t in shipment.carton_types if t.id is not None}
+    # Each posted row's own key, before a saved type's becomes "t<id>" (so destinations follow it).
+    posted_keys = [row["key"] for row in raw["types"]
+                   if any(v for k, v in row.items() if k not in ("key", "id", "mix")) or row.get("mix")]
+    try:
+        types = packing.parse_types(raw["types"], saved_ids)
+    except packing.PackingError as exc:
+        raise ShipmentError(str(exc)) from exc
+    for t, key in zip(types, posted_keys):
+        t.key = key or t.key
     ship = {}
     for sku, text in raw["ship"].items():
         if not sku.isdigit() or int(sku) not in sku_ids:
@@ -817,16 +806,28 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
     alibaba_url = web_link(header["alibaba_url"]) if "alibaba_url" in header else shipment.alibaba_url
     paid = (header.get("freight_paid") == "yes") if "freight_paid" in header else bool(shipment.freight_paid)
     paid_on = None
+    paid_override = None  # why a super admin's date was allowed (logged below)
     if paid:
         paid_on = (_date(header.get("freight_paid_on", ""), "freight paid on") if "freight_paid_on" in header
                    else shipment.freight_paid_on)
         if paid_on is None:
             raise ShipmentError("Freight paid on: enter the date the freight was paid (DD/MM/YYYY).")
         created = shipment.created_at.date() if shipment.created_at else local_today()
+        early = []
         if paid_on < created:
-            raise ShipmentError(f"Freight paid on can't be before the shipment was created ({dates.fmt(created)}).")
+            early.append(f"the shipment was created ({dates.fmt(created)})")
         if order.order_date and paid_on < order.order_date:
-            raise ShipmentError(f"Freight paid on can't be before the order date ({dates.fmt(order.order_date)}).")
+            early.append(f"the order date ({dates.fmt(order.order_date)})")
+        any_past_date = can(user, "shipments.freight_paid_any_date")
+        if paid_on != shipment.freight_paid_on:
+            # Super admins may set any past date (e.g. a shipment entered late), but not a future
+            # one; everyone else: not before the shipment was created, nor the order date.
+            if early and not any_past_date:
+                raise ShipmentError(f"Freight paid on can't be before {early[0]}.")
+            if any_past_date and paid_on > local_today():
+                raise ShipmentError("Freight paid on can't be in the future.")
+            if early:
+                paid_override = "before " + " and ".join(early)
 
     # All good: write it.
     if is_new:
@@ -845,6 +846,9 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
     shipment.notes = header["notes"].strip() or None
     shipment.alibaba_url = alibaba_url
     shipment.freight_paid, shipment.freight_paid_on = paid, paid_on
+    if paid_override:
+        log(order, "shipment", f"{shipment.shipment_number}: freight paid on {dates.fmt(paid_on)}, {paid_override}: "
+                               "super admin override", user, shipment=shipment)
     written = apply_legs(shipment, order, legs)
     if plan is not None:
         packing.save(shipment, plan, written)
@@ -884,6 +888,21 @@ def _asana(order: PurchaseOrder, comment: str | None, user: User) -> str | None:
 
 def _done(request: Request, message: str, warning: str | None) -> None:
     flash(request, f"{message} {warning}" if warning else message, "error" if warning else "ok")
+
+
+def _saved(request: Request, control: str, warning: str | None) -> None:
+    """A status dropdown saved: "Saved" shows next to it (`control`: "shipment" or "leg-<id>");
+    the top of the page only says something when Asana wasn't updated."""
+    request.session["saved_status"] = control
+    if warning:
+        flash(request, warning, "error")
+
+
+def _transit_prompt(request: Request, shipment: Shipment, paid_before: date | None) -> None:
+    """Freight paid on was just entered (or changed) and a destination is still Booked: the
+    shipment page asks whether to move them to In transit."""
+    if shipment.freight_paid_on and shipment.freight_paid_on != paid_before and any(leg.status == "booked" for leg in shipment.legs):
+        request.session["transit_prompt"] = shipment.id
 
 
 # ---------------------------------------------------------------- list
@@ -998,7 +1017,14 @@ def create_shipment(
     legs = ", ".join(f"{leg.destination_label} ({leg.total_units:,} units)" for leg in shipment.legs)
     log(order, "shipment", f"Shipment {shipment.shipment_number} created: {legs}", user, shipment=shipment)
     warning = _asana(order, asana.shipment_comment(shipment, user.name or user.email, created=True), user)
-    _done(request, f"Created {shipment.shipment_number} for {order.po_number}.", warning)
+    message = f"Created {shipment.shipment_number} for {order.po_number}."
+    if order.status == "ready_for_shipment":
+        if order.remaining_units == 0:
+            request.session["complete_prompt"] = order.id
+        else:
+            message += f" {order.remaining_units:,} units still to ship."
+    _transit_prompt(request, shipment, None)
+    _done(request, message, warning)
     idempotency.done(db, token, f"/shipments/{shipment.id}")
     return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
 
@@ -1060,6 +1086,7 @@ def edit_shipment(
         flash(request, idempotency.REPEAT_MESSAGE)
         return RedirectResponse(again, status_code=303)
     before = shipment_snapshot(shipment)
+    paid_before = shipment.freight_paid_on
     try:
         order = _apply(db, shipment, header, raw_legs, user, is_new=False)
     except (ShipmentError, OrderError) as exc:
@@ -1074,6 +1101,7 @@ def edit_shipment(
     warning = None
     if changed:
         warning = _asana(order, asana.shipment_comment(shipment, user.name or user.email, created=False), user)
+    _transit_prompt(request, shipment, paid_before)
     _done(request, f"Saved {shipment.shipment_number}.", warning)
     idempotency.done(db, token, f"/shipments/{shipment.id}")
     return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
@@ -1082,8 +1110,7 @@ def edit_shipment(
 # ---------------------------------------------------------------- shipment page and actions
 
 
-def _carton_tracking_rows(leg, page):
-    size = 50
+def _carton_tracking_rows(leg, page, size=50):
     total = leg.total_cartons
     pages = max(1, (total + size - 1) // size)
     page = min(max(page, 1), pages)
@@ -1097,14 +1124,33 @@ def _carton_tracking_rows(leg, page):
     return rows, page, pages
 
 
+@router.post("/{shipment_id}/internal-notes")
+def save_internal_notes(shipment_id: int, request: Request, internal_notes: str = Form(""), db: Session = Depends(get_db),
+                        user: User = Depends(require("shipments.edit"))):
+    """Private reminders, at any status (Received and Cancelled too); logged."""
+    from app.services import internal_notes as notes
+    shipment = _get_shipment(db, shipment_id)
+    try:
+        changed = notes.save(shipment, internal_notes, user, shipment.order, shipment)
+    except notes.NotesError as exc:
+        flash(request, str(exc), "error")
+        return RedirectResponse(f"/shipments/{shipment.id}#internal-notes", status_code=303)
+    db.commit()
+    flash(request, "Internal notes saved." if changed else "No change to the internal notes.")
+    return RedirectResponse(f"/shipments/{shipment.id}#internal-notes", status_code=303)
+
+
 @router.get("/{shipment_id}/legs/{leg_id}/tracking")
 def carton_tracking_page(shipment_id: int, leg_id: int, request: Request, page: int = 1,
     db: Session = Depends(get_db), user: User = Depends(current_user)):
     shipment = _get_shipment(db, shipment_id)
     leg = _get_leg(shipment, leg_id)
-    rows, page, pages = _carton_tracking_rows(leg, page)
+    from app.services.paging import page_size, paginate
+    size = page_size(request, db)
+    rows, page, pages = _carton_tracking_rows(leg, page, size)
     return templates.TemplateResponse(request, "carton_tracking.html", {
         "s": shipment, "leg": leg, "rows": rows, "page": page, "pages": pages,
+        "pager": paginate(leg.total_cartons, page, size, f"/shipments/{shipment.id}/legs/{leg.id}/tracking"),
         "can_edit": can(user, "shipments.edit") and not shipment.cancelled,
         "historical": [t.number for t in leg.tracking if t.carton_number is None],
     })
@@ -1271,11 +1317,25 @@ def legacy_signed_agreement(shipment_id: int, db: Session = Depends(get_db), use
 def shipment_page(shipment_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(current_user)):
     shipment = _get_shipment(db, shipment_id)
     today = local_today()
+    any_direction = can(user, "shipments.status_backward")
+    can_receive = can(user, "shipments.receive")
+    order = shipment.order
+    complete_prompt = request.session.pop("complete_prompt", None) == order.id and order.status == "ready_for_shipment" and order.remaining_units == 0
+    transit_prompt = request.session.pop("transit_prompt", None) == shipment.id and any(leg.status == "booked" for leg in shipment.legs)
     return templates.TemplateResponse(
         request,
         "shipment.html",
         {
             "s": shipment,
+            "any_direction": any_direction,
+            "can_receive": can_receive,
+            "shipment_choices": shipment_choices(shipment, any_direction, can_receive, can(user, "shipments.cancel")),
+            "leg_choices": {leg.id: leg_choices(leg, any_direction, can_receive) for leg in shipment.legs},
+            "is_backwards": is_backwards,
+            "status_labels": SHIPMENT_STATUSES,
+            "saved_status": request.session.pop("saved_status", None),
+            "complete_prompt": complete_prompt and can(user, "orders.submit"),
+            "transit_prompt": transit_prompt and can(user, "shipments.edit"),
             "freight_summary": freight.summary(shipment),
             "agreement_checks": freight_agreement.checklist(shipment, get_profile(db)),
             "arrival": arrival_note(shipment.eta, today),
@@ -1301,20 +1361,70 @@ def change_leg_status(
     db: Session = Depends(get_db),
     user: User = Depends(require("shipments.edit")),
 ):
+    """A destination's dropdown (Booked / In transit / Delivered; Received has its own form).
+    Super admins: any direction, back from Received too (its receipt is reversed)."""
     shipment = _get_shipment(db, shipment_id)
     leg = _get_leg(shipment, leg_id)
-    if shipment.cancelled:
-        flash(request, "This shipment is cancelled.", "error")
-    elif status not in MANUAL_LEG_STATUSES:
-        flash(request, "Choose a status. To finish a destination, use Mark received.", "error")
-    else:
-        try:
-            if set_leg_status(leg, status, user):
-                warning = _asana(shipment.order, None, user)  # the task's Shipments section
-                _done(request, f"{shipment.shipment_number} {leg.destination_label} is now {leg.status_label.lower()}.", warning)
-        except ShipmentError as exc:
-            flash(request, str(exc), "error")
+    try:
+        if set_leg_status(leg, status, user, can(user, "shipments.status_backward")):
+            db.flush()
+            _saved(request, f"leg-{leg.id}", _asana(shipment.order, None, user))  # the task's Shipments section
+    except ShipmentError as exc:
+        db.rollback()
+        flash(request, str(exc), "error")
     return RedirectResponse(f"/shipments/{shipment.id}#leg-{leg_id}", status_code=303)
+
+
+@router.post("/{shipment_id}/status")
+def change_shipment_status(
+    shipment_id: int,
+    request: Request,
+    status: str = Form(""),
+    db: Session = Depends(get_db),
+    user: User = Depends(require("shipments.edit")),
+):
+    """The shipment's dropdown: Booked / In transit / Delivered for all its destinations, or
+    Cancelled (needs shipments.cancel). Super admins: any direction (receipts reversed, a
+    cancelled shipment reopened). Received has its own form (receive_shipment)."""
+    shipment = _get_shipment(db, shipment_id)
+    any_direction = can(user, "shipments.status_backward")
+    try:
+        if status == "cancelled":
+            if not can(user, "shipments.cancel"):
+                raise HTTPException(status_code=403, detail="You don't have permission to cancel shipments.")
+            if shipment.cancelled:
+                return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
+            cancel_shipment(shipment, user, any_direction)
+            db.flush()
+            comment = f"Shipment {shipment.shipment_number} cancelled (by {user.name or user.email})."
+        elif set_shipment_status(shipment, status, user, any_direction):
+            db.flush()
+            comment = None
+        else:
+            return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
+    except ShipmentError as exc:
+        db.rollback()
+        flash(request, str(exc), "error")
+        return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
+    _saved(request, "shipment", _asana(shipment.order, comment, user))
+    return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
+
+
+@router.post("/{shipment_id}/in-transit")
+def freight_paid_in_transit(shipment_id: int, request: Request, db: Session = Depends(get_db),
+                            user: User = Depends(require("shipments.edit"))):
+    """"Freight is paid. Change status from Booked to In transit?" → Yes: every Booked destination."""
+    shipment = _get_shipment(db, shipment_id)
+    try:
+        moved = booked_to_in_transit(shipment, user)
+    except ShipmentError as exc:
+        db.rollback()
+        flash(request, str(exc), "error")
+        return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
+    if moved:
+        db.flush()
+        _saved(request, "shipment", _asana(shipment.order, None, user))
+    return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
 
 
 @router.post("/{shipment_id}/legs/{leg_id}/receive")
@@ -1330,11 +1440,34 @@ def receive_leg_route(
 ):
     """Mark received: the units that actually arrived, per line. Private UK goes into storage."""
     shipment = _get_shipment(db, shipment_id)
-    leg = _get_leg(shipment, leg_id)
+    return _receive(request, db, shipment, [_get_leg(shipment, leg_id)], line_id, received, form_token, user)
+
+
+@router.post("/{shipment_id}/receive")
+def receive_shipment_route(
+    shipment_id: int,
+    request: Request,
+    line_id: list[str] = Form([]),
+    received: list[str] = Form([]),
+    form_token: str = Form(""),
+    db: Session = Depends(get_db),
+    user: User = Depends(require("shipments.receive")),
+):
+    """The shipment's dropdown → Received: every destination not received yet, with the units
+    that arrived per line."""
+    shipment = _get_shipment(db, shipment_id)
+    legs = [leg for leg in shipment.legs if leg.status != "received"]
+    return _receive(request, db, shipment, legs, line_id, received, form_token, user)
+
+
+def _receive(request, db, shipment, legs, line_id, received, form_token, user):
     if (again := idempotency.claim(db, form_token, user, "shipment:receive")) is not None:
         flash(request, idempotency.REPEAT_MESSAGE)
         return RedirectResponse(again, status_code=303)
+    anchor = f"#leg-{legs[0].id}" if len(legs) == 1 else ""
     try:
+        if not legs:
+            raise ShipmentError("Every destination of this shipment has been received.")
         units: dict[int, int] = {}
         for raw_id, raw_units in zip(line_id, received):
             if not raw_id.isdigit():
@@ -1342,25 +1475,28 @@ def receive_leg_route(
             value = _int(raw_units, "Received units")
             if value is not None:
                 units[int(raw_id)] = value
-        shortfalls = receive_leg(db, leg, units, user)
+        shortfalls = {leg.id: receive_leg(db, leg, units, user) for leg in legs}
     except (ShipmentError, OrderError) as exc:
         db.rollback()
         flash(request, str(exc), "error")
-        return RedirectResponse(f"/shipments/{shipment_id}#leg-{leg_id}", status_code=303)
+        return RedirectResponse(f"/shipments/{shipment.id}{anchor}", status_code=303)
     db.flush()
-    comment = asana.received_comment(
-        shipment.shipment_number, leg.destination_label, sum(line.received_units or 0 for line in leg.lines),
-        leg.total_units, shortfalls, user.name or user.email,
-    )
-    warning = _asana(shipment.order, comment, user)
-    message = f"{shipment.shipment_number} {leg.destination_label} received."
-    if leg.destination == "private_uk":
-        message += " The units were added to storage."
-    if shortfalls:
-        message += " Shortfall: " + "; ".join(shortfalls) + "."
+    messages, warning = [], None
+    for leg in legs:
+        comment = asana.received_comment(
+            shipment.shipment_number, leg.destination_label, sum(line.received_units or 0 for line in leg.lines),
+            leg.total_units, shortfalls[leg.id], user.name or user.email,
+        )
+        warning = _asana(shipment.order, comment, user) or warning
+        message = f"{shipment.shipment_number} {leg.destination_label} received."
+        if leg.destination == "private_uk":
+            message += " The units were added to storage."
+        if shortfalls[leg.id]:
+            message += " Shortfall: " + "; ".join(shortfalls[leg.id]) + "."
+        messages.append(message)
     if warning:
-        message += " " + warning
-    flash(request, message, "error" if shortfalls or warning else "ok")
+        messages.append(warning)
+    flash(request, " ".join(messages), "error" if any(shortfalls.values()) or warning else "ok")
     idempotency.done(db, form_token, f"/shipments/{shipment.id}")
     return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
 
@@ -1371,7 +1507,7 @@ def cancel_shipment_route(
 ):
     shipment = _get_shipment(db, shipment_id)
     try:
-        cancel_shipment(shipment, user)
+        cancel_shipment(shipment, user, can(user, "shipments.status_backward"))
     except ShipmentError as exc:
         flash(request, str(exc), "error")
     else:

@@ -45,7 +45,7 @@ def test_each_template_saves_alone_and_keeps_its_history(logged_in, db):
     freight_part = page.split('id="freight"')[1]
     assert "Version 1</strong> · Olivia Owner" in freight_part and "Changed: Dispute resolution" in freight_part
     assert "Disputes go to arbitration in London." in freight_part  # the after text
-    supplier_part = page.split('id="supplier"')[1].split('id="freight"')[0]
+    supplier_part = page.split('id="supplier"')[1].split('id="ddp"')[0]
     assert "Changed: Defects" in supplier_part and "Dispute resolution" not in supplier_part.split("Version history")[1]
 
 
@@ -72,11 +72,11 @@ def test_templates_are_collapsed_panels_grouped_with_last_edit(logged_in, db):
     page = logged_in.get("/templates").text
     agreements = page.split('data-group="agreements"', 1)[1].split('data-group="hr-letters"', 1)[0]
     letters_part = page.split('data-group="hr-letters"', 1)[1]
-    assert '<details id="supplier"' in agreements and '<details id="freight"' in agreements
+    assert '<details id="supplier"' in agreements and '<details id="ddp"' in agreements and '<details id="freight"' in agreements
     for key in ("employment", "salary", "reference", "leaver"):
         assert f'<details id="letter-{key}"' in letters_part
     assert re.findall(r'<details id="[\w-]+" class="group[^"]*"[^>]*?\sopen\b', page) == []  # all collapsed
-    assert page.count("Standard wording, not edited yet") == 6
+    assert page.count("Standard wording, not edited yet") == 7  # 3 agreements, 4 HR letters
     supplier = {key: text for key, (_, text) in agreement.TERMS.items()}
     supplier["defects"] = "Replace or refund defective units."
     response = logged_in.post("/templates/supplier", data=supplier, follow_redirects=False)

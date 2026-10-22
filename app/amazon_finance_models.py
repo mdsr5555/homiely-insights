@@ -70,9 +70,10 @@ class AmazonSettlementLine(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     settlement_id: Mapped[int] = mapped_column(ForeignKey("amazon_settlements.id", ondelete="CASCADE"), index=True)
-    transaction_type: Mapped[str | None] = mapped_column(String(80))
-    amount_type: Mapped[str | None] = mapped_column(String(80))
-    amount_description: Mapped[str | None] = mapped_column(String(120))
+    # Amazon's own labels, some long (migration 0052 widened them from 80 / 120).
+    transaction_type: Mapped[str | None] = mapped_column(String(255))
+    amount_type: Mapped[str | None] = mapped_column(String(255))
+    amount_description: Mapped[str | None] = mapped_column(String(255))
     order_id: Mapped[str | None] = mapped_column(String(40))
     seller_sku: Mapped[str | None] = mapped_column(String(100))
     posted_date: Mapped[dt.date | None] = mapped_column(Date)

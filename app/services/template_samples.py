@@ -1,16 +1,19 @@
 """Sample data for previewing the agreement templates (Templates → Preview).
 
 Built in memory only, never added to the database: a complete sample order (for the Supplier
-Agreement) and a complete sample shipment (for the Freight Forwarder Agreement), so a preview
+Agreement), a complete sample DDP order with two carton types (one mixed) and three delivery
+destinations (for the DDP Supplier Agreement; also docs/samples/) and a complete sample shipment
+(for the Freight Forwarder Agreement), so a preview
 always shows every clause with realistic figures. The Customer / Buyer is the Company profile
 when it's complete, otherwise a sample company.
 """
 from datetime import date
 from decimal import Decimal
 
-from app.models import (CompanyProfile, PurchaseOrder, PurchaseOrderLine, Shipment, ShipmentCartonGroup, ShipmentLeg,
+from app.models import (CompanyProfile, DdpCartonItem, DdpCartonType, DdpDestination, DdpDestinationContent,
+                        DdpDestinationLine, PurchaseOrder, PurchaseOrderLine, Shipment, ShipmentCartonGroup, ShipmentLeg,
                         ShipmentLine, Sku, Supplier)
-from app.services import agreement, freight, freight_agreement
+from app.services import agreement, ddp_agreement, freight, freight_agreement
 
 SAMPLE_NUMBER = "SAMPLE"
 
@@ -50,6 +53,36 @@ def _order(incoterm: str = "EXW") -> PurchaseOrder:
 
 def supplier_agreement(profile: CompanyProfile | None, terms: agreement.Terms) -> agreement.Agreement:
     return agreement.build(_order(), _company(profile), terms)
+
+
+def ddp_supplier_agreement(profile: CompanyProfile | None, terms: agreement.Terms, importer: str = "forwarder") -> agreement.Agreement:
+    """600 + 400 baskets, DDP: type A (SAMPLE-1, 50 a carton), type B (mixed, 25 + 25); Amazon UK,
+    Amazon FR and Private UK."""
+    order = _order("DDP")
+    order.free_delivery_to_forwarder = None
+    order.importer_of_record, order.ddp_transport_mode, order.ddp_vessel = importer, "sea", "Sample Vessel 001W"
+    order.ddp_dispatch_date = date(2026, 10, 20)
+    order.label_notes = "Please stick the correct barcode on every individual unit:\nSAMPLE-1 Sample basket, oval: GTIN 5000000000001"
+    one, two = order.lines[0].sku, order.lines[1].sku
+    a = DdpCartonType(position=0, sku=one, units_per_carton=50, length_cm=Decimal("56"), width_cm=Decimal("37"),
+                      height_cm=Decimal("47"), weight_kg=Decimal("12"), cartons=8)
+    b = DdpCartonType(position=1, sku=None, units_per_carton=None, length_cm=Decimal("60"), width_cm=Decimal("40"),
+                      height_cm=Decimal("40"), weight_kg=Decimal("14.5"), cartons=16)
+    b.items.extend([DdpCartonItem(position=0, sku=one, units=25), DdpCartonItem(position=1, sku=two, units=25)])
+    order.ddp_carton_types.extend([a, b])
+    plan = [("amazon_uk", "Amazon EU SARL (UK)\nPlot 1, Lyons Park\nCoventry CV5 9PF", "FBA15SAMPLE1", "BHX4", [(a, 8)], date(2026, 11, 28)),
+            ("amazon_fr", "XOR1, 2449 Rue Denis Papin\n77550 Reau, France", "FBA15SAMPLE2", "XOR1", [(b, 8)], date(2026, 12, 2)),
+            ("private_uk", "1 Sample Street\nCoventry CV1 1AA", None, None, [(b, 8)], date(2026, 11, 30))]
+    for n, (destination, address, fba, fc, contents, eta) in enumerate(plan):
+        d = DdpDestination(position=n, destination=destination, address=address, fba_shipment_id=fba, fc_code=fc, eta=eta)
+        units: dict = {}
+        for i, (t, cartons) in enumerate(contents):
+            d.contents.append(DdpDestinationContent(position=i, carton_type=t, cartons=cartons))
+            for sku, per in t.per_carton:
+                units[sku] = units.get(sku, 0) + per * cartons
+        d.lines.extend(DdpDestinationLine(position=i, sku=sku, sku_id=sku.id, units=u) for i, (sku, u) in enumerate(units.items()))
+        order.ddp_destinations.append(d)
+    return ddp_agreement.build(order, _company(profile), terms)
 
 
 def freight_forwarder_agreement(profile: CompanyProfile | None, terms: agreement.Terms) -> agreement.Agreement:

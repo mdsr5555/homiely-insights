@@ -179,7 +179,7 @@ def test_overview_sales_trend_movers_and_best_sellers(logged_in, db):
     assert best.index("BPB-2P-O") < best.index("BPB-2P-R")  # 87 vs 29 units
     assert ">87</span>" in best
 
-    movers = html.split("Top movers")[1].split("Best sellers")[0]
+    movers = html.split("Amazon UK top movers")[1].split("eBay top movers")[0]
     assert "Falling" in movers  # 87 vs 90, and 29 vs 30
     assert "-3%" in movers
 
@@ -353,7 +353,7 @@ def test_sku_page_units_sold_in_last(logged_in, db):
     orange, *_ = seed(db)
     add_sales(db, orange, per_day=2, days=40)
     html = logged_in.get(f"/skus/{orange.id}").text
-    assert ">Amazon</th>" in html and ">eBay</th>" in html and ">TikTok Shop</th>" in html
+    assert ">Amazon UK</th>" in html and ">eBay</th>" in html and ">TikTok Shop</th>" in html
     # 7 days: 6 full days (today has none yet) = 12; 30 days = 58; 3 months and more = 80.
     for value in [12, 58]:
         assert f">{value}</td>" in html
@@ -578,7 +578,7 @@ def test_units_sold_table_shows_other_channels_in_grey(logged_in, db):
     db.commit()
     html = logged_in.get("/stock?view=unmapped").text
     table = html.split("Units sold per sales channel")[1].split("</table>")[0]
-    assert re.search(r'text-slate-400">\s*<th scope="row" class="[^"]*font-normal">eBay', table)
+    assert re.search(r'text-slate-400" data-units-row="ebay">\s*<th scope="row" class="[^"]*font-normal">eBay', table)
     tiktok = table.split(">TikTok Shop</th>")[1].split("</tr>")[0]
     assert 'colspan="5"' in tiktok and 'Not configured yet' in tiktok
     assert db.scalar(select(DailySales.units).where(DailySales.channel=='tiktok'))==5
@@ -621,7 +621,7 @@ def test_overview_lists_have_thumbnails(logged_in, db):
     red.image_url = "https://m.media-amazon.com/images/I/red.jpg"
     db.commit()
     html = logged_in.get("/").text
-    for section, end in [("Action needed", "Sales trend"), ("Top movers", "Best sellers"), ("Best sellers", "</main>")]:
+    for section, end in [("Action needed", "Sales trend"), ("Amazon UK top movers", "eBay top movers"), ("Best sellers", "</main>")]:
         part = html.split(section)[1].split(end)[0]
         assert 'w-8 h-8' in part, section
     assert 'src="https://m.media-amazon.com/images/I/red.jpg"' in html.split("Action needed")[1].split("Sales trend")[0]

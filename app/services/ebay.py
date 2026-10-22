@@ -21,7 +21,16 @@ from app.services.ebay_privacy import strip_order
 
 log = logging.getLogger(__name__)
 INVENTORY_SCOPE = 'https://api.ebay.com/oauth/api_scope/sell.inventory.readonly'
-SCOPES = 'https://api.ebay.com/oauth/api_scope https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly '+INVENTORY_SCOPE
+# sell.finances: the fees eBay actually charged, for Reports -> eBay reports (read-only GETs;
+# eBay has no read-only variant of this scope). Accounts connected before it was added keep
+# working; their fees wait until they're reconnected (services/ebay_finances.py).
+FINANCES_SCOPE = 'https://api.ebay.com/oauth/api_scope/sell.finances'
+# sell.marketing: Promoted Listings campaigns and reports (services/ebay_ads.py). eBay refuses to
+# create a report with sell.marketing.readonly (createReportTask: HTTP 403, error 1100), so the
+# full scope is asked for; the app only reads campaigns and creates / downloads reports, and
+# ebay_ads.call refuses any other Marketing API write before it reaches eBay.
+MARKETING_SCOPE = 'https://api.ebay.com/oauth/api_scope/sell.marketing'
+SCOPES = 'https://api.ebay.com/oauth/api_scope https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly '+INVENTORY_SCOPE+' '+FINANCES_SCOPE+' '+MARKETING_SCOPE
 NS = {'e':'urn:ebay:apis:eBLBaseComponents'}
 OAUTH_ERROR_CODES = {'invalid_request','invalid_client','invalid_grant','unauthorized_client',
     'unsupported_grant_type','invalid_scope','access_denied','server_error','temporarily_unavailable',
@@ -105,7 +114,26 @@ def response_error(response, category):
     elif category=='OAuth':message='eBay authorisation failed. Check the Client ID, Client Secret and RuName, or reconnect a revoked seller token.'
     else:message=f'eBay {category} request failed (HTTP {response.status_code}). Check account permissions.'
     error=EbayAuthorizationError if response.status_code in (400,401,403) and category=='OAuth' else EbayError
-    return error(message,status=response.status_code,codes=codes,category=category)
+    found=error(message,status=response.status_code,codes=codes,category=category)
+    found.explanations=_explanations(response)
+    return found
+
+
+def _explanations(response):
+    """eBay's own error text and the fields it names, short and with anything token-like blanked.
+    Kept on the error, never in its message: only callers whose requests hold nothing but their own
+    settings (the Marketing API's report requests) show it."""
+    try:
+        errors=[e for e in response.json().get('errors',[]) if isinstance(e,dict)]
+    except (ValueError, AttributeError, TypeError):
+        return []
+    found=[]
+    for e in errors[:3]:
+        text=' '.join(str(e.get('message') or '').split())[:200]
+        names=[str(p.get('value') or p.get('name') or '')[:60] for p in (e.get('parameters') or []) if isinstance(p,dict)][:5]
+        text=re.sub(r'[A-Za-z0-9+/=_.\-]{40,}','[…]',text+(' ('+', '.join(n for n in names if n)+')' if any(names) else ''))
+        found.append(f"{e.get('errorId','')}: {text}".strip(': '))
+    return found
 
 def token_grant(environment, data, db=None, attempts=1):
     settings=configuration(db)
@@ -184,13 +212,16 @@ class Client:
     def request(self, method, path, **kwargs):
         # Paths are local constants; pagination never follows an API-supplied URL.
         headers=kwargs.pop('headers',{})
+        api_host=kwargs.pop('api_host',None) or host(self.account.environment)  # the Finances API: apiz.
+        # A refused report (403) isn't a lost sign-in: only a 401 then asks for a reconnect.
+        reconnect_on_403=kwargs.pop('reconnect_on_403',True)
         for attempt in range(self.attempts):
             api_calls.count('ebay')
             token=access_token(self.db,self.account)
             if 'X-EBAY-API-IAF-TOKEN' in headers:
                 headers['X-EBAY-API-IAF-TOKEN']=token
             try:
-                response=requests.request(method,'https://'+host(self.account.environment)+path,
+                response=requests.request(method,'https://'+api_host+path,
                     headers={**headers,'Authorization':'Bearer '+token},timeout=45,**kwargs)
             except requests.RequestException:
                 if attempt==self.attempts-1:raise EbayError('eBay network or timeout failure. Please retry.') from None
@@ -201,7 +232,7 @@ class Client:
                     try:delay=min(60,max(1,int(response.headers.get('Retry-After',2**attempt))))
                     except ValueError:delay=2**attempt
                     time.sleep(delay);continue
-            if response.status_code in (401,403):
+            if response.status_code==401 or (response.status_code==403 and reconnect_on_403):
                 self.account.status='reconnect_required';self.db.commit()
                 raise response_error(response,'Seller API')
             if not 200<=response.status_code<300:
@@ -261,7 +292,8 @@ class Client:
                     variations.append(dict(sku=variation.findtext('e:SKU',namespaces=NS),attributes=attrs))
                 site=text('e:Site')
                 if site and site!='UK':continue
-                yield dict(item_id=text('e:ItemID'),sku=text('e:SKU') or None,title=text('e:Title'),status='active',variations=variations)
+                picture=(text('e:PictureDetails/e:GalleryURL') or text('e:PictureDetails/e:PictureURL'))[:500] or None
+                yield dict(item_id=text('e:ItemID'),sku=text('e:SKU') or None,title=text('e:Title'),status='active',variations=variations,image_url=picture)
             pages=int(root.findtext('e:ActiveList/e:PaginationResult/e:TotalNumberOfPages',default='1',namespaces=NS))
             if page>=pages:break
             page+=1
@@ -289,7 +321,7 @@ def upsert_listing(db, account, item, synced=True):
     created=row is None
     if row is None:
         row=EbayListing(account_id=account.id,item_id=item['item_id']);db.add(row);db.flush()
-    for key in ('sku','title','status','marketplace'):
+    for key in ('sku','title','status','marketplace','image_url'):
         if (synced or created) and item.get(key) is not None and item.get(key)!='':setattr(row,key,item[key])
     if synced:row.synced_at=datetime.now(UTC)
     variations=[]
@@ -467,6 +499,20 @@ def adopt_placeholders(db, variation):
     db.flush()
 
 
+def line_discount(data_line, price):
+    """A line's multi-buy / promotion discount (e.g. 2 x £13.49 sold for 2 x £13.22: £0.54):
+    lineItemCost less discountedLineItemCost, else the promotions' discount amounts; 0 if none."""
+    try:
+        discounted=(data_line.get('discountedLineItemCost') or {}).get('value')
+        if discounted not in (None,'') and price is not None:
+            return max(Decimal('0'),price-Decimal(str(discounted)))
+        total=sum((Decimal(str((p.get('discountAmount') or {}).get('value') or '0')) for p in data_line.get('appliedPromotions') or []
+                   if isinstance(p,dict)),Decimal('0'))
+        return max(Decimal('0'),total)
+    except (InvalidOperation,TypeError,AttributeError):
+        return Decimal('0')
+
+
 def import_order(db, account, data):
     data=strip_order(data)  # never keep eBay buyer data, whatever the caller passed
     order=db.scalar(select(EbayOrder).where(EbayOrder.account_id==account.id,EbayOrder.order_id==data['orderId']))
@@ -506,6 +552,7 @@ def import_order(db, account, data):
         try:line.price=Decimal(cost['value']) if cost.get('value') not in (None,'') else None
         except (InvalidOperation,TypeError):line.price=None
         line.currency=(cost.get('currency') or '')[:3] or None
+        line.discount=line_discount(data_line,line.price)
         signature=hashlib.sha256(json.dumps([data_line['quantity'],order.status,order.cancellation_status,data_line.get('refunds'),data.get('paymentSummary',{}).get('refunds')],sort_keys=True).encode()).hexdigest()
         reconciled=line.reconciled_signature==signature and signature is not None
         previous=(line.cancelled,line.refunded,line.net)
@@ -569,6 +616,12 @@ def sync(db, run, client=None):
             ebay_links.consolidate(db,apply=True)  # catalogue links waiting for this listing
             rehome_placeholders(db)  # sales on placeholders that a variation's SKU now explains
             account.listings_synced_at=now
+        elif run.kind=='finances':
+            from app.services import ebay_finances
+            ebay_finances.sync(db,account,client,run,summary)
+        elif run.kind=='ads':
+            from app.services import ebay_ads
+            ebay_ads.sync(db,account,client,run,summary)
         elif run.kind==RESYNC:
             # Re-read recent orders by creation date (e.g. after a matching fix) so their lines
             # land on the right variation. Coverage isn't changed; resumes from its checkpoint.
@@ -711,6 +764,25 @@ def sales(db, product_ids, today, periods):
     if ambiguous:
         warnings.add(f"{len(ambiguous)} eBay sale{'s have' if len(ambiguous)!=1 else ' has'} a refund or cancellation to confirm on Products -> eBay: counted as sold until then.")
     return result,' '.join(sorted(warnings))
+
+
+def units_by_product(db, first, last):
+    """Net eBay units (UK site) per master product from `first` to `last` (dates, both included),
+    linked listings only, each order line once. (None, why) when the synced sales history
+    doesn't cover the whole range."""
+    try:accounts=_accounts(db)
+    except EbayError:return None,'eBay secure configuration needs attention.'
+    history_start,through,synced=_history(accounts) if accounts else (None,None,[])
+    if not synced:return None,'eBay sales not synced yet.'
+    start=datetime.combine(first,datetime.min.time(),tzinfo=UTC)
+    boundary=datetime.combine(last+timedelta(days=1),datetime.min.time(),tzinfo=UTC)
+    if history_start>start:return None,f"eBay sales history starts {history_start:%d %b %Y}: not enough to compare yet."
+    links,_=product_links(db,accounts)
+    totals={}
+    for line,day,_,_ in _sales_rows(db,synced,boundary,(boundary-start).days,links):
+        product=links.get(line.variation_id)
+        if product and utc(day)>=start:totals[product]=totals.get(product,0)+line.net
+    return totals,None
 
 
 def explain(db, product_id, today, periods):

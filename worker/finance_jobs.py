@@ -20,7 +20,7 @@ from sqlalchemy import delete, func, select
 
 from app.amazon_finance_models import AmazonFeeEstimate, AmazonFinancialEvent, AmazonFxRate, AmazonSettlement, AmazonSettlementLine
 from app.db import session_scope
-from app.models import DailySales, Shipment, Sku
+from app.models import DailySales, PurchaseOrder, Shipment, Sku
 from app.services import amazon_finance as af
 from app.services.sales import local_today
 
@@ -47,10 +47,19 @@ def ensure_rates(session, currency: str, first: date, last: date, fetch=None) ->
         covered = False
     if not covered or any(day not in stored for day in _working_days(first, min(last, local_today() - timedelta(days=1)))):
         fetched = fetch(currency, start, last)
-        for day, rate in fetched.items():
-            if day not in stored:
-                session.add(AmazonFxRate(currency=currency, date=day, rate_to_gbp=rate, source="ECB"))
-                stored[day] = rate
+        # The rates service also returns the working day before `start` when it falls on a weekend or
+        # holiday (e.g. Friday for a Saturday start): that day may be stored already, outside the
+        # range read above. Days already stored are kept, never added twice.
+        missing = [day for day in fetched if day not in stored]
+        already = set(session.scalars(select(AmazonFxRate.date).where(
+            AmazonFxRate.currency == currency, AmazonFxRate.date.in_(missing)))) if missing else set()
+        for day in missing:
+            if day in already:
+                stored[day] = session.scalar(select(AmazonFxRate.rate_to_gbp).where(
+                    AmazonFxRate.currency == currency, AmazonFxRate.date == day))
+            else:
+                session.add(AmazonFxRate(currency=currency, date=day, rate_to_gbp=fetched[day], source="ECB"))
+                stored[day] = fetched[day]
         session.flush()
     return stored
 
@@ -191,14 +200,20 @@ def _run(name, work):
 
 
 def _sync_usd_rates(fetch=None) -> int:
-    """USD -> GBP at the ECB rate for every working day from the first shipment to today (stored
-    with the other rates; only the missing ones are fetched). Pages only read them, so they never
-    wait on the ECB."""
+    """USD -> GBP at the ECB rate for every working day from the first shipment (or order) to today
+    (stored with the other rates; only the missing ones are fetched), and CNY -> GBP from the first
+    CNY order (orders' VAT and miscellaneous charges in another currency). Pages only read them,
+    so they never wait on the ECB."""
     with session_scope() as session:
         today = local_today()
         first = session.scalar(select(func.min(Shipment.created_at)))
-        start = min(first.date(), today) if first else today
-        return len(ensure_rates(session, "USD", start, today, fetch=fetch))  # (it also reads the 10 days before)
+        first_order = session.scalar(select(func.min(PurchaseOrder.order_date)))
+        start = min([d for d in (first.date() if first else None, first_order, today) if d is not None])
+        found = len(ensure_rates(session, "USD", start, today, fetch=fetch))  # (it also reads the 10 days before)
+        first_cny = session.scalar(select(func.min(PurchaseOrder.order_date)).where(PurchaseOrder.currency == "CNY"))
+        if first_cny is not None:
+            ensure_rates(session, "CNY", min(first_cny, today), today, fetch=fetch)
+        return found
 
 
 def sync_finances() -> bool:

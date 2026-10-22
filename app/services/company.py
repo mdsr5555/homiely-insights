@@ -10,6 +10,7 @@ FIELDS = {
     "trading_name": ("Trading name", 200),
     "company_number": ("Company number", 50),
     "vat_number": ("VAT number", 50),
+    "eori_number": ("EORI number (DDP orders where we import)", 30),
     "address": ("Registered address", 1000),
     "city": ("City", 100),
     "postcode": ("Postcode", 20),

@@ -24,6 +24,7 @@ from app.routes import (
     overview,
     products,
     product_cost,
+    product_images,
     catalogue,
     help,
     ebay,
@@ -72,6 +73,7 @@ async def friendly_errors(request: Request, exc: StarletteHTTPException):
 
 app.include_router(auth.router)
 app.include_router(logo.router)
+app.include_router(product_images.router)
 app.include_router(overview.router)
 app.include_router(stock.router)
 app.include_router(products.router)

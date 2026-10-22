@@ -1,26 +1,140 @@
 /* Shared, progressive form enhancements. Server validation remains authoritative. */
-document.querySelectorAll('[data-auto-filters]').forEach(form => {
-  let timer;
-  const storageKey='homiely-search:'+location.pathname;
-  try {
-    const saved=JSON.parse(sessionStorage.getItem(storageKey)||'null');sessionStorage.removeItem(storageKey);
-    const field=saved && form.elements.namedItem(saved.name);
-    if (field && field.value===saved.value) {field.focus();field.setSelectionRange(saved.cursor,saved.cursor);}
-  } catch (_) { /* search still works when browser storage is disabled */ }
-  const apply = () => {
-    clearTimeout(timer);form.querySelector('[name="page"]')?.remove();
-    const field=document.activeElement;
-    if (field?.form===form && field.tagName==='INPUT') try {sessionStorage.setItem(storageKey,JSON.stringify({name:field.name,value:field.value,cursor:field.selectionStart}));} catch (_) {}
-    form.requestSubmit();
-  };
-  form.addEventListener('input', event => {
-    if (event.target.matches('input[type="text"], input[type="search"], input:not([type])')) {
-      clearTimeout(timer); timer = setTimeout(apply, 300);
+
+/* Lists that filter as you type (<form data-auto-filters> with a [data-results] region on the
+   page): typing (after 300 ms) or changing a filter fetches the filtered page and swaps only the
+   results, so the page doesn't reload, the search box keeps its focus and cursor, and the other
+   filters and the page size stay as they are; the address follows (history.replaceState). The
+   pager's links ([data-pager] a) work the same way. Without JavaScript, or if the request fails,
+   it's an ordinary form / link. */
+(function () {
+  const swaps = new WeakMap();  // region selector -> the request in flight
+  // Ready-made results for a filter's other values (data-prefetch="vat"): fetched quietly once
+  // the page is shown, so switching to them is instant. url -> {html, at}; kept 2 minutes.
+  const ready = new Map();
+  const FRESH_MS = 120000;
+
+  function show(region, fresh, url) {
+    region.replaceWith(fresh);
+    history.replaceState(history.state, '', url);
+    window.homielyEnhance(fresh);
+    document.dispatchEvent(new CustomEvent('homiely:results', { detail: fresh }));
+  }
+
+  async function prefetch(form, selector) {
+    const name = form.dataset.prefetch;
+    if (!name || !window.fetch) return;
+    const current = urlFor(form);
+    const values = [...form.querySelectorAll(`[name="${name}"]`)].flatMap((f) => (f.tagName === 'SELECT' ? [...f.options].map((o) => o.value) : [f.value]));
+    for (const value of new Set(values)) {
+      const copy = new FormData(form);
+      copy.set(name, value);
+      const url = urlFor(form, copy);
+      if (url === current || (ready.has(url) && Date.now() - ready.get(url).at < FRESH_MS)) continue;
+      try {
+        const response = await fetch(url, { headers: { 'X-Homiely-Partial': '1' } });
+        if (!response.ok || response.redirected) continue;
+        const html = await response.text();
+        const fresh = new DOMParser().parseFromString(html, 'text/html').querySelector(selector);
+        if (fresh) ready.set(url, { html: fresh.outerHTML, at: Date.now() });
+      } catch (error) { /* only a head start: the normal request still works */ }
     }
+  }
+
+  async function load(url, selector, form) {
+    const region = document.querySelector(selector);
+    if (!region || !window.fetch || !window.DOMParser) { location.href = url; return; }
+    const cached = ready.get(url);
+    if (cached && Date.now() - cached.at < FRESH_MS) {
+      swaps.get(region)?.abort();
+      ready.set(location.pathname + location.search, { html: region.outerHTML, at: Date.now() });  // back again: instant too
+      const fresh = new DOMParser().parseFromString(cached.html, 'text/html').querySelector(selector);
+      show(region, fresh, url);
+      if (form) prefetch(form, selector);
+      return;
+    }
+    swaps.get(region)?.abort();
+    const controller = new AbortController();
+    swaps.set(region, controller);
+    region.setAttribute('aria-busy', 'true');
+    try {
+      const response = await fetch(url, { signal: controller.signal, headers: { 'X-Homiely-Partial': '1' } });
+      if (!response.ok || response.redirected) { location.href = url; return; }
+      const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+      const fresh = page.querySelector(selector);
+      if (!fresh) { location.href = url; return; }
+      show(region, fresh, url);
+      if (form) prefetch(form, selector);
+    } catch (error) {
+      if (error.name !== 'AbortError') location.href = url;
+    } finally {
+      region.removeAttribute('aria-busy');
+    }
+  }
+
+  function urlFor(form, data) {
+    const params = new URLSearchParams();
+    for (const [key, value] of (data || new FormData(form))) if (value !== '' && key !== 'page') params.append(key, value);
+    const base = form.getAttribute('action') || location.pathname;
+    const query = params.toString();
+    return base + (query ? '?' + query : '');
+  }
+
+  document.querySelectorAll('[data-auto-filters]').forEach((form) => {
+    const selector = form.dataset.autoFilters || '[data-results]';
+    let timer;
+    const apply = () => { clearTimeout(timer); load(urlFor(form), selector, form); };
+    // The other values of a data-prefetch filter, ready before they're chosen.
+    if (form.dataset.prefetch) setTimeout(() => prefetch(form, selector), 300);
+    form.addEventListener('input', (event) => {
+      if (event.target.matches('input[type="text"], input[type="search"], input:not([type])')) {
+        clearTimeout(timer); timer = setTimeout(apply, 300);
+      }
+    });
+    form.addEventListener('change', (event) => {
+      if (event.target.matches('select, input[type="checkbox"], input[type="radio"]')) apply();
+    });
+    form.addEventListener('submit', (event) => { event.preventDefault(); apply(); });
   });
-  form.addEventListener('change', event => { if (event.target.matches('select')) apply(); });
-});
-document.querySelectorAll('form[method="post"]').forEach(form => {
+
+  // The pager (and its page-size menu) inside a results region: in place too.
+  document.addEventListener('click', (event) => {
+    const link = event.target.closest('[data-pager] a[href]');
+    const region = link && link.closest('[data-results]');
+    if (!region || event.ctrlKey || event.metaKey || event.shiftKey || event.button) return;
+    event.preventDefault();
+    load(link.href, '[data-results]');
+  });
+  document.addEventListener('change', (event) => {
+    const select = event.target.closest('[data-pager] select[data-page-size]');
+    if (!select) return;
+    const url = new URL(select.dataset.url, location.href);
+    url.searchParams.set('per_page', select.value);
+    url.searchParams.delete('page');
+    if (select.closest('[data-results]')) load(url.pathname + url.search, '[data-results]');
+    else location.href = url.pathname + url.search;
+  });
+})();
+
+/* Everything below sets up forms in a part of the page (the whole page at first, then any
+   results swapped in): required-field stars and messages, inline saves, pickers. Each form is
+   set up once. */
+window.homielyEnhance = function (scope) {
+  scope = scope || document;
+  const each = (selector, fn) => {
+    const own = scope.matches && scope.matches(selector) ? [scope] : [];
+    own.concat([...scope.querySelectorAll(selector)]).forEach((el) => {
+      const key = 'enhanced' + fn.name;
+      if (el.dataset[key]) return;
+      el.dataset[key] = '1';
+      fn(el);
+    });
+  };
+  each('form[method="post"]', postForm);
+  each('[data-inline-submit]', inlineSubmit);
+  if (window.homielyPicker) window.homielyPicker.initAll(scope);
+};
+
+function postForm(form) {
   form.querySelectorAll('input[required],select[required],textarea[required]').forEach(field => {
     if (['radio','checkbox','file','hidden'].includes(field.type)) return;
     const title=field.closest('label')?.querySelector('span');
@@ -58,8 +172,9 @@ document.querySelectorAll('form[method="post"]').forEach(form => {
     if (field) {field.setAttribute('aria-invalid','true');field.focus();const note=document.createElement('p');note.dataset.fieldError='';note.className='text-xs text-red-700 mt-1';note.textContent=message;field.after(note);}
     else if (/supplier/i.test(message)) form.querySelector('#supplier-button')?.focus();
   }
-});
-document.querySelectorAll('[data-inline-submit]').forEach(form => {
+}
+
+function inlineSubmit(form) {
   form.addEventListener('submit',async event => {
     event.preventDefault();
     if(form.dataset.pending) return;
@@ -77,4 +192,8 @@ document.querySelectorAll('[data-inline-submit]').forEach(form => {
     } catch (_) {note.textContent='Connection failed. Your entries are preserved; please retry.';}
     finally {delete form.dataset.pending;}
   });
-});
+}
+
+window.homielyEnhance(document);
+// Lists that htmx updates in place (Orders, Shipments, Stock…): their new forms too.
+document.addEventListener('htmx:afterSettle', (event) => window.homielyEnhance(event.target));

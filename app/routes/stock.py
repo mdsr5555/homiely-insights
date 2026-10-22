@@ -35,12 +35,23 @@ def channel_states(db):
     return dict(amazon='' if amazon_synced or last_sync(db,'sync_sales')['success'] else 'Not synced yet',
                 ebay=reporting_status(db),tiktok='Not configured yet')
 
-SORTS = {"low": "Low stock first", "best": "Best selling first"}
+SORTS = {"low": "Low stock first", "best": "Best selling first", "fewest_days": "Fewest days left",
+         "most_days": "Most days left", "growing": "Fastest growing", "dropping": "Biggest drop",
+         "inbound": "Most inbound", "name": "Name A–Z"}
+LEGACY_SORTS = ("low", "best")  # the unmapped-inventory view (one card per Amazon SKU)
 BEST_SELLING_DAYS = 30
+GROWTH_DAYS = 30  # Fastest growing / Biggest drop: the last 30 days vs the 30 before
+# Filters (all optional): status colour, where it's sold, what's on the way, Amazon UK inactive,
+# low-confidence forecast.
+STATUS_FILTERS = {"red": "Red", "orange": "Orange", "green": "Green"}
+# Each Amazon marketplace's block on a card.
+MARKET_NAMES = {"UK": "Amazon UK", "FR": "Amazon France"}
+SOLD_ON = {"amazon": "Amazon UK", "ebay": "eBay", "both": "Amazon UK and eBay"}
+HAS = {"inbound": "Inbound (Amazon)", "transit": "In transit", "production": "In production"}
 
 
 def legacy_stock_page(request: Request, q: str = "", sort: str = "low", db: Session = Depends(get_db)):
-    if sort not in SORTS:
+    if sort not in LEGACY_SORTS:
         sort = "low"
     skus = unmapped_skus(db, q)
     ids = [s.id for s in skus]
@@ -91,6 +102,7 @@ def legacy_stock_page(request: Request, q: str = "", sort: str = "low", db: Sess
         "stock.html",
         {
             "cards": cards,
+            "market_names": MARKET_NAMES,
             "sales_by_channel": sales_by_channel(db, ids, today),
             "channel_states": channel_states(db),
             "forecast_days": STOCK_TAB_FORECAST_DAYS,
@@ -98,7 +110,7 @@ def legacy_stock_page(request: Request, q: str = "", sort: str = "low", db: Sess
             "sync": last_sync(db),
             "q": q,
             "sort": sort,
-            "sorts": SORTS,
+            "sorts": {key: SORTS[key] for key in LEGACY_SORTS},
             "any_ticked": bool(skus) or bool(q and unmapped_skus(db)),
             "exceptions": True, "unmapped_count":len(unmapped_skus(db)),
         },
@@ -114,7 +126,8 @@ def unmapped_skus(db,search=''):
 
 
 @router.get('/stock')
-def stock_page(request:Request,q:str='',sort:str='low',view:str='',db:Session=Depends(get_db)):
+def stock_page(request:Request,q:str='',sort:str='low',view:str='',status:str='',sold_on:str='',has:str='',
+               inactive:str='',low_confidence:str='',db:Session=Depends(get_db)):
     if view=='unmapped':return legacy_stock_page(request,q,sort,db)
     if sort not in SORTS:sort='low'
     products=list(db.scalars(select(ProductVariant).where(ProductVariant.show_in_stock.is_(True),ProductVariant.status!='archived')))
@@ -148,9 +161,20 @@ def stock_page(request:Request,q:str='',sort:str='low',view:str='',db:Session=De
     production=production_units(db,ids);storage=storage_units(db,ids);transit=transit_units(db,ids)
     channel_sales=sales_by_channel(db,ids,today);cards=[];master_sales={}
     from app.services import ebay
-    from datetime import datetime, UTC
+    from app.services.sales import units_between
+    from datetime import datetime, timedelta, UTC
     ebay_sales,ebay_warning=ebay.sales(db,product_ids,datetime.now(UTC).date(),PERIODS)
     ebay_unlinked=ebay.unlinked(db,datetime.now(UTC).date())
+    # For Fastest growing / Biggest drop: units in the 30 days before the last 30 (Amazon UK + eBay).
+    before_first,before_last=today-timedelta(days=2*GROWTH_DAYS-1),today-timedelta(days=GROWTH_DAYS)
+    amazon_before=units_between(db,ids,before_first,before_last) if ids else {}
+    ebay_before,_=ebay.units_by_product(db,before_first,before_last)
+    try:ebay_linked=set(ebay.product_links(db,ebay._accounts(db))[0].values())
+    except ebay.EbayError:ebay_linked=set()
+    # Amazon France: units sold only for master products with an Amazon France link.
+    from app.models import MarketplaceListing
+    fr_linked=set(db.scalars(select(MarketplaceListing.variant_id).where(MarketplaceListing.provider=='amazon',
+        MarketplaceListing.region=='FR',MarketplaceListing.mapping_status=='confirmed')))
     for p in products:
         sources=by_product[p.id];source_ids=[s.id for s in sources]
         representative=next((s for s in sources if not s.catalogue_only),sources[0] if sources else None)
@@ -160,16 +184,57 @@ def stock_page(request:Request,q:str='',sort:str='low',view:str='',db:Session=De
         confidence=min((predicted[id_].confidence for id_ in selling),key=lambda x:{'Low':0,'Medium':1,'High':2}.get(x,0),default='Low')
         rate=SimpleNamespace(per_day=sum(rates[id_].per_day for id_ in source_ids),low_confidence=confidence=='Low')
         prediction=SimpleNamespace(units=sum(predicted[id_].units for id_ in source_ids),confidence=confidence)
-        status=stock_status(pipeline_units(base.available,base.reserved,base.inbound,**totals),rate,today)
+        card_status=stock_status(pipeline_units(base.available,base.reserved,base.inbound,**totals),rate,today)
+        amazon_inactive=p.amazon_status=='Inactive'
+        # Cards are never greyed out for an inactive Amazon listing (it may still sell on eBay):
+        # the Units sold table says "Inactive" next to Amazon UK instead.
         proxy=SimpleNamespace(id=representative.id if representative else 0,seller_sku=p.master_sku,title=p.name,
-            image_url=p.image_urls[0] if p.image_urls else (representative.image_url if representative else None),
-            listing_status=p.amazon_status.lower(),product_url=f'/catalogue/{p.id}',asin=representative.asin if representative else None,fnsku=representative.fnsku if representative else None)
+            image_url=p.display_image,display_image=p.display_image,
+            listing_status=None,product_url=f'/catalogue/{p.id}',asin=representative.asin if representative else None,fnsku=representative.fnsku if representative else None)
         # Existing per-SKU forecasts and sales are summed, not re-trained or overwritten.
-        totals_by_channel={channel:{period:sum(channel_sales[id_][channel][period] for id_ in source_ids) for period in next(iter(channel_sales.values()))[channel]} for channel in next(iter(channel_sales.values()))} if source_ids else {channel:dict.fromkeys(PERIODS,0) for channel in CHANNELS}
+        totals_by_channel={channel:{period:sum(channel_sales[id_][channel][period] for id_ in source_ids) for period in next(iter(channel_sales.values()))[channel]} for channel in next(iter(channel_sales.values()))} if source_ids else {channel:dict.fromkeys(PERIODS,0) for channel in (*CHANNELS,"amazon_fr")}
         totals_by_channel["ebay"]=ebay_sales[p.id]
         master_sales[p.id]=totals_by_channel
-        cards.append(dict(sku=proxy,channel_sales=totals_by_channel,master=p,stock={primary:base,**{m:v for m,v in stock.items() if m!=primary and not v.is_empty}},status=status,rate=rate,forecast=prediction,pools=pools[p.id],**totals))
-    if sort=='best':cards.sort(key=lambda card:(-sum((v[BEST_SELLING_DAYS] or 0) for v in master_sales[card['master'].id].values()),card['sku'].seller_sku))
-    else:cards.sort(key=lambda card:(card['status'].days_left is None,card['status'].days_left or 0,card['sku'].seller_sku))
-    return templates.TemplateResponse(request,'stock.html',dict(cards=cards,sales_by_channel=master_sales,forecast_days=STOCK_TAB_FORECAST_DAYS,
-        shared={},channel_states=channel_states(db),ebay_warning=ebay_warning,ebay_unlinked=ebay_unlinked,sync=last_sync(db),q=q,sort=sort,sorts=SORTS,any_ticked=bool(products) or bool(q),exceptions=False,unmapped_count=len(unmapped_skus(db)),pool_conflicts=len(conflicts)))
+        amazon_now=totals_by_channel['amazon'][GROWTH_DAYS] or 0
+        ebay_now=totals_by_channel['ebay'][GROWTH_DAYS] or 0
+        now=amazon_now+ebay_now
+        before=sum(amazon_before.get(id_,0) for id_ in source_ids)+((ebay_before or {}).get(p.id,0))
+        growth=None if not now and not before else (None if not before else (now-before)/before*100)
+        sold_on_amazon=any(not s.catalogue_only for s in sources) or bool(amazon_now)
+        sold_on_ebay=p.id in ebay_linked or bool(ebay_now)
+        # Amazon UK always; Amazon France when the product has an Amazon France link (its own pool,
+        # zeros included); any other marketplace only when it has stock.
+        shown={primary:base}
+        if p.id in fr_linked and primary!='FR':shown['FR']=stock.get('FR',StockLevels())
+        shown.update({m:v for m,v in stock.items() if m not in shown and not v.is_empty})
+        cards.append(dict(sku=proxy,channel_sales=totals_by_channel,master=p,fr_linked=p.id in fr_linked,stock=shown,rate=rate,forecast=prediction,pools=pools[p.id],status=card_status,
+                          amazon_inactive=amazon_inactive,units_now=now,units_before=before,growth=growth,new_seller=bool(now) and not before,
+                          inbound=base.inbound+totals['transit'],sold_on_amazon=sold_on_amazon,sold_on_ebay=sold_on_ebay,**totals))
+    # Filters.
+    shown=cards
+    if status in STATUS_FILTERS:shown=[c for c in shown if c['status'].colour==status]
+    if sold_on=='amazon':shown=[c for c in shown if c['sold_on_amazon']]
+    elif sold_on=='ebay':shown=[c for c in shown if c['sold_on_ebay']]
+    elif sold_on=='both':shown=[c for c in shown if c['sold_on_amazon'] and c['sold_on_ebay']]
+    if has=='inbound':shown=[c for c in shown if c['stock'][primary].inbound>0]
+    elif has=='transit':shown=[c for c in shown if c['transit']>0]
+    elif has=='production':shown=[c for c in shown if c['production']>0]
+    if inactive:shown=[c for c in shown if c['amazon_inactive']]
+    if low_confidence:shown=[c for c in shown if c['forecast'].confidence=='Low']
+    # Sorting.
+    name=lambda c:c['sku'].seller_sku  # noqa: E731
+    days=lambda c:c['status'].days_left  # noqa: E731
+    severity={'red':0,'orange':1,'green':2}
+    if sort=='best':shown.sort(key=lambda c:(-sum((v[BEST_SELLING_DAYS] or 0) for v in master_sales[c['master'].id].values()),name(c)))
+    elif sort=='fewest_days':shown.sort(key=lambda c:(days(c) is None,days(c) or 0,name(c)))
+    elif sort=='most_days':shown.sort(key=lambda c:(days(c) is None,-(days(c) or 0),name(c)))
+    elif sort=='growing':shown.sort(key=lambda c:(c['growth'] is None and not c['new_seller'],not c['new_seller'],-(c['growth'] or 0),name(c)))
+    elif sort=='dropping':shown.sort(key=lambda c:(c['growth'] is None,c['growth'] if c['growth'] is not None else 0,name(c)))
+    elif sort=='inbound':shown.sort(key=lambda c:(-c['inbound'],name(c)))
+    elif sort=='name':shown.sort(key=lambda c:((c['master'].name or '').casefold(),name(c)))
+    else:shown.sort(key=lambda c:(severity.get(c['status'].colour,3),days(c) is None,days(c) or 0,name(c)))  # Low stock first
+    filters=dict(status=status if status in STATUS_FILTERS else '',sold_on=sold_on if sold_on in SOLD_ON else '',has=has if has in HAS else '',
+                 inactive='1' if inactive else '',low_confidence='1' if low_confidence else '')
+    return templates.TemplateResponse(request,'stock.html',dict(cards=shown,market_names=MARKET_NAMES,all_count=len(cards),sales_by_channel=master_sales,forecast_days=STOCK_TAB_FORECAST_DAYS,
+        shared={},channel_states=channel_states(db),ebay_warning=ebay_warning,ebay_unlinked=ebay_unlinked,sync=last_sync(db),q=q,sort=sort,sorts=SORTS,any_ticked=bool(products) or bool(q),exceptions=False,unmapped_count=len(unmapped_skus(db)),pool_conflicts=len(conflicts),
+        filters=filters,active_filters=sum(1 for v in filters.values() if v),status_filters=STATUS_FILTERS,sold_on_options=SOLD_ON,has_options=HAS))

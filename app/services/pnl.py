@@ -267,7 +267,8 @@ def build(db: Session, filters: Filters, detail: bool = True) -> Report:
             return Decimal(event.amount)
         return (Decimal(event.amount_gbp) * from_gbp(event.posted_date)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     from app.services.landed_cost import with_landed
-    costs = with_landed(db, CostBook.load(db), filters.marketplace)  # manual costs, else landed (when switched on)
+    # Manual costs, else landed (when switched on); with VAT included, the VAT paid to the supplier too.
+    costs = with_landed(db, CostBook.load(db), filters.marketplace, include_vat=filters.vat != "excl")
     skus = {s.id: s for s in db.scalars(select(Sku))}
     variants = {v.id: v for v in db.scalars(select(ProductVariant))}
     rows: dict[str, Row] = {}
@@ -287,13 +288,13 @@ def build(db: Session, filters: Filters, detail: bool = True) -> Report:
         if filters.group == "master" and variant is not None:
             key = f"m{variant.id}"
             if key not in rows:
-                rows[key] = Row(key, variant.master_sku, variant.name, variant.image_urls[0] if variant.image_urls else None,
+                rows[key] = Row(key, variant.master_sku, variant.name, variant.display_image,
                                 variant.id)
             return rows[key]
         key = f"s{sku.id}" if sku else f"x{seller_sku}"
         if key not in rows:
             rows[key] = Row(key, sku.seller_sku if sku else seller_sku, (sku.title or "") if sku else "",
-                            sku.image_url if sku else None, variant.id if variant else None,
+                            sku.display_image if sku else None, variant.id if variant else None,
                             mapped=variant is not None)
         return rows[key]
 

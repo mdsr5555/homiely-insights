@@ -9,7 +9,7 @@
 {# Works without JavaScript (press Enter); with htmx the list updates as you type. #}
 <form method="get" action="/catalogue" class="flex flex-col sm:flex-row sm:items-center gap-3 mb-4"
       hx-get="/catalogue" hx-trigger="input changed delay:300ms from:#q, change from:#ticked, change from:#archived, change from:#fbm, change from:#unlinked, submit"
-      hx-target="#sku-list" hx-select="#sku-list" hx-swap="outerHTML" hx-push-url="true">
+      hx-target="#sku-list" hx-select="#sku-list" hx-swap="outerHTML" hx-replace-url="true">
   <input type="hidden" name="view" value="amazon">
   <input id="q" type="search" name="q" value="{{ q }}" placeholder="Search SKU or title…" autocomplete="off"
          class="w-full sm:flex-1 min-w-0 rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white">

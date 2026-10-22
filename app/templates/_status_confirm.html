@@ -1,0 +1,13 @@
+{# The small confirmation a status dropdown opens for a change with side effects (Completed,
+   Cancelled, a move back); its text comes from the chosen option (static/status_select.js). #}
+<dialog id="status-confirm" class="rounded-xl p-0 w-[min(28rem,calc(100vw-2rem))] backdrop:bg-slate-900/40">
+  <form method="dialog" class="p-4 grid gap-3">
+    <h2 class="text-lg font-semibold" data-confirm-title>Change the status?</h2>
+    <p class="text-sm text-slate-600" data-confirm-message></p>
+    <div class="flex justify-end gap-2">
+      <button value="cancel" class="rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700 hover:bg-slate-50">Cancel</button>
+      <button value="ok" data-confirm-ok class="rounded-lg bg-emerald-600 text-white font-medium px-4 py-2 text-sm hover:bg-emerald-700">Change status</button>
+    </div>
+  </form>
+</dialog>
+<script src="{{ static_url('status_select.js') }}" defer></script>

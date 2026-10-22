@@ -50,9 +50,12 @@ def schedule_syncs():
         except EbayError:return  # e.g. a production keyset outside production
         if not config.ebay_configured:return
         for account in db.scalars(select(EbayAccount).where(EbayAccount.status=='connected',EbayAccount.environment==config.ebay_environment).with_for_update()):
-            for kind in ('listings','sales'):
+            from app.services.ebay_finances import has_scope
+            from app.services import ebay_ads
+            # ads: reads only what's due (a provisional month once a day, finished months never again).
+            for kind in ('listings','sales')+(('finances',) if has_scope(account) else ())+(('ads',) if ebay_ads.has_scope(account) else ()):
                 last=db.scalar(select(EbaySyncRun).where(EbaySyncRun.account_id==account.id,EbaySyncRun.kind==kind).order_by(EbaySyncRun.id.desc()).limit(1))
                 # Quota failures require a deliberate retry after the reset;
                 # no reset time is guessed and scheduled calls stay paused.
                 if last and last.status=='failed' and last.error and ('quota' in last.error.lower() or 'call limit' in last.error.lower()):continue
-                if kind=='sales' or not account.listings_synced_at or account.listings_synced_at.replace(tzinfo=UTC)<datetime.now(UTC)-timedelta(days=1):enqueue(db,account,kind)
+                if kind in ('sales','finances','ads') or not account.listings_synced_at or account.listings_synced_at.replace(tzinfo=UTC)<datetime.now(UTC)-timedelta(days=1):enqueue(db,account,kind)

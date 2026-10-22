@@ -182,7 +182,7 @@
   </header>
   {% endif %}
 
-  <main class="max-w-5xl mx-auto px-4 py-6">
+  <main class="{% block main_width %}max-w-5xl{% endblock %} mx-auto px-4 py-6">
     {% if flash %}
     <div class="mb-4 rounded-lg px-4 py-3 text-sm break-words {{ 'bg-red-50 text-red-800 border border-red-200' if flash.kind == 'error' else 'bg-emerald-50 text-emerald-800 border border-emerald-200' }}">
       {{ flash.message }}

@@ -176,8 +176,9 @@ you never need to type stock or sales figures in.
 
 **Address:** https://inventory.homiely.com
 
-**Marketplaces:** Amazon UK only for now. Amazon France is built in but switched off (see
-`ENABLED_MARKETPLACES` in [section 7](#7-configuration-env)).
+**Marketplaces:** Amazon UK for stock, forecasts and reorder suggestions; Amazon France for its
+listings, sales (Units sold, return rates) and returns (see `ENABLED_MARKETPLACES` and
+`SALES_MARKETPLACES` in [section 7](#7-configuration-env)).
 
 ---
 
@@ -216,9 +217,9 @@ The worker runs these jobs by itself:
 
 | Job | When | What it fetches |
 |---|---|---|
-| **sync_listings** | Every day at 05:00, and when the worker starts | Your full list of Amazon listings (every SKU, active or not, with its title). Then it asks Amazon's catalogue which ASINs are "parents" (so they're hidden) and fetches each product's main image and barcode (GTIN / EAN / UPC). |
+| **sync_listings** | Every day at 05:00, and when the worker starts | Your full list of Amazon listings for **UK and France** (every SKU, active or not, with its title; each kept under its own marketplace). Then it asks Amazon's catalogue which ASINs are "parents" (so they're hidden) and fetches each product's main image and barcode (GTIN / EAN / UPC). |
 | **sync_inventory** | Every 2 hours, and when the worker starts | Current FBA stock for every SKU: available, reserved, inbound, unfulfillable. |
-| **sync_sales** | Every 3 hours (00:00, 03:00 … 21:00) | Orders from the last 3 days, totalled into units sold per SKU per day. It re-reads 3 days because orders change after the fact (for example, cancellations). |
+| **sync_sales** | Every 3 hours (00:00, 03:00 … 21:00) | Orders from the last 3 days for **UK and France** (each under its own marketplace), totalled into units sold per SKU per day. It re-reads 3 days because orders change after the fact (for example, cancellations). |
 | **backfill_sales** | Only when you run it by hand, normally once | The last 365 days of orders, so the sales figures and forecasts have a full year of history. |
 | **sync_returns** | Every day at 06:30 | Customer returns (FBA and FBM) for **UK and France** from the last 45 days, whatever marketplaces are switched on (`RETURNS_MARKETPLACES`). |
 | **backfill_returns** | Only when you run it by hand, normally once | The last 12 months of returns (about an hour: Amazon allows about one report a minute). |
@@ -305,9 +306,12 @@ Everyone can see it.
     search box at the top.
 
   It starts on sales in £, 30 days, all products. The total for the period is shown next to the title.
-- **Top movers**: the SKUs whose sales rose or fell the most, comparing the last 30 days with
-  the 30 days before ("new" means it sold nothing before). SKUs selling fewer than 5 units in
-  both periods are left out, because small numbers swing wildly.
+- **Amazon UK top movers**: the SKUs whose Amazon UK sales rose or fell the most, comparing the
+  last 30 days with the 30 days before ("new" means it sold nothing before). SKUs selling fewer
+  than 5 units in both periods are left out, because small numbers swing wildly.
+- **eBay top movers**, beside it (stacked on phones): the same for eBay, by master product (eBay
+  sales linked to a master product only), each order line counted once, net of refunds and
+  cancellations. Until the synced eBay sales history covers both periods it says so instead.
 - **Best sellers**: the top 5 SKUs by units sold in the last 30 days.
 
 The Action needed, Top movers and Best sellers lists show a small picture of each SKU.
@@ -326,8 +330,12 @@ Each card shows:
 
 - **Status**: a coloured dot next to the SKU (hover or press and hold for its label). Days
   left, dates and the suggested order are on the SKU page and in the Overview's Action needed list.
-- **Stock**: the latest figures from Amazon UK (updated every 2 hours), plus storage, transit
-  and production:
+- **Stock**, in blocks: **Amazon UK** (the latest figures, updated every 2 hours); **Amazon
+  France** (its own stock pool, the same four boxes, zeros included) only when the master product
+  has an Amazon France link, so products not sold in France show no France boxes; then **Our
+  stock**: storage, transit and production, which belong to the product, not a
+  marketplace. Forecasts, the status dot and reorder suggestions use Amazon UK's figures only.
+  France stock on a France listing that isn't linked yet shows under **unmapped inventory**:
 
   | Label | Means |
   |---|---|
@@ -341,7 +349,10 @@ Each card shows:
 
 - **Forecast (90 days)**: units expected to sell in the next 90 days, allowing for the season,
   with a **High / Medium / Low confidence** badge (explained below).
-- **Units sold**: a small table with a row per sales channel (Amazon, eBay, TikTok Shop)
+- **Units sold**: a small table with a row per sales channel: **Amazon UK**, **Amazon France**
+  (when the master product has an Amazon France link; otherwise **Not linked yet**), **eBay**
+  and **TikTok Shop**. France's sales are never in the stock boxes, forecasts or reorder
+  suggestions, which stay on Amazon UK (France's FBA stock is a separate pool)
   and all five columns 7D · 30D · 3M · 6M · 1Y visible together (today included).
   Unconnected channels show **Not configured yet**; connected eBay accounts awaiting their
   first sales import show **Not synced yet**. Incomplete or ambiguous eBay periods show a
@@ -364,7 +375,40 @@ mean anything useful. Hover over (or press and hold) any small label to see its 
 The asterisk footnote at the bottom explains the forecast, confidence and status in plain
 English.
 
+Cards are **never greyed out** because the Amazon listing is inactive: the product may still sell
+on eBay. In **Units sold** the Amazon row is called **Amazon UK** (here and on SKU pages), with a
+small **Inactive** badge when the Amazon UK listing is inactive. Only archived products are hidden.
+
+**Sort**: Low stock first (red, then orange, then green; fewest days left first), Best selling
+first, Fewest days left, Most days left, Fastest growing and Biggest drop (units in the last 30
+days vs the 30 before, Amazon UK and eBay together; a new seller counts as fastest growing), Most
+inbound (Amazon inbound plus in transit), Name A–Z.
+
+**Filters** (the Filters button; a number shows how many are on): status (red / orange / green),
+sold on (Amazon UK / eBay / both: linked to an Amazon SKU / an eBay listing, or sold there in the
+last 30 days), has inbound / in transit / in production, Amazon UK inactive, low-confidence
+forecast. "N of M products match the filters" shows above the cards; Clear filters resets them.
+
 ### Products
+
+**Search** filters as you type (after a short pause) without reloading the page: the search box
+keeps its focus and the other filters and page size stay. The address follows, so a filtered list
+can be bookmarked. This is the same on Master products, eBay products, Amazon products, Product
+cost, the eBay link picker, Reports → Product costs and HR's employee list (Orders, Shipments,
+Stock, Returns and Suppliers already did).
+
+**Lists with pages** (Master / Amazon / eBay products, a destination's carton tracking, HR's access
+log) share one pager: **Show 25 / 50 / 100** (25 at first; your choice is remembered for you),
+page numbers with the current page highlighted, Previous and Next.
+
+**One picture per product, everywhere** (Master products, Stock, Orders, Shipments, pickers,
+Reports, Product cost): a picture a super admin uploaded, otherwise its linked Amazon listing's
+picture, otherwise its linked eBay listing's picture (the eBay listings sync keeps each listing's
+gallery picture), otherwise the grey placeholder. On a product's page, under the picture, it says
+where it comes from. **Super admins** can **Upload picture** (JPG, PNG or WebP, up to 5 MB),
+e.g. for an eBay-only product added by hand, and **Remove override** to go back to the Amazon /
+eBay picture. Both are logged in the product's history. Uploaded pictures are kept in the uploads
+volume, so they're in the backups.
 
 The default Products view is the Master Product list, with optional group filters and a
 settings gear for editing, marketplace links, Stock visibility and archive. Product readers
@@ -473,7 +517,14 @@ open the order.
   that total (the form shows the breakdown). Payment dates can't be before the order date,
   and the balance can't be paid before the deposit. Also: a **sample cost** (blank means N/A;
   otherwise added to the order total like the fees) and when the **balance is due** (before
-  shipment, against a copy of the B/L, or on delivery);
+  shipment, against a copy of the B/L, or on delivery). **VAT** and **Miscellaneous charges**
+  are fields like the fees (0 until filled in): each a **%** of the goods total or an amount in
+  the order's currency (miscellaneous charges with a short description of what for). **One
+  currency for the whole order**: every amount in Payments is in the currency chosen at the top,
+  and each % choice offers % or that currency only. Both are in the order total,
+  deposit and balance, on the order page, in the Supplier Agreement (their own lines, only when
+  there) and the activity log. The Product cost includes the miscellaneous charges (split by
+  units) but not VAT (reclaimable; its Breakdown shows it apart);
 - **production lead time** in days from the deposit (enter the supplier's agreed number of days).
   The optional **domestic delivery time to forwarder** in business days (e.g. 2-3) appears only
   for EXW with free delivery Yes. Choosing No or another incoterm clears it;
@@ -493,9 +544,18 @@ open the order.
     - Amazon UK / FR: the **FBA shipment ID** (required, starts with FBA) and the fulfilment
       centre address. **Look up** asks Amazon which fulfilment centre the FBA shipment goes to
       and fills in its address if we've delivered there before; otherwise type it.
-    Every address needs its postcode (a 5-digit code postal for Amazon FR), and the rows
-    together can't have more units of a SKU than the order. Under each units box a grey hint
-    says "of 500 total" on the first destination and "200 remaining" on later ones;
+    Every address needs its postcode (a 5-digit code postal for Amazon FR).
+    **Carton details** (required, as on shipments: the order can't be saved without them):
+    **+ Add carton type** for each carton type (SKU or Mixed SKUs, L × W × H cm, gross kg per
+    carton, cartons, units per carton); together they must pack exactly the order's units per
+    SKU. Each destination takes **cartons** of a type (no typed units; "4 of 6 left" under the
+    box as you type; problems are listed when you save), so every unit is on a destination, and
+    shows its units,
+    cartons, gross weight, CBM and chargeable weight (higher of gross and L × W × H ÷ 6000 per
+    carton). The Product cost for a DDP order is (goods + commission + the order's fees and
+    miscellaneous charges, its share) ÷ units × 1.03, with no shipping (delivery is in the
+    supplier's price) and the cartons and weights shown for reference (an older order saved
+    without carton details says **Incomplete** until they're added);
 - **customisation**: logo, flyer or insert, custom packaging and so on;
 - **packaging notes**, filled in with the standard export carton text;
 - **label notes**, filled in with "Please stick the correct barcode on every individual unit:"
@@ -547,10 +607,12 @@ received can't change.
 **Cancel order** (admins and super admins) works on orders finding a supplier or in production
 with no shipments.
 
-**Change status** (admins and super admins): a window shows the current and new status; the
-change is logged and nothing on the order is lost. Admins can only move an order forwards (or
-to Cancelled). Super admins can also move it backwards (for example Completed → Ready for
-shipment → In production → Finding supplier) or reopen a cancelled order.
+**Status dropdown** (admins and super admins, at the top of the order): choose a new status
+and it saves straight away, with a small **Saved** next to it. **Completed**, **Cancelled** and
+any move back ask first in a small window (Cancel puts the dropdown back). The change is logged
+and nothing on the order is lost. Admins can only move an order forwards (or to Cancelled).
+Super admins can also move it backwards (for example Completed → Ready for shipment → In
+production → Finding supplier) or reopen a cancelled order.
 
 Moving **forwards** gets the same checks as the normal buttons, so no stage is skipped without
 its details: Finding supplier → In production opens the **production form** (it says what's
@@ -559,7 +621,8 @@ order lacking production details can't become Ready for shipment; Cancelled need
 shipments cancelled first. When the details are already there (say the order was moved back
 earlier), it just moves.
 
-**Override for testing** (super admins only): tick it in the Change status window and write why
+**Override for testing** (super admins only): press **Override for testing…** next to the
+dropdown, choose the status, tick the box and write why
 (at least 10 characters) to move the order without the checks. It becomes a **test order**: a
 pink **TEST** badge on the order and in the list, the reason in the activity log, and it's left
 out of Stock (Storage, Transit, Production), forecasts, the Overview and SKU pages, so missing
@@ -610,7 +673,7 @@ when: creation, status changes, every changed field as old → new ("Currency: U
 files added or removed. The latest few show; **Show all** opens the rest. A shipment's entries
 also appear on its order.
 
-**Supplier Agreement** (EXW and FOB orders, In production or later): a professional agreement
+**Supplier Agreement** (EXW, FOB and DDP orders, In production or later; DDP has its own, below): a professional agreement
 for the supplier to sign, made **entirely from the app's data**, so nothing is typed by hand
 and no figure can be mistyped. On the order page, **Supplier Agreement** (top) jumps to its
 panel:
@@ -651,8 +714,28 @@ X of Y" at the bottom and your logo at the top. The app checks the totals add up
 and fees make the order total; deposit and balance make the total) before making it, and
 every amount shows the currency and two decimals.
 
-**DDP orders** show "DDP agreement template coming soon": a separate DDP agreement
-(manufacturing plus delivery) will follow, and later one for freight forwarders.
+**DDP orders** get the **Supplier Agreement (DDP)**: the Supplier manufactures the goods and
+delivers them, duty paid, to the order's delivery destinations. It looks exactly like the EXW /
+FOB agreement (same header, party cards, tables, footer and signing panels; "Delivered Duty Paid
+(DDP), China to the UK and France" under the title) and is downloaded, previewed and stored the
+same way. Its sections: Parties; Product details; Pricing & payment terms (DDP unit prices, fees,
+sample cost, VAT and charges only when above 0, the all-inclusive DDP price, payment terms, price
+guarantee); Manufacturing, shipping & delivery (lead time and expected ready date, shipping
+method, the **packing list** and **cartons per destination** with each address, FBA shipment ID
+and FC code, export and import customs with the **importer of record**, final delivery, tracking);
+Packaging & labelling (packaging notes, barcode lines, label notes); Quality control & inspection;
+Risk, liability & insurance; Dispute resolution; Term & termination; Signatures. Anything the
+order doesn't have is left out, never shown as a [placeholder].
+
+Its checklist adds to the EXW / FOB one: the carton details with every unit on a destination;
+for each destination its address, ETA and (Amazon) FBA shipment ID; the **importer of record**
+(and, when it's us, the **EORI number** in the Company profile); the transport mode and shipping
+date. A missing vessel / flight ("To be advised") or FC code (left out) is only a warning.
+They're all in the order form's **Delivery destinations**: a **Shipping** box (importer of
+record: Supplier, Supplier's freight forwarder or Buyer (us, with our EORI number); transport
+mode; shipping date; vessel / flight) and an **ETA** on each destination. The shipping date is
+also the dispatch date the **Mark ready for shipment** dialog starts from (its ETA starts from
+the latest destination ETA).
 
 **To change the standard wording** (pricing and adjustments, the EXW and FOB shipping
 clauses, quality control, defects, disputes, amendments, governing law, and the carton rules):
@@ -678,10 +761,17 @@ products) and **freight forwarders** (who ship them). Filter by type, search by 
 company, contact, city or country.
 
 **Add supplier** asks for the type and name (required) and, optionally, company, address, city,
-country, contact person, email, phone / WeChat, website / Alibaba link and notes, and for the
-Supplier Agreement the **business registration number** (in China the USCC: the form warns if
-it isn't 18 characters, but still saves), the **authorised representative** who signs, and
-their **designation**. Goods
+**country** (China, Pakistan or United Kingdom; more can be added in
+`app/services/supplier_countries.py`), contact person, email, phone / WeChat, website / Alibaba
+link and notes. The **For the Supplier Agreement** box follows the country:
+- **China**: the USCC (business registration number; warns if it isn't 18 characters);
+- **United Kingdom**: the Companies House registered name, the company registration number (CRN;
+  warns if it isn't 8 characters like 12345678 or SC123456) and the VAT number (optional, GB…);
+- **Pakistan**: the SECP company registration number (CUIN), the NTN and the STRN (optional);
+- every country: the **authorised representative** who signs, and their **designation**.
+Warnings never stop it saving; the Supplier Agreement uses the country's labels and needs its
+required fields. Suppliers saved before the list whose country didn't match it are listed at
+the top of the Suppliers page: edit each and choose its country (their details are kept). Goods
 suppliers no longer have a default currency or production days: new orders start in USD and
 you enter production lead time on the order; the expected ready date is calculated.
 
@@ -711,7 +801,7 @@ can be tagged later the same way.
 ### Reports (main menu; super admins and admins)
 
 **Reports** is a dropdown: **Amazon reports**, **eBay reports** and **TikTok Shop reports**
-(the last two say "Coming soon"). Amazon reports has eight tabs, each with its own address:
+(the last says "Coming soon"; eBay reports: below). Amazon reports has eight tabs, each with its own address:
 Profit & Loss, Sales & Traffic, Inventory Health, Lost & Damaged, Advertising, Search & Brand,
 Returns & Quality and Listing Health. Only **Profit & Loss** is built; the others say what
 they'll show. Other roles don't see Reports at all.
@@ -790,10 +880,10 @@ Company profile**.
 
 Returns has two tabs: **Amazon returns** and **eBay returns** (coming soon).
 
-Amazon customer returns for **UK and France** (FBA and FBM), synced every morning; France is
-included even while its stock and sales aren't shown. No buyer details are kept (no name or
-address): only what came back, when, why, its condition, Amazon's status and the customer's
-comment. The order number itself isn't kept either, only a one-way key of it.
+Amazon customer returns for **UK and France** (FBA and FBM), synced every morning. No buyer
+details are kept (no name, address, email or phone): only the Amazon order ID, what came back,
+when, why, its condition, Amazon's status, the fulfilment centre, the licence plate number and the
+customer's comment.
 
 **Each return is under its own order's marketplace.** With the unified EU account, Amazon's UK
 and France returns reports both list every return. The sync reads both and stores each return
@@ -809,15 +899,20 @@ the copies removed):
 docker compose exec worker python -m scripts.fix_returns
 ```
 
-- **Summary cards** (Amazon UK, Amazon FR): units returned in the last 7, 30 and 90 days, and
-  the **return rate**: units returned ÷ units sold in the same period. A marketplace whose
-  sales aren't synced (France while `ENABLED_MARKETPLACES` is UK only) shows no rate.
+- **Summary cards** (Amazon UK, Amazon France), always both: units returned in the last 7, 30
+  and 90 days, and the **return rate**: units returned ÷ units sold in the same period and
+  marketplace (France's from its synced sales).
+- **Marketplace filter**: Amazon UK (the default), Amazon France, or Amazon UK + France. Everything
+  below the cards follows it.
 - **Most returned SKUs** (with pictures): units returned, return rate and the most common
   reason, for the chosen period.
 - **Reasons** and **Condition** (Amazon's disposition: sellable, defective, damaged…): simple
   bars. FBM returns don't report a condition.
 - **The returns**, newest first, with filters: marketplace, period (7 days to 1 year), SKU or
-  ASIN, and reason.
+  ASIN, and reason. Each shows the order ID, return date, SKU and picture, quantity, reason,
+  condition, status, fulfilment centre, licence plate number, the customer's comment and the
+  SKU's return rate in the chosen marketplace. Returns synced before these details were kept show
+  "–" until the sync reads their period again.
 
 Each **SKU page** has a **Returns** section: its return rate over the last 90 days and its
 latest returns.
@@ -933,18 +1028,43 @@ and once Amazon counts the units as Inbound it stops counting them as Transit. A
 destinations saved before the ID was required show **FBA ID missing**; add it on the next edit
 (the shipment won't save without it).
 
-**Statuses**: each destination goes **Booked → In transit → Delivered → Received** (change it on
-the shipment page). The shipment's own status follows its destinations: the earliest of them,
-with "1 of 2 received" while some are received. **Cancel shipment** (admins and super admins,
-only while nothing is received) gives the units back to the order. Every change is in the
-activity log.
+**Statuses**: each destination goes **Booked → In transit → Delivered → Received**. The
+shipment's own status follows its destinations: the earliest of them, with "1 of 2 received"
+while some are received. Change it with the **status dropdown** next to the shipment number
+(it sets every destination); a shipment with several destinations also has one on each
+destination. A simple change forwards saves straight away, with a small **Saved**. These ask
+first, in a small window (closing it puts the dropdown back):
 
-**Mark received** (per destination, on the shipment page): enter the units that actually
-arrived for each SKU (filled in with the units shipped); any shortfall is highlighted in red as
-you type and noted afterwards. For **Private UK** the received units are added to the storage
-unit's stock (the **Storage** box). A received destination can't be changed. When every unit of
-the order is on a shipment and every destination of every shipment is received, the order page
-suggests **Mark as completed**.
+- **Received**: the received-units form (below).
+- **Cancelled** (admins and super admins): gives the units back to the order.
+- **Any move back** (super admins only).
+
+Everyone else can only move forwards, and a received destination can't be changed.
+**Super admins** can choose any status, back from Received too (e.g. Received → In transit).
+That **reverses the receipt**: units it added to storage (Private UK) are taken back out with
+reversing entries (the ledger keeps both), the units count in **Transit** again and the
+destination shows "Receipt reversed". If the order was already Completed (or was waiting to
+be), its status isn't changed, but the order page notes that a receipt was reversed until the
+destination is received again. Super admins can also cancel a shipment with a received
+destination (its receipt is reversed first) and reopen a cancelled one while its units are
+still free on the order. Every change is in the activity log: who, when, old → new, and
+"reversed receipt" where it applies.
+
+**Received** (the dropdown): enter the units that actually arrived for each SKU (filled in with
+the units shipped); any shortfall is highlighted in red as you type and noted afterwards. For
+**Private UK** the received units are added to the storage unit's stock (the **Storage** box).
+When every unit of the order is on a shipment and every destination of every shipment is
+received, the order page suggests **Mark as completed**.
+
+**After creating a shipment** for an order in Ready for shipment: once all the order's units
+are on shipments, a window asks "All units of PO-… are now on shipments. Mark the order as
+Completed?" (**Mark completed** / **Not now**). If the order has no balance paid date yet, the
+window asks for it (DD/MM/YYYY, same rules as the order form) and it's required to complete.
+While units are left, there's no window, just a note ("120 units still to ship").
+
+**When the freight is paid**: saving a **Freight paid on** date while a destination is Booked
+asks "Freight is paid. Change status from Booked to In transit?": **Yes, in transit** moves
+every Booked destination to In transit (logged); **Not now** leaves them.
 
 **Delete** (super admins, the bin): type the shipment number to confirm. Its units go back to
 the order as not shipped, and anything its received Private UK destinations added to storage is
@@ -953,7 +1073,7 @@ taken back out.
 ### Templates (account menu; super admins edit, admins view)
 
 Every template is a panel, closed until you open it, in two groups: **Agreements** (Supplier
-Agreement, Freight Forwarder Agreement) and **HR letters** (employment confirmation, salary
+Agreement, Supplier Agreement (DDP), Freight Forwarder Agreement) and **HR letters** (employment confirmation, salary
 confirmation, reference, leaver confirmation). Each panel's header shows the template's name,
 when and by whom it was last edited, and its version. Open it to see the text, **Save as a new
 version** (super admins), **Preview (sample PDF)**, which shows a sample with the text in the
@@ -961,7 +1081,9 @@ form whether saved or not, and the **Version history** (for agreements: who chan
 clauses and when, with the old and new wording).
 
 Agreement clauses: one point per line; a line starting with "- " is a sub-point; freight
-clauses can use {route}. New agreements use the latest version; ones already made keep theirs
+clauses can use {route}; DDP clauses {origin} (the supplier's country), {importer} (the import
+clause: the importer-of-record clause for the order's choice, each of the three editable) and
+{eori} (our EORI number). New agreements use the latest version; ones already made keep theirs
 (the version is noted in the order's activity, not printed on the agreement). HR letters: one
 paragraph per line, with placeholders such as {name}, {salary} (in the employee's pay
 currency), {employed} ("employed", or "engaged" for a contractor) and {deductions} ("National
@@ -1048,7 +1170,7 @@ backup's HR part by hand:
 Open it from your initials in the top right → **Settings**.
 
 - **Company profile** (super admins only): your legal company name, trading name, company and
-  VAT numbers, registered address, contact details, and who signs agreements (name and job
+  VAT numbers, EORI number (DDP orders where we're the importer of record), registered address, contact details, and who signs agreements (name and job
   title). Used as the buyer on Supplier Agreements.
 - **Logo**: upload a PNG, JPG or WebP (up to 2 MB). It replaces the word "Homiely" in the top
   bar and appears in emails. You can remove it again.
@@ -1196,6 +1318,7 @@ The full list (the same as Access Management → Roles & permissions):
 | Remove files attached to shipments | – | – | – | ✓ | ✓ |
 | Cancel shipments | – | – | – | ✓ | ✓ |
 | Delete shipments | – | – | – | – | ✓ |
+| Change a shipment's (or destination's) status in any direction, back from Received too (its storage is reversed) | – | – | – | – | ✓ |
 | **Returns** | | | | | |
 | See Returns | – | – | – | ✓ | ✓ |
 | **Reports** | | | | | |
@@ -1312,6 +1435,7 @@ homiely-insights/
       asana.py             the Asana task for each order: comments at every stage, sections
       ddp.py               DDP delivery destinations: checks, saving, receiving
       agreement.py         the Supplier Agreement (checklist, PDF and Word)
+      ddp_agreement.py     the Supplier Agreement for DDP orders (its clauses: ddp_terms.py)
       trends.py            top movers and best sellers (Overview)
       accounts.py          roles, invites, password links, reset requests
       email.py             sending email
@@ -1510,6 +1634,23 @@ Then open Reports → Amazon reports → Profit & Loss, choose **Last 3 months**
 difference usually means an event type we don't map yet (the worker log names it: "Financial
 events of an unmapped kind skipped") or money posted right on a settlement's boundary.
 
+### Sync Amazon France now (dev, or to load its history)
+
+Production syncs Amazon France with the UK on the usual schedule. On dev (no schedule), or to load
+France's sales history for return rates, run the listings (UK and France) and France's sales for
+the last N days (default 90; a year: `--days 365`, about 12 minutes):
+
+```
+cd /opt/homiely-dev && docker compose run --rm -T --no-deps web python -m scripts.amazon_fr_sync --days 365
+```
+
+Then check which existing Amazon links belong to France (a report; add `--apply` to move the clear
+ones; uncertain ones are only listed):
+
+```
+cd /opt/homiely-dev && docker compose run --rm -T --no-deps web python -m scripts.amazon_fr_links
+```
+
 ### Check the logs
 
 ```
@@ -1589,6 +1730,13 @@ production up first). It asks you to type `YES`. Afterwards every account in dev
 
 Log in to dev with your production email and password (as they were when the backup was taken).
 
+**Connections stay live.** Amazon: dev's own keys are in its `.env`, untouched by the refresh.
+eBay: production's eBay sign-ins in the copy are cleared (dev must never use production's), and
+dev's **own** eBay connection is saved just before the copy and put back afterwards, on the same
+seller ("Kept dev's eBay connection for …"), so dev stays connected. Only if dev had no eBay
+connection before does it need connecting once (Products → eBay products). Dev's catalogue is
+replaced too: save it first if it has changes of its own (or add `--discard-dev-catalogue`).
+
 ### When the Amazon sync fails
 
 1. Look at **Settings → Amazon sync**. The error message is shown under the failed run.
@@ -1625,6 +1773,145 @@ Log in to dev with your production email and password (as they were when the bac
    docker compose exec worker python -m worker.jobs sync_inventory
    ```
 5. Check Settings → Amazon sync shows **success**.
+
+### eBay reports (Reports → eBay reports)
+
+Three tabs: **Overview** (coming soon), **Monthly report** and **Settings**. Super admins and
+admins see them (as the Amazon reports); only super admins change Settings; super admins and
+admins type product costs, choose postage and save the report.
+
+**Settings**
+- **Postage rates**: carrier, service, parcel size (e.g. Large letter, Small parcel), a weight
+  band (minimum kg, included, to maximum kg, excluded: e.g. Evri 0–1 kg, Royal Mail Tracked 48
+  1–2 kg), maximum size L×W×H (cm), price (£) and whether the price includes VAT (it does by
+  default). Add, Change and Deactivate. Settings lists any **overlapping** bands (two rates both
+  covering e.g. 1.5 kg) or **gaps** (no rate for a weight), so they can be fixed.
+- **eBay fee %**: 13% unless set; used only when eBay's actual fee for a sale isn't available.
+- **Versions, not edits**: every change adds a new version from its **effective-from** date and
+  keeps the old one (who and when: "Every version", "Fee % history"). Each sale uses the versions
+  valid on its own date, so **past months never change** when a price changes (date the change
+  from today, as the form suggests).
+
+**Monthly report**
+- **Month**: this month, last month (the default) and the 12 before. **VAT**: including
+  (default) or excluding UK VAT (the Company profile's rate), the same for selling prices, eBay
+  fees, ads and postage; a product cost is a cost and isn't changed.
+- **Master products only**: eBay sales (UK site) linked to a master product, each order line
+  once, net of cancellations and refunds. A note says how many unlinked sales (and units) are
+  left out; link them on Products → eBay products.
+- **The price the buyer paid**: after a multi-buy or promotion discount (e.g. 2 paint rollers
+  listed at £13.49 sold at £13.22 each, a row of its own "£13.22 × 2 units"). The fee % is
+  worked out on that price too.
+- **One row per master SKU**, which opens (the arrow) into sub-rows: orders sharing the selling
+  price, the units per order (parcel size) and the postage rate share one, e.g. "£13.57 × 4 units"
+  with "4 orders · 1 per order" underneath (Evri £2.94), and "£13.57 × 6 units", "2 orders · 3 per
+  order" (Tracked 48 £3.50). The SKU's row has the totals and the weighted average price. Each sub-row's
+  **Breakdown** lists its orders (date, units, parcel weight, band, carrier, rate, per-unit share)
+  and how its cost per item and profit are worked out.
+- **Columns**: picture and SKU, product cost, eBay fee, ad cost per unit, postage, total cost per
+  item, selling price, profit per item, profit %, units, revenue, total cost, net profit/loss,
+  net %. Profit and net are green or red. A totals row at the bottom.
+- **Product cost** (£ per item): a box to type it in. It's filled in from the costs already kept
+  (the month's average), for each sale: the **Private UK landed cost** valid on its date
+  (Products → Product cost, at the ECB rate on its shipment's date), else the cost in **Reports →
+  Product costs** valid on its date, else the product's first known cost (when every cost is
+  dated after the sale). Change it if you like.
+  What you type is for this report only: it isn't saved as the product's cost.
+- **Postage, worked out per order**: each eBay order is one parcel (its weight to 2 decimals; a
+  rate's weight band and maximum size are always its latest, so bands set up today also sort
+  earlier sales, while the price is the one valid on the sale's date). Its weight = units × each
+  master product's **package weight** (Edit product → Package; the product's own weight when it
+  has no package weight), for every item in the order (several SKUs: one parcel). An item
+  without any weight (e.g. an unlinked eBay listing) counts as 0 kg, so a parcel with no known
+  weight goes by the 0–1 kg band. The rate is
+  the one whose band fits (min ≤ weight < max) and whose maximum size fits the products (when
+  their sizes are known), with its price on the sale date (a rate set up after the sale: its
+  first price). E.g. rugs of 0.50 kg: 1 rug → Evri (0–1 kg); 2 rugs (1.00 kg) or 3 (1.50 kg) →
+  Royal Mail Tracked 48 (1–2 kg); 4 rugs (2.00 kg) → Evri medium parcel (2–5 kg). The parcel's
+  postage is shared by the items' weight; a SKU's postage per unit is its share over the month ÷
+  its units, and each price row uses its own orders' postage (the same for every order in it).
+- **The Postage column** shows just the parcel's price as set in Settings (e.g. £3.50; point at it
+  for the carrier and service, the Breakdown has the details). The figures divide it
+  by the units in the order (cost / item, profit, total cost, net). An order holding other SKUs
+  shows the full rate tagged "shared"; the SKU's share of it, by weight, is used. A SKU's own row
+  shows only its total postage (e.g. £89.01), with no Change; the totals row shows the total
+  postage. **Change** (super admins and admins) is on the sub-rows: it sets the rate for every
+  order of that product at that price, this month (all its rows at that price), marked "manual",
+  with **Back to automatic**. A rate set earlier for the whole product from a date also shows
+  "manual" on the sub-rows it applies to; their Change window names it and has **Back to
+  automatic for the whole product**. A change reloads the report at that product, keeping the
+  product costs typed so far (they're kept for good only with **Save this report**). When no rate's band covers a parcel's weight
+  the postage shows "—" (out of the totals) and the Breakdown says which weight isn't covered.
+- **Reading the table**: numbers are right-aligned on one line per row; Cost / item and Price on
+  a SKU's row are averages ("average" underneath). Profit / item, Profit %, Net and Net % are green
+  above zero, red below and grey at zero.
+- **Ad spend with no sales**: a grid at the bottom of the page, closed until opened: each
+  promoted listing with no sales that month, its campaign, clicks, impressions and spend.
+- **Breakdown → Postage**: each order's parcel weight and items, the rate and band chosen, its
+  postage and this SKU's share (by weight; by units when an item's weight isn't known).
+- **Live**: as you type a cost or choose postage, cost per item, profit, profit %, total cost,
+  net, net % and the totals work themselves out at once. A SKU still missing a product cost or
+  postage shows "–" and is **left out of the totals** (the note says how many).
+- **Save this report** (under the table): keeps the month's product costs and postage, with who
+  saved it and when. The report opens with them next time ("Saved by … on …"), and Export CSV /
+  Excel use them. Save again after changing anything; the latest save is used.
+- **Fits the screen**: the table scrolls inside a box as tall as the screen, so its sideways
+  scrollbar is always at the bottom of the screen; the header row, the product column and the
+  totals row stay in view.
+- **eBay fee**: eBay's actual fee for the sale when it's known (the Finances API, below),
+  otherwise the fee % × the price paid (the Breakdown says which).
+- **Ad / unit** and **Ad spend**: the month's real advertising cost per SKU from eBay's
+  Promoted Listings reports (below), in cost per item, profit, total cost and net. Until a month's
+  reports have been read: the Promoted Listings fees on the sales from the Finances API, plus
+  charges eBay doesn't tie to a sale, to the listing's product or shared by revenue.
+- **Breakdown** (per SKU): exactly how each cost was worked out: the product cost's source
+  (typed for this report, or the Product cost tab's shipments, $ amounts, ECB rates and dates),
+  how many units had a discount, the fee source
+  (actual vs %, with the % version), the postage rate and its version date, and the ad method
+  and figures.
+- **Export CSV** and **Export Excel**: the rows, the selling-price rows and the totals.
+
+**Promoted Listings: real ad cost per product (Marketing API)**. eBay's Promoted Listings
+reports are read per month (permission **sell.marketing**: eBay won't prepare a report with the
+read-only one; the app only reads campaigns and asks for reports, and refuses any other change):
+- **Campaigns**: name, General (cost per sale, with its ad rate) or Priority (cost per click,
+  with its daily budget), status and dates.
+- **Cost per sale**: eBay's per-sale report. Each fee goes to the exact item sold (eBay's
+  transaction ID is the sale's order line), including a **halo** sale where the buyer clicked one
+  listing and bought another item. If eBay can't give that report, the fees on the order lines
+  from the Finances API are used instead (the report says so).
+- **Cost per click**: per campaign and listing: fees, clicks, impressions, attributed sales.
+  A listing's fee is split across its variations by their eBay units sold that month (else by
+  revenue); with no sales at all it's kept as **ad spend with no sales** for that listing (in the
+  totals, never lost). A listing in several campaigns: its fees from all of them add up.
+- **Ad cost per unit** = the SKU's ad spend ÷ all its eBay units sold that month. The
+  **Breakdown** lists each campaign that promoted it (name, type, ad rate or daily budget,
+  listing and variation, clicks, impressions, attributed units and sales, the fee, the method:
+  exact per sale / split by units across N variations / split by revenue, and the share), the
+  total, the per-unit cost and **ROAS** (attributed sales ÷ ad fees).
+- **At the top of the report**: eBay's total ad fees for the month (cost per sale and cost per
+  click), how much went to master products, to unlinked listings and spend with no sales, and
+  whether it **reconciles** (those add up to eBay's total), with when it was read.
+- **VAT**: eBay's ad fees exclude VAT; "Including VAT" adds it (20%).
+- **eBay's report days** run on Mountain Standard Time (UTC-7): a month is 1st 00:00 MST to the
+  next 1st, e.g. 1 a.m. UK time on 1 October is still September.
+- **When**: production reads with the scheduled eBay syncs; on dev, **Sync Ads** (Products → eBay
+  products) or **Read ad data from eBay** on the report (super admins). A month read 72 hours or
+  more after it ended is final and kept for good; until then it's **Provisional: eBay finalises
+  ad data within 72 hours**, read again at most once a day. eBay allows 200 report calls an hour:
+  a read stops before that and carries on next time; a report eBay is still preparing is
+  collected on the next read.
+- Only campaign settings, eBay's IDs and amounts are kept (no buyer details).
+
+**eBay's actual fees (Finances API)**. A new eBay sync, **fees**, reads eBay's transactions: for
+each sale, the final value fee and the Promoted Listings fee; and the advertising charges not tied
+to a sale. It runs with the eBay sales sync (production; on dev with the **Sync Fees** button).
+Only amounts, fee types and eBay's own order / line / transaction references are kept: never
+anything about the buyer (the eBay privacy checks cover these tables too). It needs eBay's
+**sell.finances** permission (eBay has no read-only version of it; the app only reads). Accounts
+connected before it don't have it: Products → eBay products says "Reconnect this eBay account…",
+nothing breaks, and the report uses the fee % until then. To reconnect: Products → eBay products
+→ **Connect** (the same seller), sign in to eBay and accept the permissions.
 
 ### When a product shows the wrong picture
 
@@ -1695,7 +1982,8 @@ folder.
 | `SESSION_SECRET` | Long random text that protects login cookies. Make one with `openssl rand -hex 32`. Changing it logs everyone out. Dev has its own (never production's). |
 | `APP_DOMAIN` | The website's address without `https://`: `inventory.homiely.com` (dev: `dev.inventory.homiely.com`). The edge proxy's own `.env` (`/opt/homiely-edge/.env`) decides which addresses get certificates. |
 | `TIMEZONE` | `Europe/London`. Decides what counts as "a day" for sales and when the timetable runs. |
-| `ENABLED_MARKETPLACES` | Which Amazon marketplaces to sync and show: `UK` for now; `UK,FR` turns France on. |
+| `ENABLED_MARKETPLACES` | The Amazon marketplace for forecasts, reorder suggestions and the Overview: `UK`. |
+| `SALES_MARKETPLACES` | The Amazon marketplaces whose listings, sales and stock (FBA inventory) are synced, each kept apart: `UK,FR` (the default). France's stock shows in its own block on the Stock tab. |
 | `SMTP_HOST` | Your mail server, e.g. `smtp.hostinger.com`. Leave blank to switch email off (links are then shown on screen). |
 | `SMTP_PORT` | `465` for Hostinger (secure connection); `587` for most others. |
 | `SMTP_USER` | The full mailbox address the app logs in as, e.g. `contact@homiely.com`. |
@@ -2208,7 +2496,21 @@ For one SKU at one destination of a shipment:
   actual and volumetric, L×W×H ÷ 6000 for sea) × its rate per kg, or its agreed weight.
 - **Alibaba commission, shipping**: the shipment's platform fee, plus the destination's
   **miscellaneous charges**.
-- **Card processing fee**: a fixed 3% on the whole unit cost (not a setting).
+- **Card processing fee**: a fixed 3% on the whole unit cost (not a setting), for suppliers
+  outside the United Kingdom (paid by card on Alibaba). A UK supplier (country United Kingdom)
+  has none: its Breakdown says "Card fee: not applicable (UK supplier)".
+- **Any order currency**: every figure is worked out in the order's currency (USD, GBP or CNY);
+  a shipment's freight (USD) is converted at the ECB rate on the shipment's date. The page always
+  shows **USD on the left and GBP on the right** (rows, history and Breakdown): a small "paid in"
+  tag marks the order's own currency, the other is at today's ECB rate.
+- **VAT** (UK suppliers charge it; the order's VAT field) is kept apart: the cost shown excludes
+  it; the Breakdown shows the VAT per unit and the cost including it. The eBay Monthly report and
+  Amazon Profit & Loss use the cost including VAT when "Including VAT" is chosen. Costs typed in
+  the reports are excluding VAT, with the product's latest order's VAT added when VAT is included.
+- **DDP orders** show from In production on, one row per SKU and delivery destination (or one
+  per SKU, "Incomplete: missing delivery destinations", until they have one). To see where an
+  order's rows are: `python -m scripts.product_cost_check PO-2026-NNN` (a newer order with the
+  same SKU and destination puts the older one in that row's history).
 
 The formulas:
 - **Unit manufacturing cost** = (inventory + manufacturer commission + manufacturer misc) ÷ units.
@@ -2375,6 +2677,20 @@ including observations not yet present in a listings report. Inventory identity 
 confirmed scoped seller-SKU links and known physical pools; it never guesses from FBA-
 prefixes or names. Stock warnings count genuine unresolved inventory SKUs, rather than
 all legacy unbridged listing/sales records.
+
+Filters: search, **marketplace** (All Amazon, Amazon UK, Amazon France, Marketplace unknown),
+**mapping state** and **fulfilment** (FBA and FBM, FBA only, FBM only: the listing's own
+fulfilment, else its Amazon SKU's). They stay as they are after Confirm mapping, Ignore,
+Disconnect or Assign, and the page returns to the same results page.
+
+**Confirm mapping** checks the listing against the chosen master product. When something
+differs it isn't linked, and the listing's own card shows exactly what, with both values, e.g.
+*Colour: the Amazon listing says "Naturel", BPB-2P-R says "Natural".* (also the GTIN, and an
+ASIN already linked to another product or different from the product's other link in that
+marketplace). The page scrolls to that card, keeping the product you chose and the reason you
+typed. If it's still the same product (a French listing often has French attribute values),
+write why in the reason box and confirm again: the reason is kept in the product's history.
+Case, spaces and a decimal comma don't count as differences ("22,9 cm" and "22.9cm" match).
 
 Click a Master SKU on Stock to open its product; inventory managers retain their existing
 read-only SKU access. Card quantities and forecasts remain unchanged. Find forecast,

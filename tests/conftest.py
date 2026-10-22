@@ -8,6 +8,8 @@ _db_file.close()
 os.environ["DATABASE_URL"] = f"sqlite:///{_db_file.name}"
 os.environ["SESSION_SECRET"] = "test-secret-" + "x" * 40
 os.environ["ENABLED_MARKETPLACES"] = "UK"
+# Listings and sales: UK unless a test switches France on (tests/test_amazon_fr.py).
+os.environ["SALES_MARKETPLACES"] = "UK"
 # The tests assume the default stock-status thresholds, whatever the server's .env says.
 os.environ["LEAD_TIME_DAYS"] = "60"
 os.environ["TARGET_COVER_DAYS"] = "90"

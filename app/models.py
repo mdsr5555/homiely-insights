@@ -25,7 +25,10 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 MARKETPLACES = ("UK", "FR")
 # Sales channels, in display order. Only Amazon is synced so far.
 CHANNELS = ("amazon", "ebay", "tiktok")
-CHANNEL_LABELS = {"amazon": "Amazon", "ebay": "eBay", "tiktok": "TikTok Shop"}
+CHANNEL_LABELS = {"amazon": "Amazon UK", "ebay": "eBay", "tiktok": "TikTok Shop"}
+# The Units sold table's rows, in order: Amazon France is Amazon's FR marketplace (its own
+# listings links; never in the stock boxes, forecasts or reorder suggestions, which are UK).
+UNITS_SOLD_ROWS = {"amazon": "Amazon UK", "amazon_fr": "Amazon France", "ebay": "eBay", "tiktok": "TikTok Shop"}
 MOVEMENT_TYPES = ("count", "adjust", "sent_to_amazon", "received")
 
 
@@ -106,6 +109,12 @@ class Sku(Base):
     @property
     def display_sku(self):
         return self.master_product.master_sku if self.master_product else self.seller_sku
+
+    @property
+    def display_image(self) -> str | None:
+        """The picture shown for this SKU everywhere: its master product's (one per product, see
+        ProductVariant.display_image), else its own Amazon image."""
+        return self.master_product.display_image if self.master_product else self.image_url
 
     @property
     def display_name(self):
@@ -207,6 +216,8 @@ class User(Base):
     mail_blocked: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     # Bumped on password change or disable: logs out every other session of this user.
     session_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # Rows per page in lists (25 / 50 / 100: services/paging.py), remembered for this user.
+    page_size: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -391,6 +402,8 @@ TRANSIT_STATUSES = ("booked", "in_transit", "delivered")
 SHIPMENT_DESTINATIONS = {"amazon_uk": "Amazon UK", "amazon_fr": "Amazon FR", "private_uk": "Private UK"}
 AMAZON_DESTINATIONS = ("amazon_uk", "amazon_fr")
 TRANSPORT_MODES = {"sea": "Sea", "air": "Air", "rail": "Rail", "truck": "Truck"}
+# DDP orders: who is the importer of record (the DDP Supplier Agreement's import clause).
+IMPORTERS = {"supplier": "Supplier", "forwarder": "Supplier's freight forwarder", "buyer": "Buyer (us, with our EORI number)"}
 COURIERS = {
     "dpd": "DPD",
     "ups": "UPS",
@@ -468,8 +481,13 @@ class Supplier(Base):
     website: Mapped[str | None] = mapped_column(String(500))  # website or Alibaba link
     notes: Mapped[str | None] = mapped_column(Text)
     # For the Supplier Agreement: the business registration number (in China the USCC, 18
-    # characters) and who signs for them.
+    # characters; in the UK the CRN; in Pakistan the SECP CUIN), the country's other details
+    # (services/supplier_countries.py) and who signs for them.
     registration_number: Mapped[str | None] = mapped_column(String(50))
+    registered_name: Mapped[str | None] = mapped_column(String(200))  # UK: as on Companies House
+    vat_number: Mapped[str | None] = mapped_column(String(30))  # UK, optional
+    ntn: Mapped[str | None] = mapped_column(String(30))  # Pakistan: National Tax Number
+    strn: Mapped[str | None] = mapped_column(String(30))  # Pakistan: sales tax registration, optional
     representative_name: Mapped[str | None] = mapped_column(String(200))
     representative_title: Mapped[str | None] = mapped_column(String(200))
     active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
@@ -561,6 +579,12 @@ class PurchaseOrder(Base):
     # destinations (ddp_destinations). Dates are set when marked Ready for shipment.
     ddp_dispatch_date: Mapped[dt.date | None] = mapped_column(Date)
     ddp_eta: Mapped[dt.date | None] = mapped_column(Date)
+    # The DDP Supplier Agreement's shipping details (Move to production / Edit): who is the
+    # importer of record (IMPORTERS), the transport mode (TRANSPORT_MODES) and the vessel /
+    # flight; the shipping date is ddp_dispatch_date, each destination has its ETA.
+    importer_of_record: Mapped[str | None] = mapped_column(String(12))
+    ddp_transport_mode: Mapped[str | None] = mapped_column(String(10))
+    ddp_vessel: Mapped[str | None] = mapped_column(String(100))
     deposit_type: Mapped[str | None] = mapped_column(String(10))  # percent / amount
     deposit_value: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     deposit_paid_date: Mapped[dt.date | None] = mapped_column(Date)
@@ -572,6 +596,22 @@ class PurchaseOrder(Base):
     # The platform fee is a fixed amount or a % of the goods total (platform_fee_type).
     platform_fee: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"), server_default="0")
     platform_fee_type: Mapped[str] = mapped_column(String(10), default="amount", server_default="amount")
+    # VAT and miscellaneous charges (services/order_charges.py), each off unless ticked: a % of the
+    # goods, or a fixed USD / GBP amount (converted to the order's currency at the ECB rate on the
+    # order date when it differs: the converted amount, the rate and its day are kept).
+    vat_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    vat_type: Mapped[str | None] = mapped_column(String(8))  # percent / USD / GBP
+    vat_value: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    vat_converted: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    vat_rate: Mapped[Decimal | None] = mapped_column(Numeric(14, 6))
+    vat_rate_date: Mapped[dt.date | None] = mapped_column(Date)
+    misc_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    misc_type: Mapped[str | None] = mapped_column(String(8))
+    misc_value: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    misc_converted: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    misc_rate: Mapped[Decimal | None] = mapped_column(Numeric(14, 6))
+    misc_rate_date: Mapped[dt.date | None] = mapped_column(Date)
+    misc_description: Mapped[str | None] = mapped_column(String(200))
     # When the order was marked Ready for shipment (shipments can't be dispatched before it).
     ready_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     # A super admin moved it on with "Override for testing": shown with a TEST badge and left
@@ -588,6 +628,11 @@ class PurchaseOrder(Base):
     notes: Mapped[str | None] = mapped_column(Text)
     packaging_notes: Mapped[str | None] = mapped_column(Text)
     label_notes: Mapped[str | None] = mapped_column(Text)
+    # Internal notes: private reminders (services/internal_notes.py), never in agreements,
+    # Asana, emails or exports; who saved them last, and when.
+    internal_notes: Mapped[str | None] = mapped_column(Text)
+    internal_notes_by: Mapped[str | None] = mapped_column(String(320))
+    internal_notes_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
@@ -611,6 +656,10 @@ class PurchaseOrder(Base):
     shipments: Mapped[list["Shipment"]] = relationship(back_populates="order", order_by="Shipment.id")
     ddp_destinations: Mapped[list["DdpDestination"]] = relationship(
         back_populates="order", cascade="all, delete-orphan", order_by="DdpDestination.position"
+    )
+    # DDP: the packing list (carton types), like a shipment's; the destinations take cartons of them.
+    ddp_carton_types: Mapped[list["DdpCartonType"]] = relationship(
+        back_populates="order", cascade="all, delete-orphan", order_by="DdpCartonType.position"
     )
 
     @property
@@ -671,10 +720,36 @@ class PurchaseOrder(Base):
         """Labelling and platform fees, and the sample cost (if there is one)."""
         return self.labelling_fee_amount + self.platform_fee_amount + (self.sample_cost or Decimal("0"))
 
+    def _charge(self, prefix: str):
+        from app.services.order_charges import Charge
+        return Charge(bool(getattr(self, f"{prefix}_enabled")), getattr(self, f"{prefix}_type") or "percent",
+                      getattr(self, f"{prefix}_value"), getattr(self, f"{prefix}_converted"),
+                      getattr(self, f"{prefix}_rate"), getattr(self, f"{prefix}_rate_date"),
+                      getattr(self, "misc_description", None) or "" if prefix == "misc" else "")
+
+    @property
+    def vat_charge(self):
+        return self._charge("vat")
+
+    @property
+    def misc_charge(self):
+        return self._charge("misc")
+
+    @property
+    def vat_amount(self) -> Decimal:
+        """VAT in the order's currency (0 unless ticked)."""
+        return self.vat_charge.amount(self.goods_total, self.currency)
+
+    @property
+    def misc_amount(self) -> Decimal:
+        """Miscellaneous charges in the order's currency (0 unless ticked)."""
+        return self.misc_charge.amount(self.goods_total, self.currency)
+
     @property
     def total_value(self) -> Decimal:
-        """The order total: goods plus the labelling and platform fees."""
-        return self.goods_total + self.fees_total
+        """The order total: goods plus the labelling and platform fees, the sample cost, VAT and
+        the miscellaneous charges."""
+        return self.goods_total + self.fees_total + self.vat_amount + self.misc_amount
 
     @property
     def deposit_amount(self) -> Decimal:
@@ -794,11 +869,38 @@ class DdpDestination(Base):
     amazon_status: Mapped[str | None] = mapped_column(String(30))
     amazon_checked_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     received_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    eta: Mapped[dt.date | None] = mapped_column(Date)  # for the DDP Supplier Agreement
 
     order: Mapped[PurchaseOrder] = relationship(back_populates="ddp_destinations")
     lines: Mapped[list["DdpDestinationLine"]] = relationship(
         back_populates="destination_row", cascade="all, delete-orphan", order_by="DdpDestinationLine.position"
     )
+    # Cartons of the order's carton types (once the carton details are in; its lines then follow them).
+    contents: Mapped[list["DdpDestinationContent"]] = relationship(
+        back_populates="destination_row", cascade="all, delete-orphan", order_by="DdpDestinationContent.position"
+    )
+
+    @property
+    def total_cartons(self) -> int:
+        return sum(c.cartons for c in self.contents)
+
+    @property
+    def gross_kg(self) -> Decimal:
+        return sum((c.carton_type.weight_kg * c.cartons for c in self.contents), Decimal("0"))
+
+    @property
+    def cbm(self) -> Decimal:
+        return sum((c.carton_type.length_cm * c.carton_type.width_cm * c.carton_type.height_cm * c.cartons / Decimal(1_000_000)
+                    for c in self.contents), Decimal("0")).quantize(Decimal("0.001"))
+
+    def volumetric_kg(self, divisor: int) -> Decimal:
+        return sum((c.carton_type.length_cm * c.carton_type.width_cm * c.carton_type.height_cm / divisor * c.cartons
+                    for c in self.contents), Decimal("0"))
+
+    def chargeable_kg(self, divisor: int) -> Decimal:
+        """Per carton type, the higher of its gross and volumetric weight, × its cartons."""
+        return sum((max(c.carton_type.weight_kg, c.carton_type.length_cm * c.carton_type.width_cm * c.carton_type.height_cm / divisor)
+                    * c.cartons for c in self.contents), Decimal("0"))
 
     @property
     def destination_label(self) -> str:
@@ -984,6 +1086,11 @@ class Shipment(Base):
     dispatch_date: Mapped[dt.date | None] = mapped_column(Date)
     eta: Mapped[dt.date | None] = mapped_column(Date)  # the earliest leg ETA (kept in step; for sorting)
     notes: Mapped[str | None] = mapped_column(Text)
+    # Internal notes: private reminders (services/internal_notes.py), never in agreements,
+    # Asana, emails or exports; who saved them last, and when.
+    internal_notes: Mapped[str | None] = mapped_column(Text)
+    internal_notes_by: Mapped[str | None] = mapped_column(String(320))
+    internal_notes_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     # Kept in step with the legs (the earliest leg status), or Cancelled for the whole shipment.
     status: Mapped[str] = mapped_column(String(20), default="booked", server_default="booked")
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
@@ -1117,6 +1224,10 @@ class ShipmentLeg(Base):
     eta: Mapped[dt.date | None] = mapped_column(Date)
     status: Mapped[str] = mapped_column(String(20), default="booked", server_default="booked")
     received_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    # A super admin moved it back from Received (its storage units reversed): it counts in
+    # Transit again, even on a completed order, and the order page notes it. Cleared when it's
+    # received again.
+    receipt_reversed_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
 
     shipment: Mapped[Shipment] = relationship(back_populates="legs")
     lines: Mapped[list["ShipmentLine"]] = relationship(
@@ -1180,35 +1291,9 @@ class ShipmentLeg(Base):
         return _decimal_sum(group.cbm for group in self.cartons)
 
 
-class ShipmentCartonType(Base):
-    """One line of a shipment's packing list: cartons of one size and gross weight, each holding
-    the same thing: units of one SKU (e.g. A · BPB-2P-R · 40×40×60 · 20/ctn), or a mix of SKUs
-    (items, e.g. C · Mixed (10× RUG-FF-WH-L + 10× RUG-FF-GR-L) · 40×40×60). Its letter (A, B,
-    …) follows its position."""
-
-    __tablename__ = "shipment_carton_types"
-    __table_args__ = (
-        CheckConstraint("cartons > 0", name="carton_type_cartons_positive"),
-        CheckConstraint("units_per_carton IS NULL OR units_per_carton > 0", name="carton_type_units_positive"),
-        Index("ix_shipment_carton_types_shipment", "shipment_id"),
-    )
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    shipment_id: Mapped[int] = mapped_column(ForeignKey("shipments.id", ondelete="CASCADE"))
-    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
-    sku_id: Mapped[int | None] = mapped_column(ForeignKey("skus.id"))  # None: mixed (see items)
-    length_cm: Mapped[Decimal] = mapped_column(Numeric(7, 1))
-    width_cm: Mapped[Decimal] = mapped_column(Numeric(7, 1))
-    height_cm: Mapped[Decimal] = mapped_column(Numeric(7, 1))
-    weight_kg: Mapped[Decimal] = mapped_column(Numeric(8, 2))  # gross, per carton
-    cartons: Mapped[int] = mapped_column(Integer)
-    units_per_carton: Mapped[int | None] = mapped_column(Integer)  # None: mixed
-
-    shipment: Mapped["Shipment"] = relationship(back_populates="carton_types")
-    sku: Mapped[Sku | None] = relationship()
-    items: Mapped[list["ShipmentCartonItem"]] = relationship(
-        back_populates="carton_type", cascade="all, delete-orphan", order_by="ShipmentCartonItem.position"
-    )
+class CartonTypeMixin:
+    """What a carton type is, for a shipment's packing list (ShipmentCartonType) and a DDP
+    order's (DdpCartonType): one SKU per carton, or a mix (items)."""
 
     @property
     def mixed(self) -> bool:
@@ -1249,6 +1334,103 @@ class ShipmentCartonType(Base):
     @property
     def cbm(self) -> Decimal:
         return (self.length_cm * self.width_cm * self.height_cm * self.cartons / Decimal(1_000_000)).quantize(Decimal("0.001"))
+
+
+class DdpCartonType(CartonTypeMixin, Base):
+    """One line of a DDP order's packing list (as a shipment's ShipmentCartonType): cartons of one
+    size and gross weight, each holding units of one SKU, or a mix (items)."""
+
+    __tablename__ = "ddp_carton_types"
+    __table_args__ = (
+        CheckConstraint("cartons > 0", name="ddp_carton_type_cartons_positive"),
+        CheckConstraint("units_per_carton IS NULL OR units_per_carton > 0", name="ddp_carton_type_units_positive"),
+        Index("ix_ddp_carton_types_order", "order_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("purchase_orders.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    sku_id: Mapped[int | None] = mapped_column(ForeignKey("skus.id"))  # None: mixed (see items)
+    length_cm: Mapped[Decimal] = mapped_column(Numeric(7, 1))
+    width_cm: Mapped[Decimal] = mapped_column(Numeric(7, 1))
+    height_cm: Mapped[Decimal] = mapped_column(Numeric(7, 1))
+    weight_kg: Mapped[Decimal] = mapped_column(Numeric(8, 2))  # gross, per carton
+    cartons: Mapped[int] = mapped_column(Integer)
+    units_per_carton: Mapped[int | None] = mapped_column(Integer)  # None: mixed
+
+    order: Mapped[PurchaseOrder] = relationship(back_populates="ddp_carton_types")
+    sku: Mapped[Sku | None] = relationship()
+    items: Mapped[list["DdpCartonItem"]] = relationship(
+        back_populates="carton_type", cascade="all, delete-orphan", order_by="DdpCartonItem.position"
+    )
+
+
+
+class DdpCartonItem(Base):
+    """One SKU in a mixed DDP carton type, and how many units of it each carton holds."""
+
+    __tablename__ = "ddp_carton_items"
+    __table_args__ = (CheckConstraint("units > 0", name="ddp_carton_item_units_positive"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    carton_type_id: Mapped[int] = mapped_column(ForeignKey("ddp_carton_types.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    sku_id: Mapped[int] = mapped_column(ForeignKey("skus.id"))
+    units: Mapped[int] = mapped_column(Integer)
+
+    carton_type: Mapped[DdpCartonType] = relationship(back_populates="items")
+    sku: Mapped[Sku] = relationship()
+
+
+class DdpDestinationContent(Base):
+    """Cartons of one of the order's carton types going to one DDP delivery destination."""
+
+    __tablename__ = "ddp_destination_contents"
+    __table_args__ = (CheckConstraint("cartons > 0", name="ddp_content_cartons_positive"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    destination_id: Mapped[int] = mapped_column(ForeignKey("ddp_destinations.id", ondelete="CASCADE"), index=True)
+    carton_type_id: Mapped[int] = mapped_column(ForeignKey("ddp_carton_types.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    cartons: Mapped[int] = mapped_column(Integer)
+
+    destination_row: Mapped[DdpDestination] = relationship(back_populates="contents")
+    carton_type: Mapped[DdpCartonType] = relationship()
+
+    @property
+    def units(self) -> int:
+        return self.cartons * sum(n for _, n in self.carton_type.per_carton)
+
+
+class ShipmentCartonType(CartonTypeMixin, Base):
+    """One line of a shipment's packing list: cartons of one size and gross weight, each holding
+    the same thing: units of one SKU (e.g. A · BPB-2P-R · 40×40×60 · 20/ctn), or a mix of SKUs
+    (items, e.g. C · Mixed (10× RUG-FF-WH-L + 10× RUG-FF-GR-L) · 40×40×60). Its letter (A, B,
+    …) follows its position."""
+
+    __tablename__ = "shipment_carton_types"
+    __table_args__ = (
+        CheckConstraint("cartons > 0", name="carton_type_cartons_positive"),
+        CheckConstraint("units_per_carton IS NULL OR units_per_carton > 0", name="carton_type_units_positive"),
+        Index("ix_shipment_carton_types_shipment", "shipment_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shipment_id: Mapped[int] = mapped_column(ForeignKey("shipments.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    sku_id: Mapped[int | None] = mapped_column(ForeignKey("skus.id"))  # None: mixed (see items)
+    length_cm: Mapped[Decimal] = mapped_column(Numeric(7, 1))
+    width_cm: Mapped[Decimal] = mapped_column(Numeric(7, 1))
+    height_cm: Mapped[Decimal] = mapped_column(Numeric(7, 1))
+    weight_kg: Mapped[Decimal] = mapped_column(Numeric(8, 2))  # gross, per carton
+    cartons: Mapped[int] = mapped_column(Integer)
+    units_per_carton: Mapped[int | None] = mapped_column(Integer)  # None: mixed
+
+    shipment: Mapped["Shipment"] = relationship(back_populates="carton_types")
+    sku: Mapped[Sku | None] = relationship()
+    items: Mapped[list["ShipmentCartonItem"]] = relationship(
+        back_populates="carton_type", cascade="all, delete-orphan", order_by="ShipmentCartonItem.position"
+    )
 
 
 class ShipmentCartonItem(Base):
@@ -1393,6 +1575,8 @@ class CompanyProfile(Base):
     website: Mapped[str | None] = mapped_column(String(500))
     signatory_name: Mapped[str | None] = mapped_column(String(200))
     signatory_title: Mapped[str | None] = mapped_column(String(200))
+    # For DDP orders where we're the importer of record (the DDP Supplier Agreement).
+    eori_number: Mapped[str | None] = mapped_column(String(30))
     # VAT, for reports: sales and refunds are shown excluding VAT at these rates (percent)
     # when the company is VAT-registered.
     vat_registered: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
@@ -1449,8 +1633,8 @@ RETURN_CHANNELS = ("fba", "fbm")
 
 class AmazonReturn(Base):
     """One customer return from Amazon's returns reports (FBA and FBM), synced daily for the
-    RETURNS_MARKETPLACES. No buyer details are kept: no name, address or order number, only
-    what was returned, when, why, its condition and the customer's comment."""
+    RETURNS_MARKETPLACES. No buyer details are kept (no name, address, email or phone): only the
+    order ID, what was returned, when, why, its condition, where and the customer's comment."""
 
     __tablename__ = "amazon_returns"
     __table_args__ = (
@@ -1474,8 +1658,12 @@ class AmazonReturn(Base):
     status: Mapped[str | None] = mapped_column(String(100))
     comment: Mapped[str | None] = mapped_column(Text)  # the customer's own words
     synced_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    # The order it came from, as a one-way key (returns.order_key), never the order number.
+    # The order it came from: its one-way key (returns.order_key, for the marketplace) and, from
+    # migration 0063, Amazon's order ID (not personal data: no buyer details are kept).
     order_key: Mapped[str | None] = mapped_column(String(64))
+    order_id: Mapped[str | None] = mapped_column(String(40))
+    fulfillment_center: Mapped[str | None] = mapped_column(String(20))  # FBA: e.g. BHX4
+    license_plate: Mapped[str | None] = mapped_column(String(40))  # FBA: the returned unit's LPN
     # How its marketplace was decided (returns.attribute): order (its order's sales channel),
     # currency (FBM report), report (only that marketplace's report had it) or unknown (home).
     attributed_by: Mapped[str | None] = mapped_column(String(10))
@@ -1576,20 +1764,23 @@ class ProductVariant(Base):
     material: Mapped[str | None] = mapped_column(String(200))
     pack_qty: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     status: Mapped[str] = mapped_column(String(10), default="draft", server_default="draft", index=True)
-    weight: Mapped[Decimal | None] = mapped_column(Numeric(14,4))
+    weight: Mapped[Decimal | None] = mapped_column(Numeric(14,2))
     weight_unit: Mapped[str] = mapped_column(String(4), default="kg", server_default="kg")
-    length: Mapped[Decimal | None] = mapped_column(Numeric(14,4))
-    width: Mapped[Decimal | None] = mapped_column(Numeric(14,4))
-    height: Mapped[Decimal | None] = mapped_column(Numeric(14,4))
+    length: Mapped[Decimal | None] = mapped_column(Numeric(14,2))
+    width: Mapped[Decimal | None] = mapped_column(Numeric(14,2))
+    height: Mapped[Decimal | None] = mapped_column(Numeric(14,2))
     dimension_unit: Mapped[str] = mapped_column(String(4), default="cm", server_default="cm")
-    packaging_weight: Mapped[Decimal | None] = mapped_column(Numeric(14,4))
+    packaging_weight: Mapped[Decimal | None] = mapped_column(Numeric(14,2))
     packaging_weight_unit: Mapped[str] = mapped_column(String(4), default="kg", server_default="kg")
-    packaging_length: Mapped[Decimal | None] = mapped_column(Numeric(14,4))
-    packaging_width: Mapped[Decimal | None] = mapped_column(Numeric(14,4))
-    packaging_height: Mapped[Decimal | None] = mapped_column(Numeric(14,4))
+    packaging_length: Mapped[Decimal | None] = mapped_column(Numeric(14,2))
+    packaging_width: Mapped[Decimal | None] = mapped_column(Numeric(14,2))
+    packaging_height: Mapped[Decimal | None] = mapped_column(Numeric(14,2))
     packaging_dimension_unit: Mapped[str] = mapped_column(String(4), default="cm", server_default="cm")
     identifier_reason: Mapped[str | None] = mapped_column(String(500))
     images: Mapped[str] = mapped_column(Text, default="[]", server_default="[]")
+    # A picture a super admin uploaded (file name in UPLOAD_DIR/product-images): shown instead
+    # of the Amazon / eBay one, everywhere (services/product_images.py).
+    image_override: Mapped[str | None] = mapped_column(String(200))
     attributes: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
     version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -1597,10 +1788,45 @@ class ProductVariant(Base):
     family: Mapped[MasterProduct | None] = relationship(back_populates="variants")
     identifiers: Mapped[list["ProductIdentifier"]] = relationship(back_populates="variant", cascade="all, delete-orphan")
     listings: Mapped[list["MarketplaceListing"]] = relationship(back_populates="variant")
+    # Amazon / catalogue SKUs linked to this product (Sku.master_variant_id), for its picture.
+    skus: Mapped[list["Sku"]] = relationship("Sku", primaryjoin="Sku.master_variant_id == ProductVariant.id",
+                                             foreign_keys="Sku.master_variant_id", viewonly=True)
 
     @property
     def gtin(self):
         return self.barcode or next((i.value for i in self.identifiers if i.kind == "GTIN"), "")
+
+    @property
+    def display_image(self) -> str | None:
+        """The product's one picture, the same everywhere (Master products, Stock, Orders,
+        Shipments, pickers, Reports, Product cost): an uploaded override, else its linked Amazon
+        listing's image, else its linked eBay listing's, else the picture saved with the product
+        (older data), else None (the placeholder)."""
+        if self.image_override:
+            from app.services.product_images import override_url
+            return override_url(self)
+        amazon = [s for s in self.skus if not s.catalogue_only and not s.is_parent and s.image_url]
+        if amazon:
+            amazon.sort(key=lambda s: ((s.listing_status or "").lower() != "active", s.id))
+            return amazon[0].image_url
+        ebay = [m.variation.listing for m in self.ebay_mappings
+                if m.status == "confirmed" and m.variation and m.variation.listing and m.variation.listing.image_url]
+        if ebay:
+            ebay.sort(key=lambda listing: (listing.status != "active", listing.id))
+            return ebay[0].image_url
+        return self.image_urls[0] if self.image_urls else None
+
+    @property
+    def image_source(self) -> str:
+        """Where display_image comes from: "uploaded", "amazon", "ebay", "saved" or "none"."""
+        if self.image_override:
+            return "uploaded"
+        if any(not s.catalogue_only and not s.is_parent and s.image_url for s in self.skus):
+            return "amazon"
+        if any(m.status == "confirmed" and m.variation and m.variation.listing and m.variation.listing.image_url
+               for m in self.ebay_mappings):
+            return "ebay"
+        return "saved" if self.image_urls else "none"
 
     @property
     def image_urls(self):

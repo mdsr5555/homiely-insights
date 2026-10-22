@@ -62,8 +62,9 @@ def test_an_order_completes_once_every_unit_is_planned_on_shipments(logged_in, d
 def test_ddp_orders_complete_once_every_unit_is_on_a_destination(logged_in, db):
     order, orange, orange_fr = ddp_order(logged_in, db)
     logged_in.post(f"/orders/{order.id}/ready", data={"ddp_dispatch_date": "06/10/2026", "ddp_eta": "20/11/2026"})
-    # Only units not on a delivery destination stop it (receiving them isn't needed).
-    assert problems(fresh(db, order.id)) == ["BPB-2P-O - Fr: 30 units not on any delivery destination"]
+    # Only units not on a delivery destination would stop it (receiving them isn't needed); the
+    # carton details (required) place every unit, so nothing does.
+    assert problems(fresh(db, order.id)) == []
 
 
 def test_complete_with_shortfall(logged_in, as_admin, as_manager, db):
@@ -144,7 +145,9 @@ def test_every_date_field_has_a_picker_and_no_hint_lines(logged_in, db):
     html = logged_in.get(f"/orders/{order.id}/submit").text
     for hint in ("DD/MM/YYYY</span>", "Not before the order date", "When the supplier says"):
         assert hint not in html, hint
-    assert html.count("data-date-open tabindex") == 3  # order, deposit and balance dates; ready is calculated
+    # Order, deposit and balance dates (ready is calculated); in the DDP section (hidden unless
+    # DDP): the shipping date and each destination's ETA (one row and the new-row template).
+    assert html.count("data-date-open tabindex") == 6
 
 
 def test_date_rules_are_checked_live(logged_in, db):

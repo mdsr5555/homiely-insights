@@ -2,6 +2,7 @@
 {% from "_macros.html" import sku_image, order_status_badge, shipment_status_badge, money, activity_timeline %}
 {% from "_icons.html" import icon %}
 {% from "_dates.html" import date_input %}
+{% from "_internal_notes.html" import internal_notes %}
 {% block title %}{{ order.po_number }} · Homiely Insights{% endblock %}
 {% block content %}
 {% set c = order.currency %}
@@ -15,7 +16,15 @@
 <div class="flex flex-wrap items-center gap-x-3 gap-y-2 mt-2 mb-1">
   <h1 class="text-2xl font-semibold font-mono">{{ order.po_number }}</h1>
   {{ order_status_badge(order) }}
-  {% if order.is_test %}<span class="rounded-full bg-fuchsia-100 text-fuchsia-800 border border-fuchsia-300 px-2 py-0.5 text-xs font-bold tracking-wide" title="Moved on with Override for testing: left out of Stock, Production, Transit, forecasts and the Overview">TEST</span>{% endif %}
+  {% if reversed_receipts %}
+<div class="mb-4 rounded-lg px-4 py-3 text-sm bg-amber-50 text-amber-900 border border-amber-200" data-receipt-reversed>
+  <strong class="font-semibold">A receipt was reversed.</strong>
+  {% for leg in reversed_receipts %}<a href="/shipments/{{ leg.shipment.id }}#leg-{{ leg.id }}" class="underline font-mono">{{ leg.shipment.shipment_number }}</a> {{ leg.destination_label }} ({{ leg.status_label|lower }}){{ ', ' if not loop.last }}{% endfor %}
+  was received, then moved back by a super admin; its units count in Transit again. The order's status wasn't changed{% if order.status == 'completed' %}: it's still Completed{% endif %}.
+</div>
+{% endif %}
+
+{% if order.is_test %}<span class="rounded-full bg-fuchsia-100 text-fuchsia-800 border border-fuchsia-300 px-2 py-0.5 text-xs font-bold tracking-wide" title="Moved on with Override for testing: left out of Stock, Production, Transit, forecasts and the Overview">TEST</span>{% endif %}
   {% if order.status in ('in_production', 'ready_for_shipment') and order.shipped_units %}<span class="text-sm text-slate-600 tabular-nums">{{ order.shipped_units|num }} / {{ order.total_units|num }} on shipments</span>{% endif %}
   {# Stage actions: each asks for confirmation and is logged in the activity log. #}
   <div class="ml-auto flex flex-wrap gap-2">
@@ -55,8 +64,28 @@
       <button class="{{ button }} border border-red-300 text-red-700 hover:bg-red-50">Cancel order</button>
     </form>
     {% endif %}
-    {% if can_change_status %}
-    <button type="button" data-open="status-dialog" class="{{ button }} border border-slate-300 hover:bg-slate-50">Change status</button>
+    {% if can_change_status and status_choices|length > 1 %}
+    {# Saves as soon as a status is chosen; Completed, Cancelled and moving back ask first. #}
+    <form method="post" action="/orders/{{ order.id }}/status" class="flex items-center gap-2" data-order-status>
+      <label class="sr-only" for="order-status">Status of {{ order.po_number }}</label>
+      <select id="order-status" name="status" data-status-select class="h-10 rounded-lg border border-slate-300 bg-white px-3 text-base sm:text-sm">
+        {% for value, label in status_choices.items() %}
+        {% if value == order.status %}<option value="{{ value }}" selected>{{ label }}</option>
+        {% elif value == 'completed' %}<option value="{{ value }}" data-confirm-title="Mark {{ order.po_number }} as Completed?" data-confirm-ok="Mark completed"
+            data-confirm-text="{{ order.status_label }} → Completed. Nothing on the order is removed, and the change is kept in the activity log.">{{ label }}</option>
+        {% elif value == 'cancelled' %}<option value="{{ value }}" data-confirm-title="Cancel {{ order.po_number }}?" data-confirm-ok="Yes, cancel it"
+            data-confirm-text="{{ order.status_label }} → Cancelled. Nothing on the order is removed, and the change is kept in the activity log.">{{ label }}</option>
+        {% elif is_backwards(order.status, value) %}<option value="{{ value }}" data-confirm-title="Move {{ order.po_number }} back to {{ label }}?" data-confirm-ok="Move back"
+            data-confirm-text="{{ order.status_label }} → {{ label }}. Nothing on the order is removed, and the change is kept in the activity log.">{{ label }}</option>
+        {% else %}<option value="{{ value }}">{{ label }}</option>{% endif %}
+        {% endfor %}
+      </select>
+      <noscript><button class="{{ button }} border border-slate-300">Save</button></noscript>
+      {% if saved_status %}<span data-saved role="status" class="text-xs font-medium text-emerald-700">Saved</span>{% endif %}
+    </form>
+    {% if can_override %}
+    <button type="button" data-open="status-dialog" class="{{ button }} border border-fuchsia-200 text-fuchsia-800 hover:bg-fuchsia-50">Override for testing…</button>
+    {% endif %}
     {% endif %}
     {% if can_delete %}
     <button type="button" data-open="delete-dialog" class="{{ button }} border border-red-300 text-red-700 hover:bg-red-50" title="Delete order">{{ icon('trash', 'w-4 h-4') }}<span class="sr-only">Delete order</span></button>
@@ -68,6 +97,14 @@
   {% else %}Finding a supplier{% endif %}
   {% if order.assignee %} · assigned to <strong class="font-medium">{{ order.assignee.name or order.assignee.email }}</strong>{% endif %}
 </p>
+
+{% if reversed_receipts %}
+<div class="mb-4 rounded-lg px-4 py-3 text-sm bg-amber-50 text-amber-900 border border-amber-200" data-receipt-reversed>
+  <strong class="font-semibold">A receipt was reversed.</strong>
+  {% for leg in reversed_receipts %}<a href="/shipments/{{ leg.shipment.id }}#leg-{{ leg.id }}" class="underline font-mono">{{ leg.shipment.shipment_number }}</a> {{ leg.destination_label }} ({{ leg.status_label|lower }}){{ ', ' if not loop.last }}{% endfor %}
+  was received, then moved back by a super admin; its units count in Transit again. The order's status wasn't changed{% if order.status == 'completed' %}: it's still Completed{% endif %}.
+</div>
+{% endif %}
 
 {% if order.is_test %}
 <div class="mb-4 rounded-lg px-4 py-3 text-sm bg-fuchsia-50 text-fuchsia-900 border border-fuchsia-200">
@@ -275,12 +312,15 @@
 {# ---------------- Payments ---------------- #}
 <section class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
   <h2 class="text-lg font-semibold mb-3">Payments</h2>
-  {% if order.labelling_fee or order.platform_fee_amount %}
+  {% if order.labelling_fee or order.platform_fee_amount or order.vat_enabled or order.misc_enabled %}
   <dl class="mb-3 rounded-lg bg-slate-50 px-3 py-2 text-sm tabular-nums grid gap-0.5">
     <div class="flex justify-between gap-2"><dt>Goods</dt><dd>{{ money(order.goods_total, c) }}</dd></div>
     {% if order.labelling_fee %}<div class="flex justify-between gap-2"><dt>Labelling fee</dt><dd>{{ money(order.labelling_fee_amount, c) }}</dd></div>{% endif %}
     {% if order.platform_fee_amount %}<div class="flex justify-between gap-2"><dt>Platform fee{% if order.platform_fee_type == 'percent' %} ({{ order.platform_fee|plain }}% of the goods){% endif %}</dt><dd>{{ money(order.platform_fee_amount, c) }}</dd></div>{% endif %}
     {% if order.sample_cost is not none %}<div class="flex justify-between gap-2"><dt>Sample cost</dt><dd>{{ money(order.sample_cost, c) }}</dd></div>{% endif %}
+    {% for prefix, title in [('vat', 'VAT'), ('misc', 'Miscellaneous charges')] %}{% set ch = order.vat_charge if prefix == 'vat' else order.misc_charge %}{% if ch.enabled %}{% set amount = order.vat_amount if prefix == 'vat' else order.misc_amount %}
+    <div class="flex justify-between gap-2" data-order-charge="{{ prefix }}"><dt>{{ title }}{% if prefix == 'misc' and ch.description %}: {{ ch.description }}{% endif %} <span class="text-slate-500">({{ charge_text(ch.kind, ch.value, order.currency, amount, ch.rate, ch.rate_day) }})</span></dt><dd>{{ money(amount, c) }}</dd></div>
+    {% endif %}{% endfor %}
     <div class="flex justify-between gap-2 font-semibold border-t border-slate-200 pt-0.5"><dt>Order total</dt><dd>{{ money(order.total_value, c) }}</dd></div>
   </dl>
   {% endif %}
@@ -320,17 +360,14 @@
 {% endif %}
 
 {# ---------------- Attachments ---------------- #}
-{# ---------------- The Supplier Agreement (EXW / FOB): checklist, preview, generate ---------------- #}
+{# ---------------- The Supplier Agreement (EXW / FOB / DDP): checklist, preview, generate ---------------- #}
 {% if has_agreement %}
 <section id="agreement" class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
   <h2 class="text-lg font-semibold mb-1">Supplier Agreement</h2>
   {% if not agreement_applies %}
-  {% if order.is_ddp %}
-  <p class="text-sm text-slate-600" data-ddp-agreement>DDP agreement template coming soon: a separate agreement for DDP orders (manufacturing plus delivery) will follow. The Supplier Agreement here is for EXW and FOB orders.</p>
+  <p class="text-sm text-slate-600">Choose the incoterm (EXW, FOB or DDP) with <strong>Edit</strong> first.</p>
   {% else %}
-  <p class="text-sm text-slate-600">Choose the incoterm (EXW or FOB) with <strong>Edit</strong> first.</p>
-  {% endif %}
-  {% else %}
+  {% if order.is_ddp %}<p class="text-sm text-slate-600 mb-1" data-ddp-agreement>DDP: the Supplier manufactures and delivers, duty paid, to the delivery destinations (Supplier Agreement (DDP) in Templates).</p>{% endif %}
   {% set blocking = agreement_checks|rejectattr('ok')|rejectattr('warning')|list %}
   <p class="text-sm text-slate-500 mb-2">Made entirely from this order, its supplier, the SKUs and the company profile, so there's nothing to type. Everything below must be filled in first.</p>
   <ul class="grid gap-1 text-sm mb-3" data-agreement-checklist>
@@ -498,6 +535,9 @@
 </section>
 
 {% endif %}
+{# ---------------- Internal notes (private) ---------------- #}
+{{ internal_notes(order, "/orders/" ~ order.id ~ "/internal-notes", can(me, 'orders.edit')) }}
+
 {# ---------------- Activity ---------------- #}
 {{ activity_timeline(timeline, timeline_shown, show_shipment=true) }}
 
@@ -510,7 +550,7 @@
     <p class="sm:col-span-2 text-sm text-slate-600">DDP: the supplier delivers. Its Private UK units then count as Transit until received.</p>
     {% set field = "mt-1 w-full rounded-lg border border-slate-300 px-3 text-base sm:text-sm bg-white" %}
     <label class="block min-w-0"><span class="text-sm text-slate-600">Dispatch date</span>
-      {{ date_input("ddp_dispatch_date", today|ukdate, field, required=true, attrs="data-ready-dispatch") }}</label>
+      {{ date_input("ddp_dispatch_date", (order.ddp_dispatch_date or today)|ukdate, field, required=true, attrs="data-ready-dispatch") }}</label>
     <label class="block min-w-0"><span class="text-sm text-slate-600">ETA</span>
       {{ date_input("ddp_eta", default_eta|ukdate, field, required=true, attrs="data-ready-eta") }}</label>
     <div class="sm:col-span-2 flex justify-end gap-2">
@@ -536,7 +576,7 @@
   </form>
 </dialog>
 {% endif %}
-{% if can_change_status %}
+{% if can_change_status and can_override %}
 <dialog id="status-dialog" class="{{ dialog }}">
   <form method="post" action="/orders/{{ order.id }}/status" class="p-4 grid gap-3">
     <h2 class="text-lg font-semibold">Change the status of {{ order.po_number }}</h2>
@@ -583,6 +623,7 @@
   </form>
 </dialog>
 {% endif %}
+{% include "_status_confirm.html" %}
 <script>
 (function () {
   document.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => document.getElementById(b.dataset.open).showModal()));

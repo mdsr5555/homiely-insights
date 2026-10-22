@@ -49,7 +49,7 @@ VIEWERS = {S, A, M, R}  # Overview, Stock, Orders, Shipments, Suppliers
 MATRIX = {
     "overview.view": VIEWERS, "stock.view": VIEWERS, "orders.view": VIEWERS, "shipments.view": VIEWERS,
     "suppliers.view": VIEWERS,
-    "products.view": {S, A}, "products.edit": {S, A}, "products.map_listings": {S, A}, "products.archive": {S, A},
+    "products.view": {S, A}, "products.edit": {S, A}, "products.map_listings": {S, A}, "products.archive": {S, A}, "products.image_override": {S}, "shipments.freight_paid_any_date": {S},
     "product_cost.view": {S, A, M}, "product_cost.edit": {S},
     "orders.create": {S, A, M}, "orders.edit": {S, A, M}, "orders.submit": {S, A, M},
     "orders.edit_prices_after_submit": {S, A}, "orders.complete_shortfall": {S, A}, "orders.remove_attachments": {S, A},
@@ -57,7 +57,8 @@ MATRIX = {
     "orders.status_backward": {S}, "orders.status_override": {S}, "orders.delete": {S},
     "shipments.create": {S, A, M}, "shipments.edit": {S, A, M}, "shipments.receive": {S, A, M},
     "shipments.remove_attachments": {S, A}, "shipments.cancel": {S, A}, "shipments.delete": {S},
-    "returns.view": {S, A}, "reports.pl.view": {S, A}, "product_costs.edit": {S, A}, "storage_costs.edit": {S, A},
+    "returns.view": {S, A}, "reports.pl.view": {S, A}, "reports.ebay.view": {S, A}, "reports.ebay.settings": {S}, "reports.ebay.costs": {S, A}, "product_costs.edit": {S, A}, "storage_costs.edit": {S, A},
+    "shipments.status_backward": {S},
     "suppliers.edit": {S, A, M}, "suppliers.deactivate": {S, A}, "suppliers.delete": {S},
     "tags.view": {S, A, M}, "tags.edit": {S, A, M}, "tags.delete": {S},
     "templates.view": {S, A}, "templates.edit": {S},
@@ -349,7 +350,7 @@ def test_a_shipment_with_two_destinations(logged_in, db):
 # ---------------------------------------------------------------- per-leg transit and receiving
 
 
-def test_each_leg_is_received_on_its_own(logged_in, db):
+def test_each_leg_is_received_on_its_own(logged_in, db, as_admin):
     order, orange, orange_fr = big_order(db)
     legs = [
         {"destination": "amazon_uk", "units": {orange: 60, orange_fr: 40}},
@@ -380,7 +381,7 @@ def test_each_leg_is_received_on_its_own(logged_in, db):
     data = shipment_form(order, legs=[{"destination": "amazon_uk", "units": {orange: 61, orange_fr: 40}, "id": uk.id}])
     response = logged_in.post(f"/shipments/{shipment_id}/edit", data=data)
     assert "BPB-2P-O: 101 units across the destinations is more than the 100 left" in unescape(response.text)
-    response = logged_in.post(f"/shipments/{shipment_id}/cancel")
+    response = as_admin.post(f"/shipments/{shipment_id}/cancel")  # super admins: test_shipment_status_dropdowns
     assert "Part of this shipment has been received, so it can't be cancelled." in unescape(response.text)
     assert fresh(db, Shipment, shipment_id).status == "booked"  # part received: not cancelled
 

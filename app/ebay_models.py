@@ -1,8 +1,8 @@
 """eBay integration data is independent of Amazon and physical inventory."""
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, CheckConstraint, Index
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, CheckConstraint, Index
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models import Base
 if TYPE_CHECKING:
@@ -36,6 +36,9 @@ class EbayAccount(Base):
     sales_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     coverage_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     coverage_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Fees and ad charges (Finances API, needs the sell.finances scope): read up to here.
+    finances_through: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finances_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 class EbayListing(Base):
     __tablename__ = 'ebay_listings'
@@ -50,6 +53,7 @@ class EbayListing(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
     synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    image_url: Mapped[str | None] = mapped_column(String(500))  # the listing's gallery picture
     variations: Mapped[list['EbayVariation']] = relationship(back_populates='listing')
 
 class EbayVariation(Base):
@@ -109,6 +113,8 @@ class EbayOrderLine(Base):
     evidence_signature: Mapped[str | None] = mapped_column(String(64))
     reconciled_signature: Mapped[str | None] = mapped_column(String(64))
     synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    # The line's discount (multi-buy, promotion): what the buyer actually paid is price - discount.
+    discount: Mapped[Decimal | None] = mapped_column(Numeric(12,2))
     order: Mapped[EbayOrder] = relationship(back_populates='lines')
 
 class EbaySyncRun(Base):
@@ -134,3 +140,195 @@ class EbayIdentityArchive(Base):
     snapshot: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
+
+# ---------------------------------------------------------------- eBay reports (services/ebay_reports.py)
+# Versioned: a change never edits a row, it adds a new version with an effective-from date (who
+# and when kept), and reports use the version valid on each sale's date, so past months don't
+# change when a price does.
+
+class EbayLineFee(Base):
+    """The fees eBay actually charged for one order line (Finances API, a SALE transaction):
+    final value fee (and other selling fees), and Promoted Listings Standard ad fee. Amounts and
+    references only: never anything about the buyer."""
+    __tablename__ = 'ebay_line_fees'
+    __table_args__ = (UniqueConstraint('account_id', 'order_ref', 'line_ref', name='uq_ebay_line_fee'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey('ebay_accounts.id'), index=True)
+    order_ref: Mapped[str] = mapped_column(String(100))  # eBay order ID
+    line_ref: Mapped[str] = mapped_column(String(100))  # eBay line item ID
+    transaction_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    final_value_fee: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal('0'))
+    ad_fee: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal('0'))
+    currency: Mapped[str] = mapped_column(String(3), default='GBP')
+    fee_types: Mapped[str] = mapped_column(Text, default='{}')  # {fee type: amount}, for the Breakdown
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class EbayAdCharge(Base):
+    """An advertising charge eBay doesn't tie to a sold item (a NON_SALE_CHARGE, e.g. Promoted
+    Listings Advanced cost per click), with the listing it names when it names one."""
+    __tablename__ = 'ebay_ad_charges'
+    __table_args__ = (UniqueConstraint('account_id', 'transaction_ref', name='uq_ebay_ad_charge'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey('ebay_accounts.id'), index=True)
+    transaction_ref: Mapped[str] = mapped_column(String(100))
+    charge_date: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))  # a credit is negative
+    currency: Mapped[str] = mapped_column(String(3), default='GBP')
+    fee_type: Mapped[str] = mapped_column(String(80), default='')
+    item_id: Mapped[str | None] = mapped_column(String(100))  # the listing, when eBay names one
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class EbayAdCampaign(Base):
+    """A Promoted Listings campaign (Marketing API getCampaigns): General = cost per sale,
+    Priority = cost per click."""
+    __tablename__ = 'ebay_ad_campaigns'
+    __table_args__ = (UniqueConstraint('account_id', 'campaign_ref', name='uq_ebay_ad_campaign'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey('ebay_accounts.id'), index=True)
+    campaign_ref: Mapped[str] = mapped_column(String(100))
+    name: Mapped[str] = mapped_column(String(300), default='')
+    funding_model: Mapped[str] = mapped_column(String(30), default='')  # COST_PER_SALE / COST_PER_CLICK
+    status: Mapped[str] = mapped_column(String(30), default='')
+    marketplace: Mapped[str] = mapped_column(String(30), default='')
+    bid_percentage: Mapped[Decimal | None] = mapped_column(Numeric(7, 2))  # the ad rate (cost per sale)
+    daily_budget: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))  # cost per click
+    budget_currency: Mapped[str | None] = mapped_column(String(3))
+    start_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    end_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class EbayAdMonth(Base):
+    """One account's Promoted Listings data for a month (eBay report days): when it was read,
+    whether it's final (read after eBay's 72-hour reconciliation; never read again) and eBay's
+    totals. A provisional month is read again at most once a day."""
+    __tablename__ = 'ebay_ad_months'
+    __table_args__ = (UniqueConstraint('account_id', 'month', name='uq_ebay_ad_month'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey('ebay_accounts.id'), index=True)
+    month: Mapped[date] = mapped_column(Date, index=True)
+    status: Mapped[str] = mapped_column(String(20), default='pending')  # pending / done / failed
+    final: Mapped[bool] = mapped_column(Boolean, default=False)
+    fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cps_source: Mapped[str] = mapped_column(String(20), default='')  # report / finances / none
+    cps_total: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=0)  # eBay's ad fees, excl. VAT
+    cpc_total: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=0)
+    pending_tasks: Mapped[str | None] = mapped_column(Text)  # report tasks still being prepared (JSON)
+    error: Mapped[str | None] = mapped_column(Text)
+
+
+class EbayAdSpend(Base):
+    """A line of eBay's Promoted Listings reports for a month. Cost per sale: one sale
+    (TRANSACTION_REPORT: eBay's transaction ID, the promoted listing, the fee). Cost per click: one
+    campaign and listing (CAMPAIGN_PERFORMANCE_REPORT: fees, clicks, impressions, attributed
+    sales). Amounts excl. VAT, in the listing site's currency. No buyer details exist in these reports."""
+    __tablename__ = 'ebay_ad_spend'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey('ebay_accounts.id'), index=True)
+    month: Mapped[date] = mapped_column(Date, index=True)
+    funding_model: Mapped[str] = mapped_column(String(30))
+    campaign_ref: Mapped[str | None] = mapped_column(String(100))
+    listing_ref: Mapped[str | None] = mapped_column(String(100), index=True)
+    transaction_ref: Mapped[str | None] = mapped_column(String(100))
+    sale_type: Mapped[str | None] = mapped_column(String(40))  # e.g. direct or halo (cost per sale)
+    ad_fee: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=0)
+    sale_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=0)
+    quantity: Mapped[int] = mapped_column(Integer, default=0)  # attributed units
+    clicks: Mapped[int] = mapped_column(Integer, default=0)
+    impressions: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class EbayApiCall(Base):
+    """One call to a rate-limited eBay API (the Marketing API's reports: 200 an hour)."""
+    __tablename__ = 'ebay_api_calls'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    api: Mapped[str] = mapped_column(String(30))
+    called_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+
+
+class EbayPostageRate(Base):
+    """One version of a postage rate; `rate_key` is the rate across its versions."""
+    __tablename__ = 'ebay_postage_rates'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    rate_key: Mapped[int] = mapped_column(Integer, index=True)
+    carrier: Mapped[str] = mapped_column(String(80))
+    service: Mapped[str] = mapped_column(String(120))
+    parcel_size: Mapped[str] = mapped_column(String(60), default='')
+    # The weight band: min_weight_kg <= parcel weight < max_weight_kg (an empty end: no limit).
+    min_weight_kg: Mapped[Decimal | None] = mapped_column(Numeric(8, 3))
+    max_weight_kg: Mapped[Decimal | None] = mapped_column(Numeric(8, 3))
+    max_length_cm: Mapped[Decimal | None] = mapped_column(Numeric(7, 1))
+    max_width_cm: Mapped[Decimal | None] = mapped_column(Numeric(7, 1))
+    max_height_cm: Mapped[Decimal | None] = mapped_column(Numeric(7, 1))
+    price: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    includes_vat: Mapped[bool] = mapped_column(Boolean, default=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    effective_from: Mapped[date] = mapped_column(Date)
+    created_by: Mapped[str] = mapped_column(String(320), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+    @property
+    def label(self) -> str:
+        return " · ".join(x for x in (self.carrier, self.service, self.parcel_size) if x)
+
+
+class EbayFeeSetting(Base):
+    """One version of the eBay fee % (used only when eBay's actual fee isn't available)."""
+    __tablename__ = 'ebay_fee_settings'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fee_percent: Mapped[Decimal] = mapped_column(Numeric(5, 2))
+    effective_from: Mapped[date] = mapped_column(Date)
+    created_by: Mapped[str] = mapped_column(String(320), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class EbayProductPostage(Base):
+    """A master product's postage override from a date: the rate its eBay orders go by, or none
+    (back to automatic: worked out from the parcel's weight)."""
+    __tablename__ = 'ebay_product_postage'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey('product_variants.id'), index=True)
+    rate_key: Mapped[int | None] = mapped_column(Integer)
+    effective_from: Mapped[date] = mapped_column(Date)
+    created_by: Mapped[str] = mapped_column(String(320), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class EbayPricePostage(Base):
+    """Postage changed for one price row of the Monthly report: a master product's orders at one
+    selling price (paid per unit, incl. VAT) in one month go by this rate."""
+    __tablename__ = 'ebay_price_postage'
+    __table_args__ = (UniqueConstraint('product_id', 'month', 'price', name='uq_ebay_price_postage'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey('product_variants.id'), index=True)
+    month: Mapped[date] = mapped_column(Date)
+    price: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    rate_key: Mapped[int] = mapped_column(Integer)
+    created_by: Mapped[str] = mapped_column(String(320), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class EbayProductCost(Base):
+    """A product cost entered for the eBay report, when there's no Private UK landed cost."""
+    __tablename__ = 'ebay_product_costs'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey('product_variants.id'), index=True)
+    unit_cost_gbp: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    effective_from: Mapped[date] = mapped_column(Date)
+    created_by: Mapped[str] = mapped_column(String(320), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class EbaySavedReport(Base):
+    """A monthly eBay report as saved (Save this report): the product costs and postage rates
+    entered for that month, and its totals then. The latest for a month is the one shown."""
+    __tablename__ = 'ebay_saved_reports'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    month: Mapped[date] = mapped_column(Date, index=True)
+    vat: Mapped[str] = mapped_column(String(3), default='inc')
+    data: Mapped[str] = mapped_column(Text, default='{}')  # {"costs": {product id: "5.00"}, "rates": {product id: rate key}}
+    totals: Mapped[str] = mapped_column(Text, default='{}')
+    saved_by: Mapped[str] = mapped_column(String(320), default='')
+    saved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

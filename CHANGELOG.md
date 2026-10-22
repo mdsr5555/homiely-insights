@@ -1,5 +1,288 @@
 # Changelog
 
+## v0.7.0 (22 October 2026)
+
+From v0.6.1: database 0051 -> 0067 (docs/RELEASE-v0.7.0.md). Rehearsed on dev with production's data
+on 22 October: every order and shipment total unchanged.
+
+- **Shipment and order status: one dropdown** (no Change status button). Simple changes save at
+  once ("Saved"); Received (with the received-units form), Completed, Cancelled and any move back
+  ask first, and closing the question puts the dropdown back. Shipments with several
+  destinations have one per destination too. Override for testing stays (super admins).
+- **Super admins can change a shipment's status in any direction**, back from Received too:
+  the receipt is reversed (Private UK storage with reversing entries, units back in Transit),
+  the order's status is kept with a note on the order page, and it's all logged. They can also
+  cancel a shipment with a received destination and reopen a cancelled one. Everyone else:
+  forwards only (migration 0067, new permission shipments.status_backward).
+- **After creating an order's last shipment**: "All units of PO-… are now on shipments. Mark the
+  order as Completed?", asking for the balance paid date when the order lacks one; with units
+  left, a note says how many are still to ship.
+- **Freight paid**: saving a Freight paid on date while a destination is Booked asks whether to
+  move them to In transit.
+- **Products → Amazon products**: a refused link now says exactly what differs (e.g. *Colour: the
+  Amazon listing says "Naturel", BPB-2P-R says "Natural".*), on that listing's card, keeping the
+  chosen product and reason; "22,9 cm" / "22.9cm" and case no longer count as differences. The
+  search and filters stay after every action (they used to reset to All Amazon). New **FBA / FBM**
+  filter.
+- **Supplier Agreement for DDP orders**: every incoterm now makes one. Same look as the EXW / FOB
+  agreement (shared generator; their output is unchanged, checked against snapshots), with the
+  DDP clauses from docs/reference/ddp-supplier-agreement-clauses.md, filled from the order: lines,
+  fees / VAT / charges (only above 0), payment terms, lead time, shipping method, the packing list
+  and cartons per destination (addresses, FBA shipment IDs, FC codes), customs with the importer
+  of record, packaging and label notes. Download PDF / Word, Preview and Generate as for EXW / FOB,
+  with its own checklist. **Templates → Supplier Agreement (DDP)**: the editable clauses, version
+  history and a sample preview. Sample: docs/samples/ddp-supplier-agreement-sample.pdf.
+- **DDP shipping details** (order form, Delivery destinations): importer of record (Supplier /
+  Supplier's freight forwarder / Buyer with our EORI number), transport mode, shipping date,
+  vessel / flight and each destination's ETA (migration 0066). **Company profile: EORI number.**
+- **One-off sync shows its progress** (`python -m worker.main --once`): "Step 1 of 4: listings…"
+  and "… done (2 min 10 s)" for listings, stock, sales and returns, and while Amazon prepares a
+  report, "still waiting … (3 min so far; it gives up after 30)" about every minute, so a long
+  wait no longer looks like a hang.
+- **Product cost: history lines up**: each history entry uses its destination row's columns (date
+  and references under the row's, USD and GBP exactly under the row's and the header's, the
+  "paid in" tag no longer cut off); on phones, the date beside the cost and the references below.
+- **DDP orders: carton details required**, as on shipments (carton types: SKU or mixed, L × W ×
+  H, gross kg, units per carton, cartons; each delivery destination takes cartons of them), so
+  every unit is on a destination. Save lists what's missing; the server refuses it too. Older DDP
+  orders saved without them show their units and need the carton details on their next save.
+- **Stock tab: Amazon France stock**: Amazon France's FBA stock is now synced (with Amazon UK's;
+  `SALES_MARKETPLACES`) and each card shows it in its own **Amazon France** block (Avail, Resv,
+  Inbound, Unfulf.) when the product has an Amazon France link; then **Our stock** (shared by
+  all marketplaces): Storage, Transit, Production. Not linked: no France boxes. Forecasts, status
+  and reorder suggestions stay Amazon UK only.
+- **eBay Monthly report: instant VAT switch**: the other VAT view (Including / Excluding VAT) is
+  fetched quietly once the page shows, so choosing it swaps at once, and switching back too (kept
+  2 minutes; otherwise it's worked out as before). Filters can opt in with `data-prefetch`.
+- **DDP delivery destinations: no units to type**: without carton details a destination only
+  needs its address (and FBA shipment ID); its units come with the carton details (cartons of
+  each type). A destination saved earlier with units keeps and shows them; one without units can't
+  be marked received until the carton details are in.
+- **Fix: Amazon France links by SKU name**: migration 0063 read "FRF" in a SKU as France, but it's
+  a product code, so FBM-FRF-BLK-01-UK was moved under Amazon France. Only "FR" as its own part of
+  a SKU counts now (FBA-FRF-BLK-01-FR), never one marked UK or GB; migration 0065 puts back the
+  links moved by name alone (without France sales, stock or returns of their own) and reports them.
+- **Products → Amazon products**: fix: "All mapping states" showed nothing (the filters leave
+  empty values out of the address, so it came back as Unmapped); it's now a value of its own and
+  shows every listing. New **marketplace filter**: All Amazon, Amazon UK, Amazon France,
+  Marketplace unknown (to find France's listings and link them under Amazon France). Listings
+  without a marketplace (old merged data) get theirs from their SKU's sales, stock or returns when
+  it's clear (migration 0064 reports it; `python -m scripts.amazon_unknown_regions [--apply]`
+  checks again); the rest are listed and have an **Assign** (Amazon UK / Amazon France) button.
+- **Product cost: USD left, GBP right**, for every row, the history and the Breakdown, whatever
+  the order was paid in; a small "paid in GBP" / "paid in USD" tag marks the order's own currency,
+  the other is at today's ECB rate.
+- **VAT paid to suppliers** (UK suppliers; the order's VAT field): landed costs are kept excluding
+  VAT with the VAT apart (split by units). The Breakdown shows the cost excl. VAT, the VAT and the
+  cost incl. VAT. The **eBay Monthly report** and **Amazon Profit & Loss** follow their VAT
+  toggle: with VAT, the cost including that VAT; without, excluding it. Costs typed in the reports
+  are kept excluding VAT, with the VAT of the product's latest order added when VAT is included
+  (the eBay cost box says "incl. VAT 20%"); suppliers without VAT cost the same both ways.
+- **DDP orders on Product cost**: a DDP order with no delivery destination (with units) yet now
+  shows a row per SKU, "Incomplete: missing delivery destinations", instead of nothing; completed
+  DDP orders from China (USD, 3% card fee) and the UK (GBP, no card fee) both show.
+  `python -m scripts.product_cost_check PO-2026-NNN` says where an order's rows are (or why not):
+  an older order's row sits in its destination's history when a newer order has the same SKU.
+- **Amazon France alongside Amazon UK**: listings and sales (orders reports) are synced for both,
+  each kept under its own marketplace (SALES_MARKETPLACES, default UK,FR; production on the usual
+  schedule, dev by hand: `python -m scripts.amazon_fr_sync [--days N]`). A master product's
+  Marketplace connections have separate **Amazon UK**, **Amazon France** and **eBay** sections; a
+  France listing (e.g. FBA-FRF-BLK-01-FR) links on its own (Link Amazon France lists France's
+  listings only). Existing links that clearly belong to France (France sales, stock or returns, or
+  a France SKU name, and nothing in the UK) move under Amazon France; uncertain ones are listed,
+  not moved (migration 0063 reports both; `python -m scripts.amazon_fr_links [--apply]` checks
+  again later). Stock cards' **Units sold**: Amazon UK, Amazon France ("Not linked yet" without a
+  France link), eBay, TikTok Shop. The stock boxes, forecasts and reorder suggestions stay on
+  Amazon UK (France's FBA stock is a separate pool).
+- **Returns tab**: the marketplace filter offers Amazon UK (default), Amazon France and Amazon UK +
+  France; the most returned SKUs and every list follow it (the UK and France summary cards stay).
+  Each return shows the order ID, return date, SKU and picture, quantity, reason, condition,
+  status, fulfilment centre, licence plate number and the customer's comment, with the SKU's
+  return rate in the chosen marketplace (France's from its synced sales). Still no buyer details
+  (name, address, email, phone). Migration 0063 (the new details fill in as the returns sync
+  reads each period again).
+- **Product cost in any currency**: orders in GBP (or CNY) now get a cost, in the order's currency
+  (£ main with ≈ $ underneath; $ main with ≈ £), at today's ECB rate for the other one; USD
+  freight on a shipment is converted at the ECB rate on its date. The **3% card processing fee**
+  only applies to suppliers outside the United Kingdom; UK suppliers' breakdowns say "Card fee:
+  not applicable (UK supplier)". Profit & Loss and the eBay report use a GBP cost as it is.
+- **Payments: one currency for the whole order**: VAT and Miscellaneous charges are plain fields
+  like the fees (no tick boxes, 0 until filled in; the charges keep their "what for" box). Every
+  amount is in the order's currency; Platform fee, VAT, Misc charges and Deposit choose % or that
+  currency only; Labelling fee and Sample cost are amounts. The Deposit row's four fields share
+  one height and line (notes underneath no longer push them out of line).
+- **Order form**: "Alibaba order link" is now **Order link**; the DDP carton section's long help
+  paragraph is gone.
+- **DDP orders: carton details** (Move to production / Edit), as on shipments: carton types (one
+  SKU or Mixed SKUs, L × W × H cm, gross kg per carton to 2 decimals, cartons, units per carton,
+  units) that together pack the order's units per SKU, and each delivery destination's contents
+  as cartons of a type, with "N of M left" as you type and problems listed only on Save (checked
+  again on the server). Each destination shows its units, cartons, gross weight, CBM and
+  chargeable weight (higher of gross and L × W × H ÷ 6000 per carton). Optional: they can be added
+  once the supplier confirms; until then destinations take units per SKU as before. Received
+  destinations keep their cartons. Migration 0062.
+- **Product cost for DDP orders**: a row per SKU and delivery destination: (goods + commission +
+  the order's fees and miscellaneous charges, its share by units) ÷ units × 1.03 card fee, no
+  shipping (delivery is in the supplier's price); the cartons, weights and CBM are shown for
+  reference. "Incomplete: missing carton details" until they're in.
+- **VAT and miscellaneous charges** on orders (Payments): each off unless ticked, then a % of the
+  goods or a fixed USD / GBP amount (miscellaneous charges with a short description). An amount in
+  another currency than the order's is converted at the ECB rate on the order date (the working
+  day before when it's a weekend or holiday), both shown, and kept with the order. They're in the
+  order total, deposit and balance, the order page, the Supplier Agreement (own lines, only when
+  present) and the activity log; the same locks as the other prices after submission. Landed costs
+  include the miscellaneous charges (split by units) and leave VAT out, shown separately as "VAT,
+  reclaimable". The daily ECB rate fetch now also covers order dates and CNY orders. Migration 0061.
+- **Suppliers: country dropdown** (China, Pakistan, United Kingdom; a list in the code) with each
+  country's Supplier Agreement details: China the USCC (warning if not 18 characters); United
+  Kingdom the Companies House registered name, company registration number (CRN, warning if not
+  8 characters like 12345678 or SC123456) and optional VAT number (GB…); Pakistan the SECP
+  registration number (CUIN), NTN and optional STRN; all with the authorised representative and
+  designation. The agreement shows the right labels and fields, and checks the required ones.
+  Existing suppliers' country text is matched to the list ("UK", "PRC", "china"…); any that
+  doesn't match keeps its text and details and is listed on the Suppliers page (and by
+  `python -m scripts.supplier_countries`) to choose by hand. Migration 0060.
+- **Alibaba order link** on the order form: the same size as the other fields in its section.
+- **Search filters in place** on Master / eBay / Amazon products, Product cost, the eBay link
+  picker, Reports → Product costs and HR employees: no reload, the search box keeps its focus,
+  filters and page size stay, the address follows (history.replaceState). The cause was the
+  shared auto-filter script submitting the whole form on each keystroke.
+- **One picture per product, everywhere**: an uploaded override, else the linked Amazon listing's
+  picture, else the linked eBay listing's (the eBay listings sync now keeps the gallery picture),
+  else the placeholder. **Super admins** upload a picture (JPG / PNG / WebP, up to 5 MB) or remove
+  it; both logged. Migration 0053.
+- **One pager** for every paginated list: Show 25 / 50 / 100 (remembered per user), page numbers
+  with the current one highlighted, Previous / Next.
+- **Overview**: "Amazon UK top movers", and **eBay top movers** beside it (master products linked
+  to eBay, last 30 days vs the 30 before, at least 5 units), stacked on phones.
+- **Agreements**: our VAT number (Company profile) in the Buyer / Customer details of the Supplier
+  and Freight Forwarder Agreements, when it's set.
+- **Internal notes** on orders and shipments (a white panel like the others): private, editable at any status, who and when shown,
+  every change in the activity log; never in agreements, Asana, emails or exports. Migration 0054.
+- **Freight paid date**: super admins may set any past date (not a future one), e.g. for a
+  shipment entered late; logged as an override. The rule stays for everyone else.
+- **Stock**: cards aren't greyed out for an inactive Amazon listing; the Units sold row is
+  "Amazon UK" (Stock and SKU pages) with an Inactive badge. New sorts (fewest / most days left,
+  fastest growing, biggest drop, most inbound, name) and filters (status, sold on, has inbound /
+  transit / production, Amazon UK inactive, low-confidence forecast).
+- **Reports → eBay reports**: Overview (coming soon), **Monthly report** and **Settings**.
+  - Settings (super admins change, admins view): postage rates and the eBay fee % (13%), each
+    change a new dated version (who and when kept), so past months never change.
+  - Monthly report: master products only (a note counts unlinked sales left out), one row per SKU
+    opening into one row per selling price (weighted average on the SKU row), product cost
+    (Private UK landed cost at the ECB rate on the shipment date, else a cost entered here),
+    postage (chosen per product, suggested from weight and size), eBay fee (actual, else the %),
+    ad cost (Promoted Listings Standard per sale; other ad charges to their listing, else shared
+    by revenue), VAT toggle, profit / net in green or red, totals, a Breakdown per SKU, CSV and
+    Excel. Missing costs are flagged and left out of the totals.
+  - eBay's actual fees and ad charges come from the eBay **Finances API**: a new **fees** sync
+    (needs the **sell.finances** permission: reconnect eBay on Products → eBay products). Amounts
+    and eBay references only, never buyer details. Migration 0055.
+  - Not yet: allocating Promoted Listings Advanced costs per listing from eBay's Marketing API
+    reports; until then those charges are shared by revenue (the Breakdown says so).
+- **eBay postage worked out per order from weight** (Reports → eBay reports):
+  - Each eBay order is one parcel: weight = units × each master product's weight (orders with
+    several SKUs combined). The rate whose weight band fits (min included, max excluded) and
+    whose maximum size fits, at its price on the sale date. The parcel's postage is shared by
+    weight; each selling-price row uses its own orders' postage.
+  - The Postage column shows the rate used ("Evri · £2.94", "+1 more" when orders went by
+    different rates) instead of a dropdown. **Change** overrides it for a product from a date
+    ("manual"), **Back to automatic** undoes it. The Breakdown shows each order's parcel weight,
+    rate, postage and share.
+  - Postage goes by each product's **package** weight and size (new Package section on Edit
+    product: length, width, height, unit, weight), else its own. An item without any weight counts
+    as 0 kg: a parcel with no known weight goes by the 0–1 kg band. A parcel no band covers shows
+    "—" quietly (out of the totals); the Breakdown names the weight. No new warnings.
+  - **Change** next to the postage of each price row too (that price row only, this month;
+    migration 0059), and **Ad spend with no sales** as a grid at the bottom, closed by default.
+  - Sub-rows group orders sharing the selling price, the units per order (parcel size) and the
+    postage rate: "£13.57 × 6 units", with "2 orders · 3 per order" underneath in small grey text.
+    An order no rate covers is its own quiet "—" row; the price's other rows keep their figures.
+  - The Postage column shows just the parcel's price as set in Settings (e.g. £3.75) and Change;
+    the carrier and service are its tooltip, the details are in the Breakdown. Never a per-unit
+    figure: cost / item, profit, total cost and net use it divided by the units in the order.
+    Parent rows show the rates used ("£2.94 · £3.50") and the total postage; the totals row the
+    total postage. An order with other SKUs shows the full rate tagged "shared"; the SKU's share
+    (by weight) is used in the figures. Exports get a Postage rate column.
+  - A Breakdown link on each sub-row: its orders (date, units, parcel weight, band, carrier, rate,
+    per-unit share) and how cost per item and profit are worked out (live with the product cost).
+  - Settings: rates get a minimum weight (the band is min–max); overlapping or gapped bands are
+    listed there only. Migration 0058.
+  - Fix: a 2.00 kg parcel (4 × 0.50 kg rugs) showed no postage. Bands set up in Settings start
+    from their effective date (today), so earlier sales still went by the old versions without
+    them. A rate's weight band and maximum size now always come from its latest version (the price
+    still from the version valid on the sale's date). Parcel weights are exact decimals rounded to
+    2 decimals before matching (min included, max excluded); a maximum size of 0 or blank means
+    no size limit. When no rate takes a parcel, the Breakdown says why for each rate.
+  - Layout tidy-up: a compact product cost box without the "Product costs" text under it; a SKU
+    shows only its total postage on its own row, with no Change and no tag (changes are on the
+    sub-rows; a rate set for the whole product shows "manual" on the sub-rows it applies to, and
+    their Change window offers Back to automatic for the whole product); Cost / item on SKU rows in normal weight with
+    "average" underneath, like Price; Profit / item, Profit %, Net and Net % green above zero, red
+    below, grey at zero, never bold (the totals row too). Every value on a row shares one baseline,
+    numbers are right-aligned (Postage too: Change sits before the price), sub-rows use the same
+    size, padding and columns as their SKU's row, and the secondary grey text is one style.
+  - Fix: changing a sub-row's postage cleared the product costs typed on the page (it reloads the
+    page). They're now carried over (still not saved until Save this report), the page comes back
+    at that product with its sub-rows open, and the button shows "Saving…" while it works.
+- **Master products: weights and sizes to 2 decimals** (1.99 kg, 23.50 cm, never 1.9900): saved
+  rounded, inputs in steps of 0.01, stored values rounded by migration 0058.
+- **eBay Monthly report: real advertising cost per unit** from eBay's Promoted Listings reports
+  (Marketing API, **sell.marketing**: eBay refuses reports with the read-only scope; the app only
+  reads campaigns and asks for reports, any other change is refused. Reconnect eBay to allow it).
+  - Campaigns (General = cost per sale, Priority = cost per click); the per-sale report (each fee
+    to the exact item sold, halo sales included; the Finances API's fees if eBay can't give it);
+    cost per click per campaign and listing, split across the listing's variations by units sold
+    (else revenue; with no sales kept as "ad spend with no sales"); a listing in several
+    campaigns adds up.
+  - New **Ad spend** column beside Ad / unit; both in cost per item, profit, total cost and net.
+  - At the top: eBay's total ad fees (cost per sale / cost per click), to master products,
+    unlinked listings, spend with no sales, and whether it reconciles; when it was read;
+    "Provisional" until eBay's 72 hours have passed.
+  - Breakdown: each campaign, listing and variation, clicks, impressions, attributed units and
+    sales, the method and share, total ÷ units = per unit, ROAS.
+  - eBay's fees exclude VAT: + 20% "Including VAT". Months on eBay's MST report days.
+  - Finished months are kept for good, the current month read at most once a day, never more
+    than eBay's 200 report calls an hour. **Sync Ads** on Products → eBay products, **Read ad
+    data from eBay** on the report (super admins), and with the scheduled syncs in production.
+    `python -m scripts.ebay_ads 2026-09` reads a month from the server. Migration 0057.
+- **eBay Monthly report works as a live worksheet**:
+  - Sales are at the **price the buyer paid**, after a multi-buy or promotion discount (e.g. 2 ×
+    £13.49 sold at £13.22 each). eBay's discount amounts are kept per order line (amounts only).
+    Migration 0056 queues an eBay sales re-read so past sales get their discount.
+  - **Product cost**: a plain white box (no up/down arrows), filled in from the costs already
+    kept: the Private UK landed cost (Products → Product cost), else Reports → Product costs,
+    else the product's first known cost when every cost is dated after the sale. Typed costs are for the report only, not
+    saved as product costs.
+  - **Postage**: a plain dropdown per SKU with every active rate from Settings, "(suggested)"
+    from weight and size; starts from the rate saved with an earlier month. A rate set up after
+    a month's sales prices them at its first price (the list was empty for past months).
+  - Cost per item, profit, profit %, total cost, net, net % and the totals **update as you type**.
+  - **Save this report** (super admins, admins) keeps the month's costs and postage with who and
+    when; it opens with them next time and exports use them. Migration 0056.
+  - No more "Fee % setting" text under the fee (the Breakdown says it).
+  - The table **fits the screen**: the Monthly report uses the full width, the table scrolls
+    inside a box as tall as the screen (sideways scrollbar always in view), and the header row,
+    the product column and the totals row stay put.
+- **Refreshing dev from production keeps dev's own eBay connection** (it was cleared with
+  production's sign-ins, so dev said "Not configured yet" until reconnected):
+  scripts/ebay_dev_connection.py saves it before the copy and puts it back after.
+- New permissions: products.image_override (super admin), shipments.freight_paid_any_date (super
+  admin), reports.ebay.view (admin, super admin), reports.ebay.settings (super admin),
+  reports.ebay.costs (admin, super admin).
+
+- **Profit & Loss sync (sync_finances) no longer stops on an exchange rate it already has.** The
+  rates service also returns the working day before a weekend start (e.g. Friday for Saturday),
+  which could already be stored outside the range checked, so saving it again failed the whole
+  job (production, 19 October: "duplicate key … (EUR, 2026-10-02)"). Days already stored are now
+  skipped. The daily USD rates use the same code.
+- **Settlement sync (sync_settlements) keeps every settlement:** an Amazon label longer than 80
+  characters failed the whole report ("value too long for type character varying(80)").
+  Migration **0052** widens a settlement line's transaction type, amount type and description to
+  255 characters (only widens), and anything longer is cut to fit rather than rejected.
+- Both jobs catch up by themselves on their next run (finances re-read the last 7 days,
+  settlements the last 90).
+
 ## v0.6.1 (15 October 2026)
 
 **Upgrade notes (rehearsed on a copy of production, 15 October):** migration 0051 merges 51

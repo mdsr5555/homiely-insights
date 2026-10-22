@@ -186,7 +186,7 @@ def test_amounts_weights_and_rates_show_two_decimals(logged_in, db):
     shipment.order.lines[0].unit_price = D("2.80333")  # a price with more decimals than cents
     db.commit()
     page = unescape(logged_in.get("/products/cost").text)
-    values = re.findall(r"data-breakdown-value>([^<]*)<", page)
+    values = re.findall(r"data-breakdown-(?:value|usd)>([^<]*)<", page)
     money = [v for v in values if v.startswith("$")]
     assert money and all(re.fullmatch(r"\$[\d,]+\.\d{2}", v) for v in money), money
     assert "$2.80" in values and not re.search(r"\d\.\d{3,}", " ".join(values))  # never 3+ decimals
@@ -216,17 +216,18 @@ def test_gbp_at_todays_ecb_rate_or_usd_only(logged_in, db):
     garden_edging(logged_in, db)
     # No rate (the worker hasn't fetched one, or the ECB was unreachable): USD only, no error.
     page = unescape(logged_in.get("/products/cost").text)
-    assert "$6.45" in page and "≈ £" not in page and "data-today-rate" not in page and "data-cost-gbp" not in page
+    gbp = lambda p: p.split("data-cost-main")[1].split("data-gbp>")[1].split("<")[0]  # noqa: E731
+    assert "$6.45" in page and gbp(page) == "–" and "No ECB rate from the last week yet" in page
     # A rate older than a week isn't today's: still USD only.
     add_rate(db, date.today() - timedelta(days=20), "0.5")
-    assert "≈ £" not in unescape(logged_in.get("/products/cost").text)
+    assert gbp(unescape(logged_in.get("/products/cost").text)) == "–"
     # Today's (or the last working day's) rate: GBP shown, nothing saved.
     day = date.today() - timedelta(days=1)
     add_rate(db, day, "0.7954")
     page = unescape(logged_in.get("/products/cost").text)
     assert f"1 USD = 0.80 GBP, ECB, {day:%d/%m/%Y}" in page
-    assert "≈ £5.13" in page  # $6.45 × 0.7954, to the penny
-    assert f"≈ £5.13 at today's rate (1 USD = 0.80 GBP, ECB, {day:%d/%m/%Y})" in page  # in the Breakdown
+    assert gbp(page) == "£5.13"  # $6.45 × 0.7954, to the penny: USD left, GBP right
+    assert "data-breakdown-total-gbp>£5.13<" in page  # in the Breakdown too
 
 
 def test_the_worker_fetches_usd_rates_from_the_first_shipment(logged_in, db):
@@ -236,13 +237,14 @@ def test_the_worker_fetches_usd_rates_from_the_first_shipment(logged_in, db):
 
     def fetch(currency, start, end):
         asked.append((currency, start, end))
-        return {date.today() - timedelta(days=n): D("0.79") for n in range(0, 12)}
+        return {start + timedelta(days=n): D("0.79") for n in range((end - start).days + 1)}
     assert finance_jobs._sync_usd_rates(fetch=fetch) >= 10
-    first = shipment.created_at.date()
+    # From the first shipment or order (orders' charges in another currency), whichever is first.
+    first = min(shipment.created_at.date(), shipment.order.order_date)
     assert asked == [("USD", min(first, date.today()) - timedelta(days=10), date.today())]  # the rate before a weekend too
     db.expire_all()
     assert landed_cost.today_rate(db).usd_to_gbp == D("0.79")
-    assert "≈ £" in unescape(logged_in.get("/products/cost").text)
+    assert "data-gbp>£" in unescape(logged_in.get("/products/cost").text)
     finance_jobs._sync_usd_rates(fetch=lambda *a: (_ for _ in ()).throw(AssertionError("fetched again")))  # stored: not again
     from worker import main as worker_main
     assert worker_main.USD_RATES_HOUR == 16

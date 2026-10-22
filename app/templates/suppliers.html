@@ -12,11 +12,18 @@
   {% endif %}
 </div>
 <p class="text-sm text-slate-500 mb-4">One list of goods suppliers (who make the products) and freight forwarders (who ship them). Ones used by an order or shipment can't be deleted, only deactivated, so old orders keep their details.</p>
+{% if editor and unmatched_countries %}
+<div class="mb-4 rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm" data-unmatched-countries>
+  <p class="font-medium">Choose a country for {{ unmatched_countries|length }} supplier{{ 's' if unmatched_countries|length != 1 }}</p>
+  <p class="text-slate-600">Their country was typed before the list and doesn't match it. Their details are kept; edit each and choose its country.</p>
+  <ul class="mt-1 list-disc pl-5">{% for s in unmatched_countries %}<li><a href="/suppliers/{{ s.id }}/edit" class="text-emerald-800 underline">{{ s.name }}</a> <span class="text-slate-500">("{{ s.country }}")</span></li>{% endfor %}</ul>
+</div>
+{% endif %}
 
 {# Works without JavaScript (press Enter); with htmx the list updates as you type. #}
 <form method="get" action="/suppliers" role="search" class="flex flex-wrap items-center gap-2 mb-4"
       hx-get="/suppliers" hx-trigger="input changed delay:300ms from:#q, change, submit"
-      hx-target="#supplier-list" hx-select="#supplier-list" hx-swap="outerHTML" hx-push-url="true">
+      hx-target="#supplier-list" hx-select="#supplier-list" hx-swap="outerHTML" hx-replace-url="true">
   <label class="relative flex-1 min-w-[12rem]">
     <span class="sr-only">Search</span>
     <span class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-slate-400">{{ icon('search', 'w-4 h-4') }}</span>

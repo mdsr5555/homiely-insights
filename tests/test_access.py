@@ -16,11 +16,14 @@ from .conftest import log_in, make_user
 PUBLIC = {"/login", "/logout", "/forgot-password", "/set-password", "/logo", "/health"}
 # Any logged-in user: Help and their own notifications; "/" sends roles without Overview to their
 # own start page, and /settings sends admins on to Access Management (both tested below).
-ANY_USER = {"/help", "/notifications", "/", "/settings"}
+ANY_USER = {"/help", "/notifications", "/", "/settings",
+            "/product-images/{name}"}  # uploaded product pictures: shown on every page the product is on
 # Checked inside a page or action rather than on a whole route (each tested below or in
 # test_orders / test_roles / test_accounts).
 IN_PAGE = {"orders.edit_prices_after_submit", "orders.status_backward", "orders.status_override",
-           "users.manage_super_admins", "backups.view"}
+           "users.manage_super_admins", "backups.view",
+           "shipments.freight_paid_any_date",  # in the shipment save (test_returns_money_pnl)
+           "shipments.status_backward"}  # in the status changes (test_shipment_status_dropdowns)
 
 
 def _routes():

@@ -19,7 +19,7 @@ from app.models import ManualSync, SyncRun, User
 
 AMAZON_JOBS = {"sync_inventory": "Amazon inventory", "sync_sales": "Amazon sales", "sync_listings": "Amazon listings",
                "sync_returns": "Amazon returns", "sync_finances": "Amazon finances"}
-EBAY_KINDS = {"listings": "eBay listings", "sales": "eBay sales", "resync": "eBay orders re-read"}
+EBAY_KINDS = {"listings": "eBay listings", "sales": "eBay sales", "resync": "eBay orders re-read", "finances": "eBay fees", "ads": "eBay ad data"}
 LOCK_ID = 741036
 STALE = timedelta(hours=3)
 

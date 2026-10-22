@@ -27,6 +27,32 @@ def company(db) -> CompanyProfile:
     return profile
 
 
+def test_our_vat_number_is_in_the_supplier_agreement_only_when_set(db):
+    order = bread_baskets(db)
+    profile, terms = db.get(CompanyProfile, 1), agreement.current_terms(db)
+    buyer = dict(next(b for b in agreement.build(order, profile, terms).sections[0].blocks if b.title == "Buyer").pairs)
+    assert "VAT number" not in buyer
+    profile.vat_number = "GB 123 4567 89"
+    db.commit()
+    buyer = dict(next(b for b in agreement.build(order, profile, terms).sections[0].blocks if b.title == "Buyer").pairs)
+    assert buyer["VAT number"] == "GB 123 4567 89" and buyer["Company number"] == "15760287"
+
+
+def test_our_vat_number_is_in_the_freight_forwarder_agreement_only_when_set(logged_in, db):
+    from app.services import freight_agreement
+    from .test_freight_agreement import complete_shipment
+    shipment = complete_shipment(logged_in, db)
+    profile = db.get(CompanyProfile, 1)
+    customer = lambda: dict(next(b for b in freight_agreement.build(shipment, profile).sections[0].blocks if b.title == "Customer:").pairs)  # noqa: E731
+    assert "VAT Number" not in customer()
+    profile.vat_number = "GB 123 4567 89"
+    db.commit()
+    assert customer()["VAT Number"] == "GB 123 4567 89"
+    profile.vat_number = "  "
+    db.commit()
+    assert "VAT Number" not in customer()
+
+
 def bread_baskets(db, incoterm="EXW", **order_fields) -> PurchaseOrder:
     """BPB-2P-O × 600 at $2.60 and BPB-4P-OO × 150 sets of 2 at $5.20; EXW with free delivery to
     the forwarder; 50% deposit. Everything the agreement needs is filled in."""
@@ -144,11 +170,13 @@ def test_generating_stores_pdf_and_word_and_logs_it(logged_in, db):
 
 
 def test_ddp_orders_are_not_this_template(logged_in, db):
+    """DDP orders have their own (tests/test_ddp_agreement.py): this one refuses them, and the
+    order page shows the DDP checklist instead (blocked until the DDP details are in)."""
     order = bread_baskets(db, incoterm="DDP")
-    with pytest.raises(agreement.AgreementError, match="DDP agreement template coming soon"):
+    with pytest.raises(agreement.AgreementError, match="DDP orders have their own"):
         agreement.build(order, db.get(CompanyProfile, 1), agreement.default_terms())
     page = logged_in.get(f"/orders/{order.id}").text
-    assert "DDP agreement template coming soon" in page and "data-generate-agreement" not in page
+    assert "data-ddp-agreement" in page and "Importer of record" in page and "data-generate-agreement" not in page
     logged_in.post(f"/orders/{order.id}/agreement")
     assert logged_in.get(f"/orders/{order.id}/agreement/preview").status_code == 409
     db.expire_all()
@@ -186,8 +214,8 @@ def test_a_registration_number_that_isnt_18_characters_is_only_a_warning(logged_
     assert "11 characters" in warning.detail and agreement.ready(checks)
     # Saving a supplier with a short number works, with a note.
     page = logged_in.post(f"/suppliers/{order.supplier_id}/edit",
-                          data={"type": "goods", "name": "Henan Jinhong", "registration_number": "123"}).text
-    assert "Check the registration number: it has 3 characters, but a Chinese USCC has 18." in unescape(page)
+                          data={"type": "goods", "name": "Henan Jinhong", "country": "China", "registration_number": "123"}).text
+    assert "Check: The USCC has 3 characters; a Chinese USCC has 18." in unescape(page)
     db.expire_all()
     assert db.get(Supplier, order.supplier_id).registration_number == "123"
 

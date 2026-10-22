@@ -47,7 +47,8 @@ def upgrade():
     op.create_index("ix_shipment_leg_contents_carton_type_id", "shipment_leg_contents", ["carton_type_id"])
 
     from app.services import packing
-    db = Session(bind=op.get_bind())
+    from app.migration_support import schema_tolerant
+    db = schema_tolerant(Session(bind=op.get_bind()))  # only the columns this database has yet
     for line in packing.convert_all(db):
         print(line)
     db.flush()

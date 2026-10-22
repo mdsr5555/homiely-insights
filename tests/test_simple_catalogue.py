@@ -37,7 +37,7 @@ def test_independent_products_optional_groups_and_simple_form(logged_in,db):
     page=logged_in.get(f'/catalogue/{p.id}/edit').text
     for field in ('master_sku','gtin','group_id','new_group','colour','weight','length','width','height','show_in_stock'):
         assert f'name="{field}"' in page
-    for field in ('status','family_id','family_name','category','subcategory','pack_qty','attributes','material','packaging_weight'):
+    for field in ('status','family_id','family_name','category','subcategory','pack_qty','attributes','material'):  # package sizes are on the form (eBay postage)
         assert f'name="{field}"' not in page
     assert 'Internal ID' not in page and 'Variants and Identifiers' not in page
     assert 'MASTER' in logged_in.get(f'/catalogue?group={p.group_id}').text

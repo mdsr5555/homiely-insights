@@ -1,0 +1,1098 @@
+"""Reports -> eBay reports: the monthly profit report, and its settings (postage rates, the eBay
+fee %), each master product's postage rate and entered product cost.
+
+Everything that can change is versioned (a change adds a version with an effective-from date,
+who and when; nothing is edited in place), and each sale uses the versions valid on its own date,
+so past months don't change when a price does.
+
+The monthly report: eBay sales (UK site) in the month linked to a master product, each order line
+once, net of cancellations and refunds; one row per master SKU, one sub-row per selling price.
+Per unit, on each sale's date:
+  product cost  the Private UK landed cost valid then (Products -> Product cost, in GBP at the ECB
+                rate on its shipment's date), else the cost entered here, else missing
+  eBay fee      eBay's actual fee for the line (Finances API), else the fee % then x the price
+  ad cost       the line's Promoted Listings Standard fee, plus advertising charges eBay doesn't
+                tie to a sale: to the listing's products when it names a listing, otherwise shared
+                by revenue (the method is recorded in the Breakdown)
+  postage       the product's postage rate then
+VAT: including (default) or excluding UK VAT, the same for prices, fees, ads and postage; the
+product cost is a cost (import VAT is reclaimed) and isn't changed.
+"""
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+
+from sqlalchemy import func, select
+
+from app.ebay_models import (EbayAdCharge, EbayFeeSetting, EbayLineFee, EbayListing, EbayOrder, EbayOrderLine,
+                             EbayPostageRate, EbayPricePostage, EbayProductCost, EbayProductPostage, EbaySavedReport, EbayVariation,
+                             EbayMapping)
+from app.models import CompanyProfile, ProductVariant
+
+DEFAULT_FEE_PERCENT = Decimal("13")
+CENT = Decimal("0.01")
+ZERO = Decimal("0")
+
+
+class ReportError(ValueError):
+    pass
+
+
+def cents(value: Decimal | None) -> Decimal | None:
+    return None if value is None else Decimal(value).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def who(user) -> str:
+    return (user.name or user.email) if user else "Automatic"
+
+
+# ---------------------------------------------------------------- months
+
+
+def month_start(day: date) -> date:
+    return day.replace(day=1)
+
+
+def next_month(day: date) -> date:
+    return (day.replace(day=28) + timedelta(days=4)).replace(day=1)
+
+
+def previous_month(day: date) -> date:
+    return month_start(month_start(day) - timedelta(days=1))
+
+
+def month_options(today: date) -> list[tuple[date, str]]:
+    """This month, last month and the 12 before (14 in all), newest first."""
+    found, month = [], month_start(today)
+    for n in range(14):
+        label = month.strftime("%B %Y") + (" (this month)" if n == 0 else " (last month)" if n == 1 else "")
+        found.append((month, label))
+        month = previous_month(month)
+    return found
+
+
+def parse_month(value: str | None, today: date) -> date:
+    options = [m for m, _ in month_options(today)]
+    try:
+        chosen = month_start(date.fromisoformat((value or "") + ("-01" if value and len(value) == 7 else "")))
+    except ValueError:
+        chosen = None
+    return chosen if chosen in options else options[1]  # last month by default
+
+
+# ---------------------------------------------------------------- versions
+
+
+def _latest(rows, day: date):
+    found = [r for r in rows if r.effective_from <= day]
+    return max(found, key=lambda r: (r.effective_from, r.id)) if found else None
+
+
+def _parse_date(value, what: str) -> date:
+    from app.services import dates
+    try:
+        found = dates.parse(value, what, required=True)
+    except ValueError as exc:
+        raise ReportError(str(exc)) from None
+    return found
+
+
+def _decimal(value, what: str, places: str = "0.01", minimum: Decimal = ZERO, maximum: Decimal | None = None,
+             required: bool = True) -> Decimal | None:
+    text = str(value if value is not None else "").strip().replace("£", "").replace("%", "").replace(",", "")
+    if not text:
+        if required:
+            raise ReportError(f"Enter the {what}.")
+        return None
+    try:
+        number = Decimal(text).quantize(Decimal(places), rounding=ROUND_HALF_UP)
+    except InvalidOperation:
+        raise ReportError(f"The {what} must be a number.") from None
+    if number < minimum or (maximum is not None and number > maximum):
+        raise ReportError(f"The {what} must be between {minimum} and {maximum}." if maximum is not None else f"The {what} can't be below {minimum}.")
+    return number
+
+
+class Settings:
+    """The versions, read once for a report."""
+
+    def __init__(self, db):
+        self.fees = list(db.scalars(select(EbayFeeSetting)))
+        self.rates: dict[int, list[EbayPostageRate]] = defaultdict(list)
+        for rate in db.scalars(select(EbayPostageRate)):
+            self.rates[rate.rate_key].append(rate)
+        self.postage: dict[int, list[EbayProductPostage]] = defaultdict(list)
+        for row in db.scalars(select(EbayProductPostage)):
+            self.postage[row.product_id].append(row)
+        self.costs: dict[int, list[EbayProductCost]] = defaultdict(list)
+        for row in db.scalars(select(EbayProductCost)):
+            self.costs[row.product_id].append(row)
+
+    def fee_percent(self, day: date) -> tuple[Decimal, EbayFeeSetting | None]:
+        version = _latest(self.fees, day)
+        return (Decimal(version.fee_percent), version) if version else (DEFAULT_FEE_PERCENT, None)
+
+    def rate(self, key: int, day: date) -> EbayPostageRate | None:
+        """The rate's version valid on `day`; before its first version, the first version (rates
+        are usually set up after the sales they price). None once deactivated."""
+        versions = self.rates.get(key, [])
+        version = _latest(versions, day) or (min(versions, key=lambda r: (r.effective_from, r.id)) if versions else None)
+        return version if version is not None and version.active else None
+
+    def product_rate(self, product_id: int, day: date) -> tuple[EbayPostageRate | None, EbayProductPostage | None]:
+        """A product's postage override on a day: (its rate, the override); (None, None) when it
+        goes by weight (no override, or "back to automatic")."""
+        chosen = _latest(self.postage.get(product_id, []), day)
+        if chosen is None or chosen.rate_key is None:
+            return None, None
+        return self.rate(chosen.rate_key, day), chosen
+
+    def override(self, product_id: int, day: date) -> EbayProductPostage | None:
+        chosen = _latest(self.postage.get(product_id, []), day)
+        return chosen if chosen is not None and chosen.rate_key is not None else None
+
+    def product_cost(self, product_id: int, day: date) -> EbayProductCost | None:
+        return _latest(self.costs.get(product_id, []), day)
+
+    def current_rates(self, day: date) -> list[EbayPostageRate]:
+        """The rates valid on `day` (active), cheapest first."""
+        found = [r for key in self.rates if (r := self.rate(key, day)) is not None]
+        return sorted(found, key=lambda r: (r.price, r.carrier, r.service))
+
+    def band(self, rate: EbayPostageRate) -> EbayPostageRate:
+        """The rate's latest version, for its weight band and maximum size: they describe the
+        service, so a band set up now also sorts earlier sales (the price stays the one valid on
+        the sale's date)."""
+        versions = self.rates.get(rate.rate_key) or [rate]
+        return max(versions, key=lambda r: (r.effective_from, r.id or 0))
+
+    def switched_off(self, day: date) -> list[EbayPostageRate]:
+        """The rates whose version on `day` is deactivated (Breakdown: why no rate fits)."""
+        found = []
+        for versions in self.rates.values():
+            version = _latest(versions, day)
+            if version is not None and not version.active:
+                found.append(version)
+        return found
+
+
+def history(db) -> dict:
+    """Every version, newest first (Settings tab)."""
+    return {
+        "fees": list(db.scalars(select(EbayFeeSetting).order_by(EbayFeeSetting.effective_from.desc(), EbayFeeSetting.id.desc()))),
+        "rates": list(db.scalars(select(EbayPostageRate).order_by(EbayPostageRate.rate_key, EbayPostageRate.effective_from.desc(),
+                                                                  EbayPostageRate.id.desc()))),
+    }
+
+
+# ---------------------------------------------------------------- settings changes (always a new version)
+
+
+def _rate_values(values: dict) -> dict:
+    carrier = " ".join(str(values.get("carrier") or "").split())[:80]
+    service = " ".join(str(values.get("service") or "").split())[:120]
+    if not carrier or not service:
+        raise ReportError("Enter the carrier and the service name.")
+    dims = {f"max_{k}_cm": _decimal(values.get(f"max_{k}_cm"), f"maximum {k} (cm)", "0.1", required=False) for k in ("length", "width", "height")}
+    return dict(carrier=carrier, service=service, parcel_size=" ".join(str(values.get("parcel_size") or "").split())[:60],
+                min_weight_kg=_decimal(values.get("min_weight_kg"), "minimum weight (kg)", "0.001", required=False),
+                max_weight_kg=_decimal(values.get("max_weight_kg"), "maximum weight (kg)", "0.001", required=False),
+                price=_decimal(values.get("price"), "price (£)", "0.01", Decimal("0"), Decimal("1000")),
+                includes_vat=str(values.get("includes_vat", "yes")) in ("yes", "on", "1", "true"), **dims)
+
+
+def add_rate(db, values: dict, user) -> EbayPostageRate:
+    key = (db.scalar(select(func.max(EbayPostageRate.rate_key))) or 0) + 1
+    row = EbayPostageRate(rate_key=key, active=True, effective_from=_parse_date(values.get("effective_from"), "effective from"),
+                          created_by=who(user), **_rate_values(values))
+    db.add(row)
+    db.flush()
+    return row
+
+
+def change_rate(db, key: int, values: dict, user) -> EbayPostageRate:
+    if not db.scalar(select(EbayPostageRate.id).where(EbayPostageRate.rate_key == key)):
+        raise ReportError("That postage rate doesn't exist.")
+    row = EbayPostageRate(rate_key=key, active=True, effective_from=_parse_date(values.get("effective_from"), "effective from"),
+                          created_by=who(user), **_rate_values(values))
+    db.add(row)
+    db.flush()
+    return row
+
+
+def deactivate_rate(db, key: int, effective_from, user) -> EbayPostageRate:
+    versions = list(db.scalars(select(EbayPostageRate).where(EbayPostageRate.rate_key == key)))
+    if not versions:
+        raise ReportError("That postage rate doesn't exist.")
+    day = _parse_date(effective_from, "effective from")
+    last = max(versions, key=lambda r: (r.effective_from, r.id))
+    row = EbayPostageRate(rate_key=key, carrier=last.carrier, service=last.service, parcel_size=last.parcel_size,
+                          min_weight_kg=last.min_weight_kg, max_weight_kg=last.max_weight_kg, max_length_cm=last.max_length_cm, max_width_cm=last.max_width_cm,
+                          max_height_cm=last.max_height_cm, price=last.price, includes_vat=last.includes_vat, active=False,
+                          effective_from=day, created_by=who(user))
+    db.add(row)
+    db.flush()
+    return row
+
+
+def set_fee_percent(db, percent, effective_from, user) -> EbayFeeSetting:
+    row = EbayFeeSetting(fee_percent=_decimal(percent, "eBay fee %", "0.01", ZERO, Decimal("50")),
+                         effective_from=_parse_date(effective_from, "effective from"), created_by=who(user))
+    db.add(row)
+    db.flush()
+    return row
+
+
+def set_product_cost(db, product: ProductVariant, cost, effective_from, user) -> EbayProductCost:
+    row = EbayProductCost(product_id=product.id, unit_cost_gbp=_decimal(cost, "product cost (£)", "0.01", ZERO, Decimal("100000")),
+                          effective_from=_parse_date(effective_from, "effective from"), created_by=who(user))
+    db.add(row)
+    db.flush()
+    return row
+
+
+def set_price_postage(db, product: ProductVariant, month: date, price, key: int | None, user) -> EbayPricePostage | None:
+    """Change the postage of one price row (the product's orders at that price paid, incl. VAT,
+    in that month) to a rate, or (key None) put it back to automatic."""
+    price = _decimal(price, "price", "0.01", ZERO, Decimal("100000"))
+    row = db.scalar(select(EbayPricePostage).where(EbayPricePostage.product_id == product.id, EbayPricePostage.month == month,
+                                                   EbayPricePostage.price == price))
+    if key is None:
+        if row is not None:
+            db.delete(row)
+            db.flush()
+        return None
+    if not db.scalar(select(EbayPostageRate.id).where(EbayPostageRate.rate_key == key)):
+        raise ReportError("Choose one of the postage rates.")
+    if row is None:
+        row = EbayPricePostage(product_id=product.id, month=month, price=price, rate_key=key)
+        db.add(row)
+    row.rate_key, row.created_by, row.created_at = key, who(user), datetime.now(UTC)
+    db.flush()
+    return row
+
+
+def price_postage(db, month: date) -> dict:
+    """(product id, price incl. VAT) -> the price row's postage change this month."""
+    return {(r.product_id, cents(r.price)): r for r in db.scalars(select(EbayPricePostage).where(EbayPricePostage.month == month))}
+
+
+def set_product_postage(db, product: ProductVariant, key: int | None, effective_from, user) -> EbayProductPostage:
+    """Override a product's postage from a date with a rate, or (key None) go back to automatic."""
+    if key is not None and not db.scalar(select(EbayPostageRate.id).where(EbayPostageRate.rate_key == key)):
+        raise ReportError("Choose one of the postage rates.")
+    row = EbayProductPostage(product_id=product.id, rate_key=key, effective_from=_parse_date(effective_from, "effective from"),
+                             created_by=who(user))
+    db.add(row)
+    db.flush()
+    return row
+
+
+# ---------------------------------------------------------------- units
+
+
+def _kg(value, unit) -> Decimal | None:
+    if value is None:
+        return None
+    return Decimal(value) * {"kg": Decimal("1"), "g": Decimal("0.001"), "lb": Decimal("0.45359237"), "oz": Decimal("0.0283495231")}.get(unit or "kg", Decimal("1"))
+
+
+def _cm(value, unit) -> Decimal | None:
+    if value is None:
+        return None
+    return Decimal(value) * {"cm": Decimal("1"), "mm": Decimal("0.1"), "m": Decimal("100"), "in": Decimal("2.54")}.get(unit or "cm", Decimal("1"))
+
+
+# ---------------------------------------------------------------- product costs
+
+
+def saved_product_costs(db, vat_rates: dict | None = None) -> dict[int, list[tuple[date, Decimal, str]]]:
+    """Master product -> its costs from Reports -> Product costs (the Amazon Profit & Loss ones):
+    (effective from, £ per unit, where from), oldest first. They're excluding VAT; `vat_rates`
+    (VAT included): plus the VAT rate of the product's latest order, when it had VAT."""
+    from app.models import ProductCost
+    found: dict[int, list[tuple[date, Decimal, str]]] = defaultdict(list)
+    for c in db.scalars(select(ProductCost).order_by(ProductCost.effective_from, ProductCost.id)):
+        cost, note = Decimal(c.unit_cost_gbp), ""
+        rate = (vat_rates or {}).get(c.variant_id)
+        if rate:
+            cost, note = cents(cost * (1 + rate)), f" + VAT {rate * 100:.0f}%"
+        found[c.variant_id].append((c.effective_from, cost,
+                                    f"Reports → Product costs: £{Decimal(c.unit_cost_gbp):,.2f}{note} from {c.effective_from:%d/%m/%Y}"))
+    return found
+
+
+def vat_rates_for(db, vat: str) -> dict[int, Decimal]:
+    """With VAT included: each product's VAT rate (its latest order's), for costs kept excluding
+    VAT. Excluding VAT: none."""
+    from app.services import landed_cost
+    return landed_cost.product_vat_rates(db) if vat == "inc" else {}
+
+
+def typed_to_ex(costs: dict, vat: str, rates: dict) -> dict:
+    """Product costs typed on the page (in the page's VAT mode) as kept: excluding VAT."""
+    if vat != "inc":
+        return costs
+    return {k: (cents(v / (1 + rates[k])) if rates.get(k) else v) for k, v in costs.items()}
+
+
+def cost_on(landed: list, saved: list, day: date) -> tuple[Decimal, str] | None:
+    """A unit's product cost for a sale on `day`: the Private UK landed cost valid then, else the
+    Reports -> Product costs one valid then, else the product's first known cost (landed first)."""
+    for entries in (landed, saved):
+        valid = [e for e in entries if e[0] <= day]
+        if valid:
+            return valid[-1][1], valid[-1][2]
+    for entries in (landed, saved):
+        if entries:
+            return entries[0][1], entries[0][2] + " (its first cost: none dated before the sale)"
+    return None
+
+
+def landed_private_uk(db, include_vat: bool = False) -> dict[int, list[tuple[date, Decimal, str]]]:
+    """Master product -> its Private UK landed costs in GBP: (shipment date, £ per unit, where from),
+    oldest first. Converted at the ECB rate on the shipment's date; one without a rate yet is left out.
+    `include_vat`: including the VAT paid to the supplier (UK suppliers)."""
+    from app.services import landed_cost
+    rates = landed_cost.Rates.load(db, currencies=("USD", "CNY"))
+    found: dict[int, list[tuple[date, Decimal, str]]] = defaultdict(list)
+    for c in landed_cost.all_costs(db):
+        if c.leg.destination != "private_uk" or c.total is None or c.day is None or not c.sku.master_variant_id:
+            continue
+        gbp, how = landed_cost.to_gbp(rates, c, include_vat=include_vat)
+        if gbp is None:
+            continue
+        found[c.sku.master_variant_id].append((c.day, gbp,
+            f"Private UK landed cost, {c.reference} ({c.order.po_number}, {c.day:%d/%m/%Y}): {how}"))
+    for entries in found.values():
+        entries.sort(key=lambda e: e[0])
+    return found
+
+
+# ---------------------------------------------------------------- the monthly report
+
+
+@dataclass
+class PricePoint:
+    price: Decimal  # selling price per unit actually paid (after any discount; VAT mode applied)
+    units: int = 0
+    revenue: Decimal = ZERO
+    product_cost: Decimal = ZERO
+    fee: Decimal = ZERO
+    ad: Decimal = ZERO
+    postage: Decimal = ZERO
+    postage_missing: int = 0  # units whose order's postage isn't known (no rate for the weight)
+    gross: Decimal | None = None  # this row's price paid per unit, incl. VAT
+    postage_manual: bool = False  # its postage was changed for this price row
+    orders: set = field(default_factory=set)  # the eBay orders in this row
+    rate_label: str = ""  # the postage rate its orders went by ("" when not known)
+    per_order: int = 0  # this SKU's units in each of its orders (the parcel size)
+    order_cost: Decimal | None = None  # the rate's price per order (parcel), VAT mode applied; None: not known
+    shared: bool = False  # its orders' parcels also held other items (the SKU's share by weight is used)
+    product_manual: bool = False  # its postage came from a rate set for the whole product
+    shares: list = field(default_factory=list)  # PostageShare per order (Breakdown)
+    gaps: list = field(default_factory=list)  # (order, day, kg, reasons) no rate covers
+
+    @property
+    def postage_rate_text(self) -> str:
+        """The rate as a parcel price, e.g. "£3.75 / order · Royal Mail · Tracked 48"."""
+        if self.order_cost is None:
+            return ""
+        return f"£{self.order_cost:,.2f} / order · {self.rate_label}" + (" (shared)" if self.shared else "")
+
+    @property
+    def total_cost(self) -> Decimal:
+        return self.product_cost + self.fee + self.ad + self.postage
+
+    def per_unit(self, value: Decimal) -> Decimal | None:
+        return value / self.units if self.units else None
+
+    @property
+    def net(self) -> Decimal:
+        return self.revenue - self.total_cost
+
+    @property
+    def net_percent(self) -> Decimal | None:
+        return self.net / self.revenue * 100 if self.revenue else None
+
+
+@dataclass
+class SkuRow:
+    product: ProductVariant
+    points: dict = field(default_factory=dict)  # (selling price, rate, postage per unit) -> PricePoint
+    unit_cost: Decimal | None = None  # the product cost per unit used (None: missing)
+    vat_rate: Decimal | None = None  # VAT included: the VAT rate in the product cost (its latest order's)
+    cost_source: str = ""  # "entered" (for this report) or "landed" (Product cost tab)
+    landed_sources: dict = field(default_factory=dict)  # description -> units
+    landed_units: int = 0
+    landed_total: Decimal = ZERO
+    fee_sources: dict = field(default_factory=lambda: {"actual": 0, "percent": 0})  # units
+    percent_versions: set = field(default_factory=set)
+    # Postage, worked out per order (_postage): the rates used (label -> units), each order's share.
+    postage_rates: dict = field(default_factory=dict)
+    postage_carrier: dict = field(default_factory=dict)  # rate label -> carrier
+    postage_shares: list = field(default_factory=list)
+    postage_manual: bool = False  # a postage override was used
+    postage_missing: int = 0  # units whose order's postage isn't known
+    postage_gaps: list = field(default_factory=list)  # (order, day, kg, reasons) with no rate for the parcel
+    discount_units: int = 0  # units sold with a multi-buy / promotion discount
+    ad_pls: Decimal = ZERO
+    ad_item: Decimal = ZERO
+    ad_shared: Decimal = ZERO
+    # From eBay's Promoted Listings reports (ebay_ads): each campaign's cost on this product, and
+    # the total (VAT mode applied).
+    ad_entries: list = field(default_factory=list)
+    ad_spend: Decimal = ZERO
+
+    @property
+    def missing_cost(self) -> bool:
+        return self.unit_cost is None
+
+    @property
+    def missing_postage(self) -> bool:
+        return self.postage_missing > 0
+
+    @property
+    def main_postage(self) -> str | None:
+        """The rate most of its units went by."""
+        return max(self.postage_rates, key=lambda label: (self.postage_rates[label], label)) if self.postage_rates else None
+
+    @property
+    def postage_prices(self) -> list[Decimal]:
+        """The distinct parcel prices its orders went by (VAT mode applied), cheapest first."""
+        return sorted({p.order_cost for p in self.points.values() if p.order_cost is not None})
+
+    @property
+    def main_carrier(self) -> str:
+        return self.postage_carrier.get(self.main_postage, "") if self.main_postage else ""
+
+    @property
+    def complete(self) -> bool:
+        return not self.missing_cost and not self.missing_postage
+
+    @property
+    def cost_prefill(self) -> Decimal | None:
+        """What the product cost box shows: the cost used, else the landed cost of the units that
+        have one (for the rest to be entered)."""
+        if self.unit_cost is not None:
+            return self.unit_cost
+        return cents(self.landed_total / self.landed_units) if self.landed_units else None
+
+    def _sum(self, name):
+        return sum((getattr(p, name) for p in self.points.values()), ZERO)
+
+    @property
+    def units(self) -> int:
+        return sum(p.units for p in self.points.values())
+
+    @property
+    def revenue(self) -> Decimal:
+        return self._sum("revenue")
+
+    @property
+    def total(self) -> PricePoint:
+        """The parent row: totals, and the weighted average price."""
+        found = PricePoint(price=self.revenue / self.units if self.units else ZERO, units=self.units, revenue=self.revenue)
+        for name in ("product_cost", "fee", "ad", "postage"):
+            setattr(found, name, self._sum(name))
+        return found
+
+    @property
+    def sorted_points(self) -> list[PricePoint]:
+        """A row per price and postage: each price's rows together (the most units first), then
+        by postage per unit ("—", no rate known, last)."""
+        at_price: dict = defaultdict(int)
+        for p in self.points.values():
+            at_price[p.price] += p.units
+        return sorted(self.points.values(), key=lambda p: (-at_price[p.price], -p.price, p.postage_missing > 0, p.per_order,
+                                                           p.order_cost or ZERO, p.rate_label, p.shared))
+
+    @property
+    def ad_units(self) -> Decimal:
+        return sum((e.units for e in self.ad_entries), ZERO)
+
+    @property
+    def ad_sales(self) -> Decimal:
+        return sum((e.sales for e in self.ad_entries), ZERO)
+
+    @property
+    def ad_fees(self) -> Decimal:
+        """eBay's ad fees on this product, excl. VAT (as eBay reports them)."""
+        return sum((e.amount for e in self.ad_entries), ZERO)
+
+    @property
+    def roas(self) -> Decimal | None:
+        """Return on ad spend: ad-attributed sales / ad fees."""
+        return self.ad_sales / self.ad_fees if self.ad_fees else None
+
+    @property
+    def ad_method(self) -> str:
+        if self.ad_entries:
+            return "; ".join(sorted({e.method for e in self.ad_entries}))
+        parts = []
+        if self.ad_pls:
+            parts.append("Promoted Listings Standard fees on these sales (actual)")
+        if self.ad_item:
+            parts.append("charges for this listing (actual)")
+        if self.ad_shared:
+            parts.append("a share of charges not tied to a listing, by revenue")
+        return "; ".join(parts) or "No ad costs"
+
+
+@dataclass
+class Report:
+    month: date
+    vat: str
+    rows: list[SkuRow]
+    excluded_lines: int = 0
+    excluded_units: int = 0
+    not_tracked_units: int = 0
+    shared_ads: Decimal = ZERO
+    unallocated_ads: Decimal = ZERO
+    note: str = ""
+    vat_rate: Decimal = ZERO
+    fees_available: bool = True
+    rates: list = field(default_factory=list)  # the postage rates on offer
+    saved: EbaySavedReport | None = None  # this month's saved report, if any
+    ads: object = None  # ebay_ads.AdMonth: eBay's Promoted Listings data for the month
+    ad_factor: Decimal = Decimal("1")  # eBay's ad fees exclude VAT: x 1.2 including VAT
+    ads_scope: bool = True  # every eBay account allows the Marketing API
+
+    @property
+    def complete_rows(self) -> list[SkuRow]:
+        return [r for r in self.rows if r.complete]
+
+    @property
+    def totals(self) -> PricePoint:
+        """The totals row: the SKUs with every cost known (a SKU missing a cost would make the net
+        look better than it is); the others are listed in the note (all_units, all_revenue)."""
+        rows = self.complete_rows
+        found = PricePoint(price=ZERO, units=sum(r.units for r in rows), revenue=sum((r.revenue for r in rows), ZERO))
+        for name in ("product_cost", "fee", "ad", "postage"):
+            setattr(found, name, sum((getattr(r.total, name) for r in rows), ZERO))
+        found.price = found.revenue / found.units if found.units else ZERO
+        return found
+
+    @property
+    def all_units(self) -> int:
+        return sum(r.units for r in self.rows)
+
+    @property
+    def all_revenue(self) -> Decimal:
+        return sum((r.revenue for r in self.rows), ZERO)
+
+
+def vat_rate(db) -> Decimal:
+    profile = db.get(CompanyProfile, 1)
+    if profile is None:
+        return Decimal("20")
+    return Decimal(profile.vat_rate_uk) if profile.vat_registered else ZERO
+
+
+# ---------------------------------------------------------------- saved reports
+
+
+def saved_report(db, month: date) -> EbaySavedReport | None:
+    return db.scalar(select(EbaySavedReport).where(EbaySavedReport.month == month)
+                     .order_by(EbaySavedReport.saved_at.desc(), EbaySavedReport.id.desc()).limit(1))
+
+
+def _choices(record: EbaySavedReport | None) -> tuple[dict[int, Decimal], dict[int, int]]:
+    if record is None:
+        return {}, {}
+    data = json.loads(record.data or "{}")
+    costs = {int(k): Decimal(v) for k, v in (data.get("costs") or {}).items() if v not in (None, "")}
+    rates = {int(k): int(v) for k, v in (data.get("rates") or {}).items() if v not in (None, "")}
+    return costs, rates
+
+
+def read_choices(form) -> dict[int, Decimal]:
+    """The product costs typed on the page (cost-<product id>)."""
+    costs = {}
+    for key, value in form.items():
+        if key.startswith("cost-") and key[5:].isdigit() and str(value).strip():
+            costs[int(key[5:])] = _decimal(value, "product cost (£)", "0.01", ZERO, Decimal("100000"))
+    return costs
+
+
+def save_report(db, month: date, vat: str, costs: dict, user) -> EbaySavedReport:
+    report = monthly(db, month, vat, costs=costs)
+    totals = report.totals
+    record = EbaySavedReport(
+        month=month, vat=report.vat, saved_by=who(user),
+        data=json.dumps({"costs": {str(k): str(v) for k, v in costs.items()}}, sort_keys=True),
+        totals=json.dumps({"units": totals.units, "revenue": str(cents(totals.revenue)), "cost": str(cents(totals.total_cost)),
+                           "net": str(cents(totals.net)), "skus": len(report.rows), "complete": len(report.complete_rows)}, sort_keys=True))
+    db.add(record)
+    db.flush()
+    return record
+
+
+# ---------------------------------------------------------------- the monthly report
+
+
+def monthly(db, month: date, vat: str = "inc", costs: dict | None = None) -> Report:
+    """The report for a month. `costs` (product id -> unit cost): as typed on the page; without
+    them, this month's saved report's, if any. Postage is worked out per order (parcels)."""
+    from app.services import ebay
+    vat = "ex" if vat == "ex" else "inc"
+    rate = vat_rate(db)
+    divide = (1 + rate / 100) if vat == "ex" else Decimal("1")
+    report = Report(month=month, vat=vat, rows=[], vat_rate=rate)
+    report.saved = saved_report(db, month)
+    if costs is None:
+        costs, _ = _choices(report.saved)
+    costs = costs or {}
+    try:
+        accounts = ebay._accounts(db)
+    except ebay.EbayError:
+        report.note = "eBay isn't set up: ask an administrator to open Products -> eBay products."
+        return report
+    if not accounts:
+        report.note = "No eBay account is connected yet."
+        return report
+    report.fees_available = any(ebay.FINANCES_SCOPE in (a.scopes or "").split() for a in accounts)
+    links, not_tracked = ebay.product_links(db, accounts)
+    start = datetime.combine(month, datetime.min.time(), tzinfo=UTC)
+    end = datetime.combine(next_month(month), datetime.min.time(), tzinfo=UTC)
+    lines = ebay._once(db.execute(select(EbayOrderLine, EbayOrder.order_date, EbayOrder.order_id, EbayOrder.account_id)
+                                  .join(EbayOrder).where(EbayOrderLine.marketplace == "EBAY_GB",
+                                                         EbayOrder.account_id.in_([a.id for a in accounts]),
+                                                         EbayOrder.order_date >= start, EbayOrder.order_date < end)),
+                       links, accounts)
+    settings = Settings(db)
+    # The rates a product's postage can be changed to (every rate active now).
+    report.rates = settings.current_rates(date.today())
+    # Product costs follow the VAT toggle: with VAT, the VAT paid to the supplier is in them (landed
+    # costs their own; costs kept excluding VAT get the rate of the product's latest order).
+    vat_rates = vat_rates_for(db, vat)
+    landed = landed_private_uk(db, include_vat=vat == "inc")
+    saved_costs = saved_product_costs(db, vat_rates)
+    products = {p.id: p for p in db.scalars(select(ProductVariant).where(ProductVariant.id.in_(set(links.values()) or [-1])))}
+    fee_rows = {(f.account_id, f.order_ref, f.line_ref): f for f in db.scalars(
+        select(EbayLineFee).where(EbayLineFee.order_ref.in_({ref for _, _, ref, _ in lines} or ["-"])))}
+    rows: dict[int, SkuRow] = {}
+    sales: list[Sale] = []  # each order line; its price row once its order's postage is known
+    pls: list = []  # (row, point, Promoted Listings fee from the Finances API): without the Marketing API's reports
+    parcels: dict = defaultdict(list)  # (account, order) -> the order's items: one parcel
+
+    for line, ordered, order_ref, account_id in lines:
+        units = line.net or 0
+        if units <= 0:
+            continue
+        product_id = links.get(line.variation_id)
+        parcel = parcels[(account_id, order_ref)]
+        if product_id is None or not line.price or not line.quantity:
+            # In the parcel too (its weight counts, 0 kg when it hasn't one), though not in the figures.
+            parcel.append(ParcelItem(products.get(product_id), units, None, None, ebay.utc(ordered).date()))
+        if product_id is None:
+            if line.variation_id in not_tracked:
+                report.not_tracked_units += units
+            else:
+                report.excluded_lines += 1
+                report.excluded_units += units
+            continue
+        if not line.price or not line.quantity:
+            report.excluded_lines += 1
+            report.excluded_units += units
+            continue
+        day = ebay.utc(ordered).date()
+        row = rows.get(product_id)
+        if row is None:
+            row = rows[product_id] = SkuRow(products[product_id])
+        paid = Decimal(line.price) - Decimal(line.discount or 0)  # what the buyer paid (after a multi-buy discount)
+        gross = paid / line.quantity
+        if line.discount:
+            row.discount_units += units
+        sale = Sale(row, order_ref, cents(gross / divide), cents(gross), units)
+        found = cost_on(landed.get(product_id, []), saved_costs.get(product_id, []), day)
+        if found:
+            unit_cost, source = found
+            row.landed_units += units
+            row.landed_total += unit_cost * units
+            row.landed_sources[source] = row.landed_sources.get(source, 0) + units
+        sales.append(sale)
+        parcel.append(ParcelItem(row.product, units, row, sale, day, cents(gross)))
+        # eBay fee: actual, else the fee % then (on the price paid).
+        fee = fee_rows.get((account_id, order_ref, line.line_id))
+        if fee is not None and (fee.currency or "GBP") == "GBP":
+            sale.fee += Decimal(fee.final_value_fee) / line.quantity * units / divide
+            sale.pls = Decimal(fee.ad_fee) / line.quantity * units / divide
+            row.fee_sources["actual"] += units
+        else:
+            percent, version = settings.fee_percent(day)
+            sale.fee += gross * percent / 100 * units / divide
+            row.fee_sources["percent"] += units
+            row.percent_versions.add((percent, version.effective_from if version else None))
+    price_rates = {(r.product_id, cents(r.price)): r.rate_key for r in db.scalars(select(EbayPricePostage).where(EbayPricePostage.month == month))}
+    for (account_id, order_ref), items in parcels.items():
+        _postage(order_ref, items, settings, rate, divide, price_rates)
+    # The price rows: orders sharing the selling price, the SKU's units in the order (parcel size)
+    # and the postage rate (its price that day; shared parcels apart) share a row; others get their own.
+    for sale in sales:
+        key = (sale.price, sale.per_order, sale.rate_label, sale.order_cost, sale.shared)
+        row = sale.row
+        point = row.points.get(key) or row.points.setdefault(key, PricePoint(
+            sale.price, gross=sale.gross, rate_label=sale.rate_label, per_order=sale.per_order,
+            order_cost=sale.order_cost, shared=sale.shared))
+        sale.point = point
+        point.shares.extend(sale.shares)
+        point.gaps.extend(sale.gaps)
+        point.units += sale.units
+        point.revenue += sale.price * sale.units
+        point.fee += sale.fee
+        point.postage += sale.postage
+        point.postage_missing += sale.units if sale.missing else 0
+        point.postage_manual = point.postage_manual or sale.manual
+        point.product_manual = point.product_manual or sale.product_manual
+        point.orders.add(sale.order_ref)
+        if sale.pls is not None:
+            pls.append((row, point, sale.pls))
+    # Product cost per unit: entered for this report, else the landed cost (Product cost tab) when
+    # every unit has one (its average over the month's sales), else missing.
+    for row in rows.values():
+        row.vat_rate = vat_rates.get(row.product.id)  # the cost box is incl. this VAT (VAT included)
+        if row.product.id in costs:  # kept excluding VAT
+            product_rate = vat_rates.get(row.product.id)
+            row.unit_cost = cents(costs[row.product.id] * (1 + product_rate)) if product_rate else costs[row.product.id]
+            row.cost_source = "entered"
+        elif row.landed_units and row.landed_units == row.units:
+            row.unit_cost, row.cost_source = cents(row.landed_total / row.landed_units), "landed"
+    for sale in sales:
+        if sale.row.unit_cost is not None:
+            sale.point.product_cost += sale.row.unit_cost * sale.units
+    # Advertising: eBay's Promoted Listings reports when they've been read for the month (exact per
+    # sale, cost per click split by units, eBay's fees excl. VAT: + VAT when including it)...
+    from app.services import ebay_ads
+    report.ads_scope = all(ebay_ads.has_scope(a) for a in accounts)
+    report.ads = ebay_ads.allocate(db, accounts, month, lines, links, set(rows), ebay.variation_label)
+    report.ad_factor = (1 + rate / 100) if vat == "inc" else Decimal("1")
+    if report.ads.available:
+        for product_id, entries in report.ads.by_product.items():
+            row = rows[product_id]
+            row.ad_entries = sorted(entries, key=lambda e: (e.funding, e.campaign, e.listing))
+            row.ad_spend = row.ad_fees * report.ad_factor
+            for point in row.points.values():
+                point.ad += row.ad_spend * point.units / row.units
+        report.rows = sorted(rows.values(), key=lambda r: (-r.revenue, r.product.master_sku))
+        return report
+    # ...else the Finances API: Promoted Listings fees on the sales, and charges eBay doesn't tie to a sale.
+    for row, point, amount in pls:
+        point.ad += amount
+        row.ad_pls += amount
+    charges = list(db.scalars(select(EbayAdCharge).where(EbayAdCharge.account_id.in_([a.id for a in accounts]),
+                                                         EbayAdCharge.charge_date >= start, EbayAdCharge.charge_date < end)))
+    shared = ZERO
+    listing_products: dict[str, set[int]] = defaultdict(set)
+    if any(c.item_id for c in charges):
+        for item_id, product_id in db.execute(select(EbayListing.item_id, EbayMapping.product_id).join(EbayVariation, EbayVariation.listing_id == EbayListing.id)
+                                              .join(EbayMapping, EbayMapping.variation_id == EbayVariation.id)
+                                              .where(EbayListing.item_id.in_({c.item_id for c in charges if c.item_id}),
+                                                     EbayMapping.status == "confirmed")):
+            listing_products[item_id].add(product_id)
+    for charge in charges:
+        if (charge.currency or "GBP") != "GBP":
+            continue
+        amount = Decimal(charge.amount) / divide
+        owners = [rows[p] for p in listing_products.get(charge.item_id or "", ()) if p in rows]
+        if owners:
+            revenue = sum((r.revenue for r in owners), ZERO)
+            for owner in owners:
+                share = amount * (owner.revenue / revenue if revenue else Decimal(1) / len(owners))
+                owner.ad_item += share
+                _spread(owner, share)
+        else:
+            shared += amount
+    report.shared_ads = shared
+    revenue = sum((r.revenue for r in rows.values()), ZERO)
+    if shared and revenue:
+        for row in rows.values():
+            share = shared * row.revenue / revenue
+            row.ad_shared += share
+            _spread(row, share)
+    elif shared:
+        report.unallocated_ads = shared
+    report.rows = sorted(rows.values(), key=lambda r: (-r.revenue, r.product.master_sku))
+    return report
+
+
+# ---------------------------------------------------------------- postage, per order (one parcel)
+
+
+@dataclass
+class Sale:
+    """One order line in the report; its price row (point) once its order's postage is known."""
+    row: SkuRow
+    order_ref: str
+    price: Decimal  # per unit, VAT mode applied
+    gross: Decimal  # per unit, incl. VAT
+    units: int
+    fee: Decimal = ZERO
+    pls: Decimal | None = None  # Promoted Listings fee from the Finances API (None: no actual fee)
+    postage: Decimal = ZERO
+    missing: bool = False  # no rate covers its order's weight
+    rate_label: str = ""
+    manual: bool = False  # its postage was changed for its price
+    point: "PricePoint | None" = None
+    per_order: int = 0  # this SKU's units in the order
+    order_cost: Decimal | None = None  # the parcel's postage (VAT mode applied)
+    shared: bool = False  # the parcel held other items too
+    product_manual: bool = False  # the product's rate, set from a date, was used
+    shares: list = field(default_factory=list)  # PostageShare (Breakdown)
+    gaps: list = field(default_factory=list)  # (order, day, kg, reasons) no rate covers
+
+
+@dataclass
+class ParcelItem:
+    product: ProductVariant | None  # None: an eBay listing not linked to a master product
+    units: int
+    row: "SkuRow | None"  # None: not in the report's figures (unlinked, not tracked, no price)
+    sale: "Sale | None"
+    day: date
+    gross: Decimal | None = None  # the price paid per unit, incl. VAT (a price row's postage change)
+
+    @property
+    def kg(self) -> Decimal | None:
+        """This item's weight in the parcel (units x the master product's weight)."""
+        each = product_kg(self.product) if self.product is not None else None
+        return each * self.units if each is not None else None
+
+
+@dataclass
+class PostageShare:
+    """One order's postage, as it reaches one SKU (Breakdown)."""
+    order_ref: str
+    day: date
+    parcel_kg: Decimal  # the items whose weight is known
+    parcel_units: int
+    rate: EbayPostageRate
+    manual: str  # "" (by weight), "price row" or "product" (changed)
+    order_cost: Decimal  # the parcel's postage (VAT mode applied)
+    units: int  # this SKU's units in it
+    share: Decimal  # this SKU's part (by weight; by units when a weight isn't known)
+    amount: Decimal
+    unknown: int = 0  # items in the parcel without a weight (counted as 0 kg)
+    band: EbayPostageRate | None = None  # the version giving the weight band (the rate's latest)
+
+
+def product_kg(product: ProductVariant | None) -> Decimal | None:
+    """A master product's weight for postage in kg (from g / lb / oz too): its package's weight
+    (as posted), else the product's own; None when it has neither."""
+    if product is None:
+        return None
+    if product.packaging_weight is not None and Decimal(product.packaging_weight) > 0:
+        return _kg(product.packaging_weight, product.packaging_weight_unit)
+    if product.weight is not None and Decimal(product.weight) > 0:
+        return _kg(product.weight, product.weight_unit)
+    return None
+
+
+def _sides(product: ProductVariant | None) -> list[Decimal] | None:
+    """The parcel's sides for one product, longest first: its package's size, else its own."""
+    if product is None:
+        return None
+    for prefix, unit in (("packaging_", product.packaging_dimension_unit), ("", product.dimension_unit)):
+        sides = [_cm(getattr(product, prefix + k), unit) for k in ("length", "width", "height")]
+        if all(s is not None for s in sides):
+            return sorted(sides, reverse=True)
+    return None
+
+
+def parcel_kg(kg: Decimal) -> Decimal:
+    """The parcel's weight as matched against the bands: exact decimals, to 2 decimals
+    (4 x 0.50 kg is 2.00 kg; 3 x 333.33 g is 1.00 kg)."""
+    return Decimal(kg).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def _size(value) -> str:
+    return f"{Decimal(value).normalize():f}"
+
+
+def why_not(rate: EbayPostageRate, kg: Decimal, products=()) -> str | None:
+    """Why the rate's band or size doesn't take the parcel; None when it does. The weight band:
+    min included, max excluded; the size: only when all three maximum sides are set (above 0)."""
+    kg = parcel_kg(kg)
+    low = Decimal(rate.min_weight_kg or 0)
+    if kg < low:
+        return f"{kg:.2f} kg is below its {low:.2f} kg minimum"
+    if rate.max_weight_kg is not None and kg >= Decimal(rate.max_weight_kg):
+        return f"{kg:.2f} kg is not below its {Decimal(rate.max_weight_kg):.2f} kg maximum"
+    limits = [rate.max_length_cm, rate.max_width_cm, rate.max_height_cm]
+    if all(limit is not None and Decimal(limit) > 0 for limit in limits):
+        limits = sorted((Decimal(limit) for limit in limits), reverse=True)
+        for product in products:
+            sides = _sides(product)
+            if sides is not None and any(s > limit for s, limit in zip(sides, limits)):
+                return (f"{product.master_sku}'s package {' × '.join(_size(s.quantize(Decimal('0.1'))) for s in sides)} cm is bigger "
+                        f"than its maximum {' × '.join(_size(x) for x in limits)} cm")
+    return None
+
+
+def fits(rate: EbayPostageRate, kg: Decimal, products=()) -> bool:
+    """The rate's weight band takes the parcel (min included, max excluded) and every product
+    whose size is known fits its maximum size."""
+    return why_not(rate, kg, products) is None
+
+
+def choose_rate(rates: list[EbayPostageRate], kg: Decimal, products=(), band=None) -> EbayPostageRate | None:
+    """The cheapest rate (rates come cheapest first) whose band and size fit the parcel; `band`
+    gives the version holding each rate's band (Settings.band: its latest)."""
+    return next((r for r in rates if fits(band(r) if band else r, kg, products)), None)
+
+
+def _reasons(settings: "Settings", day: date, kg: Decimal, products) -> list[str]:
+    """Each rate and why it doesn't take the parcel (Breakdown, when none does)."""
+    found = []
+    for rate in settings.current_rates(day):
+        band = settings.band(rate)
+        low, high = Decimal(band.min_weight_kg or 0), band.max_weight_kg
+        span = f"{low:.2f}–{Decimal(high):.2f} kg" if high is not None else f"from {low:.2f} kg"
+        found.append(f"{rate.label} ({span}): {why_not(band, kg, products) or 'fits'}")
+    for rate in settings.switched_off(day):
+        found.append(f"{rate.label}: deactivated from {rate.effective_from:%d/%m/%Y}")
+    return found
+
+
+def _postage(order_ref: str, items: list[ParcelItem], settings: "Settings", vat: Decimal, divide: Decimal,
+             price_rates: dict) -> None:
+    """One order is one parcel; its weight is every item's units x weight (an item without a
+    weight counts as 0 kg, so a parcel with no known weight goes by the 0-1 kg band). The rate: a
+    price row's change (that product's orders at that price this month), else a product's change
+    from a date, else the band the weight fits (the rate versions valid that day). Its cost is
+    shared by the items' weight (by units when an item's weight isn't known)."""
+    mine = [i for i in items if i.row is not None]
+    if not mine:
+        return
+    day = items[0].day
+    unknown = sum(1 for i in items if i.kg is None)
+    kg = sum((i.kg for i in items if i.kg is not None), ZERO)
+    rate, manual = None, ""
+    for item in sorted(mine, key=lambda i: -(i.kg or 0)):  # the heaviest item's change first
+        key = price_rates.get((item.row.product.id, item.gross))
+        if key is not None and (found := settings.rate(key, day)) is not None:
+            rate, manual = found, "price row"
+            break
+    if rate is None:
+        for item in sorted(items, key=lambda i: -(i.kg or 0)):
+            if item.product is not None:
+                chosen, override = settings.product_rate(item.product.id, day)
+                if override is not None and chosen is not None:
+                    rate, manual = chosen, "product"
+                    break
+    products = [i.product for i in items]
+    if rate is None:
+        rate = choose_rate(settings.current_rates(day), kg, products, band=settings.band)
+    for item in mine:
+        item.sale.per_order = sum(i.units for i in mine if i.row is item.row)
+    if rate is None:
+        reasons = _reasons(settings, day, kg, products)
+        for item in mine:
+            item.row.postage_missing += item.units
+            item.sale.missing = True
+            item.sale.gaps.append((order_ref, day, parcel_kg(kg), reasons))
+            item.row.postage_gaps.append((order_ref, day, parcel_kg(kg), reasons))
+        return
+    price = Decimal(rate.price) if rate.includes_vat else Decimal(rate.price) * (1 + vat / 100)
+    cost = price / divide
+    units = sum(i.units for i in items)
+    for item in mine:
+        share = (item.kg / kg) if not unknown and kg else Decimal(item.units) / units
+        amount = cost * share
+        item.sale.postage += amount
+        item.sale.rate_label = rate.label
+        item.sale.order_cost = cents(cost)
+        item.sale.shared = any(i.row is not item.row for i in items)
+        if manual == "price row":
+            item.sale.manual = True
+        item.sale.product_manual = item.sale.product_manual or manual == "product"
+        item.row.postage_rates[rate.label] = item.row.postage_rates.get(rate.label, 0) + item.units
+        item.row.postage_carrier.setdefault(rate.label, rate.carrier)
+        item.row.postage_manual = item.row.postage_manual or manual == "product"
+        found = PostageShare(order_ref=order_ref, day=day, parcel_kg=parcel_kg(kg), parcel_units=units, rate=rate, manual=manual,
+                             order_cost=cost, units=item.units, share=share, amount=amount, unknown=unknown, band=settings.band(rate))
+        item.row.postage_shares.append(found)
+        item.sale.shares.append(found)
+
+
+def band_issues(rates: list[EbayPostageRate]) -> list[str]:
+    """Overlapping or gapped weight bands among the rates active now (Settings only). Rates for
+    different maximum sizes may share a weight band on purpose; they're listed so it's a choice."""
+    found = []
+    bands = sorted(((Decimal(r.min_weight_kg or 0), Decimal(r.max_weight_kg) if r.max_weight_kg is not None else None, r) for r in rates),
+                   key=lambda b: (b[0], b[1] if b[1] is not None else Decimal("1e9")))
+    fmt = lambda kg: f"{kg.normalize():f} kg"  # noqa: E731
+    for i, (low, high, r) in enumerate(bands):
+        for low2, high2, r2 in bands[i + 1:]:
+            if high is None or low2 < high:
+                top = min(x for x in (high, high2) if x is not None) if (high is not None or high2 is not None) else None
+                found.append(f"Overlap: {r.label} ({fmt(low)}–{fmt(high) if high is not None else 'no limit'}) and {r2.label} "
+                             f"({fmt(low2)}–{fmt(high2) if high2 is not None else 'no limit'}) both cover {fmt(low2)}"
+                             f"{' to ' + fmt(top) if top is not None and top != low2 else ''}.")
+    covered = ZERO
+    for low, high, r in bands:
+        if low > covered:
+            found.append(f"Gap: no rate covers {fmt(covered)} to {fmt(low)} (before {r.label}).")
+        if high is None:
+            break
+        covered = max(covered, high)
+    return found
+
+
+def _spread(row: SkuRow, amount: Decimal) -> None:
+    """An ad charge over a product's selling prices, by their revenue."""
+    revenue = row.revenue
+    for point in row.points.values():
+        point.ad += amount * (point.revenue / revenue if revenue else Decimal(1) / len(row.points))
+
+
+# ---------------------------------------------------------------- exports
+
+
+COLUMNS = [("sku", "Master SKU"), ("name", "Product"), ("price", "Selling price"), ("units", "Units sold"),
+           ("product_cost", "Product cost per item"), ("fee", "eBay fee per item"), ("ad", "Ad cost per item"), ("ad_spend", "Ad spend"),
+           ("postage", "Postage per item"), ("postage_rate", "Postage rate"), ("total_cost", "Total cost per item"), ("profit", "Profit per item"),
+           ("profit_percent", "Profit %"), ("revenue", "Total revenue"), ("cost", "Total cost"), ("net", "Net profit/loss"),
+           ("net_percent", "Net %"), ("fee_source", "eBay fee source"), ("ad_method", "Ad cost method"), ("note", "Note")]
+
+
+def _line(row: SkuRow | None, point: PricePoint, label: str, name: str, complete: bool, fee_source="", ad_method="", note="",
+          postage_rate="") -> dict:
+    per = point.per_unit
+    unit_cost = per(point.total_cost)
+    return dict(sku=label, name=name, price=cents(point.price), units=point.units,
+                product_cost=cents(per(point.product_cost)) if complete else None, fee=cents(per(point.fee)),
+                ad=cents(per(point.ad)), ad_spend=cents(point.ad), postage=cents(per(point.postage)) if complete else None,
+                total_cost=cents(unit_cost) if complete else None,
+                profit=cents(point.price - unit_cost) if complete and unit_cost is not None else None,
+                profit_percent=cents((point.price - unit_cost) / point.price * 100) if complete and point.price and unit_cost is not None else None,
+                revenue=cents(point.revenue), cost=cents(point.total_cost) if complete else None,
+                net=cents(point.net) if complete else None, net_percent=cents(point.net_percent) if complete else None,
+                postage_rate=postage_rate, fee_source=fee_source, ad_method=ad_method, note=note)
+
+
+def fee_source(row: SkuRow) -> str:
+    actual, percent = row.fee_sources["actual"], row.fee_sources["percent"]
+    if actual and not percent:
+        return "Actual (eBay)"
+    if percent and not actual:
+        return "Fee % setting"
+    return f"Actual for {actual} unit(s), fee % for {percent}"
+
+
+def export_rows(report: Report) -> list[dict]:
+    found = []
+    for row in report.rows:
+        note = "; ".join(x for x in ("missing product cost" if row.missing_cost else "", "missing postage" if row.missing_postage else "",
+                                     f"{row.discount_units} unit(s) with a multi-buy / promotion discount" if row.discount_units else "") if x)
+        found.append(_line(row, row.total, row.product.master_sku, row.product.name, row.complete, fee_source(row), row.ad_method, note,
+                           " · ".join(f"£{p:,.2f}" for p in row.postage_prices)))
+        for point in row.sorted_points:
+            orders = len(point.orders)
+            found.append(_line(row, point, f"  {row.product.master_sku} @ £{point.price:,.2f} · {orders} order{'s' if orders != 1 else ''}"
+                                           f" · {point.per_order} per order", "", row.complete, postage_rate=point.postage_rate_text))
+    found.append(_line(None, report.totals, "Total", f"{len(report.complete_rows)} of {len(report.rows)} SKUs (those with every cost)", True))
+    return found

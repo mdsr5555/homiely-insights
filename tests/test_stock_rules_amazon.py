@@ -103,11 +103,11 @@ def test_production_is_what_is_not_yet_allocated(logged_in, db):
 
 
 def test_ddp_production_until_ready_then_unallocated_only(logged_in, db):
-    order, orange, orange_fr = ddp_order(logged_in, db)  # in production; destinations: UK 60, Private 40 + 10
+    order, orange, orange_fr = ddp_order(logged_in, db)  # in production; destinations: UK 60 + 30, Private 40 + 10
     assert production_units(db, [orange.id, orange_fr.id]) == {orange.id: 100, orange_fr.id: 40}  # still being made
     assert transit_units(db, [orange.id, orange_fr.id]) == {orange.id: 0, orange_fr.id: 0}
     logged_in.post(f"/orders/{order.id}/ready", data={"ddp_dispatch_date": "06/10/2026", "ddp_eta": "20/11/2026"})
-    assert production_units(db, [orange.id, orange_fr.id]) == {orange.id: 0, orange_fr.id: 30}
+    assert production_units(db, [orange.id, orange_fr.id]) == {orange.id: 0, orange_fr.id: 0}  # every unit is placed
     assert transit_units(db, [orange.id, orange_fr.id]) == {orange.id: 40, orange_fr.id: 10}  # Private UK only
 
 

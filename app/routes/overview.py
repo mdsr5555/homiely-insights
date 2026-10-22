@@ -110,6 +110,14 @@ def overview(
         db, ids, today - timedelta(days=2 * MOVERS_DAYS - 1), today - timedelta(days=MOVERS_DAYS)
     )
     rises, drops = top_movers(current, previous)
+    # eBay: master products linked to eBay, the same windows and rules.
+    from app.models import ProductVariant
+    from app.services import ebay
+    ebay_current, ebay_note = ebay.units_by_product(db, today - timedelta(days=MOVERS_DAYS - 1), today)
+    ebay_previous, _ = ebay.units_by_product(db, today - timedelta(days=2 * MOVERS_DAYS - 1), today - timedelta(days=MOVERS_DAYS))
+    ebay_rises, ebay_drops = top_movers(ebay_current, ebay_previous) if ebay_current is not None and ebay_previous is not None else ([], [])
+    ebay_products = {p.id: p for p in db.scalars(select(ProductVariant).where(
+        ProductVariant.id.in_([m.sku_id for m in ebay_rises + ebay_drops] or [-1])))}
 
     return templates.TemplateResponse(
         request,
@@ -123,6 +131,10 @@ def overview(
             "trend": trend_context(db, skus, today, metric, period, product),
             "rises": rises,
             "drops": drops,
+            "ebay_rises": ebay_rises,
+            "ebay_drops": ebay_drops,
+            "ebay_products": ebay_products,
+            "ebay_note": ebay_note,
             "best": best_sellers(current),
             "movers_days": MOVERS_DAYS,
             "sync": last_sync(db),

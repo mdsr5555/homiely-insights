@@ -11,8 +11,8 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from urllib.parse import quote
 
-from sqlalchemy import func, or_, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy.orm import Session, object_session
 
 from app.models import (
     AMAZON_DESTINATIONS,
@@ -381,36 +381,165 @@ def refresh_status(shipment: Shipment) -> None:
     shipment.status = min((leg.status for leg in shipment.legs), key=lambda s: STATUS_RANK.get(s, 0))
 
 
-def set_leg_status(leg: ShipmentLeg, status: str, user: User | None) -> bool:
-    """Booked / In transit / Delivered by hand (Received comes from receive_leg)."""
-    if status not in LEG_STATUSES:
-        raise ShipmentError("Choose a status.")
-    if leg.status == "received":
-        raise ShipmentError("This destination has been received, so its status can't change.")
+BACKWARDS_ONLY_SUPER_ADMINS = "Only super admins can move a status back."
+
+
+def is_backwards(old: str, new: str) -> bool:
+    """An earlier status (Received → Delivered; Cancelled → anything but Cancelled)."""
+    if old == "cancelled":
+        return new != "cancelled"
+    return new != "cancelled" and STATUS_RANK.get(new, 0) < STATUS_RANK.get(old, 0)
+
+
+def leg_choices(leg: ShipmentLeg, any_direction: bool, can_receive: bool) -> dict[str, str]:
+    """The statuses a leg's dropdown offers: forwards only (Received if allowed to receive),
+    or every one for super admins. Its own status is always there (the one shown)."""
+    return {k: v for k, v in LEG_STATUSES.items()
+            if k == leg.status or ((any_direction or not is_backwards(leg.status, k)) and (k != "received" or can_receive))}
+
+
+def shipment_choices(shipment: Shipment, any_direction: bool, can_receive: bool, can_cancel: bool) -> dict[str, str]:
+    """The shipment's dropdown: like a leg's, plus Cancelled (with permission; with a received
+    destination only for super admins, who reverse the receipt first)."""
+    received = any(leg.status == "received" for leg in shipment.legs)
+    choices = {}
+    for k, v in SHIPMENT_STATUSES.items():
+        if k == shipment.status:
+            choices[k] = v
+        elif k == "received" and shipment.status == "cancelled":
+            continue  # reopen it first
+        elif k == "cancelled":
+            if can_cancel and (any_direction or not received):
+                choices[k] = v
+        elif (any_direction or not is_backwards(shipment.status, k)) and (k != "received" or can_receive):
+            choices[k] = v
+    return choices
+
+
+def _reverse_receipt(leg: ShipmentLeg, user: User | None) -> int:
+    """Undo a leg's receipt: what it added to storage (Private UK) is taken back out with
+    reversing entries (the ledger keeps both), its received units are cleared and it counts in
+    Transit again. Returns the units taken out of storage."""
+    shipment = leg.shipment
+    session = object_session(leg)
+    removed = 0
+    for line in leg.lines:
+        if leg.destination == "private_uk" and line.received_units:
+            session.add(StorageMovement(
+                sku_id=line.sku_id, type="adjust", quantity=-line.received_units, shipment_id=shipment.id,
+                created_by=user.id if user else None,
+                note=f"Reversed: {shipment.shipment_number} ({leg.destination_label}) receipt undone",
+            ))
+            removed += line.received_units
+        line.received_units = None
+    leg.received_at = None
+    leg.receipt_reversed_at = datetime.now(UTC)
+    return removed
+
+
+def set_leg_status(leg: ShipmentLeg, status: str, user: User | None, any_direction: bool = False) -> bool:
+    """Booked / In transit / Delivered (Received comes from receive_leg). Forwards only, unless
+    `any_direction` (super admins): then also back, even from Received, which reverses that
+    receipt (storage and Transit). Every change is logged with old → new."""
+    if status not in MANUAL_LEG_STATUSES:
+        raise ShipmentError("Choose a status. To finish a destination, choose Received.")
+    shipment = leg.shipment
+    if shipment.status == "cancelled":
+        raise ShipmentError("This shipment is cancelled.")
     if status == leg.status:
         return False
-    shipment = leg.shipment
+    if is_backwards(leg.status, status) and not any_direction:
+        if leg.status == "received":
+            raise ShipmentError("This destination has been received, so its status can't change. " + BACKWARDS_ONLY_SUPER_ADMINS)
+        raise ShipmentError(BACKWARDS_ONLY_SUPER_ADMINS)
+    message = f"{shipment.shipment_number} {leg.destination_label}: {leg.status_label} → {LEG_STATUSES[status]}"
+    if leg.status == "received":
+        removed = _reverse_receipt(leg, user)
+        message += " (reversed receipt"
+        if leg.destination == "private_uk":
+            message += f": {removed:,} units taken back out of storage, in Transit again"
+        message += ")"
+        if shipment.order.status == "completed":
+            message += f"; {shipment.order.po_number} stays Completed"
     old_overall = shipment.status
-    log(shipment.order, "shipment",
-        f"{shipment.shipment_number} {leg.destination_label}: {leg.status_label} → {LEG_STATUSES[status]}",
-        user, shipment=shipment)
+    log(shipment.order, "shipment", message, user, shipment=shipment)
     leg.status = status
     refresh_status(shipment)
     if shipment.status != old_overall:
         log(shipment.order, "status", f"{shipment.shipment_number}: {SHIPMENT_STATUSES[old_overall]} → {SHIPMENT_STATUSES[shipment.status]}", user,
             shipment=shipment, from_status=old_overall, to_status=shipment.status)
+    sync_order_shipped(shipment.order)
     return True
 
 
-def cancel_shipment(shipment: Shipment, user: User | None) -> None:
+def set_shipment_status(shipment: Shipment, status: str, user: User | None, any_direction: bool = False) -> bool:
+    """The shipment's own dropdown: Booked / In transit / Delivered for all its destinations.
+    Forwards, destinations already further on stay as they are; super admins (`any_direction`)
+    set every destination to it, back too (reversing receipts), and can reopen a cancelled
+    shipment if the order's units are still free. Cancelled and Received have their own steps."""
+    if status not in MANUAL_LEG_STATUSES:
+        raise ShipmentError("Choose a status.")
+    if status == shipment.status:
+        return False
+    if is_backwards(shipment.status, status) and not any_direction:
+        raise ShipmentError(BACKWARDS_ONLY_SUPER_ADMINS)
+    if shipment.status == "cancelled":
+        _reopen(shipment, user)
+    changed = False
+    for leg in shipment.legs:
+        if any_direction or STATUS_RANK[leg.status] < STATUS_RANK[status]:
+            changed = set_leg_status(leg, status, user, any_direction) or changed
+    return changed
+
+
+def _reopen(shipment: Shipment, user: User | None) -> None:
+    """Super admins: a cancelled shipment back on its way (its legs keep their statuses). Its
+    units must still be free on the order (not put on another shipment since)."""
+    order = shipment.order
+    free = remaining_by_sku(order, exclude_id=shipment.id)
+    needed: dict[int, int] = defaultdict(int)
+    for leg in shipment.legs:
+        for line in leg.lines:
+            needed[line.sku_id] += line.units
+    if any(units > free.get(sku_id, 0) for sku_id, units in needed.items()):
+        raise ShipmentError(f"{shipment.shipment_number} can't be reopened: some of its units are on other shipments now.")
+    shipment.status = "booked"
+    refresh_status(shipment)
+    log(order, "status", f"{shipment.shipment_number}: Cancelled → {SHIPMENT_STATUSES[shipment.status]} (reopened)", user,
+        shipment=shipment, from_status="cancelled", to_status=shipment.status)
+    sync_order_shipped(order)
+
+
+def cancel_shipment(shipment: Shipment, user: User | None, any_direction: bool = False) -> None:
+    """Cancel: its units go back to the order as not shipped. A received destination stops it,
+    except for super admins (`any_direction`): its receipt is reversed first (logged)."""
     if shipment.status == "cancelled":
         return
-    if any(leg.status == "received" for leg in shipment.legs):
+    received = [leg for leg in shipment.legs if leg.status == "received"]
+    if received and not any_direction:
         raise ShipmentError("Part of this shipment has been received, so it can't be cancelled.")
+    for leg in received:
+        set_leg_status(leg, "delivered", user, any_direction=True)
     log(shipment.order, "status", f"{shipment.shipment_number}: {SHIPMENT_STATUSES[shipment.status]} → Cancelled", user,
         shipment=shipment, from_status=shipment.status, to_status="cancelled")
     shipment.status = "cancelled"
     sync_order_shipped(shipment.order)
+
+
+def booked_to_in_transit(shipment: Shipment, user: User | None) -> int:
+    """Freight is paid: every Booked destination moves to In transit (logged). Returns how many."""
+    moved = 0
+    for leg in shipment.legs:
+        if leg.status == "booked" and set_leg_status(leg, "in_transit", user):
+            moved += 1
+    return moved
+
+
+def reversed_receipts(order: PurchaseOrder) -> list[ShipmentLeg]:
+    """Destinations whose receipt a super admin reversed and that aren't received again: the
+    order page notes them (the order's status wasn't changed by it)."""
+    return [leg for s in _active_shipments(order) for leg in s.legs
+            if leg.receipt_reversed_at is not None and leg.status != "received"]
 
 
 def sync_order_shipped(order: PurchaseOrder) -> None:
@@ -478,6 +607,7 @@ def receive_leg(session: Session, leg: ShipmentLeg, received: Mapping[int, int],
     log(shipment.order, "shipment", message, user, shipment=shipment)
     leg.status = "received"
     leg.received_at = datetime.now(UTC)
+    leg.receipt_reversed_at = None
     refresh_status(shipment)
     if shipment.status != old_overall:
         log(shipment.order, "status", f"{shipment.shipment_number}: {SHIPMENT_STATUSES[old_overall]} → {SHIPMENT_STATUSES[shipment.status]}", user,
@@ -498,6 +628,15 @@ def _off_the_way_order_ids():
     """Orders whose shipments aren't on their way any more: test orders, and completed ones (a
     "Complete with shortfall" can leave legs never received; those units aren't coming)."""
     return select(PurchaseOrder.id).where(or_(PurchaseOrder.is_test.is_(True), PurchaseOrder.status == "completed"))
+
+
+def _on_the_way():
+    """A leg still counts in Transit: not on a test or completed order, or (completed order)
+    a super admin reversed its receipt, so it's on its way again."""
+    return or_(
+        Shipment.order_id.not_in(_off_the_way_order_ids()),
+        and_(ShipmentLeg.receipt_reversed_at.is_not(None), Shipment.order_id.not_in(_test_order_ids())),
+    )
 
 
 
@@ -523,7 +662,7 @@ def transit_units(session: Session, sku_ids: Sequence[int]) -> dict[int, int]:
             ShipmentLeg.destination == "private_uk",
             ShipmentLeg.status.in_(TRANSIT_STATUSES),
             Shipment.status != "cancelled",
-            Shipment.order_id.not_in(_off_the_way_order_ids()),
+            _on_the_way(),
         )
     ):
         totals[sku_id] += units
@@ -576,7 +715,7 @@ def shipments_for_sku(session: Session, sku_id: int) -> list[tuple[Shipment, int
         .join(ShipmentLine, ShipmentLine.leg_id == ShipmentLeg.id)
         .where(
             ShipmentLine.sku_id == sku_id, ShipmentLeg.status.in_(TRANSIT_STATUSES), Shipment.status != "cancelled",
-            Shipment.order_id.not_in(_off_the_way_order_ids()),
+            _on_the_way(),
         )
         .group_by(Shipment.id)
         .order_by(Shipment.eta.is_(None), Shipment.eta, Shipment.id)

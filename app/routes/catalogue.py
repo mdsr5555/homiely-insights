@@ -1,7 +1,7 @@
 """Master catalogue pages; all mutation is local and protected by existing roles."""
 import json
 from urllib.parse import urlencode
-from fastapi import APIRouter, Depends, HTTPException, Request, Form
+from fastapi import APIRouter, Depends, HTTPException, Request, Form, UploadFile, File
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -30,7 +30,7 @@ def listing(db,id):
     return row
 
 
-def page_query(db,q="",category="",status="",marketplace="",sort="updated",page=1,group="",fulfillment=""):
+def page_query(db,q="",category="",status="",marketplace="",sort="updated",page=1,group="",fulfillment="",per_page=25):
     # category is a deprecated compatibility argument; products have optional groups.
     statement=select(ProductVariant)
     if q:
@@ -58,24 +58,27 @@ def page_query(db,q="",category="",status="",marketplace="",sort="updated",page=
     if fulfillment in {'FBA','FBM'}:
         statement=statement.where(ProductVariant.listings.any((MarketplaceListing.provider=='amazon')&(MarketplaceListing.mapping_status=='confirmed')&or_(MarketplaceListing.fulfillment==fulfillment,MarketplaceListing.fulfillment.is_(None)&MarketplaceListing.source_sku.has(Sku.fulfillment_channel==fulfillment))))
     count=db.scalar(select(func.count()).select_from(statement.subquery()))
-    pages=max(1,(count+24)//25);page=min(max(page,1),pages)
+    pages=max(1,(count+per_page-1)//per_page);page=min(max(page,1),pages)
     ordering={'sku':ProductVariant.master_sku.asc(),'name':ProductVariant.name.asc(),'updated':ProductVariant.updated_at.desc()}.get(sort,ProductVariant.updated_at.desc())
-    rows=db.scalars(statement.options(selectinload(ProductVariant.ebay_mappings),selectinload(ProductVariant.group),selectinload(ProductVariant.identifiers),selectinload(ProductVariant.listings)).order_by(ordering,ProductVariant.id).offset((page-1)*25).limit(25)).all()
+    rows=db.scalars(statement.options(selectinload(ProductVariant.ebay_mappings),selectinload(ProductVariant.group),selectinload(ProductVariant.identifiers),selectinload(ProductVariant.listings),selectinload(ProductVariant.skus)).order_by(ordering,ProductVariant.id).offset((page-1)*per_page).limit(per_page)).all()
     return rows,count,page,pages
 
 
 @router.get("")
 def catalogue_page(request:Request,q:str="",category:str="",status:str="",marketplace:str="",sort:str="updated",page:int=1,group:str="",fulfillment:str="",view:str="",ticked:bool=False,archived:bool=False,fbm:bool=False,unlinked:bool=False,db:Session=Depends(get_db)):
     if view=='review':
-        return reconciliation(request,'amazon',request.query_params.get('mapping_status','unmapped'),q,page,db)
+        return reconciliation(request,'amazon',request.query_params.get('mapping_status','unmapped'),q,page,db,
+                              request.query_params.get('marketplace','all'),fulfillment or 'all')
     if view=='amazon':
         from app.routes.products import amazon_listings_page
         return amazon_listings_page(request,q,ticked,archived,fbm,unlinked,db)
-    rows,count,page,pages=page_query(db,q[:200],category[:100],status,marketplace,sort,page,group,fulfillment)
-    def url(number):return '/catalogue?'+urlencode(dict(q=q,group=group,status=status,marketplace=marketplace,sort=sort,fulfillment=fulfillment,page=number))
-    return templates.TemplateResponse(request,"catalogue.html",dict(rows=rows,count=count,page=page,pages=pages,q=q,category=category,status=status,marketplace=marketplace,sort=sort,
+    from app.services.paging import page_size, paginate
+    size=page_size(request,db)
+    rows,count,page,pages=page_query(db,q[:200],category[:100],status,marketplace,sort,page,group,fulfillment,size)
+    pager=paginate(count,page,size,'/catalogue',q=q,group=group,status=status,marketplace=marketplace,sort=sort,fulfillment=fulfillment)
+    return templates.TemplateResponse(request,"catalogue.html",dict(rows=rows,count=count,page=page,pages=pages,pager=pager,q=q,category=category,status=status,marketplace=marketplace,sort=sort,
         statuses=("active","inactive","not-listed","not-available","archived"),groups=db.scalars(select(ProductGroup).order_by(ProductGroup.name)).all(),group=group,
-        fulfillment=fulfillment,previous=url(page-1),following=url(page+1)))
+        fulfillment=fulfillment))
 
 
 @router.get("/api/products")
@@ -88,9 +91,12 @@ def variants_json(request:Request,q:str="",page:int=1,db:Session=Depends(get_db)
 
 
 @router.get("/api/listings")
-def listings_json(provider:str="",mapping_status:str="",page:int=1,q:str="",unlinked:bool=False,product_id:int|None=None,db:Session=Depends(get_db)):
+def listings_json(provider:str="",mapping_status:str="",page:int=1,q:str="",unlinked:bool=False,product_id:int|None=None,region:str="",db:Session=Depends(get_db)):
     statement=select(MarketplaceListing)
     if provider:statement=statement.where(MarketplaceListing.provider==provider)
+    # Amazon France apart from the UK (and older records without a marketplace).
+    if region.upper()=='FR':statement=statement.where(MarketplaceListing.region=='FR')
+    elif region.upper()=='UK':statement=statement.where(MarketplaceListing.region!='FR')
     if mapping_status:statement=statement.where(MarketplaceListing.mapping_status==mapping_status)
     if unlinked:statement=statement.where(MarketplaceListing.variant_id.is_(None))
     if q:
@@ -103,7 +109,7 @@ def listings_json(provider:str="",mapping_status:str="",page:int=1,q:str="",unli
 
 def product_form(request,db,values,row=None,error=None,source=None):
     return templates.TemplateResponse(request,"catalogue_form.html",dict(v=values,product=row,error=error,source=source,
-        groups=db.scalars(select(ProductGroup).order_by(ProductGroup.name)).all(),statuses=("active","inactive"),measures=("weight","length","width","height"),units={k:v for k,v in service.UNITS.items() if not k.startswith("packaging") }),status_code=400 if error else 200)
+        groups=db.scalars(select(ProductGroup).order_by(ProductGroup.name)).all(),statuses=("active","inactive"),measures=("weight","length","width","height"),units=service.UNITS),status_code=400 if error else 200)
 
 
 @router.get("/new")
@@ -151,29 +157,68 @@ async def create_product(request:Request,db:Session=Depends(get_db),user=Depends
     return RedirectResponse(result,303)
 
 
+# Products -> Amazon products filters. "all" is a real value: the page's filters leave empty
+# values out of the address, so an empty "all" would come back as the default (Unmapped).
+MAPPING_FILTERS={'all':'All mapping states','unmapped':'Unmapped','confirmed':'Confirmed','rejected':'Ignored'}
+MARKETPLACE_FILTERS={'all':'All Amazon','UK':'Amazon UK','FR':'Amazon France','UNKNOWN':'Marketplace unknown'}
+FULFILMENT_FILTERS={'all':'FBA and FBM','FBA':'FBA only','FBM':'FBM only'}
+
+
+def review_back(values):
+    """Where a form on Products -> Amazon products returns to: the page it was sent from (its
+    `back` field: search, marketplace, mapping state, fulfilment and page kept), else the list."""
+    back=str(values.get('back',''))
+    return back if back.startswith('/catalogue?view=review') and not any(c in back for c in '\\\r\n') else '/catalogue?view=review&mapping_status=all'
+
+
+def listing_problem(request,listing_id,message,values):
+    """A link that was refused: shown inside that listing's card (not at the top of the page),
+    with the chosen product and the reason kept, and the page scrolled to it."""
+    request.session['listing_problem']=dict(id=listing_id,message=message,variant_id=str(values.get('variant_id','')),reason=str(values.get('reason',''))[:500])
+
+
 @router.get("/reconcile")
-def reconciliation(request:Request,provider:str="amazon",mapping_status:str="unmapped",q:str="",page:int=1,db:Session=Depends(get_db)):
-    """Products -> Amazon products: Amazon listings only (eBay ones are on Products -> eBay)."""
+def reconciliation(request:Request,provider:str="amazon",mapping_status:str="unmapped",q:str="",page:int=1,db:Session=Depends(get_db),marketplace:str="all",fulfillment:str="all"):
+    """Products -> Amazon products: Amazon listings only (eBay ones are on Products -> eBay),
+    filtered by mapping state (every one with All), marketplace (UK, France, unknown, all) and
+    fulfilment (FBA, FBM or both)."""
     if request.url.path=='/catalogue/reconcile':
         params=dict(request.query_params);params['view']='review';params.pop('provider',None)
         return RedirectResponse('/catalogue?'+urlencode(params),303)
     provider='amazon'
     statement=select(MarketplaceListing).where(or_(MarketplaceListing.source_sku_id.is_(None),MarketplaceListing.source_sku.has(Sku.is_parent.is_(False))))
     statement=statement.where(MarketplaceListing.provider==provider)
+    mapping_status=mapping_status if mapping_status in MAPPING_FILTERS else ('all' if mapping_status=='' else 'unmapped')
     if mapping_status=='unmapped':statement=statement.where(MarketplaceListing.variant_id.is_(None))
-    elif mapping_status:statement=statement.where(MarketplaceListing.mapping_status==mapping_status)
+    elif mapping_status!='all':statement=statement.where(MarketplaceListing.mapping_status==mapping_status)
+    marketplace=marketplace if marketplace in MARKETPLACE_FILTERS else 'all'
+    if marketplace=='UNKNOWN':statement=statement.where(or_(MarketplaceListing.region.is_(None),func.upper(MarketplaceListing.region).in_(list(UNKNOWN_REGIONS))))
+    elif marketplace!='all':statement=statement.where(MarketplaceListing.region==marketplace)
+    fulfillment=fulfillment.upper() if fulfillment.upper() in FULFILMENT_FILTERS else 'all'
+    if fulfillment!='all':
+        statement=statement.where(or_(MarketplaceListing.fulfillment==fulfillment,MarketplaceListing.fulfillment.is_(None)&MarketplaceListing.source_sku.has(Sku.fulfillment_channel==fulfillment)))
     if q:statement=statement.where(or_(MarketplaceListing.marketplace_sku.icontains(q[:200],autoescape=True),MarketplaceListing.title.icontains(q[:200],autoescape=True),MarketplaceListing.listing_identifier.icontains(q[:200],autoescape=True)))
-    count=db.scalar(select(func.count()).select_from(statement.subquery()));pages=max(1,(count+24)//25);page=min(max(page,1),pages)
-    rows=db.scalars(statement.options(selectinload(MarketplaceListing.source_sku),selectinload(MarketplaceListing.variant)).order_by(MarketplaceListing.id).offset((page-1)*25).limit(25)).all()
+    from app.services.paging import page_size, paginate
+    count=db.scalar(select(func.count()).select_from(statement.subquery()))
+    pager=paginate(count,page,page_size(request,db),'/catalogue',view='review',mapping_status=mapping_status,marketplace=marketplace,fulfillment=fulfillment,q=q);page,pages=pager.page,pager.pages
+    rows=db.scalars(statement.options(selectinload(MarketplaceListing.source_sku),selectinload(MarketplaceListing.variant)).order_by(MarketplaceListing.id).offset(pager.offset).limit(pager.per_page)).all()
     variants=db.scalars(select(ProductVariant).where(ProductVariant.status!='archived').order_by(ProductVariant.master_sku)).all()
     suggested={row.id:service.suggestions(db,row) for row in rows}
     duplicates={row.id:db.scalars(select(MarketplaceListing).where(MarketplaceListing.id!=row.id,MarketplaceListing.observed_gtin==row.observed_gtin)).all() if row.observed_gtin else [] for row in rows}
     from app.routes.stock import unmapped_skus
-    inventory_exceptions=unmapped_skus(db) if mapping_status in {'','unmapped'} else []
+    exceptions_shown=mapping_status in {'all','unmapped'} and marketplace in {'all','UK'}
+    inventory_exceptions=unmapped_skus(db) if exceptions_shown else []
     flagged={s.id for s in inventory_exceptions}
-    listingless=[s for s in service.listingless_skus(db) if s.id not in flagged] if mapping_status in {'','unmapped'} and not q else []
-    return templates.TemplateResponse(request,'catalogue_reconcile.html',dict(inventory_exceptions=inventory_exceptions,listingless=listingless,rows=rows,variants=variants,suggested=suggested,duplicates=duplicates,provider=provider,mapping_status=mapping_status,q=q,page=page,pages=pages,count=count,
-        previous='/catalogue?'+urlencode(dict(view='review',mapping_status=mapping_status,q=q,page=page-1)),following='/catalogue?'+urlencode(dict(view='review',mapping_status=mapping_status,q=q,page=page+1))))
+    listingless=[s for s in service.listingless_skus(db) if s.id not in flagged] if exceptions_shown and not q else []
+    back='/catalogue?'+urlencode(dict(view='review',q=q,marketplace=marketplace,mapping_status=mapping_status,fulfillment=fulfillment,page=page))
+    problem=request.session.pop('listing_problem',None)
+    if problem and problem.get('id') not in {row.id for row in rows}:
+        # That listing isn't on this page any more: the message goes at the top instead.
+        refused=db.get(MarketplaceListing,problem.get('id'))
+        flash(request,f"{refused.marketplace_sku if refused else 'Listing'}: {problem.get('message')}",'error');problem=None
+    return templates.TemplateResponse(request,'catalogue_reconcile.html',dict(inventory_exceptions=inventory_exceptions,listingless=listingless,rows=rows,variants=variants,suggested=suggested,duplicates=duplicates,provider=provider,mapping_status=mapping_status,q=q,page=page,pages=pages,count=count,pager=pager,
+        marketplace=marketplace,mapping_filters=MAPPING_FILTERS,marketplace_filters=MARKETPLACE_FILTERS,fulfillment=fulfillment,fulfilment_filters=FULFILMENT_FILTERS,
+        back=back,problem=problem))
 
 
 @router.get("/listings/new")
@@ -210,6 +255,30 @@ async def create_listing(request:Request,db:Session=Depends(get_db),user=Depends
     return RedirectResponse('/catalogue/reconcile?mapping_status=',303)
 
 
+@router.post('/listings/{listing_id}/region')
+async def assign_region(listing_id:int,request:Request,db:Session=Depends(get_db),user=Depends(require('products.map_listings'))):
+    """An Amazon listing recorded without a marketplace (old merged data): say which it is (UK or
+    France). Refused when that marketplace already has the same SKU (the listings sync merges those)."""
+    values=await values_from(request)
+    if (again:=claim(db,values,user,f'catalogue:region:{listing_id}')):return again
+    row=listing(db,listing_id)
+    region=str(values.get('region','')).upper()
+    back=review_back(values) if values.get('back') else '/catalogue?view=review&marketplace=UNKNOWN&mapping_status=all'
+    if row.provider!='amazon' or (row.region or '').upper() not in UNKNOWN_REGIONS or region not in {'UK','FR'}:
+        flash(request,'Only an Amazon listing without a marketplace can be given one (Amazon UK or Amazon France).','error')
+        return RedirectResponse(back,303)
+    twin=db.scalar(select(MarketplaceListing.id).where(MarketplaceListing.provider=='amazon',MarketplaceListing.region==region,
+        MarketplaceListing.seller_account==row.seller_account,MarketplaceListing.listing_key==row.listing_key))
+    if twin:
+        flash(request,f'{row.marketplace_sku} is already recorded under {region}: the next listings sync merges them.','error')
+        return RedirectResponse(back,303)
+    before=service.listing_snapshot(row);row.region=region
+    service.audit(db,'listing_region_assigned',user,row.variant,row,before,service.listing_snapshot(row),'Marketplace assigned by hand')
+    idempotency.done(db,values.get('form_token'),back);db.commit()
+    flash(request,f"{row.marketplace_sku}: {'Amazon France' if region=='FR' else 'Amazon UK'}.")
+    return RedirectResponse(back,303)
+
+
 @router.post("/listings/{listing_id}/{action}")
 async def mapping_action(listing_id:int,action:str,request:Request,db:Session=Depends(get_db),user=Depends(require("products.map_listings"))):
     if action not in {'connect','disconnect','reject'}:raise HTTPException(404)
@@ -217,7 +286,7 @@ async def mapping_action(listing_id:int,action:str,request:Request,db:Session=De
     if (again:=claim(db,values,user,f'catalogue:{listing_id}:{action}')):return again
     row=listing(db,listing_id)
     return_id=values.get('return_product','')
-    result=f'/catalogue/{return_id}' if return_id.isdigit() else '/catalogue/reconcile?mapping_status='
+    result=f'/catalogue/{return_id}' if return_id.isdigit() else review_back(values)
     try:
         if action=='connect' and row.provider=='ebay':
             # eBay links have one store (app/services/ebay_links.py), not catalogue listings.
@@ -229,7 +298,12 @@ async def mapping_action(listing_id:int,action:str,request:Request,db:Session=De
         else:service.disconnect(db,row,user,values.get('reason',''),rejected=action=='reject',expected=values.get('previous_variant'))
         idempotency.done(db,values.get('form_token'),result);db.commit()
     except (service.CatalogueError,IntegrityError) as exc:
-        db.rollback();flash(request,str(exc) if isinstance(exc,service.CatalogueError) else 'Mapping conflicts with an existing record. Reload to review.','error')
+        db.rollback()
+        message=str(exc) if isinstance(exc,service.CatalogueError) else 'Mapping conflicts with an existing record. Reload to review.'
+        if return_id.isdigit():flash(request,message,'error')
+        else:
+            listing_problem(request,listing_id,message,values)
+            return RedirectResponse(f'{result}#listing-{listing_id}',303)
     else:flash(request,'Mapping saved.')
     return RedirectResponse(result,303)
 
@@ -240,7 +314,7 @@ async def ignore_listingless_sku(sku_id:int,request:Request,db:Session=Depends(g
     if (again:=claim(db,values,user,f'catalogue:sku:{sku_id}:ignore')):return again
     sku=db.scalar(select(Sku).where(Sku.id==sku_id).with_for_update())
     if sku is None:raise HTTPException(404,'SKU not found')
-    result='/catalogue?view=review'
+    result=review_back(values)
     try:
         service.ignore_sku(db,sku,user,values.get('reason',''))
         idempotency.done(db,values.get('form_token'),result);db.commit()
@@ -295,18 +369,27 @@ def ebay_link_page(request,db,row,q='',error=None,values=None,status_code=200):
         error=error,v=values or {}),status_code=status_code)
 
 
+def amazon_available(db,region):
+    """Unlinked Amazon listings of one marketplace: France's (FR), or the UK's (UK, and older
+    records without a marketplace)."""
+    statement=select(MarketplaceListing).where(MarketplaceListing.provider=='amazon',MarketplaceListing.variant_id.is_(None))
+    statement=statement.where(MarketplaceListing.region=='FR') if region=='FR' else statement.where(MarketplaceListing.region!='FR')
+    return db.scalars(statement.order_by(MarketplaceListing.marketplace_sku).limit(100)).all()
+
+
 @router.get('/{variant_id}/link')
-def link_form(variant_id:int,request:Request,provider:str='amazon',q:str='',db:Session=Depends(get_db),user=Depends(require('products.map_listings'))):
+def link_form(variant_id:int,request:Request,provider:str='amazon',region:str='UK',q:str='',db:Session=Depends(get_db),user=Depends(require('products.map_listings'))):
     row=variant(db,variant_id)
     if provider not in {'amazon','ebay'}:raise HTTPException(400,'Choose Amazon or eBay.')
     if provider=='ebay':return ebay_link_page(request,db,row,q)
-    available=db.scalars(select(MarketplaceListing).where(MarketplaceListing.provider==provider,MarketplaceListing.variant_id.is_(None)).order_by(MarketplaceListing.marketplace_sku).limit(100)).all()
-    return templates.TemplateResponse(request,'catalogue_link.html',dict(p=row,provider=provider,available=available,error=None,v={}))
+    region='FR' if region.upper()=='FR' else 'UK'
+    return templates.TemplateResponse(request,'catalogue_link.html',dict(p=row,provider=provider,region=region,available=amazon_available(db,region),error=None,v={}))
 
 
 @router.post('/{variant_id}/link')
 async def link_product(variant_id:int,request:Request,db:Session=Depends(get_db),user=Depends(require('products.map_listings'))):
     values=await values_from(request);provider=values.get('provider','amazon');row=variant(db,variant_id)
+    region='FR' if str(values.get('region','UK')).upper()=='FR' else 'UK'
     if provider not in {'amazon','ebay'}:raise HTTPException(400,'Choose Amazon or eBay.')
     if (again:=claim(db,values,user,f'catalogue:link:{variant_id}')):return again
     if provider=='ebay':return link_ebay(request,db,row,values,user)
@@ -314,7 +397,7 @@ async def link_product(variant_id:int,request:Request,db:Session=Depends(get_db)
         selected=values.get('listing_id','')
         if selected.isdigit():
             source=listing(db,int(selected))
-            if source.provider!=provider:raise service.CatalogueError('Choose a listing from the selected marketplace.')
+            if source.provider!=provider or ((source.region or '').upper()=='FR')!=(region=='FR'):raise service.CatalogueError('Choose a listing from the selected marketplace.')
             if source.variant_id not in {None,row.id}:raise service.CatalogueError('This listing is already linked to another product. Review it on the Amazon products tab.')
         else:raise service.CatalogueError('Please select an Amazon listing.')
         row=variant(db,variant_id,True)
@@ -322,8 +405,7 @@ async def link_product(variant_id:int,request:Request,db:Session=Depends(get_db)
         result=f'/catalogue/{row.id}';idempotency.done(db,values.get('form_token'),result);db.commit()
     except (service.CatalogueError,IntegrityError) as exc:
         db.rollback()
-        available=db.scalars(select(MarketplaceListing).where(MarketplaceListing.provider==provider,MarketplaceListing.variant_id.is_(None)).order_by(MarketplaceListing.marketplace_sku).limit(100)).all()
-        return templates.TemplateResponse(request,'catalogue_link.html',dict(p=row,provider=provider,available=available,error=str(exc) if isinstance(exc,service.CatalogueError) else 'This listing conflicts with an existing link.',v=values),status_code=400)
+        return templates.TemplateResponse(request,'catalogue_link.html',dict(p=row,provider=provider,region=region,available=amazon_available(db,region),error=str(exc) if isinstance(exc,service.CatalogueError) else 'This listing conflicts with an existing link.',v=values),status_code=400)
     return RedirectResponse(result,303)
 
 
@@ -359,6 +441,7 @@ def link_ebay(request,db,row,values,user):
 @router.get("/{variant_id}/edit")
 def edit_product_form(variant_id:int,request:Request,db:Session=Depends(get_db),user=Depends(require("products.edit"))):
     row=variant(db,variant_id);values=service.snapshot(row);values.update(version=row.version,images=row.image_urls[0] if row.image_urls else '',status='inactive' if row.status=='draft' else row.status)
+    values.update({k:f"{values[k]:.2f}" for k in service.MEASURES if values.get(k) is not None})  # 1.99, never 1.9900
     return product_form(request,db,values,row)
 
 
@@ -380,6 +463,30 @@ def archive(variant_id:int,request:Request,db:Session=Depends(get_db),user=Depen
     row=variant(db,variant_id,True)
     if row.status!='archived':
         before=service.snapshot(row);row.status='archived';row.version+=1;service.ensure_order_sku(db,row);service.audit(db,'product_archived',user,row,before=before,after=service.snapshot(row))
+    return RedirectResponse(f'/catalogue/{row.id}',303)
+
+
+@router.post("/{variant_id}/image")
+async def upload_image(variant_id:int,request:Request,picture:UploadFile=File(None),db:Session=Depends(get_db),user=Depends(require("products.image_override"))):
+    """A picture for this product, shown instead of the Amazon / eBay one everywhere (super admin)."""
+    from app.services import product_images
+    row=variant(db,variant_id)
+    data=await picture.read(product_images.MAX_BYTES+1) if picture else b''
+    try:
+        product_images.save_override(db,row,picture.filename if picture else '',data,user)
+    except product_images.ImageError as exc:
+        db.rollback();flash(request,str(exc),'error')
+        return RedirectResponse(f'/catalogue/{variant_id}',303)
+    db.commit();flash(request,'Picture uploaded: it shows for this product everywhere.')
+    return RedirectResponse(f'/catalogue/{row.id}',303)
+
+
+@router.post("/{variant_id}/image/remove")
+def remove_image(variant_id:int,request:Request,db:Session=Depends(get_db),user=Depends(require("products.image_override"))):
+    from app.services import product_images
+    row=variant(db,variant_id)
+    product_images.remove_override(db,row,user);db.commit()
+    flash(request,'Uploaded picture removed: the Amazon / eBay picture shows again.')
     return RedirectResponse(f'/catalogue/{row.id}',303)
 
 
@@ -410,7 +517,8 @@ def product_details(variant_id:int,request:Request,db:Session=Depends(get_db)):
     amazon_shown=[l for l in amazon if (l.region or '').upper() not in UNKNOWN_REGIONS or (l.seller_account,l.marketplace_sku,l.listing_identifier) not in regional]
     amazon_older={(l.seller_account,l.marketplace_sku,l.listing_identifier) for l in amazon if l not in amazon_shown}
     return templates.TemplateResponse(request,'catalogue_detail.html',dict(p=row,skus=skus,stock=stock,storage=storage_units(db,ids),shipments=shipments,history=history,attributes=json.loads(row.attributes),
-        ebay_linked=ebay_linked,ebay_waiting=ebay_links.catalogue_links(db,row.id),amazon_shown=amazon_shown,amazon_older=amazon_older,unknown_regions=UNKNOWN_REGIONS,variation_label=ebay.variation_label,amazon_domains=AMAZON_DOMAINS))
+        ebay_linked=ebay_linked,ebay_waiting=ebay_links.catalogue_links(db,row.id),amazon_shown=amazon_shown,amazon_older=amazon_older,
+        amazon_uk=[l for l in amazon_shown if (l.region or '').upper()!='FR'],amazon_fr=[l for l in amazon_shown if (l.region or '').upper()=='FR'],unknown_regions=UNKNOWN_REGIONS,variation_label=ebay.variation_label,amazon_domains=AMAZON_DOMAINS))
 
 
 @router.post('/{variant_id}/restore')

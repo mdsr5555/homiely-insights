@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Carton tracking · {{ s.shipment_number }}{% endblock %}
+{% from "_pager.html" import pager as list_pager %}
 {% block content %}
 <a href="/shipments/{{ s.id }}#leg-{{ leg.id }}" class="text-sm text-emerald-800 underline">← {{ s.shipment_number }}</a>
 <h1 class="text-2xl font-semibold mt-3">Carton tracking</h1>
@@ -17,9 +18,5 @@
   {% else %}<p class="text-sm text-slate-500">No cartons recorded.</p>{% endfor %}
   {% if can_edit and rows %}<div><button class="rounded-lg bg-emerald-600 text-white font-medium px-4 py-2">Save tracking</button></div>{% endif %}
 </form>
-{% if pages > 1 %}<nav class="flex flex-wrap items-center gap-4 text-sm mt-4" aria-label="Carton pages">
-  {% if page > 1 %}<a href="?page={{ page - 1 }}" class="text-emerald-800 underline">Previous</a>{% endif %}
-  <span>Page {{ page }} of {{ pages }}</span>
-  {% if page < pages %}<a href="?page={{ page + 1 }}" class="text-emerald-800 underline">Next</a>{% endif %}
-</nav>{% endif %}
+{{ list_pager(pager, "Carton pages", "cartons") }}
 {% endblock %}

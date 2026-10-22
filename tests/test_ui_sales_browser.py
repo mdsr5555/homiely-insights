@@ -11,15 +11,15 @@ def test_auto_search_filters_focus_and_responsive_ebay(browser_page,db):
     catalogue.save_variant(db,dict(master_sku='BLUE',name='Blue basket',show_in_stock='yes'),None);db.commit()
     page=browser_page;page.goto('http://localhost/catalogue?page=5')
     assert page.get_by_role('button',name='Apply',exact=True).count()==0
-    page.locator('[name=q]').fill('Red')
+    page.locator('form[data-auto-filters] [name=q]').fill('Red')
     page.wait_for_url('**/catalogue?**q=Red**')
     assert 'Red basket' in page.locator('main').inner_text() and 'Blue basket' not in page.locator('main').inner_text()
-    assert page.locator('[name=q]').evaluate('(el)=>el===document.activeElement')
-    page.locator('[name=q]').fill('No matching product')
+    assert page.locator('form[data-auto-filters] [name=q]').evaluate('(el)=>el===document.activeElement')
+    page.locator('form[data-auto-filters] [name=q]').fill('No matching product')
     page.get_by_text('No products match.',exact=False).wait_for()
     page.get_by_role('link',name='Clear Filters').click()
     page.get_by_role('link',name='Blue basket',exact=True).wait_for()
-    page.locator('[name=status]').select_option('not-listed')
+    page.locator('form[data-auto-filters] [name=status]').select_option('not-listed')
     page.wait_for_url('**status=not-listed**')
     for width in (360,768,1280):
         page.set_viewport_size(dict(width=width,height=900))
@@ -58,8 +58,9 @@ def test_shipment_fees_collection_and_order_payment_layout(browser_page,db):
         assert page.locator('[name=incoterm]').evaluate_all('(fields)=>fields.every(field=>!field.closest("label").querySelector(".text-red-600"))')
         assert page.locator('#deposit_value').get_attribute('required') is not None
         assert page.locator('#lead_time_days').get_attribute('required') is not None
-        for key in ('labelling_fee','platform_fee','deposit_value'):
+        for key in ('platform_fee','vat_value','misc_value','deposit_value'):  # % or the order's currency
             assert page.locator('#'+key).evaluate('(field)=>field.parentElement.querySelectorAll("select").length===1')
+        assert page.locator('#labelling_fee').evaluate('(field)=>field.parentElement.querySelectorAll("select").length===0')  # an amount
         assert page.locator('[data-deposit-unit],[data-platform-unit]').count()==0
         if width==1280:
             top=page.locator('#labelling_fee').bounding_box()['y']

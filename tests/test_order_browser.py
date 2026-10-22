@@ -7,6 +7,8 @@ import os
 
 import pytest
 
+from .test_ebay import configured  # noqa: F401  (a fixture)
+
 pytestmark = pytest.mark.skipif(os.environ.get("BROWSER_TESTS") != "1", reason="optional browser checks")
 
 
@@ -23,8 +25,11 @@ def browser_page(logged_in):
         def serve(route):
             request = route.request
             response = logged_in.request(request.method, request.url.replace("http://localhost", ""),
-                                         content=request.post_data_buffer, headers=request.headers)
+                                         content=request.post_data_buffer, headers=request.headers, follow_redirects=False)
+            if response.is_redirect and "#" not in response.headers.get("location", ""):
+                response = logged_in.get(response.headers["location"].replace("http://testserver", ""))  # followed here, as before
             headers = {k: v for k, v in response.headers.items() if k not in ("content-length", "content-encoding")}
+            # A redirect to a #fragment goes to the browser (which follows it, keeping the fragment).
             route.fulfill(status=response.status_code, headers=headers, body=response.content)
 
         page.route("http://localhost/**", serve)
@@ -302,3 +307,224 @@ def test_shipment_form_grid_cards_and_mobile_width(browser_page,db):
     page.set_viewport_size({'width':360,'height':900})
     fba=leg.locator('[data-leg-fba]').bounding_box();fc=leg.locator('[data-leg-fc]').bounding_box()
     assert fc['y']>fba['y']  # stacked on a phone
+
+
+def test_ebay_monthly_report_adds_up_as_you_type_and_fits_the_screen(browser_page, db, logged_in, configured):
+    """Type a product cost (postage is worked out per order): cost per item, profit, net and the
+    totals update at once; the table scrolls inside a box that fits the screen."""
+    from .test_ebay import account, cover
+    from .test_ebay_reports import MONTH, rate, sale
+    from .test_overview_ebay import linked_listing
+    from .test_simple_catalogue import product
+
+    a = account(db)
+    cover(a)
+    roller = product(db, "ROLLER", name="Paint roller", weight="0.4")
+    linked_listing(db, a, "444", "ROLLER", roller)
+    sale(db, a, "444", "ROLLER", 2, "13.49", 1, discountedLineItemCost=dict(value="26.44", currency="GBP"))
+    rate(logged_in, price="3.00", max_weight_kg="")  # one order of 2 rollers: one £3.00 parcel
+    page = browser_page
+    page.goto(f"http://localhost/reports/ebay/monthly?month={MONTH:%Y-%m}")
+    row = page.locator('[data-sku-row="ROLLER"] [data-parent]')
+    assert row.locator('[data-out="unit_cost"]').inner_text() == "–"
+    assert row.locator("[data-postage-text]").inner_text() == "£3.00"  # the parcel's rate, not per item
+    page.locator(f'[name="cost-{roller.id}"]').fill("5")
+    # £13.22 paid; fee 13% = £1.72; £5.00 + £1.50 + £1.72 = £8.22 an item; profit £5.00.
+    assert row.locator('[data-out="price"]').inner_text() == "£13.22"
+    assert row.locator('[data-out="unit_cost"]').inner_text() == "£8.22"
+    assert row.locator('[data-out="profit"]').inner_text() == "£5.00"
+    assert row.locator('[data-out="net"]').inner_text() == "£10.00"
+    foot = page.locator("[data-totals]")
+    assert foot.locator('[data-out="net"]').inner_text() == "£10.00" and "(1 of 1 SKUs)" in foot.inner_text()
+    assert row.locator("[data-postage-change]").count() == 0  # the SKU's row: its total postage, no Change
+    page.locator('[data-sku-row="ROLLER"] [data-price-postage-change]').click()  # Change on the sub-row: a small window
+    assert page.locator(f"#postage-{roller.id}-1").is_visible()
+    page.locator(f"#postage-{roller.id}-1 [aria-label=Close]").click()
+    assert page.locator("[data-incomplete-note]").is_hidden()
+    page.locator(f'[name="cost-{roller.id}"]').fill("")
+    assert row.locator('[data-out="net"]').inner_text() == "–" and foot.locator('[data-out="net"]').inner_text() == "£0.00"
+    page.locator("[data-report-scroll]").evaluate("box => box.scrollIntoView({block: 'end'})")
+    box = page.locator("[data-report-scroll]").bounding_box()
+    assert box["height"] <= 800 and box["y"] >= 0 and box["y"] + box["height"] <= 801 and box["width"] <= 360  # fits the screen
+    assert page.evaluate("document.documentElement.scrollWidth") <= 360  # no page-wide sideways scroll
+    page.locator(f'[name="cost-{roller.id}"]').fill("5")
+    with page.expect_navigation():
+        page.locator("[data-save-report]").click()
+    assert "saved" in page.content() and page.locator(f'[name="cost-{roller.id}"]').input_value() == "5.00"
+
+
+def test_ebay_monthly_lines_up(browser_page, logged_in, db, configured):
+    """Values on a row share one baseline, sub-rows line up with their parent's columns, the
+    page doesn't scroll sideways (the table scrolls in its box), and profit colours live."""
+    from .test_ebay_postage import order, rug_1357, setup
+    from .test_ebay_reports import MONTH
+
+    a, rug, mat = setup(logged_in, db)
+    rug_1357(db, a)
+    order(db, a, 20, [("100", "RUG", 1, "25.00")])
+    page = browser_page
+    lines = """(row) => [...row.querySelectorAll(':scope > td[data-out]')].map((td) => {
+        const range = document.createRange(); range.selectNodeContents(td.querySelector('[data-signed]') || td.firstChild);
+        const r = range.getClientRects()[0]; return [td.dataset.out, Math.round(r.bottom), Math.round(td.getBoundingClientRect().right)]; })"""
+    for width in (1280, 360):
+        page.set_viewport_size({"width": width, "height": 900})
+        page.goto(f"http://localhost/reports/ebay/monthly?month={MONTH:%Y-%m}")
+        page.click('[data-sku-row="RUG"] [data-toggle-prices]')
+        assert page.evaluate("document.documentElement.scrollWidth") <= width
+        parent = page.locator('[data-sku-row="RUG"] [data-parent]').evaluate(lines)
+        assert len({bottom for _, bottom, _ in parent}) == 1, parent  # one baseline
+        for sub in page.locator('[data-sku-row="RUG"] [data-price-point]').all():
+            values = sub.evaluate(lines)
+            assert len({bottom for _, bottom, _ in values}) == 1, values
+            columns = {name: right for name, _, right in parent}
+            assert all(columns[name] == right for name, _, right in values if name in columns) and len(values) >= 13  # the same columns
+    # Live: a product cost that makes the £25.00 row profitable and the £13.57 rows lose money.
+    page.locator(f'[name="cost-{rug.id}"]').fill("12")
+    rows = page.locator('[data-sku-row="RUG"] [data-price-point]')
+    tones = [rows.nth(i).locator('[data-out="net"] [data-signed]').get_attribute("data-tone") for i in range(rows.count())]
+    assert tones[-1] == "up" and set(tones[:-1]) == {"down"}  # £25.00 (fewest units: last) makes money
+    assert "font-medium" not in (rows.nth(rows.count() - 1).locator('[data-out="net"]').inner_html())
+    assert page.locator('[data-sku-row="RUG"] [data-parent] [data-out="unit_cost"] [data-avg]').inner_text() == "average"
+
+
+def test_ebay_postage_change_keeps_typed_costs_and_comes_back_to_the_row(browser_page, logged_in, db, configured):
+    from .test_ebay_postage import order, rug_1357, setup
+    from .test_ebay_reports import MONTH
+
+    a, rug, mat = setup(logged_in, db)
+    rug_1357(db, a)
+    page = browser_page
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.goto(f"http://localhost/reports/ebay/monthly?month={MONTH:%Y-%m}")
+    page.locator(f'[name="cost-{rug.id}"]').fill("3.52")
+    page.click('[data-sku-row="RUG"] [data-toggle-prices]')
+    page.locator('[data-sku-row="RUG"] [data-price-postage-change]').nth(1).click()
+    dialog = page.locator(f"#postage-{rug.id}-2")
+    dialog.locator("select[name=rate_key]").select_option(label="Evri · Medium parcel · £4.50")
+    dialog.locator("button", has_text="Use this rate").click()
+    page.wait_for_url(f"**#sku-{rug.id}")
+    assert page.locator(f'[name="cost-{rug.id}"]').input_value() == "3.52"  # not cleared
+    sub = page.locator('[data-sku-row="RUG"] [data-price-point]').nth(1)
+    assert sub.is_visible() and sub.locator("[data-point-rate]").inner_text() == "£4.50"  # its sub-rows open, the new rate
+    assert sub.locator('[data-out="unit_cost"]').inner_text() != "–"  # worked out with the kept cost
+
+
+def test_ddp_carton_details_live_hints_and_problems_on_save(browser_page, logged_in, db, configured):
+    from .test_super_admin_ddp import ddp_order
+
+    order, orange, orange_fr = ddp_order(logged_in, db)
+    for d in order.ddp_destinations:  # saved before carton details were required
+        d.contents.clear()
+    order.ddp_carton_types.clear()
+    db.commit()
+    page = browser_page
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.goto(f"http://localhost/orders/{order.id}/edit")
+    rows = page.locator("[data-ddp-row]")
+    assert rows.first.locator("[data-ddp-units-block]").is_visible() and not rows.first.locator("[data-ddp-cartons]").is_visible()
+    page.locator("button", has_text="Save order").click()  # carton details are required
+    assert page.locator("#ddp-problems").is_visible() and page.url.endswith("/edit")
+    assert "Carton details: add the order's carton types" in page.locator("#ddp-problem-list").inner_text()
+    page.click("#add-ddp-type")  # carton details: the destinations now take cartons
+    t = page.locator("#ddp-types [data-type-row]").first
+    t.locator('[data-type="sku"]').select_option(str(orange.id))
+    for name, value in (("length", "50"), ("width", "40"), ("height", "30"), ("weight", "12"), ("cartons", "6"), ("upc", "10")):
+        t.locator(f'[data-type="{name}"]').fill(value)
+    assert rows.first.locator("[data-ddp-cartons]").is_visible() and not rows.first.locator("[data-ddp-units-block]").is_visible()
+    first = rows.first.locator("[data-ddp-content]").first
+    assert first.locator("[data-ddp-content-type]").input_value() != ""  # a new destination row starts with free cartons
+    first.locator("[data-ddp-content-cartons]").fill("4")
+    assert first.locator("[data-ddp-content-left]").inner_text() == "2 of 6 left"
+    assert "72.00" not in rows.first.locator("[data-ddp-totals]").inner_text() and "48.00 kg" in rows.first.locator("[data-ddp-totals]").inner_text()
+    # Once Save was tried, the list follows the typing: the carton details are there now.
+    assert "Carton details: add" not in page.locator("#ddp-problem-list").inner_text()
+    page.locator("button", has_text="Save order").click()
+    assert page.locator("#ddp-problems").is_visible()  # listed on Save, nothing sent
+    problems = page.locator("#ddp-problem-list").inner_text()
+    assert "BPB-2P-O: 60 of 100 units packed" in problems and page.url.endswith("/edit")
+
+
+def test_supplier_country_switches_the_agreement_fields(browser_page, logged_in, db):
+    page = browser_page
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.goto("http://localhost/suppliers/new")
+    label = lambda name: page.locator(f'[data-detail="{name}"]')  # noqa: E731
+    page.select_option("#country", "United Kingdom")
+    assert label("registered_name").is_visible() and label("vat_number").is_visible() and label("ntn").is_hidden()
+    assert label("registration_number").locator("[data-detail-label]").inner_text() == "Company registration number (CRN)"
+    page.fill("#registration_number", "123")
+    assert "8 characters" in label("registration_number").locator("[data-detail-warning]").inner_text()
+    page.select_option("#country", "Pakistan")
+    assert label("ntn").is_visible() and label("strn").is_visible() and label("registered_name").is_hidden()
+    assert label("registration_number").locator("[data-detail-label]").inner_text() == "SECP company registration number (CUIN)"
+    page.select_option("#country", "China")
+    assert "18" in label("registration_number").locator("[data-detail-warning]").inner_text()
+
+
+def test_payments_rows_line_up(browser_page, logged_in, db, configured):
+    """Deposit, Deposit paid on, Balance and Balance paid on: the same height and line, whatever
+    their notes say; the same for the fees row. At desktop and phone widths."""
+    from .test_orders import add_supplier, make_order
+    from .test_web import seed
+
+    orange, *_ = seed(db)
+    order = make_order(db, add_supplier(db), orange, 100)
+    page = browser_page
+    boxes = """(row) => [...document.querySelectorAll('[data-payments] [data-pay-field]' + row)].map((f) => {
+        const box = f.querySelector('input:not([type=hidden]), select, #balance-amount').closest('[data-date-field], .flex.h-10, .relative.h-10') || f.querySelector('select, input, #balance-amount');
+        const r = box.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height)]; })"""
+    for width in (1280, 390):
+        page.set_viewport_size({"width": width, "height": 900})
+        page.goto(f"http://localhost/orders/{order.id}/edit")
+        page.fill("#deposit_value", "30")
+        deposit_row = page.evaluate(boxes, '[data-pay-row="deposit"]')
+        assert len(deposit_row) == 4 and len({h for _, h in deposit_row}) == 1, deposit_row  # one height
+        if width == 1280:
+            assert len({t for t, _ in deposit_row}) == 1, deposit_row  # one line
+            fees = page.evaluate(boxes, ':not([data-pay-row])')[:4]
+            assert len({t for t, _ in fees}) == 1 and len({h for _, h in fees}) == 1, fees
+        assert page.evaluate("document.documentElement.scrollWidth") <= width
+
+
+def test_ebay_vat_switch_is_instant_from_a_ready_copy(browser_page, logged_in, db, configured):
+    """The other VAT view is fetched quietly once the page shows; choosing it swaps at once (no
+    new request), and switching back is instant too."""
+    from .test_ebay_reports import MONTH, shop
+
+    shop(logged_in, db)
+    page = browser_page
+    page.set_viewport_size({"width": 1280, "height": 900})
+    asked = []
+    page.on("request", lambda r: asked.append(r.url) if "/reports/ebay/monthly" in r.url else None)
+    page.goto(f"http://localhost/reports/ebay/monthly?month={MONTH:%Y-%m}&vat=inc")
+    page.wait_for_function("() => performance.getEntriesByType('resource').some(e => e.name.includes('vat=ex'))")
+    before = len(asked)
+    page.locator("label", has_text="Excluding VAT").click()
+    page.wait_for_url("**vat=ex**")
+    assert "Prices, fees, ads and postage exclude UK VAT" in page.locator("[data-results]").inner_text()
+    page.locator("label", has_text="Including VAT").click()
+    page.wait_for_url("**vat=inc**")
+    page.wait_for_timeout(200)
+    switched = [u for u in asked[before:] if "vat=" in u and "monthly?" in u]
+    assert all("vat=" in u for u in switched) and len([u for u in switched if u.endswith("vat=ex") or "vat=ex&" in u]) == 0  # no new request for it
+
+
+def test_product_cost_history_lines_up_with_its_destination_row(browser_page, logged_in, db):
+    """History rows use the destination row's columns: the date and references start where the
+    row's do, and USD / GBP sit exactly under the row's (and the header's), at desktop width."""
+    from .test_super_admin_ddp import ddp_order
+
+    ddp_order(logged_in, db)
+    page = browser_page
+    page.set_viewport_size({"width": 1100, "height": 900})
+    page.goto("http://localhost/products/cost")
+    page.locator("[data-toggle-history]").first.click()
+    row = page.locator("[data-destination-row]").first
+    left = lambda locator: round(locator.bounding_box()["x"])  # noqa: E731
+    right = lambda locator: round(locator.bounding_box()["x"] + locator.bounding_box()["width"])  # noqa: E731
+    entry = row.locator("[data-history-entry]").first
+    for column in ("[data-usd]", "[data-gbp]"):
+        assert right(entry.locator(column)) == right(row.locator(column).first)
+    head = page.locator("[data-currency-heads]").first
+    assert right(head) == right(row.locator("[data-gbp]").first)
+    assert left(entry.locator("a").first) > left(row.locator("[data-toggle-history]"))  # under the date column, not the label

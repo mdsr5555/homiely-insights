@@ -51,14 +51,14 @@ class CompanyForm:
     def __init__(
         self,
         legal_name: str = Form(""), trading_name: str = Form(""), company_number: str = Form(""),
-        vat_number: str = Form(""), address: str = Form(""), city: str = Form(""), postcode: str = Form(""),
+        vat_number: str = Form(""), eori_number: str = Form(""), address: str = Form(""), city: str = Form(""), postcode: str = Form(""),
         country: str = Form(""), email: str = Form(""), phone: str = Form(""), website: str = Form(""),
         signatory_name: str = Form(""), signatory_title: str = Form(""),
         vat_form: str = Form(""), vat_registered: str = Form(""), vat_rate_uk: str = Form("20"), vat_rate_fr: str = Form("20"),
     ):
         self.values = {
             "legal_name": legal_name, "trading_name": trading_name, "company_number": company_number,
-            "vat_number": vat_number, "address": address, "city": city, "postcode": postcode,
+            "vat_number": vat_number, "eori_number": eori_number, "address": address, "city": city, "postcode": postcode,
             "country": country, "email": email, "phone": phone, "website": website,
             "signatory_name": signatory_name, "signatory_title": signatory_title,
             "vat_form": vat_form, "vat_registered": vat_registered, "vat_rate_uk": vat_rate_uk, "vat_rate_fr": vat_rate_fr,

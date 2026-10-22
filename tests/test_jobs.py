@@ -346,3 +346,43 @@ def test_only_the_listings_report_can_change_an_asin(db, monkeypatch):
     db.expire_all()
     assert _sku(db, "BPB-2P-O").asin == "B0CHILD001"  # inventory can't move it to another ASIN
     assert _sku(db, "NEW-SKU").asin == "B0NEW00001"  # but fills it in when missing
+
+
+def test_the_one_off_sync_says_each_step_and_amazon_reports_say_they_are_still_waiting(monkeypatch, caplog):
+    """`python -m worker.main --once` can wait minutes for Amazon: it logs each step (and how
+    long it took), and a report being prepared says "still waiting" about every minute."""
+    import logging
+    from types import SimpleNamespace
+
+    from app.services import amazon
+    from worker import main
+
+    for _, job in main.ONCE_STEPS:
+        monkeypatch.setattr(main.jobs, job, lambda job=job: job != "sync_sales")
+    caplog.set_level(logging.INFO)
+    assert main.run_once() is False
+    lines = [r.getMessage() for r in caplog.records]
+    assert lines[0] == "Step 1 of 4: listings…" and "Step 2 of 4: stock done (0 s)" in lines
+    assert "Step 3 of 4: sales FAILED (see above) (0 s)" in lines and lines[-1] == "One-off sync finished: some steps failed"
+
+    statuses = iter(["IN_QUEUE"] * 4 + ["IN_PROGRESS"] * 4 + ["CANCELLED"])
+
+    class FakeReports:
+        def __init__(self, **kwargs):
+            pass
+
+        def create_report(self, **params):
+            return SimpleNamespace(payload={"reportId": "R1"})
+
+        def get_report(self, report_id):
+            return SimpleNamespace(payload={"processingStatus": next(statuses)})
+
+    monkeypatch.setattr(amazon, "Reports", FakeReports)
+    monkeypatch.setattr(amazon, "_credentials", lambda: {})
+    caplog.clear()
+    assert amazon.fetch_report("UK", "GET_X", empty_if_cancelled=True, sleep=lambda s: None) == ""
+    lines = [r.getMessage() for r in caplog.records]
+    assert lines[0] == "Amazon UK: GET_X requested, waiting for Amazon to prepare it…"
+    waiting = [line for line in lines if "still waiting" in line]
+    assert waiting and all("GET_X" in line and "it gives up after 30" in line for line in waiting)
+    assert len(waiting) == 8 * amazon.REPORT_POLL_SECONDS // 60  # about one a minute

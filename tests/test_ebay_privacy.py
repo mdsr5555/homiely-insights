@@ -103,18 +103,42 @@ def test_ebay_tables_have_only_reviewed_columns():
         "ebay_configuration": {"id", "credentials", "updated_at"},
         "ebay_accounts": {"id", "seller_id", "developer_key_hash", "seller_name", "display_name", "marketplace", "environment",
                           "status", "tokens", "token_expires", "scopes", "created_at", "updated_at", "listings_synced_at",
-                          "sales_synced_at", "coverage_start", "coverage_end"},  # our own seller account
+                          "sales_synced_at", "coverage_start", "coverage_end", "finances_through", "finances_synced_at"},  # our own seller account
         "ebay_listings": {"id", "account_id", "item_id", "sku", "title", "status", "marketplace", "created_at", "updated_at",
-                          "synced_at"},
+                          "synced_at", "image_url"},  # image_url: the listing's own gallery picture
         "ebay_listing_variations": {"id", "listing_id", "identity", "legacy_variation_id", "mapping_conflicts", "sku",
                                     "attributes", "active"},
         "ebay_product_mappings": {"id", "variation_id", "product_id", "status", "updated_by", "created_at", "updated_at"},
         "ebay_orders": {"id", "account_id", "order_id", "order_date", "status", "cancellation_status", "updated_at"},
         "ebay_order_lines": {"id", "order_id", "line_id", "marketplace", "variation_id", "quantity", "cancelled", "refunded",
-                             "net", "price", "currency", "ambiguous", "evidence_signature", "reconciled_signature", "synced_at"},
+                             "net", "price", "discount", "currency", "ambiguous", "evidence_signature", "reconciled_signature", "synced_at"},
+        # Promoted Listings (Marketing API): campaign settings, eBay's report lines (eBay's IDs and
+        # amounts: no buyer details exist in them), each month's read status, and the call log.
+        "ebay_ad_campaigns": {"id", "account_id", "campaign_ref", "name", "funding_model", "status", "marketplace",
+                              "bid_percentage", "daily_budget", "budget_currency", "start_date", "end_date", "fetched_at"},
+        "ebay_ad_months": {"id", "account_id", "month", "status", "final", "fetched_at", "cps_source", "cps_total", "cpc_total",
+                           "pending_tasks", "error"},
+        "ebay_ad_spend": {"id", "account_id", "month", "funding_model", "campaign_ref", "listing_ref", "transaction_ref", "sale_type",
+                          "ad_fee", "sale_amount", "quantity", "clicks", "impressions"},
+        "ebay_api_calls": {"id", "api", "called_at"},
+        # A price row's postage change (a product, a month, a price paid, a rate, who and when).
+        "ebay_price_postage": {"id", "product_id", "month", "price", "rate_key", "created_by", "created_at"},
+        # A saved Monthly report: the month, the costs and postage typed in, totals and who saved it.
+        "ebay_saved_reports": {"id", "month", "vat", "data", "totals", "saved_by", "saved_at"},
         "ebay_sync_runs": {"id", "account_id", "kind", "status", "started_at", "finished_at", "records", "error",
                            "checkpoint", "summary"},
         "ebay_identity_archives": {"id", "canonical_id", "snapshot", "created_at"},
+        # eBay reports: fee amounts and eBay's own references (Finances API), our own settings.
+        "ebay_line_fees": {"id", "account_id", "order_ref", "line_ref", "transaction_date", "final_value_fee", "ad_fee",
+                           "currency", "fee_types", "fetched_at"},
+        "ebay_ad_charges": {"id", "account_id", "transaction_ref", "charge_date", "amount", "currency", "fee_type", "item_id",
+                            "fetched_at"},
+        "ebay_postage_rates": {"id", "rate_key", "carrier", "service", "parcel_size", "min_weight_kg", "max_weight_kg", "max_length_cm",
+                               "max_width_cm", "max_height_cm", "price", "includes_vat", "active", "effective_from",
+                               "created_by", "created_at"},
+        "ebay_fee_settings": {"id", "fee_percent", "effective_from", "created_by", "created_at"},
+        "ebay_product_postage": {"id", "product_id", "rate_key", "effective_from", "created_by", "created_at"},
+        "ebay_product_costs": {"id", "product_id", "unit_cost_gbp", "effective_from", "created_by", "created_at"},
     }
     actual = {t.name: {c.name for c in t.columns} for t in Base.metadata.sorted_tables if t.name.startswith("ebay_")}
     assert actual == reviewed

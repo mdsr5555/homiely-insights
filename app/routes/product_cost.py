@@ -34,6 +34,7 @@ def product_cost(request: Request, q: str = "", destination: str = "", db: Sessi
     return templates.TemplateResponse(request, "product_cost.html", {
         "groups": groups, "destinations": SHIPMENT_DESTINATIONS, "v": {"q": q, "destination": destination},
         "rate": landed_cost.today_rate(db), "card_fee": landed_cost.CARD_FEE_PERCENT,
+        "fx": landed_cost.TodayFx.load(db), "cost_money": landed_cost.money,
     })
 
 

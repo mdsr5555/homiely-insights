@@ -1,0 +1,446 @@
+{
+ "data": {
+  "currency": "USD",
+  "effective_date": "05 September 2026",
+  "figures": {
+   "balance": "1170.00",
+   "deposit": "1170.00",
+   "goods": "2340.00",
+   "labelling": "0",
+   "line_totals": [
+    "1560.00",
+    "780.00"
+   ],
+   "misc": "0",
+   "platform": "0",
+   "sample": null,
+   "total": "2340.00",
+   "vat": "0"
+  },
+  "number": "PO-2026-001",
+  "sections": [
+   {
+    "blocks": [
+     {
+      "bullets": [],
+      "intro": [],
+      "pairs": [
+       [
+        "Business name",
+        "Henan Jinhong Trading Co., Ltd."
+       ],
+       [
+        "Address",
+        "No. 98 Xuesong Road, High-tech Zone, Zhengzhou, China"
+       ],
+       [
+        "USCC (business registration number)",
+        "91410100MA9F1A2B3C"
+       ]
+      ],
+      "subheading": "",
+      "table": null,
+      "title": "Supplier"
+     },
+     {
+      "bullets": [],
+      "intro": [],
+      "pairs": [
+       [
+        "Business name",
+        "Shopping Centre Limited (trading as Homiely)"
+       ],
+       [
+        "Registered address",
+        "16 Robert Road, Coventry, CV7 9GU, United Kingdom"
+       ],
+       [
+        "Company number",
+        "15760287"
+       ]
+      ],
+      "subheading": "",
+      "table": null,
+      "title": "Buyer"
+     },
+     {
+      "bullets": [],
+      "intro": [],
+      "pairs": [
+       [
+        "Name",
+        "To be advised by the Buyer in writing"
+       ],
+       [
+        "Address",
+        "To be advised by the Buyer in writing"
+       ],
+       [
+        "Contact",
+        "To be advised by the Buyer in writing"
+       ]
+      ],
+      "subheading": "",
+      "table": null,
+      "title": "Freight forwarder"
+     }
+    ],
+    "intro": "This Supplier Agreement (No. PO-2026-001) is made on 05 September 2026 between the Supplier and the Buyer below (together the \"Parties\").",
+    "layout": "parties",
+    "title": "Parties"
+   },
+   {
+    "blocks": [
+     {
+      "bullets": [],
+      "intro": [],
+      "pairs": [],
+      "subheading": "",
+      "table": {
+       "header": [
+        "SKU",
+        "Product",
+        "Colour",
+        "Size",
+        "Material",
+        "Quantity"
+       ],
+       "rows": [
+        [
+         "BPB-2P-O",
+         "10\" Single Oval Bread Basket",
+         "Beige / Light Brown",
+         "26 × 15 × 9 cm",
+         "Rattan",
+         "600 units"
+        ],
+        [
+         "BPB-4P-OO",
+         "Set of 2, 10\" Oval Bread Baskets",
+         "Beige / Light Brown",
+         "26 × 15 × 9 cm",
+         "Rattan",
+         "150 sets × 2 = 300 pieces"
+        ]
+       ],
+       "total": null,
+       "widths": [
+        16,
+        24,
+        14,
+        14,
+        14,
+        18
+       ]
+      },
+      "title": "Products"
+     },
+     {
+      "bullets": [
+       "Homiely logo printing on the linen cover of each basket"
+      ],
+      "intro": [],
+      "pairs": [],
+      "subheading": "",
+      "table": null,
+      "title": "Customisation requirements"
+     }
+    ],
+    "intro": "",
+    "layout": "",
+    "title": "Product details"
+   },
+   {
+    "blocks": [
+     {
+      "bullets": [],
+      "intro": [],
+      "pairs": [],
+      "subheading": "",
+      "table": {
+       "header": [
+        "SKU",
+        "Item",
+        "Quantity",
+        "Unit price",
+        "Amount"
+       ],
+       "rows": [
+        [
+         "BPB-2P-O",
+         "10\" Single Oval Bread Basket",
+         "600",
+         "USD 2.60",
+         "USD 1,560.00"
+        ],
+        [
+         "BPB-4P-OO",
+         "Set of 2, 10\" Oval Bread Baskets",
+         "150",
+         "USD 5.20",
+         "USD 780.00"
+        ],
+        [
+         "",
+         "Sample cost",
+         "",
+         "",
+         "N/A"
+        ]
+       ],
+       "total": [
+        "",
+        "Order total",
+        "",
+        "",
+        "USD 2,340.00"
+       ],
+       "widths": [
+        16,
+        34,
+        12,
+        18,
+        20
+       ]
+      },
+      "title": "Prices"
+     },
+     {
+      "bullets": [
+       "50% deposit (USD 1,170.00) payable on signing this Agreement; balance (USD 1,170.00) payable before shipment.",
+       "All amounts are in USD."
+      ],
+      "intro": [],
+      "pairs": [],
+      "subheading": "",
+      "table": null,
+      "title": "Payment terms"
+     }
+    ],
+    "intro": "",
+    "layout": "",
+    "title": "Pricing and payment"
+   },
+   {
+    "blocks": [
+     {
+      "bullets": [
+       "8 days from receipt of the deposit."
+      ],
+      "intro": [],
+      "pairs": [],
+      "subheading": "",
+      "table": null,
+      "title": "Production lead time"
+     },
+     {
+      "bullets": [
+       "EXW (Incoterms® 2020) – Zhengzhou, China, with the Supplier delivering the goods free of charge to the Buyer's nominated freight forwarder in China (to be advised by the Buyer in writing) within 2-3 business days of the goods being ready. From delivery to the forwarder, the Buyer is responsible for export, freight, insurance and import."
+      ],
+      "intro": [],
+      "pairs": [],
+      "subheading": "",
+      "table": null,
+      "title": "Shipping terms"
+     },
+     {
+      "bullets": [
+       "The Buyer's freight forwarder in China: to be advised by the Buyer in writing."
+      ],
+      "intro": [],
+      "pairs": [],
+      "subheading": "",
+      "table": null,
+      "title": "Delivery address"
+     }
+    ],
+    "intro": "",
+    "layout": "",
+    "title": "Manufacturing and delivery"
+   },
+   {
+    "blocks": [
+     {
+      "bullets": [
+       "Each unit is packed in one OPP bag."
+      ],
+      "intro": [],
+      "pairs": [],
+      "subheading": "",
+      "table": null,
+      "title": "Packaging"
+     },
+     {
+      "bullets": [
+       "No side of a carton shall be longer than 60 cm.",
+       "If a carton weighs more than 15 kg, affix a \"Heavy Package\" label to five sides (the four sides and the top).",
+       "Each carton holds one SKU only and is marked with the SKU, the quantity and the carton number."
+      ],
+      "intro": [],
+      "pairs": [],
+      "subheading": "",
+      "table": {
+       "header": [
+        "SKU",
+        "Units per carton",
+        "Carton size (cm)",
+        "Gross weight (kg)",
+        "Cartons"
+       ],
+       "rows": [
+        [
+         "BPB-2P-O",
+         "60",
+         "52 × 52 × 52",
+         "13.00",
+         "10"
+        ],
+        [
+         "BPB-4P-OO",
+         "30",
+         "52 × 52 × 52",
+         "13.00",
+         "5"
+        ]
+       ],
+       "total": null,
+       "widths": [
+        20,
+        18,
+        26,
+        18,
+        18
+       ]
+      },
+      "title": "Cartons"
+     },
+     {
+      "bullets": [
+       "The Buyer's barcode labels are affixed to every sellable unit:",
+       "Affix the BPB-2P-O barcode (GTIN 5065025105098) to each of the 600 units of 10\" Single Oval Bread Basket.",
+       "Affix the BPB-4P-OO barcode (GTIN 5065025105081) to each of the 150 sets of Set of 2, 10\" Oval Bread Baskets (one label per set)."
+      ],
+      "intro": [],
+      "pairs": [],
+      "subheading": "",
+      "table": null,
+      "title": "Labelling"
+     }
+    ],
+    "intro": "",
+    "layout": "",
+    "title": "Packaging and labelling"
+   },
+   {
+    "blocks": [
+     {
+      "bullets": [
+       "The prices in this Agreement are valid for the confirmed order quantity unless both Parties agree otherwise in writing.",
+       "Any change to the product specifications, materials, packaging, labelling, quantity or other requirements after the order is confirmed may lead to a price adjustment, which must be agreed in writing by both Parties.",
+       "The Supplier shall tell the Buyer of anything that may affect the price before making any change.",
+       "No price adjustment is effective unless approved in writing by both Parties.",
+       "Any discount, rebate or special pricing agreed between the Parties shall be recorded in writing and forms part of this Agreement."
+      ],
+      "intro": [],
+      "pairs": [],
+      "subheading": "",
+      "table": null,
+      "title": "Pricing and adjustments"
+     },
+     {
+      "bullets": [
+       "EXW (Incoterms® 2020) – Zhengzhou, China, with the Supplier delivering the goods free of charge to the Buyer's nominated freight forwarder in China (to be advised by the Buyer in writing) within 2-3 business days of the goods being ready. From delivery to the forwarder, the Buyer is responsible for export, freight, insurance and import."
+      ],
+      "intro": [],
+      "pairs": [],
+      "subheading": "",
+      "table": null,
+      "title": "Shipping responsibilities"
+     },
+     {
+      "bullets": [
+       "The goods must meet the agreed specifications, including material, size, colour and finish.",
+       "The Buyer may inspect the goods, itself or through a third party, before shipment.",
+       "The Supplier warrants that all goods supplied under this Agreement conform to the agreed specifications and are free from material defects at the time of shipment."
+      ],
+      "intro": [],
+      "pairs": [],
+      "subheading": "",
+      "table": null,
+      "title": "Quality control and inspection"
+     },
+     {
+      "bullets": [
+       "If defective or non-conforming units are found, the Supplier shall, at the Buyer's choice, replace them at its own cost or refund their price."
+      ],
+      "intro": [],
+      "pairs": [],
+      "subheading": "",
+      "table": null,
+      "title": "Defects"
+     },
+     {
+      "bullets": [
+       "This Agreement remains in effect until both Parties have fulfilled all their obligations.",
+       "The Parties shall try to resolve any dispute amicably. A dispute not resolved within 30 days shall be settled by arbitration."
+      ],
+      "intro": [],
+      "pairs": [],
+      "subheading": "",
+      "table": null,
+      "title": "Dispute resolution"
+     },
+     {
+      "bullets": [
+       "Any amendment to this Agreement must be in writing and signed by both Parties."
+      ],
+      "intro": [],
+      "pairs": [],
+      "subheading": "",
+      "table": null,
+      "title": "Amendments"
+     },
+     {
+      "bullets": [
+       "This Agreement is governed by the laws of England and Wales."
+      ],
+      "intro": [],
+      "pairs": [],
+      "subheading": "",
+      "table": null,
+      "title": "Governing law"
+     }
+    ],
+    "intro": "",
+    "layout": "",
+    "title": "General terms and conditions"
+   },
+   {
+    "blocks": [],
+    "intro": "IN WITNESS WHEREOF, the Parties have signed this Agreement on the date first written above.",
+    "layout": "signatures",
+    "title": "Signatures"
+   }
+  ],
+  "signatories": [
+   {
+    "company": "Shopping Centre Limited",
+    "name": "Sam Owner",
+    "party": "Buyer",
+    "title": "Director"
+   },
+   {
+    "company": "Henan Jinhong Trading Co., Ltd.",
+    "name": "Jet Gu",
+    "party": "Supplier",
+    "title": "Sales Manager"
+   }
+  ],
+  "subtitle": "",
+  "terms_version": 0,
+  "title": "Supplier Agreement"
+ },
+ "docx": "<?xml version='1.0' encoding='UTF-8' standalone='yes'?>\n<w:document xmlns:wpc=\"http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas\" xmlns:mo=\"http://schemas.microsoft.com/office/mac/office/2008/main\" xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\" xmlns:mv=\"urn:schemas-microsoft-com:mac:vml\" xmlns:o=\"urn:schemas-microsoft-com:office:office\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\" xmlns:v=\"urn:schemas-microsoft-com:vml\" xmlns:wp14=\"http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" xmlns:w10=\"urn:schemas-microsoft-com:office:word\" xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:w14=\"http://schemas.microsoft.com/office/word/2010/wordml\" xmlns:wpg=\"http://schemas.microsoft.com/office/word/2010/wordprocessingGroup\" xmlns:wpi=\"http://schemas.microsoft.com/office/word/2010/wordprocessingInk\" xmlns:wne=\"http://schemas.microsoft.com/office/word/2006/wordml\" xmlns:wps=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\" mc:Ignorable=\"w14 wp14\"><w:body><w:tbl><w:tblPr><w:tblW w:type=\"auto\" w:w=\"0\"/><w:tblLook w:firstColumn=\"1\" w:firstRow=\"1\" w:lastColumn=\"0\" w:lastRow=\"0\" w:noHBand=\"0\" w:noVBand=\"1\" w:val=\"04A0\"/><w:tblBorders><w:top w:val=\"nil\"/><w:left w:val=\"nil\"/><w:bottom w:val=\"nil\"/><w:right w:val=\"nil\"/><w:insideH w:val=\"nil\"/><w:insideV w:val=\"nil\"/></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w=\"4933\"/><w:gridCol w:w=\"4933\"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"6905\"/><w:shd w:val=\"clear\" w:fill=\"F1F5F9\"/><w:tcBorders><w:left w:val=\"single\" w:sz=\"36\" w:color=\"047857\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"Title\"/></w:pPr><w:r><w:rPr/><w:t>Supplier Agreement</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"2959\"/><w:shd w:val=\"clear\" w:fill=\"F1F5F9\"/></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val=\"20\"/></w:rPr><w:t>Agreement No. PO-2026-001</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementSmall\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr/><w:t>Effective date 05 September 2026</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p/><w:p><w:pPr><w:pStyle w:val=\"AgreementSmall\"/></w:pPr><w:r><w:t>1. Parties</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementSmall\"/></w:pPr><w:r><w:t>2. Product details</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementSmall\"/></w:pPr><w:r><w:t>3. Pricing and payment</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementSmall\"/></w:pPr><w:r><w:t>4. Manufacturing and delivery</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementSmall\"/></w:pPr><w:r><w:t>5. Packaging and labelling</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementSmall\"/></w:pPr><w:r><w:t>6. General terms and conditions</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementSmall\"/></w:pPr><w:r><w:t>7. Signatures</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:rPr><w:color w:val=\"0F172A\"/></w:rPr><w:t>1. Parties</w:t></w:r></w:p><w:p><w:pPr/><w:r><w:t>This Supplier Agreement (No. PO-2026-001) is made on 05 September 2026 between the Supplier and the Buyer below (together the \"Parties\").</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblW w:type=\"auto\" w:w=\"0\"/><w:tblLook w:firstColumn=\"1\" w:firstRow=\"1\" w:lastColumn=\"0\" w:lastRow=\"0\" w:noHBand=\"0\" w:noVBand=\"1\" w:val=\"04A0\"/><w:tblBorders><w:top w:val=\"nil\"/><w:left w:val=\"nil\"/><w:bottom w:val=\"nil\"/><w:right w:val=\"nil\"/><w:insideH w:val=\"nil\"/><w:insideV w:val=\"nil\"/></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w=\"4933\"/><w:gridCol w:w=\"4933\"/></w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"4932\"/><w:tcBorders><w:top w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/><w:left w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/><w:bottom w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/><w:right w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementRole\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>Supplier</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:keepNext/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val=\"20\"/></w:rPr><w:t>Henan Jinhong Trading Co., Ltd.</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementSmall\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>Address</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>No. 98 Xuesong Road, High-tech Zone, Zhengzhou, China</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementSmall\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>USCC (business registration number)</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>91410100MA9F1A2B3C</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"4932\"/><w:tcBorders><w:top w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/><w:left w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/><w:bottom w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/><w:right w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementRole\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>Buyer</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:keepNext/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val=\"20\"/></w:rPr><w:t>Shopping Centre Limited (trading as Homiely)</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementSmall\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>Registered address</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>16 Robert Road, Coventry, CV7 9GU, United Kingdom</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementSmall\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>Company number</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>15760287</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"4932\"/><w:tcBorders><w:top w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/><w:left w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/><w:bottom w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/><w:right w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementRole\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>Freight forwarder</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:keepNext/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val=\"20\"/></w:rPr><w:t>To be advised by the Buyer in writing</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementSmall\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>Address</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>To be advised by the Buyer in writing</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementSmall\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>Contact</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>To be advised by the Buyer in writing</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"4932\"/></w:tcPr><w:p/></w:tc></w:tr></w:tbl><w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:rPr><w:color w:val=\"0F172A\"/></w:rPr><w:t>2. Product details</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr><w:r><w:t>2.1 Products</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblW w:type=\"auto\" w:w=\"0\"/><w:jc w:val=\"center\"/><w:tblLook w:firstColumn=\"1\" w:firstRow=\"1\" w:lastColumn=\"0\" w:lastRow=\"0\" w:noHBand=\"0\" w:noVBand=\"1\" w:val=\"04A0\"/><w:tblBorders><w:top w:val=\"nil\"/><w:left w:val=\"nil\"/><w:bottom w:val=\"nil\"/><w:right w:val=\"nil\"/><w:insideH w:val=\"nil\"/><w:insideV w:val=\"nil\"/></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w=\"1644\"/><w:gridCol w:w=\"1644\"/><w:gridCol w:w=\"1644\"/><w:gridCol w:w=\"1644\"/><w:gridCol w:w=\"1644\"/><w:gridCol w:w=\"1644\"/></w:tblGrid><w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1578\"/><w:shd w:val=\"clear\" w:fill=\"F1F5F9\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>SKU</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"2367\"/><w:shd w:val=\"clear\" w:fill=\"F1F5F9\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Product</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1381\"/><w:shd w:val=\"clear\" w:fill=\"F1F5F9\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Colour</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1381\"/><w:shd w:val=\"clear\" w:fill=\"F1F5F9\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Size</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1381\"/><w:shd w:val=\"clear\" w:fill=\"F1F5F9\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Material</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1776\"/><w:shd w:val=\"clear\" w:fill=\"F1F5F9\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Quantity</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1578\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr/><w:t>BPB-2P-O</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"2367\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr/><w:t>10\" Single Oval Bread Basket</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1381\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr/><w:t>Beige / Light Brown</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1381\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr/><w:t>26 × 15 × 9 cm</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1381\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr/><w:t>Rattan</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1776\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr/><w:t>600 units</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1578\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr/><w:t>BPB-4P-OO</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"2367\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr/><w:t>Set of 2, 10\" Oval Bread Baskets</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1381\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr/><w:t>Beige / Light Brown</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1381\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr/><w:t>26 × 15 × 9 cm</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1381\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr/><w:t>Rattan</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1776\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr/><w:t>150 sets × 2 = 300 pieces</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:pPr><w:spacing w:after=\"40\"/></w:pPr></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr><w:r><w:t>2.2 Customisation requirements</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t>Homiely logo printing on the linen cover of each basket</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:rPr><w:color w:val=\"0F172A\"/></w:rPr><w:t>3. Pricing and payment</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr><w:r><w:t>3.1 Prices</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblW w:type=\"auto\" w:w=\"0\"/><w:jc w:val=\"center\"/><w:tblLook w:firstColumn=\"1\" w:firstRow=\"1\" w:lastColumn=\"0\" w:lastRow=\"0\" w:noHBand=\"0\" w:noVBand=\"1\" w:val=\"04A0\"/><w:tblBorders><w:top w:val=\"nil\"/><w:left w:val=\"nil\"/><w:bottom w:val=\"nil\"/><w:right w:val=\"nil\"/><w:insideH w:val=\"nil\"/><w:insideV w:val=\"nil\"/></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w=\"1973\"/><w:gridCol w:w=\"1973\"/><w:gridCol w:w=\"1973\"/><w:gridCol w:w=\"1973\"/><w:gridCol w:w=\"1973\"/></w:tblGrid><w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1578\"/><w:shd w:val=\"clear\" w:fill=\"F1F5F9\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>SKU</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"3354\"/><w:shd w:val=\"clear\" w:fill=\"F1F5F9\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Item</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1184\"/><w:shd w:val=\"clear\" w:fill=\"F1F5F9\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Quantity</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1776\"/><w:shd w:val=\"clear\" w:fill=\"F1F5F9\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Unit price</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1973\"/><w:shd w:val=\"clear\" w:fill=\"F1F5F9\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Amount</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1578\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr/><w:t>BPB-2P-O</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"3354\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr/><w:t>10\" Single Oval Bread Basket</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1184\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr/><w:t>600</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1776\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr/><w:t>USD 2.60</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1973\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr/><w:t>USD 1,560.00</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1578\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr/><w:t>BPB-4P-OO</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"3354\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr/><w:t>Set of 2, 10\" Oval Bread Baskets</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1184\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr/><w:t>150</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1776\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr/><w:t>USD 5.20</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1973\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr/><w:t>USD 780.00</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1578\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr/></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"3354\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr/><w:t>Sample cost</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1184\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr/></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1776\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr/></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1973\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr/><w:t>N/A</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1578\"/><w:shd w:val=\"clear\" w:fill=\"F8FAFC\"/><w:tcBorders><w:top w:val=\"single\" w:sz=\"8\" w:color=\"94A3B8\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr><w:b/></w:rPr></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"3354\"/><w:shd w:val=\"clear\" w:fill=\"F8FAFC\"/><w:tcBorders><w:top w:val=\"single\" w:sz=\"8\" w:color=\"94A3B8\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Order total</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1184\"/><w:shd w:val=\"clear\" w:fill=\"F8FAFC\"/><w:tcBorders><w:top w:val=\"single\" w:sz=\"8\" w:color=\"94A3B8\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr><w:b/></w:rPr></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1776\"/><w:shd w:val=\"clear\" w:fill=\"F8FAFC\"/><w:tcBorders><w:top w:val=\"single\" w:sz=\"8\" w:color=\"94A3B8\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr><w:b/></w:rPr></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1973\"/><w:shd w:val=\"clear\" w:fill=\"F8FAFC\"/><w:tcBorders><w:top w:val=\"single\" w:sz=\"8\" w:color=\"94A3B8\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>USD 2,340.00</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:pPr><w:spacing w:after=\"40\"/></w:pPr></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr><w:r><w:t>3.2 Payment terms</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t>50% deposit (USD 1,170.00) payable on signing this Agreement; balance (USD 1,170.00) payable before shipment.</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t>All amounts are in USD.</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:rPr><w:color w:val=\"0F172A\"/></w:rPr><w:t>4. Manufacturing and delivery</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr><w:r><w:t>4.1 Production lead time</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t>8 days from receipt of the deposit.</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr><w:r><w:t>4.2 Shipping terms</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t>EXW (Incoterms® 2020) – Zhengzhou, China, with the Supplier delivering the goods free of charge to the Buyer's nominated freight forwarder in China (to be advised by the Buyer in writing) within 2-3 business days of the goods being ready. From delivery to the forwarder, the Buyer is responsible for export, freight, insurance and import.</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr><w:r><w:t>4.3 Delivery address</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t>The Buyer's freight forwarder in China: to be advised by the Buyer in writing.</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:rPr><w:color w:val=\"0F172A\"/></w:rPr><w:t>5. Packaging and labelling</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr><w:r><w:t>5.1 Packaging</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t>Each unit is packed in one OPP bag.</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr><w:r><w:t>5.2 Cartons</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblW w:type=\"auto\" w:w=\"0\"/><w:jc w:val=\"center\"/><w:tblLook w:firstColumn=\"1\" w:firstRow=\"1\" w:lastColumn=\"0\" w:lastRow=\"0\" w:noHBand=\"0\" w:noVBand=\"1\" w:val=\"04A0\"/><w:tblBorders><w:top w:val=\"nil\"/><w:left w:val=\"nil\"/><w:bottom w:val=\"nil\"/><w:right w:val=\"nil\"/><w:insideH w:val=\"nil\"/><w:insideV w:val=\"nil\"/></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w=\"1973\"/><w:gridCol w:w=\"1973\"/><w:gridCol w:w=\"1973\"/><w:gridCol w:w=\"1973\"/><w:gridCol w:w=\"1973\"/></w:tblGrid><w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1973\"/><w:shd w:val=\"clear\" w:fill=\"F1F5F9\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>SKU</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1776\"/><w:shd w:val=\"clear\" w:fill=\"F1F5F9\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Units per carton</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"2565\"/><w:shd w:val=\"clear\" w:fill=\"F1F5F9\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Carton size (cm)</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1776\"/><w:shd w:val=\"clear\" w:fill=\"F1F5F9\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Gross weight (kg)</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1776\"/><w:shd w:val=\"clear\" w:fill=\"F1F5F9\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Cartons</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1973\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr/><w:t>BPB-2P-O</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1776\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr/><w:t>60</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"2565\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr/><w:t>52 × 52 × 52</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1776\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr/><w:t>13.00</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1776\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr/><w:t>10</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1973\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr/><w:t>BPB-4P-OO</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1776\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr/><w:t>30</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"2565\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/></w:pPr><w:r><w:rPr/><w:t>52 × 52 × 52</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1776\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr/><w:t>13.00</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"1776\"/><w:tcBorders><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"E2E8F0\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr/><w:t>5</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:pPr><w:spacing w:after=\"40\"/></w:pPr></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t>No side of a carton shall be longer than 60 cm.</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t>If a carton weighs more than 15 kg, affix a \"Heavy Package\" label to five sides (the four sides and the top).</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t>Each carton holds one SKU only and is marked with the SKU, the quantity and the carton number.</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr><w:r><w:t>5.3 Labelling</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t>The Buyer's barcode labels are affixed to every sellable unit:</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t>Affix the BPB-2P-O barcode (GTIN 5065025105098) to each of the 600 units of 10\" Single Oval Bread Basket.</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t>Affix the BPB-4P-OO barcode (GTIN 5065025105081) to each of the 150 sets of Set of 2, 10\" Oval Bread Baskets (one label per set).</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:rPr><w:color w:val=\"0F172A\"/></w:rPr><w:t>6. General terms and conditions</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr><w:r><w:t>6.1 Pricing and adjustments</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t>The prices in this Agreement are valid for the confirmed order quantity unless both Parties agree otherwise in writing.</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t>Any change to the product specifications, materials, packaging, labelling, quantity or other requirements after the order is confirmed may lead to a price adjustment, which must be agreed in writing by both Parties.</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t>The Supplier shall tell the Buyer of anything that may affect the price before making any change.</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t>No price adjustment is effective unless approved in writing by both Parties.</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t>Any discount, rebate or special pricing agreed between the Parties shall be recorded in writing and forms part of this Agreement.</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr><w:r><w:t>6.2 Shipping responsibilities</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t>EXW (Incoterms® 2020) – Zhengzhou, China, with the Supplier delivering the goods free of charge to the Buyer's nominated freight forwarder in China (to be advised by the Buyer in writing) within 2-3 business days of the goods being ready. From delivery to the forwarder, the Buyer is responsible for export, freight, insurance and import.</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr><w:r><w:t>6.3 Quality control and inspection</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t>The goods must meet the agreed specifications, including material, size, colour and finish.</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t>The Buyer may inspect the goods, itself or through a third party, before shipment.</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t>The Supplier warrants that all goods supplied under this Agreement conform to the agreed specifications and are free from material defects at the time of shipment.</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr><w:r><w:t>6.4 Defects</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t>If defective or non-conforming units are found, the Supplier shall, at the Buyer's choice, replace them at its own cost or refund their price.</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr><w:r><w:t>6.5 Dispute resolution</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t>This Agreement remains in effect until both Parties have fulfilled all their obligations.</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t>The Parties shall try to resolve any dispute amicably. A dispute not resolved within 30 days shall be settled by arbitration.</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr><w:r><w:t>6.6 Amendments</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t>Any amendment to this Agreement must be in writing and signed by both Parties.</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr><w:r><w:t>6.7 Governing law</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t>This Agreement is governed by the laws of England and Wales.</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:rPr><w:color w:val=\"0F172A\"/></w:rPr><w:t>7. Signatures</w:t></w:r></w:p><w:p><w:pPr><w:keepNext/></w:pPr><w:r><w:t>IN WITNESS WHEREOF, the Parties have signed this Agreement on the date first written above.</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblW w:type=\"auto\" w:w=\"0\"/><w:tblLook w:firstColumn=\"1\" w:firstRow=\"1\" w:lastColumn=\"0\" w:lastRow=\"0\" w:noHBand=\"0\" w:noVBand=\"1\" w:val=\"04A0\"/><w:tblBorders><w:top w:val=\"nil\"/><w:left w:val=\"nil\"/><w:bottom w:val=\"nil\"/><w:right w:val=\"nil\"/><w:insideH w:val=\"nil\"/><w:insideV w:val=\"nil\"/></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w=\"4933\"/><w:gridCol w:w=\"4933\"/></w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"4932\"/><w:tcBorders><w:top w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/><w:left w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/><w:bottom w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/><w:right w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementRole\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>Buyer</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:keepNext/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val=\"20\"/></w:rPr><w:t>Shopping Centre Limited</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementSmall\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>Authorised signatory</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>Sam Owner</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementSmall\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>Title</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>Director</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:keepNext/><w:spacing w:before=\"360\"/><w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:color=\"475569\" w:space=\"1\"/></w:pBdr></w:pPr><w:r><w:rPr/></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementSmall\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>Signature</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:keepNext/><w:spacing w:before=\"360\"/><w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:color=\"475569\" w:space=\"1\"/></w:pBdr></w:pPr><w:r><w:rPr/></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementSmall\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>Date</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementSmall\"/><w:keepNext/><w:spacing w:before=\"200\" w:after=\"560\"/><w:jc w:val=\"center\"/></w:pPr><w:r><w:rPr/><w:t>Company stamp</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:type=\"dxa\" w:w=\"4932\"/><w:tcBorders><w:top w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/><w:left w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/><w:bottom w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/><w:right w:val=\"single\" w:sz=\"6\" w:color=\"CBD5E1\"/></w:tcBorders></w:tcPr><w:p><w:pPr><w:pStyle w:val=\"AgreementRole\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>Supplier</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:keepNext/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val=\"20\"/></w:rPr><w:t>Henan Jinhong Trading Co., Ltd.</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementSmall\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>Authorised signatory</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>Jet Gu</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementSmall\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>Title</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>Sales Manager</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:keepNext/><w:spacing w:before=\"360\"/><w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:color=\"475569\" w:space=\"1\"/></w:pBdr></w:pPr><w:r><w:rPr/></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementSmall\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>Signature</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementCell\"/><w:keepNext/><w:spacing w:before=\"360\"/><w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:color=\"475569\" w:space=\"1\"/></w:pBdr></w:pPr><w:r><w:rPr/></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementSmall\"/><w:keepNext/></w:pPr><w:r><w:rPr/><w:t>Date</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"AgreementSmall\"/><w:keepNext/><w:spacing w:before=\"200\" w:after=\"560\"/><w:jc w:val=\"center\"/></w:pPr><w:r><w:rPr/><w:t>Company stamp</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:pPr><w:pStyle w:val=\"Heading2\"/><w:jc w:val=\"center\"/></w:pPr><w:r><w:t>End of Agreement</w:t></w:r></w:p><w:sectPr w:rsidR=\"00FC693F\" w:rsidRPr=\"0006063C\" w:rsidSect=\"00034616\"><w:footerReference w:type=\"default\" r:id=\"rId9\"/><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"907\" w:right=\"1020\" w:bottom=\"1020\" w:left=\"1020\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/><w:cols w:space=\"720\"/><w:docGrid w:linePitch=\"360\"/></w:sectPr></w:body></w:document>",
+ "footer": "<?xml version='1.0' encoding='UTF-8' standalone='yes'?>\n<w:ftr xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\" xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\" xmlns:mo=\"http://schemas.microsoft.com/office/mac/office/2008/main\" xmlns:mv=\"urn:schemas-microsoft-com:mac:vml\" xmlns:o=\"urn:schemas-microsoft-com:office:office\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:v=\"urn:schemas-microsoft-com:vml\" xmlns:w10=\"urn:schemas-microsoft-com:office:word\" xmlns:w14=\"http://schemas.microsoft.com/office/word/2010/wordml\" xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:wne=\"http://schemas.microsoft.com/office/word/2006/wordml\" xmlns:wp14=\"http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" xmlns:wpc=\"http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas\" xmlns:wpg=\"http://schemas.microsoft.com/office/word/2010/wordprocessingGroup\" xmlns:wpi=\"http://schemas.microsoft.com/office/word/2010/wordprocessingInk\" xmlns:wps=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\" mc:Ignorable=\"w14 wp14\"><w:p><w:pPr><w:pStyle w:val=\"AgreementSmall\"/><w:jc w:val=\"center\"/></w:pPr><w:r><w:t xml:space=\"preserve\">PO-2026-001 · Supplier Agreement · Page </w:t></w:r><w:r><w:fldChar w:fldCharType=\"begin\"/><w:instrText xml:space=\"preserve\"> PAGE </w:instrText><w:fldChar w:fldCharType=\"separate\"/><w:t>1</w:t><w:fldChar w:fldCharType=\"end\"/></w:r><w:r><w:t xml:space=\"preserve\"> of </w:t></w:r><w:r><w:fldChar w:fldCharType=\"begin\"/><w:instrText xml:space=\"preserve\"> NUMPAGES </w:instrText><w:fldChar w:fldCharType=\"separate\"/><w:t>1</w:t><w:fldChar w:fldCharType=\"end\"/></w:r></w:p></w:ftr>",
+ "html": "<!doctype html>\n\n<html lang=\"en-GB\">\n<head>\n<meta charset=\"utf-8\">\n<title>Supplier Agreement PO-2026-001</title>\n<style>\n  \n  @font-face { font-family: \"Inter\"; font-weight: 400; src: url(\"FONTS/Inter-Regular.ttf\"); }\n  \n  @font-face { font-family: \"Inter\"; font-weight: 500; src: url(\"FONTS/Inter-Medium.ttf\"); }\n  \n  @font-face { font-family: \"Inter\"; font-weight: 600; src: url(\"FONTS/Inter-SemiBold.ttf\"); }\n  \n  @font-face { font-family: \"Inter\"; font-weight: 700; src: url(\"FONTS/Inter-Bold.ttf\"); }\n  \n  @page {\n    size: A4;\n    margin: 16mm 17mm 18mm 17mm;\n    @bottom-center {\n      content: \"PO-2026-001 · Supplier Agreement · Page \" counter(page) \" of \" counter(pages);\n      font-family: \"Inter\", \"DejaVu Sans\", sans-serif; font-size: 7.5pt; color: #64748b;\n    }\n  }\n  html { font-family: \"Inter\", \"DejaVu Sans\", sans-serif; font-size: 9.2pt; line-height: 1.5; color: #1e293b; }\n  body { margin: 0; }\n  p { margin: 0 0 2mm; orphans: 3; widows: 3; }\n  .num { font-feature-settings: \"tnum\"; }\n\n  /* Header band */\n  .band { display: flex; align-items: center; gap: 6mm; padding: 5mm 6mm; margin: 0 0 6mm;\n          background: #f1f5f9; border-radius: 2.5mm; border-left: 1.6mm solid #047857; }\n  .band img { height: 12mm; width: auto; }\n  .band .titles { flex: 1; }\n  .band h1 { margin: 0; font-size: 17pt; font-weight: 700; letter-spacing: -0.2pt; color: #0f172a; }\n  .band .subtitle { margin: 0.6mm 0 0; font-size: 10.5pt; font-weight: 500; color: #334155; }\n  .band .meta { text-align: right; font-size: 8.4pt; color: #475569; line-height: 1.6; }\n  .band .meta strong { display: block; font-size: 10pt; color: #0f172a; font-weight: 600; }\n\n  /* Contents */\n  .contents { margin: 0 0 5mm; padding: 0; list-style: none; columns: 2; column-gap: 8mm; font-size: 8.6pt; }\n  .contents li { margin: 0 0 0.8mm; break-inside: avoid; }\n  .contents a { color: #334155; text-decoration: none; }\n  .contents a::after { content: leader('.') target-counter(attr(href), page); color: #94a3b8; }\n\n  /* Numbered sections and clauses */\n  h2 { font-size: 11.5pt; font-weight: 700; color: #0f172a; margin: 7mm 0 2.5mm; padding-bottom: 1.2mm;\n       border-bottom: 0.4mm solid #cbd5e1; break-after: avoid; }\n  h2 .n, h3 .n { color: #047857; font-weight: 700; margin-right: 2mm; }\n  h3 { font-size: 9.8pt; font-weight: 600; color: #0f172a; margin: 4mm 0 1.5mm; break-after: avoid; }\n  .intro { margin-bottom: 2.5mm; }\n  ul { margin: 0 0 2.5mm; padding-left: 5mm; }\n  li { margin: 0 0 1.2mm; orphans: 2; widows: 2; }\n  li::marker { color: #64748b; }\n  ul.sub { margin: 1.2mm 0 0; padding-left: 5mm; list-style: circle; }\n\n  /* Data tables */\n  table { width: 100%; border-collapse: collapse; margin: 1mm 0 3mm; }\n  thead { display: table-header-group; }\n  tr { break-inside: avoid; }\n  th { background: #f1f5f9; color: #334155; font-weight: 600; font-size: 8.4pt; text-align: left;\n       padding: 1.8mm 2.2mm; border-bottom: 0.3mm solid #cbd5e1; }\n  td { padding: 1.7mm 2.2mm; border-bottom: 0.2mm solid #e2e8f0; vertical-align: top; }\n  th.r, td.r { text-align: right; white-space: nowrap; font-feature-settings: \"tnum\"; }\n  h4.subheading { font-size: 10pt; font-weight: 600; margin: 4mm 0 1.5mm; break-after: avoid; }\n  tr.total td { font-weight: 600; border-top: 0.35mm solid #94a3b8; border-bottom: none; background: #f8fafc; }\n  table.kv td.k { width: 30%; color: #64748b; }\n\n  /* Party cards */\n  table.cards { border-collapse: separate; border-spacing: 3mm 0; margin: 1mm -3mm 3mm; width: calc(100% + 6mm); }\n  table.cards > tbody > tr > td { width: 50%; padding: 0; border: none; vertical-align: top; }\n  .card { border: 0.3mm solid #cbd5e1; border-radius: 2mm; padding: 3mm 3.5mm; break-inside: avoid; margin-bottom: 3mm; }\n  .card .role { font-size: 7.6pt; font-weight: 600; text-transform: uppercase; letter-spacing: 0.6pt; color: #047857; margin: 0 0 1mm; }\n  .card .name { font-size: 10pt; font-weight: 600; color: #0f172a; margin: 0 0 2mm; }\n  .card dl { margin: 0; }\n  .card dt { font-size: 7.6pt; color: #64748b; margin-top: 1.4mm; }\n  .card dd { margin: 0; }\n\n  /* Signing area: kept together on one page, and compact (about a quarter of a page) so\n     moving it to a new page never leaves much blank space. */\n  .signing { break-inside: avoid; page-break-inside: avoid; }\n  .signing h2 { margin-top: 3mm; }\n  table.sign { border-collapse: separate; border-spacing: 4mm 0; margin: 1.5mm -4mm 0; width: calc(100% + 8mm); }\n  table.sign > tbody > tr > td { width: 50%; padding: 0; border: none; vertical-align: top; }\n  .panel { border: 0.3mm solid #cbd5e1; border-radius: 2mm; padding: 2.4mm 3.5mm 2.6mm; }\n  .panel .role { font-size: 7.4pt; font-weight: 600; text-transform: uppercase; letter-spacing: 0.6pt; color: #047857; margin: 0; }\n  .panel .company { font-size: 9.6pt; font-weight: 600; margin: 0.3mm 0 1mm; color: #0f172a; line-height: 1.3; }\n  .panel .row { margin: 0; font-size: 8.4pt; line-height: 1.4; }\n  .panel .row span { display: inline-block; width: 27mm; font-size: 7.4pt; color: #64748b; }\n  table.marks { width: 100%; border-collapse: collapse; margin: 0.5mm 0 0; }\n  table.marks td { border: none; padding: 0; vertical-align: bottom; }\n  table.marks td.lines { padding-right: 3mm; }\n  .panel .line { border-bottom: 0.3mm solid #475569; height: 5mm; }\n  .panel .label { font-size: 7pt; color: #64748b; margin: 0.3mm 0 0; line-height: 1.2; }\n  .panel .stamp { width: 26mm; height: 15mm; border: 0.3mm dashed #94a3b8; border-radius: 1.5mm; color: #94a3b8;\n                  font-size: 7pt; text-align: center; vertical-align: middle; }\n  .end { text-align: center; font-weight: 600; margin: 2.5mm 0 0; color: #0f172a; font-size: 8.4pt; }\n</style>\n</head>\n<body>\n\n<div class=\"band\">\n  \n  <div class=\"titles\">\n    <h1>Supplier Agreement</h1>\n    \n  </div>\n  <div class=\"meta\"><strong>Agreement No. PO-2026-001</strong>Effective date 05 September 2026</div>\n</div>\n\n<ol class=\"contents\">\n  <li><a href=\"#section-1\">1. Parties</a></li><li><a href=\"#section-2\">2. Product details</a></li><li><a href=\"#section-3\">3. Pricing and payment</a></li><li><a href=\"#section-4\">4. Manufacturing and delivery</a></li><li><a href=\"#section-5\">5. Packaging and labelling</a></li><li><a href=\"#section-6\">6. General terms and conditions</a></li><li><a href=\"#section-7\">7. Signatures</a></li>\n</ol>\n\n\n\n\n\n\n\n\n\n\n<h2 id=\"section-1\"><span class=\"n\">1</span>Parties</h2>\n<p class=\"intro\">This Supplier Agreement (No. PO-2026-001) is made on 05 September 2026 between the Supplier and the Buyer below (together the &#34;Parties&#34;).</p>\n\n\n<table class=\"cards\"><tr>\n  \n  \n  <td><div class=\"card\">\n    <p class=\"role\">Supplier</p>\n    <p class=\"name\">Henan Jinhong Trading Co., Ltd.</p>\n    <dl><dt>Address</dt><dd>No. 98 Xuesong Road, High-tech Zone, Zhengzhou, China</dd><dt>USCC (business registration number)</dt><dd>91410100MA9F1A2B3C</dd></dl>\n  </div></td>\n  \n  \n  \n  <td><div class=\"card\">\n    <p class=\"role\">Buyer</p>\n    <p class=\"name\">Shopping Centre Limited (trading as Homiely)</p>\n    <dl><dt>Registered address</dt><dd>16 Robert Road, Coventry, CV7 9GU, United Kingdom</dd><dt>Company number</dt><dd>15760287</dd></dl>\n  </div></td>\n  </tr><tr>\n  \n  \n  <td><div class=\"card\">\n    <p class=\"role\">Freight forwarder</p>\n    <p class=\"name\">To be advised by the Buyer in writing</p>\n    <dl><dt>Address</dt><dd>To be advised by the Buyer in writing</dd><dt>Contact</dt><dd>To be advised by the Buyer in writing</dd></dl>\n  </div></td>\n  \n  \n</tr></table>\n\n\n\n\n\n\n<h2 id=\"section-2\"><span class=\"n\">2</span>Product details</h2>\n\n\n\n\n<h3><span class=\"n\">2.1</span>Products</h3>\n\n\n\n<table>\n  <colgroup><col style=\"width: 16%\"><col style=\"width: 24%\"><col style=\"width: 14%\"><col style=\"width: 14%\"><col style=\"width: 14%\"><col style=\"width: 18%\"></colgroup>\n  <thead><tr><th class=\"\">SKU</th><th class=\"\">Product</th><th class=\"\">Colour</th><th class=\"\">Size</th><th class=\"\">Material</th><th class=\"r\">Quantity</th></tr></thead>\n  <tbody>\n    <tr><td class=\"\">BPB-2P-O</td><td class=\"\">10&#34; Single Oval Bread Basket</td><td class=\"\">Beige / Light Brown</td><td class=\"\">26 × 15 × 9 cm</td><td class=\"\">Rattan</td><td class=\"r\">600 units</td></tr><tr><td class=\"\">BPB-4P-OO</td><td class=\"\">Set of 2, 10&#34; Oval Bread Baskets</td><td class=\"\">Beige / Light Brown</td><td class=\"\">26 × 15 × 9 cm</td><td class=\"\">Rattan</td><td class=\"r\">150 sets × 2 = 300 pieces</td></tr>\n    \n  </tbody>\n</table>\n\n\n<h3><span class=\"n\">2.2</span>Customisation requirements</h3>\n\n\n\n\n<ul><li>Homiely logo printing on the linen cover of each basket</li></ul>\n\n\n\n\n\n\n<h2 id=\"section-3\"><span class=\"n\">3</span>Pricing and payment</h2>\n\n\n\n\n<h3><span class=\"n\">3.1</span>Prices</h3>\n\n\n\n<table>\n  <colgroup><col style=\"width: 16%\"><col style=\"width: 34%\"><col style=\"width: 12%\"><col style=\"width: 18%\"><col style=\"width: 20%\"></colgroup>\n  <thead><tr><th class=\"\">SKU</th><th class=\"\">Item</th><th class=\"r\">Quantity</th><th class=\"r\">Unit price</th><th class=\"r\">Amount</th></tr></thead>\n  <tbody>\n    <tr><td class=\"\">BPB-2P-O</td><td class=\"\">10&#34; Single Oval Bread Basket</td><td class=\"r\">600</td><td class=\"r\">USD 2.60</td><td class=\"r\">USD 1,560.00</td></tr><tr><td class=\"\">BPB-4P-OO</td><td class=\"\">Set of 2, 10&#34; Oval Bread Baskets</td><td class=\"r\">150</td><td class=\"r\">USD 5.20</td><td class=\"r\">USD 780.00</td></tr><tr><td class=\"\"></td><td class=\"\">Sample cost</td><td class=\"r\"></td><td class=\"r\"></td><td class=\"r\">N/A</td></tr>\n    <tr class=\"total\"><td class=\"\"></td><td class=\"\">Order total</td><td class=\"r\"></td><td class=\"r\"></td><td class=\"r\">USD 2,340.00</td></tr>\n  </tbody>\n</table>\n\n\n<h3><span class=\"n\">3.2</span>Payment terms</h3>\n\n\n\n\n<ul><li>50% deposit (USD 1,170.00) payable on signing this Agreement; balance (USD 1,170.00) payable before shipment.</li><li>All amounts are in USD.</li></ul>\n\n\n\n\n\n\n<h2 id=\"section-4\"><span class=\"n\">4</span>Manufacturing and delivery</h2>\n\n\n\n\n<h3><span class=\"n\">4.1</span>Production lead time</h3>\n\n\n\n\n<ul><li>8 days from receipt of the deposit.</li></ul>\n\n<h3><span class=\"n\">4.2</span>Shipping terms</h3>\n\n\n\n\n<ul><li>EXW (Incoterms® 2020) – Zhengzhou, China, with the Supplier delivering the goods free of charge to the Buyer&#39;s nominated freight forwarder in China (to be advised by the Buyer in writing) within 2-3 business days of the goods being ready. From delivery to the forwarder, the Buyer is responsible for export, freight, insurance and import.</li></ul>\n\n<h3><span class=\"n\">4.3</span>Delivery address</h3>\n\n\n\n\n<ul><li>The Buyer&#39;s freight forwarder in China: to be advised by the Buyer in writing.</li></ul>\n\n\n\n\n\n\n<h2 id=\"section-5\"><span class=\"n\">5</span>Packaging and labelling</h2>\n\n\n\n\n<h3><span class=\"n\">5.1</span>Packaging</h3>\n\n\n\n\n<ul><li>Each unit is packed in one OPP bag.</li></ul>\n\n<h3><span class=\"n\">5.2</span>Cartons</h3>\n\n\n\n<table>\n  <colgroup><col style=\"width: 20%\"><col style=\"width: 18%\"><col style=\"width: 26%\"><col style=\"width: 18%\"><col style=\"width: 18%\"></colgroup>\n  <thead><tr><th class=\"\">SKU</th><th class=\"r\">Units per carton</th><th class=\"\">Carton size (cm)</th><th class=\"r\">Gross weight (kg)</th><th class=\"r\">Cartons</th></tr></thead>\n  <tbody>\n    <tr><td class=\"\">BPB-2P-O</td><td class=\"r\">60</td><td class=\"\">52 × 52 × 52</td><td class=\"r\">13.00</td><td class=\"r\">10</td></tr><tr><td class=\"\">BPB-4P-OO</td><td class=\"r\">30</td><td class=\"\">52 × 52 × 52</td><td class=\"r\">13.00</td><td class=\"r\">5</td></tr>\n    \n  </tbody>\n</table>\n<ul><li>No side of a carton shall be longer than 60 cm.</li><li>If a carton weighs more than 15 kg, affix a &#34;Heavy Package&#34; label to five sides (the four sides and the top).</li><li>Each carton holds one SKU only and is marked with the SKU, the quantity and the carton number.</li></ul>\n\n<h3><span class=\"n\">5.3</span>Labelling</h3>\n\n\n\n\n<ul><li>The Buyer&#39;s barcode labels are affixed to every sellable unit:</li><li>Affix the BPB-2P-O barcode (GTIN 5065025105098) to each of the 600 units of 10&#34; Single Oval Bread Basket.</li><li>Affix the BPB-4P-OO barcode (GTIN 5065025105081) to each of the 150 sets of Set of 2, 10&#34; Oval Bread Baskets (one label per set).</li></ul>\n\n\n\n\n\n\n<h2 id=\"section-6\"><span class=\"n\">6</span>General terms and conditions</h2>\n\n\n\n\n<h3><span class=\"n\">6.1</span>Pricing and adjustments</h3>\n\n\n\n\n<ul><li>The prices in this Agreement are valid for the confirmed order quantity unless both Parties agree otherwise in writing.</li><li>Any change to the product specifications, materials, packaging, labelling, quantity or other requirements after the order is confirmed may lead to a price adjustment, which must be agreed in writing by both Parties.</li><li>The Supplier shall tell the Buyer of anything that may affect the price before making any change.</li><li>No price adjustment is effective unless approved in writing by both Parties.</li><li>Any discount, rebate or special pricing agreed between the Parties shall be recorded in writing and forms part of this Agreement.</li></ul>\n\n<h3><span class=\"n\">6.2</span>Shipping responsibilities</h3>\n\n\n\n\n<ul><li>EXW (Incoterms® 2020) – Zhengzhou, China, with the Supplier delivering the goods free of charge to the Buyer&#39;s nominated freight forwarder in China (to be advised by the Buyer in writing) within 2-3 business days of the goods being ready. From delivery to the forwarder, the Buyer is responsible for export, freight, insurance and import.</li></ul>\n\n<h3><span class=\"n\">6.3</span>Quality control and inspection</h3>\n\n\n\n\n<ul><li>The goods must meet the agreed specifications, including material, size, colour and finish.</li><li>The Buyer may inspect the goods, itself or through a third party, before shipment.</li><li>The Supplier warrants that all goods supplied under this Agreement conform to the agreed specifications and are free from material defects at the time of shipment.</li></ul>\n\n<h3><span class=\"n\">6.4</span>Defects</h3>\n\n\n\n\n<ul><li>If defective or non-conforming units are found, the Supplier shall, at the Buyer&#39;s choice, replace them at its own cost or refund their price.</li></ul>\n\n<h3><span class=\"n\">6.5</span>Dispute resolution</h3>\n\n\n\n\n<ul><li>This Agreement remains in effect until both Parties have fulfilled all their obligations.</li><li>The Parties shall try to resolve any dispute amicably. A dispute not resolved within 30 days shall be settled by arbitration.</li></ul>\n\n<h3><span class=\"n\">6.6</span>Amendments</h3>\n\n\n\n\n<ul><li>Any amendment to this Agreement must be in writing and signed by both Parties.</li></ul>\n\n<h3><span class=\"n\">6.7</span>Governing law</h3>\n\n\n\n\n<ul><li>This Agreement is governed by the laws of England and Wales.</li></ul>\n\n\n\n\n\n\n<div class=\"signing\">\n  <h2 id=\"section-7\"><span class=\"n\">7</span>Signatures</h2>\n  <p class=\"intro\">IN WITNESS WHEREOF, the Parties have signed this Agreement on the date first written above.</p>\n  <table class=\"sign\"><tr>\n    \n    <td><div class=\"panel\">\n      <p class=\"role\">Buyer</p>\n      <p class=\"company\">Shopping Centre Limited</p>\n      <p class=\"row\"><span>Authorised signatory</span>Sam Owner</p>\n      <p class=\"row\"><span>Title</span>Director</p>\n      <table class=\"marks\"><tr>\n        <td class=\"lines\"><div class=\"line\"></div><p class=\"label\">Signature</p><div class=\"line\"></div><p class=\"label\">Date</p></td>\n        <td class=\"stamp\">Company stamp</td>\n      </tr></table>\n    </div></td>\n    \n    \n    <td><div class=\"panel\">\n      <p class=\"role\">Supplier</p>\n      <p class=\"company\">Henan Jinhong Trading Co., Ltd.</p>\n      <p class=\"row\"><span>Authorised signatory</span>Jet Gu</p>\n      <p class=\"row\"><span>Title</span>Sales Manager</p>\n      <table class=\"marks\"><tr>\n        <td class=\"lines\"><div class=\"line\"></div><p class=\"label\">Signature</p><div class=\"line\"></div><p class=\"label\">Date</p></td>\n        <td class=\"stamp\">Company stamp</td>\n      </tr></table>\n    </div></td>\n    \n    \n  </tr></table>\n  <p class=\"end\">End of Agreement</p>\n</div>\n\n\n</body>\n</html>"
+}

@@ -101,7 +101,7 @@ def test_gtin_conflict_and_legacy_sku_bridge_consistency(db):
     other=c.save_variant(db,values('OTHER'),None)
     a=local(db,provider='amazon',observed_gtin='4006381333931');a.source_sku=sku
     b=local(db,provider='amazon',region='FR');b.source_sku=sku;db.flush()
-    with pytest.raises(c.CatalogueError,match='conflicts'):c.connect(db,a,v,None)
+    with pytest.raises(c.CatalogueError,match='GTIN: the Amazon listing has 4006381333931, MASTER-1 has 036000291452'):c.connect(db,a,v,None)
     c.connect(db,a,v,None,'Confirmed identical product despite report error')
     assert sku.master_variant_id==v.id
     with pytest.raises(c.CatalogueError,match='different product'):c.connect(db,b,other,None)

@@ -238,6 +238,8 @@ def build(shipment: Shipment, company: CompanyProfile | None, terms: agreement.T
                      ("Address", _join(company.address, company.city, company.postcode, company.country)),
                      ("Business Registration Number", company.company_number),
                      ("Contact", " · ".join(x for x in [company.phone, company.email] if x) or NOT_PROVIDED)]
+    if (company.vat_number or "").strip():  # only when it's set (Settings -> Company profile)
+        customer_rows.insert(3, ("VAT Number", company.vat_number.strip()))
     forwarder_rows = [("Business Name", forwarder.company or forwarder.name),
                       ("Address", _join(forwarder.address, forwarder.city, forwarder.country)),
                       ("Business Registration Number", (forwarder.registration_number or "").strip() or NOT_PROVIDED),

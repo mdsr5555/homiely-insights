@@ -11,7 +11,7 @@ from fastapi import Request
 from fastapi.templating import Jinja2Templates
 
 from app.config import get_settings
-from app.models import CHANNEL_LABELS, CURRENCY_SYMBOLS
+from app.models import CHANNEL_LABELS, CURRENCY_SYMBOLS, UNITS_SOLD_ROWS
 from app.services.accounts import can
 from app.services.forecast import PERIODS
 from app.services.logo import logo_url
@@ -86,6 +86,19 @@ templates = Jinja2Templates(
     directory=Path(__file__).parent / "templates", context_processors=[_context]
 )
 templates.env.filters["num"] = _num
+
+
+def _fromjson(text):
+    """A JSON object stored as text (e.g. an eBay ad read's month), {} if it isn't one."""
+    import json
+    try:
+        value = json.loads(text or "")
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+templates.env.filters["fromjson"] = _fromjson
 templates.env.filters["localtime"] = _localtime
 templates.env.filters["shorttime"] = _shorttime
 templates.env.filters["shortdate"] = _shortdate
@@ -94,9 +107,18 @@ templates.env.globals["form_token"] = _form_token
 templates.env.globals["DATE_HINT"] = "DD/MM/YYYY"
 # Available in every template and macro.
 templates.env.globals["CHANNEL_LABELS"] = CHANNEL_LABELS
+templates.env.globals["UNITS_SOLD_ROWS"] = UNITS_SOLD_ROWS
 templates.env.globals["PERIOD_LABELS"] = PERIODS
 templates.env.globals["PERIOD_SHORT"] = {7: "7d", 30: "30d", 90: "3m", 180: "6m", 365: "1y"}
 templates.env.globals["CURRENCY_SYMBOLS"] = CURRENCY_SYMBOLS
+
+
+def _charge_text(*args):
+    from app.services.order_charges import text
+    return text(*args)
+
+
+templates.env.globals["charge_text"] = _charge_text  # an order's VAT / miscellaneous charge, as it reads
 templates.env.filters["plain"] = plain_number
 
 

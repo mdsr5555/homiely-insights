@@ -7,6 +7,7 @@ from decimal import Decimal
 from app.models import (
     BALANCE_TERMS,
     COURIERS,
+    IMPORTERS,
     INCOTERMS,
     SHIPMENT_DESTINATIONS,
     TRANSPORT_MODES,
@@ -117,16 +118,26 @@ def order_snapshot(order: PurchaseOrder) -> dict[str, object]:
     snap["Platform fee"] = (
         f"{show(order.platform_fee)}%" if order.platform_fee_type == "percent" else money(order.platform_fee)
     )
+    from app.services.order_charges import text as charge_text
+    for prefix, title in (("vat", "VAT"), ("misc", "Miscellaneous charges")):
+        charge = getattr(order, f"{prefix}_charge")
+        amount = getattr(order, f"{prefix}_amount")
+        snap[title] = charge_text(charge.kind, charge.value, order.currency, amount, charge.rate, charge.rate_day) if charge.enabled else None
+    snap["Miscellaneous charges, what for"] = order.misc_description if order.misc_enabled else None
     snap["Alibaba order link"] = order.alibaba_url
     for n, d in enumerate(order.ddp_destinations, 1):
         name = f"DDP destination {n} ({d.destination_label})"
         snap[name] = f"{d.total_units:,} units"
         snap[f"{name} address"] = d.address
         snap[f"{name} FBA shipment ID"] = d.fba_shipment_id
+        snap[f"{name} ETA"] = d.eta
         for line in d.lines:
             snap[f"{name} {getattr(line.sku,"display_sku",line.sku.seller_sku) if line.sku else line.sku_id}"] = line.units
     snap["DDP dispatch date"] = order.ddp_dispatch_date
     snap["DDP ETA"] = order.ddp_eta
+    snap["DDP importer of record"] = IMPORTERS.get(order.importer_of_record) if order.importer_of_record else None
+    snap["DDP transport mode"] = TRANSPORT_MODES.get(order.ddp_transport_mode) if order.ddp_transport_mode else None
+    snap["DDP vessel / flight"] = order.ddp_vessel
     lines = _line_snapshot(order)
     snap.update(lines)
     return snap

@@ -107,9 +107,10 @@ def page(request:Request,q:str='',linked:str|None=None,status:str='active',page:
     filtered=statement.subquery()
     count=db.scalar(select(func.count()).select_from(filtered)) or 0
     listing_count=db.scalar(select(func.count(func.distinct(filtered.c.listing_id)))) or 0
-    pages=max(1,(count+24)//25);page=min(max(page,1),pages)
-    rows=list(db.scalars(statement.options(selectinload(EbayVariation.listing),selectinload(EbayVariation.mapping).selectinload(EbayMapping.product)).order_by(EbayListing.item_id,EbayVariation.id).offset((page-1)*25).limit(25)))
-    return templates.TemplateResponse(request,'ebay.html',dict(rows=rows,count=count,listing_count=listing_count,page=page,pages=pages,q=q,linked=linked,status=status,
+    from app.services.paging import page_size, paginate
+    pager=paginate(count,page,page_size(request,db),'/ebay',q=q,linked=linked,status=status);page,pages=pager.page,pager.pages
+    rows=list(db.scalars(statement.options(selectinload(EbayVariation.listing),selectinload(EbayVariation.mapping).selectinload(EbayMapping.product)).order_by(EbayListing.item_id,EbayVariation.id).offset(pager.offset).limit(pager.per_page)))
+    return templates.TemplateResponse(request,'ebay.html',dict(rows=rows,count=count,listing_count=listing_count,page=page,pages=pages,pager=pager,q=q,linked=linked,status=status,
         accounts=list(db.scalars(select(EbayAccount))),configured=configured,
         connection_error=bool(request.session.get('ebay_connection_error')),
         key_hash=service.key_hash(service.configuration(db)) if configured else None,
@@ -179,7 +180,7 @@ def queue(request:Request,account_id:int,kind:str=Form(''),form_token:str=Form('
     account=db.scalar(select(EbayAccount).where(EbayAccount.id==account_id).with_for_update())
     if account is None:raise HTTPException(404)
     if kind=='backfill':kind='sales'  # Old forms resume automatically instead of restarting history.
-    if kind not in ('listings','sales'):raise HTTPException(400,'Choose listings or sales.')
+    if kind not in ('listings','sales','finances','ads'):raise HTTPException(400,'Choose listings, sales, fees or ads.')
     if account.status!='connected':raise HTTPException(400,'Reconnect the eBay account first.')
     if account.developer_key_hash and account.developer_key_hash!=service.key_hash(service.configuration(db)):
         raise HTTPException(400,'Developer keyset changed. Reconnect this eBay account before syncing.')

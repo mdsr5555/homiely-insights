@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.auth import require
 from app.db import get_db
 from app.models import SUPPLIER_TYPES, Supplier, Tag, User
-from app.services import freight, idempotency
+from app.services import freight, idempotency, supplier_countries
 from app.services.orders import supplier_in_use, supplier_used_anywhere
 from app.services.tags import SUPPLIER, TagError, chip_class, remove_links, set_tags, tags_with_counts
 from app.templating import flash, templates
@@ -24,20 +24,17 @@ from app.templating import flash, templates
 router = APIRouter(prefix="/suppliers", dependencies=[Depends(require("suppliers.view"))])
 
 TEXT_FIELDS = ("name", "company", "address", "city", "country", "contact_person", "email", "phone", "website", "notes",
-               "registration_number", "representative_name", "representative_title")
+               *supplier_countries.DETAIL_FIELDS)
 # Column sizes (models.Supplier); anything not listed is 200.
 MAX_LENGTHS = {"address": 1000, "city": 100, "country": 100, "email": 320, "phone": 100, "website": 500, "notes": 5000,
-               "registration_number": 50}
+               **supplier_countries.MAX_LENGTHS}
 DIVISOR_METHODS = {"sea": "Sea", "air": "Air", "rail": "Rail", "truck": "Truck"}  # a forwarder's own divisors
-USCC_LENGTH = 18  # a Chinese business registration number (Unified Social Credit Code)
 
 
 def _registration_warning(supplier: Supplier) -> str:
-    """A note (not an error) when a registration number isn't a USCC's 18 characters."""
-    reg = (supplier.registration_number or "").strip()
-    if reg and len(reg) != USCC_LENGTH:
-        return f" Check the registration number: it has {len(reg)} characters, but a Chinese USCC has {USCC_LENGTH}."
-    return ""
+    """Notes (not errors) on the registration details' format for the supplier's country."""
+    found = supplier_countries.warnings(supplier.country, supplier)
+    return (" Check: " + " ".join(found)) if found else ""
 SORTS = {"name": "Name (A–Z)", "recent": "Recently added"}
 
 
@@ -80,6 +77,9 @@ def suppliers_page(
         {
             "suppliers": db.scalars(stmt).all(), "q": q, "type": type, "show": show, "types": SUPPLIER_TYPES,
             "tag_ids": tag, "sort": sort, "sorts": SORTS, "tags": tags_with_counts(db),
+            # Saved before the country list and not matched to it: to choose by hand.
+            "unmatched_countries": [s for s in db.scalars(select(Supplier).where(Supplier.country.is_not(None)).order_by(Supplier.name))
+                                    if s.country.strip() and s.country not in supplier_countries.COUNTRIES],
         },
     )
 
@@ -94,6 +94,12 @@ def _form_page(request: Request, db: Session, supplier: Supplier | None, error: 
             "error": error,
             "types": SUPPLIER_TYPES,
             "divisor_methods": DIVISOR_METHODS, "default_divisors": freight.divisors(),
+            # The country list, and each country's fields for the Supplier Agreement (the form
+            # shows the chosen country's, with its labels; others are hidden, their values kept).
+            "countries": list(supplier_countries.COUNTRIES),
+            "country_fields": {c: [vars(f) for f in fs] for c, fs in [*supplier_countries.COUNTRIES.items(), ("", supplier_countries.OTHER)]},
+            "detail_fields": supplier_countries.DETAIL_FIELDS,
+            "shown_fields": {f.name: f for f in supplier_countries.fields((values or {}).get("country"))},
             # For the tag field's suggestions (with their colours).
             "all_tags": {t.name: chip_class(t.colour) for t, _ in tags_with_counts(db)},
             "timeline": sorted(supplier.activity, key=lambda a: a.id, reverse=True) if supplier else [],
@@ -119,6 +125,10 @@ def _apply(supplier: Supplier, form: dict) -> None:
     website = (form.get("website") or "").strip()
     if website and not website.lower().startswith(("http://", "https://")):
         raise ValueError("The website / Alibaba link must start with https:// (or http://).")
+    # The country: one from the list (or, until it's changed, the text a supplier had before the list).
+    country = (form.get("country") or "").strip()
+    if country and country not in supplier_countries.COUNTRIES and country != (supplier.country or ""):
+        raise ValueError("Choose the country from the list.")
     supplier.type = form["type"]
     for name in TEXT_FIELDS:
         value = (form.get(name) or "").strip()
@@ -154,6 +164,10 @@ class SupplierForm:
         notes: str = Form(""),
         tags: list[str] = Form([]),  # tag names (new ones are made)
         registration_number: str = Form(""),
+        registered_name: str = Form(""),
+        vat_number: str = Form(""),
+        ntn: str = Form(""),
+        strn: str = Form(""),
         representative_name: str = Form(""),
         representative_title: str = Form(""),
         divisor_sea: str = Form(""),
@@ -166,7 +180,8 @@ class SupplierForm:
             "type": type, "name": name, "company": company, "address": address, "city": city,
             "country": country, "contact_person": contact_person, "email": email, "phone": phone,
             "website": website, "notes": notes, "tags": [t for t in tags if t.strip()],
-            "registration_number": registration_number, "representative_name": representative_name,
+            "registration_number": registration_number, "registered_name": registered_name, "vat_number": vat_number,
+            "ntn": ntn, "strn": strn, "representative_name": representative_name,
             "representative_title": representative_title, "divisor_sea": divisor_sea, "divisor_air": divisor_air,
             "divisor_rail": divisor_rail, "divisor_truck": divisor_truck,
         }

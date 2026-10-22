@@ -26,7 +26,7 @@ document.querySelectorAll('[data-listing-picker]').forEach(root => {
     more.hidden = true;
     if (!append) { page = 1; results.replaceChildren(); }
     try {
-      const params = new URLSearchParams({provider: root.dataset.provider, unlinked: 'true', q: search.value, product_id: root.dataset.productId, page: String(page)});
+      const params = new URLSearchParams({provider: root.dataset.provider, unlinked: 'true', q: search.value, product_id: root.dataset.productId, page: String(page), region: root.dataset.region || ''});
       const response = await fetch('/catalogue/api/listings?' + params, {signal: current.signal});
       if (!response.ok) throw new Error('Search failed');
       const data = await response.json();
