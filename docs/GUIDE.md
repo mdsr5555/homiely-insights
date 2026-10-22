@@ -607,10 +607,12 @@ received can't change.
 **Cancel order** (admins and super admins) works on orders finding a supplier or in production
 with no shipments.
 
-**Change status** (admins and super admins): a window shows the current and new status; the
-change is logged and nothing on the order is lost. Admins can only move an order forwards (or
-to Cancelled). Super admins can also move it backwards (for example Completed → Ready for
-shipment → In production → Finding supplier) or reopen a cancelled order.
+**Status dropdown** (admins and super admins, at the top of the order): choose a new status
+and it saves straight away, with a small **Saved** next to it. **Completed**, **Cancelled** and
+any move back ask first in a small window (Cancel puts the dropdown back). The change is logged
+and nothing on the order is lost. Admins can only move an order forwards (or to Cancelled).
+Super admins can also move it backwards (for example Completed → Ready for shipment → In
+production → Finding supplier) or reopen a cancelled order.
 
 Moving **forwards** gets the same checks as the normal buttons, so no stage is skipped without
 its details: Finding supplier → In production opens the **production form** (it says what's
@@ -619,7 +621,8 @@ order lacking production details can't become Ready for shipment; Cancelled need
 shipments cancelled first. When the details are already there (say the order was moved back
 earlier), it just moves.
 
-**Override for testing** (super admins only): tick it in the Change status window and write why
+**Override for testing** (super admins only): press **Override for testing…** next to the
+dropdown, choose the status, tick the box and write why
 (at least 10 characters) to move the order without the checks. It becomes a **test order**: a
 pink **TEST** badge on the order and in the list, the reason in the activity log, and it's left
 out of Stock (Storage, Transit, Production), forecasts, the Overview and SKU pages, so missing
@@ -1025,18 +1028,43 @@ and once Amazon counts the units as Inbound it stops counting them as Transit. A
 destinations saved before the ID was required show **FBA ID missing**; add it on the next edit
 (the shipment won't save without it).
 
-**Statuses**: each destination goes **Booked → In transit → Delivered → Received** (change it on
-the shipment page). The shipment's own status follows its destinations: the earliest of them,
-with "1 of 2 received" while some are received. **Cancel shipment** (admins and super admins,
-only while nothing is received) gives the units back to the order. Every change is in the
-activity log.
+**Statuses**: each destination goes **Booked → In transit → Delivered → Received**. The
+shipment's own status follows its destinations: the earliest of them, with "1 of 2 received"
+while some are received. Change it with the **status dropdown** next to the shipment number
+(it sets every destination); a shipment with several destinations also has one on each
+destination. A simple change forwards saves straight away, with a small **Saved**. These ask
+first, in a small window (closing it puts the dropdown back):
 
-**Mark received** (per destination, on the shipment page): enter the units that actually
-arrived for each SKU (filled in with the units shipped); any shortfall is highlighted in red as
-you type and noted afterwards. For **Private UK** the received units are added to the storage
-unit's stock (the **Storage** box). A received destination can't be changed. When every unit of
-the order is on a shipment and every destination of every shipment is received, the order page
-suggests **Mark as completed**.
+- **Received**: the received-units form (below).
+- **Cancelled** (admins and super admins): gives the units back to the order.
+- **Any move back** (super admins only).
+
+Everyone else can only move forwards, and a received destination can't be changed.
+**Super admins** can choose any status, back from Received too (e.g. Received → In transit).
+That **reverses the receipt**: units it added to storage (Private UK) are taken back out with
+reversing entries (the ledger keeps both), the units count in **Transit** again and the
+destination shows "Receipt reversed". If the order was already Completed (or was waiting to
+be), its status isn't changed, but the order page notes that a receipt was reversed until the
+destination is received again. Super admins can also cancel a shipment with a received
+destination (its receipt is reversed first) and reopen a cancelled one while its units are
+still free on the order. Every change is in the activity log: who, when, old → new, and
+"reversed receipt" where it applies.
+
+**Received** (the dropdown): enter the units that actually arrived for each SKU (filled in with
+the units shipped); any shortfall is highlighted in red as you type and noted afterwards. For
+**Private UK** the received units are added to the storage unit's stock (the **Storage** box).
+When every unit of the order is on a shipment and every destination of every shipment is
+received, the order page suggests **Mark as completed**.
+
+**After creating a shipment** for an order in Ready for shipment: once all the order's units
+are on shipments, a window asks "All units of PO-… are now on shipments. Mark the order as
+Completed?" (**Mark completed** / **Not now**). If the order has no balance paid date yet, the
+window asks for it (DD/MM/YYYY, same rules as the order form) and it's required to complete.
+While units are left, there's no window, just a note ("120 units still to ship").
+
+**When the freight is paid**: saving a **Freight paid on** date while a destination is Booked
+asks "Freight is paid. Change status from Booked to In transit?": **Yes, in transit** moves
+every Booked destination to In transit (logged); **Not now** leaves them.
 
 **Delete** (super admins, the bin): type the shipment number to confirm. Its units go back to
 the order as not shipped, and anything its received Private UK destinations added to storage is
@@ -1290,6 +1318,7 @@ The full list (the same as Access Management → Roles & permissions):
 | Remove files attached to shipments | – | – | – | ✓ | ✓ |
 | Cancel shipments | – | – | – | ✓ | ✓ |
 | Delete shipments | – | – | – | – | ✓ |
+| Change a shipment's (or destination's) status in any direction, back from Received too (its storage is reversed) | – | – | – | – | ✓ |
 | **Returns** | | | | | |
 | See Returns | – | – | – | ✓ | ✓ |
 | **Reports** | | | | | |

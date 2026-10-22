@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Shipment and order status: one dropdown** (no Change status button). Simple changes save at
+  once ("Saved"); Received (with the received-units form), Completed, Cancelled and any move back
+  ask first, and closing the question puts the dropdown back. Shipments with several
+  destinations have one per destination too. Override for testing stays (super admins).
+- **Super admins can change a shipment's status in any direction**, back from Received too:
+  the receipt is reversed (Private UK storage with reversing entries, units back in Transit),
+  the order's status is kept with a note on the order page, and it's all logged. They can also
+  cancel a shipment with a received destination and reopen a cancelled one. Everyone else:
+  forwards only (migration 0067, new permission shipments.status_backward).
+- **After creating an order's last shipment**: "All units of PO-… are now on shipments. Mark the
+  order as Completed?", asking for the balance paid date when the order lacks one; with units
+  left, a note says how many are still to ship.
+- **Freight paid**: saving a Freight paid on date while a destination is Booked asks whether to
+  move them to In transit.
 - **Products → Amazon products**: a refused link now says exactly what differs (e.g. *Colour: the
   Amazon listing says "Naturel", BPB-2P-R says "Natural".*), on that listing's card, keeping the
   chosen product and reason; "22,9 cm" / "22.9cm" and case no longer count as differences. The
