@@ -170,13 +170,17 @@ def test_pipeline_adds_everything_we_have_or_have_coming():
 
 
 def test_status_colours_and_boundaries():
-    # 2 a day: red under 60 days (120 units), orange under 90 days (180 units).
-    assert stock_status(100, rate(2), TODAY).colour == "red"  # 50 days
-    assert stock_status(119, rate(2), TODAY).colour == "red"  # 59.5 days
+    # 2 a day: Order now at 10 days or fewer (20 units), Order soon up to 60 (120), Healthy over 60.
+    assert stock_status(10, rate(2), TODAY).colour == "red"  # 5 days
+    assert stock_status(20, rate(2), TODAY).colour == "red"  # exactly 10
+    assert stock_status(21, rate(2), TODAY).colour == "orange"  # 10.5 days
+    assert stock_status(100, rate(2), TODAY).colour == "orange"  # 50 days
     assert stock_status(120, rate(2), TODAY).colour == "orange"  # exactly 60
-    assert stock_status(179, rate(2), TODAY).colour == "orange"
-    assert stock_status(180, rate(2), TODAY).colour == "green"  # exactly 90
+    assert stock_status(121, rate(2), TODAY).colour == "green"  # 60.5 days
     assert stock_status(1000, rate(2), TODAY).colour == "green"
+    assert stock_status(1000, rate(2), TODAY).label == "Healthy"
+    # The thresholds are settings (ORDER_NOW_DAYS / ORDER_SOON_DAYS): other values move the colours.
+    assert stock_status(100, rate(2), TODAY, order_now_days=60, order_soon_days=90).colour == "red"
 
 
 def test_status_dates_and_suggested_order():
@@ -185,7 +189,8 @@ def test_status_dates_and_suggested_order():
     assert st.run_out == TODAY + timedelta(days=50)
     assert st.order_by == TODAY + timedelta(days=50 - 60)  # already 10 days late
     assert st.suggested_order == 2 * (60 + 90) - 100  # 200
-    assert (st.label, st.dot) == ("Order now", "🔴")
+    assert (st.label, st.dot) == ("Order soon", "🟠")
+    assert stock_status(10, rate(2), TODAY).dot == "🔴"
 
 
 def test_suggested_order_rounds_up_and_never_goes_negative():
@@ -207,18 +212,19 @@ def test_no_recent_sales_is_green():
 
 
 def test_low_confidence_keeps_colour_but_says_check_manually():
-    st = stock_status(100, rate(2, "Low"), TODAY)
+    st = stock_status(10, rate(2, "Low"), TODAY)
     assert st.colour == "red" and st.check_manually
     assert not stock_status(100, rate(2, "Medium"), TODAY).check_manually
 
 
 def test_thresholds_can_be_changed():
     st = stock_status(100, rate(2), TODAY, lead_time_days=30, target_cover_days=60)
-    assert st.colour == "orange"  # 50 days: not under 30, but under 60
+    assert st.colour == "orange"  # 50 days: the colour follows ORDER_NOW_DAYS / ORDER_SOON_DAYS, not the lead time
     assert st.order_by == TODAY + timedelta(days=50 - 30)
     assert st.suggested_order == 80  # 2 a day x (30 + 60) days = 180, minus 100 in stock
-    # 50 days with a 45-day target is no longer short: green.
-    assert stock_status(100, rate(2), TODAY, lead_time_days=30, target_cover_days=45).colour == "green"
+    # 50 days with a 45-day Order soon threshold is Healthy; with 50 days Order now, red.
+    assert stock_status(100, rate(2), TODAY, order_soon_days=45).colour == "green"
+    assert stock_status(100, rate(2), TODAY, order_now_days=50).colour == "red"
 
 
 # ---------------------------------------------------------------- seasonality

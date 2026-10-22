@@ -21,7 +21,7 @@
 
 {# ---------------- Health summary ---------------- #}
 <section aria-label="Stock health" class="grid grid-cols-3 gap-2 sm:gap-3 mb-6">
-  {% for colour, label, classes in [('red', 'Order now', 'border-red-200 bg-red-50 text-red-900'), ('orange', 'Order soon', 'border-orange-200 bg-orange-50 text-orange-900'), ('green', 'OK', 'border-emerald-200 bg-emerald-50 text-emerald-900')] %}
+  {% for colour, label, classes in [('red', 'Order now', 'border-red-200 bg-red-50 text-red-900'), ('orange', 'Order soon', 'border-orange-200 bg-orange-50 text-orange-900'), ('green', 'Healthy', 'border-emerald-200 bg-emerald-50 text-emerald-900')] %}
   <div class="min-w-0 rounded-xl border {{ classes }} px-3 py-3">
     <div class="flex items-center gap-1.5 text-xs sm:text-sm font-medium">
       <span class="inline-block w-2.5 h-2.5 rounded-full {{ {'red': 'bg-red-500', 'orange': 'bg-orange-400'}.get(colour, 'bg-emerald-500') }}"></span>
@@ -63,7 +63,7 @@
       {% endfor %}
     </ul>
     {% else %}
-    <p class="p-4 text-sm text-slate-600">Nothing needs ordering right now: every SKU has at least {{ target_cover_days }} days of stock.</p>
+    <p class="p-4 text-sm text-slate-600">Nothing needs ordering right now: every SKU has more than {{ order_soon_days }} days of stock.</p>
     {% endif %}
   </div>
 

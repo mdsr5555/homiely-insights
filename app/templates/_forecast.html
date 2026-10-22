@@ -19,9 +19,25 @@
     <div class="min-w-0 rounded-lg bg-emerald-50 px-2.5 py-2">
       <dt class="text-xs text-emerald-800">Forecast</dt><dd class="font-semibold tabular-nums text-emerald-900">{{ f.units|num }} units</dd></div>
   </dl>
+  {% if f.split %}
+  <div class="mt-3" data-forecast-breakdown>
+    <h3 class="text-xs font-medium text-slate-500 mb-1">Breakdown by marketplace{% if f.master %} ({{ f.master.master_sku }}, every SKU of this product){% endif %}</h3>
+    {% set total = f.split.values()|sum %}
+    <table class="w-full text-sm tabular-nums">
+      <thead><tr class="text-xs text-slate-500 text-left"><th class="font-medium py-1">Marketplace</th><th class="font-medium py-1 text-right">Last {{ f.split_recent_days }} days</th><th class="font-medium py-1 text-right">Last {{ f.history_days }} days</th><th class="font-medium py-1 text-right">Share</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for label, units in f.split.items() %}
+        <tr data-split="{{ label }}"><td class="py-1">{{ label }}</td><td class="py-1 text-right">{{ f.split_recent[label]|num }}</td><td class="py-1 text-right">{{ units|num }}</td><td class="py-1 text-right">{{ ((100 * units / total)|round|int ~ '%') if total else '–' }}</td></tr>
+        {% endfor %}
+        <tr class="font-semibold"><td class="py-1">All marketplaces</td><td class="py-1 text-right">{{ f.split_recent.values()|sum|num }}</td><td class="py-1 text-right">{{ total|num }}</td><td class="py-1 text-right">{{ '100%' if total else '–' }}</td></tr>
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
   <p class="text-sm text-slate-500 mt-2">
+    The forecast is based on all marketplaces: Amazon UK, Amazon France and eBay sales combined{% if f.master %}, for every SKU of {{ f.master.master_sku }}{% endif %}.
     {% if f.rate.days_used == 0 %}
-    There's no sales history for this SKU yet, so the forecast is zero.
+    There's no sales history for this product yet, so the forecast is zero.
     {% else %}
     {{ '%.1f'|format(f.rate.per_day) }} a day × {{ '%.2f'|format(s.factor) }} × {{ f.days }} days = {{ f.units|num }} units.
     The base rate uses {{ f.rate.days_used }} day{{ 's' if f.rate.days_used != 1 }} of sales in the last {{ f.history_days }} days (days it was out of stock are left out), with recent weeks counting more.
@@ -40,15 +56,15 @@
     {% if not f.has_snapshot %}
     No Amazon stock figures yet, so we can't tell whether stock will last.
     {% elif f.coverage.covers %}
-    ✓ Current Amazon stock ({{ f.stock|num }} units) covers the next {{ f.label }}.
+    ✓ Current Amazon stock, every marketplace ({{ f.stock|num }} units), covers the next {{ f.label }}.
     {% if f.coverage.days_of_stock %}At this rate it lasts about {{ f.coverage.days_of_stock|round|int|num }} days.{% endif %}
     {% else %}
-    ✗ Current Amazon stock ({{ f.stock|num }} units) won't cover the next {{ f.label }}.
+    ✗ Current Amazon stock, every marketplace ({{ f.stock|num }} units), won't cover the next {{ f.label }}.
     Estimated to run out on <strong>{{ f.coverage.run_out|ukdate }}</strong>.
     {% endif %}
     {% if f.shared_with and f.has_snapshot %}
     <span class="block text-xs mt-1 opacity-80">This stock is shared with {{ f.shared_with|map(attribute='seller_sku')|join(', ') }} (same barcode), so their sales are included: {{ '%.1f'|format(f.pool_rate) }} units a day together.</span>
     {% endif %}
   </div>
-  <p class="text-xs text-slate-500 mt-2">Amazon stock = available + being processed + inbound to Amazon.</p>
+  <p class="text-xs text-slate-500 mt-2">Amazon stock = available + being processed + inbound to Amazon, in every marketplace.</p>
 </div>

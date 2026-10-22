@@ -785,6 +785,26 @@ def units_by_product(db, first, last):
     return totals,None
 
 
+def daily_units(db, product_ids, first, last):
+    """For the forecast: product -> day -> net eBay units (UK site) from `first` to `last`
+    (dates, both included), linked listings only, each order line once; and the day the synced
+    sales history starts (None: no eBay sales synced, so no eBay figures)."""
+    try:accounts=_accounts(db)
+    except EbayError:return {},None
+    history_start,_,synced=_history(accounts) if accounts else (None,None,[])
+    if not synced:return {},None
+    links,_=product_links(db,accounts)
+    wanted=set(product_ids)
+    start=datetime.combine(first,datetime.min.time(),tzinfo=UTC)
+    boundary=datetime.combine(last+timedelta(days=1),datetime.min.time(),tzinfo=UTC)
+    result={}
+    for line,day,_,_ in _sales_rows(db,synced,boundary,(boundary-start).days,links):
+        product=links.get(line.variation_id)
+        if product in wanted and line.net:
+            days=result.setdefault(product,{});key=utc(day).date();days[key]=days.get(key,0)+line.net
+    return result,history_start.date()
+
+
 def explain(db, product_id, today, periods):
     """What scripts/ebay_sales_diagnostic.py prints for one master product: its eBay links, and per
     period every eBay order line that could be its, counted or not and why. Order and listing

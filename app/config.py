@@ -35,20 +35,27 @@ class Settings(BaseSettings):
     session_secret: SecretStr = SecretStr("")
     app_domain: str = "inventory.homiely.com"
     timezone: str = "Europe/London"
-    # Comma-separated, e.g. "UK" or "UK,FR". Forecasts, reorder suggestions and the Overview use
-    # these (Amazon UK). Stock (FBA inventory) is synced for these and SALES_MARKETPLACES: each
-    # marketplace's stock is its own pool, shown apart on the Stock tab.
+    # Comma-separated, e.g. "UK" or "UK,FR". The first is the main marketplace (where out-of-stock
+    # days are judged; forecasts use every marketplace's sales). Stock (FBA inventory) is synced for
+    # these and SALES_MARKETPLACES: each marketplace's stock is its own pool, shown apart on Stock.
     enabled_marketplaces: str = "UK"
     # Returns are synced for these, whatever ENABLED_MARKETPLACES says (the Returns tab).
     returns_marketplaces: str = "UK,FR"
     # Listings and sales (orders reports) are synced for these, each kept under its own
     # marketplace: Amazon France's for its listings links, Units sold and return rates.
     sales_marketplaces: str = "UK,FR"
-    # Stock status (PLAN.md section 8). Lead time: red below this many days of stock, and
-    # the gap between "order by" and "run out". Target cover: orange below this many days,
-    # and how many days a suggested order should last after it arrives.
+    # Stock status (PLAN.md section 8), from the forecast's days of stock left: Order now (red)
+    # at ORDER_NOW_DAYS or fewer, Order soon (orange) up to ORDER_SOON_DAYS, Healthy (green) over.
+    order_now_days: int = 10
+    order_soon_days: int = 60
+    # Lead time: the gap between "order by" and "run out". Target cover: how many days a
+    # suggested order should last after it arrives.
     lead_time_days: int = 60
     target_cover_days: int = 90
+    # Storage is to be redesigned: until then receiving a shipment leg (Private UK), a DDP
+    # delivery or reversing a receipt doesn't change Storage (false). Storage shows only what was
+    # entered by hand.
+    storage_automation: bool = False
     # Volumetric weight divisors (kg = L × W × H in cm ÷ divisor) per shipping method; a
     # freight forwarder can override any of them (Suppliers → the forwarder → Volumetric divisors).
     divisor_sea: int = 6000
@@ -240,8 +247,8 @@ class Settings(BaseSettings):
 
     @property
     def stock_marketplace_list(self) -> tuple[str, ...]:
-        """Stock (FBA inventory): the same marketplaces as listings and sales (UK first). Only
-        the first counts for forecasts and reorder suggestions; the others are shown apart."""
+        """Stock (FBA inventory): the same marketplaces as listings and sales (UK first). Each is
+        shown apart; days left and reorder suggestions count them all (the forecast sells from all)."""
         return self.sales_marketplace_list
 
     @property
