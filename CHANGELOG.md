@@ -5,6 +5,11 @@
 - **Fix: draft master products couldn't be saved** ("Choose a valid product status. Nothing was
   saved."): older products created as drafts (e.g. GE-10M-BK-N40-S1) now save from Edit Product
   and keep their status.
+- **Fix: France returns showing under Amazon UK.** A return whose order the app hadn't seen
+  (orders before 12 October 2026, when it started noting each order's marketplace) was put under
+  UK. Now it goes under the only marketplace its SKU sells in (else is listed in), so e.g.
+  FBA-FRF-BLK-01-FR's returns count for France. Returns already stored are put right by
+  `scripts.fix_returns`.
 
 ## v0.7.0 (22 October 2026)
 

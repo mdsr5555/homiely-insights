@@ -584,7 +584,8 @@ def _sync_returns_range(first_day: date, end_day: date) -> dict[str, int]:
         with session_scope() as session:
             order_markets = {row.order_key: row.marketplace for row in session.scalars(
                 select(AmazonOrderMarket).where(AmazonOrderMarket.order_key.in_(keys or {""})))}
-        attributed = returns.attribute(by_request, order_markets, marketplaces[0])
+            sku_markets = returns.sku_marketplaces(session, marketplaces, _local_today())
+        attributed = returns.attribute(by_request, order_markets, marketplaces[0], sku_markets)
         for market, n in _store_returns(channel, first_day, end_day, attributed, marketplaces).items():
             written[market] = written.get(market, 0) + n
         log.info("Returns %s %s to %s: %s", channel.upper(), first_day, end_day - timedelta(days=1),
