@@ -97,6 +97,7 @@ from app.services.shipments import (
     arrival_note,
     default_eta,
     reverse_order_storage,
+    reversed_receipts,
     shipped_by_sku,
 )
 from app.templating import flash, templates
@@ -1061,6 +1062,10 @@ def order_page(order_id: int, request: Request, db: Session = Depends(get_db), u
             "status_choices": {
                 k: v for k, v in ORDER_STATUSES.items() if backwards_ok or not is_backwards(order.status, k)
             },
+            "is_backwards": is_backwards,
+            "saved_status": request.session.pop("saved_status", None) == f"order-{order.id}",
+            # A super admin moved a received shipment destination back: noted, status unchanged.
+            "reversed_receipts": reversed_receipts(order),
             "incoterms": INCOTERMS,
             "importers": IMPORTERS,
             "transport_modes": TRANSPORT_MODES,
@@ -1203,7 +1208,22 @@ def mark_ready(
 
 
 @router.post("/{order_id}/complete")
-def mark_completed(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("orders.submit"))):
+def mark_completed(order_id: int, request: Request, needs_balance_paid: str = Form(""), balance_paid_date: str = Form(""),
+                   db: Session = Depends(get_db), user: User = Depends(require("orders.submit"))):
+    """Mark as completed. From the pop-up after the order's last shipment was created, an order
+    without a balance paid date gets one too (required there; the order form's rules)."""
+    if needs_balance_paid:
+        order = _get_order(db, order_id)
+        if order.balance_paid_date is None:
+            try:
+                paid = _date(balance_paid_date, "balance paid date", required=True)
+                if order.order_date:
+                    check_payment_dates(order.order_date, order.deposit_paid_date, paid)
+            except OrderError as exc:
+                flash(request, f"{order.po_number} wasn't completed: {exc}", "error")
+                return RedirectResponse(f"/orders/{order.id}", status_code=303)
+            order.balance_paid_date = paid
+            log(order, "change", f"Balance paid date: – → {dates.fmt(paid)}", user)
     return _action(request, db, order_id, "complete", user, "{po} is completed.")
 
 
@@ -1297,7 +1317,13 @@ def change_status(
         log(order, "change", f"Override for testing ({ORDER_STATUSES[old]} → {ORDER_STATUSES[status]}): {reason}", user)
     db.flush()
     warning = _asana(order, asana.status_comment(order, old, _who(user)), user)
-    _done(request, f"{order.po_number} moved from {ORDER_STATUSES[old].lower()} to {order.status_label.lower()}.", warning)
+    if overriding:
+        _done(request, f"{order.po_number} moved from {ORDER_STATUSES[old].lower()} to {order.status_label.lower()}.", warning)
+    else:
+        # The status dropdown: "Saved" next to it; the top of the page only for an Asana problem.
+        request.session["saved_status"] = f"order-{order.id}"
+        if warning:
+            flash(request, warning, "error")
     return RedirectResponse(f"/orders/{order.id}", status_code=303)
 
 
