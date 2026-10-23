@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.7.1 (23 October 2026)
 
 - **Fix: draft master products couldn't be saved** ("Choose a valid product status. Nothing was
   saved."): older products created as drafts (e.g. GE-10M-BK-N40-S1) now save from Edit Product
