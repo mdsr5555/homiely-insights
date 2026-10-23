@@ -2,6 +2,7 @@
 {% from "hr/_hr.html" import hr_nav, secret with context %}
 {% from "_dates.html" import date_input %}
 {% block title %}{{ e.display_name }} · HR Management{% endblock %}
+{% from "_macros.html" import info %}
 {% block content %}
 {% set input = "block w-full min-w-0 h-10 rounded-lg border border-slate-300 bg-white px-3 text-base sm:text-sm" %}
 {% set card = "rounded-xl bg-white border border-slate-200 p-4 sm:p-5" %}
@@ -99,8 +100,7 @@
 {% if can(me, 'hr.manage') %}
 <section class="{{ card }} mb-4" id="archive">
   {% if e.status == 'active' %}
-  <h3 class="text-sm font-semibold mb-1">Archive as a leaver</h3>
-  <p class="text-xs text-slate-500 mb-3">Leavers are archived, never deleted straight away: their records stay for the payroll retention period.</p>
+  <h3 class="flex items-center justify-between gap-2 text-sm font-semibold mb-3">Archive as a leaver{% call info("About archiving") %}Leavers are archived, never deleted straight away: their records stay for the payroll retention period.{% endcall %}</h3>
   <form method="post" action="/hr/employees/{{ e.id }}/archive" class="grid gap-3 sm:grid-cols-3 items-end">
     <label class="block"><span class="block text-xs text-slate-600 mb-1">End date</span>{{ date_input('end_date', e.end_date.strftime('%d/%m/%Y') if e.end_date else '', input) }}</label>
     <label class="block sm:col-span-2"><span class="block text-xs text-slate-600 mb-1">Leaving reason</span><input name="reason" maxlength="1000" class="{{ input }}" value="{{ e.leaving_reason or '' }}"></label>

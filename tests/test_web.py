@@ -287,7 +287,7 @@ def test_stock_card_shows_stock_forecast_and_sales(logged_in, db):
     # 3 a day for 100 days -> 270 in the next 90 days.
     assert "Forecast (90 days)" in html and ">270</span>" in html
     # Status: 1,234 in stock at 3 a day (BPB-2P-O - Fr shares the stock but has no sales).
-    assert 'aria-label="OK"' in html and ">411</strong> days left" not in html  # just the dot on cards
+    assert 'aria-label="Healthy"' in html and ">411</strong> days left" not in html  # just the dot on cards
     # 100 steady days, no stockouts, but under a year of history: no seasons to compare yet.
     assert "Medium confidence" in html and "High confidence" not in html
     # Units sold in 7d, 30d, 3m, 6m and 1y (today has no sales yet): 18, 87, 267, 300, 300.
@@ -401,7 +401,7 @@ def test_sku_forecast_counts_shared_stock_once(logged_in, db):
     add_sales(db, orange, per_day=2, days=60)
     add_sales(db, orange_fr, per_day=1, days=60)
     html = logged_in.get(f"/skus/{orange.id}/forecast", params={"days": 365}).text
-    assert ">730</span>" in html  # this SKU's own sales: 2 a day
+    assert ">1,095</span>" in html  # no master product: the SKUs sharing its barcode together, 3 a day
     # One stock pool of 1,234 sold by both SKUs at 3 a day: lasts about 411 days.
     assert "shared with BPB-2P-O - Fr" in html and "3.0 units a day together" in html
     assert "covers the next 1 year" in html

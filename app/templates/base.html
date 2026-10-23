@@ -44,6 +44,10 @@
     .thin-scroll::-webkit-scrollbar-thumb { background: rgb(203 213 225); border-radius: 3px; }
     .thin-scroll::-webkit-scrollbar-track { background: transparent; }
     .flatpickr-calendar { z-index: 60; }
+    /* Info icons (_macros.info): explanations sit behind an (i), shown on hover, focus or click. */
+    .info-tip-button { min-height: 0 !important; }
+    .info-tip-panel { display: none; }
+    .info-tip:hover .info-tip-panel, .info-tip:focus-within .info-tip-panel, .info-tip[data-open] .info-tip-panel { display: block; }
     .chart-box { position: relative; width: 100%; height: 240px; overflow: visible; }
     @media (min-width: 640px) { .chart-box { height: 300px; } }
   </style>

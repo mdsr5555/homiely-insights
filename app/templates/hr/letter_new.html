@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% from "hr/_hr.html" import hr_nav with context %}
 {% block title %}Generate a letter · {{ e.display_name }} · HR Management{% endblock %}
+{% from "_macros.html" import info %}
 {% block content %}
 {% set input = "block w-full min-w-0 h-10 rounded-lg border border-slate-300 bg-white px-3 text-base sm:text-sm" %}
 {{ hr_nav('employees') }}
 <a href="/hr/employees/{{ e.id }}" class="text-sm text-slate-500 hover:underline">← {{ e.display_name }}</a>
-<h2 class="text-xl font-semibold mt-2 mb-1">Generate a letter for {{ e.display_name }}</h2>
-<p class="text-sm text-slate-500 mb-4">On company letterhead, signed by the authorised signatory in the Company profile, with a unique reference. Preview first; generating keeps a copy (PDF and Word) on the employee's record. The wording is edited in Templates → HR letters.</p>
+<h2 class="flex items-center justify-between gap-2 text-xl font-semibold mt-2 mb-3">Generate a letter for {{ e.display_name }}{% call info("About letters") %}On company letterhead, signed by the authorised signatory in the Company profile, with a unique reference. Preview first; generating keeps a copy (PDF and Word) on the employee's record. The wording is edited in Templates → HR letters.{% endcall %}</h2>
 <form method="post" action="/hr/employees/{{ e.id }}/letters" class="rounded-xl bg-white border border-slate-200 p-4 sm:p-5 grid gap-4 max-w-3xl" data-letter-form>
   <fieldset><legend class="block text-xs font-medium text-slate-600 mb-2">Letter</legend>
     <div class="grid gap-2 sm:grid-cols-2">

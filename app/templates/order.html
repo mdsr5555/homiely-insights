@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import sku_image, order_status_badge, shipment_status_badge, money, activity_timeline %}
+{% from "_macros.html" import sku_image, order_status_badge, shipment_status_badge, money, activity_timeline, info %}
 {% from "_icons.html" import icon %}
 {% from "_dates.html" import date_input %}
 {% from "_internal_notes.html" import internal_notes %}
@@ -193,7 +193,8 @@
 
 {# ---------------- Lines ---------------- #}
 <section class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
-  <h2 class="text-lg font-semibold mb-3">Lines</h2>
+  <div class="flex items-center justify-between gap-2 mb-3"><h2 class="text-lg font-semibold">Lines</h2>
+  {% if shipping %}{% call info("About shipped units") %}Shipped = units on this order's {{ 'delivery destinations' if order.is_ddp else "shipments (cancelled ones don't count)" }}.{% endcall %}{% endif %}</div>
   <ul class="divide-y divide-slate-100">
     {% for line in order.lines %}
     <li class="py-3 first:pt-0 last:pb-0">
@@ -235,17 +236,16 @@
     </li>
     {% endfor %}
   </ul>
-  {% if shipping %}<p class="text-xs text-slate-500 mt-3">Shipped = units on this order's {{ 'delivery destinations' if order.is_ddp else "shipments (cancelled ones don't count)" }}.</p>{% endif %}
 </section>
 
 {% if order.is_ddp and (order.ddp_destinations or not finding) %}
 {# ---------------- DDP delivery destinations ---------------- #}
 <section id="deliveries" class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
-  <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2">
+  <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
     <h2 class="text-lg font-semibold">Delivery destinations</h2>
-    {% if order.ddp_destinations %}<span class="text-sm text-slate-600 tabular-nums">{{ order.ddp_destinations|selectattr('received')|list|length }} of {{ order.ddp_destinations|length }} received</span>{% endif %}
+    <span class="ml-auto flex items-center gap-1.5">{% if order.ddp_destinations %}<span class="text-sm text-slate-600 tabular-nums">{{ order.ddp_destinations|selectattr('received')|list|length }} of {{ order.ddp_destinations|length }} received</span>{% endif %}
+    {% if order.status == 'ready_for_shipment' %}{% call info("About delivery destinations") %}The supplier delivers (DDP). Units to Private UK count as Transit until received{{ ', then go into storage' if storage_automation }}; Amazon-bound units show in Amazon's own Inbound.{% endcall %}{% endif %}</span>
   </div>
-  {% if order.status == 'ready_for_shipment' %}<p class="text-xs text-slate-500 mb-2">The supplier delivers (DDP). Units to Private UK count as Transit until received, then go into storage; Amazon-bound units show in Amazon's own Inbound.</p>{% endif %}
   <div class="grid gap-3 sm:grid-cols-2">
     {% for d in order.ddp_destinations %}
     <div class="rounded-lg border {{ 'border-emerald-200 bg-emerald-50/40' if d.received else 'border-slate-200' }} p-3 text-sm grid gap-1.5" id="delivery-{{ d.id }}">
@@ -262,7 +262,7 @@
       </ul>
       {% if can_receive_ddp and not d.received and d.lines %}
       <form method="post" action="/orders/{{ order.id }}/deliveries/{{ d.id }}/receive" class="mt-1 grid gap-2 rounded-lg bg-slate-50 p-2"
-            onsubmit="return confirm('Mark {{ d.destination_label }} received?{{ ' The units go into storage.' if d.destination == 'private_uk' }}')">
+            onsubmit="return confirm('Mark {{ d.destination_label }} received?{{ ' The units go into storage.' if d.destination == 'private_uk' and storage_automation }}')">
         <input type="hidden" name="form_token" value="{{ form_token() }}">
         <span class="text-xs text-slate-600">Units that arrived</span>
         {% for line in d.lines %}
@@ -363,13 +363,12 @@
 {# ---------------- The Supplier Agreement (EXW / FOB / DDP): checklist, preview, generate ---------------- #}
 {% if has_agreement %}
 <section id="agreement" class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
-  <h2 class="text-lg font-semibold mb-1">Supplier Agreement</h2>
+  <div class="flex items-center justify-between gap-2 mb-1"><h2 class="text-lg font-semibold">Supplier Agreement</h2>
+  {% if agreement_applies %}{% call info("About the Supplier Agreement") %}{% if order.is_ddp %}<span data-ddp-agreement>DDP: the Supplier manufactures and delivers, duty paid, to the delivery destinations (Supplier Agreement (DDP) in Templates).</span> {% endif %}Made entirely from this order, its supplier, the SKUs and the company profile, so there's nothing to type. Everything below must be filled in first.{% endcall %}{% endif %}</div>
   {% if not agreement_applies %}
   <p class="text-sm text-slate-600">Choose the incoterm (EXW, FOB or DDP) with <strong>Edit</strong> first.</p>
   {% else %}
-  {% if order.is_ddp %}<p class="text-sm text-slate-600 mb-1" data-ddp-agreement>DDP: the Supplier manufactures and delivers, duty paid, to the delivery destinations (Supplier Agreement (DDP) in Templates).</p>{% endif %}
   {% set blocking = agreement_checks|rejectattr('ok')|rejectattr('warning')|list %}
-  <p class="text-sm text-slate-500 mb-2">Made entirely from this order, its supplier, the SKUs and the company profile, so there's nothing to type. Everything below must be filled in first.</p>
   <ul class="grid gap-1 text-sm mb-3" data-agreement-checklist>
     {% for c in agreement_checks %}
     <li class="flex items-start gap-2">
@@ -579,14 +578,14 @@
 {% if can_change_status and can_override %}
 <dialog id="status-dialog" class="{{ dialog }}">
   <form method="post" action="/orders/{{ order.id }}/status" class="p-4 grid gap-3">
-    <h2 class="text-lg font-semibold">Change the status of {{ order.po_number }}</h2>
+    <div class="flex items-center justify-between gap-2"><h2 class="text-lg font-semibold">Change the status of {{ order.po_number }}</h2>
+    {% call info("About changing the status") %}Moving forwards goes through the same checks as the normal buttons: if the order lacks what the next stage needs, you're taken to that stage's form instead (e.g. Finding supplier → In production opens the production form).{% endcall %}</div>
     <p class="text-sm text-slate-600">Nothing on the order is removed, and the change is kept in the activity log.{% if status_choices|length < 5 %} Only super admins can move an order back to an earlier status.{% endif %}</p>
     <label class="block"><span class="text-sm text-slate-600">New status</span>
       <select name="status" id="new-status" class="mt-1 w-full rounded-lg border border-slate-300 px-3 text-base sm:text-sm bg-white">
         {% for value, label in status_choices.items() %}<option value="{{ value }}" {{ 'selected' if value == order.status }}>{{ label }}</option>{% endfor %}
       </select></label>
     <p class="text-sm rounded-lg bg-slate-50 px-3 py-2">From <strong class="font-medium">{{ order.status_label }}</strong> to <strong class="font-medium" id="status-to">{{ order.status_label }}</strong></p>
-    <p class="text-xs text-slate-500">Moving forwards goes through the same checks as the normal buttons: if the order lacks what the next stage needs, you're taken to that stage's form instead (e.g. Finding supplier → In production opens the production form).</p>
     {% if can_override %}
     <label class="flex items-start gap-2 text-sm rounded-lg border border-fuchsia-200 bg-fuchsia-50 px-3 py-2">
       <input type="checkbox" name="override" value="1" id="override" class="mt-1 accent-fuchsia-600">
@@ -612,7 +611,7 @@
       {% if order.shipments %}<li>its {{ order.shipments|length }} shipment{{ 's' if order.shipments|length != 1 }}: {{ order.shipments|map(attribute='shipment_number')|join(', ') }};</li>{% endif %}
       {% if order.attachments %}<li>{{ order.attachments|length }} attached file{{ 's' if order.attachments|length != 1 }};</li>{% endif %}
       {% if order.asana_task_url %}<li>its <a href="{{ order.asana_task_url }}" target="_blank" rel="noopener noreferrer" class="underline">Asana task</a>;</li>{% endif %}
-      <li>any units its shipments (or DDP deliveries) added to storage: they're taken back out, so stock stays right.</li>
+      {% if storage_automation %}<li>any units its shipments (or DDP deliveries) added to storage: they're taken back out, so stock stays right.</li>{% endif %}
     </ul>
     <label class="block"><span class="text-sm text-slate-600">Type <strong class="font-mono">{{ order.po_number }}</strong> to confirm</span>
       <input name="confirm" id="delete-confirm" autocomplete="off" data-expected="{{ order.po_number }}" class="mt-1 w-full rounded-lg border border-slate-300 px-3 font-mono text-base sm:text-sm bg-white"></label>

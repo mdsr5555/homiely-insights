@@ -60,6 +60,27 @@ def test_attribution_rules_and_duplicates():
     got = sorted((r.seller_sku, market, how) for market, r, how in found)
     assert got == [("A", "UK", "order"), ("B", "FR", "order"), ("C", "FR", "currency"), ("D", "UK", "unknown"),
                    ("E", "UK", "unknown"), ("E", "UK", "unknown"), ("F", "FR", "report")]  # E twice in one report stays twice
+    # Order not known: the SKU's own marketplace beats "listed in both reports"; the order still wins.
+    found = returns.attribute({"UK": [row("D"), row("A", uk)], "FR": [row("D"), row("A", uk)]},
+                              {uk: "UK"}, "UK", {"D": "FR", "A": "FR"})
+    assert sorted((r.seller_sku, market, how) for market, r, how in found) == [("A", "UK", "order"), ("D", "FR", "sku")]
+
+
+def test_a_return_whose_order_isnt_known_goes_under_its_skus_marketplace(db):
+    from app.models import DailySales, MarketplaceListing, Sku
+
+    today = local_today()
+    skus = {code: Sku(seller_sku=code) for code in ("ONLY-FR", "SOLD-UK-LISTED-BOTH", "SOLD-BOTH", "LISTED-FR", "NOTHING")}
+    db.add_all(skus.values())
+    db.flush()
+    for code, market in (("ONLY-FR", "FR"), ("SOLD-UK-LISTED-BOTH", "UK"), ("SOLD-BOTH", "UK"), ("SOLD-BOTH", "FR")):
+        db.add(DailySales(sku_id=skus[code].id, marketplace=market, date=today - timedelta(days=20), units=2, currency="GBP"))
+    for code, market in (("ONLY-FR", "FR"), ("SOLD-UK-LISTED-BOTH", "UK"), ("SOLD-UK-LISTED-BOTH", "FR"), ("LISTED-FR", "FR")):
+        db.add(MarketplaceListing(provider="amazon", region=market, seller_account="main", listing_key=f"{market}:{code}",
+                                  marketplace_sku=code, source_sku_id=skus[code].id))
+    db.commit()
+    assert returns.sku_marketplaces(db, ("UK", "FR"), today) == {
+        "ONLY-FR": "FR", "SOLD-UK-LISTED-BOTH": "UK", "LISTED-FR": "FR"}  # sold in both / nothing: not decided
 
 
 def test_the_fix_command_reattributes_and_removes_the_copies(db, monkeypatch):

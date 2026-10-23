@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Notifications · Homiely Insights{% endblock %}
 {% block content %}
-<h1 class="text-2xl font-semibold mb-4">Notifications</h1>
+{% from "_macros.html" import info %}
+<div class="flex items-center justify-between gap-2 mb-4"><h1 class="text-2xl font-semibold">Notifications</h1>{% if items %}{% call info() %}Reset emails the person a link to choose a new password. It works once and expires after 24 hours.{% endcall %}{% endif %}</div>
 {% if not items %}
 <p class="rounded-xl bg-white border border-slate-200 p-6 text-center text-slate-500">Nothing here yet.</p>
 {% else %}
@@ -29,6 +30,5 @@
   </li>
   {% endfor %}
 </ul>
-<p class="text-xs text-slate-500 mt-3">Reset emails the person a link to choose a new password. It works once and expires after 24 hours.</p>
 {% endif %}
 {% endblock %}

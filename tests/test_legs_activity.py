@@ -350,7 +350,7 @@ def test_a_shipment_with_two_destinations(logged_in, db):
 # ---------------------------------------------------------------- per-leg transit and receiving
 
 
-def test_each_leg_is_received_on_its_own(logged_in, db, as_admin):
+def test_each_leg_is_received_on_its_own(logged_in, db, as_admin, storage_on):
     order, orange, orange_fr = big_order(db)
     legs = [
         {"destination": "amazon_uk", "units": {orange: 60, orange_fr: 40}},
@@ -416,7 +416,7 @@ def test_fba_lookup_fills_the_fc_code_and_a_known_address(logged_in, db, monkeyp
     assert logged_in.get("/shipments/fba-lookup", params={"fba_id": FBA_ID}).status_code == 502
 
 
-def test_super_admin_deletes_a_shipment_and_its_storage(logged_in, as_admin, db):
+def test_super_admin_deletes_a_shipment_and_its_storage(logged_in, as_admin, db, storage_on):
     order, orange, _ = big_order(db)
     shipment_id = create(logged_in, order, {orange: 40}, destination="private_uk")
     receive(logged_in, db, shipment_id, [40])

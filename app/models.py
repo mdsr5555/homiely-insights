@@ -314,6 +314,9 @@ class StorageMovement(Base):
     shipment_id: Mapped[int | None] = mapped_column(ForeignKey("shipments.id", ondelete="SET NULL"))
     # For DDP orders (no shipments): the order whose Private UK units were added on completion.
     order_id: Mapped[int | None] = mapped_column(ForeignKey("purchase_orders.id", ondelete="SET NULL"))
+    # Kept but not counted in Storage: automatic entries (receipts, their reversals) made before
+    # Storage was disconnected (migration 0069, STORAGE_AUTOMATION).
+    excluded: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
 
 class SyncRun(Base):

@@ -87,7 +87,8 @@ def test_the_filters(logged_in, db, configured):
     linked_listing(db, a, "555", "DELTA-EBAY", ebay_only)
     sell(db, a, "555", "DELTA-EBAY", 3, 5, 1)
     get = lambda **params: order(logged_in.get("/stock", params=params).text)  # noqa: E731
-    assert get(status="red") == ["ALPHA", "CHARLIE"]  # about 5 and 40 days left (under the lead time)
+    assert get(status="red") == ["ALPHA"]  # about 5 days left (10 or fewer)
+    assert get(status="orange") == ["CHARLIE"]  # about 40 days left (up to 60)
     assert "BRAVO" in get(status="green") and "ALPHA" not in get(status="green")
     assert set(get(sold_on="amazon")) == {"ALPHA", "BRAVO", "CHARLIE"}
     assert get(sold_on="ebay") == ["DELTA"] and get(sold_on="both") == []

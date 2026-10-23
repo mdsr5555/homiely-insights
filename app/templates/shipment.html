@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% from "_macros.html" import sku_image, shipment_status_badge, activity_timeline %}
+{% from "_macros.html" import sku_image, shipment_status_badge, activity_timeline, info %}
 {% from "_icons.html" import icon %}
 {% from "_internal_notes.html" import internal_notes %}
 {% from "_dates.html" import date_input %}
-{% set reversal = "Its receipt is reversed: units it added to storage are taken back out (with reversing entries, the history stays) and count in Transit again. The order's status doesn't change." %}
+{% set reversal = ("Its receipt is reversed: units it added to storage are taken back out (with reversing entries, the history stays) and count in Transit again." if storage_automation else "Its receipt is reversed: its units count in Transit again (Storage isn't changed).") ~ " The order's status doesn't change." %}
 
 {# A status dropdown's option: saves at once, or asks first (status_select.js): Received opens
    its received-units form, Cancelled and moving back a small confirmation. #}
@@ -26,7 +26,7 @@
   <form method="post" action="{{ action }}" data-receive-form class="p-4 grid gap-3">
     <input type="hidden" name="form_token" value="{{ form_token() }}">
     <h2 class="text-lg font-semibold">{{ title }}</h2>
-    <p class="text-sm text-slate-600">Enter the units that actually arrived (filled in with the units shipped).{% if legs|selectattr('destination', 'equalto', 'private_uk')|list %} Private UK units are added to the storage unit's stock.{% endif %}</p>
+    <p class="text-sm text-slate-600">Enter the units that actually arrived (filled in with the units shipped).{% if storage_automation and legs|selectattr('destination', 'equalto', 'private_uk')|list %} Private UK units are added to the storage unit's stock.{% endif %}</p>
     {% for leg in legs %}
     <div class="min-w-0">
       {% if legs|length > 1 %}<h3 class="text-sm font-medium text-slate-700">{{ leg.destination_label }}</h3>{% endif %}
@@ -245,9 +245,9 @@
   {% endfor %}
   <p class="text-sm">Freight subtotal {{ '%.2f'|format(freight_summary.freight) }} · Pickup (once) {{ '%.2f'|format(freight_summary.pickup) }} · Platform {{ '%.2f'|format(freight_summary.platform) }}{% if s.platform_fee_type == 'percent' %} ({{ s.platform_fee_value|plain }}% of {{ 'freight' if s.platform_fee_base == 'freight' else 'freight + pickup' }}){% endif %}</p>
   <p class="font-semibold">{{ 'Grand total USD %.2f'|format(freight_summary.total) if freight_summary.complete else 'Grand total pending agreed rates for every destination' }}</p>
-  <h3 class="font-medium">Freight Forwarder Agreement</h3>
+  <div class="flex items-center justify-between gap-2"><h3 class="font-medium">Freight Forwarder Agreement</h3>
+  {% call info("About the Freight Forwarder Agreement") %}Made from this shipment, its freight forwarder, the order and the company profile, with the clauses in Templates → Freight Forwarder Agreement. Everything below must be filled in first.{% endcall %}</div>
   {% set blocking = agreement_checks|rejectattr('ok')|rejectattr('warning')|list %}
-  <p class="text-sm text-slate-600">Made from this shipment, its freight forwarder, the order and the company profile, with the clauses in Templates → Freight Forwarder Agreement. Everything below must be filled in first.</p>
   <ul class="grid gap-1 text-sm" data-agreement-checklist>
     {% for c in agreement_checks %}
     <li class="flex items-start gap-2">
@@ -295,7 +295,7 @@
 <dialog id="delete-dialog" class="rounded-xl p-0 w-[min(30rem,calc(100vw-2rem))] backdrop:bg-slate-900/40">
   <form method="post" action="/shipments/{{ s.id }}/delete" class="p-4 grid gap-3">
     <h2 class="text-lg font-semibold text-red-800">Delete {{ s.shipment_number }}?</h2>
-    <p class="text-sm text-slate-600">This can't be undone. Its destinations, contents, cartons and tracking go; its units go back to the order as not shipped; anything its received Private UK destinations added to storage is taken back out.</p>
+    <p class="text-sm text-slate-600">This can't be undone. Its destinations, contents, cartons and tracking go; its units go back to the order as not shipped{{ '; anything its received Private UK destinations added to storage is taken back out' if storage_automation }}.</p>
     <label class="block"><span class="text-sm text-slate-600">Type <strong class="font-mono">{{ s.shipment_number }}</strong> to confirm</span>
       <input name="confirm" id="delete-confirm" autocomplete="off" data-expected="{{ s.shipment_number }}" class="mt-1 w-full rounded-lg border border-slate-300 px-3 font-mono text-base sm:text-sm bg-white"></label>
     <div class="flex justify-end gap-2">

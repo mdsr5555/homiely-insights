@@ -1,9 +1,10 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
+{% from "_macros.html" import info %}
 {% block title %}Access Management · Homiely Insights{% endblock %}
 {% block content %}
-<h1 class="text-2xl font-semibold mb-1">Access Management</h1>
-<p class="text-sm text-slate-500 mb-4">Who can log in, and what each role may do.</p>
+<div class="flex items-center justify-between gap-2 mb-4"><h1 class="text-2xl font-semibold">Access Management</h1>{% call info("About this page") %}Who can log in, and what each role may do. {% if tab == 'users' %}Invite people and choose their role (see <a href="/access/roles" class="text-emerald-800 underline">Roles &amp; permissions</a> for what each may do).
+    {% if can(me, 'users.manage_super_admins') %}Super admins can change anyone's role (other super admins too), but not their own, and there's always at least one super admin.{% else %}Admins manage everyone except super admins.{% endif %}{% else %}What each role may do. The app checks these same permissions on every page and button, so this table is always up to date.{% endif %}{% endcall %}</div>
 <nav aria-label="Access Management" class="-mx-4 px-4 sm:mx-0 sm:px-0 overflow-x-auto mb-5 border-b border-slate-200">
   <div class="flex gap-1 min-w-max text-sm">
     {% for key, label, href, permission in [('users', 'Users', '/access/users', 'users.manage'), ('roles', 'Roles & permissions', '/access/roles', 'access.view')] %}
@@ -18,8 +19,6 @@
 {% if tab == 'users' %}
 {% set assignable = roles if can(me, 'users.manage_super_admins') else roles|reject('equalto', 'super_admin')|list %}
 <section id="users" data-users>
-  <p class="text-sm text-slate-500 mb-3">Invite people and choose their role (see <a href="/access/roles" class="text-emerald-800 underline">Roles &amp; permissions</a> for what each may do).
-    {% if can(me, 'users.manage_super_admins') %}Super admins can change anyone's role (other super admins too), but not their own, and there's always at least one super admin.{% else %}Admins manage everyone except super admins.{% endif %}</p>
 
   <details class="rounded-xl bg-white border border-slate-200 p-4 mb-3">
     <summary class="cursor-pointer font-medium text-emerald-700">+ Invite someone</summary>
@@ -148,7 +147,6 @@
 
 {% else %}
 <section id="roles" data-roles>
-  <p class="text-sm text-slate-500 mb-3">What each role may do. The app checks these same permissions on every page and button, so this table is always up to date.</p>
   <dl class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 mb-4 text-sm">
     {% for role in role_order %}
     <div class="rounded-xl bg-white border border-slate-200 p-3"><dt class="font-medium">{{ role_labels[role] }}{% if role == me.role %} <span class="text-xs font-normal text-emerald-700">(you)</span>{% endif %}</dt>

@@ -86,6 +86,7 @@ def run(months: int | None = None, sleep=time.sleep, out=print) -> dict:
         out(f"  {m}: {b} -> {a} rows ({a - b:+d})")
     out(f"Copies removed (the same return stored under both): {max(before_total - after_total, 0)}")
     labels = {"order": "by its order's marketplace", "currency": "by the FBM report's currency",
+              "sku": "order not known: by the only marketplace its SKU sells or is listed in",
               "report": "only one marketplace's report had it", "unknown": "not decided: put under " + markets[0],
               None: "not re-read (older than Amazon's reports go back): unchanged"}
     for how, n in sorted(after["how"].items(), key=lambda x: str(x[0])):

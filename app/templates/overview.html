@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import sync_status, sku_image, status_dot, thumb %}
+{% from "_macros.html" import sync_status, sku_image, status_dot, thumb, info %}
 {% from "_icons.html" import icon %}
 {% block content %}
 <div class="flex flex-wrap items-baseline justify-between gap-2 mb-4">
@@ -21,7 +21,7 @@
 
 {# ---------------- Health summary ---------------- #}
 <section aria-label="Stock health" class="grid grid-cols-3 gap-2 sm:gap-3 mb-6">
-  {% for colour, label, classes in [('red', 'Order now', 'border-red-200 bg-red-50 text-red-900'), ('orange', 'Order soon', 'border-orange-200 bg-orange-50 text-orange-900'), ('green', 'OK', 'border-emerald-200 bg-emerald-50 text-emerald-900')] %}
+  {% for colour, label, classes in [('red', 'Order now', 'border-red-200 bg-red-50 text-red-900'), ('orange', 'Order soon', 'border-orange-200 bg-orange-50 text-orange-900'), ('green', 'Healthy', 'border-emerald-200 bg-emerald-50 text-emerald-900')] %}
   <div class="min-w-0 rounded-xl border {{ classes }} px-3 py-3">
     <div class="flex items-center gap-1.5 text-xs sm:text-sm font-medium">
       <span class="inline-block w-2.5 h-2.5 rounded-full {{ {'red': 'bg-red-500', 'orange': 'bg-orange-400'}.get(colour, 'bg-emerald-500') }}"></span>
@@ -63,7 +63,7 @@
       {% endfor %}
     </ul>
     {% else %}
-    <p class="p-4 text-sm text-slate-600">Nothing needs ordering right now: every SKU has at least {{ target_cover_days }} days of stock.</p>
+    <p class="p-4 text-sm text-slate-600">Nothing needs ordering right now: every SKU has more than {{ order_soon_days }} days of stock.</p>
     {% endif %}
   </div>
 
@@ -116,9 +116,8 @@
 <div class="grid gap-6 md:grid-cols-2 mb-2">
   {# ---------------- Top movers ---------------- #}
   <section data-movers="amazon">
-    <h2 class="text-lg font-semibold mb-2">Amazon UK top movers</h2>
+    <h2 class="flex items-center justify-between gap-2 text-lg font-semibold mb-2">Amazon UK top movers{% call info("About top movers") %}Units sold, last {{ movers_days }} days vs the {{ movers_days }} days before{% endcall %}</h2>
     <div class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4">
-      <p class="text-xs text-slate-500 mb-2">Units sold, last {{ movers_days }} days vs the {{ movers_days }} days before</p>
       {% if not rises and not drops %}
       <p class="text-sm text-slate-500">No big changes (SKUs selling fewer than 5 units in both periods are left out).</p>
       {% endif %}
@@ -145,9 +144,8 @@
 
   {# ---------------- eBay top movers: master products linked to eBay ---------------- #}
   <section data-movers="ebay">
-    <h2 class="text-lg font-semibold mb-2">eBay top movers</h2>
+    <h2 class="flex items-center justify-between gap-2 text-lg font-semibold mb-2">eBay top movers{% call info("About eBay top movers") %}Units sold on eBay, last {{ movers_days }} days vs the {{ movers_days }} days before (products linked to eBay){% endcall %}</h2>
     <div class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4">
-      <p class="text-xs text-slate-500 mb-2">Units sold on eBay, last {{ movers_days }} days vs the {{ movers_days }} days before (products linked to eBay)</p>
       {% if ebay_note %}<p class="text-sm text-slate-500">{{ ebay_note }}</p>
       {% elif not ebay_rises and not ebay_drops %}
       <p class="text-sm text-slate-500">No big changes (products selling fewer than 5 units in both periods are left out).</p>
@@ -177,9 +175,8 @@
 <div class="grid gap-6 md:grid-cols-2 mb-2 mt-6">
   {# ---------------- Best sellers ---------------- #}
   <section>
-    <h2 class="text-lg font-semibold mb-2">Best sellers</h2>
+    <h2 class="flex items-center justify-between gap-2 text-lg font-semibold mb-2">Best sellers{% call info("About best sellers") %}Most units sold, last {{ movers_days }} days{% endcall %}</h2>
     <div class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4">
-      <p class="text-xs text-slate-500 mb-2">Most units sold, last {{ movers_days }} days</p>
       {% if best %}
       <ol class="divide-y divide-slate-100">
         {% for sku_id, units in best %}

@@ -69,4 +69,29 @@
     });
     open.forEach((m) => m.close(m.el.contains(document.activeElement)));
   });
+
+  // Info icons (_macros.html info()): hover or focus shows the explanation; a click or tap keeps
+  // it open until another click, a click outside or Escape (each a menu like the others).
+  function infoClose(tip) {
+    tip.removeAttribute("data-open");
+    const button = tip.querySelector("[data-info-button]");
+    button.setAttribute("aria-expanded", "false");
+    if (tip.contains(document.activeElement)) document.activeElement.blur();  // :focus-within would keep it shown
+  }
+  document.addEventListener("click", (e) => {
+    const button = e.target.closest && e.target.closest("[data-info-button]");
+    if (!button) return;
+    const tip = button.closest("[data-info]");
+    if (!tip.dataset.registered) {
+      tip.dataset.registered = "1";
+      window.homielyMenus.register({ el: tip, isOpen: () => tip.hasAttribute("data-open"), close: () => infoClose(tip) });
+    }
+    if (tip.hasAttribute("data-open")) {
+      infoClose(tip);
+    } else {
+      window.homielyMenus.opened(tip);
+      tip.setAttribute("data-open", "");
+      button.setAttribute("aria-expanded", "true");
+    }
+  });
 })();

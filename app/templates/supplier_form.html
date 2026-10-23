@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import activity_timeline %}
+{% from "_macros.html" import activity_timeline, info %}
 {% block title %}{{ supplier.name if supplier else 'Add supplier' }} · Homiely Insights{% endblock %}
 {% block content %}
 {% macro field(name, label, type="text", maxlength=200, required=false, hint=none, autocomplete="off") %}
@@ -66,18 +66,17 @@
 
   {# Freight forwarders: their own volumetric divisors (blank = the usual one for that method). #}
   <fieldset class="sm:col-span-2 grid gap-4 grid-cols-2 sm:grid-cols-4 rounded-lg border border-slate-200 p-3" id="forwarder-divisors" data-forwarder-only>
-    <legend class="px-1 text-sm font-medium text-slate-700">Volumetric divisors (freight forwarders)</legend>
+    <legend class="px-1 text-sm font-medium text-slate-700 inline-flex items-center gap-1">Volumetric divisors (freight forwarders) {% call info("About volumetric divisors", align="left") %}Volumetric kg = L × W × H (cm) ÷ divisor. Leave blank for the usual divisor (shown faded). Used for new shipments, and when a destination's method changes.{% endcall %}</legend>
     {% for method, label in divisor_methods.items() %}
     <label class="block min-w-0"><span class="text-sm text-slate-600">{{ label }}</span>
       <input name="divisor_{{ method }}" value="{{ v.get('divisor_' ~ method, '') }}" inputmode="numeric" placeholder="{{ default_divisors[method] }}"
              class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base bg-white tabular-nums"></label>
     {% endfor %}
-    <span class="col-span-2 sm:col-span-4 block text-xs text-slate-500 -mt-2">Volumetric kg = L × W × H (cm) ÷ divisor. Leave blank for the usual divisor (shown faded). Used for new shipments, and when a destination's method changes.</span>
   </fieldset>
 
   {# Tags (goods suppliers only): type to search the existing ones, or create a new one. #}
   <div class="sm:col-span-2 min-w-0 relative" id="tags-field">
-    <span class="text-sm text-slate-600" id="tags-label">Tags</span>
+    <span class="inline-flex items-center gap-1"><span class="text-sm text-slate-600" id="tags-label">Tags</span>{% call info("About tags", align="left") %}Usually the products they make, e.g. "Rugs" or "Bread proofing basket". Goods suppliers and freight forwarders can both have tags; their colours and names are managed on the <a href="/tags" class="underline">Tags</a> page.{% endcall %}</span>
     <div class="mt-1 flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2 py-1" data-tag-box>
       {% for t in v.get('tags', []) %}
       <span class="inline-flex items-center gap-1 rounded-full pl-2 pr-1 text-xs {{ all_tags.get(t) or tag_chip('emerald') }}" data-tag-chip>
@@ -90,7 +89,6 @@
              class="flex-1 min-w-[10rem] border-0 bg-transparent px-1 text-base sm:text-sm focus:outline-none">
     </div>
     <ul id="tag-options" role="listbox" hidden class="absolute z-20 mt-1 w-full max-h-64 overflow-auto rounded-lg border border-slate-200 bg-white shadow-lg py-1 text-sm"></ul>
-    <span class="block text-xs text-slate-500 mt-0.5">Usually the products they make, e.g. "Rugs" or "Bread proofing basket". Goods suppliers and freight forwarders can both have tags; their colours and names are managed on the <a href="/tags" class="underline">Tags</a> page.</span>
   </div>
 
   <label class="block min-w-0 sm:col-span-2">

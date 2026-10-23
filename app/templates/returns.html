@@ -4,8 +4,9 @@
 {% block title %}Returns · Homiely Insights{% endblock %}
 {% block content %}
 <h1 class="text-2xl font-semibold mb-3">Returns</h1>
+{% set tab_info %}Amazon customer returns (FBA and FBM) for {{ marketplaces|map('replace', 'UK', 'Amazon UK')|map('replace', 'FR', 'Amazon France')|join(' and ') }}, updated every morning{% if synced_at %} (last {{ synced_at|localtime }}){% endif %}. Return rate = units returned ÷ units sold in the same period and marketplace. No buyer details are kept (no name, address, email or phone).{% endset %}
+{% set tab_status %}{% if synced_at %}Updated {{ synced_at|localtime }}{% endif %}{% endset %}
 {% include "_returns_tabs.html" %}
-<p class="text-sm text-slate-500 mb-4">Amazon customer returns (FBA and FBM) for {{ marketplaces|map('replace', 'UK', 'Amazon UK')|map('replace', 'FR', 'Amazon France')|join(' and ') }}, updated every morning{% if synced_at %} (last {{ synced_at|localtime }}){% endif %}. Return rate = units returned ÷ units sold in the same period and marketplace. No buyer details are kept (no name, address, email or phone).</p>
 
 {# ---------------- Summary cards: one per marketplace ---------------- #}
 <div class="grid gap-3 sm:grid-cols-2 mb-6" id="returns-summary">

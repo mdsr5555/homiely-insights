@@ -39,6 +39,10 @@ def _context(request: Request) -> dict[str, Any]:
         # Stock status thresholds, for the explanations on Stock / SKU pages.
         "lead_time_days": get_settings().lead_time_days,
         "target_cover_days": get_settings().target_cover_days,
+        "order_now_days": get_settings().order_now_days,
+        "order_soon_days": get_settings().order_soon_days,
+        # STORAGE_AUTOMATION: whether receipts change Storage (off until Storage is redesigned).
+        "storage_automation": get_settings().storage_automation,
     }
 
 

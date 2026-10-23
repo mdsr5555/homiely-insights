@@ -23,7 +23,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
-from sqlalchemy import or_, select
+from sqlalchemy import case, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.auth import current_user, require
@@ -36,6 +36,7 @@ from app.models import (
     CURRENCY_SYMBOLS,
     IMPORTERS,
     INCOTERMS,
+    ORDER_STATUS_FLOW,
     ORDER_STATUSES,
     PRODUCTION_STATUSES,
     ROLES,
@@ -99,6 +100,7 @@ from app.services.shipments import (
     reverse_order_storage,
     reversed_receipts,
     shipped_by_sku,
+    storage_automation,
 )
 from app.templating import flash, templates
 
@@ -781,7 +783,10 @@ def orders_page(
             selectinload(PurchaseOrder.supplier),
             selectinload(PurchaseOrder.assignee),
         )
-        .order_by(PurchaseOrder.id.desc())  # newest first
+        # By status (Finding supplier -> ... -> Completed, older statuses, Cancelled last), newest first in each.
+        .order_by(case({s: i for i, s in enumerate(ORDER_STATUS_FLOW)}, value=PurchaseOrder.status,
+                       else_=case((PurchaseOrder.status == "cancelled", len(ORDER_STATUS_FLOW) + 1), else_=len(ORDER_STATUS_FLOW))),
+                  PurchaseOrder.id.desc())
     )
     if q.strip():
         like = q.strip()
@@ -1366,7 +1371,7 @@ def receive_delivery(
     )
     warning = _asana(order, comment, user)
     message = f"{order.po_number}: {destination.destination_label} received."
-    if destination.destination == "private_uk":
+    if destination.destination == "private_uk" and storage_automation():
         message += " The units were added to storage."
     if shortfalls:
         message += " Shortfall: " + "; ".join(shortfalls) + "."

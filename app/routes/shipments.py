@@ -72,6 +72,7 @@ from app.services.shipments import (
     is_backwards,
     leg_choices,
     receive_leg,
+    storage_automation,
     remaining_by_sku,
     required_fba_id,
     set_leg_status,
@@ -919,7 +920,8 @@ def shipments_page(
     open: bool = False,
     db: Session = Depends(get_db),
 ):
-    in_transit_first = case((Shipment.status.in_(TRANSIT_STATUSES), 0), else_=1)
+    # By status (Booked -> In transit -> Delivered -> Received, Cancelled last), newest first in each.
+    by_status = case({s: i for i, s in enumerate(LEG_STATUSES)}, value=Shipment.status, else_=len(LEG_STATUSES))
     stmt = (
         select(Shipment)
         .options(
@@ -928,7 +930,7 @@ def shipments_page(
             selectinload(Shipment.legs).selectinload(ShipmentLeg.cartons),
             selectinload(Shipment.order),
         )
-        .order_by(in_transit_first, Shipment.eta.is_(None), Shipment.eta, Shipment.id.desc())
+        .order_by(by_status, Shipment.id.desc())
     )
     if q.strip():
         like = q.strip()
@@ -1489,7 +1491,7 @@ def _receive(request, db, shipment, legs, line_id, received, form_token, user):
         )
         warning = _asana(shipment.order, comment, user) or warning
         message = f"{shipment.shipment_number} {leg.destination_label} received."
-        if leg.destination == "private_uk":
+        if leg.destination == "private_uk" and storage_automation():
             message += " The units were added to storage."
         if shortfalls[leg.id]:
             message += " Shortfall: " + "; ".join(shortfalls[leg.id]) + "."

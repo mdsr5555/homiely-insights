@@ -1243,17 +1243,24 @@ the stock covers it. If not, the run-out date is today plus that many days.
 history (no seasons to compare yet), or when the factor had to be capped at 0.5 or 2.5, it
 shows **Medium** instead.
 
-**Status, days left and suggested order.** For each SKU:
+**All marketplaces.** The forecast, days left, run-out date and suggested order use the sales of
+every marketplace combined, per master product: **Amazon UK, Amazon France and eBay** (TikTok
+Shop when it's added): every Amazon SKU of the product plus its linked eBay listings, as one
+daily series. The SKU page's forecast has a **Breakdown by marketplace** (units in the last 30
+and 180 days, and each marketplace's share). A SKU without a master product is forecast with the
+SKUs sharing its barcode (Amazon only).
+
+**Status, days left and suggested order.** For each master product:
 
 1. **Pipeline** = everything we have or have coming: Amazon available + reserved + inbound (as
-   Amazon reports them), plus **storage** (the storage unit), **transit** (to the storage unit,
-   not yet received) and **production** (on orders, not yet on a shipment or delivery
-   destination).
-2. **Days left** = pipeline ÷ the daily sales rate (the base rate, without the seasonal factor). For SKUs
-   sharing a barcode, the sales of all of them are added together, because they sell from
-   the same pile of stock.
-3. **Colour**: red under **60 days** (the lead time from China), orange under **90 days**
-   (the target cover), green otherwise.
+   Amazon reports them) in **every marketplace**, plus **storage** (the storage unit),
+   **transit** (to the storage unit, not yet received) and **production** (on orders, not yet on
+   a shipment or delivery destination).
+2. **Days left** = pipeline ÷ the daily sales rate of all marketplaces (the base rate, without
+   the seasonal factor).
+3. **Colour** (Overview's Action needed and the Stock cards' dots alike): **Order now** (red) at
+   **10 days or fewer**, **Order soon** (orange) over 10 and up to **60 days**, **Healthy**
+   (green) over 60.
 4. **Runs out** = today + days left. **Order by** = 60 days before that, so a new shipment
    arrives in time. A date in the past means you're already late.
 5. **Suggested order** = enough for 60 + 90 = 150 days of sales, minus the pipeline, rounded
@@ -1262,7 +1269,8 @@ shows **Medium** instead.
 SKUs that sold nothing in the last 180 days are green with "no recent sales". Shaky
 forecasts (Low confidence) keep their colour but say "check manually".
 
-The 60 and 90 can be changed with `LEAD_TIME_DAYS` and `TARGET_COVER_DAYS` in `.env` (see
+The 10 and 60 can be changed with `ORDER_NOW_DAYS` and `ORDER_SOON_DAYS`, the 60 and 90 of the
+order-by date and suggested order with `LEAD_TIME_DAYS` and `TARGET_COVER_DAYS`, in `.env` (see
 [section 7](#7-configuration-env)). The 180-day history window is fixed.
 
 ---
@@ -1990,8 +1998,11 @@ folder.
 | `SMTP_PASSWORD` | That mailbox's password (not your Hostinger account password). |
 | `SMTP_FROM` | What people see in "From", e.g. `Homiely <contact@homiely.com>`. The address must match `SMTP_USER`. |
 | `APP_BASE_URL` | The full address used in email links: `https://inventory.homiely.com`. |
-| `LEAD_TIME_DAYS` | Optional, default `60`. Days from ordering to stock arriving at Amazon: SKUs with fewer days of stock than this are red, and "order by" is this many days before the run-out date. |
-| `TARGET_COVER_DAYS` | Optional, default `90`. SKUs with fewer days of stock than this are orange; a suggested order covers this many days after it arrives. |
+| `ORDER_NOW_DAYS` | Optional, default `10`. Products with this many days of stock left or fewer are **Order now** (red). |
+| `ORDER_SOON_DAYS` | Optional, default `60`. Products with more than `ORDER_NOW_DAYS` and up to this many days left are **Order soon** (orange); over it, **Healthy** (green). |
+| `LEAD_TIME_DAYS` | Optional, default `60`. Days from ordering to stock arriving at Amazon: "order by" is this many days before the run-out date. |
+| `TARGET_COVER_DAYS` | Optional, default `90`. A suggested order covers this many days after it arrives. |
+| `STORAGE_AUTOMATION` | Optional, default `false`. Storage is disconnected until it's redesigned: receiving a shipment leg or DDP delivery (Private UK included), completing an order and reversing a receipt don't change Storage, which shows only what was entered by hand. `true` brings back the automatic entries. |
 | `UPLOAD_DIR` | Optional; where the logo and order attachments are stored. Leave it out: the default (`/data/uploads`, the uploads volume) is right. |
 | `ASANA_PAT` | Optional. An Asana **personal access token**, used to make the "Source: …" task for each new order. Leave the three Asana settings blank to switch Asana off. |
 | `ASANA_WORKSPACE_GID` | The number of your Asana workspace (see "Set up Asana" below). |

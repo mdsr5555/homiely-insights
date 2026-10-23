@@ -4,6 +4,8 @@
   Promoted Listings Standard ad fee -> EbayLineFee.
 - NON_SALE_CHARGE transactions that are advertising (e.g. Promoted Listings Advanced, cost per
   click): -> EbayAdCharge, with the listing when eBay names one.
+- Every transaction (sales, refunds, postage labels, charges, credits…): its type, date and amount
+  -> EbayFinanceTransaction, for the Monthly report's summary (ebay_reports.finance_summary).
 
 Only amounts, fee types and eBay's own references are kept. Transactions also carry buyer
 details (e.g. a username); they are never read or stored (the no-buyer-data rule, ebay_privacy).
@@ -16,7 +18,7 @@ from decimal import Decimal, InvalidOperation
 
 from sqlalchemy import select
 
-from app.ebay_models import EbayAdCharge, EbayLineFee
+from app.ebay_models import EbayAdCharge, EbayFinanceTransaction, EbayLineFee
 
 from app.services.ebay import FINANCES_SCOPE  # noqa: E402  (one definition)
 INITIAL_DAYS = 365  # the first read goes back a year
@@ -99,6 +101,40 @@ def store(db, account, transaction: dict) -> str | None:
     return None
 
 
+def record(db, account, transaction: dict) -> bool:
+    """Keep any transaction for the Monthly report's summary: its type, date, the amount to the
+    seller (a debit negative) and, for a sale, the fees eBay took from it. Never the buyer."""
+    ref = str(transaction.get("transactionId") or "")[:100]
+    kind = str(transaction.get("transactionType") or "")[:40]
+    when = _when(transaction.get("transactionDate"))
+    if not ref or not kind or when is None:
+        return False
+    amount, currency = _money(transaction.get("amount"))
+    if transaction.get("bookingEntry") == "DEBIT":
+        amount = -amount
+    selling, ads, types = Decimal("0"), Decimal("0"), {}
+    for line in transaction.get("orderLineItems") or [] if kind == "SALE" else []:
+        for fee in line.get("marketplaceFees") or []:
+            value, _ = _money(fee.get("amount"))
+            fee_type = str(fee.get("feeType") or "OTHER")[:60]
+            types[fee_type] = str(Decimal(types.get(fee_type, "0")) + value)
+            if is_ad(fee_type):
+                ads += value
+            else:
+                selling += value
+    row = db.scalar(select(EbayFinanceTransaction).where(EbayFinanceTransaction.account_id == account.id,
+                                                         EbayFinanceTransaction.transaction_ref == ref,
+                                                         EbayFinanceTransaction.transaction_type == kind))
+    if row is None:
+        row = EbayFinanceTransaction(account_id=account.id, transaction_ref=ref, transaction_type=kind)
+        db.add(row)
+    row.transaction_date, row.amount, row.currency = when, amount, currency or "GBP"
+    row.fee_type, row.status = str(transaction.get("feeType") or "")[:80], str(transaction.get("transactionStatus") or "")[:40]
+    row.selling_fees, row.ad_fees, row.fee_types = selling, ads, json.dumps(types, sort_keys=True)
+    row.fetched_at = datetime.now(UTC)
+    return True
+
+
 def transactions(client, start: datetime, end: datetime):
     """The account's transactions from start to end (paged; eBay's own references only)."""
     from app.services.ebay import host
@@ -123,12 +159,16 @@ def sync(db, account, client, run, summary) -> None:
         summary["skipped"] = "Reconnect eBay to allow fees (Finances API)."
         return
     through = account.finances_through.replace(tzinfo=UTC) if account.finances_through and account.finances_through.tzinfo is None else account.finances_through
-    start = (through - timedelta(days=REREAD_DAYS)) if through else now - timedelta(days=INITIAL_DAYS)
+    # Every transaction is kept since the Monthly report's summary (0068): a year back again the
+    # first time, so earlier months have one too.
+    kept = db.scalar(select(EbayFinanceTransaction.id).where(EbayFinanceTransaction.account_id == account.id).limit(1))
+    start = (through - timedelta(days=REREAD_DAYS)) if through and kept else now - timedelta(days=INITIAL_DAYS)
     if run.checkpoint:
         start = max(start, datetime.fromisoformat(run.checkpoint))
     while start < now:
         end = min(start + timedelta(days=WINDOW_DAYS), now)
         for transaction in transactions(client, start, end):
+            record(db, account, transaction)
             saved = store(db, account, transaction)
             if saved:
                 summary["fees" if saved == "fee" else "ad_charges"] = summary.get("fees" if saved == "fee" else "ad_charges", 0) + 1

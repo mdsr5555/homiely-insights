@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% from "_macros.html" import thumb %}
+{% from "_macros.html" import info, thumb %}
 {% from "_dates.html" import date_input %}
 {% block title %}Product costs · Reports · Homiely Insights{% endblock %}
 {% block content %}
 {% set input = "block w-full min-w-0 h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-base sm:text-sm" %}
 <a href="/reports/amazon/profit-loss" class="text-sm text-slate-500 hover:underline">← Profit &amp; Loss</a>
-<h1 class="text-2xl font-semibold mt-2 mb-1">Product costs</h1>
+<div class="flex items-center justify-between gap-2 mt-2 mb-3"><h1 class="text-2xl font-semibold">Product costs</h1>{% call info() %}The landed cost of one unit of each master product in GBP (product, shipping, duty and fees to get it into Amazon), from a date. The Profit &amp; Loss uses the cost valid on each sale's day, so a new cost never changes past periods. Amazon SKUs use their master product's cost through the catalogue links. When on, Amazon UK's Profit &amp; Loss uses each SKU's Amazon UK landed cost (Products → Product cost) and Amazon France's its Amazon FR one, each from its shipment's date, in GBP at the ECB rate on that date. A cost entered here always wins.{% endcall %}</div>
 <div class="mb-4 rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm max-w-3xl" data-landed-option>
   {% if can(me, 'product_cost.edit') %}
   <form method="post" action="/products/cost/settings" class="flex flex-wrap items-center gap-3">
@@ -16,9 +16,7 @@
     <button class="rounded-lg border border-slate-300 px-3 py-1.5 hover:bg-slate-50">Save</button>
   </form>
   {% else %}<p>Landed costs used automatically: <strong class="font-medium">{{ 'on' if landed_in_pnl else 'off' }}</strong>.</p>{% endif %}
-  <p class="text-xs text-slate-500 mt-1">When on, Amazon UK's Profit &amp; Loss uses each SKU's Amazon UK landed cost (Products → Product cost) and Amazon France's its Amazon FR one, each from its shipment's date, in GBP at the ECB rate on that date. A cost entered here always wins.</p>
 </div>
-<p class="text-sm text-slate-500 mb-4 max-w-3xl">The landed cost of one unit of each master product in GBP (product, shipping, duty and fees to get it into Amazon), from a date. The Profit &amp; Loss uses the cost valid on each sale's day, so a new cost never changes past periods. Amazon SKUs use their master product's cost through the catalogue links.</p>
 
 <div class="flex flex-wrap items-center gap-2 mb-4">
   <form method="get" data-auto-filters class="flex gap-2 min-w-0"><input type="search" name="q" value="{{ q }}" placeholder="Search master SKU or name" aria-label="Search products" class="{{ input }} w-60"><button class="rounded-lg border border-slate-300 px-3 h-9 text-sm">Search</button></form>
@@ -36,7 +34,7 @@
 <div data-results>
 <form method="post" action="/reports/product-costs/bulk" class="rounded-xl bg-white border border-slate-200 min-w-0" data-bulk>
   <div class="flex flex-wrap items-end gap-3 p-4 border-b border-slate-100">
-    <p class="text-sm text-slate-600 min-w-0 flex-1">Bulk edit: type new costs in the table, then save them all from one date. Blank boxes are left as they are.</p>
+    <p class="text-sm text-slate-600 min-w-0 flex-1 flex items-center gap-1">Bulk edit {% call info("About bulk edit", align="left") %}Bulk edit: type new costs in the table, then save them all from one date. Blank boxes are left as they are.{% endcall %}</p>
     <label class="block"><span class="block text-xs font-medium text-slate-600 mb-1">Effective from</span>{{ date_input("effective_from", today.strftime('%d/%m/%Y'), input, required=true) }}</label>
     <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-9 text-sm hover:bg-emerald-700">Save entered costs</button>
   </div>

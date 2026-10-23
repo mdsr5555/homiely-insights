@@ -180,6 +180,27 @@ class EbayAdCharge(Base):
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class EbayFinanceTransaction(Base):
+    """One transaction from eBay's Finances API, for the Monthly report's summary (sales, refunds,
+    fees, ads, postage labels, other charges and the net payout). Amounts, types and eBay's own
+    references only: the buyer's details on a transaction are never read or kept."""
+    __tablename__ = 'ebay_finance_transactions'
+    __table_args__ = (UniqueConstraint('account_id', 'transaction_ref', 'transaction_type', name='uq_ebay_finance_transaction'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey('ebay_accounts.id'), index=True)
+    transaction_ref: Mapped[str] = mapped_column(String(100))
+    transaction_type: Mapped[str] = mapped_column(String(40))  # SALE, REFUND, SHIPPING_LABEL, NON_SALE_CHARGE…
+    fee_type: Mapped[str] = mapped_column(String(80), default='')  # a NON_SALE_CHARGE's fee type
+    status: Mapped[str] = mapped_column(String(40), default='')
+    transaction_date: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))  # to the seller: a debit is negative
+    selling_fees: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal('0'))  # a sale's fees taken (not ads)
+    ad_fees: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal('0'))  # a sale's Promoted Listings fees taken
+    fee_types: Mapped[str] = mapped_column(Text, default='{}')  # a sale's {fee type: amount}, for the Breakdown
+    currency: Mapped[str] = mapped_column(String(3), default='GBP')
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class EbayAdCampaign(Base):
     """A Promoted Listings campaign (Marketing API getCampaigns): General = cost per sale,
     Priority = cost per click."""

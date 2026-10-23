@@ -2,15 +2,13 @@
 {% from "_order_new_line.html" import new_line %}
 {% from "_dates.html" import date_input %}
 {% from "_icons.html" import icon %}
+{% from "_macros.html" import info %}
 {% block title %}{{ 'Edit ' ~ order.po_number if order else 'New order' }} · Homiely Insights{% endblock %}
 {% block content %}
 {% set input = "mt-1 w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-base sm:text-sm bg-white" %}
 <a href="{{ '/orders/' ~ order.id if order else '/orders' }}" class="text-sm text-slate-500 hover:underline">← {{ order.po_number if order else 'Orders' }}</a>
-<h1 class="text-2xl font-semibold mt-2 mb-1">{{ 'Edit ' ~ order.po_number if order else 'New order' }}</h1>
-<p class="text-sm text-slate-500 mb-4">
-  {% if order %}Still finding a supplier. Change the SKUs, units, who's on it or the targets.
-  {% else %}What you need and who will find the supplier. The order gets its PO number when you save it, and starts as <strong class="font-medium">Finding supplier</strong>. Prices, supplier and payments come later, with <strong class="font-medium">Move to production</strong>.{% endif %}
-</p>
+<div class="flex items-center gap-1.5 mt-2 mb-4"><h1 class="text-2xl font-semibold">{{ 'Edit ' ~ order.po_number if order else 'New order' }}</h1>
+{% call info("About this form", align="left") %}{% if order %}Still finding a supplier. Change the SKUs, units, who's on it or the targets.{% else %}What you need and who will find the supplier. The order gets its PO number when you save it, and starts as <strong class="font-medium">Finding supplier</strong>. Prices, supplier and payments come later, with <strong class="font-medium">Move to production</strong>.{% endif %}{% endcall %}</div>
 
 {% if error %}<div class="mb-4 rounded-lg px-4 py-3 text-sm bg-red-50 text-red-800 border border-red-200" role="alert">{{ error }} Nothing was saved.</div>{% endif %}
 

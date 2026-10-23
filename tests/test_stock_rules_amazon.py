@@ -48,7 +48,7 @@ def inbound_figures(db):
 # ---------------------------------------------------------------- Stock box rules
 
 
-def test_inbound_is_only_amazons_figure_and_no_app_action_changes_it(logged_in, db):
+def test_inbound_is_only_amazons_figure_and_no_app_action_changes_it(logged_in, db, storage_on):
     order, orange, orange_fr = big_order(db)
     snap = db.scalar(select(InventorySnapshot).where(InventorySnapshot.sku_id == orange.id, InventorySnapshot.marketplace == "UK"))
     snap.inbound_working, snap.inbound_shipped, snap.inbound_receiving = 5, 70, 25

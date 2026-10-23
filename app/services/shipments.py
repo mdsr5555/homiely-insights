@@ -32,6 +32,7 @@ from app.models import (
     StorageMovement,
     User,
 )
+from app.config import get_settings
 from app.services.activity import log
 
 SHIPMENT_DESTINATIONS = {**ORDER_DESTINATIONS, "other": "Other"}
@@ -416,15 +417,22 @@ def shipment_choices(shipment: Shipment, any_direction: bool, can_receive: bool,
     return choices
 
 
+def storage_automation() -> bool:
+    """STORAGE_AUTOMATION (off by default, until Storage is redesigned): whether receiving a
+    Private UK destination (shipment leg or DDP delivery), reversing a receipt or deleting an
+    order or shipment changes Storage. Off: Storage holds only what's entered by hand."""
+    return get_settings().storage_automation
+
+
 def _reverse_receipt(leg: ShipmentLeg, user: User | None) -> int:
-    """Undo a leg's receipt: what it added to storage (Private UK) is taken back out with
-    reversing entries (the ledger keeps both), its received units are cleared and it counts in
-    Transit again. Returns the units taken out of storage."""
+    """Undo a leg's receipt: what it added to storage (Private UK, with STORAGE_AUTOMATION) is
+    taken back out with reversing entries (the ledger keeps both), its received units are
+    cleared and it counts in Transit again. Returns the units taken out of storage."""
     shipment = leg.shipment
     session = object_session(leg)
     removed = 0
     for line in leg.lines:
-        if leg.destination == "private_uk" and line.received_units:
+        if leg.destination == "private_uk" and line.received_units and storage_automation():
             session.add(StorageMovement(
                 sku_id=line.sku_id, type="adjust", quantity=-line.received_units, shipment_id=shipment.id,
                 created_by=user.id if user else None,
@@ -457,7 +465,7 @@ def set_leg_status(leg: ShipmentLeg, status: str, user: User | None, any_directi
         removed = _reverse_receipt(leg, user)
         message += " (reversed receipt"
         if leg.destination == "private_uk":
-            message += f": {removed:,} units taken back out of storage, in Transit again"
+            message += f": {removed:,} units taken back out of storage, in Transit again" if storage_automation() else ": in Transit again"
         message += ")"
         if shipment.order.status == "completed":
             message += f"; {shipment.order.po_number} stays Completed"
@@ -570,7 +578,7 @@ def all_received(order: PurchaseOrder) -> bool:
 
 def receive_leg(session: Session, leg: ShipmentLeg, received: Mapping[int, int], user: User | None) -> list[str]:
     """Mark one destination received with these units per line (line id -> units). Units for
-    Private UK go into storage. Returns warnings about any shortfall."""
+    Private UK go into storage (only with STORAGE_AUTOMATION). Returns warnings about any shortfall."""
     shipment = leg.shipment
     if shipment.status == "cancelled":
         raise ShipmentError("This shipment is cancelled.")
@@ -586,7 +594,7 @@ def receive_leg(session: Session, leg: ShipmentLeg, received: Mapping[int, int],
         line.received_units = units
         if units < line.units:
             shortfalls.append(f"{line.display_sku}: {line.units - units:,} short")
-        if leg.destination == "private_uk" and units > 0:
+        if leg.destination == "private_uk" and units > 0 and storage_automation():
             session.add(
                 StorageMovement(
                     sku_id=line.sku_id,
@@ -601,7 +609,7 @@ def receive_leg(session: Session, leg: ShipmentLeg, received: Mapping[int, int],
     message = f"{shipment.shipment_number} {leg.destination_label} received: {received_total:,} of {leg.total_units:,} units"
     if shortfalls:
         message += " (" + "; ".join(shortfalls) + ")"
-    if leg.destination == "private_uk":
+    if leg.destination == "private_uk" and storage_automation():
         message += ", added to storage"
     old_overall = shipment.status
     log(shipment.order, "shipment", message, user, shipment=shipment)
@@ -684,7 +692,9 @@ def transit_units(session: Session, sku_ids: Sequence[int]) -> dict[int, int]:
 
 
 def storage_units(session: Session, sku_ids: Sequence[int]) -> dict[int, int]:
-    """sku_id -> units in the storage unit: the latest count, plus every movement after it."""
+    """sku_id -> units in the storage unit: the latest count, plus every movement after it.
+    Entries marked excluded (automatic ones from receipts, made before STORAGE_AUTOMATION) are
+    left out: with automation off, Storage is only what was entered by hand (0 if none)."""
     totals: dict[int, int] = dict.fromkeys(sku_ids, 0)
     if not sku_ids:
         return totals
@@ -693,6 +703,8 @@ def storage_units(session: Session, sku_ids: Sequence[int]) -> dict[int, int]:
         select(StorageMovement.sku_id, StorageMovement.type, StorageMovement.quantity)
         .where(
             StorageMovement.sku_id.in_(sku_ids),
+            # Automatic entries made before Storage was disconnected (migration 0069) don't count.
+            StorageMovement.excluded.is_(False),
             # Units received on test orders (or their shipments) don't count.
             or_(StorageMovement.order_id.is_(None), StorageMovement.order_id.not_in(test_orders)),
             or_(
@@ -753,7 +765,7 @@ def _net_storage(session: Session, *conditions) -> dict[int, int]:
     totals: dict[int, int] = defaultdict(int)
     for sku_id, quantity in session.execute(
         select(StorageMovement.sku_id, StorageMovement.quantity).where(
-            StorageMovement.type != "count", *conditions
+            StorageMovement.type != "count", StorageMovement.excluded.is_(False), *conditions
         )
     ):
         totals[sku_id] += quantity
@@ -761,7 +773,7 @@ def _net_storage(session: Session, *conditions) -> dict[int, int]:
 
 
 def _reverse_storage(session: Session, conditions: list, user: User | None, note: str) -> dict[int, int]:
-    net = _net_storage(session, or_(*conditions))
+    net = _net_storage(session, or_(*conditions)) if storage_automation() else {}
     for sku_id, units in net.items():
         session.add(StorageMovement(
             sku_id=sku_id, type="adjust", quantity=-units, created_by=user.id if user else None, note=note,

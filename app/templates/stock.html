@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import sync_status, sku_heading, market, confidence_badge, status_dot, channel_sales_table with context %}
+{% from "_macros.html" import sync_status, sku_heading, market, confidence_badge, status_dot, channel_sales_table, info with context %}
 {% from "_icons.html" import icon %}
 {% block title %}Stock · Homiely Insights{% endblock %}
 {% block content %}
@@ -114,11 +114,11 @@
       {% endfor %}
       {% if card.master %}<h3 class="text-xs font-medium text-slate-500 mb-1.5" data-shared-block>Our stock</h3>{% endif %}
       <div class="grid grid-cols-3 gap-1.5 mb-3" data-shared-figures>
-        {{ figure("Storage", "In our storage unit (received shipments to Private UK)", card.storage|num, muted=not card.storage) }}
+        {{ figure("Storage", "In our storage unit: what was entered by hand (receipts don't change it for now)" if not storage_automation else "In our storage unit (received shipments to Private UK)", card.storage|num, muted=not card.storage) }}
         {{ figure("Transit", "On their way to our storage unit (Private UK shipment destinations and DDP deliveries), not yet received. Amazon-bound units are in Inbound instead. Click to see the shipments.", card.transit|num, href=("/shipments?master_product_id=" ~ card.master.id ~ "&open=1") if card.master else ("/shipments?sku_id=" ~ sku.id ~ "&open=1")) }}
         {{ figure("Production", "On in-production and ready-for-shipment purchase orders, not yet on a shipment destination (or DDP delivery destination). Orders still finding a supplier don't count. Click to see the orders.", card.production|num, href=("/orders?master_product_id=" ~ card.master.id ~ "&open=1") if card.master else ("/orders?sku_id=" ~ sku.id ~ "&open=1")) }}
       </div>
-      <h3 class="text-xs font-medium text-slate-500 mb-1.5">Forecast ({{ forecast_days }} days)<a href="/help#forecast" class="text-slate-400 no-underline" title="How this is worked out">*</a></h3>
+      <h3 class="flex items-center gap-1 text-xs font-medium text-slate-500 mb-1">Forecast ({{ forecast_days }} days){% call info("About the forecast", align="left") %}Based on all marketplaces (Amazon UK, Amazon France and eBay) combined.{% if card.split %}<span class="block mt-1" data-forecast-split>Last {{ history_days }} days: {% for label, units in card.split.items() %}{{ label }} {{ units|num }}{{ ' · ' if not loop.last }}{% endfor %}</span>{% endif %} <a href="/help#forecast" class="text-emerald-700 underline">How this is worked out</a>{% endcall %}</h3>
       <div class="flex flex-wrap items-center gap-x-2 gap-y-1 mb-3">
         <span class="text-lg font-semibold tabular-nums">{{ card.forecast.units|num }}</span>
         <span class="text-sm text-slate-600">units expected to sell</span>

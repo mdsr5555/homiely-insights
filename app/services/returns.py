@@ -30,7 +30,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models import AmazonReturn, DailySales, Sku
+from app.models import AmazonReturn, DailySales, MarketplaceListing, Sku
 
 FBA_RETURNS_REPORT = "GET_FBA_FULFILLMENT_CUSTOMER_RETURNS_DATA"
 FBM_RETURNS_REPORT = "GET_FLAT_FILE_RETURNS_DATA_BY_RETURN_DATE"
@@ -132,13 +132,16 @@ def _identity(row: ReturnRow) -> tuple:
             row.reason, row.disposition, row.status, row.comment)
 
 
-def attribute(by_request: dict[str, list[ReturnRow]], order_markets: dict[str, str], home: str) -> list[tuple[str, ReturnRow, str]]:
+def attribute(by_request: dict[str, list[ReturnRow]], order_markets: dict[str, str], home: str,
+              sku_markets: dict[str, str] | None = None) -> list[tuple[str, ReturnRow, str]]:
     """The returns read from each marketplace's report (by_request), each once, with its
     marketplace and how it was decided: its order's marketplace ("order"), else the FBM
-    report's currency ("currency"), else the only marketplace whose report listed it
+    report's currency ("currency"), else the only marketplace its SKU sells or is listed in
+    ("sku", see sku_marketplaces), else the only marketplace whose report listed it
     ("report"), else the home marketplace ("unknown"). A return listed in two marketplaces'
     reports (the unified EU account lists every return in both) is one return; two identical
     lines in the same report stay two."""
+    sku_markets = sku_markets or {}
     counts: dict[tuple, int] = {}
     seen_in: dict[tuple, set] = defaultdict(set)
     first: dict[tuple, ReturnRow] = {}
@@ -155,6 +158,8 @@ def attribute(by_request: dict[str, list[ReturnRow]], order_markets: dict[str, s
             market, how = order_markets[row.order_key], "order"
         elif row.currency in CURRENCY_MARKETPLACE:
             market, how = CURRENCY_MARKETPLACE[row.currency], "currency"
+        elif row.seller_sku in sku_markets:
+            market, how = sku_markets[row.seller_sku], "sku"
         elif len(seen_in[key]) == 1:
             market, how = next(iter(seen_in[key])), "report"
         else:
@@ -258,6 +263,31 @@ def parse_fbm_returns(text: str, tz: str) -> list[ReturnRow]:
 
 
 PARSERS = {"fba": parse_fba_returns, "fbm": parse_fbm_returns}
+
+SKU_SALES_DAYS = 365
+
+
+def sku_marketplaces(session: Session, marketplaces, today: date) -> dict[str, str]:
+    """Seller SKU -> the one marketplace it belongs to, for returns whose order isn't known:
+    the only one it sold in over the last year, else (no sales) the only one it's listed in.
+    SKUs selling or listed in several are left out."""
+    sold: dict[str, set] = defaultdict(set)
+    for sku, market in session.execute(
+            select(Sku.seller_sku, DailySales.marketplace).join(Sku, Sku.id == DailySales.sku_id)
+            .where(DailySales.date >= today - timedelta(days=SKU_SALES_DAYS), DailySales.units > 0,
+                   DailySales.marketplace.in_(marketplaces)).distinct()):
+        sold[sku].add(market)
+    listed: dict[str, set] = defaultdict(set)
+    for sku, market in session.execute(
+            select(Sku.seller_sku, MarketplaceListing.region).join(Sku, Sku.id == MarketplaceListing.source_sku_id)
+            .where(MarketplaceListing.provider == "amazon", MarketplaceListing.region.in_(marketplaces)).distinct()):
+        listed[sku].add(market)
+    found = {}
+    for sku in set(sold) | set(listed):
+        markets = sold.get(sku) or listed.get(sku)
+        if len(markets) == 1:
+            found[sku] = next(iter(markets))
+    return found
 
 
 def match_skus(session: Session, rows: list[ReturnRow]) -> dict[str, int | None]:

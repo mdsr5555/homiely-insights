@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import stock_table, sku_image, status_dot, channel_sales_table, order_status_badge, shipment_status_badge %}
+{% from "_macros.html" import stock_table, sku_image, status_dot, channel_sales_table, order_status_badge, shipment_status_badge, info %}
 {% block title %}{{ sku.display_sku }} · Homiely Insights{% endblock %}
 {% block content %}
 {% if sku.master_variant_id and not sku.catalogue_only %}<p class="text-xs text-slate-500 mb-2">Original Amazon SKU: <span class="font-mono">{{ sku.seller_sku }}</span></p>{% endif %}
@@ -24,7 +24,7 @@
 </dl>
 
 <section class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
-  <h2 class="text-sm font-medium text-slate-500 mb-2">Stock status</h2>
+  <h2 class="flex items-center justify-between gap-2 text-sm font-medium text-slate-500 mb-2">Stock status{% call info("About the stock status") %}Based on {{ status.pipeline|num }} units we have or have coming (Amazon available, reserved and inbound as Amazon reports them, plus our storage, transit to our storage unit, and production not yet on a shipment).{% endcall %}</h2>
   <p class="flex items-center gap-2 mb-2">
     {{ status_dot(status, "w-4 h-4") }}
     <span class="text-lg font-semibold">{{ status.label }}</span>
@@ -40,7 +40,6 @@
   </dl>
   {% endif %}
   {% if status.check_manually %}<p class="text-xs text-amber-700 mt-2">Check manually: this is based on limited or patchy sales history.</p>{% endif %}
-  <p class="text-xs text-slate-500 mt-2">Based on {{ status.pipeline|num }} units we have or have coming (Amazon available, reserved and inbound as Amazon reports them, plus our storage, transit to our storage unit, and production not yet on a shipment).</p>
 </section>
 
 <section class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
@@ -136,7 +135,7 @@
 </section>
 
 <section id="forecast" class="rounded-xl bg-white border border-slate-200 p-4 mt-4">
-  <h2 class="text-lg font-semibold mb-3">Forecast</h2>
+  <h2 class="flex items-center justify-between gap-2 text-lg font-semibold mb-3">Forecast{% call info("How the forecast works") %}<span class="block max-h-[60vh] overflow-y-auto text-xs space-y-1">{% include "_forecast_note.html" %}</span>{% endcall %}</h2>
   {# Without JavaScript this reloads the page with ?days=...; with htmx only the result updates. #}
   <form method="get" action="/skus/{{ sku.id }}#forecast" class="flex flex-wrap items-center gap-2"
         hx-get="/skus/{{ sku.id }}/forecast" hx-target="#forecast-result" hx-swap="outerHTML">
@@ -153,6 +152,5 @@
   {% else %}
   <div id="forecast-result"></div>
   {% endif %}
-  <p class="text-xs text-slate-500 mt-4 pt-3 border-t border-slate-100 leading-relaxed">{% include "_forecast_note.html" %}</p>
 </section>
 {% endblock %}

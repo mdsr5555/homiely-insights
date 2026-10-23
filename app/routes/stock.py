@@ -7,8 +7,8 @@ from sqlalchemy.orm import Session
 
 from app.auth import require
 from app.models import CHANNELS, DailySales, ProductVariant, Sku, InventorySnapshot
-from app.services.forecast import PERIODS, pipeline_units, stock_status
-from app.services.sales import sales_rates
+from app.services.forecast import HISTORY_DAYS, PERIODS, pipeline_units
+from app.services.sales import amazon_pipeline_stock, group_forecasts, status_for
 from app.services.stock import dedupe_pools, total_by_marketplace
 from app.db import get_db
 from app.routes.overview import last_sync
@@ -157,7 +157,8 @@ def stock_page(request:Request,q:str='',sort:str='low',view:str='',status:str=''
     for row in dedupe_pools(all_pool_rows):
         owner=owners[(row.sku_id,row.marketplace)]
         if owner:pools[owner].append(row)
-    rates=sales_rates(db,ids,today);predicted=forecasts(db,ids,today,STOCK_TAB_FORECAST_DAYS)
+    # One forecast per master product: Amazon UK, Amazon France and eBay sales combined.
+    combined=group_forecasts(db,{p.id:([s.id for s in by_product[p.id]],p.id) for p in products},today,STOCK_TAB_FORECAST_DAYS)
     production=production_units(db,ids);storage=storage_units(db,ids);transit=transit_units(db,ids)
     channel_sales=sales_by_channel(db,ids,today);cards=[];master_sales={}
     from app.services import ebay
@@ -180,11 +181,10 @@ def stock_page(request:Request,q:str='',sort:str='low',view:str='',status:str=''
         representative=next((s for s in sources if not s.catalogue_only),sources[0] if sources else None)
         stock=total_by_marketplace(pools[p.id]);base=stock.get(primary,StockLevels())
         totals={key:sum(values.get(id_,0) for id_ in source_ids) for key,values in [('production',production),('storage',storage),('transit',transit)]}
-        selling=[id_ for id_ in source_ids if rates[id_].per_day>0]
-        confidence=min((predicted[id_].confidence for id_ in selling),key=lambda x:{'Low':0,'Medium':1,'High':2}.get(x,0),default='Low')
-        rate=SimpleNamespace(per_day=sum(rates[id_].per_day for id_ in source_ids),low_confidence=confidence=='Low')
-        prediction=SimpleNamespace(units=sum(predicted[id_].units for id_ in source_ids),confidence=confidence)
-        card_status=stock_status(pipeline_units(base.available,base.reserved,base.inbound,**totals),rate,today)
+        group=combined[p.id];rate=group.rate;prediction=group.forecast
+        # Days left: Amazon stock in every marketplace (it all sells) plus our own stock.
+        amazon=amazon_pipeline_stock(stock)
+        card_status=status_for(pipeline_units(amazon.available,amazon.reserved,amazon.inbound,**totals),rate,today)
         amazon_inactive=p.amazon_status=='Inactive'
         # Cards are never greyed out for an inactive Amazon listing (it may still sell on eBay):
         # the Units sold table says "Inactive" next to Amazon UK instead.
@@ -207,7 +207,7 @@ def stock_page(request:Request,q:str='',sort:str='low',view:str='',status:str=''
         shown={primary:base}
         if p.id in fr_linked and primary!='FR':shown['FR']=stock.get('FR',StockLevels())
         shown.update({m:v for m,v in stock.items() if m not in shown and not v.is_empty})
-        cards.append(dict(sku=proxy,channel_sales=totals_by_channel,master=p,fr_linked=p.id in fr_linked,stock=shown,rate=rate,forecast=prediction,pools=pools[p.id],status=card_status,
+        cards.append(dict(sku=proxy,channel_sales=totals_by_channel,master=p,fr_linked=p.id in fr_linked,stock=shown,rate=rate,forecast=prediction,split=group.split,pools=pools[p.id],status=card_status,
                           amazon_inactive=amazon_inactive,units_now=now,units_before=before,growth=growth,new_seller=bool(now) and not before,
                           inbound=base.inbound+totals['transit'],sold_on_amazon=sold_on_amazon,sold_on_ebay=sold_on_ebay,**totals))
     # Filters.
@@ -235,6 +235,6 @@ def stock_page(request:Request,q:str='',sort:str='low',view:str='',status:str=''
     else:shown.sort(key=lambda c:(severity.get(c['status'].colour,3),days(c) is None,days(c) or 0,name(c)))  # Low stock first
     filters=dict(status=status if status in STATUS_FILTERS else '',sold_on=sold_on if sold_on in SOLD_ON else '',has=has if has in HAS else '',
                  inactive='1' if inactive else '',low_confidence='1' if low_confidence else '')
-    return templates.TemplateResponse(request,'stock.html',dict(cards=shown,market_names=MARKET_NAMES,all_count=len(cards),sales_by_channel=master_sales,forecast_days=STOCK_TAB_FORECAST_DAYS,
+    return templates.TemplateResponse(request,'stock.html',dict(cards=shown,market_names=MARKET_NAMES,all_count=len(cards),sales_by_channel=master_sales,forecast_days=STOCK_TAB_FORECAST_DAYS,history_days=HISTORY_DAYS,
         shared={},channel_states=channel_states(db),ebay_warning=ebay_warning,ebay_unlinked=ebay_unlinked,sync=last_sync(db),q=q,sort=sort,sorts=SORTS,any_ticked=bool(products) or bool(q),exceptions=False,unmapped_count=len(unmapped_skus(db)),pool_conflicts=len(conflicts),
         filters=filters,active_filters=sum(1 for v in filters.values() if v),status_filters=STATUS_FILTERS,sold_on_options=SOLD_ON,has_options=HAS))

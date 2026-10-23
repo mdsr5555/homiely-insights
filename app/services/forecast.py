@@ -291,7 +291,17 @@ def stock_coverage(stock: int, per_day: float, days: int, today: date) -> Covera
 # ---------------------------------------------------------------- stock status (days of cover)
 
 RED, ORANGE, GREEN = "red", "orange", "green"
-STATUS_LABELS = {RED: "Order now", ORANGE: "Order soon", GREEN: "OK"}
+STATUS_LABELS = {RED: "Order now", ORANGE: "Order soon", GREEN: "Healthy"}
+# ORDER_NOW_DAYS / ORDER_SOON_DAYS in .env (app.config); these are their defaults.
+DEFAULT_ORDER_NOW_DAYS = 10
+DEFAULT_ORDER_SOON_DAYS = 60
+
+
+def status_colour(days_left: float, order_now_days: int = DEFAULT_ORDER_NOW_DAYS,
+                  order_soon_days: int = DEFAULT_ORDER_SOON_DAYS) -> str:
+    """Order now (red) at order_now_days or fewer days of stock left, Order soon (orange) up to
+    order_soon_days, Healthy (green) over that."""
+    return RED if days_left <= order_now_days else ORANGE if days_left <= order_soon_days else GREEN
 STATUS_DOTS = {RED: "🔴", ORANGE: "🟠", GREEN: "🟢"}
 
 
@@ -329,11 +339,13 @@ def stock_status(
     today: date,
     lead_time_days: int = DEFAULT_LEAD_TIME_DAYS,
     target_cover_days: int = DEFAULT_TARGET_COVER_DAYS,
+    order_now_days: int = DEFAULT_ORDER_NOW_DAYS,
+    order_soon_days: int = DEFAULT_ORDER_SOON_DAYS,
 ) -> StockStatus:
     """Option A, days of cover (PLAN.md section 8).
 
     - days left = pipeline ÷ daily sales rate
-    - red under the lead time (60), orange under the target cover (90), green otherwise
+    - red at 10 days or fewer, orange up to 60, green over 60 (status_colour)
     - run-out = today + days left; order by = run-out − lead time
     - suggested order = rate × (lead time + target cover) − pipeline, at least 0, rounded up
     - nothing sold in the history window: green, "no recent sales"
@@ -344,7 +356,7 @@ def stock_status(
         return StockStatus(GREEN, pipeline, None, None, None, 0, no_recent_sales=True, check_manually=False)
 
     days_left = pipeline / rate.per_day
-    colour = RED if days_left < lead_time_days else ORANGE if days_left < target_cover_days else GREEN
+    colour = status_colour(days_left, order_now_days, order_soon_days)
     run_out = today + timedelta(days=math.floor(days_left))
     needed = rate.per_day * (lead_time_days + target_cover_days) - pipeline
     # The small tolerance stops float noise (e.g. 30.000000001) rounding up a whole unit.

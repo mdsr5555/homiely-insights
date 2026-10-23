@@ -365,6 +365,7 @@ def ebay_monthly(request: Request, month: str = "", vat: str = "inc", db: Sessio
     settings = ebay_reports.Settings(db)
     return templates.TemplateResponse(request, "reports_ebay.html", {
         "tab": "monthly", "tabs": EBAY_TABS, "report": report, "months": ebay_reports.month_options(today),
+        "summary": ebay_reports.finance_summary(db, chosen, vat),
         "month": chosen, "vat": report.vat, "rates": report.rates, "today": today,
         "query": urlencode({"month": chosen.strftime("%Y-%m"), "vat": report.vat}), "fee_source": ebay_reports.fee_source,
         "settings": settings, "month_end": ebay_reports.next_month(chosen) - timedelta(days=1),

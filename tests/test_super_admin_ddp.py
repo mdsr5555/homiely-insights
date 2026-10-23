@@ -59,7 +59,7 @@ def test_super_admin_can_move_an_order_to_any_status(logged_in, as_admin, db):
 # ---------------------------------------------------------------- delete with everything
 
 
-def test_deleting_an_order_removes_shipments_and_asana_task_and_reverses_storage(logged_in, db, asana_on):  # noqa: F811
+def test_deleting_an_order_removes_shipments_and_asana_task_and_reverses_storage(logged_in, db, asana_on, storage_on):  # noqa: F811
     order, orange, orange_fr = big_order(db)
     order.asana_task_gid, order.asana_task_url = "task99", "https://app.asana.com/0/proj1/task99"
     db.commit()
@@ -201,7 +201,7 @@ def receive_delivery(client, order, destination, received):
                        data={"line_id": [str(line.id) for line in lines], "received": [str(n) for n in received]})
 
 
-def test_ddp_orders_count_as_transit_once_ready_and_each_destination_is_received(logged_in, db):
+def test_ddp_orders_count_as_transit_once_ready_and_each_destination_is_received(logged_in, db, storage_on):
     order, orange, orange_fr = ddp_order(logged_in, db)
     assert order.incoterm == "DDP" and order.status == "in_production"
     assert production_units(db, [orange.id]) == {orange.id: 100}

@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
+{% from "_macros.html" import info %}
 {% block title %}Templates · Homiely Insights{% endblock %}
 {% block content %}
 {% set editable = can(me, 'templates.edit') %}
-<h1 class="text-2xl font-semibold mb-1">Templates</h1>
-<p class="text-sm text-slate-500 mb-6 max-w-3xl">The standard wording of the agreements and HR letters the app makes. Open one to see or edit it. Saving makes a new version: new documents use it, and ones already made keep theirs. <strong class="font-medium text-slate-700">Preview</strong> shows a sample with the text in the form, saved or not.
-  {% if not editable %}Only super admins can change these.{% endif %}</p>
+<div class="flex items-center justify-between gap-2 mb-6"><h1 class="text-2xl font-semibold">Templates</h1>{% call info() %}The standard wording of the agreements and HR letters the app makes. Open one to see or edit it. Saving makes a new version: new documents use it, and ones already made keep theirs. <strong class="font-medium text-slate-700">Preview</strong> shows a sample with the text in the form, saved or not.
+  {% if not editable %}Only super admins can change these.{% endif %}{% endcall %}</div>
 
 {# One collapsible panel per template: its name, when and by whom it was last edited, then (open)
    the editor, Preview and the version history. #}
@@ -26,7 +26,7 @@
   <div class="grid gap-3">
   {% for kind, name, titles, note, changes in kinds %}
   {% call panel(kind, name, changes[0].version if changes else 0, changes[0] if changes else none, 'data-template=' ~ kind) %}
-    <p class="text-sm text-slate-500 mb-3">{{ note }} One point per line; a line starting with "- " is a sub-point.</p>
+    <div class="flex justify-end -mt-1 mb-1">{% call info("How to write it") %}{{ note }} One point per line; a line starting with "- " is a sub-point.{% endcall %}</div>
     <form method="post" action="/templates/{{ kind }}" class="grid gap-4">
       <input type="hidden" name="form_token" value="{{ form_token() }}">
       {% for key, title in titles.items() %}
@@ -71,8 +71,7 @@
 </section>
 
 <section id="hr-letters" class="mb-8 scroll-mt-20" data-group="hr-letters">
-  <h2 class="text-lg font-semibold mb-1">HR letters</h2>
-  <p class="text-sm text-slate-500 mb-3 max-w-3xl">Employer letters issued from an employee's record in HR Management, on letterhead and signed by the Company profile's authorised signatory. One paragraph per line. You can use: {{ hr_placeholders }}. The salary sentence is added when "Include salary" is ticked (always, for a salary confirmation); {salary} is in the employee's pay currency.</p>
+  <div class="flex items-center justify-between gap-2 mb-3"><h2 class="text-lg font-semibold">HR letters</h2>{% call info("About HR letters") %}Employer letters issued from an employee's record in HR Management, on letterhead and signed by the Company profile's authorised signatory. One paragraph per line. You can use: {{ hr_placeholders }}. The salary sentence is added when "Include salary" is ticked (always, for a salary confirmation); {salary} is in the employee's pay currency.{% endcall %}</div>
   <div class="grid gap-3">
   {% for key, t, versions in hr_letters %}
   {% call panel('letter-' ~ key, t.title, t.version, versions[0] if versions else none, 'data-letter-template=' ~ key) %}

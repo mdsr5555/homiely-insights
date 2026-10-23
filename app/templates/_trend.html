@@ -1,10 +1,11 @@
 {# Sales trend: controls + chart. Rendered inside overview.html, and on its own by
    /overview/trend when a control changes (htmx swaps this whole section). #}
-{% from "_macros.html" import sku_picker %}
+{% from "_macros.html" import sku_picker, info %}
 {% set t = trend %}
 <section id="trend" class="mb-6">
   <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 mb-2">
-    <h2 class="text-lg font-semibold">Sales trend</h2>
+    <h2 class="flex items-center gap-1 text-lg font-semibold">Sales trend{% call info("About the sales trend", align="left") %}{{ 'Sales (£)' if t.metric == 'sales' else 'Units sold' }} per {{ 'week' if t.weekly else 'day' }}, last {{ t.periods[t.period] }}{% if t.chosen %}, {{ t.chosen.seller_sku }}{% else %}, all SKUs on the Stock tab{% endif %}.
+      {% if t.metric == 'sales' %}Order prices as Amazon reports them, <strong class="font-medium">including VAT</strong> (shipping not included; orders without a price yet count as £0).{% endif %}{% endcall %}</h2>
     <span class="text-lg font-semibold tabular-nums text-emerald-800">{{ t.total }}</span>
   </div>
   <div class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4">
@@ -32,10 +33,6 @@
       <noscript><button class="col-span-2 sm:col-span-3 rounded-lg border border-slate-300 px-4 py-2 text-sm">Update chart</button></noscript>
     </form>
 
-    <p class="text-xs text-slate-500 mb-2">
-      {{ 'Sales (£)' if t.metric == 'sales' else 'Units sold' }} per {{ 'week' if t.weekly else 'day' }}, last {{ t.periods[t.period] }}{% if t.chosen %}, {{ t.chosen.seller_sku }}{% else %}, all SKUs on the Stock tab{% endif %}.
-      {% if t.metric == 'sales' %}Order prices as Amazon reports them, <strong class="font-medium">including VAT</strong> (shipping not included; orders without a price yet count as £0).{% endif %}
-    </p>
     <div class="chart-box">
       <canvas id="sales-trend" role="img" aria-label="{{ 'Sales' if t.metric == 'sales' else 'Units sold' }} per {{ 'week' if t.weekly else 'day' }}, last {{ t.periods[t.period] }}: {{ t.total }} in total"></canvas>
     </div>

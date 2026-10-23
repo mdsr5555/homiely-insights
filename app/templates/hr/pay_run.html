@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "hr/_hr.html" import hr_nav with context %}
 {% block title %}{{ run.label }} · Payroll{% endblock %}
+{% from "_macros.html" import info %}
 {% block content %}
 {{ hr_nav('payroll') }}
 <a href="/hr/payroll" class="text-sm text-slate-500 hover:underline">← Payroll</a>
@@ -15,7 +16,7 @@
       <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-9 text-sm hover:bg-emerald-700">Approve and lock</button></form>{% endif %}
   </span>
 </div>
-<p class="text-xs text-slate-500 mb-3">Tax and NI (or local tax and social security) come from Basic PAYE Tools, your payroll provider or local adviser and are entered by hand on each payslip. The app adds up gross pay, deductions and net pay, and checks them before approval. Each payslip is in its employee's currency.</p>
+<div class="flex justify-end -mt-2 mb-1">{% call info("About pay runs") %}Tax and NI (or local tax and social security) come from Basic PAYE Tools, your payroll provider or local adviser and are entered by hand on each payslip. The app adds up gross pay, deductions and net pay, and checks them before approval. Each payslip is in its employee's currency.{% endcall %}</div>
 <div class="rounded-xl bg-white border border-slate-200 overflow-x-auto" data-summary>
   <table class="w-full text-sm tabular-nums">
     <thead class="bg-slate-50 text-xs text-slate-600"><tr>
@@ -45,8 +46,7 @@
 {% set foreign = s.totals.keys()|reject('equalto', 'GBP')|list %}
 {% if foreign %}
 <section id="gbp" class="rounded-xl bg-white border border-slate-200 p-4 mt-4 text-sm scroll-mt-20" data-gbp>
-  <h3 class="text-sm font-semibold mb-1">GBP equivalent</h3>
-  <p class="text-xs text-slate-500 mb-3">Optional: enter this run's exchange rates (how many of each currency make 1 GBP) to see the whole run in GBP. They're kept with the run.</p>
+  <h3 class="flex items-center justify-between gap-2 text-sm font-semibold mb-3">GBP equivalent{% call info("About the GBP equivalent") %}Optional: enter this run's exchange rates (how many of each currency make 1 GBP) to see the whole run in GBP. They're kept with the run.{% endcall %}</h3>
   {% if s.gbp %}
   <dl class="grid gap-1 sm:grid-cols-3 mb-3 tabular-nums" data-gbp-totals>
     <div><dt class="text-xs text-slate-500">Gross pay</dt><dd class="font-semibold">{{ money('GBP', s.gbp.gross) }}</dd></div>

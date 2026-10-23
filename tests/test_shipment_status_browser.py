@@ -60,7 +60,7 @@ def test_shipment_dropdown_saves_or_asks(browser_page, logged_in, db):
     # Received for real, then back to In transit with the confirmation: the receipt is reversed.
     status.select_option("received")
     dialog.get_by_role("button", name="Mark received").click()
-    page.get_by_text("added to storage").first.wait_for()
+    page.get_by_text("Private UK received.").first.wait_for()  # Storage is disconnected: no "added to storage"
     assert legs_of(db, shipment_id)[0].status == "received"
     page.locator("#shipment-status").select_option("in_transit")
     page.locator("#status-confirm").get_by_text("Its receipt is reversed").wait_for()

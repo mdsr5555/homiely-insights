@@ -409,7 +409,7 @@ def test_inventory_sync_checks_fba_legs_with_amazon(logged_in, db, monkeypatch):
     assert amazon.parse_inbound_shipments({"ShipmentData": [{"ShipmentId": "FBA1", "ShipmentStatus": "SHIPPED"}]}) == {"FBA1": "SHIPPED"}
 
 
-def test_receiving_adds_private_uk_units_to_storage_and_suggests_completing(logged_in, as_manager, db):
+def test_receiving_adds_private_uk_units_to_storage_and_suggests_completing(logged_in, as_manager, db, storage_on):
     order, orange, orange_fr = big_order(db)
     tick(db, orange)
     uk = create(logged_in, order, {orange: 60, orange_fr: 40}, fba_shipment_id=FBA_ID)

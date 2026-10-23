@@ -33,7 +33,7 @@ from app.services.activity import log
 from app.services import dates, packing
 from app.services.addresses import address_problem
 from app.services.orders import OrderError, _int
-from app.services.shipments import ShipmentError, required_fba_id
+from app.services.shipments import ShipmentError, required_fba_id, storage_automation
 
 DEST_KEY = re.compile(r"^dest-(\d+)-destination$")
 MAX_DESTINATIONS = 10
@@ -298,7 +298,7 @@ def receive_destination(
     session: Session, order: PurchaseOrder, d: DdpDestination, received: Mapping[int, int], user: User | None
 ) -> list[str]:
     """Mark one delivery destination received with these units per line (line id -> units).
-    Private UK units go into storage. Returns warnings about any shortfall."""
+    Private UK units go into storage (only with STORAGE_AUTOMATION). Returns warnings about any shortfall."""
     if d.received:
         raise OrderError(f"{d.destination_label} has already been received.")
     if not d.lines:
@@ -315,7 +315,7 @@ def receive_destination(
         line.received_units = units
         if units < line.units:
             shortfalls.append(f"{line.sku.display_sku}: {line.units - units:,} short")
-        if d.destination == "private_uk" and units > 0:
+        if d.destination == "private_uk" and units > 0 and storage_automation():
             session.add(StorageMovement(
                 sku_id=line.sku_id, type="received", quantity=units, order_id=order.id,
                 created_by=user.id if user else None,
@@ -325,7 +325,7 @@ def receive_destination(
     message = f"DDP delivery to {d.destination_label} received: {d.total_received:,} of {d.total_units:,} units"
     if shortfalls:
         message += " (" + "; ".join(shortfalls) + ")"
-    if d.destination == "private_uk":
+    if d.destination == "private_uk" and storage_automation():
         message += ", added to storage"
     log(order, "shipment", message, user)
     return shortfalls

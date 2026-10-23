@@ -19,10 +19,10 @@ from app.services import returns
 from app.services.orders import orders_for_sku
 from app.services.shipments import arrival_note, shipments_for_sku
 from app.services.sales import (
-    forecasts,
-    latest_snapshot,
+    SPLIT_RECENT_DAYS,
+    forecast_groups,
+    group_forecasts,
     local_today,
-    pool_skus,
     sales_by_channel,
     sku_statuses,
 )
@@ -43,14 +43,13 @@ def forecast_context(db: Session, sku: Sku, days: int, today: date) -> dict:
     """Everything the forecast section shows for `days` days ahead."""
     if days not in PERIODS:
         raise HTTPException(status_code=400, detail="Unknown forecast period")
-    # SKUs sharing this barcode sell from the same stock, so stock cover uses their
-    # combined (seasonally adjusted) rate; the expected units are for this SKU alone.
-    pool = pool_skus(db, sku)
-    predicted = forecasts(db, [s.id for s in pool], today, days)
-    own = predicted[sku.id]
-    pool_rate = sum(f.per_day for f in predicted.values())
-    snapshot = latest_snapshot(db, sku.id)
-    stock = amazon_stock(snapshot) if snapshot else 0
+    # The master product's forecast: every marketplace's sales combined (Amazon UK, Amazon
+    # France, eBay); without a master product, the SKUs sharing this barcode (same stock).
+    ids, product_id = forecast_groups(db, [sku])[sku.id]
+    group = group_forecasts(db, {sku.id: (ids, product_id)}, today, days)[sku.id]
+    own = group.forecast
+    rows = latest_stock(db, ids)
+    stock = sum(amazon_stock(snapshot) for snapshot in _snapshots(db, rows))
     return {
         "days": days,
         "label": PERIODS[days],
@@ -59,12 +58,25 @@ def forecast_context(db: Session, sku: Sku, days: int, today: date) -> dict:
         "rate": own.base,
         "season": own.seasonality,
         "history_days": HISTORY_DAYS,
-        "shared_with": [s for s in pool if s.id != sku.id],
-        "pool_rate": pool_rate,
+        "split": group.split,
+        "split_recent": group.split_recent,
+        "split_recent_days": SPLIT_RECENT_DAYS,
+        "master": sku.master_product if product_id else None,
+        "shared_with": [] if product_id else [s for s in db.scalars(select(Sku).where(Sku.id.in_(ids))) if s.id != sku.id],
+        "pool_rate": own.per_day,
         "stock": stock,
-        "has_snapshot": snapshot is not None,
-        "coverage": stock_coverage(stock, pool_rate, days, today),
+        "has_snapshot": bool(rows),
+        "coverage": stock_coverage(stock, own.per_day, days, today),
     }
+
+
+def _snapshots(db: Session, rows) -> list:
+    """The latest snapshot of each Amazon stock pool (every marketplace, each pool once)."""
+    from app.models import InventorySnapshot
+    from app.services.stock import dedupe_pools
+
+    return [db.scalar(select(InventorySnapshot).where(InventorySnapshot.sku_id == r.sku_id, InventorySnapshot.marketplace == r.marketplace,
+                                                       InventorySnapshot.captured_at == r.captured_at).limit(1)) for r in dedupe_pools(rows)]
 
 def _with_ebay(db, sku, by_channel):
     """eBay units for the SKU's master product (eBay sales are recorded per product, not per

@@ -1,11 +1,20 @@
 {% extends "base.html" %}
 {% from "_reports.html" import gbp, pct, delta, amazon_tabs with context %}
-{% from "_macros.html" import thumb %}
+{% from "_macros.html" import thumb, info %}
 {% from "_dates.html" import date_input %}
 {% block title %}Amazon reports · {{ tabs[tab][0] }} · Homiely Insights{% endblock %}
 {% block content %}
-<h1 class="text-2xl font-semibold mb-1">Amazon reports</h1>
-<p class="text-sm text-slate-500 mb-4">Money and performance from Amazon. Reports open to super admins and admins.</p>
+<div class="flex items-center justify-between gap-2 mb-4">
+  <h1 class="text-2xl font-semibold">Amazon reports</h1>
+  {% call info("About Amazon reports") %}<span class="block max-h-[60vh] overflow-y-auto text-xs space-y-1">Money and performance from Amazon. Reports open to super admins and admins.{% if tab == 'profit-loss' %}<span class="block mt-2" data-how>How this is calculated: from the money Amazon posts (Finances API) for this account only, by the day it was posted, in the account's own currency (Amazon UK in £, Amazon France in €; anything posted in another currency is converted at the ECB rate of that day, and so are product costs, which are kept in GBP).
+  Revenue = product price + shipping + gift wrap − promotions. Amazon fees include reimbursements as income. Refunds are money returned to customers.
+  Ads are Sponsored Products charges excluding their VAT. COGS = units sold × the product cost valid on the day.
+  Returned units aren't resold, so a return never reduces COGS; only the refund shows.
+  Storage = Amazon's storage fees plus, for Amazon UK, the storage costs entered by hand below (each month's amount spread over its days).
+  Net profit = revenue − fees − refunds − ads − storage − COGS. "Including VAT" shows the money as Amazon posts it; "Excluding VAT" divides revenue, refunds and Amazon's fees alike by 1 + the account's VAT rate (reimbursements are left as they are).
+  Account-level costs (subscription, storage without SKU detail, storage entered by hand, other costs not tied to a SKU) are one line, never shared out across SKUs.
+  The comparison is always the same number of days, immediately before the period.</span>{% endif %}</span>{% endcall %}
+</div>
 {{ amazon_tabs(tabs, tab) }}
 
 {% if tab != 'profit-loss' %}
@@ -198,8 +207,7 @@
 
   {# ---------------- Settlement reconciliation ---------------- #}
   <div class="rounded-xl bg-white border border-slate-200 p-4 min-w-0" data-reconciliation>
-    <h2 class="text-sm font-semibold mb-1">Reconciliation with Amazon payouts</h2>
-    <p class="text-xs text-slate-500 mb-2">For each settlement period: Amazon's payout against every money line we hold for the same dates and currency (including VAT and taxes) plus reserve movements.</p>
+    <h2 class="flex items-center justify-between gap-2 text-sm font-semibold mb-2">Reconciliation with Amazon payouts{% call info("About the reconciliation") %}For each settlement period: Amazon's payout against every money line we hold for the same dates and currency (including VAT and taxes) plus reserve movements.{% endcall %}</h2>
     <div class="overflow-x-auto">
     <table class="w-full text-sm tabular-nums">
       <thead class="text-xs text-slate-500"><tr><th class="text-left py-1 font-medium">Settlement</th><th class="text-right py-1 font-medium">Payout</th><th class="text-right py-1 font-medium">Our total</th><th class="text-right py-1 font-medium">Difference</th></tr></thead>
@@ -222,10 +230,9 @@
 </section>
 
 <section id="storage-costs" class="rounded-xl bg-white border border-slate-200 p-4 mb-4 scroll-mt-20" data-storage-costs>
-  <h3 class="text-sm font-semibold mb-1">Storage costs entered by hand</h3>
-  <p class="text-xs text-slate-500 mb-3">Storage you pay for yourselves (outside Amazon), one amount in GBP per month. It's counted in the Amazon UK account's Profit &amp; Loss, in Account-level costs, spread over the month's days.
-    {% if report.manual_storage %}This period includes {{ gbp(-report.manual_storage) }}.{% endif %}
-    {% if v.marketplace != 'UK' %}<span class="text-amber-800">Not part of the Amazon France account.</span>{% endif %}</p>
+  <h3 class="flex items-center justify-between gap-2 text-sm font-semibold mb-1">Storage costs entered by hand{% call info("About storage costs") %}Storage you pay for yourselves (outside Amazon), one amount in GBP per month. It's counted in the Amazon UK account's Profit &amp; Loss, in Account-level costs, spread over the month's days.{% endcall %}</h3>
+  {% if report.manual_storage or v.marketplace != 'UK' %}<p class="text-xs text-slate-500 mb-3">{% if report.manual_storage %}This period includes {{ gbp(-report.manual_storage) }}.{% endif %}
+    {% if v.marketplace != 'UK' %}<span class="text-amber-800">Not part of the Amazon France account.</span>{% endif %}</p>{% else %}<div class="mb-2"></div>{% endif %}
   {% set editable = can(me, 'storage_costs.edit') %}
   <form method="post" action="/reports/storage-costs" class="grid gap-2 grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 text-sm">
     <input type="hidden" name="back" value="/reports/amazon/profit-loss?{{ query }}#storage-costs">
@@ -238,16 +245,7 @@
   </form>
 </section>
 
-<p class="text-xs text-slate-500 max-w-4xl" data-how>
-  How this is calculated: from the money Amazon posts (Finances API) for this account only, by the day it was posted, in the account's own currency (Amazon UK in £, Amazon France in €; anything posted in another currency is converted at the ECB rate of that day, and so are product costs, which are kept in GBP).
-  Revenue = product price + shipping + gift wrap − promotions. Amazon fees include reimbursements as income. Refunds are money returned to customers.
-  Ads are Sponsored Products charges excluding their VAT. COGS = units sold × the product cost valid on the day.
-  Returned units aren't resold, so a return never reduces COGS; only the refund shows.
-  Storage = Amazon's storage fees plus, for Amazon UK, the storage costs entered by hand below (each month's amount spread over its days).
-  Net profit = revenue − fees − refunds − ads − storage − COGS. "Including VAT" shows the money as Amazon posts it; "Excluding VAT" divides revenue, refunds and Amazon's fees alike by 1 + the account's VAT rate (reimbursements are left as they are).
-  Account-level costs (subscription, storage without SKU detail, storage entered by hand, other costs not tied to a SKU) are one line, never shared out across SKUs.
-  The comparison is always the same number of days, immediately before the period.
-</p>
+
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <script type="application/json" id="pnl-data">{{ chart|tojson }}</script>

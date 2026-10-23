@@ -21,7 +21,7 @@ def messages(db, shipment_id):
     return [a.message for a in db.scalars(select(Activity).where(Activity.shipment_id == shipment_id).order_by(Activity.id))]
 
 
-def test_super_admin_moves_back_from_received_and_the_receipt_is_reversed(logged_in, db):
+def test_super_admin_moves_back_from_received_and_the_receipt_is_reversed(logged_in, db, storage_on):
     order, orange, orange_fr = big_order(db)
     tick(db, orange)
     create(logged_in, order, {orange: 60, orange_fr: 40}, fba_shipment_id=FBA_ID)
@@ -64,7 +64,7 @@ def test_super_admin_moves_back_from_received_and_the_receipt_is_reversed(logged
     assert "data-receipt-reversed" not in logged_in.get(f"/orders/{order.id}").text
 
 
-def test_others_are_forwards_only(logged_in, as_manager, as_admin, db):
+def test_others_are_forwards_only(logged_in, as_manager, as_admin, db, storage_on):
     order, orange, orange_fr = big_order(db)
     private = create(logged_in, order, {orange: 40}, destination="private_uk")
     assert as_manager.post(f"/shipments/{private}/status", data={"status": "in_transit"}).status_code == 200
@@ -99,7 +99,7 @@ def test_others_are_forwards_only(logged_in, as_manager, as_admin, db):
     assert any("Cancelled → " in m and "(reopened)" in m for m in messages(db, private))
 
 
-def test_the_shipment_dropdown_receives_every_destination(logged_in, db):
+def test_the_shipment_dropdown_receives_every_destination(logged_in, db, storage_on):
     order, orange, orange_fr = big_order(db)
     data = shipment_form(order, legs=[{"destination": "amazon_uk", "units": {orange: 60, orange_fr: 40}},
                                       {"destination": "private_uk", "units": {orange: 40}}])

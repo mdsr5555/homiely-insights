@@ -133,6 +133,8 @@ def test_ebay_tables_have_only_reviewed_columns():
                            "currency", "fee_types", "fetched_at"},
         "ebay_ad_charges": {"id", "account_id", "transaction_ref", "charge_date", "amount", "currency", "fee_type", "item_id",
                             "fetched_at"},
+        "ebay_finance_transactions": {"id", "account_id", "transaction_ref", "transaction_type", "fee_type", "status",
+                                      "transaction_date", "amount", "selling_fees", "ad_fees", "fee_types", "currency", "fetched_at"},
         "ebay_postage_rates": {"id", "rate_key", "carrier", "service", "parcel_size", "min_weight_kg", "max_weight_kg", "max_length_cm",
                                "max_width_cm", "max_height_cm", "price", "includes_vat", "active", "effective_from",
                                "created_by", "created_at"},
