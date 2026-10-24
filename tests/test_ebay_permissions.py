@@ -1,11 +1,15 @@
 """v0.7.2: a missing permission stops only its feature; only a refused refresh token asks for a
 reconnect; listings once per eBay day and paused after a 518; GetAPIAccessRules. Mocked eBay only."""
+import base64
 import json
+import time
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from sqlalchemy import func, select
 
 from app.ebay_models import EbayAccount, EbaySyncRun
@@ -16,6 +20,17 @@ from .test_ebay_connection import response, start
 
 FINANCES = '/sell/finances/v1/transaction'
 NOT_GRANTED = ebay.EbayAuthorizationError('scope', status=400, codes=['invalid_scope'], category='OAuth')
+
+
+def with_key(a, private=None):
+    """The account with a digital-signature key already made (as eBay's Key Management API gives it)."""
+    private = private or Ed25519PrivateKey.generate()
+    der = private.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    tokens = ebay.unseal(a.tokens)
+    tokens['signing_key'] = dict(id='key-1', jwe='eyJ.test-jwe', private_key=base64.b64encode(der).decode(),
+                                 expires=int(time.time()) + 3 * 365 * 86400)
+    a.tokens = ebay.seal(tokens)
+    return a
 
 
 def refused(*codes):
@@ -50,7 +65,7 @@ def queued(db, kind):
 # --- a missing permission stops only its feature -------------------------------------------
 
 def test_finances_403_names_the_permission_and_keeps_the_account_connected(db, configured, monkeypatch):
-    a = account(db)
+    a = with_key(account(db))
     monkeypatch.setattr(ebay.requests, 'request', lambda *args, **kwargs: refused(1100))
     run = EbaySyncRun(account_id=a.id, kind='finances');db.add(run);db.commit()
     assert ebay.sync(db, run) is False
@@ -72,10 +87,10 @@ def test_marketing_403_names_the_permission_and_keeps_the_account_connected(db, 
     assert a.status == 'connected' and not ebay_ads.has_scope(a)
 
 
-def test_missing_digital_signature_is_named_and_the_permission_kept(db, configured, monkeypatch):
+def test_a_refused_digital_signature_is_named_and_the_permission_kept(db, configured, monkeypatch):
     a = account(db)
-    monkeypatch.setattr(ebay.requests, 'request', lambda *args, **kwargs: refused(215120))
-    with pytest.raises(ebay.EbayPermissionError, match='digital signature for sell.finances'):
+    monkeypatch.setattr(ebay.requests, 'request', lambda *args, **kwargs: refused(215001))  # production, 24 October
+    with pytest.raises(ebay.EbayPermissionError, match=r'refused the digital signature for sell.finances \(eBay error 215001\)'):
         ebay.Client(db, a).request('GET', FINANCES, scope=ebay.FINANCES_SCOPE)
     db.refresh(a)
     assert a.status == 'connected' and ebay.has(a, ebay.FINANCES_SCOPE)
@@ -243,31 +258,95 @@ def test_listings_resume_after_the_reset_once_a_day(db, configured, monkeypatch)
     assert ebay.listings_due(db, a)
 
 
-# --- GetAPIAccessRules ------------------------------------------------------------------------
+# --- digital signatures (UK and EU sellers' Finances API) -----------------------------------
 
-RULES = '''<GetAPIAccessRulesResponse xmlns="urn:ebay:apis:eBLBaseComponents"><Ack>Success</Ack>
-  <ApiAccessRule><CallName>GetUser</CallName><DailyUsage>2</DailyUsage><DailyHardLimit>5000</DailyHardLimit><HourlyUsage>0</HourlyUsage><HourlyHardLimit>6000</HourlyHardLimit></ApiAccessRule>
-  <ApiAccessRule><CallName>GetMyeBaySelling</CallName><DailyUsage>1</DailyUsage><DailyHardLimit>1</DailyHardLimit><HourlyUsage>1</HourlyUsage><HourlyHardLimit>1</HourlyHardLimit></ApiAccessRule>
-  <ApiAccessRule><CallName>ApplicationAggregate</CallName><DailyUsage>40</DailyUsage><DailyHardLimit>5000</DailyHardLimit><HourlyUsage>3</HourlyUsage><HourlyHardLimit>6000</HourlyHardLimit></ApiAccessRule>
-</GetAPIAccessRulesResponse>'''
+def test_finances_calls_are_signed_as_eBay_requires(db, configured, monkeypatch):
+    private = Ed25519PrivateKey.generate()
+    a = with_key(account(db), private);db.commit()
+    sent = []
+    def request(method, url, **kwargs):
+        sent.append((method, url, kwargs));return response(body=dict(transactions=[], total=0))
+    monkeypatch.setattr(ebay.requests, 'request', request)
+    ebay.Client(db, a).request('GET', FINANCES, api_host='apiz.sandbox.ebay.com', scope=ebay.FINANCES_SCOPE, signed=True, params=dict(limit=1))
+    headers = sent[0][2]['headers']
+    assert headers['x-ebay-signature-key'] == 'eyJ.test-jwe' and headers['Authorization'] == 'Bearer access-secret'
+    params = headers['Signature-Input'].removeprefix('sig1=')
+    assert params.startswith('("x-ebay-signature-key" "@method" "@path" "@authority");created=')
+    base = '\n'.join(('"x-ebay-signature-key": eyJ.test-jwe', '"@method": GET', f'"@path": {FINANCES}',
+                      '"@authority": apiz.sandbox.ebay.com', f'"@signature-params": {params}'))
+    signature = base64.b64decode(headers['Signature'].removeprefix('sig1=:').removesuffix(':'))
+    private.public_key().verify(signature, base.encode())  # raises if it isn't eBay's signature base
+    # Unsigned calls (sales, ads) carry no signature.
+    ebay.Client(db, a).request('GET', '/sell/fulfillment/v1/order')
+    assert 'Signature' not in sent[1][2]['headers']
+
+
+def test_the_signing_key_is_made_once_kept_encrypted_and_reused(db, configured, monkeypatch):
+    a = account(db)
+    der = Ed25519PrivateKey.generate().private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    made = []
+    def post(url, **kwargs):
+        made.append((url, kwargs))
+        return response(201, dict(signingKeyId='k-9', signingKeyCipher='ED25519', jwe='eyJ.made', privateKey=base64.b64encode(der).decode(),
+                                  publicKey='public', expirationTime=int(time.time()) + 3 * 365 * 86400))
+    monkeypatch.setattr(ebay.requests, 'post', post)
+    grant = grants()
+    monkeypatch.setattr(ebay, 'token_grant', grant)
+    key = ebay.signing_key(db, a)
+    assert key['jwe'] == 'eyJ.made' and ebay.signing_key(db, a) == key and len(made) == 1
+    assert made[0][0] == 'https://apiz.sandbox.ebay.com/developer/key_management/v1/signing_key'
+    assert made[0][1]['json'] == {'signingKeyCipher': 'ED25519'} and made[0][1]['headers']['Authorization'] == 'Bearer fresh-access'
+    assert grant.calls[0]['grant_type'] == 'client_credentials'  # an application token, not the seller's
+    assert 'eyJ.made' not in a.tokens and ebay.unseal(a.tokens)['refresh_token'] == 'refresh-secret'
+    # A refresh keeps it.
+    a.token_expires = datetime.now(UTC);ebay.access_token(db, a)
+    assert ebay.unseal(a.tokens)['signing_key']['id'] == 'k-9'
+
+
+def test_a_reconnect_keeps_the_signing_key(db, configured, logged_in, monkeypatch):
+    a = with_key(account(db));a.developer_key_hash = ebay.key_hash(configured);db.commit()
+    monkeypatch.setattr(ebay, 'token_grant', lambda environment, data, **kwargs: dict(access_token='new-access', refresh_token='new-refresh', expires_in=7200))
+    monkeypatch.setattr(ebay.requests, 'request', lambda *args, **kwargs: response())
+    state = start(logged_in, account_id=a.id, same_seller='true')
+    logged_in.get('/ebay/callback', params=dict(state=state, code='code'))
+    db.expire_all();tokens = ebay.unseal(db.get(EbayAccount, a.id).tokens)
+    assert tokens['refresh_token'] == 'new-refresh' and tokens['signing_key']['jwe'] == 'eyJ.test-jwe'
+
+
+# --- Check API limits: eBay's Developer Analytics API ------------------------------------------
+
+LIMITS = dict(rateLimits=[
+    dict(apiContext='TradingAPI', apiName='TradingAPI', apiVersion='v1', resources=[
+        dict(name='GetUser', rates=[dict(count=2, limit=5000, remaining=4998, reset='2026-10-25T07:00:00.000Z', timeWindow=86400)]),
+        dict(name='GetMyeBaySelling', rates=[dict(count=2, limit=2, remaining=0, reset='2026-10-25T07:00:00.000Z', timeWindow=86400)])]),
+    dict(apiContext='sell', apiName='Finances', apiVersion='v1', resources=[
+        dict(name='sell.finances', rates=[dict(count=3, limit=10000, remaining=9997, reset='2026-10-25T07:00:00.000Z', timeWindow=86400)])])])
 
 
 def test_check_api_limits_reads_each_calls_limit_and_usage(db, configured, monkeypatch, logged_in):
     a = account(db)
-    sent = []
-    def request(self, method, path, **kwargs):
-        sent.append(kwargs['headers']['X-EBAY-API-CALL-NAME'])
-        return SimpleNamespace(status_code=200, text=RULES, content=RULES.encode())
-    monkeypatch.setattr(ebay.Client, 'request', request)
+    asked = []
+    def get(url, **kwargs):
+        asked.append((url, kwargs['headers']['Authorization']));return response(body=LIMITS)
+    monkeypatch.setattr(ebay.requests, 'get', get)
+    monkeypatch.setattr(ebay.requests, 'request', lambda *a, **k: pytest.fail('no seller API call'))
     monkeypatch.setattr(ebay, 'token_grant', grants(ebay.MARKETING_SCOPE))
     assert logged_in.post(f'/ebay/{a.id}/sync', data=dict(kind='limits', form_token='t2'), follow_redirects=False).status_code == 303
     run = db.scalar(select(EbaySyncRun).where(EbaySyncRun.kind == 'limits'))
-    assert ebay.sync(db, run) is True and sent == ['GetAPIAccessRules']  # nothing else called
+    assert ebay.sync(db, run) is True
+    assert asked == [('https://api.sandbox.ebay.com/developer/analytics/v1_beta/rate_limit/', 'Bearer fresh-access')]
     db.expire_all()
     rules = json.loads(db.get(EbaySyncRun, run.id).summary)['rules']
-    assert [r['call'] for r in rules] == ['ApplicationAggregate', 'GetMyeBaySelling', 'GetUser']
-    assert rules[1] == dict(call='GetMyeBaySelling', daily_usage=1, daily_limit=1, hourly_usage=1, hourly_limit=1)
+    assert [r['call'] for r in rules] == ['GetMyeBaySelling', 'sell.finances', 'GetUser']
+    assert rules[0] == dict(api='TradingAPI', call='GetMyeBaySelling', used=2, limit=2, remaining=0, window=86400, reset='2026-10-25T07:00:00.000Z')
     assert not ebay.has(db.get(EbayAccount, a.id), ebay.MARKETING_SCOPE)  # granted permissions checked too
     page = logged_in.get('/ebay').text
-    assert 'data-api-limits' in page and 'All calls (keyset total)' in page and 'GetMyeBaySelling' in page
-    assert 'Check API limits' in page
+    assert 'data-api-limits' in page and 'GetMyeBaySelling' in page and '2 / 2' in page and '25/10/2026 07:00' in page
+
+
+def test_old_access_rules_rows_are_not_shown(db, configured, logged_in):
+    a = account(db)
+    db.add(EbaySyncRun(account_id=a.id, kind='limits', status='success', finished_at=datetime.now(UTC),
+                       summary=json.dumps(dict(rules=[dict(call='GetUser', daily_usage=1, daily_limit=5000, hourly_usage=0, hourly_limit=0)]))))
+    db.commit()
+    assert 'eBay returned no call limits' in logged_in.get('/ebay').text

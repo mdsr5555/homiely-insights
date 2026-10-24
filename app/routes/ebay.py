@@ -114,7 +114,12 @@ def page(request:Request,q:str='',linked:str|None=None,status:str='active',page:
     limits={}  # each account's latest Check API limits
     for account in accounts:
         checked=db.scalar(select(EbaySyncRun).where(EbaySyncRun.account_id==account.id,EbaySyncRun.kind==service.LIMITS,EbaySyncRun.status=='success').order_by(EbaySyncRun.id.desc()).limit(1))
-        if checked:limits[account.id]=dict(at=checked.finished_at,rules=json.loads(checked.summary or '{}').get('rules',[]))
+        if checked:
+            rules=[r for r in json.loads(checked.summary or '{}').get('rules',[]) if isinstance(r,dict) and 'remaining' in r]  # v0.7.2's GetAPIAccessRules rows aren't shown
+            for rule in rules:
+                try:rule['reset_at']=service.parse_date(rule['reset']) if rule.get('reset') else None
+                except ValueError:rule['reset_at']=None
+            limits[account.id]=dict(at=checked.finished_at,rules=rules)
     return templates.TemplateResponse(request,'ebay.html',dict(rows=rows,count=count,listing_count=listing_count,page=page,pages=pages,pager=pager,q=q,linked=linked,status=status,
         accounts=accounts,configured=configured,limits=limits,scope_name=service.scope_name,optional_scopes=service.OPTIONAL_SCOPES,
         listings_blocked={a.id:service.listings_blocked_until(db,a) for a in accounts},
@@ -170,8 +175,12 @@ def callback(request:Request,code:str='',state:str='',error:str='',db:Session=De
         account=db.get(EbayAccount,expected['account_id']) if expected['account_id'] else None
         if expected['account_id'] and account is None:raise service.EbayError('The selected connection no longer exists.')
         if account is None:account=EbayAccount();db.add(account)
-        account.developer_key_hash=expected['key_hash']
         # The new token replaces the old one, with the permissions eBay really granted (asked for one by one).
+        # The digital-signature key belongs to the keyset, not the token: kept while the keyset is the same.
+        try:kept=service.unseal(account.tokens).get('signing_key') if account.tokens and account.developer_key_hash==expected['key_hash'] else None
+        except service.EbayError:kept=None
+        if kept:tokens['signing_key']=kept;temp.tokens=service.seal(tokens)
+        account.developer_key_hash=expected['key_hash']
         account.tokens=temp.tokens;account.token_expires=temp.token_expires;account.environment=temp.environment;account.status='connected'
         account.scopes=service.granted_scopes(temp.environment,tokens,db) or service.SCOPES
         db.flush()

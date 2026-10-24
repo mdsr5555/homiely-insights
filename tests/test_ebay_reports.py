@@ -331,7 +331,8 @@ def test_an_account_without_the_finances_scope_is_skipped_not_broken(db, configu
 
 
 def test_finances_are_read_from_the_finances_host(db, configured, monkeypatch):
-    a = account(db)
+    from .test_ebay_permissions import with_key
+    a = with_key(account(db))  # signed: eBay's digital signature (UK sellers)
     calls = []
 
     class Response:

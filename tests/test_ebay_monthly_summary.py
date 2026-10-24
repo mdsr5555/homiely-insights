@@ -61,7 +61,7 @@ class FinancesApi:
     def __init__(self, a, found):
         self.account, self.found = a, found
 
-    def request(self, method, path, api_host=None, params=None, scope=None):
+    def request(self, method, path, api_host=None, params=None, **kwargs):
         first, last = params["filter"].removeprefix("transactionDate:[").rstrip("]").split("..")
         parse = lambda v: datetime.fromisoformat(v.replace("Z", "+00:00"))  # noqa: E731
         page = [t for t in self.found if parse(first) <= parse(t["transactionDate"]) < parse(last)][params["offset"]:]
