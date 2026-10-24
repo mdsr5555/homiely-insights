@@ -5,7 +5,7 @@ from app.config import get_settings
 from app.db import session_scope, get_engine
 from app.ebay_models import EbayAccount, EbaySyncRun
 from app.services.api_calls import counting
-from app.services.ebay import EbayError, sync, configuration, enqueue
+from app.services.ebay import EbayError, sync, configuration, enqueue, listings_due, recheck
 
 def record_calls(db,run_id,calls):
     """Keep the API calls a run made in its summary (shown with the run on Products -> eBay)."""
@@ -49,13 +49,21 @@ def schedule_syncs():
         try:config=configuration(db)
         except EbayError:return  # e.g. a production keyset outside production
         if not config.ebay_configured:return
+        # Marked "reconnect required" by a refused fees or ads call (before v0.7.2) while the refresh
+        # token still works: connected again, so its sales sync on schedule.
+        for account in list(db.scalars(select(EbayAccount).where(EbayAccount.status=='reconnect_required',EbayAccount.environment==config.ebay_environment).with_for_update())):
+            recheck(db,account)
         for account in db.scalars(select(EbayAccount).where(EbayAccount.status=='connected',EbayAccount.environment==config.ebay_environment).with_for_update()):
             from app.services.ebay_finances import has_scope
             from app.services import ebay_ads
             # ads: reads only what's due (a provisional month once a day, finished months never again).
             for kind in ('listings','sales')+(('finances',) if has_scope(account) else ())+(('ads',) if ebay_ads.has_scope(account) else ()):
+                if kind=='listings':
+                    # Once per eBay day; after a 518, not again until eBay's daily reset.
+                    if listings_due(db,account):enqueue(db,account,kind)
+                    continue
                 last=db.scalar(select(EbaySyncRun).where(EbaySyncRun.account_id==account.id,EbaySyncRun.kind==kind).order_by(EbaySyncRun.id.desc()).limit(1))
                 # Quota failures require a deliberate retry after the reset;
                 # no reset time is guessed and scheduled calls stay paused.
                 if last and last.status=='failed' and last.error and ('quota' in last.error.lower() or 'call limit' in last.error.lower()):continue
-                if kind in ('sales','finances','ads') or not account.listings_synced_at or account.listings_synced_at.replace(tzinfo=UTC)<datetime.now(UTC)-timedelta(days=1):enqueue(db,account,kind)
+                enqueue(db,account,kind)

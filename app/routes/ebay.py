@@ -110,8 +110,14 @@ def page(request:Request,q:str='',linked:str|None=None,status:str='active',page:
     from app.services.paging import page_size, paginate
     pager=paginate(count,page,page_size(request,db),'/ebay',q=q,linked=linked,status=status);page,pages=pager.page,pager.pages
     rows=list(db.scalars(statement.options(selectinload(EbayVariation.listing),selectinload(EbayVariation.mapping).selectinload(EbayMapping.product)).order_by(EbayListing.item_id,EbayVariation.id).offset(pager.offset).limit(pager.per_page)))
+    accounts=list(db.scalars(select(EbayAccount)))
+    limits={}  # each account's latest Check API limits
+    for account in accounts:
+        checked=db.scalar(select(EbaySyncRun).where(EbaySyncRun.account_id==account.id,EbaySyncRun.kind==service.LIMITS,EbaySyncRun.status=='success').order_by(EbaySyncRun.id.desc()).limit(1))
+        if checked:limits[account.id]=dict(at=checked.finished_at,rules=json.loads(checked.summary or '{}').get('rules',[]))
     return templates.TemplateResponse(request,'ebay.html',dict(rows=rows,count=count,listing_count=listing_count,page=page,pages=pages,pager=pager,q=q,linked=linked,status=status,
-        accounts=list(db.scalars(select(EbayAccount))),configured=configured,
+        accounts=accounts,configured=configured,limits=limits,scope_name=service.scope_name,optional_scopes=service.OPTIONAL_SCOPES,
+        listings_blocked={a.id:service.listings_blocked_until(db,a) for a in accounts},
         connection_error=bool(request.session.get('ebay_connection_error')),
         key_hash=service.key_hash(service.configuration(db)) if configured else None,
         pending={(r.account_id,r.kind) for r in db.scalars(select(EbaySyncRun).where(EbaySyncRun.status.in_(['queued','running'])))},
@@ -165,11 +171,19 @@ def callback(request:Request,code:str='',state:str='',error:str='',db:Session=De
         if expected['account_id'] and account is None:raise service.EbayError('The selected connection no longer exists.')
         if account is None:account=EbayAccount();db.add(account)
         account.developer_key_hash=expected['key_hash']
-        account.tokens=temp.tokens;account.token_expires=temp.token_expires;account.environment=temp.environment;account.status='connected';account.scopes=service.SCOPES
+        # The new token replaces the old one, with the permissions eBay really granted (asked for one by one).
+        account.tokens=temp.tokens;account.token_expires=temp.token_expires;account.environment=temp.environment;account.status='connected'
+        account.scopes=service.granted_scopes(temp.environment,tokens,db) or service.SCOPES
         db.flush()
-        service.enqueue(db,account,'listings');service.enqueue(db,account,'sales')
-        catalogue.audit(db,'ebay_connected',user,None,None,{},dict(account_id=account.id),None)
-        flash(request,'eBay account connected. Listings and available sales history have been queued automatically.')
+        # Listings only if not read yet this eBay day (GetMyeBaySelling's daily allowance is small).
+        listings=service.listings_due(db,account)
+        if listings:service.enqueue(db,account,'listings')
+        service.enqueue(db,account,'sales')
+        catalogue.audit(db,'ebay_connected',user,None,None,{},dict(account_id=account.id,scopes=account.scopes),None)
+        missing=[service.scope_name(s) for s in service.OPTIONAL_SCOPES if not service.has(account,s)]
+        flash(request,('eBay account connected. Listings and available sales history have been queued automatically.' if listings
+            else 'eBay account connected. Sales have been queued; listings were already read today and are read again after eBay\'s daily reset.')
+            +(f' Missing permission: {", ".join(missing)} (eBay didn\'t grant it).' if missing else ''))
         request.session.pop('ebay_connection_error',None)
     except service.EbayError as exc:
         db.rollback();request.session['ebay_connection_error']=True;flash(request,str(exc))
@@ -180,11 +194,15 @@ def queue(request:Request,account_id:int,kind:str=Form(''),form_token:str=Form('
     account=db.scalar(select(EbayAccount).where(EbayAccount.id==account_id).with_for_update())
     if account is None:raise HTTPException(404)
     if kind=='backfill':kind='sales'  # Old forms resume automatically instead of restarting history.
-    if kind not in ('listings','sales','finances','ads'):raise HTTPException(400,'Choose listings, sales, fees or ads.')
+    if kind not in ('listings','sales','finances','ads',service.LIMITS):raise HTTPException(400,'Choose listings, sales, fees, ads or API limits.')
     if account.status!='connected':raise HTTPException(400,'Reconnect the eBay account first.')
     if account.developer_key_hash and account.developer_key_hash!=service.key_hash(service.configuration(db)):
         raise HTTPException(400,'Developer keyset changed. Reconnect this eBay account before syncing.')
     if result:=idempotency.claim(db,form_token,user,'ebay_sync'):return RedirectResponse(result,303)
+    if kind=='listings' and (resumes:=service.listings_blocked_until(db,account)):
+        db.rollback()
+        flash(request,f"eBay's daily limit for {service.LISTINGS_CALL} is used up: listings can sync again after {templates.env.filters['localtime'](resumes)} (eBay's daily reset).")
+        return RedirectResponse('/ebay',303)
     try:manual_sync.check_ebay(db,account.id,kind)  # one sync at a time, each at most every 10 minutes
     except manual_sync.ManualSyncError as exc:
         db.rollback();flash(request,str(exc));return RedirectResponse('/ebay',303)

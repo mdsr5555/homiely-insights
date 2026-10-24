@@ -1916,10 +1916,21 @@ each sale, the final value fee and the Promoted Listings fee; and the advertisin
 to a sale. It runs with the eBay sales sync (production; on dev with the **Sync Fees** button).
 Only amounts, fee types and eBay's own order / line / transaction references are kept: never
 anything about the buyer (the eBay privacy checks cover these tables too). It needs eBay's
-**sell.finances** permission (eBay has no read-only version of it; the app only reads). Accounts
-connected before it don't have it: Products → eBay products says "Reconnect this eBay account…",
-nothing breaks, and the report uses the fee % until then. To reconnect: Products → eBay products
-→ **Connect** (the same seller), sign in to eBay and accept the permissions.
+**sell.finances** permission (eBay has no read-only version of it; the app only reads). Without
+it Products → eBay products says "Missing permission: sell.finances", only fees (and, without
+sell.marketing, ads) stop, sales and listings carry on, and the report uses the fee % until then.
+The connection lists the **permissions granted** (asked of eBay one by one, since eBay's token
+doesn't list them). To reconnect: Products → eBay products → **Reconnect** (the same seller), sign
+in to eBay again and accept the permissions on eBay's consent page. Only a refresh token eBay
+refuses (expired or revoked) shows "Reconnect Required".
+
+**eBay's call limits.** Listings (Trading API GetMyeBaySelling, which has a small daily allowance)
+are read once per eBay day, which starts at midnight Pacific time (08:00 UK most of the year); a
+reconnect doesn't read them again the same day. If eBay refuses the call for its limit (error 518),
+no listings call is made until eBay's daily reset: Sync Listings is disabled and says when it
+resumes, and the schedule picks it up after the reset. **Check API limits** asks eBay
+(GetAPIAccessRules, read-only) for each call's daily and hourly limit and today's usage. Dev uses
+the same keyset, so dev's calls count against the same limits.
 
 ### When a product shows the wrong picture
 

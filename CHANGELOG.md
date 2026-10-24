@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.7.2 (24 October 2026)
+
+Hotfix from v0.7.1 (eBay only; no database change, still 0069).
+
+- **Fix: one refused eBay permission marked the whole connection "Token Expired / Reconnect
+  Required"**, which stopped scheduled sales too. A refusal (HTTP 403) from the Finances API (fees)
+  or the Marketing API (ads) now stops only that feature: the run says "Missing permission:
+  sell.finances" (or sell.marketing) with eBay's error id, the connection stays connected, and
+  sales and listings carry on. A 401 gets a new access token once. Only a refresh token eBay
+  refuses (expired or revoked) sets "Reconnect required". An account marked by the old rule is
+  connected again by the next eBay schedule if eBay still accepts its refresh token.
+- **Reconnect asks eBay for a fresh sign-in** (`prompt=login`), so eBay shows its consent page
+  for permissions not granted yet. It asks for every scope (orders and inventory read-only,
+  sell.finances, sell.marketing) and replaces the stored token. The connection now shows the
+  **permissions granted**, checked with eBay one by one (eBay's token doesn't list them), instead
+  of the ones asked for.
+- **eBay listings once a day.** GetMyeBaySelling has a small daily allowance: listings are read
+  once per eBay day (from midnight Pacific time), and a reconnect no longer reads them again the
+  same day. After a 518 (daily limit reached) no listings call is made until eBay's reset: Sync
+  Listings is disabled with when it resumes, and the schedule carries on after the reset.
+- **Check API limits** (Products → eBay products): eBay's daily and hourly limit and today's usage
+  for each call (GetAPIAccessRules, read-only), and the permissions granted.
+
 ## v0.7.1 (23 October 2026)
 
 - **Fix: draft master products couldn't be saved** ("Choose a valid product status. Nothing was
