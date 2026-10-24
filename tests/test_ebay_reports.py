@@ -326,7 +326,7 @@ def test_an_account_without_the_finances_scope_is_skipped_not_broken(db, configu
     summary = {}
     from types import SimpleNamespace
     ebay_finances.sync(db, a, NoCalls(), SimpleNamespace(checkpoint=None, records=0, summary=None), summary)
-    assert summary["skipped"].startswith("Reconnect eBay") and a.status == "connected"
+    assert summary["skipped"].startswith("Missing permission: sell.finances") and a.status == "connected"
     assert ebay.FINANCES_SCOPE in ebay.SCOPES.split()  # new connections ask for it
 
 

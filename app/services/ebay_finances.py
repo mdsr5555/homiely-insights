@@ -142,7 +142,7 @@ def transactions(client, start: datetime, end: datetime):
     offset = 0
     while True:
         data = client.request("GET", "/sell/finances/v1/transaction",
-                              api_host=host(client.account.environment).replace("api.", "apiz.", 1),
+                              api_host=host(client.account.environment).replace("api.", "apiz.", 1), scope=FINANCES_SCOPE,
                               params={"filter": f"transactionDate:[{fmt(start)}..{fmt(end)}]", "limit": 1000, "offset": offset}).json()
         page = data.get("transactions") or [] if isinstance(data, dict) else []
         yield from (t for t in page if isinstance(t, dict))
@@ -156,7 +156,7 @@ def sync(db, account, client, run, summary) -> None:
     weeks again each time), in 30-day windows, resuming from the checkpoint."""
     now = datetime.now(UTC)
     if not has_scope(account):
-        summary["skipped"] = "Reconnect eBay to allow fees (Finances API)."
+        summary["skipped"] = "Missing permission: sell.finances. Reconnect eBay to allow fees (Finances API)."
         return
     through = account.finances_through.replace(tzinfo=UTC) if account.finances_through and account.finances_through.tzinfo is None else account.finances_through
     # Every transaction is kept since the Monthly report's summary (0068): a year back again the

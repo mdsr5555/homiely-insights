@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 from xml.etree import ElementTree as ET
+from zoneinfo import ZoneInfo
 import requests
 from cryptography.fernet import Fernet
 from sqlalchemy import func, or_, select, update
@@ -30,7 +31,15 @@ FINANCES_SCOPE = 'https://api.ebay.com/oauth/api_scope/sell.finances'
 # full scope is asked for; the app only reads campaigns and creates / downloads reports, and
 # ebay_ads.call refuses any other Marketing API write before it reaches eBay.
 MARKETING_SCOPE = 'https://api.ebay.com/oauth/api_scope/sell.marketing'
-SCOPES = 'https://api.ebay.com/oauth/api_scope https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly '+INVENTORY_SCOPE+' '+FINANCES_SCOPE+' '+MARKETING_SCOPE
+# Sales and listings need these; fees and ads each need one of OPTIONAL_SCOPES, and without it
+# only that feature stops (the connection stays connected).
+BASE_SCOPES = 'https://api.ebay.com/oauth/api_scope https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly '+INVENTORY_SCOPE
+OPTIONAL_SCOPES = (FINANCES_SCOPE, MARKETING_SCOPE)
+SCOPES = BASE_SCOPES+' '+FINANCES_SCOPE+' '+MARKETING_SCOPE
+# eBay's ids for the errors a missing digital signature gives (UK / EU sellers' Finances API).
+SIGNATURE_ERRORS = {str(n) for n in range(215114, 215125)}
+LISTINGS_CALL = 'GetMyeBaySelling'
+EBAY_DAY = ZoneInfo('America/Los_Angeles')  # eBay's daily call limits reset at midnight Pacific time
 NS = {'e':'urn:ebay:apis:eBLBaseComponents'}
 OAUTH_ERROR_CODES = {'invalid_request','invalid_client','invalid_grant','unauthorized_client',
     'unsupported_grant_type','invalid_scope','access_denied','server_error','temporarily_unavailable',
@@ -43,6 +52,42 @@ class EbayError(ValueError):
 
 class EbayAuthorizationError(EbayError):
     pass
+
+class EbayPermissionError(EbayError):
+    """eBay refused one API for this seller (HTTP 403): only the feature using it stops."""
+
+def scope_name(scope):
+    return scope.rsplit('/',1)[-1]  # e.g. sell.finances
+
+def has(account, scope):
+    return scope in (account.scopes or '').split()
+
+def last_reset(now=None):
+    """When eBay's current day of call limits began (UTC)."""
+    local=(now or datetime.now(UTC)).astimezone(EBAY_DAY)
+    return local.replace(hour=0,minute=0,second=0,microsecond=0).astimezone(UTC)
+
+def next_reset(when):
+    local=utc(when).astimezone(EBAY_DAY)
+    day=local.date()+timedelta(days=1)
+    return datetime(day.year,day.month,day.day,tzinfo=EBAY_DAY).astimezone(UTC)
+
+def listings_blocked_until(db, account, now=None):
+    """After eBay refused GetMyeBaySelling for its daily limit (error 518), no listings call is
+    made until eBay's daily reset: the time it resumes, or None."""
+    now=now or datetime.now(UTC)
+    last=db.scalar(select(EbaySyncRun).where(EbaySyncRun.account_id==account.id,EbaySyncRun.kind=='listings',
+        EbaySyncRun.status.in_(['success','failed'])).order_by(EbaySyncRun.id.desc()).limit(1))
+    if last is None or last.status!='failed' or not last.error or not ('518' in last.error or 'quota' in last.error.lower()):
+        return None
+    resumes=next_reset(last.finished_at or last.started_at)
+    return resumes if resumes>now else None
+
+def listings_due(db, account, now=None):
+    """Listings are read at most once per eBay day (GetMyeBaySelling has a small daily allowance)."""
+    now=now or datetime.now(UTC)
+    if listings_blocked_until(db,account,now):return False
+    return not account.listings_synced_at or utc(account.listings_synced_at)<last_reset(now)
 
 def utc(value):
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
@@ -92,7 +137,9 @@ def authorization_url(state, db=None):
     for value,label in [(settings.ebay_client_id.get_secret_value(),'eBay Client ID'),(settings.ebay_client_secret.get_secret_value(),'eBay Client Secret'),(settings.ebay_oauth_runame,'eBay RuName')]:
         if not value.strip():raise EbayError(label+' is required. Open eBay connection setup.')
     auth='auth.ebay.com' if settings.ebay_environment=='production' else 'auth.sandbox.ebay.com'
-    return 'https://'+auth+'/oauth2/authorize?'+urlencode(dict(client_id=settings.ebay_client_id.get_secret_value(),redirect_uri=settings.ebay_oauth_runame,response_type='code',scope=SCOPES,state=state))
+    # prompt=login: eBay asks the seller to sign in again (no silent reuse of an open eBay session),
+    # then shows its consent page for any scope this seller hasn't granted yet.
+    return 'https://'+auth+'/oauth2/authorize?'+urlencode(dict(client_id=settings.ebay_client_id.get_secret_value(),redirect_uri=settings.ebay_oauth_runame,response_type='code',scope=SCOPES,state=state,prompt='login'))
 
 def key_hash(config):
     return hashlib.sha256(json.dumps([config.ebay_environment,config.ebay_client_id.get_secret_value(),
@@ -159,6 +206,21 @@ def token_grant(environment, data, db=None, attempts=1):
             time.sleep(2**attempt);continue
         raise response_error(response,'OAuth')
 
+def granted_scopes(environment, tokens, db=None):
+    """The scopes this seller's token really has. eBay's token response doesn't list them, so each
+    optional scope is asked for with the refresh token (a refresh changes nothing at eBay): eBay
+    refuses one it didn't grant with invalid_scope. None if eBay couldn't be asked."""
+    if isinstance(tokens.get('scope'),str) and tokens['scope'].strip():
+        return ' '.join(tokens['scope'].split())
+    granted=BASE_SCOPES.split()
+    for scope in OPTIONAL_SCOPES:
+        try:
+            token_grant(environment,dict(grant_type='refresh_token',refresh_token=tokens['refresh_token'],scope=BASE_SCOPES+' '+scope),db=db)
+            granted.append(scope)
+        except EbayError as exc:
+            if 'invalid_scope' not in exc.codes:return None
+    return ' '.join(granted)
+
 def access_token(db, account):
     if account.status in ('disconnected','reconnect_required'):
         raise EbayError('Reconnect the eBay account before syncing.')
@@ -167,12 +229,53 @@ def access_token(db, account):
         try:
             # Refresh cannot broaden scopes beyond the original seller consent.
             fresh=token_grant(account.environment,dict(grant_type='refresh_token',refresh_token=tokens['refresh_token'],scope=account.scopes or SCOPES),db=db)
-        except EbayAuthorizationError:
-            account.status='reconnect_required';db.commit();raise
+        except EbayAuthorizationError as exc:
+            if 'invalid_scope' not in exc.codes:
+                # The refresh token itself is refused (expired or revoked): only now a reconnect.
+                account.status='reconnect_required';db.commit();raise
+            # The stored scopes name one this seller didn't grant: keep those it did, so only
+            # the feature needing the missing one stops.
+            account.scopes=granted_scopes(account.environment,tokens,db) or BASE_SCOPES
+            try:fresh=token_grant(account.environment,dict(grant_type='refresh_token',refresh_token=tokens['refresh_token'],scope=account.scopes),db=db)
+            except EbayAuthorizationError:
+                account.status='reconnect_required';db.commit();raise
         tokens.update(fresh);account.tokens=seal(tokens)
         account.token_expires=datetime.now(UTC)+timedelta(seconds=int(fresh['expires_in']))
         db.commit()
     return tokens['access_token']
+
+def recheck(db, account):
+    """An account marked "reconnect required" while its refresh token still works (before v0.7.2
+    a refused fees or ads call did that): connected again if eBay accepts the refresh token."""
+    if account.status!='reconnect_required' or not account.tokens:return False
+    try:
+        if account.developer_key_hash and account.developer_key_hash!=key_hash(configuration(db)):return False
+        tokens=unseal(account.tokens)
+        scopes=granted_scopes(account.environment,tokens,db)
+        if not scopes:return False
+        fresh=token_grant(account.environment,dict(grant_type='refresh_token',refresh_token=tokens['refresh_token'],scope=scopes),db=db)
+    except (EbayError, KeyError):
+        return False
+    tokens.update(fresh);account.tokens=seal(tokens);account.scopes=scopes
+    account.token_expires=datetime.now(UTC)+timedelta(seconds=int(fresh['expires_in']))
+    account.status='connected';db.commit()
+    log.info('eBay account %s: refresh token accepted, connected again',account.id)
+    return True
+
+def permission_error(response, scope):
+    """A 403: which permission is missing, with eBay's error ids (never its message text)."""
+    found=response_error(response,'Seller API')
+    codes=found.codes
+    detail=f" (eBay error {'/'.join(codes)})" if codes else ''
+    if SIGNATURE_ERRORS & set(codes):
+        message=f'eBay requires a digital signature for {scope_name(scope) if scope else "this API"} (UK and EU sellers){detail}. Sales and listings are not affected.'
+    elif scope:
+        message=f'Missing permission: {scope_name(scope)}{detail}. Reconnect eBay and accept the new permission on eBay\'s consent page. Sales and listings are not affected.'
+    else:
+        message=f'eBay refused this request (HTTP 403){detail}. Check the account permissions.'
+    error=EbayPermissionError(message,status=403,codes=codes,category='Seller API')
+    error.explanations=found.explanations
+    return error
 
 class Client:
     def __init__(self, db, account, attempts=4):
@@ -213,8 +316,8 @@ class Client:
         # Paths are local constants; pagination never follows an API-supplied URL.
         headers=kwargs.pop('headers',{})
         api_host=kwargs.pop('api_host',None) or host(self.account.environment)  # the Finances API: apiz.
-        # A refused report (403) isn't a lost sign-in: only a 401 then asks for a reconnect.
-        reconnect_on_403=kwargs.pop('reconnect_on_403',True)
+        scope=kwargs.pop('scope',None)  # the permission this call needs (named if eBay refuses it)
+        refreshed=False
         for attempt in range(self.attempts):
             api_calls.count('ebay')
             token=access_token(self.db,self.account)
@@ -232,9 +335,17 @@ class Client:
                     try:delay=min(60,max(1,int(response.headers.get('Retry-After',2**attempt))))
                     except ValueError:delay=2**attempt
                     time.sleep(delay);continue
-            if response.status_code==401 or (response.status_code==403 and reconnect_on_403):
-                self.account.status='reconnect_required';self.db.commit()
-                raise response_error(response,'Seller API')
+            # Neither a 401 nor a 403 marks the account "reconnect required": only a refresh token
+            # eBay refuses does (access_token). A 401 gets a new access token once; a 403 stops
+            # only the feature needing that permission, and drops the permission eBay says is
+            # missing (error 1100) so its scheduled syncs stop until a reconnect grants it.
+            if response.status_code==401 and not refreshed and self.attempts>1:
+                refreshed=True;self.account.token_expires=datetime.now(UTC);continue
+            if response.status_code==403:
+                error=permission_error(response,scope)
+                if scope and (error.codes in ([],['1100'])) and has(self.account,scope):
+                    self.account.scopes=' '.join(s for s in self.account.scopes.split() if s!=scope);self.db.commit()
+                raise error
             if not 200<=response.status_code<300:
                 raise response_error(response,'Seller API')
             return response
@@ -276,14 +387,26 @@ class Client:
                             if secret:value=value.replace(secret,'[REDACTED]')
                         error[field]=value
             log.warning('eBay Trading error response: %s',json.dumps(dict(Call=safe_call,**diagnostics),ensure_ascii=True))
-            message=(f'eBay {safe_call} quota exceeded (error codes: {detail}). Check API usage; retry after the limit resets.' if '518' in codes else f'eBay {safe_call} failed (error codes: {detail}). Check the developer keyset and account permissions, then retry.')
+            message=(f'eBay {safe_call} quota exceeded (error codes: {detail}): eBay\'s daily limit for this call is used up. It resumes after eBay\'s daily reset (midnight Pacific time).' if '518' in codes else f'eBay {safe_call} failed (error codes: {detail}). Check the developer keyset and account permissions, then retry.')
             raise EbayError(message,status=response.status_code,codes=codes,category=safe_call)
         return root
+
+    def access_rules(self):
+        """eBay's Trading API call limits for this keyset and today's usage (GetAPIAccessRules,
+        read-only): the keyset's total first, then GetMyeBaySelling, then the others."""
+        root=self.trading('GetAPIAccessRules')
+        number=lambda rule,field:int(rule.findtext('e:'+field,default='0',namespaces=NS) or 0)
+        rules=[dict(call=rule.findtext('e:CallName',default='',namespaces=NS)[:64],
+            daily_usage=number(rule,'DailyUsage'),daily_limit=number(rule,'DailyHardLimit'),
+            hourly_usage=number(rule,'HourlyUsage'),hourly_limit=number(rule,'HourlyHardLimit'))
+            for rule in root.findall('e:ApiAccessRule',NS)]
+        first={'ApplicationAggregate':0,LISTINGS_CALL:1}
+        return sorted((r for r in rules if r['call']),key=lambda r:(first.get(r['call'],2),r['call']))
 
     def listings(self):
         page=1
         while True:
-            root=self.trading('GetMyeBaySelling',f'<HideVariations>false</HideVariations><ActiveList><Include>true</Include><Pagination><EntriesPerPage>200</EntriesPerPage><PageNumber>{page}</PageNumber></Pagination></ActiveList>')
+            root=self.trading(LISTINGS_CALL,f'<HideVariations>false</HideVariations><ActiveList><Include>true</Include><Pagination><EntriesPerPage>200</EntriesPerPage><PageNumber>{page}</PageNumber></Pagination></ActiveList>')
             for item in root.findall('e:ActiveList/e:ItemArray/e:Item',NS):
                 text=lambda path:item.findtext(path,default='',namespaces=NS)
                 variations=[]
@@ -578,6 +701,7 @@ def import_order(db, account, data):
 
 RESYNC = 'resync'
 RESYNC_DAYS = 400  # a little over the Stock page's longest period (1 year)
+LIMITS = 'limits'  # Check API limits: GetAPIAccessRules and the granted permissions, nothing imported
 
 
 def sync(db, run, client=None):
@@ -589,10 +713,16 @@ def sync(db, run, client=None):
         def not_twice():
             try:ebay_accounts.check_not_duplicate(db,account)
             except ebay_accounts.SameSellerError as exc:raise EbayError(str(exc)) from None
-        if run.kind!='listings':not_twice()  # before importing any order
+        if run.kind not in ('listings',LIMITS):not_twice()  # before importing any order
         summary=json.loads(run.summary) if run.summary else dict(added=0,updated=0,unchanged=0,failed=0)
         summary['failed']=0
-        if run.kind=='listings':
+        if run.kind==LIMITS:
+            # Read-only: the keyset's call limits and usage, and which permissions the token has.
+            summary=dict(rules=client.access_rules())
+            scopes=granted_scopes(account.environment,unseal(account.tokens),db)
+            if scopes:account.scopes=scopes
+            run.records=len(summary['rules'])
+        elif run.kind=='listings':
             seen=set()
             for item in client.listings():
                 before=listing_snapshot(db,account,item['item_id'])

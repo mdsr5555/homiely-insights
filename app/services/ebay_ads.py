@@ -39,7 +39,7 @@ from sqlalchemy import delete, func, select
 
 from app.ebay_models import (EbayAdCampaign, EbayAdMonth, EbayAdSpend, EbayApiCall, EbayLineFee, EbayListing, EbayMapping,
                              EbayOrder, EbayOrderLine, EbayVariation)
-from app.services.ebay import MARKETING_SCOPE, EbayError
+from app.services.ebay import MARKETING_SCOPE, EbayError, EbayPermissionError
 
 REPORT_ZONE = timezone(timedelta(hours=-7), "MST")  # eBay's report days
 CALLS_PER_HOUR = 200
@@ -130,14 +130,15 @@ def call(db, client, method: str, path: str, **kwargs):
     db.add(EbayApiCall(api="marketing", called_at=now))
     db.commit()  # counted even if the call fails
     try:
-        return client.request(method, BASE + path, reconnect_on_403=False, **kwargs)
+        return client.request(method, BASE + path, scope=MARKETING_SCOPE, **kwargs)
     except EbayError as exc:
         # Which call, eBay's HTTP status and error IDs (never eBay's message text: it can echo inputs).
         detail = ", ".join(x for x in (f"HTTP {exc.status}" if exc.status else "",
                                        f"eBay error {'/'.join(exc.codes)}" if exc.codes else "") if x)
         said = "; ".join(getattr(exc, "explanations", []) or [])  # our own report settings only: safe to show
+        missing = str(exc) if isinstance(exc, EbayPermissionError) else ""  # "Missing permission: sell.marketing…"
         raise EbayError(f"{_what(method, path)} failed{' (' + detail + ')' if detail else ''}: "
-                        + (f"eBay says: {said}" if said else str(exc)),
+                        + (" ".join(x for x in (missing, f"eBay says: {said}" if said else "") if x) or str(exc)),
                         status=exc.status, codes=exc.codes, category=exc.category) from None
 
 
@@ -413,7 +414,7 @@ def sync(db, account, client, run, summary, now: datetime | None = None, sleep=t
     """Read the months that need it (or the one asked for: run.checkpoint {"month": "2026-09",
     "force": true}), newest first, up to eBay's hourly limit."""
     if not has_scope(account):
-        summary["skipped"] = "Reconnect eBay to allow ad reports (Marketing API, sell.marketing)."
+        summary["skipped"] = "Missing permission: sell.marketing. Reconnect eBay to allow ad reports (Marketing API)."
         return
     now = now or datetime.now(UTC)
     db.execute(delete(EbayApiCall).where(EbayApiCall.called_at < now - timedelta(days=2)))
