@@ -36,8 +36,12 @@ MARKETING_SCOPE = 'https://api.ebay.com/oauth/api_scope/sell.marketing'
 BASE_SCOPES = 'https://api.ebay.com/oauth/api_scope https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly '+INVENTORY_SCOPE
 OPTIONAL_SCOPES = (FINANCES_SCOPE, MARKETING_SCOPE)
 SCOPES = BASE_SCOPES+' '+FINANCES_SCOPE+' '+MARKETING_SCOPE
-# eBay's ids for the errors a missing digital signature gives (UK / EU sellers' Finances API).
-SIGNATURE_ERRORS = {str(n) for n in range(215114, 215125)}
+# eBay's digital-signature errors are 215xxx (production, 24 October 2026: 215001, unsigned
+# Finances API call for a UK seller).
+SIGNATURE_ERROR = re.compile(r'215[0-9]{3}')
+# What a signed request signs (eBay's digital signatures, RFC 9421), in this order.
+SIGNED = ('x-ebay-signature-key','@method','@path','@authority')
+APPLICATION_SCOPE = 'https://api.ebay.com/oauth/api_scope'
 LISTINGS_CALL = 'GetMyeBaySelling'
 EBAY_DAY = ZoneInfo('America/Los_Angeles')  # eBay's daily call limits reset at midnight Pacific time
 NS = {'e':'urn:ebay:apis:eBLBaseComponents'}
@@ -267,15 +271,92 @@ def permission_error(response, scope):
     found=response_error(response,'Seller API')
     codes=found.codes
     detail=f" (eBay error {'/'.join(codes)})" if codes else ''
-    if SIGNATURE_ERRORS & set(codes):
-        message=f'eBay requires a digital signature for {scope_name(scope) if scope else "this API"} (UK and EU sellers){detail}. Sales and listings are not affected.'
-    elif scope:
+    if any(SIGNATURE_ERROR.fullmatch(c) for c in codes):
+        message=f'eBay refused the digital signature for {scope_name(scope) if scope else "this API"}{detail}. Sales and listings are not affected.'
+    elif scope and codes in ([],['1100']):
         message=f'Missing permission: {scope_name(scope)}{detail}. Reconnect eBay and accept the new permission on eBay\'s consent page. Sales and listings are not affected.'
     else:
-        message=f'eBay refused this request (HTTP 403){detail}. Check the account permissions.'
+        message=f'eBay refused {scope_name(scope) if scope else "this request"} (HTTP 403){detail}. Sales and listings are not affected.'
     error=EbayPermissionError(message,status=403,codes=codes,category='Seller API')
     error.explanations=found.explanations
     return error
+
+def application_token(db, environment):
+    """An application token (client credentials, no seller): eBay's developer APIs use it."""
+    return token_grant(environment,dict(grant_type='client_credentials',scope=APPLICATION_SCOPE),db=db)['access_token']
+
+def _seconds(value):
+    try:return int(value)
+    except (TypeError, ValueError):
+        try:return int(parse_date(str(value)).timestamp())
+        except ValueError:return None
+
+def signing_key(db, account):
+    """The digital-signature key eBay requires on UK and EU sellers' Finances API calls: made once
+    with eBay's Key Management API (an Ed25519 key, valid 3 years) and kept with the seller's
+    tokens, encrypted. A new one is made if it's missing or expires within a day."""
+    tokens=unseal(account.tokens)
+    key=tokens.get('signing_key') or {}
+    if key.get('jwe') and key.get('private_key') and (not key.get('expires') or key['expires']>time.time()+86400):
+        return key
+    api_calls.count('ebay')
+    try:
+        response=requests.post('https://'+host(account.environment).replace('api.','apiz.',1)+'/developer/key_management/v1/signing_key',
+            headers={'Authorization':'Bearer '+application_token(db,account.environment),'Content-Type':'application/json'},
+            json={'signingKeyCipher':'ED25519'},timeout=30)
+    except requests.RequestException:
+        raise EbayError('eBay network or timeout failure while creating the signing key. Please retry.') from None
+    if not 200<=response.status_code<300:raise response_error(response,'Key Management')
+    try:data=response.json()
+    except ValueError:data={}
+    if not isinstance(data,dict) or not data.get('jwe') or not data.get('privateKey'):
+        raise EbayError('eBay returned no signing key. Please retry.')
+    key=dict(id=data.get('signingKeyId'),jwe=data['jwe'],private_key=data['privateKey'],expires=_seconds(data.get('expirationTime')))
+    tokens['signing_key']=key;account.tokens=seal(tokens);db.commit()
+    log.info('eBay account %s: digital signature key %s created',account.id,key['id'])
+    return key
+
+def signature_headers(key, method, url, created=None):
+    """eBay's signature headers for one request (no body): the key's JWE, and an Ed25519 signature
+    over it, the method, the path (without the query) and the host."""
+    import base64
+    from urllib.parse import urlsplit
+    from cryptography.hazmat.primitives import serialization
+    parts=urlsplit(url)
+    params='('+' '.join(f'"{name}"' for name in SIGNED)+f');created={int(created or time.time())}'
+    base='\n'.join((f'"x-ebay-signature-key": {key["jwe"]}',f'"@method": {method.upper()}',
+        f'"@path": {parts.path}',f'"@authority": {parts.netloc}',f'"@signature-params": {params}'))
+    raw=key['private_key'].strip()
+    try:
+        private=(serialization.load_pem_private_key(raw.encode(),None) if raw.startswith('-----')
+                 else serialization.load_der_private_key(base64.b64decode(raw),None))
+        signature=base64.b64encode(private.sign(base.encode())).decode()
+    except (ValueError, TypeError):
+        raise EbayError('The eBay signing key is unreadable: reconnect eBay to make a new one.') from None
+    return {'x-ebay-signature-key':key['jwe'],'Signature-Input':'sig1='+params,'Signature':f'sig1=:{signature}:'}
+
+def rate_limits(db, environment):
+    """eBay's call limits for this keyset and how much is used (Developer Analytics API
+    getRateLimits, read-only; GetAPIAccessRules is retired, HTTP 410): GetMyeBaySelling first."""
+    api_calls.count('ebay')
+    try:
+        response=requests.get('https://'+host(environment)+'/developer/analytics/v1_beta/rate_limit/',
+            headers={'Authorization':'Bearer '+application_token(db,environment)},timeout=30)
+    except requests.RequestException:
+        raise EbayError('eBay network or timeout failure. Please retry.') from None
+    if not 200<=response.status_code<300:raise response_error(response,'Developer Analytics')
+    try:data=response.json()
+    except ValueError:data={}
+    rows=[]
+    for api in (data.get('rateLimits') or []) if isinstance(data,dict) else []:
+        for resource in api.get('resources') or [] if isinstance(api,dict) else []:
+            for rate in resource.get('rates') or [] if isinstance(resource,dict) else []:
+                if not isinstance(rate,dict):continue
+                number=lambda field:int(rate.get(field) or 0)
+                rows.append(dict(api=str(api.get('apiName') or '')[:64],call=str(resource.get('name') or '')[:100],
+                    used=number('count'),limit=number('limit'),remaining=number('remaining'),
+                    window=number('timeWindow'),reset=str(rate.get('reset') or '')[:40]))
+    return sorted(rows,key=lambda r:(r['call']!=LISTINGS_CALL,r['api'],r['call'],r['window']))
 
 class Client:
     def __init__(self, db, account, attempts=4):
@@ -317,15 +398,18 @@ class Client:
         headers=kwargs.pop('headers',{})
         api_host=kwargs.pop('api_host',None) or host(self.account.environment)  # the Finances API: apiz.
         scope=kwargs.pop('scope',None)  # the permission this call needs (named if eBay refuses it)
+        # The Finances API: eBay requires a digital signature for UK and EU sellers.
+        key=signing_key(self.db,self.account) if kwargs.pop('signed',False) else None
         refreshed=False
         for attempt in range(self.attempts):
             api_calls.count('ebay')
             token=access_token(self.db,self.account)
             if 'X-EBAY-API-IAF-TOKEN' in headers:
                 headers['X-EBAY-API-IAF-TOKEN']=token
+            signature=signature_headers(key,method,'https://'+api_host+path) if key else {}
             try:
                 response=requests.request(method,'https://'+api_host+path,
-                    headers={**headers,'Authorization':'Bearer '+token},timeout=45,**kwargs)
+                    headers={**headers,**signature,'Authorization':'Bearer '+token},timeout=45,**kwargs)
             except requests.RequestException:
                 if attempt==self.attempts-1:raise EbayError('eBay network or timeout failure. Please retry.') from None
                 time.sleep(2**attempt);continue
@@ -390,18 +474,6 @@ class Client:
             message=(f'eBay {safe_call} quota exceeded (error codes: {detail}): eBay\'s daily limit for this call is used up. It resumes after eBay\'s daily reset (midnight Pacific time).' if '518' in codes else f'eBay {safe_call} failed (error codes: {detail}). Check the developer keyset and account permissions, then retry.')
             raise EbayError(message,status=response.status_code,codes=codes,category=safe_call)
         return root
-
-    def access_rules(self):
-        """eBay's Trading API call limits for this keyset and today's usage (GetAPIAccessRules,
-        read-only): the keyset's total first, then GetMyeBaySelling, then the others."""
-        root=self.trading('GetAPIAccessRules')
-        number=lambda rule,field:int(rule.findtext('e:'+field,default='0',namespaces=NS) or 0)
-        rules=[dict(call=rule.findtext('e:CallName',default='',namespaces=NS)[:64],
-            daily_usage=number(rule,'DailyUsage'),daily_limit=number(rule,'DailyHardLimit'),
-            hourly_usage=number(rule,'HourlyUsage'),hourly_limit=number(rule,'HourlyHardLimit'))
-            for rule in root.findall('e:ApiAccessRule',NS)]
-        first={'ApplicationAggregate':0,LISTINGS_CALL:1}
-        return sorted((r for r in rules if r['call']),key=lambda r:(first.get(r['call'],2),r['call']))
 
     def listings(self):
         page=1
@@ -701,7 +773,7 @@ def import_order(db, account, data):
 
 RESYNC = 'resync'
 RESYNC_DAYS = 400  # a little over the Stock page's longest period (1 year)
-LIMITS = 'limits'  # Check API limits: GetAPIAccessRules and the granted permissions, nothing imported
+LIMITS = 'limits'  # Check API limits: eBay's rate limits (Developer Analytics) and the granted permissions, nothing imported
 
 
 def sync(db, run, client=None):
@@ -718,7 +790,7 @@ def sync(db, run, client=None):
         summary['failed']=0
         if run.kind==LIMITS:
             # Read-only: the keyset's call limits and usage, and which permissions the token has.
-            summary=dict(rules=client.access_rules())
+            summary=dict(rules=rate_limits(db,account.environment))
             scopes=granted_scopes(account.environment,unseal(account.tokens),db)
             if scopes:account.scopes=scopes
             run.records=len(summary['rules'])

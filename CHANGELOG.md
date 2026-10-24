@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.7.3 (24 October 2026)
+
+Hotfix from v0.7.2 (eBay only; no database change, still 0069).
+
+- **Fix: eBay fees (Finances API) refused with eBay error 215001.** eBay requires a digital
+  signature on UK and EU sellers' Finances API calls. The app now makes a signing key once with
+  eBay's Key Management API (Ed25519; kept encrypted with the seller's tokens, and kept across a
+  reconnect) and signs each fees request (`x-ebay-signature-key`, `Signature-Input`, `Signature`).
+  Sales, listings and ads aren't signed (eBay doesn't ask). A 215xxx error now reads "eBay refused
+  the digital signature…", not "Missing permission".
+- **Fix: Check API limits failed with HTTP 410**: eBay has retired GetAPIAccessRules. It now asks
+  eBay's Developer Analytics API (getRateLimits, read-only, an application token): each call's
+  limit, use, calls left and reset time, GetMyeBaySelling first.
+
 ## v0.7.2 (24 October 2026)
 
 Hotfix from v0.7.1 (eBay only; no database change, still 0069).
@@ -21,7 +35,8 @@ Hotfix from v0.7.1 (eBay only; no database change, still 0069).
   same day. After a 518 (daily limit reached) no listings call is made until eBay's reset: Sync
   Listings is disabled with when it resumes, and the schedule carries on after the reset.
 - **Check API limits** (Products → eBay products): eBay's daily and hourly limit and today's usage
-  for each call (GetAPIAccessRules, read-only), and the permissions granted.
+  for each call (GetAPIAccessRules, read-only), and the permissions granted (eBay had retired
+  GetAPIAccessRules: fixed in v0.7.3).
 
 ## v0.7.1 (23 October 2026)
 

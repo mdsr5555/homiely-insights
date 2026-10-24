@@ -142,7 +142,7 @@ def transactions(client, start: datetime, end: datetime):
     offset = 0
     while True:
         data = client.request("GET", "/sell/finances/v1/transaction",
-                              api_host=host(client.account.environment).replace("api.", "apiz.", 1), scope=FINANCES_SCOPE,
+                              api_host=host(client.account.environment).replace("api.", "apiz.", 1), scope=FINANCES_SCOPE, signed=True,
                               params={"filter": f"transactionDate:[{fmt(start)}..{fmt(end)}]", "limit": 1000, "offset": offset}).json()
         page = data.get("transactions") or [] if isinstance(data, dict) else []
         yield from (t for t in page if isinstance(t, dict))

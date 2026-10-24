@@ -1928,9 +1928,15 @@ refuses (expired or revoked) shows "Reconnect Required".
 are read once per eBay day, which starts at midnight Pacific time (08:00 UK most of the year); a
 reconnect doesn't read them again the same day. If eBay refuses the call for its limit (error 518),
 no listings call is made until eBay's daily reset: Sync Listings is disabled and says when it
-resumes, and the schedule picks it up after the reset. **Check API limits** asks eBay
-(GetAPIAccessRules, read-only) for each call's daily and hourly limit and today's usage. Dev uses
-the same keyset, so dev's calls count against the same limits.
+resumes, and the schedule picks it up after the reset. **Check API limits** asks eBay (Developer
+Analytics API getRateLimits, read-only) for each call's limit, use, calls left and reset time. Dev
+uses the same keyset, so dev's calls count against the same limits.
+
+**eBay's digital signatures.** eBay requires UK and EU sellers' Finances API calls (fees) to be
+signed. The first fees sync makes a signing key with eBay's Key Management API; it's kept encrypted
+with the connection's tokens (a reconnect keeps it) and every fees request is signed with it. If
+eBay refuses a signature, the fees run says "eBay refused the digital signature…" with eBay's error
+number; sales, listings and ads carry on.
 
 ### When a product shows the wrong picture
 
