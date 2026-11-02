@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Moving to a new server** (`docs/MIGRATION-NEW-SERVER.md`): production, dev and the edge
+  proxy from 89.116.228.177 to 72.62.132.57, step by step, with a rehearsal, checks and a
+  rollback. Two helpers, run from a copy on each server (whatever version it runs):
+  `scripts/server_move.sh` lists what a server has and moves the secret files root-only
+  (fingerprints, never contents), and `scripts/migration_check.py` proves the copy is complete
+  (every table's rows and contents, and every uploaded file, as two fingerprints), that the keys
+  open the HR and eBay data, and whether a sync is running.
+- The HR backup passphrase file (`.hr-backup-passphrase`) is kept out of the app's Docker images.
+
 ## v0.7.3 (24 October 2026)
 
 Hotfix from v0.7.2 (eBay only; no database change, still 0069).
