@@ -351,7 +351,7 @@ cd /root/homiely-migration && tar -xf rehearsal.tar && rm -f rehearsal.tar
 cd /opt/homiely-insights
 docker compose run --rm --no-deps -T -v /root/homiely-migration:/migration web python /migration/migration_check.py keys
 docker compose up -d web
-curl -fsS http://127.0.0.1:8000/health; echo
+sleep 10; curl -fsS http://127.0.0.1:8000/health; echo
 ```
 
 Expected:
@@ -359,18 +359,19 @@ Expected:
   `Bringing the database up to this code's version`, `Restored prod (the app is left stopped).`
 - **The key check:**
   - `HR: N employee(s), N encrypted value(s): all open with HR_ENCRYPTION_KEY`;
-  - `HR files: N open`;
+  - `HR files: N open`, only when there are HR files;
   - `eBay: 1 of 1 eBay sign-in(s) open with EBAY_TOKEN_KEY`;
   - then `Keys ok.`
-- **The health check:** `{"status":"ok"}`.
+- **The health check:** `{"status":"ok"}`. If it says `Connection reset`, the website was still
+  starting: run the `curl` line again.
 
 **[PC POWERSHELL]**
 
 ```
-curl.exe -sI --resolve inventory.homiely.com:443:72.62.132.57 https://inventory.homiely.com/login | Select-Object -First 1
+curl.exe -s -o NUL -w "%{http_code}\n" --resolve inventory.homiely.com:443:72.62.132.57 https://inventory.homiely.com/login
 ```
 
-Expected: `HTTP/1.1 200 OK` (or `HTTP/2 200`).
+Expected: `200`.
 
 **[NEW SERVER]** Offline again, and the copy removed:
 
@@ -524,7 +525,7 @@ Expected:
 ```
 cd /opt/homiely-insights
 docker compose up -d web
-curl -fsS http://127.0.0.1:8000/health; echo
+sleep 10; curl -fsS http://127.0.0.1:8000/health; echo
 ```
 
 Expected: `{"status":"ok"}`.
@@ -532,7 +533,7 @@ Expected: `{"status":"ok"}`.
 **[PC POWERSHELL]**
 
 ```
-curl.exe -sI --resolve inventory.homiely.com:443:72.62.132.57 https://inventory.homiely.com/login | Select-Object -First 1
+curl.exe -s -o NUL -w "%{http_code}\n" --resolve inventory.homiely.com:443:72.62.132.57 https://inventory.homiely.com/login
 ```
 
 Expected: `200`. Then the worker. Its first Amazon syncs start straight away:
