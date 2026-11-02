@@ -25,7 +25,7 @@ import hashlib
 import sys
 from pathlib import Path
 
-from sqlalchemy import inspect, text
+from sqlalchemy import inspect, select, text
 
 from app.config import get_settings
 from app.db import session_scope
@@ -126,7 +126,7 @@ def keys() -> int:
                          if isinstance(c.columns[0].type, crypto.EncryptedText)]
             employees = values = 0
             try:
-                for employee in db.query(Employee).execution_options(yield_per=100):
+                for employee in db.scalars(select(Employee)).unique():
                     employees += 1
                     values += sum(1 for key in encrypted if getattr(employee, key))
                 print(f"HR: {employees} employee(s), {values} encrypted value(s): all open with HR_ENCRYPTION_KEY")
