@@ -6,3 +6,4 @@
 .pytest_cache
 .venv
 deploy/edge/auth
+.hr-backup-passphrase
