@@ -14,6 +14,8 @@ revision = "0074"
 down_revision = "0073"
 branch_labels = None
 depends_on = None
+# Data only: the removed reports aren't brought back (restore a backup for them).
+DOWNGRADE_NOOP = "data only: the removed old-style saved reports can't be recreated (restore a backup)"
 
 
 def upgrade():
@@ -27,4 +29,4 @@ def upgrade():
 
 
 def downgrade():
-    pass  # the removed reports aren't brought back (restore a backup for them)
+    pass
