@@ -264,7 +264,7 @@ def test_exports(logged_in, db, configured):
     assert sheet["A1"].value == "Master SKU" and sheet["A2"].value == "RUG-GR" and sheet.cell(sheet.max_row, 1).value == "Total"
 
 
-@pytest.mark.parametrize("role,view,settings,costs", [("super_admin", 200, 303, 303), ("admin", 200, 403, 303),
+@pytest.mark.parametrize("role,view,settings,costs", [("super_admin", 200, 303, 303), ("admin", 200, 403, 403),
                                                       ("inventory_manager", 403, 403, 403), ("hr", 403, 403, 403)])
 def test_who_sees_and_changes_what(db, role, view, settings, costs):
     make_user(db, f"{role}@example.com", role=role)

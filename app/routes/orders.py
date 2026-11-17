@@ -279,7 +279,8 @@ def _accepted_sku_ids(db: Session, include_ids: set[int] = frozenset()) -> set[i
     return {s.id for s in _orderable_skus(db, include_ids)} | set(legacy)
 
 
-_WORKER_ROLES = [role for role in ROLES if role_can(role, "orders.edit")]
+def _worker_roles() -> list[str]:
+    return [role for role in ROLES if role_can(role, "orders.edit")]  # as the roles stand now
 
 
 def _assignable_users(db: Session, include_id: int | None = None) -> list[User]:
@@ -287,7 +288,7 @@ def _assignable_users(db: Session, include_id: int | None = None) -> list[User]:
     editing still works). Only roles that can edit orders can be assigned."""
     stmt = select(User).where(
         or_(
-            User.is_active.is_(True) & User.password_hash.is_not(None) & User.role.in_(_WORKER_ROLES),
+            User.is_active.is_(True) & User.password_hash.is_not(None) & User.role.in_(_worker_roles()),
             User.id == (include_id or -1),
         )
     )

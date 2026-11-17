@@ -1915,6 +1915,32 @@ class ProductMappingHistory(Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class RolePermission(Base):
+    """Whether a role has a permission, as super admins set it (Access Management -> Roles &
+    permissions; app/services/permissions.py role_can). Seeded from the defaults (0072). The
+    Super admin role isn't stored: it always has everything."""
+    __tablename__ = "role_permissions"
+    __table_args__ = (UniqueConstraint("role", "permission", name="uq_role_permission"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    role: Mapped[str] = mapped_column(String(30))
+    permission: Mapped[str] = mapped_column(String(80))
+    granted: Mapped[bool] = mapped_column(Boolean)
+
+
+class PermissionChange(Base):
+    """Each change to a role's permissions: who, when, the role, the permission, on or off (and
+    whether it was a Reset to defaults)."""
+    __tablename__ = "permission_changes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    role: Mapped[str] = mapped_column(String(30))
+    permission: Mapped[str] = mapped_column(String(80))
+    granted: Mapped[bool] = mapped_column(Boolean)
+    reset: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    user_name: Mapped[str] = mapped_column(String(320))
+    changed_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
 class ProductGroup(Base):
     """An optional organisational label; no shared product attributes or hierarchy."""
     __tablename__ = "product_groups"

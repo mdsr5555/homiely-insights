@@ -83,6 +83,8 @@ def db():
     engine = get_engine()
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
+    from app.services import permissions
+    permissions.invalidate()  # each test starts from the default role permissions
     with session_scope() as session:
         yield session
 
