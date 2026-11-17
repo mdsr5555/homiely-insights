@@ -849,7 +849,7 @@ def save_report(db, month: date, vat: str, name: str, user) -> EbaySavedReport:
     postage = {r.product.master_sku: [{"price": _plain(p.price), "per_order": p.per_order, "rate": p.rate_label,
                                        "per_order_cost": _plain(p.order_cost), "manual": p.postage_manual or p.product_manual}
                                       for p in r.sorted_points] for r in report.rows}
-    snapshot = {"columns": COLUMNS, "rows": rows, "costs": costs, "postage": postage,
+    snapshot = {"columns": COLUMNS, "rows": rows, "costs": costs, "postage": postage, "table": snapshot_table(report),
                 "totals": {"units": totals.units, "revenue": _plain(cents(totals.revenue)), "cost": _plain(cents(totals.total_cost)),
                            "net": _plain(cents(totals.net))}}
     record = EbaySavedReport(
@@ -861,6 +861,77 @@ def save_report(db, month: date, vat: str, name: str, user) -> EbaySavedReport:
     log(db, month, "saved", f"Saved report “{name}” ({'incl.' if report.vat == 'inc' else 'excl.'} VAT).", user)
     db.flush()
     return record
+
+
+FIGURES = ("product_cost", "fee", "ad", "ad_spend", "postage", "unit_cost", "price", "profit", "units", "revenue", "cost", "net",
+           "net_pct")
+
+
+def _figures(point: PricePoint, complete: bool, postage) -> dict:
+    """One row of the table as the page shows it: per item, then the totals (2 decimals)."""
+    per = point.per_unit
+    unit = per(point.total_cost)
+    known = lambda v: str(cents(v)) if complete and v is not None else None  # noqa: E731
+    return {"product_cost": known(per(point.product_cost)), "fee": str(cents(per(point.fee))) if point.units else None,
+            "ad": str(cents(per(point.ad))) if point.units else None, "ad_spend": str(cents(point.ad)),
+            "postage": str(cents(postage)) if postage is not None else None, "unit_cost": known(unit),
+            "price": str(cents(point.price)), "profit": known(point.price - unit if unit is not None else None),
+            "units": point.units, "revenue": str(cents(point.revenue)), "cost": known(point.total_cost),
+            "net": known(point.net), "net_pct": known(point.net_percent)}
+
+
+def snapshot_table(report: Report) -> dict:
+    """The table exactly as it was on the page (the same columns and figures, each product with
+    its price rows): what a saved report shows, read-only."""
+    products = []
+    for row in report.rows:
+        t = row.total
+        postage = t.postage if row.postage_prices and not row.missing_postage else None
+        points = []
+        for point in row.sorted_points:
+            orders = len(point.orders)
+            points.append({**_figures(point, row.complete, None if point.postage_missing else point.order_cost),
+                           "label": f"£{point.price:,.2f} × {point.units:,} unit{'s' if point.units != 1 else ''}",
+                           "orders": f"{orders} order{'s' if orders != 1 else ''} · {point.per_order} per order",
+                           "manual": point.postage_manual or point.product_manual})
+        products.append({"id": row.product.id, "sku": row.product.master_sku, "name": row.product.name,
+                         "image": row.product.display_image, "complete": row.complete, "average": len(points) > 1,
+                         **_figures(t, row.complete, postage), "points": points})
+    totals = report.totals
+    return {"products": products, "totals": {**_figures(totals, True, totals.postage), "complete": len(report.complete_rows),
+                                             "skus": len(report.rows)}}
+
+
+def saved_table(record: EbaySavedReport) -> dict:
+    """A saved report's table with its figures as numbers. A report saved before the table was
+    kept is laid out from its rows (each price row's postage per item, not per order)."""
+    snapshot = json.loads(record.snapshot or "{}")
+    table = snapshot.get("table")
+    if table is None:  # rebuilt from the exported rows: products, their price rows, the totals
+        table = {"products": [], "totals": {}}
+        for row in snapshot.get("rows", []):
+            figures = {k: row.get(k) for k in ("product_cost", "fee", "ad", "ad_spend", "price", "units", "revenue", "cost", "net")}
+            figures.update(unit_cost=row.get("total_cost"), profit=row.get("profit"), net_pct=row.get("net_percent"),
+                           postage=row.get("postage"))
+            label = str(row.get("sku") or "")
+            if label == "Total":
+                table["totals"] = {**figures, "complete": None, "skus": None}
+            elif label.startswith("  "):
+                if table["products"]:
+                    text = label.strip().split(" @ ", 1)[-1]
+                    table["products"][-1]["points"].append({**figures, "label": text.split(" · ", 1)[0],
+                                                            "orders": text.split(" · ", 1)[1] if " · " in text else "", "manual": False})
+            else:
+                table["products"].append({**figures, "id": None, "sku": label, "name": row.get("name") or "", "image": None,
+                                          "complete": row.get("net") is not None, "points": []})
+        for product in table["products"]:
+            product["average"] = len(product["points"]) > 1
+
+    def numbers(item: dict) -> dict:
+        return {k: (Decimal(str(v)) if k in FIGURES and k != "units" and v not in (None, "") else v) for k, v in item.items()}
+    table["products"] = [{**numbers(p), "points": [numbers(x) for x in p["points"]]} for p in table["products"]]
+    table["totals"] = numbers(table.get("totals") or {})
+    return table
 
 
 def saved_reports(db) -> list[EbaySavedReport]:

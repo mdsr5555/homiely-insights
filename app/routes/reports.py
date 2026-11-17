@@ -595,8 +595,10 @@ def ebay_saved_report(record_id: int, request: Request, db: Session = Depends(ge
                       user: User = Depends(require("reports.ebay.view"))):
     """A saved report, read-only: exactly as it was saved."""
     import json
+    from app.services import ebay_reports
     record = _saved(db, record_id)
     return templates.TemplateResponse(request, "reports_ebay_saved.html", {"record": record, "snapshot": json.loads(record.snapshot),
+                                                                          "table": ebay_reports.saved_table(record),
                                                                           "tab": "monthly", "tabs": EBAY_TABS})
 
 

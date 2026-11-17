@@ -1,35 +1,114 @@
 {% extends "base.html" %}
+{% from "_macros.html" import thumb %}
 {% block title %}{{ record.name }} · eBay reports · Homiely Insights{% endblock %}
+{# A saved report, read-only: the Monthly report's table exactly as it was saved (the same
+   columns, figures and layout; a frozen snapshot). As wide as the Monthly report. #}
+{% block main_width %}max-w-[110rem]{% endblock %}
 {% block content %}
-{# A saved report, read-only: exactly as it was saved (a frozen snapshot). #}
+{% macro money(value) -%}{%- if value is none -%}–{%- else -%}{{ '−' if value < 0 }}£{{ '{:,.2f}'.format(value|abs) }}{%- endif -%}{%- endmacro %}
+{% macro signed(value, kind='money') -%}{%- if value is none -%}–{%- else -%}{%- set r = (value * (100 if kind == 'money' else 10))|round(0, 'common') -%}
+<span class="{{ 'text-emerald-700' if r > 0 else 'text-red-700' if r < 0 else 'text-slate-500' }}" data-signed>{{ money(value if r != 0 else 0) if kind == 'money' else ('{:,.1f}'.format(value) ~ '%') }}</span>{%- endif -%}{%- endmacro %}
+{% set note = "block text-[11px] leading-4 font-normal text-slate-400 whitespace-nowrap" %}
+{% set cell = "px-2 py-2 text-right whitespace-nowrap align-baseline" %}
+{% set sticky = "sticky left-0 z-[5]" %}
+{% set t = table.totals %}
 <a href="/reports/ebay/monthly?month={{ record.month.strftime('%Y-%m') }}#saved-reports" class="text-sm text-slate-500 hover:underline">← eBay monthly report</a>
-<div class="flex flex-wrap items-baseline justify-between gap-2 mt-2 mb-3">
-  <h1 class="text-2xl font-semibold break-words">{{ record.name }}</h1>
-  <div class="flex gap-2">
-    <a href="/reports/ebay/saved/{{ record.id }}/export.csv" class="inline-flex items-center rounded-lg border border-slate-300 px-3 h-9 text-sm hover:bg-slate-50">Download CSV</a>
+<div class="flex flex-wrap items-end justify-between gap-2 mt-2 mb-2">
+  <div class="min-w-0">
+    <h1 class="text-2xl font-semibold break-words">{{ record.name }}</h1>
+    <p class="text-sm text-slate-600 mt-0.5" data-saved-meta>{{ record.month.strftime('%B %Y') }} · {{ 'Including' if record.vat == 'inc' else 'Excluding' }} VAT · saved by {{ record.saved_by }} on {{ record.saved_at|localtime }}
+      <span class="ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-700">Read-only: later changes never alter it</span></p>
+  </div>
+  <div class="flex flex-wrap gap-2">
+    <button type="button" class="h-9 rounded-lg border border-slate-300 px-3 text-sm hover:bg-slate-50" data-expand-all>Expand all</button>
+    <button type="button" class="h-9 rounded-lg border border-slate-300 px-3 text-sm hover:bg-slate-50" data-collapse-all>Collapse all</button>
     <a href="/reports/ebay/saved/{{ record.id }}/export.xlsx" class="inline-flex items-center rounded-lg border border-slate-300 px-3 h-9 text-sm hover:bg-slate-50">Download Excel</a>
+    <a href="/reports/ebay/saved/{{ record.id }}/export.csv" class="inline-flex items-center rounded-lg border border-slate-300 px-3 h-9 text-sm hover:bg-slate-50">Download CSV</a>
   </div>
 </div>
-<p class="text-sm text-slate-600 mb-3" data-saved-meta>{{ record.month.strftime('%B %Y') }} · {{ 'Including' if record.vat == 'inc' else 'Excluding' }} VAT · saved by {{ record.saved_by }} on {{ record.saved_at|localtime }} · <span class="rounded-full bg-slate-100 px-2 py-0.5 text-xs">Read-only: later changes never alter it</span></p>
-{% set t = snapshot.totals %}
-<dl class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4 text-sm" data-saved-totals>
-  <div class="rounded-lg bg-white border border-slate-200 px-3 py-2"><dt class="text-xs text-slate-500">Units</dt><dd class="font-semibold tabular-nums">{{ t.units|num }}</dd></div>
-  <div class="rounded-lg bg-white border border-slate-200 px-3 py-2"><dt class="text-xs text-slate-500">Revenue</dt><dd class="font-semibold tabular-nums">£{{ t.revenue }}</dd></div>
-  <div class="rounded-lg bg-white border border-slate-200 px-3 py-2"><dt class="text-xs text-slate-500">Total cost</dt><dd class="font-semibold tabular-nums">£{{ t.cost }}</dd></div>
-  <div class="rounded-lg bg-white border border-slate-200 px-3 py-2"><dt class="text-xs text-slate-500">Net</dt><dd class="font-semibold tabular-nums" data-saved-net>£{{ t.net }}</dd></div>
-</dl>
-<div class="rounded-xl bg-white border border-slate-200 overflow-auto max-h-[calc(100dvh-14rem)]">
-  <table class="w-full text-sm tabular-nums min-w-[70rem]" data-saved-table>
-    <thead class="text-xs text-slate-600 text-left"><tr class="[&>th]:sticky [&>th]:top-0 [&>th]:bg-slate-50 [&>th]:border-b [&>th]:border-slate-200">
-      {% for key, label in snapshot.columns %}<th class="px-2 py-2 font-medium {{ 'text-right' if key not in ('sku', 'name', 'postage_rate', 'fee_source', 'ad_method', 'note') }}">{{ label }}</th>{% endfor %}</tr></thead>
-    <tbody class="divide-y divide-slate-100">
-      {% for row in snapshot.rows %}{% set sub = row.sku.startswith('  ') %}
-      <tr class="{{ 'text-slate-600 bg-slate-50/60' if sub else 'font-medium' }}" data-saved-row>
-        {% for key, label in snapshot.columns %}{% set v = row.get(key) %}
-        <td class="px-2 py-1.5 {{ 'text-right whitespace-nowrap' if key not in ('sku', 'name', 'postage_rate', 'fee_source', 'ad_method', 'note') else 'text-xs' }}">{{ '–' if v is none or v == '' else v }}</td>{% endfor %}
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+<p class="text-xs text-slate-500 mb-3">{{ 'Prices, fees, ads and postage include' if record.vat == 'inc' else 'Prices, fees, ads and postage exclude' }} UK VAT. Per item: product cost, eBay fee, ad, cost and profit; totals: ad spend, revenue, total cost and net. Postage: the product's total, and each price row's postage per order. Products missing a cost or postage aren't in the totals.</p>
+
+{# The table: it scrolls inside this box, so its header row and the product column stay put. #}
+<div class="rounded-xl bg-white border border-slate-200 overflow-auto max-h-[calc(100dvh-12rem)]" data-saved-scroll>
+<table class="w-full text-sm tabular-nums min-w-[66rem]" data-saved-table>
+  <thead class="text-xs text-slate-600 text-left"><tr class="[&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-slate-50 [&>th]:border-b [&>th]:border-slate-200">
+    <th class="px-3 py-2 font-medium left-0 !z-20 min-w-[12rem]">Product</th>
+    {% for label in ['Product cost', 'eBay fee', 'Ad / unit', 'Ad spend', 'Postage', 'Cost / item', 'Price', 'Profit / item', 'Units', 'Revenue', 'Total cost', 'Net', 'Net %'] %}
+    <th class="px-2 py-2 font-medium text-right">{{ label }}</th>{% endfor %}
+  </tr></thead>
+  {% for p in table.products %}
+  <tbody class="border-t border-slate-100" data-saved-product="{{ p.sku }}">
+    <tr class="[&>td]:align-baseline" data-parent>
+      <td class="px-3 py-2 bg-white {{ sticky }}"><div class="flex items-center gap-2 min-w-0">
+        {% if p.points|length > 1 %}<button type="button" class="text-slate-400 w-3" aria-expanded="false" data-toggle-prices="saved-{{ loop.index }}" aria-label="Show the selling prices">▸</button>{% else %}<span class="w-3"></span>{% endif %}
+        {{ thumb(p.image, "w-8 h-8") }}<span class="min-w-0"><span class="block font-mono text-xs font-medium">{{ p.sku }}</span><span class="block text-xs text-slate-500 truncate max-w-[9rem]">{{ p.name }}</span></span></div></td>
+      <td class="{{ cell }}">{{ money(p.product_cost) }}</td>
+      <td class="{{ cell }}">{{ money(p.fee) }}</td>
+      <td class="{{ cell }}">{{ money(p.ad) }}</td>
+      <td class="{{ cell }}">{{ money(p.ad_spend) }}</td>
+      <td class="{{ cell }}">{{ money(p.postage) if p.postage is not none else '—' }}</td>
+      <td class="{{ cell }}">{{ money(p.unit_cost) }}{% if p.average %}<span class="{{ note }}">average</span>{% endif %}</td>
+      <td class="{{ cell }}">{{ money(p.price) }}{% if p.average %}<span class="{{ note }}">average</span>{% endif %}</td>
+      <td class="{{ cell }}">{{ signed(p.profit) }}</td>
+      <td class="{{ cell }}">{{ p.units|num }}</td>
+      <td class="{{ cell }}">{{ money(p.revenue) }}</td>
+      <td class="{{ cell }}">{{ money(p.cost) }}</td>
+      <td class="{{ cell }}" data-saved-net>{{ signed(p.net) }}</td>
+      <td class="{{ cell }}">{{ signed(p.net_pct, 'percent') }}</td>
+    </tr>
+    {% set group = loop.index %}{% for x in p.points %}
+    <tr class="text-slate-600 [&>td]:align-baseline" data-saved-point data-prices="saved-{{ group }}" {{ 'hidden' if p.points|length > 1 }}>
+      <td class="px-3 py-2 pl-12 bg-slate-50 whitespace-nowrap {{ sticky }}"><span class="block">{{ x.label }}</span><span class="{{ note }}">{{ x.orders }}</span></td>
+      <td class="{{ cell }} bg-slate-50/60">{{ money(x.product_cost) }}</td>
+      <td class="{{ cell }} bg-slate-50/60">{{ money(x.fee) }}</td>
+      <td class="{{ cell }} bg-slate-50/60">{{ money(x.ad) }}</td>
+      <td class="{{ cell }} bg-slate-50/60">{{ money(x.ad_spend) }}</td>
+      <td class="{{ cell }} bg-slate-50/60">{% if x.manual %}<span class="mr-1 text-[10px] uppercase tracking-wide text-slate-400">manual</span>{% endif %}{{ money(x.postage) if x.postage is not none else '—' }}</td>
+      <td class="{{ cell }} bg-slate-50/60">{{ money(x.unit_cost) }}</td>
+      <td class="{{ cell }} bg-slate-50/60">{{ money(x.price) }}</td>
+      <td class="{{ cell }} bg-slate-50/60">{{ signed(x.profit) }}</td>
+      <td class="{{ cell }} bg-slate-50/60">{{ x.units|num }}</td>
+      <td class="{{ cell }} bg-slate-50/60">{{ money(x.revenue) }}</td>
+      <td class="{{ cell }} bg-slate-50/60">{{ money(x.cost) }}</td>
+      <td class="{{ cell }} bg-slate-50/60">{{ signed(x.net) }}</td>
+      <td class="{{ cell }} bg-slate-50/60">{{ signed(x.net_pct, 'percent') }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+  {% endfor %}
+  <tfoot data-saved-totals>
+    <tr class="[&>td]:sticky [&>td]:bottom-0 [&>td]:bg-slate-100 [&>td]:border-t-2 [&>td]:border-slate-300">
+      <td class="px-3 py-2 left-0 !z-20 font-medium">Total{% if t.skus is not none %} <span class="font-normal text-xs text-slate-500">({{ t.complete }} of {{ t.skus }} SKUs)</span>{% endif %}</td>
+      <td class="{{ cell }}">{{ money(t.product_cost) }}</td>
+      <td class="{{ cell }}">{{ money(t.fee) }}</td>
+      <td class="{{ cell }}">{{ money(t.ad) }}</td>
+      <td class="{{ cell }}">{{ money(t.ad_spend) }}</td>
+      <td class="{{ cell }}">{{ money(t.postage) }}</td>
+      <td class="{{ cell }}">{{ money(t.unit_cost) }}</td>
+      <td class="{{ cell }}">{{ money(t.price) }}</td>
+      <td class="{{ cell }}">{{ signed(t.profit) }}</td>
+      <td class="{{ cell }}">{{ t.units|num if t.units is not none else '–' }}</td>
+      <td class="{{ cell }}">{{ money(t.revenue) }}</td>
+      <td class="{{ cell }}">{{ money(t.cost) }}</td>
+      <td class="{{ cell }}" data-saved-total-net>{{ signed(t.net) }}</td>
+      <td class="{{ cell }}">{{ signed(t.net_pct, 'percent') }}</td>
+    </tr>
+  </tfoot>
+</table>
 </div>
+<script>
+(function () {
+  function open(toggle, show) {
+    toggle.setAttribute("aria-expanded", show);
+    toggle.textContent = show ? "▾" : "▸";
+    document.querySelectorAll('[data-prices="' + toggle.dataset.togglePrices + '"]').forEach((row) => { row.hidden = !show; });
+  }
+  document.addEventListener("click", (event) => {
+    const all = event.target.closest("[data-expand-all], [data-collapse-all]");
+    if (all) { document.querySelectorAll("[data-toggle-prices]").forEach((t) => open(t, all.matches("[data-expand-all]"))); return; }
+    const toggle = event.target.closest("[data-toggle-prices]");
+    if (toggle) open(toggle, toggle.getAttribute("aria-expanded") !== "true");
+  });
+})();
+</script>
 {% endblock %}

@@ -435,3 +435,19 @@ def test_old_style_saved_reports_are_removed_and_never_set_costs(logged_in, db, 
         module.op = Operations(MigrationContext.configure(connection))
         module.upgrade()
         assert connection.execute(text("SELECT count(*), max(snapshot) FROM ebay_saved_reports")).one() == (1, "{}")
+
+
+def test_a_report_saved_before_the_table_was_kept_still_opens_laid_out(logged_in, db, configured):
+    a, rug = shop(logged_in, db)
+    logged_in.post("/reports/ebay/monthly/save", data={"month": MONTH.strftime("%Y-%m"), "vat": "inc", "name": "Earlier"})
+    record = db.scalar(select(EbaySavedReport))
+    snapshot = json.loads(record.snapshot)
+    snapshot.pop("table")  # as saved before the table was kept
+    record.snapshot = json.dumps(snapshot)
+    db.commit()
+    table = er.saved_table(record)
+    [product] = table["products"]
+    assert product["sku"] == "RUG-GR" and len(product["points"]) == 2 and product["points"][0]["label"] == "£13.99"
+    assert table["totals"]["net"] == D(snapshot["totals"]["net"])
+    html = unescape(logged_in.get(f"/reports/ebay/saved/{record.id}").text)
+    assert 'data-saved-product="RUG-GR"' in html and html.count("data-saved-point") == 2 and "Royal Mail" not in html
