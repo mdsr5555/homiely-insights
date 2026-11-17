@@ -312,7 +312,7 @@
 {# ---------------- Payments ---------------- #}
 <section class="rounded-xl bg-white border border-slate-200 p-4 mb-4">
   <h2 class="text-lg font-semibold mb-3">Payments</h2>
-  {% if order.labelling_fee or order.platform_fee_amount or order.vat_enabled or order.misc_enabled %}
+  {% if order.labelling_fee or order.platform_fee_amount or order.sample_cost or order.vat_enabled or order.misc_enabled %}
   <dl class="mb-3 rounded-lg bg-slate-50 px-3 py-2 text-sm tabular-nums grid gap-0.5">
     <div class="flex justify-between gap-2"><dt>Goods</dt><dd>{{ money(order.goods_total, c) }}</dd></div>
     {% if order.labelling_fee %}<div class="flex justify-between gap-2"><dt>Labelling fee</dt><dd>{{ money(order.labelling_fee_amount, c) }}</dd></div>{% endif %}

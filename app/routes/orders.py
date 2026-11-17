@@ -987,6 +987,7 @@ def edit_order(
         flash(request, idempotency.REPEAT_MESSAGE)
         return RedirectResponse(again, status_code=303)
     before = order_snapshot(order)
+    total_before = order.total_value
     ddp_raw, ddp_types = ddp.read_rows(posted), packing.read_types(posted)
     try:
         files = _save_details(db, order, form, user, commercial=can_edit_commercials(user, order), ddp_raw=ddp_raw, ddp_types=ddp_types)
@@ -1007,6 +1008,9 @@ def edit_order(
     if before.get("Alibaba order link") != order.alibaba_url:
         link = f"Alibaba order: {order.alibaba_url}" if order.alibaba_url else "Alibaba order link removed"
         comment = f"{comment}\n{link} (updated by {_who(user)})." if comment else f"{link} (updated by {_who(user)})."
+    if order.total_value != total_before:  # fees, VAT, miscellaneous charges or prices changed
+        total = asana.total_comment(order, total_before, _who(user))
+        comment = f"{comment}\n{total}" if comment else total
     warning = _asana(order, comment, user) if comment or order.is_ddp else None
     _done(request, f"Saved {order.po_number}.", warning)
     idempotency.done(db, form.token, f"/orders/{order.id}")

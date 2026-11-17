@@ -168,7 +168,9 @@ def read_post(form: dict[str, list[str]]) -> tuple[dict[str, str], list[dict]]:
             "freight": {name: _one(form, prefix + name) for name in FREIGHT_LEG if prefix + name in form},
         })
         if prefix + "misc_on" in form:  # the destination's miscellaneous charges switch
-            legs[-1]["misc"] = {"on": _one(form, prefix + "misc_on"), "amount": _one(form, prefix + "misc_amount"),
+            # A hidden "no" comes before the checkbox's "yes", so ticked posts both: on if any is yes.
+            on = "yes" if "yes" in (value.strip() for value in form[prefix + "misc_on"]) else "no"
+            legs[-1]["misc"] = {"on": on, "amount": _one(form, prefix + "misc_amount"),
                                 "description": _one(form, prefix + "misc_description")}
         if "_packing" in header:  # its contents: cartons of the packing list's carton types
             kinds, counts = form.get(prefix + "content-type") or [], form.get(prefix + "content-cartons") or []
