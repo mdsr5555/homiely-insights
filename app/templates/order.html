@@ -178,6 +178,24 @@
   {% endif %}
 </dl>
 
+{# When it was marked ready for shipment (shipments aren't dispatched before it); super admins may change it. #}
+{% if order.ready_at %}
+<div class="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm" data-ready-for-shipment>
+  <span>Ready for shipment on <strong class="font-medium" data-ready-on>{{ order.ready_at|ukdate }}</strong></span>
+  {% if can(me, 'orders.edit_ready_date') %}
+  <details class="relative" data-ready-date-edit><summary class="cursor-pointer list-none text-emerald-800 underline">Change</summary>
+    <form method="post" action="/orders/{{ order.id }}/ready-date" class="mt-2 flex flex-wrap items-end gap-2 rounded-lg border border-slate-200 bg-white p-3">
+      <input type="hidden" name="form_token" value="{{ form_token() }}">
+      <label class="block"><span class="block text-xs text-slate-500 mb-1">Ready for shipment date</span>
+        {{ date_input("ready_date", order.ready_at|ukdate, "h-10 w-40 rounded-lg border border-slate-300 px-3 text-base sm:text-sm", required=true) }}</label>
+      <button class="h-10 rounded-lg bg-emerald-600 px-4 text-white font-medium hover:bg-emerald-700">Save date</button>
+      <p class="basis-full text-xs text-slate-500">Super admins only; logged. Shipments may then be dispatched from this date.</p>
+    </form>
+  </details>
+  {% endif %}
+</div>
+{% endif %}
+
 {% if order.incoterm or order.customisation %}
 {# ---------------- Delivery terms ---------------- #}
 <section class="rounded-xl bg-white border border-slate-200 p-4 mb-4 text-sm grid gap-1">

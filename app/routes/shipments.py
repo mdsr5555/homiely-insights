@@ -656,8 +656,9 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
     if mode and mode not in TRANSPORT_MODES:
         raise ShipmentError("Choose a transport mode.")
     dispatch = _date(header["dispatch_date"], "dispatch date")
-    # Not dispatched before the order was ready for shipment.
-    if dispatch and order.ready_at and dispatch < dates.local_date(order.ready_at):
+    # Not dispatched before the order was ready for shipment (super admins may: logged below).
+    early_dispatch = bool(dispatch and order.ready_at and dispatch < dates.local_date(order.ready_at))
+    if early_dispatch and not can(user, "shipments.dispatch_before_ready"):
         raise ShipmentError(
             f"The dispatch date can't be before {dates.fmt(order.ready_at)}, when {order.po_number} "
             "was marked ready for shipment."
@@ -833,6 +834,7 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
                 paid_override = "before " + " and ".join(early)
 
     # All good: write it.
+    dispatch_before = shipment.dispatch_date
     if is_new:
         shipment.year = (dispatch or local_today()).year
         shipment.seq, shipment.shipment_number = next_shipment_number(db, shipment.year)
@@ -849,6 +851,10 @@ def _apply(db: Session, shipment: Shipment, header: dict[str, str], raw_legs: li
     shipment.notes = header["notes"].strip() or None
     shipment.alibaba_url = alibaba_url
     shipment.freight_paid, shipment.freight_paid_on = paid, paid_on
+    if early_dispatch and dispatch != dispatch_before:
+        log(order, "shipment", f"{shipment.shipment_number}: dispatch date {dates.fmt(dispatch)}, before "
+                               f"{order.po_number} was marked ready for shipment ({dates.fmt(order.ready_at)}): super admin override",
+            user, shipment=shipment)
     if paid_override:
         log(order, "shipment", f"{shipment.shipment_number}: freight paid on {dates.fmt(paid_on)}, {paid_override}: "
                                "super admin override", user, shipment=shipment)

@@ -1400,6 +1400,40 @@ def save_internal_notes(order_id: int, request: Request, internal_notes: str = F
     return RedirectResponse(f"/orders/{order.id}#internal-notes", status_code=303)
 
 
+@router.post("/{order_id}/ready-date")
+def change_ready_date(order_id: int, request: Request, ready_date: str = Form(""), form_token: str = Form(""),
+                      db: Session = Depends(get_db), user: User = Depends(require("orders.edit_ready_date"))):
+    """Super admins: the date the order was marked ready for shipment (logged)."""
+    order = _get_order(db, order_id)
+    if (again := idempotency.claim(db, form_token, user, "order:ready-date")) is not None:
+        flash(request, idempotency.REPEAT_MESSAGE)
+        return RedirectResponse(again, status_code=303)
+    try:
+        day, problem = dates.parse(ready_date, "ready for shipment date", required=True), None
+    except dates.DateError as exc:
+        day, problem = None, str(exc)
+    if problem:
+        pass  # the date's own message
+    elif order.ready_at is None:
+        problem = f"{order.po_number} hasn't been marked ready for shipment."
+    elif day > local_today():
+        problem = "The ready for shipment date can't be in the future."
+    elif order.order_date and day < order.order_date:
+        problem = f"The ready for shipment date can't be before the order date ({dates.fmt(order.order_date)})."
+    if problem:
+        db.rollback()
+        flash(request, problem, "error")
+        return RedirectResponse(f"/orders/{order.id}", status_code=303)
+    before = dates.local_date(order.ready_at)
+    if day != before:
+        local = datetime.combine(day, datetime.min.time().replace(hour=12), tzinfo=ZoneInfo(get_settings().timezone))
+        order.ready_at = local.astimezone(UTC)
+        log(order, "change", f"Ready for shipment date changed from {dates.fmt(before)} to {dates.fmt(day)} (super admin)", user)
+    idempotency.done(db, form_token, f"/orders/{order.id}")
+    flash(request, f"Ready for shipment date: {dates.fmt(day)}." if day != before else "No change to the ready for shipment date.")
+    return RedirectResponse(f"/orders/{order.id}", status_code=303)
+
+
 @router.post("/{order_id}/asana/retry")
 def retry_asana(order_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("orders.edit"))):
     """Make the task if there isn't one, send any comments that didn't go, and bring it up to date."""

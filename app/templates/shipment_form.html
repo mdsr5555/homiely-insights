@@ -580,7 +580,7 @@
     return String(d.getUTCDate()).padStart(2, "0") + "/" + String(d.getUTCMonth() + 1).padStart(2, "0") + "/" + d.getUTCFullYear();
   }
   // Not dispatched before the order was marked ready for shipment.
-  const readyOn = {{ (order.ready_at|ukdate if order and order.ready_at else '')|tojson }};
+  const readyOn = {{ (order.ready_at|ukdate if order and order.ready_at and not can(me, 'shipments.dispatch_before_ready') else '')|tojson }};
   function checkEtas() {
     const start = isoOf(dispatch.value), ready = isoOf(readyOn);
     dispatch.setCustomValidity(start && ready && start < ready
