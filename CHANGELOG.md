@@ -11,6 +11,56 @@
   open the HR and eBay data, and whether a sync is running.
 - The HR backup passphrase file (`.hr-backup-passphrase`) is kept out of the app's Docker images.
 
+Database: 0069 → 0073 (shipment drafts, eBay returns, role permissions, eBay report choices).
+
+- **Fix: miscellaneous charges dropped on save.** A destination's misc charges switch sends a
+  hidden "no" before the ticked "yes"; the server read only the first, so the charge was lost.
+  They now count in the destination and shipment totals (shown on the shipment page), the order
+  total, deposit and balance, the agreements, landed cost and Asana (the submit comment lists
+  sample cost, VAT and misc charges; an edit that changes the order total comments the new total,
+  deposit and balance).
+- **Overview: best sellers for Amazon UK and eBay** side by side (top 5 by units, last 30 days,
+  with pictures; stacked on phones).
+- **eBay monthly report:**
+  - **Sorting:** a sort control (sales, units, profit each way, product group); the Units,
+    Revenue and Net headers sort too. Price rows stay under their product.
+  - **Expand all / Collapse all**, and an **"Updated: sales … · fees … · ads …"** line from the
+    latest successful syncs.
+  - **Profit % removed** (it always equalled Net %).
+  - **Product costs:** the box opens the product's last five costs (excl. and incl. VAT, date,
+    PO / shipment). A chosen or typed cost is for that month only and is logged. Typed amounts
+    are in the VAT switch's mode, converted with the latest order's VAT rate.
+  - **Default product cost:** the landed cost of the stock there on the sale date. A shipment
+    counts from the day its stock arrived (Delivered / Received; DDP: delivered, else completed),
+    never while in production or transit. The source is in the Breakdown.
+  - **Fix:** DDP and UK orders that recorded VAT include it with "Including VAT".
+  - **Use last month's postage** (with confirmation, logged).
+  - **Save report:** a named, frozen snapshot. Saved reports open read-only, download as
+    Excel / CSV, and super admins can delete them.
+- **Product cost tab:** "All prices are excluding VAT." at the top.
+- **Stock:** sort by product group.
+- **Returns:**
+  - **eBay returns tab** (Post-Order API, synced daily, or Sync Returns on Products → eBay):
+    - period: this month, last month, 30 days, 3 or 6 months;
+    - returns opened, items returned, refunds and charges deducted;
+    - by product, reasons, and the list.
+  - **No buyer details** (username, name, address, comments) are ever stored; the privacy tests
+    cover returns.
+  - **Amazon returns:** the filters sit at the top, and every section follows them.
+- **Order page:** Open on Alibaba next to Open in Asana.
+- **Shipments: Save for later (Draft).** Incomplete fields are allowed; drafts are listed with a
+  Draft badge and count nowhere until created with the full checks.
+- **Super admins:** may dispatch before an order's ready date, and may change the ready date
+  (both logged).
+- **Permissions:**
+  - **Fix:** admins see the Amazon and eBay reports read-only. Product costs, postage, storage
+    costs and saved reports are super admins' (hidden and refused on the server).
+  - **Editable roles:** super admins edit each role's permissions in Access Management →
+    Roles & permissions. Changes are stored, take effect at once and are logged, with Reset to
+    defaults per role. The Super admin role always has everything, and nobody can be locked out
+    of Access Management.
+- The Docker image takes Debian's security updates (zlib) when it's built.
+
 ## v0.7.3 (24 October 2026)
 
 Hotfix from v0.7.2 (eBay only; no database change, still 0069).
