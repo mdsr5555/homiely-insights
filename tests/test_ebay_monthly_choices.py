@@ -338,12 +338,23 @@ def test_saved_reports_stay_frozen(logged_in, as_admin, db, configured):
     for text in ("Month end final", MONTH.strftime("%B %Y"), "Including", "Olivia Owner", f"/reports/ebay/saved/{record.id}", "export.xlsx",
                  "export.csv", "data-delete-saved"):
         assert text in row, text
-    # Admins see and open them, but don't save or delete.
+    # Admins see and open them, and save them (reports.ebay.save, on for admins by default), but don't delete.
     admin = unescape(as_admin.get("/reports/ebay/monthly", params={"month": MONTH.strftime("%Y-%m")}).text)
-    assert f'data-saved-report="{record.id}"' in admin and "data-delete-saved" not in admin and "data-save-report" not in admin
+    assert f'data-saved-report="{record.id}"' in admin and "data-delete-saved" not in admin and "data-save-report" in admin
+    assert "data-copy-postage" not in admin  # postage stays with super admins
     assert as_admin.get(f"/reports/ebay/saved/{record.id}").status_code == 200
     assert as_admin.post(f"/reports/ebay/saved/{record.id}/delete").status_code == 403
+    assert as_admin.post("/reports/ebay/monthly/save", data={"month": MONTH.strftime("%Y-%m"), "name": "Adam's"},
+                         follow_redirects=False).status_code == 303
+    # Unticked for admins (Roles & permissions): the button goes and the server refuses.
+    from app.models import User
+    from app.services import role_permissions
+    role_permissions.apply(db, {("admin", "reports.ebay.save"): False}, db.scalar(select(User).where(User.role == "super_admin")))
+    db.commit()
+    assert "data-save-report" not in as_admin.get("/reports/ebay/monthly", params={"month": MONTH.strftime("%Y-%m")}).text
     assert as_admin.post("/reports/ebay/monthly/save", data={"month": MONTH.strftime("%Y-%m"), "name": "x"}).status_code == 403
+    db.execute(EbaySavedReport.__table__.delete().where(EbaySavedReport.name == "Adam's"))
+    db.commit()
     # A name is needed.
     logged_in.post("/reports/ebay/monthly/save", data={"month": MONTH.strftime("%Y-%m"), "vat": "inc", "name": " "})
     assert len(db.scalars(select(EbaySavedReport)).all()) == 1
@@ -451,3 +462,33 @@ def test_a_report_saved_before_the_table_was_kept_still_opens_laid_out(logged_in
     assert table["totals"]["net"] == D(snapshot["totals"]["net"])
     html = unescape(logged_in.get(f"/reports/ebay/saved/{record.id}").text)
     assert 'data-saved-product="RUG-GR"' in html and html.count("data-saved-point") == 2 and "Royal Mail" not in html
+
+
+def test_a_saved_reports_header_has_the_periods_totals(logged_in, db, configured):
+    from app.ebay_models import EbayOrderLine
+    a, rug = shop(logged_in, db)  # 54 at £13.99 and 10 at £13.49, £5.00 a unit
+    sale(db, a, "111", "RUG-GR", 4, "12.00", 8)
+    line = db.scalar(select(EbayOrderLine).where(EbayOrderLine.line_id == "L-111-8"))
+    line.refunded, line.net = 2, 2  # 2 of the 4 refunded
+    db.commit()
+    report = er.monthly(db, MONTH)
+    assert report.refunds == D("24.00") and report.refunded_units == 2
+    logged_in.post("/reports/ebay/monthly/save", data={"month": MONTH.strftime("%Y-%m"), "vat": "inc", "name": "With header"})
+    record = db.scalar(select(EbaySavedReport))
+    header = er.saved_header(record)
+    t = report.totals
+    last = er.next_month(MONTH) - timedelta(days=1)
+    assert (header["first"], header["last"]) == (MONTH, last)  # a finished month: all of it
+    assert header["sales"] == er.cents(t.revenue) and header["refunds"] == D("24.00") and header["units"] == t.units
+    assert header["ebay_costs"] == er.cents(t.fee + t.ad) and header["product_cost"] == er.cents(t.product_cost)
+    assert header["net"] == er.cents(t.net) and header["postage"] == er.cents(t.postage)
+    html = unescape(logged_in.get(f"/reports/ebay/saved/{record.id}").text)
+    head = html.split("data-saved-header")[1].split("</section>")[0]
+    for key, label in (("sales", "Total sales"), ("refunds", "Refunds"), ("ebay_costs", "eBay costs"), ("postage", "Postage"),
+                       ("product_cost", "Product cost"), ("net", "Net profit"), ("margin", "Net margin")):
+        assert f'data-header="{key}"' in head and label in head, key
+    assert f"£{er.cents(t.revenue):,.2f}" in head and "£24.00" in head and "2 units refunded" in head
+    assert f"01/{MONTH:%m/%Y} – {last:%d/%m/%Y}" in head
+    # The current month: up to today.
+    first, until = er.period_of(er.month_start(date.today()))
+    assert first == er.month_start(date.today()) and until == date.today()

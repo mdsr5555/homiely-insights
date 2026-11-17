@@ -31,9 +31,11 @@ def _p(name: str, area: str, roles: str, description: str, changes: bool = True)
 CATALOGUE: tuple[Permission, ...] = (
     _p("overview.view", "Overview", "RMAS", "See the Overview dashboard", changes=False),
     _p("stock.view", "Stock", "RMAS", "See Stock, In production and each SKU's page and forecast", changes=False),
-    _p("products.view", "Products", "AS", "See Products: the catalogue, listings and eBay", changes=False),
+    _p("products.view", "Products", "AS", "See Products → Master products (the catalogue)", changes=False),
+    _p("products.amazon", "Products", "S", "See Products → Amazon products (the Amazon listings)", changes=False),
+    _p("products.ebay", "Products", "S", "See Products → eBay products (the eBay listings and the eBay connection)", changes=False),
     _p("products.edit", "Products", "AS", "Add and edit catalogue products and variants, archive and restore them"),
-    _p("products.map_listings", "Products", "AS", "Link marketplace listings to products, import listings, connect eBay"),
+    _p("products.map_listings", "Products", "S", "Link marketplace listings to products, import listings, connect eBay"),
     _p("products.archive", "Products", "AS", "Show SKUs on Overview, archive and unarchive SKUs"),
     _p("products.image_override", "Products", "S", "Upload a product's picture (shown instead of the Amazon / eBay one) and remove it"),
     _p("product_cost.view", "Products", "MAS", "See Products → Product cost: landed unit costs per SKU, destination and shipment", changes=False),
@@ -70,7 +72,8 @@ CATALOGUE: tuple[Permission, ...] = (
     _p("reports.ebay.view", "Reports", "AS", "See Reports: eBay reports (the monthly report and its settings), and export them", changes=False),
     _p("reports.ebay.settings", "Reports", "S", "Change eBay report settings: postage rates and the eBay fee %"),
     _p("reports.ebay.costs", "Reports", "S", "eBay monthly report: choose or type product costs, change postage (and copy "
-       "last month's), save reports"),
+       "last month's)"),
+    _p("reports.ebay.save", "Reports", "AS", "Save eBay reports (frozen copies under Saved reports)"),
     _p("reports.ebay.delete_saved", "Reports", "S", "Delete saved eBay reports"),
     _p("product_costs.edit", "Reports", "S", "Amazon reports: edit, import and bulk-update product costs"),
     _p("storage_costs.edit", "Reports", "S", "Amazon reports: enter the monthly storage costs counted in Profit & Loss"),
@@ -185,7 +188,8 @@ ROLE_SUMMARY = {
     "hr": "HR Management only: employees, documents, payroll and approval, letters, revealing sensitive values.",
     "inventory_manager": "Runs orders and shipments (not price changes after submission, cancelling or deleting), "
                          "adds and edits suppliers and tags.",
-    "admin": "Everything an inventory manager does, plus Returns, Products, Reports (read-only), price changes and cancelling, "
+    "admin": "Everything an inventory manager does, plus Returns, Master products, Reports (read-only, can save reports), "
+             "price changes and cancelling, "
              "HR Management read-only (masked), Templates (view) and managing users other than super admins.",
     "super_admin": "Everything, including Settings, backups, deleting, and managing super admins.",
 }

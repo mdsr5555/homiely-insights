@@ -17,7 +17,7 @@ from app.services import ebay as service, catalogue, ebay_links, idempotency, ma
 from app.services.ebay_accounts import REPLACED, kept_accounts
 from app.templating import templates, flash
 
-router=APIRouter(prefix='/ebay',dependencies=[Depends(require('products.view'))])
+router=APIRouter(prefix='/ebay',dependencies=[Depends(require('products.ebay'))])  # Products -> eBay products
 manage=require('products.map_listings')
 
 @router.get('/setup')

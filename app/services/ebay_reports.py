@@ -742,6 +742,8 @@ class Report:
     ads: object = None  # ebay_ads.AdMonth: eBay's Promoted Listings data for the month
     ad_factor: Decimal = Decimal("1")  # eBay's ad fees exclude VAT: x 1.2 including VAT
     ads_scope: bool = True  # every eBay account allows the Marketing API
+    refunds: Decimal = ZERO  # refunded to buyers on the month's sales of master products (VAT mode applied)
+    refunded_units: int = 0
 
     @property
     def complete_rows(self) -> list[SkuRow]:
@@ -850,6 +852,7 @@ def save_report(db, month: date, vat: str, name: str, user) -> EbaySavedReport:
                                        "per_order_cost": _plain(p.order_cost), "manual": p.postage_manual or p.product_manual}
                                       for p in r.sorted_points] for r in report.rows}
     snapshot = {"columns": COLUMNS, "rows": rows, "costs": costs, "postage": postage, "table": snapshot_table(report),
+                "header": summary_header(report),
                 "totals": {"units": totals.units, "revenue": _plain(cents(totals.revenue)), "cost": _plain(cents(totals.total_cost)),
                            "net": _plain(cents(totals.net))}}
     record = EbaySavedReport(
@@ -880,6 +883,28 @@ def _figures(point: PricePoint, complete: bool, postage) -> dict:
             "net": known(point.net), "net_pct": known(point.net_percent)}
 
 
+def period_of(month: date, today: date | None = None) -> tuple[date, date]:
+    """The days a month's report covers: the whole month, or up to today for the current one."""
+    today = today or date.today()
+    last = next_month(month) - timedelta(days=1)
+    return month, min(last, today) if month <= today else last
+
+
+def summary_header(report: Report, today: date | None = None) -> dict:
+    """The saved report's header: the period and its totals, from the report's figures (the
+    products with every cost known, as the totals row), plus the refunds."""
+    first, last = period_of(report.month, today)
+    t = report.totals
+    plain = lambda v: str(cents(v))  # noqa: E731
+    return {"first": first.isoformat(), "last": last.isoformat(), "sales": plain(t.revenue), "units": t.units,
+            "refunds": plain(report.refunds), "refunded_units": report.refunded_units,
+            "ebay_costs": plain(t.fee + t.ad), "fees": plain(t.fee), "ads": plain(t.ad), "postage": plain(t.postage),
+            "product_cost": plain(t.product_cost), "total_cost": plain(t.total_cost), "net": plain(t.net),
+            "margin": plain(t.net_percent) if t.net_percent is not None else None,
+            "complete": len(report.complete_rows), "skus": len(report.rows),
+            "left_out": plain(report.all_revenue - t.revenue)}
+
+
 def snapshot_table(report: Report) -> dict:
     """The table exactly as it was on the page (the same columns and figures, each product with
     its price rows): what a saved report shows, read-only."""
@@ -900,6 +925,23 @@ def snapshot_table(report: Report) -> dict:
     totals = report.totals
     return {"products": products, "totals": {**_figures(totals, True, totals.postage), "complete": len(report.complete_rows),
                                              "skus": len(report.rows)}}
+
+
+def saved_header(record: EbaySavedReport) -> dict:
+    """A saved report's header with its figures as numbers and dates; one saved before the header
+    was kept gets it from its totals (no refunds then)."""
+    snapshot = json.loads(record.snapshot or "{}")
+    found = snapshot.get("header")
+    if found is None:
+        totals = snapshot.get("totals") or {}
+        first, last = period_of(record.month, record.saved_at.date() if record.saved_at else None)
+        found = {"first": first.isoformat(), "last": last.isoformat(), "sales": totals.get("revenue"), "units": totals.get("units"),
+                 "refunds": None, "refunded_units": None, "ebay_costs": None, "fees": None, "ads": None, "postage": None,
+                 "product_cost": None, "total_cost": totals.get("cost"), "net": totals.get("net"), "margin": None,
+                 "complete": None, "skus": None, "left_out": None}
+    money = {"sales", "refunds", "ebay_costs", "fees", "ads", "postage", "product_cost", "total_cost", "net", "margin", "left_out"}
+    return {k: (Decimal(str(v)) if k in money and v not in (None, "") else date.fromisoformat(v) if k in ("first", "last") else v)
+            for k, v in found.items()}
 
 
 def saved_table(record: EbaySavedReport) -> dict:
@@ -996,6 +1038,10 @@ def monthly(db, month: date, vat: str = "inc", costs: dict | None = None, sort: 
     parcels: dict = defaultdict(list)  # (account, order) -> the order's items: one parcel
 
     for line, ordered, order_ref, account_id in lines:
+        if line.refunded and line.price and line.quantity and links.get(line.variation_id) is not None:
+            # Refunded to buyers: the units refunded at the price paid (VAT mode applied).
+            report.refunds += (Decimal(line.price) - Decimal(line.discount or 0)) / line.quantity * line.refunded / divide
+            report.refunded_units += line.refunded
         units = line.net or 0
         if units <= 0:
             continue

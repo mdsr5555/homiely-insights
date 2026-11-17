@@ -350,16 +350,16 @@
   {% if costs_editor %}<noscript><button class="rounded-lg border border-slate-300 px-4 h-9 text-sm hover:bg-slate-50" data-save-costs>Save costs</button></noscript>{% endif %}
 </div>
 </form>
-{% if costs_editor %}
+{% if costs_editor or can(me, 'reports.ebay.save') %}
 <div class="flex flex-wrap items-end justify-end gap-3 mt-3" data-report-actions>
-  <form method="post" action="/reports/ebay/monthly/copy-postage" onsubmit="return confirm('Use {{ previous_month.strftime('%B %Y') }}\'s postage for {{ month.strftime('%B %Y') }}? Each product and order size gets the rate set by hand last month; the rest go back to automatic. This month\'s own postage changes are replaced. It\'s logged.')" data-copy-postage>
+  {% if costs_editor %}<form method="post" action="/reports/ebay/monthly/copy-postage" onsubmit="return confirm('Use {{ previous_month.strftime('%B %Y') }}\'s postage for {{ month.strftime('%B %Y') }}? Each product and order size gets the rate set by hand last month; the rest go back to automatic. This month\'s own postage changes are replaced. It\'s logged.')" data-copy-postage>
     <input type="hidden" name="month" value="{{ month.strftime('%Y-%m') }}"><input type="hidden" name="vat" value="{{ vat }}">
-    <button class="rounded-lg border border-slate-300 px-4 h-9 text-sm hover:bg-slate-50">Use last month's postage</button></form>
-  <form method="post" action="/reports/ebay/monthly/save" class="flex items-end gap-2" data-save-report-form>
+    <button class="rounded-lg border border-slate-300 px-4 h-9 text-sm hover:bg-slate-50">Use last month's postage</button></form>{% endif %}
+  {% if can(me, 'reports.ebay.save') %}<form method="post" action="/reports/ebay/monthly/save" class="flex items-end gap-2" data-save-report-form>
     <input type="hidden" name="month" value="{{ month.strftime('%Y-%m') }}"><input type="hidden" name="vat" value="{{ vat }}">
     <label class="block"><span class="block text-xs text-slate-600 mb-1">Report name</span>
       <input name="name" required maxlength="200" value="{{ month.strftime('%B %Y') }} ({{ 'incl.' if vat == 'inc' else 'excl.' }} VAT)" class="h-9 w-64 max-w-full rounded-lg border border-slate-300 px-2 text-sm"></label>
-    <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-9 text-sm hover:bg-emerald-700" data-save-report>Save report</button></form>
+    <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-9 text-sm hover:bg-emerald-700" data-save-report>Save report</button></form>{% endif %}
 </div>
 {% endif %}
 
@@ -542,7 +542,7 @@
       </tbody>
     </table>
   </div>
-  {% else %}<p class="rounded-xl bg-white border border-slate-200 p-4 text-sm text-slate-500">No saved reports yet{{ ': use Save report above' if can(me, 'reports.ebay.costs') and report.rows }}.</p>{% endif %}
+  {% else %}<p class="rounded-xl bg-white border border-slate-200 p-4 text-sm text-slate-500">No saved reports yet{{ ': use Save report above' if can(me, 'reports.ebay.save') and report.rows }}.</p>{% endif %}
   {% if report_log %}
   <details class="mt-3 text-sm" data-report-log><summary class="cursor-pointer text-slate-600">Changes to {{ month.strftime('%B %Y') }} ({{ report_log|length }})</summary>
     <ul class="mt-2 grid gap-1 text-xs text-slate-600">{% for entry in report_log %}<li><span class="tabular-nums text-slate-500">{{ entry.created_at|localtime }}</span> · {{ entry.created_by }} · {{ entry.detail }}</li>{% endfor %}</ul>

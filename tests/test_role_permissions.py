@@ -24,7 +24,6 @@ def test_admins_see_the_reports_read_only(logged_in, as_admin, db):
     month = date.today().replace(day=1).strftime("%Y-%m")
     # The server refuses every change an admin could try.
     for path, data in [
-        ("/reports/ebay/monthly/save", {"month": month, f"cost-{rug.id}": "5"}),
         ("/reports/ebay/monthly/postage", {"month": month, "product_id": str(rug.id)}),
         ("/reports/ebay/monthly/price-postage", {"month": month, "product_id": str(rug.id)}),
         ("/reports/product-costs", {"variant_id": str(rug.id), "unit_cost": "5", "effective_from": "01/11/2026"}),
@@ -129,3 +128,52 @@ def test_a_forced_save_changes_nothing_when_refused(logged_in, as_manager, db):
     response = client.post("/access/roles", data={"grant": sorted(boxes)}, follow_redirects=True)
     assert "No changes." in unescape(response.text)
     assert db.scalars(select(PermissionChange)).all() == []
+
+
+# ---------------------------------------------------------------- Products: Master, Amazon, eBay
+
+
+def test_admins_see_master_products_but_not_amazon_or_ebay_products_until_ticked(logged_in, as_admin, db):
+    page = as_admin.get("/catalogue").text
+    tabs = page.split("data-products-tabs")[1].split("</nav>")[0]
+    assert ">Master products<" in tabs and ">eBay products<" not in tabs and ">Amazon products<" not in tabs
+    assert ">Product cost<" in tabs  # product cost: admins and inventory managers
+    assert as_admin.get("/catalogue/new").status_code == 200  # they add products
+    for path in ("/ebay", "/catalogue?view=review", "/catalogue?view=amazon", "/catalogue/reconcile"):
+        assert as_admin.get(path, follow_redirects=False).status_code == 403, path
+    assert not role_can("admin", "products.map_listings")
+    everything = logged_in.get("/catalogue").text.split("data-products-tabs")[1].split("</nav>")[0]
+    assert ">eBay products<" in everything and ">Amazon products<" in everything
+    # Ticked on Roles & permissions: there at once.
+    owner = db.scalar(select(User).where(User.role == "super_admin"))
+    role_permissions.apply(db, {("admin", "products.ebay"): True, ("admin", "products.amazon"): True}, owner)
+    db.commit()
+    tabs = as_admin.get("/catalogue").text.split("data-products-tabs")[1].split("</nav>")[0]
+    assert ">eBay products<" in tabs and ">Amazon products<" in tabs
+    assert as_admin.get("/ebay").status_code == 200 and as_admin.get("/catalogue?view=review").status_code == 200
+    labels = unescape(logged_in.get("/access/roles").text)
+    assert "See Products → Amazon products" in labels and "See Products → eBay products" in labels and "Save eBay reports" in labels
+
+
+def test_migration_0075_turns_linking_off_for_admins_unless_changed_by_hand():
+    import importlib.util
+    from pathlib import Path
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import create_engine, text
+    path = Path(__file__).parents[1] / "migrations" / "versions" / "0075_products_permissions.py"
+    spec = importlib.util.spec_from_file_location("m0075", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    for edited, expected in ((False, 0), (True, 1)):
+        engine = create_engine("sqlite://")
+        with engine.begin() as connection:
+            connection.execute(text("CREATE TABLE role_permissions (role TEXT, permission TEXT, granted BOOLEAN)"))
+            connection.execute(text("CREATE TABLE permission_changes (role TEXT, permission TEXT)"))
+            connection.execute(text("INSERT INTO role_permissions VALUES ('admin', 'products.map_listings', 1), ('admin', 'products.edit', 1)"))
+            if edited:
+                connection.execute(text("INSERT INTO permission_changes VALUES ('admin', 'products.map_listings')"))
+            module.op = Operations(MigrationContext.configure(connection))
+            module.upgrade()
+            rows = dict(connection.execute(text("SELECT permission, granted FROM role_permissions")).all())
+            assert rows == {"products.map_listings": expected, "products.edit": 1}

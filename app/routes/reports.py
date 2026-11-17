@@ -492,7 +492,7 @@ def _monthly_back(month: date, vat: str, anchor: str = "") -> str:
 
 
 @router.post("/ebay/monthly/save")
-async def ebay_save_report(request: Request, db: Session = Depends(get_db), user: User = Depends(require("reports.ebay.costs"))):
+async def ebay_save_report(request: Request, db: Session = Depends(get_db), user: User = Depends(require("reports.ebay.save"))):
     """Save report: the month's report as it is now, frozen under a name (Saved reports)."""
     from app.services import ebay_reports
     form = await request.form()
@@ -599,6 +599,7 @@ def ebay_saved_report(record_id: int, request: Request, db: Session = Depends(ge
     record = _saved(db, record_id)
     return templates.TemplateResponse(request, "reports_ebay_saved.html", {"record": record, "snapshot": json.loads(record.snapshot),
                                                                           "table": ebay_reports.saved_table(record),
+                                                                          "header": ebay_reports.saved_header(record),
                                                                           "tab": "monthly", "tabs": EBAY_TABS})
 
 

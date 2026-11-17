@@ -11,7 +11,7 @@
   open the HR and eBay data, and whether a sync is running.
 - The HR backup passphrase file (`.hr-backup-passphrase`) is kept out of the app's Docker images.
 
-Database: 0069 → 0074 (shipment drafts, eBay returns, role permissions, eBay report choices, old eBay saved
+Database: 0069 → 0075 (shipment drafts, eBay returns, role permissions, eBay report choices, old eBay saved
 reports removed).
 
 - **Fix: miscellaneous charges dropped on save.** A destination's misc charges switch sends a
@@ -40,7 +40,8 @@ reports removed).
   - **Old saved reports removed** (migration 0074): reports saved before this release held typed
     product costs that overrode the landed cost, often an excl.-VAT cost typed with Including VAT on.
   - **Save report:** a named, frozen snapshot that never changes the table. Saved reports open read-only
-    laid out like the Monthly report (as wide, the same columns and figures). Saved reports open read-only, download as
+    laid out like the Monthly report (as wide, the same columns and figures), with a header of the period's totals:
+    sales, refunds, eBay costs, postage, product cost, net profit and margin. Saved reports open read-only, download as
     Excel / CSV, and super admins can delete them.
 - **Product cost tab:** "All prices are excluding VAT." at the top.
 - **Stock:** sort by product group.
@@ -60,6 +61,10 @@ reports removed).
 - **Permissions:**
   - **Fix:** admins see the Amazon and eBay reports read-only. Product costs, postage, storage
     costs and saved reports are super admins' (hidden and refused on the server).
+  - **Products:** admins see Master products (and add products) by default. Amazon products and eBay
+    products are permissions of their own (super admins by default), and linking listings is super
+    admins' (0075).
+  - **Save eBay reports** is a permission of its own (admins have it by default; untick it to remove).
   - **Editable roles:** super admins edit each role's permissions in Access Management →
     Roles & permissions. Changes are stored, take effect at once and are logged, with Reset to
     defaults per role. The Super admin role always has everything, and nobody can be locked out

@@ -65,7 +65,10 @@ def page_query(db,q="",category="",status="",marketplace="",sort="updated",page=
 
 
 @router.get("")
-def catalogue_page(request:Request,q:str="",category:str="",status:str="",marketplace:str="",sort:str="updated",page:int=1,group:str="",fulfillment:str="",view:str="",ticked:bool=False,archived:bool=False,fbm:bool=False,unlinked:bool=False,db:Session=Depends(get_db)):
+def catalogue_page(request:Request,q:str="",category:str="",status:str="",marketplace:str="",sort:str="updated",page:int=1,group:str="",fulfillment:str="",view:str="",ticked:bool=False,archived:bool=False,fbm:bool=False,unlinked:bool=False,db:Session=Depends(get_db),user=Depends(require("products.view"))):
+    from app.services.accounts import can
+    if view in ('review','amazon') and not can(user,'products.amazon'):  # Products -> Amazon products
+        raise HTTPException(403,'You do not have access to Amazon products.')
     if view=='review':
         return reconciliation(request,'amazon',request.query_params.get('mapping_status','unmapped'),q,page,db,
                               request.query_params.get('marketplace','all'),fulfillment or 'all')
@@ -177,7 +180,7 @@ def listing_problem(request,listing_id,message,values):
     request.session['listing_problem']=dict(id=listing_id,message=message,variant_id=str(values.get('variant_id','')),reason=str(values.get('reason',''))[:500])
 
 
-@router.get("/reconcile")
+@router.get("/reconcile",dependencies=[Depends(require("products.amazon"))])
 def reconciliation(request:Request,provider:str="amazon",mapping_status:str="unmapped",q:str="",page:int=1,db:Session=Depends(get_db),marketplace:str="all",fulfillment:str="all"):
     """Products -> Amazon products: Amazon listings only (eBay ones are on Products -> eBay),
     filtered by mapping state (every one with All), marketplace (UK, France, unknown, all) and

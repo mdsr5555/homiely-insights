@@ -26,6 +26,31 @@
     <a href="/reports/ebay/saved/{{ record.id }}/export.csv" class="inline-flex items-center rounded-lg border border-slate-300 px-3 h-9 text-sm hover:bg-slate-50">Download CSV</a>
   </div>
 </div>
+{# ---------------- The period's totals ---------------- #}
+{% set h = header %}
+<section class="rounded-xl bg-white border border-slate-200 p-4 mb-3" data-saved-header>
+  <div class="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+    <h2 class="font-semibold">{{ record.month.strftime('%B %Y') }} <span class="font-normal text-sm text-slate-500" data-saved-period>{{ h.first.strftime('%d/%m/%Y') }} – {{ h.last.strftime('%d/%m/%Y') }} · {{ 'incl.' if record.vat == 'inc' else 'excl.' }} VAT</span></h2>
+    {% if h.skus is not none %}<span class="text-xs text-slate-500">{{ h.complete }} of {{ h.skus }} SKUs with every cost{% if h.left_out %}: {{ money(h.left_out) }} of sales from the others left out{% endif %}</span>{% endif %}
+  </div>
+  <dl class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
+    {% for key, label, value, sub, tone in [
+        ('sales', 'Total sales', h.sales, (h.units|num ~ ' units') if h.units is not none else '', ''),
+        ('refunds', 'Refunds', h.refunds, (h.refunded_units|num ~ ' units refunded') if h.refunded_units else '', ''),
+        ('ebay_costs', 'eBay costs', h.ebay_costs, ('fees ' ~ money(h.fees) ~ ' · ads ' ~ money(h.ads)) if h.fees is not none else '', ''),
+        ('postage', 'Postage', h.postage, '', ''),
+        ('product_cost', 'Product cost', h.product_cost, '', ''),
+        ('net', 'Net profit', h.net, '', 'net'),
+        ('margin', 'Net margin', h.margin, 'of sales', 'margin')] %}
+    <div class="rounded-lg {{ 'bg-emerald-50' if key == 'net' else 'bg-slate-50' }} px-3 py-2 min-w-0" data-header="{{ key }}">
+      <dt class="text-xs text-slate-500">{{ label }}</dt>
+      <dd class="text-xl font-semibold tabular-nums truncate">{% if value is none %}–{% elif tone == 'net' %}{{ signed(value) }}{% elif tone == 'margin' %}{{ signed(value, 'percent') }}{% else %}{{ money(value) }}{% endif %}</dd>
+      {% if sub %}<dd class="text-[11px] leading-4 text-slate-500 truncate">{{ sub }}</dd>{% endif %}
+    </div>
+    {% endfor %}
+  </dl>
+  <p class="mt-2 text-[11px] text-slate-500">Net profit = sales − eBay costs − postage − product cost (refunded units are already out of the sales). Figures as they were when it was saved.</p>
+</section>
 <p class="text-xs text-slate-500 mb-3">{{ 'Prices, fees, ads and postage include' if record.vat == 'inc' else 'Prices, fees, ads and postage exclude' }} UK VAT. Per item: product cost, eBay fee, ad, cost and profit; totals: ad spend, revenue, total cost and net. Postage: the product's total, and each price row's postage per order. Products missing a cost or postage aren't in the totals.</p>
 
 {# The table: it scrolls inside this box, so its header row and the product column stay put. #}
