@@ -50,7 +50,7 @@ MATRIX = {
     "overview.view": VIEWERS, "stock.view": VIEWERS, "orders.view": VIEWERS, "shipments.view": VIEWERS,
     "suppliers.view": VIEWERS,
     "products.view": {S, A}, "products.edit": {S, A}, "products.map_listings": {S, A}, "products.archive": {S, A}, "products.image_override": {S}, "shipments.freight_paid_any_date": {S},
-    "shipments.dispatch_before_ready": {S}, "orders.edit_ready_date": {S}, "access.edit_roles": {S},
+    "shipments.dispatch_before_ready": {S}, "orders.edit_ready_date": {S}, "access.edit_roles": {S}, "reports.ebay.delete_saved": {S},
     "product_cost.view": {S, A, M}, "product_cost.edit": {S},
     "orders.create": {S, A, M}, "orders.edit": {S, A, M}, "orders.submit": {S, A, M},
     "orders.edit_prices_after_submit": {S, A}, "orders.complete_shortfall": {S, A}, "orders.remove_attachments": {S, A},

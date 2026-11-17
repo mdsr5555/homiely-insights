@@ -1247,6 +1247,9 @@ class ShipmentLeg(Base):
     eta: Mapped[dt.date | None] = mapped_column(Date)
     status: Mapped[str] = mapped_column(String(20), default="booked", server_default="booked")
     received_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    # When it was marked Delivered (or Received, if it skipped Delivered): its stock has arrived,
+    # so its landed cost counts from then (eBay report product costs).
+    delivered_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     # A super admin moved it back from Received (its storage units reversed): it counts in
     # Transit again, even on a completed order, and the order page notes it. Cleared when it's
     # received again.

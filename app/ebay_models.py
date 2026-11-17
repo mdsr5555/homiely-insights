@@ -369,8 +369,9 @@ class EbayProductCost(Base):
 
 
 class EbaySavedReport(Base):
-    """A monthly eBay report as saved (Save this report): the product costs and postage rates
-    entered for that month, and its totals then. The latest for a month is the one shown."""
+    """A monthly eBay report saved with a name (Save report): a frozen snapshot of its figures,
+    VAT mode, postage and costs, never changed afterwards (opened read-only, downloaded, deleted).
+    Older ones (no snapshot, saved before 0073) held the product costs typed for the month."""
     __tablename__ = 'ebay_saved_reports'
     id: Mapped[int] = mapped_column(primary_key=True)
     month: Mapped[date] = mapped_column(Date, index=True)
@@ -379,3 +380,45 @@ class EbaySavedReport(Base):
     totals: Mapped[str] = mapped_column(Text, default='{}')
     saved_by: Mapped[str] = mapped_column(String(320), default='')
     saved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    name: Mapped[str | None] = mapped_column(String(200))
+    snapshot: Mapped[str | None] = mapped_column(Text)  # {"columns", "rows", "totals", "costs", "postage"}
+
+
+class EbayMonthCost(Base):
+    """A product cost chosen (one of its last five) or typed for one month of the eBay report:
+    excluding and including VAT, and where it came from. Every choice is kept (the log); the
+    latest for a product and month is the one used."""
+    __tablename__ = 'ebay_month_costs'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey('product_variants.id'), index=True)
+    month: Mapped[date] = mapped_column(Date, index=True)
+    unit_cost_ex: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    unit_cost_inc: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    source: Mapped[str] = mapped_column(String(300), default='')
+    created_by: Mapped[str] = mapped_column(String(320), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class EbaySizePostage(Base):
+    """Postage for one master product's orders of one size (its units per order) in one month,
+    copied from the month before ("Use last month's postage")."""
+    __tablename__ = 'ebay_size_postage'
+    __table_args__ = (UniqueConstraint('product_id', 'month', 'per_order', name='uq_ebay_size_postage'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey('product_variants.id'), index=True)
+    month: Mapped[date] = mapped_column(Date)
+    per_order: Mapped[int] = mapped_column(Integer)
+    rate_key: Mapped[int] = mapped_column(Integer)
+    created_by: Mapped[str] = mapped_column(String(320), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class EbayReportLog(Base):
+    """What was done to a month's eBay report: costs chosen, postage copied, reports saved or deleted."""
+    __tablename__ = 'ebay_report_log'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    month: Mapped[date] = mapped_column(Date, index=True)
+    action: Mapped[str] = mapped_column(String(40))
+    detail: Mapped[str] = mapped_column(Text, default='')
+    created_by: Mapped[str] = mapped_column(String(320), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

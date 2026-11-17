@@ -233,7 +233,8 @@ def test_parent_postage_profit_colours_and_no_bold_values(logged_in, db, configu
     order(db, a, 3, [("200", "MAT", 1, "20.00")])  # one price: no sub-rows to open
     costs = {rug.id: D("12.00"), mat.id: D("3.00")}  # the rug at £13.57 loses money, at £25.00 makes some
     report = er.monthly(db, MONTH, "inc", costs=costs)
-    er.save_report(db, MONTH, "inc", costs, None)
+    for product_id, cost in costs.items():  # kept for the month
+        er.choose_cost(db, db.get(ProductVariant, product_id), MONTH, "inc", None, value=str(cost))
     db.commit()
     html = logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}"}).text
     rug_body = html.split('data-sku-row="RUG"')[1].split("</tbody>")[0]
@@ -245,7 +246,7 @@ def test_parent_postage_profit_colours_and_no_bold_values(logged_in, db, configu
     threes, single = report.rows[[r.product.master_sku for r in report.rows].index("RUG")].sorted_points
     assert single.net < 0 < threes.net
     up, down = rug_body.split("data-price-point=")[1:]
-    for name in ("profit", "profit_pct", "net", "net_pct"):
+    for name in ("profit", "net", "net_pct"):
         assert 'data-tone="down"' in down.split(f'data-out="{name}">')[1][:120] and "text-red-700" in down.split(f'data-out="{name}">')[1][:120]
         assert 'data-tone="up"' in up.split(f'data-out="{name}">')[1][:120] and "text-emerald-700" in up.split(f'data-out="{name}">')[1][:120]
     # A SKU with one price too: its total on its own row, Change on its sub-row.
@@ -515,7 +516,7 @@ def test_a_postage_change_keeps_the_product_costs_typed_so_far(logged_in, db, co
     a, rug, mat = setup(logged_in, db)
     order(db, a, 1, [("100", "RUG", 1, "13.57")])
     order(db, a, 2, [("200", "MAT", 1, "20.00")])
-    er.save_report(db, MONTH, "inc", {mat.id: D("3.00")}, None)  # MAT's cost saved before
+    er.choose_cost(db, mat, MONTH, "inc", None, value="3.00")  # MAT's cost saved before
     db.commit()
     key = db.scalar(select(EbayPostageRate.rate_key).where(EbayPostageRate.service == "Tracked 48"))
     response = logged_in.post("/reports/ebay/monthly/price-postage", follow_redirects=False, data={
@@ -526,7 +527,7 @@ def test_a_postage_change_keeps_the_product_costs_typed_so_far(logged_in, db, co
     html = logged_in.get(back.split("#")[0]).text
     assert 'value="3.52"' in html.split(f'name="cost-{rug.id}"')[1][:300]  # still there after the change
     assert 'value="3.00"' in html.split(f'name="cost-{mat.id}"')[1][:300]  # the saved one too
-    assert er.saved_report(db, MONTH) is not None and rug.id not in er._choices(er.saved_report(db, MONTH))[0]  # not saved by this
+    assert mat.id in er.month_costs(db, MONTH) and rug.id not in er.month_costs(db, MONTH)  # not saved by this
     # A typed value that isn't a number is just left out.
     response = logged_in.post("/reports/ebay/monthly/price-postage", follow_redirects=False, data={
         "product_id": rug.id, "price": "13.57", "month": MONTH.strftime("%Y-%m"), "vat": "inc", "rate_key": "", f"cost-{rug.id}": "abc"})

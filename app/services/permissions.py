@@ -70,7 +70,8 @@ CATALOGUE: tuple[Permission, ...] = (
     _p("reports.ebay.view", "Reports", "AS", "See Reports: eBay reports (the monthly report and its settings), and export them", changes=False),
     _p("reports.ebay.settings", "Reports", "S", "Change eBay report settings: postage rates and the eBay fee %"),
     _p("reports.ebay.costs", "Reports", "S", "eBay monthly report: choose or type product costs, change postage (and copy "
-       "last month's), save and delete saved reports"),
+       "last month's), save reports"),
+    _p("reports.ebay.delete_saved", "Reports", "S", "Delete saved eBay reports"),
     _p("product_costs.edit", "Reports", "S", "Amazon reports: edit, import and bulk-update product costs"),
     _p("storage_costs.edit", "Reports", "S", "Amazon reports: enter the monthly storage costs counted in Profit & Loss"),
     _p("suppliers.view", "Suppliers & Tags", "RMAS", "See the Suppliers list", changes=False),

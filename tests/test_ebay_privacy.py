@@ -125,7 +125,11 @@ def test_ebay_tables_have_only_reviewed_columns():
         # A price row's postage change (a product, a month, a price paid, a rate, who and when).
         "ebay_price_postage": {"id", "product_id", "month", "price", "rate_key", "created_by", "created_at"},
         # A saved Monthly report: the month, the costs and postage typed in, totals and who saved it.
-        "ebay_saved_reports": {"id", "month", "vat", "data", "totals", "saved_by", "saved_at"},
+        "ebay_saved_reports": {"id", "month", "vat", "data", "totals", "saved_by", "saved_at", "name", "snapshot"},
+        # The Monthly report's choices for a month: product costs, postage per order size, and the log.
+        "ebay_month_costs": {"id", "product_id", "month", "unit_cost_ex", "unit_cost_inc", "source", "created_by", "created_at"},
+        "ebay_size_postage": {"id", "product_id", "month", "per_order", "rate_key", "created_by", "created_at"},
+        "ebay_report_log": {"id", "month", "action", "detail", "created_by", "created_at"},
         "ebay_sync_runs": {"id", "account_id", "kind", "status", "started_at", "finished_at", "records", "error",
                            "checkpoint", "summary"},
         "ebay_identity_archives": {"id", "canonical_id", "snapshot", "created_at"},

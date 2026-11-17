@@ -616,6 +616,22 @@ class WithLanded:
         return self.book.history(variant_id)
 
 
+def arrival(c: Cost) -> date | None:
+    """The day this cost's stock arrived (None: still in production or on its way): its
+    destination marked Delivered or Received; for DDP, the delivery received, else the order
+    completed. A cost is only used for sales from then (eBay report product costs)."""
+    from app.services.dates import local_date
+    if c.shipment is not None:
+        if c.leg.status not in ("delivered", "received"):
+            return None
+        when = c.leg.delivered_at or c.leg.received_at
+        return local_date(when) if when else None
+    when = getattr(c.leg, "received_at", None)
+    if when is None and c.order.status == "completed":
+        when = next((a.created_at for a in c.order.activity if a.to_status == "completed" and a.created_at), None)
+    return local_date(when) if when else None
+
+
 def to_gbp(rates: Rates, c: Cost, include_vat: bool = False) -> tuple[Decimal | None, str]:
     """A landed cost in GBP (a GBP order's as it is; others at the ECB rate on its date), and
     how, e.g. "USD 6.45 at 0.7954 (ECB 02/10/2026)". `include_vat`: the cost including the VAT

@@ -472,6 +472,11 @@ def set_leg_status(leg: ShipmentLeg, status: str, user: User | None, any_directi
     old_overall = shipment.status
     log(shipment.order, "shipment", message, user, shipment=shipment)
     leg.status = status
+    # Its stock arrived when it was Delivered; moved back before that, it hasn't yet.
+    if status == "delivered":
+        leg.delivered_at = leg.delivered_at or datetime.now(UTC)
+    else:
+        leg.delivered_at = None
     refresh_status(shipment)
     if shipment.status != old_overall:
         log(shipment.order, "status", f"{shipment.shipment_number}: {SHIPMENT_STATUSES[old_overall]} → {SHIPMENT_STATUSES[shipment.status]}", user,
@@ -615,6 +620,7 @@ def receive_leg(session: Session, leg: ShipmentLeg, received: Mapping[int, int],
     log(shipment.order, "shipment", message, user, shipment=shipment)
     leg.status = "received"
     leg.received_at = datetime.now(UTC)
+    leg.delivered_at = leg.delivered_at or leg.received_at  # arrived (skipping Delivered: now)
     leg.receipt_reversed_at = None
     refresh_status(shipment)
     if shipment.status != old_overall:

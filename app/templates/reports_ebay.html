@@ -221,7 +221,7 @@
 </section>
 {% endif %}
 <div class="grid gap-1 text-xs text-slate-500 mb-3" data-report-notes>
-  <p class="flex items-center gap-1">{{ 'Prices, fees, ads and postage include' if vat == 'inc' else 'Prices, fees, ads and postage exclude' }} UK VAT ({{ report.vat_rate|plain }}%); product costs are costs and don't change.{% call info("About these figures", align="left") %}Master products only: eBay sales (UK site) linked to a master product, {{ month.strftime('%B %Y') }}, net of cancellations and refunds, at the price the buyer paid (after any multi-buy or promotion discount). The figures update as you type. Product costs typed here are for this report only; Save this report keeps them with {{ month.strftime('%B %Y') }}'s report (exports use the saved report). Postage is worked out per order; Change sets it for a product or a price row.{% endcall %}</p>
+  <p class="flex items-center gap-1">{{ 'Prices, fees, ads and postage include' if vat == 'inc' else 'Prices, fees, ads and postage exclude' }} UK VAT ({{ report.vat_rate|plain }}%); product costs are costs and don't change.{% call info("About these figures", align="left") %}Master products only: eBay sales (UK site) linked to a master product, {{ month.strftime('%B %Y') }}, net of cancellations and refunds, at the price the buyer paid (after any multi-buy or promotion discount). Product cost: without a choice, the landed cost of the stock there on each sale's date (a shipment's cost counts from the day its stock arrived, never while it's in production or on its way). Click the box for the product's last five costs, or type any amount ({{ 'incl.' if vat == 'inc' else 'excl.' }} VAT): it applies to {{ month.strftime('%B %Y') }} only and is logged. Postage is worked out per order; Change sets it for a product or a price row, and Use last month's postage copies last month's. Save report keeps a frozen copy under Saved reports.{% endcall %}</p>
   {% if report.excluded_lines %}<p data-excluded>{{ report.excluded_lines|num }} unlinked eBay sale{{ 's' if report.excluded_lines != 1 }} ({{ report.excluded_units|num }} unit{{ 's' if report.excluded_units != 1 }}) left out: link their listings on <a href="/ebay?linked=no&status=" class="underline">Products → eBay products</a>.</p>{% endif %}
   {% if report.not_tracked_units %}<p>{{ report.not_tracked_units|num }} unit{{ 's' if report.not_tracked_units != 1 }} on listings marked Not tracked left out.</p>{% endif %}
   {% if not report.fees_available %}<p class="text-amber-800" data-fees-note>eBay's actual fees aren't available yet: the fee % setting ({{ default_fee[0]|plain }}%) is used. Reconnect eBay on Products → eBay products to include actual fees and ad charges.</p>{% endif %}
@@ -235,7 +235,23 @@
 {% else %}
 {% set cell = "px-2 py-2 text-right whitespace-nowrap align-baseline" %}
 {% set sticky = "sticky left-0 z-[5]" %}
-<form method="post" action="/reports/ebay/monthly/save" data-report-form>
+{# Sort, expand / collapse, and when the figures were last brought up to date. #}
+<div class="flex flex-wrap items-end justify-between gap-2 mb-2" data-report-tools>
+  <div class="flex flex-wrap items-center gap-2">
+    <form method="get" action="/reports/ebay/monthly" class="flex items-center gap-1.5" data-sort-form>
+      <input type="hidden" name="month" value="{{ month.strftime('%Y-%m') }}"><input type="hidden" name="vat" value="{{ vat }}">
+      <label class="text-xs text-slate-600" for="report-sort">Sort</label>
+      <select id="report-sort" name="sort" class="h-8 rounded-lg border border-slate-300 bg-white px-2 text-sm" onchange="this.form.requestSubmit()" data-sort-select>
+        {% for key, text in sorts.items() %}<option value="{{ key }}" {{ 'selected' if key == sort }}>{{ text }}</option>{% endfor %}
+      </select>
+      <noscript><button class="h-8 rounded-lg border border-slate-300 px-2 text-sm">Sort</button></noscript>
+    </form>
+    <button type="button" class="h-8 rounded-lg border border-slate-300 px-2.5 text-sm hover:bg-slate-50" data-expand-all>Expand all</button>
+    <button type="button" class="h-8 rounded-lg border border-slate-300 px-2.5 text-sm hover:bg-slate-50" data-collapse-all>Collapse all</button>
+  </div>
+  {% if last_updated %}<p class="text-xs text-slate-500" data-last-updated title="{% for label, when in last_updated %}{{ label|capitalize }}: {{ when|localtime }}{{ '&#10;'|safe if not loop.last }}{% endfor %}">Updated: {% for label, when in last_updated %}{{ label }} {{ when|daytime }}{{ ' · ' if not loop.last }}{% endfor %}</p>{% endif %}
+</div>
+<form method="post" action="/reports/ebay/monthly/costs" data-report-form>
 <input type="hidden" name="month" value="{{ month.strftime('%Y-%m') }}"><input type="hidden" name="vat" value="{{ vat }}">
 {# Fits the screen: the table scrolls inside this box, so its sideways scrollbar is always at the
    bottom of the screen; the header row and the product column stay put. #}
@@ -246,9 +262,9 @@
     <th class="px-2 py-2 font-medium text-right">Product cost</th><th class="px-2 py-2 font-medium text-right">eBay fee</th>
     <th class="px-2 py-2 font-medium text-right">Ad / unit</th><th class="px-2 py-2 font-medium text-right">Ad spend</th><th class="px-2 py-2 font-medium text-right">Postage</th>
     <th class="px-2 py-2 font-medium text-right">Cost / item</th><th class="px-2 py-2 font-medium text-right">Price</th>
-    <th class="px-2 py-2 font-medium text-right">Profit / item</th><th class="px-2 py-2 font-medium text-right">Profit %</th>
-    <th class="px-2 py-2 font-medium text-right">Units</th><th class="px-2 py-2 font-medium text-right">Revenue</th>
-    <th class="px-2 py-2 font-medium text-right">Total cost</th><th class="px-2 py-2 font-medium text-right">Net</th>
+    <th class="px-2 py-2 font-medium text-right">Profit / item</th>
+    {% for key, label in [('units', 'Units'), ('revenue', 'Revenue')] %}{% set pair = column_sorts[key] %}<th class="px-2 py-2 font-medium text-right" data-sortable="{{ key }}"><a href="?{{ sort_query(pair[1] if sort == pair[0] else pair[0]) }}" class="hover:underline">{{ label }}{{ ' ↓' if sort == pair[0] else ' ↑' if sort == pair[1] }}</a></th>{% endfor %}
+    <th class="px-2 py-2 font-medium text-right">Total cost</th>{% set pair = column_sorts['net'] %}<th class="px-2 py-2 font-medium text-right" data-sortable="net"><a href="?{{ sort_query(pair[1] if sort == pair[0] else pair[0]) }}" class="hover:underline">Net{{ ' ↓' if sort == pair[0] else ' ↑' if sort == pair[1] }}</a></th>
     <th class="px-2 py-2 font-medium text-right">Net %</th><th class="px-2 py-2"></th>
   </tr></thead>
   {% for row in report.rows %}{% set t = row.total %}{% set p = row.product %}{% set unit_cost = t.per_unit(t.total_cost) %}
@@ -257,9 +273,15 @@
       <td class="px-3 py-2 bg-white {{ sticky }}"><div class="flex items-center gap-2 min-w-0">
         {% if row.points|length > 1 %}<button type="button" class="text-slate-400 w-3" aria-expanded="false" data-toggle-prices="prices-{{ p.id }}" aria-label="Show the selling prices">▸</button>{% else %}<span class="w-3"></span>{% endif %}
         {{ thumb(p.display_image, "w-8 h-8") }}<span class="min-w-0"><a href="/catalogue/{{ p.id }}" class="block font-mono text-xs font-medium hover:underline">{{ p.master_sku }}</a><span class="block text-xs text-slate-500 truncate max-w-[9rem]">{{ p.name }}</span></span></div></td>
-      <td class="px-2 py-1 text-right whitespace-nowrap" data-product-cost>
-        <label class="inline-flex items-baseline gap-0.5 text-slate-500">£<input name="cost-{{ p.id }}" type="text" inputmode="decimal" autocomplete="off" value="{{ '%.2f'|format(row.cost_prefill) if row.cost_prefill is not none else '' }}" placeholder="0.00" aria-label="Product cost for {{ p.master_sku }} (£ per item)" data-cost-input {{ 'disabled' if not costs_editor }}
-          class="w-16 h-7 rounded-md border border-slate-300 bg-white px-1.5 py-0 text-sm text-right text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"></label>{% if row.vat_rate %}<span class="block text-[11px] leading-4 text-slate-400 whitespace-nowrap" data-cost-vat title="The VAT paid to the supplier, from the product's latest order">incl. VAT {{ '%.0f'|format(row.vat_rate * 100) }}%</span>{% endif %}</td>
+      <td class="px-2 py-1 text-right whitespace-nowrap relative" data-product-cost>
+        <label class="inline-flex items-baseline gap-0.5 text-slate-500">£<input name="cost-{{ p.id }}" type="text" inputmode="decimal" autocomplete="off" value="{{ '%.2f'|format(row.cost_prefill) if row.cost_prefill is not none else '' }}" data-initial="{{ '%.2f'|format(row.cost_prefill) if row.cost_prefill is not none else '' }}" data-product="{{ p.id }}" placeholder="0.00" aria-label="Product cost for {{ p.master_sku }} (£ per item)" data-cost-input {{ 'disabled' if not costs_editor }} {{ 'aria-haspopup=listbox aria-controls=costs-' ~ p.id if costs_editor and row.cost_entries }}
+          class="w-16 h-7 rounded-md border border-slate-300 bg-white px-1.5 py-0 text-sm text-right text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"></label><input type="hidden" name="entry-{{ p.id }}" value="" data-cost-entry>
+        {% if costs_editor and row.cost_entries %}<div id="costs-{{ p.id }}" role="listbox" hidden class="absolute right-0 top-full z-30 mt-1 w-80 max-w-[calc(100vw-2rem)] rounded-xl bg-white border border-slate-200 shadow-lg p-2 text-left whitespace-normal" data-cost-menu>
+          <p class="px-1 pb-1 text-[11px] text-slate-500">Its last {{ row.cost_entries|length }} cost{{ 's' if row.cost_entries|length != 1 }}, newest first: choose one for {{ month.strftime('%B %Y') }}, or type any amount ({{ 'incl.' if vat == 'inc' else 'excl.' }} VAT).</p>
+          {% for e in row.cost_entries %}<button type="button" role="option" class="block w-full rounded-lg px-2 py-1.5 text-left hover:bg-emerald-50 focus:bg-emerald-50 focus:outline-none" data-cost-option data-entry="{{ e.key }}" data-ex="{{ '%.2f'|format(e.ex) }}" data-inc="{{ '%.2f'|format(e.inc) }}">
+            <span class="flex justify-between gap-2 text-sm tabular-nums"><span>£{{ '%.2f'|format(e.ex) }} excl. · £{{ '%.2f'|format(e.inc) }} incl. VAT</span><span class="text-xs text-slate-500">{{ e.day.strftime('%d/%m/%Y') }}</span></span>
+            <span class="block text-[11px] text-slate-500 truncate" title="{{ e.source }}">{{ e.reference or e.source }}</span></button>{% endfor %}
+        </div>{% endif %}{% if row.vat_rate %}<span class="block text-[11px] leading-4 text-slate-400 whitespace-nowrap" data-cost-vat title="The VAT paid to the supplier, from the product's latest order">incl. VAT {{ '%.0f'|format(row.vat_rate * 100) }}%</span>{% endif %}</td>
       <td class="{{ cell }}" data-out="fee">{{ money(t.per_unit(t.fee)) }}</td>
       <td class="{{ cell }}" data-out="ad">{{ money(t.per_unit(t.ad)) }}</td>
       <td class="{{ cell }}" data-out="ad_spend">{{ money(t.ad) }}</td>
@@ -268,7 +290,6 @@
       <td class="{{ cell }}" data-out="unit_cost">{{ money(unit_cost) if row.complete else '–' }}{% if row.points|length > 1 %}<span class="{{ note }}" data-avg>average</span>{% endif %}</td>
       <td class="{{ cell }}" data-out="price">{{ money(t.price) }}{% if row.points|length > 1 %}<span class="{{ note }}" data-avg>average</span>{% endif %}</td>
       <td class="{{ cell }}" data-out="profit">{{ signed(t.price - unit_cost) if row.complete else '–' }}</td>
-      <td class="{{ cell }}" data-out="profit_pct">{{ signed((t.price - unit_cost) / t.price * 100, 'percent') if row.complete and t.price else '–' }}</td>
       <td class="{{ cell }}" data-out="units">{{ t.units|num }}</td>
       <td class="{{ cell }}" data-out="revenue">{{ money(t.revenue) }}</td>
       <td class="{{ cell }}" data-out="cost">{{ money(t.total_cost) if row.complete else '–' }}</td>
@@ -279,7 +300,7 @@
     {% for point in row.sorted_points %}{% set pc = point.per_unit(point.total_cost) %}
     <tr class="text-slate-600 [&>td]:align-baseline" data-price-point="{{ p.master_sku }}@{{ point.price }}" {{ 'hidden' if row.points|length > 1 }} data-prices="prices-{{ p.id }}"
         data-units="{{ point.units }}" data-price="{{ point.price }}" data-fee="{{ point.fee }}" data-ad="{{ point.ad }}"
-        data-postage="{{ point.postage if not point.postage_missing else '' }}" data-breakdown="breakdown-{{ p.id }}-{{ loop.index }}">
+        data-postage="{{ point.postage if not point.postage_missing else '' }}" data-product-cost="{{ point.product_cost if row.unit_cost is not none else '' }}" data-breakdown="breakdown-{{ p.id }}-{{ loop.index }}">
       <td class="px-3 py-2 pl-12 bg-slate-50 whitespace-nowrap {{ sticky }}"><span class="block" data-point-label>£{{ '{:,.2f}'.format(point.price) }} × {{ point.units|num }} unit{{ 's' if point.units != 1 }}</span><span class="{{ note }}" data-point-orders>{{ point.orders|length }} order{{ 's' if point.orders|length != 1 }} · {{ point.per_order }} per order</span></td>
       <td class="{{ cell }} bg-slate-50/60" data-out="product_cost">{{ money(point.per_unit(point.product_cost)) if row.complete else '–' }}</td>
       <td class="{{ cell }} bg-slate-50/60" data-out="fee">{{ money(point.per_unit(point.fee)) }}</td>
@@ -289,7 +310,6 @@
       <td class="{{ cell }} bg-slate-50/60" data-out="unit_cost">{{ money(pc) if row.complete else '–' }}</td>
       <td class="{{ cell }} bg-slate-50/60" data-out="price">{{ money(point.price) }}</td>
       <td class="{{ cell }} bg-slate-50/60" data-out="profit">{{ signed(point.price - pc) if row.complete else '–' }}</td>
-      <td class="{{ cell }} bg-slate-50/60" data-out="profit_pct">{{ signed((point.price - pc) / point.price * 100, 'percent') if row.complete and point.price else '–' }}</td>
       <td class="{{ cell }} bg-slate-50/60" data-out="units">{{ point.units|num }}</td>
       <td class="{{ cell }} bg-slate-50/60" data-out="revenue">{{ money(point.revenue) }}</td>
       <td class="{{ cell }} bg-slate-50/60" data-out="cost">{{ money(point.total_cost) if row.complete else '–' }}</td>
@@ -312,7 +332,6 @@
       <td class="{{ cell }}" data-out="unit_cost">{{ money(tc) }}</td>
       <td class="{{ cell }}" data-out="price">{{ money(totals.price) }}</td>
       <td class="{{ cell }}" data-out="profit">{{ signed(totals.price - tc) if tc is not none else '–' }}</td>
-      <td class="{{ cell }}" data-out="profit_pct">{{ signed((totals.price - tc) / totals.price * 100, 'percent') if tc is not none and totals.price else '–' }}</td>
       <td class="{{ cell }}" data-out="units">{{ totals.units|num }}</td>
       <td class="{{ cell }}" data-out="revenue">{{ money(totals.revenue) }}</td>
       <td class="{{ cell }}" data-out="cost">{{ money(totals.total_cost) }}</td>
@@ -328,9 +347,21 @@
     <a href="/reports/ebay/monthly/export.csv?{{ query }}" class="inline-flex items-center rounded-lg border border-slate-300 px-3 h-9 text-sm hover:bg-slate-50" data-export="csv">Export CSV</a>
     <a href="/reports/ebay/monthly/export.xlsx?{{ query }}" class="inline-flex items-center rounded-lg border border-slate-300 px-3 h-9 text-sm hover:bg-slate-50" data-export="xlsx">Export Excel</a>
   </div>
-  {% if costs_editor %}<button class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-9 text-sm hover:bg-emerald-700" data-save-report>Save this report</button>{% endif %}
+  {% if costs_editor %}<noscript><button class="rounded-lg border border-slate-300 px-4 h-9 text-sm hover:bg-slate-50" data-save-costs>Save costs</button></noscript>{% endif %}
 </div>
 </form>
+{% if costs_editor %}
+<div class="flex flex-wrap items-end justify-end gap-3 mt-3" data-report-actions>
+  <form method="post" action="/reports/ebay/monthly/copy-postage" onsubmit="return confirm('Use {{ previous_month.strftime('%B %Y') }}\'s postage for {{ month.strftime('%B %Y') }}? Each product and order size gets the rate set by hand last month; the rest go back to automatic. This month\'s own postage changes are replaced. It\'s logged.')" data-copy-postage>
+    <input type="hidden" name="month" value="{{ month.strftime('%Y-%m') }}"><input type="hidden" name="vat" value="{{ vat }}">
+    <button class="rounded-lg border border-slate-300 px-4 h-9 text-sm hover:bg-slate-50">Use last month's postage</button></form>
+  <form method="post" action="/reports/ebay/monthly/save" class="flex items-end gap-2" data-save-report-form>
+    <input type="hidden" name="month" value="{{ month.strftime('%Y-%m') }}"><input type="hidden" name="vat" value="{{ vat }}">
+    <label class="block"><span class="block text-xs text-slate-600 mb-1">Report name</span>
+      <input name="name" required maxlength="200" value="{{ month.strftime('%B %Y') }} ({{ 'incl.' if vat == 'inc' else 'excl.' }} VAT)" class="h-9 w-64 max-w-full rounded-lg border border-slate-300 px-2 text-sm"></label>
+    <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-9 text-sm hover:bg-emerald-700" data-save-report>Save report</button></form>
+</div>
+{% endif %}
 
 {% if ads and ads.available and ads.no_sales_entries %}{% set f = report.ad_factor %}
 <details class="mt-4 rounded-xl bg-white border border-slate-200" data-no-sales-grid>
@@ -380,7 +411,6 @@
       <dt>Postage {% if point.postage_missing %}(not known){% elif point.shared %}(this SKU's share of each parcel, by weight){% else %}({{ money(point.order_cost) }} ÷ {{ point.per_order }} per order){% endif %}</dt><dd class="text-right" data-out="postage_unit">{{ money(point.per_unit(point.postage)) if not point.postage_missing else '–' }}</dd>
       <dt class="font-medium">Cost per item</dt><dd class="text-right" data-out="unit_cost">{{ money(pc) if ok else '–' }}</dd>
       <dt class="font-medium">Profit per item (price − cost)</dt><dd class="text-right" data-out="profit">{{ signed(point.price - pc) if ok else '–' }}</dd>
-      <dt>Profit %</dt><dd class="text-right" data-out="profit_pct">{{ signed((point.price - pc) / point.price * 100, 'percent') if ok and point.price else '–' }}</dd>
       <dt>Revenue ({{ point.units|num }} unit{{ 's' if point.units != 1 }})</dt><dd class="text-right" data-out="revenue">{{ money(point.revenue) }}</dd>
       <dt>Total cost</dt><dd class="text-right" data-out="cost">{{ money(point.total_cost) if ok else '–' }}</dd>
       <dt class="font-medium">Net</dt><dd class="text-right" data-out="net">{{ signed(point.net) if ok else '–' }}</dd>
@@ -427,8 +457,9 @@
       <div><dt class="font-medium">Selling price</dt><dd class="text-slate-600">What the buyer paid per unit{% if row.discount_units %}: {{ row.discount_units|num }} unit{{ 's' if row.discount_units != 1 }} sold with a multi-buy or promotion discount, at the discounted price{% endif %}.</dd></div>
       <div><dt class="font-medium">Product cost</dt><dd class="text-slate-600">
         {% if row.cost_source == 'entered' %}<p>Entered for this report: {{ money(row.unit_cost) }} per item.</p>
-        {% elif row.cost_source == 'landed' %}<p>From the product costs already kept, {{ money(row.unit_cost) }} per item on average:</p>{% endif %}
-        {% if row.landed_sources and row.cost_source != 'entered' %}<ul class="list-disc pl-5">{% for source, units in row.landed_sources.items() %}<li>{{ source }} · {{ units|num }} unit{{ 's' if units != 1 }}</li>{% endfor %}</ul>{% endif %}
+        {% elif row.cost_source == 'chosen' %}<p data-cost-choice>For {{ month.strftime('%B %Y') }} only: {{ money(row.unit_cost) }} per item ({{ vat == 'inc' and 'incl.' or 'excl.' }} VAT; £{{ '%.2f'|format(row.cost_choice.unit_cost_ex) }} excl. / £{{ '%.2f'|format(row.cost_choice.unit_cost_inc) }} incl.). {{ row.cost_choice.source }} · {{ row.cost_choice.created_by }}, {{ row.cost_choice.created_at|localtime }}.</p>
+        {% elif row.cost_source == 'landed' %}<p>The stock there on each sale's date (a shipment's cost counts from the day it arrived), {{ money(row.unit_cost) }} per item on average:</p>{% endif %}
+        {% if row.landed_sources and row.cost_source == 'landed' %}<ul class="list-disc pl-5">{% for source, units in row.landed_sources.items() %}<li>{{ source }} · {{ units|num }} unit{{ 's' if units != 1 }}</li>{% endfor %}</ul>{% endif %}
         {% if row.missing_cost %}<p class="text-amber-800">Not known yet{% if row.landed_units %} for every sale (known for {{ row.landed_units|num }} of {{ row.units|num }} units){% endif %}: enter it in the report.</p>{% endif %}</dd></div>
       <div><dt class="font-medium">eBay fee</dt><dd class="text-slate-600">
         {% if row.fee_sources.actual %}<p>Actual (eBay Finances): {{ row.fee_sources.actual|num }} unit{{ 's' if row.fee_sources.actual != 1 }}.</p>{% endif %}
@@ -487,6 +518,37 @@
 </dialog>
 {% endfor %}
 {% endif %}
+
+{# ---------------- Saved reports: frozen snapshots (later changes never alter them) ---------------- #}
+<section id="saved-reports" class="mt-6 scroll-mt-20" data-saved-reports>
+  <h2 class="text-lg font-semibold mb-2">Saved reports</h2>
+  {% if saved_reports %}
+  <div class="rounded-xl bg-white border border-slate-200 overflow-x-auto">
+    <table class="w-full text-sm min-w-[40rem]">
+      <thead class="text-xs text-slate-500 text-left"><tr class="border-b border-slate-200"><th class="px-3 py-2 font-medium">Name</th><th class="px-2 py-2 font-medium">Month</th>
+        <th class="px-2 py-2 font-medium">VAT</th><th class="px-2 py-2 font-medium">Saved by</th><th class="px-2 py-2 font-medium">Saved</th><th class="px-3 py-2"></th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for r in saved_reports %}<tr data-saved-report="{{ r.id }}">
+          <td class="px-3 py-2 font-medium break-words">{{ r.name }}</td><td class="px-2 py-2 whitespace-nowrap">{{ r.month.strftime('%B %Y') }}</td>
+          <td class="px-2 py-2 whitespace-nowrap">{{ 'Including' if r.vat == 'inc' else 'Excluding' }}</td><td class="px-2 py-2">{{ r.saved_by }}</td>
+          <td class="px-2 py-2 whitespace-nowrap">{{ r.saved_at|localtime }}</td>
+          <td class="px-3 py-2 whitespace-nowrap text-right">
+            <a href="/reports/ebay/saved/{{ r.id }}" class="text-emerald-800 underline" data-open-saved>Open</a>
+            <a href="/reports/ebay/saved/{{ r.id }}/export.xlsx" class="ml-2 text-emerald-800 underline">Excel</a>
+            <a href="/reports/ebay/saved/{{ r.id }}/export.csv" class="ml-2 text-emerald-800 underline">CSV</a>
+            {% if can(me, 'reports.ebay.delete_saved') %}<form method="post" action="/reports/ebay/saved/{{ r.id }}/delete" class="inline" onsubmit="return confirm('Delete the saved report {{ r.name|e|replace("'", "") }}? This can\'t be undone.')">
+              <button class="ml-2 text-red-700 underline" data-delete-saved>Delete</button></form>{% endif %}</td>
+        </tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}<p class="rounded-xl bg-white border border-slate-200 p-4 text-sm text-slate-500">No saved reports yet{{ ': use Save report above' if can(me, 'reports.ebay.costs') and report.rows }}.</p>{% endif %}
+  {% if report_log %}
+  <details class="mt-3 text-sm" data-report-log><summary class="cursor-pointer text-slate-600">Changes to {{ month.strftime('%B %Y') }} ({{ report_log|length }})</summary>
+    <ul class="mt-2 grid gap-1 text-xs text-slate-600">{% for entry in report_log %}<li><span class="tabular-nums text-slate-500">{{ entry.created_at|localtime }}</span> · {{ entry.created_by }} · {{ entry.detail }}</li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+</section>
 </div>
 <script>
 /* The Monthly report adds up as you type: each SKU's product cost x units, its postage for the
@@ -542,12 +604,17 @@
     let skus = 0;
     table.querySelectorAll("tbody[data-sku-row]").forEach((body) => {
       skus += 1;
-      const cost = number(body.querySelector("[data-cost-input]")?.value);
+      const box = body.querySelector("[data-cost-input]");
+      const cost = number(box?.value);
+      // As worked out on the server (each sale's stock), until the box is changed.
+      const kept = box && box.value.trim() === (box.dataset.initial || "");
       const points = [...body.querySelectorAll("[data-price-point]")].map((row) => {
         const units = +row.dataset.units, price = +row.dataset.price;
         const postage = row.dataset.postage === "" ? null : +row.dataset.postage;  // worked out per order
+        const own = row.dataset.productCost === "" || row.dataset.productCost === undefined ? null : +row.dataset.productCost;
+        const product = kept && own !== null ? own : cost === null ? null : cost * units;
         const p = { units, revenue: price * units, fee: +row.dataset.fee, ad: +row.dataset.ad,
-                    product: cost === null ? null : cost * units, postage, complete: cost !== null && postage !== null };
+                    product, postage, complete: product !== null && postage !== null };
         show(row, p, p.complete);
         put(row, "price", price);
         const calc = document.getElementById(row.dataset.breakdown);
@@ -572,7 +639,58 @@
   const all = () => document.querySelectorAll("[data-monthly-report]").forEach(recompute);
   document.addEventListener("homiely:results", all);
   all();
+  // The product cost box: its last five costs open under it; choosing one or typing an amount saves
+  // it for this month (excl. and incl. VAT; a typed one in the page's VAT mode) and reloads.
+  const menuOf = (box) => box && document.getElementById(box.getAttribute("aria-controls") || "");
+  const closeMenus = (except) => document.querySelectorAll("[data-cost-menu]").forEach((m) => { if (m !== except) m.hidden = true; });
+  async function saveCost(box, entry) {
+    const form = box.closest("form");
+    const data = new FormData();
+    data.append("month", form.querySelector('[name="month"]').value);
+    data.append("vat", form.querySelector('[name="vat"]').value);
+    data.append("product_id", box.dataset.product);
+    if (entry) data.append("entry", entry); else data.append("value", box.value.trim());
+    box.disabled = true;
+    try {
+      const response = await fetch("/reports/ebay/monthly/cost", { method: "POST", body: data, headers: { Accept: "application/json" } });
+      if (response.ok) { location.hash = "sku-" + box.dataset.product; location.reload(); return; }
+      const problem = await response.json().catch(() => ({}));
+      alert(problem.detail || "The product cost wasn't saved.");
+    } catch (_) { alert("The connection failed: the product cost wasn't saved."); }
+    box.disabled = false;
+  }
+  document.addEventListener("focusin", (e) => {
+    if (!e.target.matches?.("[data-cost-input]")) return;
+    const menu = menuOf(e.target);
+    closeMenus(menu);
+    if (menu) menu.hidden = false;
+  });
+  document.addEventListener("change", (e) => {
+    const box = e.target;
+    if (!box.matches?.("[data-cost-input]") || box.dataset.choosing) return;
+    if (box.value.trim() === (box.dataset.initial || "") || number(box.value) === null) return;
+    box.closest("td").querySelector("[data-cost-entry]").value = "";
+    saveCost(box, "");
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenus(null); });
   document.addEventListener("click", (event) => {
+    const option = event.target.closest("[data-cost-option]");
+    if (option) {
+      const cell = option.closest("td"), box = cell.querySelector("[data-cost-input]");
+      const vat = box.closest("form").querySelector('[name="vat"]').value;
+      box.dataset.choosing = "1";
+      box.value = vat === "inc" ? option.dataset.inc : option.dataset.ex;
+      cell.querySelector("[data-cost-entry]").value = option.dataset.entry;
+      closeMenus(null);
+      saveCost(box, option.dataset.entry);
+      return;
+    }
+    if (!event.target.closest("[data-cost-menu], [data-cost-input]")) closeMenus(null);
+    if (event.target.closest("[data-expand-all], [data-collapse-all]")) {
+      const open = !!event.target.closest("[data-expand-all]");
+      document.querySelectorAll("[data-toggle-prices]").forEach((toggle) => openPrices(toggle, open));
+      return;
+    }
     const opener = event.target.closest("[data-open-breakdown]");
     if (opener) { document.getElementById(opener.dataset.openBreakdown).showModal(); return; }
     const toggle = event.target.closest("[data-toggle-prices]");
@@ -583,8 +701,8 @@
     toggle.textContent = open ? "▾" : "▸";
     document.querySelectorAll('[data-prices="' + toggle.dataset.togglePrices + '"]').forEach((row) => { row.hidden = !open; });
   }
-  // A postage change reloads the page: take the product costs typed so far along (they aren't
-  // saved until Save this report), and show that it's working.
+  // A postage change reloads the page: take any product cost typed but not saved yet along, and
+  // show that it's working.
   document.addEventListener("submit", (event) => {
     const form = event.target;
     if (!form.closest("[data-price-postage-dialog]") || form.method === "dialog") return;

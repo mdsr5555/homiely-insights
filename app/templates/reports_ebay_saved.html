@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}{{ record.name }} · eBay reports · Homiely Insights{% endblock %}
+{% block content %}
+{# A saved report, read-only: exactly as it was saved (a frozen snapshot). #}
+<a href="/reports/ebay/monthly?month={{ record.month.strftime('%Y-%m') }}#saved-reports" class="text-sm text-slate-500 hover:underline">← eBay monthly report</a>
+<div class="flex flex-wrap items-baseline justify-between gap-2 mt-2 mb-3">
+  <h1 class="text-2xl font-semibold break-words">{{ record.name }}</h1>
+  <div class="flex gap-2">
+    <a href="/reports/ebay/saved/{{ record.id }}/export.csv" class="inline-flex items-center rounded-lg border border-slate-300 px-3 h-9 text-sm hover:bg-slate-50">Download CSV</a>
+    <a href="/reports/ebay/saved/{{ record.id }}/export.xlsx" class="inline-flex items-center rounded-lg border border-slate-300 px-3 h-9 text-sm hover:bg-slate-50">Download Excel</a>
+  </div>
+</div>
+<p class="text-sm text-slate-600 mb-3" data-saved-meta>{{ record.month.strftime('%B %Y') }} · {{ 'Including' if record.vat == 'inc' else 'Excluding' }} VAT · saved by {{ record.saved_by }} on {{ record.saved_at|localtime }} · <span class="rounded-full bg-slate-100 px-2 py-0.5 text-xs">Read-only: later changes never alter it</span></p>
+{% set t = snapshot.totals %}
+<dl class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4 text-sm" data-saved-totals>
+  <div class="rounded-lg bg-white border border-slate-200 px-3 py-2"><dt class="text-xs text-slate-500">Units</dt><dd class="font-semibold tabular-nums">{{ t.units|num }}</dd></div>
+  <div class="rounded-lg bg-white border border-slate-200 px-3 py-2"><dt class="text-xs text-slate-500">Revenue</dt><dd class="font-semibold tabular-nums">£{{ t.revenue }}</dd></div>
+  <div class="rounded-lg bg-white border border-slate-200 px-3 py-2"><dt class="text-xs text-slate-500">Total cost</dt><dd class="font-semibold tabular-nums">£{{ t.cost }}</dd></div>
+  <div class="rounded-lg bg-white border border-slate-200 px-3 py-2"><dt class="text-xs text-slate-500">Net</dt><dd class="font-semibold tabular-nums" data-saved-net>£{{ t.net }}</dd></div>
+</dl>
+<div class="rounded-xl bg-white border border-slate-200 overflow-auto max-h-[calc(100dvh-14rem)]">
+  <table class="w-full text-sm tabular-nums min-w-[70rem]" data-saved-table>
+    <thead class="text-xs text-slate-600 text-left"><tr class="[&>th]:sticky [&>th]:top-0 [&>th]:bg-slate-50 [&>th]:border-b [&>th]:border-slate-200">
+      {% for key, label in snapshot.columns %}<th class="px-2 py-2 font-medium {{ 'text-right' if key not in ('sku', 'name', 'postage_rate', 'fee_source', 'ad_method', 'note') }}">{{ label }}</th>{% endfor %}</tr></thead>
+    <tbody class="divide-y divide-slate-100">
+      {% for row in snapshot.rows %}{% set sub = row.sku.startswith('  ') %}
+      <tr class="{{ 'text-slate-600 bg-slate-50/60' if sub else 'font-medium' }}" data-saved-row>
+        {% for key, label in snapshot.columns %}{% set v = row.get(key) %}
+        <td class="px-2 py-1.5 {{ 'text-right whitespace-nowrap' if key not in ('sku', 'name', 'postage_rate', 'fee_source', 'ad_method', 'note') else 'text-xs' }}">{{ '–' if v is none or v == '' else v }}</td>{% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
