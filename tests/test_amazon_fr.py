@@ -270,7 +270,10 @@ def test_returns_filter_uk_by_default_then_france_then_both(logged_in, db):
     market = html.split("data-market-filter")[1].split("</select>")[0]
     assert [o.split(">", 1)[1].split("<")[0] for o in market.split("<option")[1:]] == ["Amazon UK", "Amazon France", "Amazon UK + France"]
     assert 'value="UK" selected' in market  # the default
-    assert 'data-returns-card="UK"' in html and 'data-returns-card="FR"' in html  # both summary cards, always
+    # The summary cards follow the marketplace filter too (Amazon UK by default).
+    assert 'data-returns-card="UK"' in html and 'data-returns-card="FR"' not in html
+    both = logged_in.get("/returns", params={"market": "ALL"}).text
+    assert 'data-returns-card="UK"' in both and 'data-returns-card="FR"' in both
     body = html.split('id="returns-body"')[1]
     assert "RUG-UK" in body and "FBA-FRF-BLK-01-FR" not in body
     row = body.split("data-return-row")[1]
