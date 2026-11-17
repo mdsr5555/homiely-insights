@@ -214,7 +214,7 @@ def test_the_private_uk_landed_cost_comes_first_in_gbp_at_the_ecb_rate(logged_in
     from app.services import landed_cost
     a, rug = shop(logged_in, db)
     arrived = datetime.combine(MONTH - timedelta(days=10), datetime.min.time(), tzinfo=UTC)
-    fake = SimpleNamespace(leg=SimpleNamespace(destination="private_uk", status="received", delivered_at=arrived, received_at=arrived),
+    fake = SimpleNamespace(leg=SimpleNamespace(destination="private_uk", status="received", status_label="Received", delivered_at=arrived, received_at=arrived),
                            total=D("6.11"), total_inc_vat=D("6.11"), unit_vat=0, day=MONTH - timedelta(days=20),
                            sku=SimpleNamespace(master_variant_id=rug.id), reference="SH-2026-001", currency="USD",
                            shipment=SimpleNamespace(shipment_number="SH-2026-001"), breakdown_key="s1-1-1",

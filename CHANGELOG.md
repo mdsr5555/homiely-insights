@@ -33,7 +33,8 @@ Database: 0069 → 0073 (shipment drafts, eBay returns, role permissions, eBay r
   - **Default product cost:** the landed cost of the stock there on the sale date. A shipment
     counts from the day its stock arrived (Delivered / Received; DDP: delivered, else completed),
     never while in production or transit. The source is in the Breakdown.
-  - **Fix:** DDP and UK orders that recorded VAT include it with "Including VAT".
+  - **Fix:** DDP and UK orders that recorded VAT include it with "Including VAT". An order's VAT is shared
+    between its products by value (20% of each one's own price), not by units.
   - **Use last month's postage** (with confirmation, logged).
   - **Save report:** a named, frozen snapshot. Saved reports open read-only, download as
     Excel / CSV, and super admins can delete them.

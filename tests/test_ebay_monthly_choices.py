@@ -15,7 +15,7 @@ from sqlalchemy import select
 
 from app.ebay_models import (EbayMonthCost, EbayPostageRate, EbayPricePostage, EbayReportLog, EbaySavedReport, EbaySizePostage,
                              EbaySyncRun)
-from app.models import ProductCost, ProductGroup
+from app.models import ProductGroup
 from app.services import ebay_reports as er
 from app.services import landed_cost
 
@@ -116,34 +116,36 @@ def test_expand_collapse_last_updated_and_no_profit_percent(logged_in, db, confi
 # ---------------------------------------------------------------- the product cost box and its last five costs
 
 
-def costs_for(db, rug, amounts):
-    """Reports -> Product costs (excl. VAT), one a month, oldest first."""
-    for n, amount in enumerate(amounts):
-        db.add(ProductCost(variant_id=rug.id, unit_cost_gbp=D(amount), effective_from=date(2026, 1 + n, 1)))
-    db.commit()
-    return list(db.scalars(select(ProductCost).where(ProductCost.variant_id == rug.id).order_by(ProductCost.effective_from.desc())))
-
-
-def test_the_last_five_costs_choosing_one_and_typing(logged_in, as_admin, db, configured):
+def test_the_last_five_costs_choosing_one_and_typing(logged_in, as_admin, db, configured, monkeypatch):
     a, rug = shop(logged_in, db)  # £5.00 typed for the month (no VAT then)
     db.execute(EbayMonthCost.__table__.delete())
     db.commit()
-    newest = costs_for(db, rug, ["4.00", "4.10", "4.20", "4.30", "4.40", "5.00"])
     order_with_vat(db, rug)  # its latest order: 20% VAT
+    # Six Private UK costs (the newest still on its way) and one to Amazon UK, which isn't listed.
+    costs = [fake_cost(rug, f"SH-2026-00{n}", ex, "received", DAY - timedelta(days=60 - 10 * n), inc=inc)
+             for n, (ex, inc) in enumerate([("4.00", "4.80"), ("4.10", "4.92"), ("4.20", "5.04"), ("4.30", "5.16"), ("4.40", "5.28")], 1)]
+    costs.append(fake_cost(rug, "SH-2026-006", "5.00", "in_transit", None, inc="6.00", day=DAY + timedelta(days=2)))
+    amazon = fake_cost(rug, "SH-2026-007", "9.99", "received", DAY - timedelta(days=1))
+    amazon.leg.destination = "amazon_uk"
+    costs.append(amazon)
+    monkeypatch.setattr(landed_cost, "all_costs", lambda db: costs)
     html = page(logged_in)
     menu = html.split(f'id="costs-{rug.id}"')[1].split("</div>")[0]
     options = menu.split("data-cost-option")[1:]
-    assert len(options) == 5  # the most recent five, newest first
+    assert len(options) == 5 and "9.99" not in menu and "Private UK cost" in menu  # Private UK only, the newest five
     assert [o.split('data-ex="')[1].split('"')[0] for o in options] == ["5.00", "4.40", "4.30", "4.20", "4.10"]
+    statuses = [o.split("data-option-status>")[1].split("<")[0] for o in options]
+    assert statuses == ["In transit", "Received", "Received", "Received", "Received"]  # the shipment's own status
     first = options[0]
-    assert 'data-inc="6.00"' in first and "£5.00 excl. · £6.00 incl. VAT" in first and "01/06/2026" in first
-    assert "Reports → Product costs" in first
+    # Including VAT: the incl. figure first, then the excl. one; the PO / shipment and date.
+    assert 'data-inc="6.00"' in first and "£6.00 incl. VAT</strong>" in first and "(£5.00 excl.)" in first
+    assert "PO-2026-006 · SH-2026-006" in first
+    assert "£4.40 excl. VAT</strong>" in page(logged_in, vat="ex").split(f'id="costs-{rug.id}"')[1].split("data-cost-option")[2]
     box = html.split(f'name="cost-{rug.id}"')[1].split(">")[0]
     assert f'aria-controls=costs-{rug.id}' in box and "w-16 h-7" in box  # the same box, opening the list
     # Choosing the third: its excl. and incl. VAT amounts, for this month only, logged.
-    third = newest[2]
     response = logged_in.post("/reports/ebay/monthly/cost", headers={"Accept": "application/json"}, data={
-        "month": MONTH.strftime("%Y-%m"), "vat": "inc", "product_id": rug.id, "entry": f"cost:{third.id}"})
+        "month": MONTH.strftime("%Y-%m"), "vat": "inc", "product_id": rug.id, "entry": "landed:SH-2026-004"})
     assert response.status_code == 200 and response.json() == {"ok": True, "value": "5.16", "ex": "4.30", "inc": "5.16"}
     db.expire_all()
     chosen = er.month_costs(db, MONTH)[rug.id]
@@ -156,7 +158,7 @@ def test_the_last_five_costs_choosing_one_and_typing(logged_in, as_admin, db, co
     log = db.scalars(select(EbayReportLog).where(EbayReportLog.action == "cost")).all()[-1]
     assert "RUG-GR: £4.30 excl. VAT / £5.16 incl. VAT" in log.detail and log.created_by == "Olivia Owner"
     breakdown = page(logged_in).split(f'id="breakdown-{rug.id}"')[1].split("</dialog>")[0]
-    assert f"For {MONTH:%B %Y} only" in breakdown and "Reports → Product costs" in breakdown
+    assert f"For {MONTH:%B %Y} only" in breakdown and "PO-2026-004 · SH-2026-004" in breakdown
     # Typed: in the page's VAT mode, converted with the latest order's 20%.
     logged_in.post("/reports/ebay/monthly/cost", data={"month": MONTH.strftime("%Y-%m"), "vat": "inc", "product_id": rug.id, "value": "12.00"})
     db.expire_all()
@@ -169,16 +171,21 @@ def test_the_last_five_costs_choosing_one_and_typing(logged_in, as_admin, db, co
     admin = unescape(as_admin.get("/reports/ebay/monthly", params={"month": MONTH.strftime("%Y-%m")}).text)
     assert f'id="costs-{rug.id}"' not in admin and "disabled" in admin.split(f'name="cost-{rug.id}"')[1].split(">")[0]
     assert as_admin.post("/reports/ebay/monthly/cost", data={"month": MONTH.strftime("%Y-%m"), "product_id": rug.id,
-                                                             "entry": f"cost:{third.id}"}).status_code == 403
+                                                             "entry": "landed:SH-2026-004"}).status_code == 403
 
 
 # ---------------------------------------------------------------- costs count from the day the stock arrived
 
 
-def fake_cost(rug, number, total, status, arrived):
+LEG_LABELS = {"booked": "Booked", "in_transit": "In transit", "delivered": "Delivered", "received": "Received"}
+
+
+def fake_cost(rug, number, total, status, arrived, inc=None, day=None):
+    """A Private UK landed cost (GBP) of a shipment whose destination has `status`."""
     when = datetime.combine(arrived, datetime.min.time(), tzinfo=UTC).replace(hour=12) if arrived else None
-    return SimpleNamespace(leg=SimpleNamespace(destination="private_uk", status=status, delivered_at=when, received_at=when),
-                           total=D(total), total_inc_vat=D(total), unit_vat=0, day=MONTH - timedelta(days=40), currency="GBP",
+    return SimpleNamespace(leg=SimpleNamespace(destination="private_uk", status=status, status_label=LEG_LABELS.get(status, status),
+                                               delivered_at=when, received_at=when),
+                           total=D(total), total_inc_vat=D(inc or total), unit_vat=0, day=day or MONTH - timedelta(days=40), currency="GBP",
                            sku=SimpleNamespace(master_variant_id=rug.id), shipment=SimpleNamespace(shipment_number=number),
                            breakdown_key=number, order=SimpleNamespace(po_number="PO-2026-00" + number[-1]))
 
@@ -195,7 +202,8 @@ def test_a_shipments_cost_counts_from_the_day_its_stock_arrived(logged_in, db, c
              fake_cost(rug, "SH-2026-002", "9.00", "in_transit", None),                   # on its way: never
              fake_cost(rug, "SH-2026-003", "4.00", "delivered", DAY + timedelta(days=5))]  # arrived after the first sale
     monkeypatch.setattr(landed_cost, "all_costs", lambda db: costs)
-    assert [e.reference for e in er.landed_entries(db)[rug.id]] == ["PO-2026-001 · SH-2026-001", "PO-2026-003 · SH-2026-003"]
+    assert [e.reference for e in er.landed_entries(db)[rug.id]] == ["PO-2026-001 · SH-2026-001 · Private UK",
+                                                                     "PO-2026-003 · SH-2026-003 · Private UK"]
     [row] = er.monthly(db, MONTH).rows
     assert row.cost_source == "landed" and row.total.product_cost == D("3.00") * 2 + D("4.00") * 3
     sources = list(row.landed_sources)
@@ -344,3 +352,57 @@ def test_saved_reports_stay_frozen(logged_in, as_admin, db, configured):
     db.expire_all()
     assert db.scalars(select(EbaySavedReport)).all() == []
     assert any("Deleted saved report “Month end final”" in e.detail for e in db.scalars(select(EbayReportLog)))
+
+
+def test_no_cost_until_the_stock_arrives_but_the_list_shows_it_with_its_status(logged_in, db, configured, monkeypatch):
+    a = account(db)
+    cover(a)
+    rug = product(db, "RUG-ALL", weight="0.5")
+    linked_listing(db, a, "811", "RUG-ALL", rug)
+    sale(db, a, "811", "RUG-ALL", 2, "20.00", 1)
+    rate(logged_in, max_weight_kg="")
+    ddp = fake_cost(rug, "SH-2026-004", "5.68", "", None, inc="6.82")  # a DDP delivery not received yet
+    ddp.shipment, ddp.order.status, ddp.order.status_label, ddp.order.activity = None, "ready_for_shipment", "Ready for shipment", []
+    costs = [ddp]
+    monkeypatch.setattr(landed_cost, "all_costs", lambda db: costs)
+    [row] = er.monthly(db, MONTH).rows
+    assert row.unit_cost is None and row.missing_cost  # the box stays empty until the stock arrives
+    html = page(logged_in)
+    assert 'value=""' in html.split(f'name="cost-{rug.id}"')[1][:200]
+    menu = html.split(f'id="costs-{rug.id}"')[1].split("</div>")[0]
+    assert menu.count("data-cost-option") == 1 and "data-option-status>Ready for shipment<" in menu and "(DDP)" in menu
+    # Received: its cost is used, and the list says Received.
+    ddp.leg.received_at = datetime.combine(MONTH, datetime.min.time(), tzinfo=UTC)
+    assert er.monthly(db, MONTH).rows[0].unit_cost == D("6.82")
+    assert "data-option-status>Received<" in page(logged_in).split(f'id="costs-{rug.id}"')[1].split("</div>")[0]
+
+
+def test_vat_is_shared_by_value_and_the_note_shows_the_vat_in_the_cost_used(logged_in, db, configured):
+    from app.models import PurchaseOrderLine
+    from .test_orders import add_supplier, make_order
+    from .test_vat_costs import local_sku
+    cheap, dear = product(db, "VAT-CHEAP"), product(db, "VAT-DEAR")
+    order_ = make_order(db, add_supplier(db, name="UK supplier", country="United Kingdom"), local_sku(db, cheap), 100)
+    order_.lines[0].unit_price = D("1.00")
+    order_.lines.append(PurchaseOrderLine(position=1, sku_id=local_sku(db, dear).id, units=100, unit_price=D("4.00"),
+                                          product_name="Dear", colour="Natural", size="Standard", material="Felt"))
+    order_.vat_enabled, order_.vat_type, order_.vat_value, order_.currency = True, "percent", D("20"), "GBP"
+    db.commit()
+    db.expire_all()
+    # £500 goods, VAT £100: 20% of each product's own price, not the same per unit.
+    from app.models import PurchaseOrder
+    c = landed_cost.Cost(None, None, db.get(PurchaseOrder, order_.id), None, 100)
+    c.inventory_cost = D("100")  # the cheap line
+    landed_cost._share_order_charges(c, db.get(PurchaseOrder, order_.id), D("0"), 100, 200)
+    d = landed_cost.Cost(None, None, db.get(PurchaseOrder, order_.id), None, 100)
+    d.inventory_cost = D("400")
+    landed_cost._share_order_charges(d, db.get(PurchaseOrder, order_.id), D("0"), 100, 200)
+    assert (c.vat, d.vat) == (D("20"), D("80"))  # by units it would be £50 each
+    # The note under the box: the VAT in the cost used (an older batch without VAT says so).
+    a, rug = shop(logged_in, db)  # £5.00 typed, no VAT order then
+    order_with_vat(db, rug)  # its latest order has 20% VAT
+    note = page(logged_in).split(f'name="cost-{rug.id}"')[1].split("</td>")[0]
+    assert "no VAT paid" in note and "incl. VAT 20%" not in note
+    save(logged_in, {rug.id: "6.00"}, vat="inc")
+    assert "incl. VAT 20%" in page(logged_in).split(f'name="cost-{rug.id}"')[1].split("</td>")[0]
+    assert "data-cost-vat" not in page(logged_in, vat="ex").split(f'name="cost-{rug.id}"')[1].split("</td>")[0]

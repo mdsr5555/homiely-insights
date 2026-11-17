@@ -324,9 +324,22 @@ class CostEntry:
     inc: Decimal
     source: str  # e.g. "Private UK landed cost, PO-2026-003 · SH-2026-004, arrived 03/10/2026: USD 6.45 at 0.7954 (ECB 02/10/2026)"
     reference: str = ""  # the PO / shipment, short
+    arrived: bool = True  # False: its stock hasn't arrived yet (day: its shipment's or order's date)
+    destination: str = "private_uk"  # landed costs: where the stock went
+    status: str = ""  # landed costs: the shipment destination's status (Booked … Received); DDP: Received, else the order's
 
     def value(self, vat: str) -> Decimal:
         return self.inc if vat == "inc" else self.ex
+
+    @property
+    def vat_percent(self) -> Decimal:
+        """The VAT in it, in % (0: none paid)."""
+        return ((self.inc / self.ex - 1) * 100).quantize(Decimal("1")) if self.ex else ZERO
+
+    @property
+    def when(self) -> str:
+        """For the pop-up: the date it counts from (arrived), else its shipment's date."""
+        return f"{self.day:%d/%m/%Y}"
 
 
 def product_cost_entries(db, vat_rates: dict | None = None) -> dict[int, list[CostEntry]]:
@@ -389,29 +402,44 @@ def cost_on(landed: list, saved: list, day: date):
     return None
 
 
-def landed_entries(db) -> dict[int, list[CostEntry]]:
-    """Master product -> its Private UK landed costs in GBP, oldest first, each from the day its
-    stock arrived (stock still in production or on its way isn't there to sell, so isn't listed).
-    Converted at the ECB rate on the shipment's date; one without a rate yet is left out."""
+DESTINATION_NAMES = {"private_uk": "Private UK", "amazon_uk": "Amazon UK", "amazon_fr": "Amazon FR"}
+
+
+def all_landed_entries(db) -> dict[int, list[CostEntry]]:
+    """Master product -> every landed cost it has (any destination, arrived or not), in GBP,
+    oldest first: an arrived one from the day its stock arrived, else from its shipment's (DDP:
+    dispatch or order) date. Converted at the ECB rate on the shipment's date; a cost still
+    missing an input, or without a rate yet, is left out."""
     from app.services import landed_cost
     rates = landed_cost.Rates.load(db, currencies=("USD", "CNY"))
     found: dict[int, list[CostEntry]] = defaultdict(list)
     for c in landed_cost.all_costs(db):
-        if c.leg.destination != "private_uk" or c.total is None or c.day is None or not c.sku.master_variant_id:
+        if c.total is None or c.day is None or not c.sku.master_variant_id:
             continue
         arrived = landed_cost.arrival(c)
-        if arrived is None:
-            continue
         ex, how = landed_cost.to_gbp(rates, c)
         inc, how_inc = landed_cost.to_gbp(rates, c, include_vat=True)
         if ex is None or inc is None:
             continue
-        reference = f"{c.order.po_number} · {c.shipment.shipment_number}" if c.shipment is not None else f"{c.order.po_number} (DDP)"
-        source = f"Private UK landed cost, {reference}, arrived {arrived:%d/%m/%Y}: {how}" + (f"; {how_inc}" if inc != ex else "")
-        found[c.sku.master_variant_id].append(CostEntry(f"landed:{c.breakdown_key}", arrived, ex, inc, source, reference))
+        where = DESTINATION_NAMES.get(c.leg.destination, c.leg.destination)
+        reference = (f"{c.order.po_number} · {c.shipment.shipment_number}" if c.shipment is not None else f"{c.order.po_number} (DDP)")
+        reference += f" · {where}"
+        status = c.leg.status_label if c.shipment is not None else ("Received" if c.leg.received_at else c.order.status_label)
+        when = f"arrived {arrived:%d/%m/%Y}" if arrived else f"{status}, shipped {c.day:%d/%m/%Y}"
+        source = f"{where} landed cost, {reference.rsplit(' · ', 1)[0]}, {when}: {how}" + (f"; {how_inc}" if inc != ex else "")
+        found[c.sku.master_variant_id].append(CostEntry(f"landed:{c.breakdown_key}", arrived or c.day, ex, inc, source, reference,
+                                                        arrived is not None, c.leg.destination, status))
     for entries in found.values():
         entries.sort(key=lambda e: (e.day, e.key))
     return found
+
+
+def landed_entries(db, everything: dict | None = None) -> dict[int, list[CostEntry]]:
+    """Master product -> its Private UK landed costs whose stock has arrived, oldest first, each
+    from the day it arrived: what a sale's default cost comes from (stock still in production or
+    on its way isn't there to sell)."""
+    everything = all_landed_entries(db) if everything is None else everything
+    return {k: v for k, v in ((k, [e for e in v if e.arrived and e.destination == "private_uk"]) for k, v in everything.items()) if v}
 
 
 def landed_private_uk(db, include_vat: bool = False) -> dict[int, list[tuple[date, Decimal, str]]]:
@@ -420,9 +448,11 @@ def landed_private_uk(db, include_vat: bool = False) -> dict[int, list[tuple[dat
     return {k: [(e.day, e.inc if include_vat else e.ex, e.source) for e in v] for k, v in landed_entries(db).items()}
 
 
-def last_costs(landed: list, saved: list, limit: int = 5) -> list[CostEntry]:
-    """A product's most recent costs (landed and Reports -> Product costs), newest first."""
-    return sorted([*landed, *saved], key=lambda e: (e.day, e.key), reverse=True)[:limit]
+def last_costs(entries: list, limit: int = 5) -> list[CostEntry]:
+    """A product's most recent Private UK landed costs (arrived or not, each with its shipment's
+    status), newest first: the pop-up under the product cost box."""
+    mine = [e for e in entries if e.destination == "private_uk"]
+    return sorted(mine, key=lambda e: (e.day, e.key), reverse=True)[:limit]
 
 
 # ---------------------------------------------------------------- a month's choices
@@ -454,7 +484,7 @@ def choose_cost(db, product: ProductVariant, month: date, vat: str, user, entry_
     from app.services import landed_cost
     vat = "ex" if vat == "ex" else "inc"
     if entry_key:
-        landed = landed_entries(db).get(product.id, [])
+        landed = all_landed_entries(db).get(product.id, [])
         saved = product_cost_entries(db, landed_cost.product_vat_rates(db)).get(product.id, [])
         entry = next((e for e in [*landed, *saved] if e.key == entry_key), None)
         if entry is None:
@@ -566,6 +596,8 @@ class SkuRow:
     landed_sources: dict = field(default_factory=dict)  # description -> units
     landed_units: int = 0
     landed_total: Decimal = ZERO
+    landed_ex: Decimal = ZERO  # the same landed costs excl. and incl. VAT (the VAT really in them)
+    landed_inc: Decimal = ZERO
     fee_sources: dict = field(default_factory=lambda: {"actual": 0, "percent": 0})  # units
     percent_versions: set = field(default_factory=set)
     # Postage, worked out per order (_postage): the rates used (label -> units), each order's share.
@@ -609,6 +641,20 @@ class SkuRow:
     @property
     def complete(self) -> bool:
         return not self.missing_cost and not self.missing_postage
+
+    @property
+    def cost_vat_percent(self) -> Decimal | None:
+        """The VAT in the product cost used, in % (None: no cost; 0: none paid). The note under
+        the box shows this, not the latest order's rate (an older batch may have had no VAT)."""
+        if self.cost_choice is not None:
+            ex, inc = Decimal(self.cost_choice.unit_cost_ex), Decimal(self.cost_choice.unit_cost_inc)
+        elif self.cost_source == "entered":
+            return (self.vat_rate * 100).quantize(Decimal("1")) if self.vat_rate else ZERO
+        elif self.landed_units:
+            ex, inc = self.landed_ex, self.landed_inc
+        else:
+            return None
+        return ((inc / ex - 1) * 100).quantize(Decimal("1")) if ex else ZERO
 
     @property
     def cost_prefill(self) -> Decimal | None:
@@ -886,7 +932,8 @@ def monthly(db, month: date, vat: str = "inc", costs: dict | None = None, sort: 
     # Product costs follow the VAT toggle: with VAT, the VAT paid to the supplier is in them (landed
     # costs their own; costs kept excluding VAT get the rate of the product's latest order).
     vat_rates = vat_rates_for(db, vat)
-    landed = landed_entries(db)  # each from the day its stock arrived, excl. and incl. VAT
+    everything = all_landed_entries(db)
+    landed = landed_entries(db, everything)  # Private UK, each from the day its stock arrived, excl. and incl. VAT
     saved_costs = product_cost_entries(db, landed_cost.product_vat_rates(db))
     products = {p.id: p for p in db.scalars(select(ProductVariant).where(ProductVariant.id.in_(set(links.values()) or [-1])))}
     fee_rows = {(f.account_id, f.order_ref, f.line_ref): f for f in db.scalars(
@@ -928,6 +975,8 @@ def monthly(db, month: date, vat: str = "inc", costs: dict | None = None, sort: 
         # The cost of the stock there on the sale's date (VAT mode applied).
         found = cost_on(landed.get(product_id, []), saved_costs.get(product_id, []), day)
         if found:
+            row.landed_ex += found.ex * units
+            row.landed_inc += found.inc * units
             sale.unit_cost = found.value(vat)
             row.landed_units += units
             row.landed_total += sale.unit_cost * units
@@ -975,7 +1024,7 @@ def monthly(db, month: date, vat: str = "inc", costs: dict | None = None, sort: 
     for row in rows.values():
         pid = row.product.id
         row.vat_rate = vat_rates.get(pid)  # the cost box is incl. this VAT (VAT included)
-        row.cost_entries = last_costs(landed.get(pid, []), saved_costs.get(pid, []))
+        row.cost_entries = last_costs(everything.get(pid, []))
         if pid in costs or (pid not in chosen and pid in legacy):  # kept excluding VAT
             typed = costs[pid] if pid in costs else legacy[pid]
             row.unit_cost = cents(typed * (1 + row.vat_rate)) if row.vat_rate else typed
