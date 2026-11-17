@@ -17,7 +17,7 @@
 
 {% set tab_info %}The landed cost of one unit of each SKU at each destination, worked out from its order and shipment: inventory, commissions, supplier → forwarder and forwarder → destination shipping, miscellaneous charges and the card processing fee ({{ card_fee|plain }}%, suppliers outside the UK only). USD on the left, GBP on the right: "paid in" marks the order's own currency, the other is converted at today's ECB rate. DDP orders: delivery is in the supplier's price, so no shipping. Excluding VAT: the Breakdown shows any VAT paid to the supplier and the cost including it. Read-only: it follows the orders and shipments.{% if rate %} Today's rate: {{ rate_text() }}, display only.{% else %} No ECB rate from the last week yet: only the order's own currency is shown.{% endif %}{% endset %}
 {% include "_products_header.html" %}
-
+<p class="mb-3 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm" data-ex-vat-note><strong class="font-semibold">All prices are excluding VAT.</strong> <span class="text-slate-600">VAT, where paid, is shown in the Breakdown.</span></p>
 
 <form method="get" data-auto-filters class="grid gap-2 sm:grid-cols-[minmax(0,1fr)_14rem] mb-2" data-cost-filters>
   <input type="search" name="q" value="{{ v.q }}" placeholder="Search SKU or title" aria-label="Search SKU or title" class="{{ input }}">
