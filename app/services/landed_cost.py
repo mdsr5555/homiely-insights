@@ -412,11 +412,14 @@ def _order_charges(order: PurchaseOrder) -> tuple[Decimal | None, Decimal]:
 
 
 def _share_order_charges(c: Cost, order: PurchaseOrder, manufacturer_misc: Decimal, units: int, order_units: int) -> None:
-    """This row's share (by units) of the order's manufacturer misc, misc charges and VAT."""
+    """This row's share of the order's manufacturer misc and misc charges (by units), and of its
+    VAT by value: VAT is charged on each line's price, so a dearer product carries more of it."""
     share = Decimal(units) / order_units if order_units else ZERO
     c.manufacturer_misc = manufacturer_misc * share
     c.order_misc = Decimal(order.misc_amount or 0) * share
-    c.vat = Decimal(order.vat_amount or 0) * share
+    goods = order.goods_total
+    by_value = c.inventory_cost / goods if c.inventory_cost is not None and goods else share
+    c.vat = Decimal(order.vat_amount or 0) * by_value
 
 
 @dataclass
