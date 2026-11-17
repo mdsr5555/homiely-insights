@@ -6,6 +6,7 @@ and admins can also cancel a shipment; only super admins can delete one. Every A
 destination needs its FBA shipment ID to be saved. The order's Asana task hears about each
 shipment created, changed or received.
 """
+import json
 import re
 import secrets
 from datetime import date
@@ -31,6 +32,7 @@ from app.models import (
     PurchaseOrder,
     PurchaseOrderLine,
     Shipment,
+    ShipmentDraft,
     ShipmentLeg,
     ShipmentLine,
     ShipmentTracking,
@@ -964,13 +966,20 @@ def shipments_page(
         stmt = stmt.where(
             Shipment.status != "cancelled", Shipment.legs.any(ShipmentLeg.status.in_(TRANSIT_STATUSES))
         )
-    shipments = db.scalars(stmt).all()
+    shipments = db.scalars(stmt).all() if status != "draft" else []
+    # Drafts (Save for later): listed first with a Draft badge; they count nowhere.
+    drafts = []
+    if status in ("", "draft") and not sku and master_product_id is None and not open and not destination:
+        drafts = db.scalars(select(ShipmentDraft).options(selectinload(ShipmentDraft.order)).order_by(ShipmentDraft.updated_at.desc(), ShipmentDraft.id.desc())).all()
+        if q.strip():
+            drafts = [d for d in drafts if d.order and q.strip().casefold() in d.order.po_number.casefold()]
     today = local_today()
     return templates.TemplateResponse(
         request,
         "shipments.html",
         {
             "shipments": shipments,
+            "drafts": drafts,
             "arrivals": {s.id: arrival_note(s.eta, today) for s in shipments},
             "q": q,
             "destination": destination,
@@ -978,7 +987,7 @@ def shipments_page(
             "sku": sku,
             "open": open,
             "destinations": SHIPMENT_DESTINATIONS,
-            "statuses": SHIPMENT_STATUSES,
+            "statuses": {**SHIPMENT_STATUSES, "draft": "Draft"},
         },
     )
 
@@ -1011,7 +1020,13 @@ def create_shipment(
     user: User = Depends(require("shipments.create")),
 ):
     header, raw_legs = read_post(form)
+    header["draft_id"] = _one(form, "draft_id")  # a draft being finished (removed once created)
     token = _one(form, "form_token")
+    if _one(form, "_action") == "draft":  # Save for later: kept as posted, nothing checked or counted
+        if (again := idempotency.claim(db, token, user, "shipment:draft")) is not None:
+            flash(request, idempotency.REPEAT_MESSAGE)
+            return RedirectResponse(again, status_code=303)
+        return _save_draft(request, db, form, header, raw_legs, token, user)
     if (again := idempotency.claim(db, token, user, "shipment:new")) is not None:
         flash(request, idempotency.REPEAT_MESSAGE)
         return RedirectResponse(again, status_code=303)
@@ -1023,6 +1038,8 @@ def create_shipment(
         return _form_page(request, db, None, header, raw_legs, str(exc))
     db.add(shipment)
     db.flush()
+    if header["draft_id"].isdigit() and (draft := db.get(ShipmentDraft, int(header["draft_id"]))) is not None:
+        db.delete(draft)  # created for real: the draft has done its job
     sync_order_shipped(order)
     legs = ", ".join(f"{leg.destination_label} ({leg.total_units:,} units)" for leg in shipment.legs)
     log(order, "shipment", f"Shipment {shipment.shipment_number} created: {legs}", user, shipment=shipment)
@@ -1037,6 +1054,55 @@ def create_shipment(
     _done(request, message, warning)
     idempotency.done(db, token, f"/shipments/{shipment.id}")
     return RedirectResponse(f"/shipments/{shipment.id}", status_code=303)
+
+
+# ---------------------------------------------------------------- drafts (Save for later)
+
+MAX_DRAFT = 500_000  # characters of saved form
+
+
+def _save_draft(request, db, form, header, raw_legs, token, user):
+    """The new shipment form saved as it is (incomplete fields allowed): a ShipmentDraft, which
+    counts nowhere. Opened again from the Shipments list; Create shipment checks everything."""
+    kept = {key: values for key, values in form.items() if key not in ("form_token", "_action", "draft_id")}
+    text = json.dumps(kept)
+    if len(text) > MAX_DRAFT:
+        db.rollback()
+        return _form_page(request, db, None, header, raw_legs, "The draft is too large to save.")
+    order_id = header.get("order_id", "")
+    order_id = int(order_id) if order_id.isdigit() and db.get(PurchaseOrder, int(order_id)) else None
+    draft = db.get(ShipmentDraft, int(header["draft_id"])) if header["draft_id"].isdigit() else None
+    if draft is None:
+        draft = ShipmentDraft(created_by=user.id)
+    draft.order_id, draft.form, draft.saved_by_name = order_id, text, user.name or user.email
+    db.add(draft)
+    db.flush()
+    idempotency.done(db, token, "/shipments")
+    flash(request, "Saved for later as a draft. It doesn't count anywhere until you create the shipment.")
+    return RedirectResponse("/shipments", status_code=303)
+
+
+def _get_draft(db: Session, draft_id: int) -> ShipmentDraft:
+    draft = db.get(ShipmentDraft, draft_id)
+    if draft is None:
+        raise HTTPException(status_code=404, detail="Draft not found")
+    return draft
+
+
+@router.get("/drafts/{draft_id}")
+def open_draft(draft_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("shipments.create"))):
+    """A draft back in the new shipment form, as it was saved."""
+    draft = _get_draft(db, draft_id)
+    header, raw_legs = read_post(draft.fields)
+    header["draft_id"] = str(draft.id)
+    return _form_page(request, db, None, header, raw_legs)
+
+
+@router.post("/drafts/{draft_id}/delete")
+def delete_draft(draft_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require("shipments.create"))):
+    db.delete(_get_draft(db, draft_id))
+    flash(request, "Draft deleted.")
+    return RedirectResponse("/shipments", status_code=303)
 
 
 @router.get("/fba-lookup")

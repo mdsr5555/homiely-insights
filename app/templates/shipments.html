@@ -52,6 +52,25 @@
 {% endif %}
 
 <div id="shipment-list">
+  {% if drafts %}
+  {# Saved for later: not shipments yet, so they count nowhere (Transit, the order's units, stock…). #}
+  <ul class="grid gap-3 mb-3" data-drafts>
+    {% for d in drafts %}
+    <li class="rounded-xl bg-white border border-dashed border-slate-300 p-3 sm:p-4 flex flex-wrap items-center gap-x-3 gap-y-2" data-draft="{{ d.id }}">
+      <span class="rounded-full bg-slate-200 text-slate-700 text-xs font-medium px-2 py-0.5" data-draft-badge>Draft</span>
+      <span class="text-sm font-mono">{{ d.order.po_number if d.order else 'No order chosen' }}</span>
+      <span class="text-xs text-slate-500">Saved {{ d.updated_at|ukdate }}{% if d.saved_by_name %} by {{ d.saved_by_name }}{% endif %}</span>
+      {% if can(me, 'shipments.create') %}
+      <span class="ml-auto flex items-center gap-3 text-sm">
+        <a href="/shipments/drafts/{{ d.id }}" class="text-emerald-800 underline">Open</a>
+        <form method="post" action="/shipments/drafts/{{ d.id }}/delete" onsubmit="return confirm('Delete this draft? This can't be undone.')">
+          <button class="text-red-700 underline">Delete</button></form>
+      </span>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
   {% if shipments %}
   <ul class="grid gap-3">
     {% for s in shipments %}
@@ -93,7 +112,7 @@
     </li>
     {% endfor %}
   </ul>
-  {% else %}
+  {% elif not drafts %}
   <div class="rounded-xl bg-white border border-slate-200 p-6 text-center text-slate-500">
     {% if q or destination or status or sku or open %}No shipments match. <a href="/shipments" class="text-emerald-700 underline">Show all shipments</a>
     {% elif editor %}No shipments yet. <a href="/shipments/new" class="text-emerald-700 underline">Create the first one</a>, or use <strong class="font-medium">Create shipment</strong> on an order.
