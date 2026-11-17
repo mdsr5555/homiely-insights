@@ -226,6 +226,17 @@ def units_between(session: Session, sku_ids: Sequence[int], first: date, last: d
     return totals
 
 
+def units_by_sku(session: Session, marketplace: str, first: date, last: date) -> dict[int, int]:
+    """sku_id -> Amazon units sold in one marketplace from `first` to `last` (both included), every
+    SKU that sold there (archived ones left out): e.g. the Overview's Amazon France best sellers."""
+    return {sku_id: int(units or 0) for sku_id, units in session.execute(
+        select(DailySales.sku_id, func.sum(DailySales.units))
+        .join(Sku, Sku.id == DailySales.sku_id)
+        .where(DailySales.marketplace == marketplace, DailySales.channel == "amazon", Sku.archived.is_(False),
+               DailySales.date >= first, DailySales.date <= last)
+        .group_by(DailySales.sku_id))}
+
+
 def daily_series(
     session: Session, sku_ids: Sequence[int], first: date, last: date, metric: str = "units"
 ) -> list[tuple[date, float]]:

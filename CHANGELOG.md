@@ -20,8 +20,8 @@ reports removed).
   total, deposit and balance, the agreements, landed cost and Asana (the submit comment lists
   sample cost, VAT and misc charges; an edit that changes the order total comments the new total,
   deposit and balance).
-- **Overview: best sellers for Amazon UK and eBay** side by side (top 5 by units, last 30 days,
-  with pictures; stacked on phones).
+- **Overview: best sellers** for Amazon UK, Amazon France and eBay in one card, three columns
+  (top 5 by units, last 30 days, with pictures and a bar against the best seller; stacked on phones).
 - **eBay monthly report:**
   - **Sorting:** a sort control (sales, units, profit each way, product group); the Units,
     Revenue and Net headers sort too. Price rows stay under their product.
@@ -39,7 +39,8 @@ reports removed).
   - **Use last month's postage** (with confirmation, logged).
   - **Old saved reports removed** (migration 0074): reports saved before this release held typed
     product costs that overrode the landed cost, often an excl.-VAT cost typed with Including VAT on.
-  - **Save report:** a named, frozen snapshot that never changes the table. Saved reports open read-only, download as
+  - **Save report:** a named, frozen snapshot that never changes the table. Saved reports open read-only
+    laid out like the Monthly report (as wide, the same columns and figures). Saved reports open read-only, download as
     Excel / CSV, and super admins can delete them.
 - **Product cost tab:** "All prices are excluding VAT." at the top.
 - **Stock:** sort by product group.
