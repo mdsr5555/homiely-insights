@@ -487,8 +487,44 @@ def test_a_saved_reports_header_has_the_periods_totals(logged_in, db, configured
     for key, label in (("sales", "Total sales"), ("refunds", "Refunds"), ("ebay_costs", "eBay costs"), ("postage", "Postage"),
                        ("product_cost", "Product cost"), ("net", "Net profit"), ("margin", "Net margin")):
         assert f'data-header="{key}"' in head and label in head, key
-    assert f"£{er.cents(t.revenue):,.2f}" in head and "£24.00" in head and "2 units refunded" in head
+    assert f"£{er.cents(t.revenue):,.2f}" in head and "£24.00" in head and "(2 units)" in head
     assert f"01/{MONTH:%m/%Y} – {last:%d/%m/%Y}" in head
     # The current month: up to today.
     first, until = er.period_of(er.month_start(date.today()))
     assert first == er.month_start(date.today()) and until == date.today()
+
+
+def test_the_headers_refunds_match_ebays_and_other_refunds_come_off_the_net(logged_in, db, configured):
+    """Refunds: eBay's own total for the month (as the eBay money summary), the part on master
+    products' orders, the items already out of the sales, and the rest (partial refunds, refunds
+    on earlier orders) taken off the net profit; refunds not tied to an order aren't."""
+    from app.ebay_models import EbayFinanceTransaction, EbayOrderLine
+    a, rug = shop(logged_in, db)
+    sale(db, a, "111", "RUG-GR", 4, "12.00", 8)
+    line = db.scalar(select(EbayOrderLine).where(EbayOrderLine.line_id == "L-111-8"))
+    line.refunded, line.net = 2, 2  # 2 items refunded: £24.00 already out of the sales
+    linked_listing(db, a, "999", "UNLINKED", None)
+    sale(db, a, "999", "UNLINKED", 1, "30.00", 9)  # a listing not linked to a master product
+    when = datetime.combine(DAY, datetime.min.time(), tzinfo=UTC)
+    for ref, order, amount in [("R1", "O-111-8", "-24.00"),   # the items refunded above
+                               ("R2", "O-111-1", "-5.00"),    # a partial refund (no item back)
+                               ("R3", "O-999-9", "-30.00"),   # the unlinked listing's
+                               ("R4", None, "-8.00")]:        # not tied to an order yet
+        db.add(EbayFinanceTransaction(account_id=a.id, transaction_ref=ref, transaction_type="REFUND", transaction_date=when,
+                                      amount=D(amount), order_ref=order))
+    db.commit()
+    report = er.monthly(db, MONTH)
+    assert (report.ebay_refunds, report.master_refunds, report.refunds) == (D("67.00"), D("29.00"), D("24.00"))
+    assert (report.other_refunds, report.unmatched_refunds, report.unmatched_count) == (D("5.00"), D("8.00"), 1)
+    summary = {f.key: f.amount for f in er.finance_summary(db, MONTH, "inc").figures}
+    assert summary["refunds"] == report.ebay_refunds  # the same as the eBay money summary
+    logged_in.post("/reports/ebay/monthly/save", data={"month": MONTH.strftime("%Y-%m"), "vat": "inc", "name": "Refunds"})
+    record = db.scalar(select(EbaySavedReport))
+    header = er.saved_header(record)
+    assert header["net_after"] == er.cents(report.totals.net - D("5.00"))
+    head = unescape(logged_in.get(f"/reports/ebay/saved/{record.id}").text).split("data-saved-header")[1].split("</section>")[0]
+    refunds = head.split('data-header="refunds"')[1].split("</div>")[0]
+    assert "Refunds (whole eBay account)" in refunds and "£67.00" in refunds and "master products £29.00" in refunds
+    net = head.split('data-header="net"')[1].split("</div>")[0]
+    assert f"£{er.cents(report.totals.net - D('5.00')):,.2f}" in net and "after £5.00 other refunds" in net
+    assert "£8.00 (1 refund) wasn't tied to an order" in head

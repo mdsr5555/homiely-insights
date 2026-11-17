@@ -34,14 +34,18 @@
     {% if h.skus is not none %}<span class="text-xs text-slate-500">{{ h.complete }} of {{ h.skus }} SKUs with every cost{% if h.left_out %}: {{ money(h.left_out) }} of sales from the others left out{% endif %}</span>{% endif %}
   </div>
   <dl class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
+    {% set refunds_known = h.ebay_refunds is defined and h.ebay_refunds is not none %}
+    {% set net = h.net_after if refunds_known else h.net %}
+    {% set margin = h.margin_after if refunds_known else h.margin %}
     {% for key, label, value, sub, tone in [
         ('sales', 'Total sales', h.sales, (h.units|num ~ ' units') if h.units is not none else '', ''),
-        ('refunds', 'Refunds', h.refunds, (h.refunded_units|num ~ ' units refunded') if h.refunded_units else '', ''),
+        ('refunds', 'Refunds (whole eBay account)' if refunds_known else 'Refunds', h.ebay_refunds if refunds_known else h.refunds,
+         ('master products ' ~ money(h.master_refunds)) if refunds_known else ((h.refunded_units|num ~ ' units refunded') if h.refunded_units else ''), ''),
         ('ebay_costs', 'eBay costs', h.ebay_costs, ('fees ' ~ money(h.fees) ~ ' · ads ' ~ money(h.ads)) if h.fees is not none else '', ''),
         ('postage', 'Postage', h.postage, '', ''),
         ('product_cost', 'Product cost', h.product_cost, '', ''),
-        ('net', 'Net profit', h.net, '', 'net'),
-        ('margin', 'Net margin', h.margin, 'of sales', 'margin')] %}
+        ('net', 'Net profit', net, ('after ' ~ money(h.other_refunds) ~ ' other refunds') if refunds_known and h.other_refunds else '', 'net'),
+        ('margin', 'Net margin', margin, 'of sales', 'margin')] %}
     <div class="rounded-lg {{ 'bg-emerald-50' if key == 'net' else 'bg-slate-50' }} px-3 py-2 min-w-0" data-header="{{ key }}">
       <dt class="text-xs text-slate-500">{{ label }}</dt>
       <dd class="text-xl font-semibold tabular-nums truncate">{% if value is none %}–{% elif tone == 'net' %}{{ signed(value) }}{% elif tone == 'margin' %}{{ signed(value, 'percent') }}{% else %}{{ money(value) }}{% endif %}</dd>
@@ -49,7 +53,12 @@
     </div>
     {% endfor %}
   </dl>
-  <p class="mt-2 text-[11px] text-slate-500">Net profit = sales − eBay costs − postage − product cost (refunded units are already out of the sales). Figures as they were when it was saved.</p>
+  <div class="mt-2 text-[11px] text-slate-500 grid gap-0.5" data-refund-note>
+    {% if refunds_known %}
+    <p>Refunds: eBay's refunds booked in {{ record.month.strftime('%B %Y') }} (the eBay money summary's figure), {{ money(h.master_refunds) }} of them on master products' orders. {{ money(h.refunds) }} of those were items refunded on this month's orders, already out of the sales ({{ h.refunded_units|num }} unit{{ 's' if h.refunded_units != 1 }}); the other {{ money(h.other_refunds) }} (partial refunds, refunds on earlier orders) is taken off the net profit.{% if h.unmatched_count %} {{ money(h.unmatched_refunds) }} ({{ h.unmatched_count }} refund{{ 's' if h.unmatched_count != 1 }}) wasn't tied to an order when it was saved, so it isn't taken off.{% endif %}</p>
+    <p>Net profit = sales − eBay costs − postage − product cost − other refunds. Figures as they were when it was saved.</p>
+    {% else %}<p>Net profit = sales − eBay costs − postage − product cost (refunded items are already out of the sales). Figures as they were when it was saved.</p>{% endif %}
+  </div>
 </section>
 <p class="text-xs text-slate-500 mb-3">{{ 'Prices, fees, ads and postage include' if record.vat == 'inc' else 'Prices, fees, ads and postage exclude' }} UK VAT. Per item: product cost, eBay fee, ad, cost and profit; totals: ad spend, revenue, total cost and net. Postage: the product's total, and each price row's postage per order. Products missing a cost or postage aren't in the totals.</p>
 

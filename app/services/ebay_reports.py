@@ -742,8 +742,21 @@ class Report:
     ads: object = None  # ebay_ads.AdMonth: eBay's Promoted Listings data for the month
     ad_factor: Decimal = Decimal("1")  # eBay's ad fees exclude VAT: x 1.2 including VAT
     ads_scope: bool = True  # every eBay account allows the Marketing API
-    refunds: Decimal = ZERO  # refunded to buyers on the month's sales of master products (VAT mode applied)
+    refunds: Decimal = ZERO  # items refunded on the month's orders of master products: already out of the sales
     refunded_units: int = 0
+    # eBay's refunds booked in the month (Finances API, VAT mode applied): all of them, the part on
+    # master products' orders (an order with other items too: by the linked items' value), and the
+    # refunds not tied to an order yet (taken off nothing).
+    ebay_refunds: Decimal = ZERO
+    master_refunds: Decimal = ZERO
+    unmatched_refunds: Decimal = ZERO
+    unmatched_count: int = 0
+
+    @property
+    def other_refunds(self) -> Decimal:
+        """Refunds on master products not already out of the sales (partial refunds, refunds on
+        earlier months' orders): taken off the net profit in a saved report's header."""
+        return max(ZERO, self.master_refunds - self.refunds)
 
     @property
     def complete_rows(self) -> list[SkuRow]:
@@ -898,6 +911,10 @@ def summary_header(report: Report, today: date | None = None) -> dict:
     plain = lambda v: str(cents(v))  # noqa: E731
     return {"first": first.isoformat(), "last": last.isoformat(), "sales": plain(t.revenue), "units": t.units,
             "refunds": plain(report.refunds), "refunded_units": report.refunded_units,
+            "ebay_refunds": plain(report.ebay_refunds), "master_refunds": plain(report.master_refunds),
+            "other_refunds": plain(report.other_refunds), "unmatched_refunds": plain(report.unmatched_refunds),
+            "unmatched_count": report.unmatched_count, "net_after": plain(t.net - report.other_refunds),
+            "margin_after": plain((t.net - report.other_refunds) / t.revenue * 100) if t.revenue else None,
             "ebay_costs": plain(t.fee + t.ad), "fees": plain(t.fee), "ads": plain(t.ad), "postage": plain(t.postage),
             "product_cost": plain(t.product_cost), "total_cost": plain(t.total_cost), "net": plain(t.net),
             "margin": plain(t.net_percent) if t.net_percent is not None else None,
@@ -939,7 +956,8 @@ def saved_header(record: EbaySavedReport) -> dict:
                  "refunds": None, "refunded_units": None, "ebay_costs": None, "fees": None, "ads": None, "postage": None,
                  "product_cost": None, "total_cost": totals.get("cost"), "net": totals.get("net"), "margin": None,
                  "complete": None, "skus": None, "left_out": None}
-    money = {"sales", "refunds", "ebay_costs", "fees", "ads", "postage", "product_cost", "total_cost", "net", "margin", "left_out"}
+    money = {"sales", "refunds", "ebay_costs", "fees", "ads", "postage", "product_cost", "total_cost", "net", "margin", "left_out",
+             "ebay_refunds", "master_refunds", "other_refunds", "unmatched_refunds", "net_after", "margin_after"}
     return {k: (Decimal(str(v)) if k in money and v not in (None, "") else date.fromisoformat(v) if k in ("first", "last") else v)
             for k, v in found.items()}
 
@@ -1151,6 +1169,7 @@ def monthly(db, month: date, vat: str = "inc", costs: dict | None = None, sort: 
             for point in row.points.values():
                 point.ad += row.ad_spend * point.units / row.units
         report.rows = sort_rows(rows.values(), sort)
+        refund_split(db, report, accounts, links, divide)
         return report
     # ...else the Finances API: Promoted Listings fees on the sales, and charges eBay doesn't tie to a sale.
     for row, point, amount in pls:
@@ -1189,7 +1208,33 @@ def monthly(db, month: date, vat: str = "inc", costs: dict | None = None, sort: 
     elif shared:
         report.unallocated_ads = shared
     report.rows = sort_rows(rows.values(), sort)
+    refund_split(db, report, accounts, links, divide)
     return report
+
+
+def refund_split(db, report: Report, accounts, links: dict, divide: Decimal) -> None:
+    """The month's eBay refunds (REFUND transactions, as the eBay money summary counts them): all,
+    the part on master products' orders, and those not tied to an order yet."""
+    from app.ebay_models import EbayFinanceTransaction
+    start = datetime.combine(report.month, datetime.min.time(), tzinfo=UTC)
+    end = datetime.combine(next_month(report.month), datetime.min.time(), tzinfo=UTC)
+    for t in db.scalars(select(EbayFinanceTransaction).where(
+            EbayFinanceTransaction.account_id.in_([a.id for a in accounts] or [-1]), EbayFinanceTransaction.transaction_type == "REFUND",
+            EbayFinanceTransaction.transaction_date >= start, EbayFinanceTransaction.transaction_date < end)):
+        if (t.status or "").upper() == "FAILED" or (t.currency or "GBP") != "GBP":
+            continue
+        amount = -Decimal(t.amount) / divide  # to the buyer: positive
+        report.ebay_refunds += amount
+        lines = db.execute(select(EbayOrderLine.variation_id, EbayOrderLine.price, EbayOrderLine.discount).join(EbayOrder).where(
+            EbayOrder.account_id == t.account_id, EbayOrder.order_id == t.order_ref)).all() if t.order_ref else []
+        if not lines:
+            report.unmatched_refunds += amount
+            report.unmatched_count += 1
+            continue
+        value = lambda price, discount: Decimal(price or 0) - Decimal(discount or 0)  # noqa: E731
+        whole = sum((value(p, d) for _, p, d in lines), ZERO)
+        linked = sum((value(p, d) for v, p, d in lines if links.get(v) is not None), ZERO)
+        report.master_refunds += amount * linked / whole if whole else ZERO
 
 
 # ---------------------------------------------------------------- the month's summary (Finances API)

@@ -41,7 +41,9 @@ reports removed).
     product costs that overrode the landed cost, often an excl.-VAT cost typed with Including VAT on.
   - **Save report:** a named, frozen snapshot that never changes the table. Saved reports open read-only
     laid out like the Monthly report (as wide, the same columns and figures), with a header of the period's totals:
-    sales, refunds, eBay costs, postage, product cost, net profit and margin. Saved reports open read-only, download as
+    sales, refunds (eBay's own total for the month, as the eBay money summary), eBay costs, postage,
+    product cost, net profit and margin. Refunds on master products not already out of the sales
+    (partial refunds, refunds on earlier orders) are taken off the net profit. Saved reports open read-only, download as
     Excel / CSV, and super admins can delete them.
 - **Product cost tab:** "All prices are excluding VAT." at the top.
 - **Stock:** sort by product group.
