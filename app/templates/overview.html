@@ -173,9 +173,9 @@
 </div>
 
 <div class="grid gap-6 md:grid-cols-2 mb-2 mt-6">
-  {# ---------------- Best sellers ---------------- #}
-  <section>
-    <h2 class="flex items-center justify-between gap-2 text-lg font-semibold mb-2">Best sellers{% call info("About best sellers") %}Most units sold, last {{ movers_days }} days{% endcall %}</h2>
+  {# ---------------- Best sellers: Amazon UK and eBay side by side (stacked on phones) ---------------- #}
+  <section data-best="amazon">
+    <h2 class="flex items-center justify-between gap-2 text-lg font-semibold mb-2">Best sellers: Amazon UK{% call info("About Amazon UK best sellers") %}Most units sold on Amazon UK, last {{ movers_days }} days{% endcall %}</h2>
     <div class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4">
       {% if best %}
       <ol class="divide-y divide-slate-100">
@@ -193,6 +193,30 @@
       </ol>
       {% else %}
       <p class="text-sm text-slate-500">No sales in the last {{ movers_days }} days.</p>
+      {% endif %}
+    </div>
+  </section>
+
+  <section data-best="ebay">
+    <h2 class="flex items-center justify-between gap-2 text-lg font-semibold mb-2">Best sellers: eBay{% call info("About eBay best sellers") %}Most units sold on eBay, last {{ movers_days }} days (products linked to eBay){% endcall %}</h2>
+    <div class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4">
+      {% if ebay_best %}
+      <ol class="divide-y divide-slate-100">
+        {% for product_id, units in ebay_best %}
+        {% set p = ebay_products[product_id] %}
+        <li>
+          <a href="/catalogue/{{ p.id }}" class="flex items-center gap-3 py-2 hover:bg-slate-50 rounded">
+            <span class="w-5 text-right text-sm text-slate-400 tabular-nums">{{ loop.index }}</span>
+            {{ thumb(p.display_image, "w-8 h-8") }}
+            <span class="font-mono text-sm truncate min-w-0 flex-1">{{ p.master_sku }}</span>
+            <span class="text-sm font-semibold tabular-nums whitespace-nowrap">{{ units|num }}</span>
+          </a>
+        </li>
+        {% endfor %}
+      </ol>
+      {% elif ebay_note %}<p class="text-sm text-slate-500">{{ ebay_note }}</p>
+      {% else %}
+      <p class="text-sm text-slate-500">No eBay sales in the last {{ movers_days }} days.</p>
       {% endif %}
     </div>
   </section>

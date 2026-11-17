@@ -116,8 +116,9 @@ def overview(
     ebay_current, ebay_note = ebay.units_by_product(db, today - timedelta(days=MOVERS_DAYS - 1), today)
     ebay_previous, _ = ebay.units_by_product(db, today - timedelta(days=2 * MOVERS_DAYS - 1), today - timedelta(days=MOVERS_DAYS))
     ebay_rises, ebay_drops = top_movers(ebay_current, ebay_previous) if ebay_current is not None and ebay_previous is not None else ([], [])
+    ebay_best = best_sellers(ebay_current) if ebay_current is not None else []
     ebay_products = {p.id: p for p in db.scalars(select(ProductVariant).where(
-        ProductVariant.id.in_([m.sku_id for m in ebay_rises + ebay_drops] or [-1])))}
+        ProductVariant.id.in_([m.sku_id for m in ebay_rises + ebay_drops] + [i for i, _ in ebay_best] or [-1])))}
 
     return templates.TemplateResponse(
         request,
@@ -136,6 +137,7 @@ def overview(
             "ebay_products": ebay_products,
             "ebay_note": ebay_note,
             "best": best_sellers(current),
+            "ebay_best": ebay_best,
             "movers_days": MOVERS_DAYS,
             "sync": last_sync(db),
             # Action needed, right: Amazon's inbound shipments with a problem (cached by the sync).

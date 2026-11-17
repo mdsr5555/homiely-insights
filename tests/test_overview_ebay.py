@@ -63,3 +63,26 @@ def test_ebay_top_movers_wait_for_enough_history(logged_in, db, configured):
     db.commit()
     section = logged_in.get("/").text.split('data-movers="ebay"')[1].split("Best sellers")[0]
     assert "eBay sales history starts" in section
+
+
+def test_best_sellers_for_amazon_uk_and_ebay_side_by_side(logged_in, db, configured):
+    _overview_seed(db)
+    a = account(db)
+    cover(a)
+    products = [product(db, f"MAT-{n}") for n in range(7)]
+    for n, p in enumerate(products):
+        linked_listing(db, a, f"7{n}", f"MAT-{n}", p)
+        sell(db, a, f"7{n}", f"MAT-{n}", 10 + n, 3, 1)   # MAT-6 sells the most
+    sell(db, a, "70", "MAT-0", 30, 40, 2)  # before the last 30 days: not counted
+    db.commit()
+    html = logged_in.get("/").text
+    amazon = html.split('data-best="amazon"')[1].split('data-best="ebay"')[0]
+    ebay_part = html.split('data-best="ebay"')[1].split("</section>")[0]
+    assert "Best sellers: Amazon UK" in amazon and "BPB-2P-O" in amazon and "w-8 h-8" in amazon
+    assert "Best sellers: eBay" in ebay_part and "w-8 h-8" in ebay_part
+    listed = [f"MAT-{n}" for n in range(7) if f"MAT-{n}<" in ebay_part]
+    assert listed == ["MAT-2", "MAT-3", "MAT-4", "MAT-5", "MAT-6"]  # top 5 by units only
+    assert ebay_part.index("MAT-6") < ebay_part.index("MAT-5") < ebay_part.index("MAT-2") and ">16</span>" in ebay_part
+    # Two columns on wider screens, stacked on phones: the same grid as the top movers.
+    grid = html[:html.index('data-best="amazon"')].rsplit("<div", 1)[1]
+    assert 'class="grid gap-6 md:grid-cols-2' in grid
