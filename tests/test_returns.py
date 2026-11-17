@@ -183,7 +183,8 @@ def test_returns_page_and_sku_section(logged_in, db):
     html = logged_in.get("/returns").text
     nav = html.split('aria-label="Main"')[1].split("</nav>")[0]
     assert nav.index(">Orders<") < nav.index(">Shipments<") < nav.index(">Returns<")  # main menu order
-    assert 'data-returns-card="UK"' in html and 'data-returns-card="FR"' in html
+    assert 'data-returns-card="UK"' in html and 'data-returns-card="FR"' not in html  # Amazon UK by default
+    assert 'data-returns-card="FR"' in logged_in.get("/returns", params={"market": "ALL"}).text
     assert "4.0% of 50 sold" in html and "Too small for our bread" in html
     assert 'id="top-returned"' in html and 'id="breakdown-reasons"' in html and 'id="breakdown-dispositions"' in html
     assert "BPB-2P-O" in logged_in.get("/returns", params={"market": "UK", "days": 7, "sku": "bpb"}).text.split('id="returns-list"')[1]
@@ -192,3 +193,46 @@ def test_returns_page_and_sku_section(logged_in, db):
     page = logged_in.get(f"/skus/{orange.id}").text
     section = page.split('id="sku-returns"')[1].split("</section>")[0]
     assert "4.0%" in section and "Too small for our bread" in section
+
+
+def test_the_filters_sit_at_the_top_and_every_section_follows_them(logged_in, db):
+    orange, orange_fr, *_ = seed(db)
+    today = local_today()
+    add_sales(db, orange, "UK", 100, today - timedelta(days=2))
+    add_sales(db, orange_fr, "UK", 50, today - timedelta(days=2))
+    add_return(db, orange, "UK", 3, today - timedelta(days=1))                                   # defective
+    add_return(db, orange, "UK", 1, today - timedelta(days=1), reason="CR-UNWANTED_ITEM", disposition="SELLABLE")
+    add_return(db, orange_fr, "UK", 2, today - timedelta(days=2), reason="CR-UNWANTED_ITEM", disposition="SELLABLE")
+    add_return(db, orange, "UK", 5, today - timedelta(days=60))                                  # outside 30 days
+    db.commit()
+    html = logged_in.get("/returns").text
+    assert html.index('role="search"') < html.index('id="returns-summary"')  # filters first
+
+    def sections(**params):
+        page = logged_in.get("/returns", params=params).text.split('id="returns-body"')[1]
+        card = page.split('data-returns-card="UK"')[1].split("</section>")[0]
+        return {
+            "returns": int(card.split("data-card-returns>")[1].split("<")[0]),
+            "units": int(card.split("data-card-units>")[1].split("<")[0]),
+            "rate": card.split("data-card-rate>")[1].split("<")[0],
+            "top": page.split('id="top-returned"')[1].split("</section>")[0],
+            "reasons": page.split('id="breakdown-reasons"')[1].split("</section>")[0],
+            "conditions": page.split('id="breakdown-dispositions"')[1].split("</section>")[0],
+            "rows": page.count("data-return-row"),
+        }
+
+    every = sections()
+    assert (every["returns"], every["units"], every["rows"], every["rate"]) == (3, 6, 3, "4.0%")  # 6 of 150 sold
+    assert "BPB-2P-O - Fr" in every["top"] and "Defective" in every["conditions"]
+    # The SKU search: the cards, top SKUs, reasons, conditions and list all narrow to it.
+    one = sections(sku=" - fr", days=30)
+    assert (one["returns"], one["units"], one["rows"], one["rate"]) == (1, 2, 1, "4.0%")  # 2 of its 50 sold
+    assert "BPB-2P-O - Fr" in one["top"] and "No longer needed" in one["reasons"] and "2 · 100%" in one["reasons"]
+    assert "Defective" not in one["conditions"]
+    # The reason: every section counts only those returns.
+    unwanted = sections(reason="No longer needed")
+    assert (unwanted["returns"], unwanted["units"], unwanted["rows"]) == (2, 3, 2)
+    assert "Defective / doesn't work" not in unwanted["reasons"] and "Defective" not in unwanted["conditions"]
+    assert "Sellable" in unwanted["conditions"] and "3 · 100%" in unwanted["reasons"]
+    # The period: 90 days takes in the older return.
+    assert sections(days=90)["units"] == 11

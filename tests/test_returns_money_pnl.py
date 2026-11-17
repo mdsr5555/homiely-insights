@@ -110,7 +110,7 @@ def test_returns_page_has_amazon_and_ebay_tabs(logged_in):
     page = logged_in.get("/returns").text
     assert "data-returns-tabs" in page and "Amazon returns" in page and "eBay returns" in page and "returns-summary" in page
     ebay = logged_in.get("/returns?tab=ebay").text
-    assert "data-coming-soon" in ebay and "Coming soon" in ebay and "returns-summary" not in ebay
+    assert "data-coming-soon" not in ebay and "ebay-returns-summary" in ebay and 'id="returns-summary"' not in ebay
 
 
 # ---------------------------------------------------------------- money: 2 decimals, totals add up

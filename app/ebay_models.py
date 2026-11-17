@@ -39,6 +39,7 @@ class EbayAccount(Base):
     # Fees and ad charges (Finances API, needs the sell.finances scope): read up to here.
     finances_through: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finances_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    returns_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 class EbayListing(Base):
     __tablename__ = 'ebay_listings'
@@ -199,6 +200,31 @@ class EbayFinanceTransaction(Base):
     fee_types: Mapped[str] = mapped_column(Text, default='{}')  # a sale's {fee type: amount}, for the Breakdown
     currency: Mapped[str] = mapped_column(String(3), default='GBP')
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    order_ref: Mapped[str | None] = mapped_column(String(100), index=True)  # eBay's order ID, when it names one (returns' charges)
+
+
+class EbayReturn(Base):
+    """One return request from eBay's Post-Order API (the Returns tab). eBay's own references,
+    what came back, why, its state and the refund: never the buyer (no username, name, address
+    or the buyer's comments; ebay_privacy.strip_return)."""
+    __tablename__ = 'ebay_returns'
+    __table_args__ = (UniqueConstraint('account_id', 'return_ref', name='uq_ebay_return'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey('ebay_accounts.id'), index=True)
+    return_ref: Mapped[str] = mapped_column(String(40))  # eBay's return ID
+    order_ref: Mapped[str] = mapped_column(String(100), default='', index=True)
+    item_ref: Mapped[str] = mapped_column(String(40), default='')  # the listing's item ID
+    transaction_ref: Mapped[str] = mapped_column(String(40), default='')
+    variation_id: Mapped[int | None] = mapped_column(ForeignKey('ebay_listing_variations.id'), index=True)
+    quantity: Mapped[int] = mapped_column(Integer, default=1)
+    reason: Mapped[str] = mapped_column(String(60), default='')  # eBay's code, e.g. NOT_AS_DESCRIBED
+    return_type: Mapped[str] = mapped_column(String(40), default='')  # MONEY_BACK, REPLACEMENT…
+    state: Mapped[str] = mapped_column(String(60), default='')  # e.g. CLOSED, ITEM_SHIPPED
+    status: Mapped[str] = mapped_column(String(60), default='')
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    refund_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))  # refunded to the buyer (actual)
+    currency: Mapped[str] = mapped_column(String(3), default='GBP')
+    synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class EbayAdCampaign(Base):

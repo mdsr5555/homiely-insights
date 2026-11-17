@@ -135,3 +135,30 @@ def scan(db, fix: bool = False) -> list[tuple[str, str, int]]:
     if fix:
         db.commit()
     return found
+
+
+# A return request (Post-Order API): eBay's references, what came back, why, its state and the
+# refund. Never the buyer's login name, the seller's, addresses, or the comments the buyer wrote.
+RETURN_KEYS = ("returnId", "orderId", "currentType", "state", "status")
+RETURN_CREATION_KEYS = ("reason", "reasonType", "type")
+RETURN_ITEM_KEYS = ("itemId", "transactionId", "returnQuantity")
+
+
+def strip_return(member: dict) -> dict:
+    """The parts of an eBay return we may keep (a new dict; the original isn't changed)."""
+    kept: dict = {k: str(member[k]) for k in RETURN_KEYS if k in member and not isinstance(member[k], (dict, list))}
+    creation = member.get("creationInfo")
+    if isinstance(creation, dict):
+        entry = {k: str(creation[k]) for k in RETURN_CREATION_KEYS if k in creation and not isinstance(creation[k], (dict, list))}
+        item = creation.get("item")
+        if isinstance(item, dict):
+            entry["item"] = {k: str(item[k]) for k in RETURN_ITEM_KEYS if k in item and not isinstance(item[k], (dict, list))}
+        when = creation.get("creationDate")
+        if isinstance(when, dict) and "value" in when:
+            entry["creationDate"] = {"value": str(when["value"])}
+        kept["creationInfo"] = entry
+    refund = member.get("sellerTotalRefund")
+    if isinstance(refund, dict):
+        kept["sellerTotalRefund"] = {k: _amount(refund[k]) for k in ("actualRefundAmount", "estimatedRefundAmount")
+                                     if isinstance(refund.get(k), dict)}
+    return kept

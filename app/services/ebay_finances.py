@@ -130,6 +130,7 @@ def record(db, account, transaction: dict) -> bool:
         db.add(row)
     row.transaction_date, row.amount, row.currency = when, amount, currency or "GBP"
     row.fee_type, row.status = str(transaction.get("feeType") or "")[:80], str(transaction.get("transactionStatus") or "")[:40]
+    row.order_ref = str(transaction.get("orderId") or "")[:100] or None  # a return's charges are found by it
     row.selling_fees, row.ad_fees, row.fee_types = selling, ads, json.dumps(types, sort_keys=True)
     row.fetched_at = datetime.now(UTC)
     return True

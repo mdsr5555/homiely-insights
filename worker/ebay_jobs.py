@@ -57,10 +57,14 @@ def schedule_syncs():
             from app.services.ebay_finances import has_scope
             from app.services import ebay_ads
             # ads: reads only what's due (a provisional month once a day, finished months never again).
-            for kind in ('listings','sales')+(('finances',) if has_scope(account) else ())+(('ads',) if ebay_ads.has_scope(account) else ()):
+            from app.services import ebay_returns
+            for kind in ('listings','sales')+(('finances',) if has_scope(account) else ())+(('ads',) if ebay_ads.has_scope(account) else ())+('returns',):
                 if kind=='listings':
                     # Once per eBay day; after a 518, not again until eBay's daily reset.
                     if listings_due(db,account):enqueue(db,account,kind)
+                    continue
+                if kind=='returns':  # once a day is plenty (a refusal is tried again the next day)
+                    if ebay_returns.due(db,account):enqueue(db,account,kind)
                     continue
                 last=db.scalar(select(EbaySyncRun).where(EbaySyncRun.account_id==account.id,EbaySyncRun.kind==kind).order_by(EbaySyncRun.id.desc()).limit(1))
                 # Quota failures require a deliberate retry after the reset;

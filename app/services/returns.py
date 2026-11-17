@@ -365,9 +365,10 @@ def _filtered(session: Session, today: date, days: int, marketplaces, sku_text: 
     return rows
 
 
-def top_skus(session: Session, today: date, days: int, marketplaces, limit: int = 10) -> list[dict]:
-    """The most returned SKUs in the period: units returned, return rate, most common reason."""
-    rows = _filtered(session, today, days, marketplaces)
+def top_skus(session: Session, today: date, days: int, marketplaces, limit: int = 10, rows=None) -> list[dict]:
+    """The most returned SKUs in the period (of `rows`, the filtered returns, when given): units
+    returned, return rate, most common reason."""
+    rows = _filtered(session, today, days, marketplaces) if rows is None else rows
     grouped: dict[str, list[AmazonReturn]] = defaultdict(list)
     for r in rows:
         grouped[r.seller_sku].append(r)
@@ -438,21 +439,47 @@ def chosen_markets(market: str, marketplaces) -> list[str]:
     return [market] if market in marketplaces else list(marketplaces)[:1]
 
 
+def matching_sku_ids(session: Session, sku_text: str) -> list[int] | None:
+    """Our SKUs the search text matches (seller SKU or ASIN); None without a search."""
+    like = sku_text.strip()
+    if not like:
+        return None
+    return list(session.scalars(select(Sku.id).where(Sku.seller_sku.icontains(like, autoescape=True)
+                                                     | Sku.asin.icontains(like, autoescape=True))))
+
+
+def filtered_summary(session: Session, today: date, days: int, chosen, rows: list[AmazonReturn], sku_text: str = "") -> list[dict]:
+    """One card per chosen marketplace, following every filter: returns and units returned (the
+    filtered returns) and units sold in the period (the searched SKUs only, when searching)."""
+    sku_ids = matching_sku_ids(session, sku_text)
+    sold = _sold(session, since(today, days), today, chosen, sku_ids) if sku_ids is None or sku_ids else {}
+    cards = []
+    for m in chosen:
+        mine = [r for r in rows if r.marketplace == m]
+        returned = sum(r.quantity for r in mine)
+        cards.append({"market": m, "returns": len(mine), "returned": returned, "sold": sold.get(m, 0),
+                      "rate": rate(returned, sold.get(m, 0))})
+    return cards
+
+
 def page_data(session: Session, today: date, marketplaces, market: str = "", days: int = 30,
               sku_text: str = "", reason: str = "") -> dict:
+    """Everything on the page follows the filters (marketplace, period, SKU / ASIN, reason): the
+    summary cards, the most returned SKUs, reasons, conditions and the list."""
     chosen = chosen_markets(market, marketplaces)
     rows = _filtered(session, today, days, chosen, sku_text, reason)
-    all_in_period = _filtered(session, today, days, chosen)
+    searched = _filtered(session, today, days, chosen, sku_text)  # the reason choices: every reason found
     return {
         "chosen": chosen,
         "rates": sku_rates(session, today, days, chosen, rows[:LIST_LIMIT]),
         "summary": summary(session, today, marketplaces),
-        "top": top_skus(session, today, days, chosen),
-        "reasons": breakdown(all_in_period, lambda r: reason_label(r.reason)),
-        "dispositions": breakdown(all_in_period, lambda r: disposition_label(r.disposition)),
+        "cards": filtered_summary(session, today, days, chosen, rows, sku_text),
+        "top": top_skus(session, today, days, chosen, rows=rows),
+        "reasons": breakdown(rows, lambda r: reason_label(r.reason)),
+        "dispositions": breakdown(rows, lambda r: disposition_label(r.disposition)),
         "rows": rows[:LIST_LIMIT],
         "total_rows": len(rows),
-        "reason_choices": sorted({reason_label(r.reason) for r in all_in_period}),
+        "reason_choices": sorted({reason_label(r.reason) for r in searched} | ({reason} if reason else set())),
     }
 
 

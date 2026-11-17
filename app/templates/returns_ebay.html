@@ -1,10 +1,111 @@
 {% extends "base.html" %}
+{% from "_macros.html" import thumb %}
+{% from "_icons.html" import icon %}
 {% block title %}eBay returns · Homiely Insights{% endblock %}
 {% block content %}
 <h1 class="text-2xl font-semibold mb-3">Returns</h1>
+{% set tab_info %}eBay return requests (Post-Order API), synced once a day{% if synced_at %} (last {{ synced_at|localtime }}){% endif %}, with the refunds eBay records and the charges it took for the returned orders (postage labels and other charges on or after the day the return was opened, from the Finances data). No buyer details are kept (no username, name, address or the buyer's comments).{% endset %}
+{% set tab_status %}{% if synced_at %}Updated {{ synced_at|localtime }}{% endif %}{% endset %}
 {% include "_returns_tabs.html" %}
-<section class="rounded-xl bg-white border border-slate-200 p-6 text-center" data-coming-soon>
-  <h2 class="font-semibold">eBay returns</h2>
-  <p class="text-sm text-slate-500 mt-1">Coming soon.</p>
+
+<form method="get" action="/returns" class="flex flex-wrap items-center gap-2 mb-4"
+      hx-get="/returns" hx-trigger="change" hx-target="#ebay-returns" hx-select="#ebay-returns" hx-swap="outerHTML" hx-replace-url="true">
+  <input type="hidden" name="tab" value="ebay">
+  <label><span class="sr-only">Period</span>
+    <select name="period" class="h-10 rounded-full border border-slate-300 bg-white px-3 text-sm" data-period-filter>
+      {% for value, label in periods.items() %}<option value="{{ value }}" {{ 'selected' if value == period }}>{{ label }}</option>{% endfor %}
+    </select></label>
+  <span class="text-xs text-slate-500">{{ first|shortdate }} – {{ last|shortdate }}</span>
+  <noscript><button class="h-10 rounded-full border border-slate-300 px-4 text-sm">Apply</button></noscript>
+</form>
+
+<div id="ebay-returns">
+{% if not connected %}
+<p class="rounded-xl bg-white border border-slate-200 p-4 text-sm text-slate-500 mb-4">No eBay account is connected: connect one on Products → eBay.</p>
+{% endif %}
+
+{# ---------------- Summary ---------------- #}
+<dl class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6" id="ebay-returns-summary">
+  {% for label, value, key in [('Returns opened', opened|num, 'opened'), ('Items returned', units|num, 'units'), ('Refunds', '£%s'|format('{:,.2f}'.format(refunds)), 'refunds'), ('Charges deducted', '£%s'|format('{:,.2f}'.format(charges)), 'charges')] %}
+  <div class="rounded-xl bg-white border border-slate-200 p-3 min-w-0" data-ebay-summary="{{ key }}">
+    <dt class="text-xs text-slate-500">{{ label }}</dt><dd class="text-xl font-semibold tabular-nums">{{ value }}</dd>
+  </div>
+  {% endfor %}
+</dl>
+
+<div class="grid gap-4 lg:grid-cols-2 mb-6">
+  {# ---------------- By product ---------------- #}
+  <section class="min-w-0 lg:col-span-2" id="ebay-by-product">
+    <h2 class="text-lg font-semibold mb-2">By product</h2>
+    {% if by_product %}
+    <ul class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100 text-sm">
+      {% for g in by_product %}
+      <li class="flex items-start gap-3 px-3 sm:px-4 py-2.5" data-ebay-product="{{ g.item.label }}">
+        {% if g.item.product %}{{ thumb(g.item.product.display_image, "w-8 h-8") }}{% else %}<span class="w-8 h-8 shrink-0 rounded-lg bg-slate-100 flex items-center justify-center text-slate-400">{{ icon('undo', 'w-4 h-4') }}</span>{% endif %}
+        <div class="min-w-0 flex-1">
+          {% if g.item.product %}<a href="/catalogue/{{ g.item.product.id }}" class="font-mono font-semibold hover:underline break-all">{{ g.item.label }}</a>{% else %}<span class="font-mono font-semibold break-all">{{ g.item.label }}</span>{% endif %}
+          <span class="text-xs text-slate-500 truncate">{{ g.item.name }}</span>
+          <div class="text-xs text-slate-600 flex flex-wrap gap-x-3">
+            <span><strong class="tabular-nums">{{ g.returns|num }}</strong> return{{ 's' if g.returns != 1 }}</span>
+            <span><strong class="tabular-nums">{{ g.units|num }}</strong> unit{{ 's' if g.units != 1 }}</span>
+            <span>Refunds <strong class="tabular-nums">£{{ '{:,.2f}'.format(g.refund) }}</strong></span>
+            <span class="min-w-0 break-words">Mostly: {{ g.reason }}</span>
+          </div>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="rounded-xl bg-white border border-slate-200 p-4 text-sm text-slate-500">No eBay returns in this period.</p>
+    {% endif %}
+  </section>
+
+  {# ---------------- Reasons ---------------- #}
+  <section class="min-w-0" id="ebay-reasons">
+    <h2 class="text-lg font-semibold mb-2">Reasons</h2>
+    {% if reasons %}
+    <ul class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4 grid gap-2 text-sm">
+      {% for b in reasons %}
+      <li>
+        <div class="flex justify-between gap-2"><span class="min-w-0 break-words">{{ b.label }}</span><span class="tabular-nums text-slate-600 shrink-0">{{ b.units|num }} · {{ b.share }}%</span></div>
+        <div class="mt-1 h-2 rounded-full bg-slate-100 overflow-hidden" aria-hidden="true"><div class="h-full rounded-full bg-red-400" style="width: {{ [b.share, 1]|max }}%"></div></div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="rounded-xl bg-white border border-slate-200 p-4 text-sm text-slate-500">Nothing to show.</p>
+    {% endif %}
+  </section>
+</div>
+
+{# ---------------- The returns themselves ---------------- #}
+<section id="ebay-returns-list">
+  <h2 class="text-lg font-semibold mb-2">Returns <span class="text-sm font-normal text-slate-500">({{ rows|length|num }})</span></h2>
+  {% if rows %}
+  <div class="rounded-xl bg-white border border-slate-200 overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead class="text-xs text-slate-500 text-left"><tr class="border-b border-slate-200">
+        <th class="px-3 py-2 font-medium">Date</th><th class="px-3 py-2 font-medium">Order / return</th><th class="px-3 py-2 font-medium">Item</th>
+        <th class="px-3 py-2 font-medium text-right">Qty</th><th class="px-3 py-2 font-medium">Reason</th><th class="px-3 py-2 font-medium">Status</th>
+        <th class="px-3 py-2 font-medium text-right">Refund</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for x in rows %}{% set r = x.row %}
+        <tr data-ebay-return="{{ r.return_ref }}">
+          <td class="px-3 py-2 whitespace-nowrap tabular-nums">{{ r.opened_at|ukdate }}</td>
+          <td class="px-3 py-2 font-mono text-xs break-all">{{ r.order_ref or '–' }}<span class="block text-slate-500">Return {{ r.return_ref }}</span></td>
+          <td class="px-3 py-2 font-mono text-xs break-all">{{ x.item.label }}</td>
+          <td class="px-3 py-2 text-right tabular-nums">{{ r.quantity }}</td>
+          <td class="px-3 py-2">{{ x.reason }}</td>
+          <td class="px-3 py-2 text-xs">{{ (r.state or r.status or '–')|replace('_', ' ')|capitalize }}</td>
+          <td class="px-3 py-2 text-right tabular-nums">{{ '£{:,.2f}'.format(r.refund_amount) if r.refund_amount is not none else '–' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="rounded-xl bg-white border border-slate-200 p-4 text-sm text-slate-500">No returns in this period.</p>
+  {% endif %}
 </section>
+</div>
 {% endblock %}

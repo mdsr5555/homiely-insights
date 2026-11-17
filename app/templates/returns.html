@@ -8,27 +8,7 @@
 {% set tab_status %}{% if synced_at %}Updated {{ synced_at|localtime }}{% endif %}{% endset %}
 {% include "_returns_tabs.html" %}
 
-{# ---------------- Summary cards: one per marketplace ---------------- #}
-<div class="grid gap-3 sm:grid-cols-2 mb-6" id="returns-summary">
-  {% for m in marketplaces %}
-  <section class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4 min-w-0" data-returns-card="{{ m }}">
-    <h2 class="font-semibold mb-2">{{ market_names.get(m, 'Amazon ' ~ m) }}</h2>
-    <div class="grid grid-cols-3 gap-2 text-center">
-      {% for c in summary[m] %}
-      <div class="rounded-lg bg-slate-50 px-1 py-2 min-w-0">
-        <div class="text-[11px] text-slate-500">Last {{ c.label }}</div>
-        <div class="text-xl font-semibold tabular-nums">{{ c.returned|num }}</div>
-        <div class="text-xs text-slate-600 tabular-nums">
-          {% if c.rate is not none %}{{ c.rate }}% of {{ c.sold|num }} sold{% elif m not in sales_synced %}rate: no {{ m }} sales synced{% else %}no sales{% endif %}
-        </div>
-      </div>
-      {% endfor %}
-    </div>
-  </section>
-  {% endfor %}
-</div>
-
-{# ---------------- Filters (the rest of the page follows them) ---------------- #}
+{# ---------------- Filters, at the top: every section below follows them ---------------- #}
 <form method="get" action="/returns" role="search" class="flex flex-wrap items-center gap-2 mb-4"
       hx-get="/returns" hx-trigger="input changed delay:300ms from:#sku, change, submit"
       hx-target="#returns-body" hx-select="#returns-body" hx-swap="outerHTML" hx-replace-url="true">
@@ -54,6 +34,21 @@
 </form>
 
 <div id="returns-body">
+{# ---------------- Summary cards: one per chosen marketplace, following the filters ---------------- #}
+<div class="grid gap-3 sm:grid-cols-2 mb-6" id="returns-summary">
+  {% for c in cards %}
+  <section class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4 min-w-0" data-returns-card="{{ c.market }}">
+    <h2 class="font-semibold mb-2">{{ market_names.get(c.market, 'Amazon ' ~ c.market) }} <span class="text-xs font-normal text-slate-500">last {{ periods[days] }}{% if sku or reason %} · filtered{% endif %}</span></h2>
+    <div class="grid grid-cols-3 gap-2 text-center">
+      <div class="rounded-lg bg-slate-50 px-1 py-2 min-w-0"><div class="text-[11px] text-slate-500">Returns</div><div class="text-xl font-semibold tabular-nums" data-card-returns>{{ c.returns|num }}</div></div>
+      <div class="rounded-lg bg-slate-50 px-1 py-2 min-w-0"><div class="text-[11px] text-slate-500">Units returned</div><div class="text-xl font-semibold tabular-nums" data-card-units>{{ c.returned|num }}</div></div>
+      <div class="rounded-lg bg-slate-50 px-1 py-2 min-w-0"><div class="text-[11px] text-slate-500">Return rate</div>
+        <div class="text-xl font-semibold tabular-nums" data-card-rate>{{ c.rate ~ '%' if c.rate is not none else '–' }}</div>
+        <div class="text-xs text-slate-600 tabular-nums">{% if c.rate is not none %}{{ c.rate }}% of {{ c.sold|num }} sold{% elif c.market not in sales_synced %}no {{ c.market }} sales synced{% else %}no sales{% endif %}</div></div>
+    </div>
+  </section>
+  {% endfor %}
+</div>
 <div class="grid gap-4 lg:grid-cols-2 mb-6">
   {# ---------------- Top returned SKUs ---------------- #}
   <section class="min-w-0 lg:col-span-2" id="top-returned">

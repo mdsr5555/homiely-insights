@@ -1,6 +1,6 @@
 """The Returns tab (admins and read-only users), with two tabs: Amazon returns (UK and FR, each
 return under its own order's marketplace: return rates, the most returned SKUs, reasons,
-conditions and the list itself; services/returns.py) and eBay returns (coming soon)."""
+conditions and the list itself; services/returns.py) and eBay returns (services/ebay_returns.py)."""
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
@@ -22,10 +22,13 @@ def returns_page(
     sku: str = "",
     reason: str = "",
     tab: str = "amazon",
+    period: str = "this_month",
     db: Session = Depends(get_db),
 ):
     if tab == "ebay":
-        return templates.TemplateResponse(request, "returns_ebay.html", {"tab": "ebay"})
+        from app.services import ebay_returns
+        return templates.TemplateResponse(request, "returns_ebay.html",
+                                          {**ebay_returns.page_data(db, local_today(), period), "tab": "ebay"})
     settings = get_settings()
     marketplaces = settings.returns_marketplace_list
     days = days if days in returns.PERIODS else 30
