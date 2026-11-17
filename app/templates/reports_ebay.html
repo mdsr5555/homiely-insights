@@ -227,7 +227,6 @@
   {% if not report.fees_available %}<p class="text-amber-800" data-fees-note>eBay's actual fees aren't available yet: the fee % setting ({{ default_fee[0]|plain }}%) is used. Reconnect eBay on Products → eBay products to include actual fees and ad charges.</p>{% endif %}
   {% if report.shared_ads and not (ads and ads.available) %}<p>{{ money(report.shared_ads) }} of advertising eBay doesn't tie to a listing is shared by revenue.</p>{% endif %}
   <p data-incomplete-note {{ 'hidden' if not report.rows or report.complete_rows|length == report.rows|length }}><span data-out="incomplete">{{ report.rows|length - report.complete_rows|length }}</span> SKU(s) still need a product cost or postage: they're left out of the totals until they have both.</p>
-  {% if report.saved %}<p class="text-slate-600" data-saved>Saved by {{ report.saved.saved_by }} on {{ report.saved.saved_at|localtime }}: its product costs and postage are filled in.</p>{% endif %}
 </div>
 
 {% if not report.rows %}

@@ -11,7 +11,8 @@
   open the HR and eBay data, and whether a sync is running.
 - The HR backup passphrase file (`.hr-backup-passphrase`) is kept out of the app's Docker images.
 
-Database: 0069 → 0073 (shipment drafts, eBay returns, role permissions, eBay report choices).
+Database: 0069 → 0074 (shipment drafts, eBay returns, role permissions, eBay report choices, old eBay saved
+reports removed).
 
 - **Fix: miscellaneous charges dropped on save.** A destination's misc charges switch sends a
   hidden "no" before the ticked "yes"; the server read only the first, so the charge was lost.
@@ -36,7 +37,9 @@ Database: 0069 → 0073 (shipment drafts, eBay returns, role permissions, eBay r
   - **Fix:** DDP and UK orders that recorded VAT include it with "Including VAT". An order's VAT is shared
     between its products by value (20% of each one's own price), not by units.
   - **Use last month's postage** (with confirmation, logged).
-  - **Save report:** a named, frozen snapshot. Saved reports open read-only, download as
+  - **Old saved reports removed** (migration 0074): reports saved before this release held typed
+    product costs that overrode the landed cost, often an excl.-VAT cost typed with Including VAT on.
+  - **Save report:** a named, frozen snapshot that never changes the table. Saved reports open read-only, download as
     Excel / CSV, and super admins can delete them.
 - **Product cost tab:** "All prices are excluding VAT." at the top.
 - **Stock:** sort by product group.

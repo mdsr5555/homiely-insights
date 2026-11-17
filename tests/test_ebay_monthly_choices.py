@@ -347,6 +347,8 @@ def test_saved_reports_stay_frozen(logged_in, as_admin, db, configured):
     # A name is needed.
     logged_in.post("/reports/ebay/monthly/save", data={"month": MONTH.strftime("%Y-%m"), "vat": "inc", "name": " "})
     assert len(db.scalars(select(EbaySavedReport)).all()) == 1
+    # A saved report never changes the table above it: the month's cost is still the one chosen.
+    assert er.monthly(db, MONTH).rows[0].unit_cost == D("9.00") and 'value="9.00"' in page(logged_in).split(f'name="cost-{rug.id}"')[1][:200]
     # Super admins delete (logged).
     assert logged_in.post(f"/reports/ebay/saved/{record.id}/delete", follow_redirects=False).status_code == 303
     db.expire_all()
@@ -406,3 +408,30 @@ def test_vat_is_shared_by_value_and_the_note_shows_the_vat_in_the_cost_used(logg
     save(logged_in, {rug.id: "6.00"}, vat="inc")
     assert "incl. VAT 20%" in page(logged_in).split(f'name="cost-{rug.id}"')[1].split("</td>")[0]
     assert "data-cost-vat" not in page(logged_in, vat="ex").split(f'name="cost-{rug.id}"')[1].split("</td>")[0]
+
+
+def test_old_style_saved_reports_are_removed_and_never_set_costs(logged_in, db, configured):
+    """Reports saved before named snapshots held the month's typed costs: migration 0074 removes
+    them, and the report reads costs only from the month's choices (else the landed cost)."""
+    import importlib.util
+    from pathlib import Path
+    from sqlalchemy import create_engine, text
+    a, rug = shop(logged_in, db)
+    db.execute(EbayMonthCost.__table__.delete())
+    db.add(EbaySavedReport(month=MONTH, vat="inc", data=json.dumps({"costs": {str(rug.id): "4.73"}}), totals="{}", saved_by="Old"))
+    db.commit()
+    assert er.monthly(db, MONTH).rows[0].unit_cost is None  # the old save's £4.73 isn't used
+    # The migration: old-style rows removed, snapshots kept.
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE ebay_saved_reports (id INTEGER PRIMARY KEY, month DATE, snapshot TEXT)"))
+        connection.execute(text("INSERT INTO ebay_saved_reports (month, snapshot) VALUES ('2026-10-01', NULL), ('2026-11-01', NULL), ('2026-11-01', '{}')"))
+        path = Path(__file__).parents[1] / "migrations" / "versions" / "0074_remove_old_ebay_saved_reports.py"
+        spec = importlib.util.spec_from_file_location("m0074", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        from alembic.migration import MigrationContext
+        from alembic.operations import Operations
+        module.op = Operations(MigrationContext.configure(connection))
+        module.upgrade()
+        assert connection.execute(text("SELECT count(*), max(snapshot) FROM ebay_saved_reports")).one() == (1, "{}")

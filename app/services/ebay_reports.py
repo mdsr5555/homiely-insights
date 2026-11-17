@@ -589,8 +589,8 @@ class SkuRow:
     points: dict = field(default_factory=dict)  # (selling price, rate, postage per unit) -> PricePoint
     unit_cost: Decimal | None = None  # the product cost per unit used (None: missing)
     vat_rate: Decimal | None = None  # VAT included: the VAT rate in the product cost (its latest order's)
-    cost_source: str = ""  # "chosen" (this month: one of the last five, or typed), "entered" (a preview or
-    # a report saved before 0073), or "landed" (each sale's landed cost)
+    cost_source: str = ""  # "chosen" (this month: one of the last five, or typed), "entered" (a preview),
+    # or "landed" (each sale's landed cost)
     cost_choice: EbayMonthCost | None = None  # the month's chosen or typed cost (cost_source "chosen")
     cost_entries: list = field(default_factory=list)  # CostEntry: its last five costs, newest first (the pop-up)
     landed_sources: dict = field(default_factory=dict)  # description -> units
@@ -739,7 +739,6 @@ class Report:
     vat_rate: Decimal = ZERO
     fees_available: bool = True
     rates: list = field(default_factory=list)  # the postage rates on offer
-    saved: EbaySavedReport | None = None  # this month's saved report, if any
     ads: object = None  # ebay_ads.AdMonth: eBay's Promoted Listings data for the month
     ad_factor: Decimal = Decimal("1")  # eBay's ad fees exclude VAT: x 1.2 including VAT
     ads_scope: bool = True  # every eBay account allows the Marketing API
@@ -820,20 +819,6 @@ def last_updated(db) -> list[tuple[str, datetime]]:
 # ---------------------------------------------------------------- saved reports
 
 
-def saved_report(db, month: date) -> EbaySavedReport | None:
-    return db.scalar(select(EbaySavedReport).where(EbaySavedReport.month == month)
-                     .order_by(EbaySavedReport.saved_at.desc(), EbaySavedReport.id.desc()).limit(1))
-
-
-def _choices(record: EbaySavedReport | None) -> tuple[dict[int, Decimal], dict[int, int]]:
-    if record is None:
-        return {}, {}
-    data = json.loads(record.data or "{}")
-    costs = {int(k): Decimal(v) for k, v in (data.get("costs") or {}).items() if v not in (None, "")}
-    rates = {int(k): int(v) for k, v in (data.get("rates") or {}).items() if v not in (None, "")}
-    return costs, rates
-
-
 def read_choices(form) -> dict[int, Decimal]:
     """The product costs typed on the page (cost-<product id>)."""
     costs = {}
@@ -896,17 +881,13 @@ def delete_saved(db, record: EbaySavedReport, user) -> None:
 
 def monthly(db, month: date, vat: str = "inc", costs: dict | None = None, sort: str = DEFAULT_SORT) -> Report:
     """The report for a month. Product costs: `costs` (product id -> unit cost excl. VAT, e.g. a
-    preview), else the cost chosen or typed for the month, else (a report saved before 0073) the
-    costs saved with it, else each sale's landed cost. Postage is worked out per order (parcels)."""
+    preview), else the cost chosen or typed for the month, else each sale's landed cost. Saved
+    reports never change it: they're frozen copies, kept apart. Postage is worked out per order (parcels)."""
     from app.services import ebay, landed_cost
     vat = "ex" if vat == "ex" else "inc"
     rate = vat_rate(db)
     divide = (1 + rate / 100) if vat == "ex" else Decimal("1")
     report = Report(month=month, vat=vat, rows=[], vat_rate=rate)
-    older = saved_report(db, month)
-    legacy: dict[int, Decimal] = {}
-    if older is not None and older.snapshot is None:  # saved before named snapshots: it held the month's costs
-        report.saved, legacy = older, _choices(older)[0]
     chosen = month_costs(db, month)
     costs = costs or {}
     try:
@@ -1025,8 +1006,8 @@ def monthly(db, month: date, vat: str = "inc", costs: dict | None = None, sort: 
         pid = row.product.id
         row.vat_rate = vat_rates.get(pid)  # the cost box is incl. this VAT (VAT included)
         row.cost_entries = last_costs(everything.get(pid, []))
-        if pid in costs or (pid not in chosen and pid in legacy):  # kept excluding VAT
-            typed = costs[pid] if pid in costs else legacy[pid]
+        if pid in costs:  # a preview's, kept excluding VAT
+            typed = costs[pid]
             row.unit_cost = cents(typed * (1 + row.vat_rate)) if row.vat_rate else typed
             row.cost_source = "entered"
         elif pid in chosen:
