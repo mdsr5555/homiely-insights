@@ -302,3 +302,17 @@ def test_settlement_check_by_kind_explains_timing(db, shop):
     out = "\n".join(report(db, "UK"))
     assert "Settlement 111" in out and "Payout" in out and "timing" in out
     assert pnl.last_settlements(db, "FR") == []
+
+
+def test_open_on_alibaba_sits_next_to_open_in_asana_on_the_order_page(logged_in, db):
+    order, *_ = big_order(db)
+    page = logged_in.get(f"/orders/{order.id}").text
+    assert "data-alibaba-link" not in page  # no link, no button
+    order.alibaba_url, order.asana_task_url = "https://trade.alibaba.com/order/9", "https://app.asana.com/0/1/2"
+    db.commit()
+    links = logged_in.get(f"/orders/{order.id}").text.split("data-order-links>")[1].split("</p>")[0]
+    assert links.index("Open in Asana") < links.index("Open on Alibaba")
+    assert 'href="https://trade.alibaba.com/order/9" target="_blank" rel="noopener noreferrer"' in links
+    order.asana_task_url = None  # no Asana task yet: the Alibaba button still shows
+    db.commit()
+    assert "Open on Alibaba" in logged_in.get(f"/orders/{order.id}").text.split("data-order-links>")[1].split("</p>")[0]

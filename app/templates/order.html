@@ -113,9 +113,12 @@
 </div>
 {% endif %}
 
-{# ---------------- Asana ---------------- #}
-{% if order.asana_task_url %}
-<p class="mb-4 text-sm"><a href="{{ order.asana_task_url }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-emerald-800 underline">Open in Asana {{ icon('external', 'w-3.5 h-3.5') }}</a></p>
+{# ---------------- Asana and Alibaba (each opens in a new tab) ---------------- #}
+{% if order.asana_task_url or order.alibaba_url %}
+<p class="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm" data-order-links>
+  {% if order.asana_task_url %}<a href="{{ order.asana_task_url }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-emerald-800 underline">Open in Asana {{ icon('external', 'w-3.5 h-3.5') }}</a>{% endif %}
+  {% if order.alibaba_url %}<a href="{{ order.alibaba_url }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-emerald-800 underline" data-alibaba-link>Open on Alibaba {{ icon('external', 'w-3.5 h-3.5') }}</a>{% endif %}
+</p>
 {% endif %}
 {% if order.asana_error or asana_waiting or (finding and not order.asana_task_url) %}
 <div class="mb-4 flex flex-wrap items-center gap-3 rounded-lg px-4 py-2.5 text-sm bg-amber-50 text-amber-900 border border-amber-200">
@@ -187,7 +190,6 @@
   {% if order.is_ddp and order.ddp_dispatch_date %}<p>Dispatched {{ order.ddp_dispatch_date|shortdate }} · ETA {{ order.ddp_eta|shortdate }}{% if ddp_arrival and order.status == 'ready_for_shipment' %} · <span class="{{ 'text-red-700 font-medium' if ddp_arrival[1] }}">{{ ddp_arrival[0] }}</span>{% endif %}</p>{% endif %}
   {% if order.is_ddp %}<p class="text-xs text-slate-500">The supplier delivers (DDP): no shipments to create. See <a href="#deliveries" class="underline">Delivery destinations</a>.</p>{% endif %}
   {% if order.customisation %}<div class="mt-1"><span class="text-xs text-slate-500">Customisation</span><p class="whitespace-pre-line break-words">{{ order.customisation }}</p></div>{% endif %}
-  {% if order.alibaba_url %}<p class="mt-1"><a href="{{ order.alibaba_url }}" target="_blank" rel="noopener noreferrer" class="text-emerald-800 underline" data-alibaba-link>Open on Alibaba</a></p>{% endif %}
 </section>
 {% endif %}
 
