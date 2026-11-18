@@ -17,9 +17,10 @@ from decimal import Decimal, InvalidOperation
 from sqlalchemy import select
 
 from app.ebay_models import EbayFinanceTransaction, EbayListing, EbayVariation, EbayOrder, EbayOrderLine, EbayReturn
-from app.services.ebay_privacy import strip_return
+from app.services.ebay_privacy import strip_inquiry, strip_return
 
 PATH = "/post-order/v2/return/search"
+INQUIRY_PATH = "/post-order/v2/inquiry/search"  # item not received cases
 INITIAL_DAYS = 365  # the first read goes back a year
 REREAD_DAYS = 60  # returns change state for weeks: each run reads the last two months again
 WINDOW_DAYS = 30
@@ -34,6 +35,7 @@ REASONS = {
     "ORDERED_ACCIDENTALLY": "Ordered by mistake", "NO_LONGER_NEED_ITEM": "No longer needed",
     "FOUND_BETTER_PRICE": "Found a better price", "WRONG_ITEM": "Wrong item sent", "ARRIVED_LATE": "Arrived too late",
     "EXPIRED_ITEM": "Expired item", "FAKE_OR_COUNTERFEIT": "Not genuine", "OTHER": "Other", "": "Not given",
+    "ITEM_NOT_RECEIVED": "Item not received",
 }
 
 
@@ -109,14 +111,53 @@ def store(db, account, member: dict) -> bool:
     return True
 
 
-def search(client, start: datetime, end: datetime):
-    """Return requests opened from start to end (paged)."""
+def _inquiry_line(db, account, item_ref: str, transaction_ref: str):
+    """(variation, order ref) an item not received case is about: our order line whose line ID is
+    the case's transaction ID (the order then known), else the listing's only variation."""
+    rows = db.execute(select(EbayOrderLine.variation_id, EbayOrderLine.line_id, EbayOrder.order_id)
+                      .join(EbayOrder, EbayOrder.id == EbayOrderLine.order_id)
+                      .join(EbayVariation, EbayVariation.id == EbayOrderLine.variation_id)
+                      .join(EbayListing, EbayListing.id == EbayVariation.listing_id)
+                      .where(EbayOrder.account_id == account.id, EbayListing.item_id == item_ref)).all() if item_ref else []
+    for variation_id, line_id, order_ref in rows:
+        if transaction_ref and line_id == transaction_ref:
+            return variation_id, order_ref
+    variations = {v for v, _, _ in rows}
+    return (variations.pop() if len(variations) == 1 else None), ""
+
+
+def store_inquiry(db, account, member: dict) -> bool:
+    """One item not received case, stripped first (never the buyer); added or brought up to date."""
+    kept = strip_inquiry(member)
+    inquiry = kept.get("inquiryId", "")
+    opened = _when((kept.get("creationDate") or {}).get("value"))
+    if not inquiry or opened is None:
+        return False
+    ref = f"INR-{inquiry}"[:40]
+    row = db.scalar(select(EbayReturn).where(EbayReturn.account_id == account.id, EbayReturn.return_ref == ref))
+    if row is None:
+        row = EbayReturn(account_id=account.id, return_ref=ref)
+    row.kind, row.quantity, row.reason, row.return_type = "inquiry", 1, "ITEM_NOT_RECEIVED", "ITEM_NOT_RECEIVED"
+    row.item_ref, row.transaction_ref = kept.get("itemId", "")[:40], kept.get("transactionId", "")[:40]
+    status = kept.get("inquiryStatusEnum", "")[:60]
+    row.state, row.status, row.opened_at = status, status, opened
+    claim, currency = _money(kept.get("claimAmount"))
+    row.claim_amount, row.currency, row.refund_amount = claim, currency or "GBP", None
+    row.variation_id, row.order_ref = _inquiry_line(db, account, row.item_ref, row.transaction_ref)
+    row.synced_at = datetime.now(UTC)
+    db.add(row)
+    return True
+
+
+def search(client, start: datetime, end: datetime, path: str = PATH, prefix: str = ""):
+    """Return requests (or, path INQUIRY_PATH with prefix "inquiry_", item not received cases)
+    opened from start to end (paged)."""
     fmt = lambda value: value.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")  # noqa: E731
     page = 1
     while True:
-        data = client.request("GET", PATH, auth_scheme="IAF",
+        data = client.request("GET", path, auth_scheme="IAF",
                               headers={"X-EBAY-C-MARKETPLACE-ID": "EBAY_GB", "Content-Type": "application/json"},
-                              params={"creation_date_range_from": fmt(start), "creation_date_range_to": fmt(end),
+                              params={f"{prefix}creation_date_range_from": fmt(start), f"{prefix}creation_date_range_to": fmt(end),
                                       "limit": PAGE_SIZE, "offset": page}).json()
         members = (data.get("members") or []) if isinstance(data, dict) else []
         yield from (m for m in members if isinstance(m, dict))
@@ -136,12 +177,24 @@ def sync(db, account, client, run, summary) -> None:
     if run.checkpoint:
         start = max(start, datetime.fromisoformat(run.checkpoint))
     summary.setdefault("returns", 0)
+    summary.setdefault("item not received cases", 0)
+    inquiries = True
     while start < now:
         end = min(start + timedelta(days=WINDOW_DAYS), now)
         for member in search(client, start, end):
             if store(db, account, member):
                 summary["returns"] += 1
                 run.records += 1
+        if inquiries:  # item not received cases: a refusal here doesn't stop the returns
+            from app.services.ebay import EbayError
+            try:
+                for member in search(client, start, end, INQUIRY_PATH, "inquiry_"):
+                    if store_inquiry(db, account, member):
+                        summary["item not received cases"] += 1
+                        run.records += 1
+            except EbayError as exc:
+                inquiries = False
+                summary["item not received skipped"] = str(exc)[:200]
         run.checkpoint = end.isoformat()
         run.summary = json.dumps(summary)
         db.commit()
@@ -236,24 +289,40 @@ def page_data(db, today: date, period: str) -> dict:
             return {"key": f"s{variation.sku}", "label": variation.sku, "name": "Not linked to a master product", "product": None}
         return {"key": f"i{r.item_ref}", "label": f"Item {r.item_ref or '?'}", "name": "Not in the synced sales", "product": None}
 
+    # An item not received case has no refund amount from eBay: the refunds eBay booked on its order.
+    order_refunds: dict[tuple[int, str], Decimal] = {}
+    case_orders = {r.order_ref for r in rows if r.kind == "inquiry" and r.order_ref}
+    if case_orders:
+        for account_id, order_ref, amount in db.execute(select(EbayFinanceTransaction.account_id, EbayFinanceTransaction.order_ref,
+                                                               EbayFinanceTransaction.amount)
+                                                        .where(EbayFinanceTransaction.order_ref.in_(case_orders),
+                                                               EbayFinanceTransaction.transaction_type == "REFUND")):
+            order_refunds[(account_id, order_ref)] = order_refunds.get((account_id, order_ref), Decimal("0")) - Decimal(amount)
+    refund_of = lambda r: r.refund_amount if r.kind != "inquiry" else order_refunds.get((r.account_id, r.order_ref))  # noqa: E731
+
     listed, grouped = [], {}
     reasons = Counter()
     for r in rows:
         item, why = item_of(r), reason_label(r.reason)
-        listed.append({"row": r, "item": item, "reason": why})
+        listed.append({"row": r, "item": item, "reason": why, "refund": refund_of(r), "case": r.kind == "inquiry"})
         reasons[why] += r.quantity
         g = grouped.setdefault(item["key"], {"item": item, "returns": 0, "units": 0, "refund": Decimal("0"), "reasons": Counter()})
         g["returns"] += 1
         g["units"] += r.quantity
-        g["refund"] += r.refund_amount or 0
+        g["refund"] += refund_of(r) or 0
         g["reasons"][why] += r.quantity
     by_product = sorted(({**g, "reason": g["reasons"].most_common(1)[0][0]} for g in grouped.values()),
                         key=lambda g: (-g["returns"], -g["units"], g["item"]["label"]))
+    returns = [r for r in rows if r.kind != "inquiry"]
+    cases = [r for r in rows if r.kind == "inquiry"]
     units = sum(r.quantity for r in rows)
     synced = [_utc(a.returns_synced_at) for a in accounts if a.returns_synced_at]
     return {
         "period": period, "periods": PERIODS, "first": first, "last": last,
-        "opened": len(rows), "units": units, "refunds": sum((r.refund_amount or 0 for r in rows), Decimal("0")),
+        "opened": len(returns), "units": sum(r.quantity for r in returns),
+        "refunds": sum((r.refund_amount or 0 for r in returns), Decimal("0")),
+        "cases": len(cases), "case_refunds": sum((refund_of(r) or 0 for r in cases), Decimal("0")),
+        "case_claims": sum((r.claim_amount or 0 for r in cases), Decimal("0")),
         "charges": charges(db, rows),
         "all_refunds": all_refunds(db, account_ids, start, end),
         "by_product": by_product,

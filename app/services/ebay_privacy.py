@@ -144,6 +144,22 @@ RETURN_CREATION_KEYS = ("reason", "reasonType", "type")
 RETURN_ITEM_KEYS = ("itemId", "transactionId", "returnQuantity")
 
 
+# An item not received case (Post-Order inquiries): its ids, the listing and transaction, its
+# status, when it was opened and what the buyer claims. Never the buyer's or the seller's user ID.
+INQUIRY_KEYS = ("inquiryId", "itemId", "transactionId", "inquiryStatusEnum")
+
+
+def strip_inquiry(member: dict) -> dict:
+    """The parts of an eBay item not received case we may keep (a new dict)."""
+    kept: dict = {k: str(member[k]) for k in INQUIRY_KEYS if k in member and not isinstance(member[k], (dict, list))}
+    when = member.get("creationDate")
+    if isinstance(when, dict) and "value" in when:
+        kept["creationDate"] = {"value": str(when["value"])}
+    if isinstance(member.get("claimAmount"), dict):
+        kept["claimAmount"] = _amount(member["claimAmount"])
+    return kept
+
+
 def strip_return(member: dict) -> dict:
     """The parts of an eBay return we may keep (a new dict; the original isn't changed)."""
     kept: dict = {k: str(member[k]) for k in RETURN_KEYS if k in member and not isinstance(member[k], (dict, list))}

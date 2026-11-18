@@ -11,7 +11,7 @@
   open the HR and eBay data, and whether a sync is running.
 - The HR backup passphrase file (`.hr-backup-passphrase`) is kept out of the app's Docker images.
 
-Database: 0069 → 0075 (shipment drafts, eBay returns, role permissions, eBay report choices, old eBay saved
+Database: 0069 → 0076 (shipment drafts, eBay returns, role permissions, eBay report choices, old eBay saved
 reports removed).
 
 - **Fix: miscellaneous charges dropped on save.** A destination's misc charges switch sends a
@@ -53,6 +53,8 @@ reports removed).
     - returns opened, items returned, refunds on returns, all eBay refunds (as in Reports → eBay:
       cancellations and partial refunds too) and charges deducted;
     - by product and reasons side by side, and the list below with a search that filters as you type.
+    - **item not received cases** (Post-Order inquiries, synced with the returns) listed with them:
+      their count, the refunds eBay booked on their orders and what buyers claimed (0076).
   - **No buyer details** (username, name, address, comments) are ever stored; the privacy tests
     cover returns.
   - **Amazon returns:** the filters sit at the top, and every section follows them.

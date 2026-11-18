@@ -225,6 +225,10 @@ class EbayReturn(Base):
     refund_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))  # refunded to the buyer (actual)
     currency: Mapped[str] = mapped_column(String(3), default='GBP')
     synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    # "return" (a return request) or "inquiry" (an item not received case: return_ref "INR-<id>",
+    # what the buyer claimed, no refund amount from eBay: the order's refunds show instead).
+    kind: Mapped[str] = mapped_column(String(20), default='return', server_default='return')
+    claim_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
 
 
 class EbayAdCampaign(Base):

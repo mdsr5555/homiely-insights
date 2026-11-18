@@ -171,3 +171,73 @@ def test_all_ebay_refunds_side_by_side_sections_and_the_list_search(logged_in, d
     row = html.split('data-ebay-return="R1"')[1].split(">")[0]
     assert "o-111-1" in row and "r1" in row and "rug-gr" in row and "not as described" in row  # what the search looks in
     assert "data-returns-search" in html and "data-returns-none" in html
+
+
+def inquiry(inquiry_id, item_id, transaction_id, claim="19.99", opened=None, status="CLOSED"):
+    """An item not received case as the Post-Order API sends it, buyer included."""
+    opened = opened or datetime.now(UTC) - timedelta(days=1)
+    return {"inquiryId": inquiry_id, "itemId": item_id, "transactionId": transaction_id, "buyer": "buyer_jane_99",
+            "seller": "our-seller", "inquiryStatusEnum": status, "claimAmount": {"value": claim, "currency": "GBP"},
+            "creationDate": {"formattedValue": "x", "value": opened.isoformat().replace("+00:00", "Z")},
+            "respondByDate": {"value": opened.isoformat().replace("+00:00", "Z")}}
+
+
+def test_item_not_received_cases_are_listed_with_the_returns(logged_in, db, configured, caplog):
+    caplog.set_level(logging.DEBUG)
+    a = account(db)
+    cover(a)
+    rug = product(db, "RUG-GR")
+    linked_listing(db, a, "111", "RUG-GR", rug)
+    sell(db, a, "111", "RUG-GR", 1, 5, 1)  # order O-111-1, line L-111-1
+    recent = datetime.combine(local_today(), datetime.min.time(), tzinfo=UTC) + timedelta(hours=1)
+    ebay_returns.store(db, a, member("R1", "O-111-1", "111", opened=recent, refund="12.00"))
+    run = EbaySyncRun(account_id=a.id, kind="returns", status="queued")
+    db.add(run)
+    db.commit()
+    # The returns sync asks for returns, then item not received cases, window by window.
+    client = Pages([], [inquiry("5001", "111", "L-111-1", opened=recent)])
+    assert ebay.sync(db, run, client=client)
+    paths = [call[1] for call in client.calls]
+    assert paths[:2] == ["/post-order/v2/return/search", "/post-order/v2/inquiry/search"]
+    assert "inquiry_creation_date_range_from" in client.calls[1][2]["params"]
+    case = db.scalar(select(EbayReturn).where(EbayReturn.kind == "inquiry"))
+    assert (case.return_ref, case.order_ref, case.reason, case.claim_amount, case.refund_amount) == (
+        "INR-5001", "O-111-1", "ITEM_NOT_RECEIVED", Decimal("19.99"), None)
+    assert case.variation_id is not None  # matched to our order line by its transaction ID
+    stored, logged = everything_stored(db), caplog.text
+    assert "buyer_jane_99" not in stored and "buyer_jane_99" not in logged and "our-seller" not in stored
+    # eBay's refund on that order is the case's refund.
+    db.add(EbayFinanceTransaction(account_id=a.id, transaction_ref="T9", transaction_type="REFUND", transaction_date=recent,
+                                  amount=Decimal("-19.99"), order_ref="O-111-1"))
+    db.commit()
+    html = logged_in.get("/returns", params={"tab": "ebay"}).text
+    card = html.split('data-ebay-summary="cases"')[1].split("</div>")[0]
+    assert "Item not received" in card and ">1<" in card and "£19.99 refunded" in card and "£19.99 claimed" in card
+    assert html.split('data-ebay-summary="opened"')[1].split("</div>")[0].count(">1<") == 1  # returns alone
+    row = html.split('data-ebay-return="INR-5001"')[1].split("</tr>")[0]
+    assert "Item not received case 5001" in row and "£19.99" in row and "claimed £19.99" in row and "RUG-GR" in row
+    assert "item not received" in html.split('data-ebay-return="INR-5001"')[1].split(">")[0]  # found by the search
+    reasons = html.split('id="ebay-reasons"')[1].split("</section>")[0]
+    assert "Item not received" in reasons
+
+
+def test_a_refused_item_not_received_search_doesnt_stop_the_returns(db, configured):
+    a = account(db)
+    run = EbaySyncRun(account_id=a.id, kind="returns", status="queued")
+    db.add(run)
+    db.commit()
+
+    asked = []
+
+    class Refusing(Pages):
+        def request(self, method, path, **kwargs):
+            if "inquiry" in path:
+                asked.append(path)
+                raise ebay.EbayError("Missing permission: sell.fulfillment")
+            return super().request(method, path, **kwargs)
+    client = Refusing([member("R1", "O-1", "111")])
+    assert ebay.sync(db, run, client=client)
+    db.refresh(run)
+    assert run.status == "success" and "Missing permission" in json.loads(run.summary)["item not received skipped"]
+    assert db.scalar(select(EbayReturn).where(EbayReturn.return_ref == "R1")) is not None
+    assert len(asked) == 1  # asked once (a year is many windows), then not again in this run

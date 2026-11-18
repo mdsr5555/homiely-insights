@@ -143,7 +143,8 @@ def test_ebay_tables_have_only_reviewed_columns():
                                       "order_ref"},  # eBay's order ID, so a return's charges can be found
         # Returns (Post-Order API): eBay's references, the item, quantity, reason, state and refund only.
         "ebay_returns": {"id", "account_id", "return_ref", "order_ref", "item_ref", "transaction_ref", "variation_id", "quantity",
-                         "reason", "return_type", "state", "status", "opened_at", "refund_amount", "currency", "synced_at"},
+                         "reason", "return_type", "state", "status", "opened_at", "refund_amount", "currency", "synced_at",
+                         "kind", "claim_amount"},  # item not received cases too: never the buyer
         "ebay_postage_rates": {"id", "rate_key", "carrier", "service", "parcel_size", "min_weight_kg", "max_weight_kg", "max_length_cm",
                                "max_width_cm", "max_height_cm", "price", "includes_vat", "active", "effective_from",
                                "created_by", "created_at"},

@@ -25,8 +25,9 @@
 {% endif %}
 
 {# ---------------- Summary ---------------- #}
-<dl class="grid grid-cols-2 lg:grid-cols-5 gap-3 mb-6" id="ebay-returns-summary">
+<dl class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-6" id="ebay-returns-summary">
   {% for label, value, key, sub in [('Returns opened', opened|num, 'opened', ''), ('Items returned', units|num, 'units', ''),
+      ('Item not received', cases|num, 'cases', ('£%s refunded · £%s claimed'|format('{:,.2f}'.format(case_refunds), '{:,.2f}'.format(case_claims))) if cases else 'cases opened by buyers'),
       ('Refunds on returns', '£%s'|format('{:,.2f}'.format(refunds)), 'refunds', 'refunded through return requests'),
       ('All eBay refunds', '£%s'|format('{:,.2f}'.format(all_refunds)), 'all_refunds', 'every refund eBay booked, as in Reports → eBay'),
       ('Charges deducted', '£%s'|format('{:,.2f}'.format(charges)), 'charges', 'return labels and other charges')] %}
@@ -36,7 +37,7 @@
   </div>
   {% endfor %}
 </dl>
-{% if all_refunds > refunds %}<p class="-mt-4 mb-6 text-xs text-slate-500" data-refunds-note>All eBay refunds include cancellations, partial refunds and "item not received" cases, which have no return request: that's why they're more than the refunds on returns.</p>{% endif %}
+{% if all_refunds > refunds %}<p class="-mt-4 mb-6 text-xs text-slate-500" data-refunds-note>All eBay refunds include cancellations, partial refunds and "item not received" cases, which have no return request: that's why they're more than the refunds on returns. Item not received cases are listed below with the refunds eBay booked on their orders (eBay doesn't give a case's refund, only what the buyer claimed); cases escalated to eBay customer service aren't included.</p>{% endif %}
 
 <div class="grid gap-4 lg:grid-cols-2 mb-6">
   {# ---------------- By product ---------------- #}
@@ -101,14 +102,14 @@
         <th class="px-3 py-2 font-medium text-right">Refund</th></tr></thead>
       <tbody class="divide-y divide-slate-100">
         {% for x in rows %}{% set r = x.row %}
-        <tr data-ebay-return="{{ r.return_ref }}" data-search="{{ [r.order_ref, r.return_ref, x.item.label, x.item.name, x.reason, r.state, r.status, r.opened_at|ukdate]|select|join(' ')|lower|replace('_', ' ') }}">
+        <tr data-ebay-return="{{ r.return_ref }}" data-search="{{ [r.order_ref, r.return_ref, x.item.label, x.item.name, x.reason, r.state, r.status, r.opened_at|ukdate, 'item not received case' if x.case else 'return']|select|join(' ')|lower|replace('_', ' ') }}">
           <td class="px-3 py-2 whitespace-nowrap tabular-nums">{{ r.opened_at|ukdate }}</td>
-          <td class="px-3 py-2 font-mono text-xs break-all">{{ r.order_ref or '–' }}<span class="block text-slate-500">Return {{ r.return_ref }}</span></td>
+          <td class="px-3 py-2 font-mono text-xs break-all">{{ r.order_ref or '–' }}{% if x.case %}<span class="block text-amber-700" data-case>Item not received case {{ r.return_ref[4:] }}</span>{% else %}<span class="block text-slate-500">Return {{ r.return_ref }}</span>{% endif %}</td>
           <td class="px-3 py-2 font-mono text-xs break-all">{{ x.item.label }}</td>
           <td class="px-3 py-2 text-right tabular-nums">{{ r.quantity }}</td>
           <td class="px-3 py-2">{{ x.reason }}</td>
           <td class="px-3 py-2 text-xs">{{ (r.state or r.status or '–')|replace('_', ' ')|capitalize }}</td>
-          <td class="px-3 py-2 text-right tabular-nums">{{ '£{:,.2f}'.format(r.refund_amount) if r.refund_amount is not none else '–' }}</td>
+          <td class="px-3 py-2 text-right tabular-nums">{{ '£{:,.2f}'.format(x.refund) if x.refund is not none else '–' }}{% if x.case and r.claim_amount is not none %}<span class="block text-[11px] text-slate-500">claimed £{{ '{:,.2f}'.format(r.claim_amount) }}</span>{% endif %}</td>
         </tr>
         {% endfor %}
       </tbody>
