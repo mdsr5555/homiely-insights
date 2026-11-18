@@ -399,6 +399,25 @@ def page_data(db, today: date, period: str) -> dict:
                                                         .where(EbayFinanceTransaction.order_ref.in_(case_orders),
                                                                EbayFinanceTransaction.transaction_type == "REFUND")):
             order_refunds[(account_id, order_ref)] = order_refunds.get((account_id, order_ref), Decimal("0")) - Decimal(amount)
+    # Quantities: a return says how many came back; eBay gives none for a cancellation (the whole
+    # order: its units, from the synced sales) or a case (its order line's units).
+    order_units: dict[tuple[int, str], int] = {}
+    line_units: dict[tuple[int, str, str], int] = {}
+    wanted = {r.order_ref for r in rows if r.kind != "return" and r.order_ref}
+    if wanted:
+        for account_id, order_ref, line_ref, quantity in db.execute(
+                select(EbayOrder.account_id, EbayOrder.order_id, EbayOrderLine.line_id, EbayOrderLine.quantity)
+                .join(EbayOrderLine, EbayOrderLine.order_id == EbayOrder.id).where(EbayOrder.order_id.in_(wanted))):
+            order_units[(account_id, order_ref)] = order_units.get((account_id, order_ref), 0) + (quantity or 0)
+            line_units[(account_id, order_ref, line_ref)] = quantity or 0
+
+    def quantity_of(r) -> int:
+        if r.kind == "cancel":
+            return order_units.get((r.account_id, r.order_ref)) or r.quantity
+        if r.kind in ("inquiry", "case"):
+            return line_units.get((r.account_id, r.order_ref, r.transaction_ref)) or r.quantity
+        return r.quantity
+
     used: set[tuple[int, str]] = set()  # an order's refunds count once (one case or cancellation)
 
     def refund_of(r):
@@ -416,17 +435,17 @@ def page_data(db, today: date, period: str) -> dict:
     reasons: dict[str, dict] = {}
     for r in rows:
         item, why = item_of(r), reason_label(r.reason)
-        refund = refund_of(r)
-        listed.append({"row": r, "item": item, "reason": why, "refund": refund, "case": r.kind in ("inquiry", "case"),
+        refund, quantity = refund_of(r), quantity_of(r)
+        listed.append({"row": r, "item": item, "reason": why, "refund": refund, "case": r.kind in ("inquiry", "case"), "quantity": quantity,
                        "kind": r.kind, "detail": reason_label(r.return_type) if r.kind == "cancel" and r.return_type else ""})
         entry = reasons.setdefault(why, {"count": 0, "units": 0, "refund": Decimal("0")})
         entry["count"] += 1
-        entry["units"] += r.quantity
+        entry["units"] += quantity
         entry["refund"] += refund or 0
         g = grouped.setdefault(item["key"], {"item": item, "returns": 0, "cases": 0, "cancels": 0, "units": 0, "refund": Decimal("0"),
                                              "reasons": Counter()})
         g["returns" if r.kind == "return" else "cancels" if r.kind == "cancel" else "cases"] += 1
-        g["units"] += r.quantity
+        g["units"] += quantity
         g["refund"] += refund or 0
         g["reasons"][why] += r.quantity
     by_product = sorted(({**g, "reason": g["reasons"].most_common(1)[0][0]} for g in grouped.values()),

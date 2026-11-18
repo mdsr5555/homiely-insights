@@ -295,3 +295,25 @@ def test_a_refused_search_doesnt_stop_the_returns_or_the_others(db, configured):
     assert "Missing permission" in summary["escalated cases skipped"] and summary["cancellations"] == 1
     assert db.scalar(select(EbayReturn).where(EbayReturn.return_ref == "R1")) is not None
     assert sum(1 for path, _ in api.calls if "inquiry" in path) == 1  # asked once (a year is many windows), then not again
+
+
+def test_a_cancellations_quantity_is_its_orders_and_order_numbers_link_to_ebay(logged_in, db, configured):
+    from .test_ebay_reports import sale
+    a = account(db)
+    cover(a)
+    rug = product(db, "RUG-GR")
+    linked_listing(db, a, "111", "RUG-GR", rug)
+    today = local_today()
+    sale(db, a, "111", "RUG-GR", 8, "5.00", 1, day=today)  # order O-111-1: 8 units
+    sale(db, a, "111", "RUG-GR", 3, "5.00", 2, day=today)  # order O-111-2: 3 units on line L-111-2
+    recent = datetime.combine(today, datetime.min.time(), tzinfo=UTC) + timedelta(hours=1)
+    ebay_returns.store_cancellation(db, a, cancellation("C1", "O-111-1", "SELLER", "ADDRESS_ISSUES", opened=recent))
+    ebay_returns.store_inquiry(db, a, inquiry("5001", "111", "L-111-2", opened=recent))
+    ebay_returns.store(db, a, member("R1", "O-111-1", "111", quantity=2, opened=recent))
+    db.commit()
+    rows = {x["row"].return_ref: x["quantity"] for x in ebay_returns.page_data(db, today, "this_month")["rows"]}
+    assert rows == {"CXL-C1": 8, "INR-5001": 3, "R1": 2}  # the whole order; the case's line; what the return says
+    html = unescape(logged_in.get("/returns", params={"tab": "ebay"}).text)
+    row = html.split('data-ebay-return="CXL-C1"')[1].split("</tr>")[0]
+    assert "data-quantity>8<" in row
+    assert 'href="https://www.ebay.co.uk/sh/ord/details?orderid=O-111-1" target="_blank" rel="noopener noreferrer"' in row
