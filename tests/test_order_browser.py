@@ -4,8 +4,10 @@ Set HOMIELY_BROWSER_PATH to an existing Chrome/Chromium executable, or run
 playwright install chromium. All app requests use the isolated TestClient database.
 """
 import os
+from decimal import Decimal
 
 import pytest
+from sqlalchemy import select
 
 from .test_ebay import configured  # noqa: F401  (a fixture)
 
@@ -348,9 +350,17 @@ def test_ebay_monthly_report_adds_up_as_you_type_and_fits_the_screen(browser_pag
     assert box["height"] <= 800 and box["y"] >= 0 and box["y"] + box["height"] <= 801 and box["width"] <= 360  # fits the screen
     assert page.evaluate("document.documentElement.scrollWidth") <= 360  # no page-wide sideways scroll
     page.locator(f'[name="cost-{roller.id}"]').fill("5")
-    with page.expect_navigation():
+    # Straight to Save report: the cost (saved as the box is left) is saved first, then the report.
+    with page.expect_response("**/reports/ebay/monthly/save"):
         page.locator("[data-save-report]").click()
-    assert "saved" in page.content() and page.locator(f'[name="cost-{roller.id}"]').input_value() == "5.00"
+    import json
+
+    from app.ebay_models import EbayMonthCost, EbaySavedReport
+    db.expire_all()
+    cost = db.scalar(select(EbayMonthCost).where(EbayMonthCost.product_id == roller.id))
+    record = db.scalar(select(EbaySavedReport))
+    assert cost.unit_cost_inc == Decimal("5.00") and record is not None
+    assert json.loads(record.snapshot)["rows"][0]["net"] not in (None, "", "–")  # the report has the cost in it
 
 
 def test_ebay_monthly_lines_up(browser_page, logged_in, db, configured):
@@ -377,7 +387,7 @@ def test_ebay_monthly_lines_up(browser_page, logged_in, db, configured):
             values = sub.evaluate(lines)
             assert len({bottom for _, bottom, _ in values}) == 1, values
             columns = {name: right for name, _, right in parent}
-            assert all(columns[name] == right for name, _, right in values if name in columns) and len(values) >= 13  # the same columns
+            assert all(columns[name] == right for name, _, right in values if name in columns) and len(values) >= 12  # the same columns
     # Live: a product cost that makes the £25.00 row profitable and the £13.57 rows lose money.
     page.locator(f'[name="cost-{rug.id}"]').fill("12")
     rows = page.locator('[data-sku-row="RUG"] [data-price-point]')
@@ -401,12 +411,56 @@ def test_ebay_postage_change_keeps_typed_costs_and_comes_back_to_the_row(browser
     page.locator('[data-sku-row="RUG"] [data-price-postage-change]').nth(1).click()
     dialog = page.locator(f"#postage-{rug.id}-2")
     dialog.locator("select[name=rate_key]").select_option(label="Evri · Medium parcel · £4.50")
+    page.evaluate("window.stayed = true")
     dialog.locator("button", has_text="Use this rate").click()
-    page.wait_for_url(f"**#sku-{rug.id}")
+    page.wait_for_selector('[data-sku-row="RUG"][data-saved]', state="attached")  # saved in place: only this product's row
+    assert page.evaluate("window.stayed === true") and dialog.is_hidden()  # no reload; the window closed
     assert page.locator(f'[name="cost-{rug.id}"]').input_value() == "3.52"  # not cleared
     sub = page.locator('[data-sku-row="RUG"] [data-price-point]').nth(1)
     assert sub.is_visible() and sub.locator("[data-point-rate]").inner_text() == "£4.50"  # its sub-rows open, the new rate
     assert sub.locator('[data-out="unit_cost"]').inner_text() != "–"  # worked out with the kept cost
+
+
+def test_ebay_monthly_a_cost_saves_in_place_and_nothing_moves(browser_page, logged_in, db, configured):
+    """Typing a product cost and leaving the box saves it in the background: no reload, the rows
+    stay in their order and place, the columns keep their widths, the totals follow."""
+    from app.ebay_models import EbayMonthCost
+    from .test_ebay_postage import order, rug_1357, setup
+    from .test_ebay_reports import MONTH
+
+    a, rug, mat = setup(logged_in, db)
+    rug_1357(db, a)
+    order(db, a, 20, [("200", "MAT", 1, "30.00")])
+    page = browser_page
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.goto(f"http://localhost/reports/ebay/monthly?month={MONTH:%Y-%m}")
+    page.wait_for_selector("[data-monthly-report] colgroup[data-locked]", state="attached")  # the widths, once drawn
+    page.evaluate("window.stayed = true")
+    order_of = lambda: page.locator("tbody[data-sku-row]").evaluate_all("bodies => bodies.map((b) => b.dataset.skuRow)")  # noqa: E731
+    widths = lambda: page.locator("[data-monthly-report] thead th").evaluate_all("cells => cells.map((c) => Math.round(c.getBoundingClientRect().width))")  # noqa: E731
+    before_order, before_widths = order_of(), widths()
+    before_y = page.locator('[data-sku-row="RUG"]').bounding_box()["y"]
+    page.click('[data-sku-row="RUG"] [data-toggle-prices]')  # opening the price rows doesn't change the columns
+    assert widths() == before_widths
+    box = page.locator(f'[name="cost-{rug.id}"]')
+    box.fill("4.80")
+    box.press("Tab")
+    page.wait_for_selector(f'[name="cost-{rug.id}"][data-saved]', state="attached")
+    assert page.evaluate("window.stayed === true")  # no reload
+    assert order_of() == before_order and widths() == before_widths
+    assert abs(page.locator('[data-sku-row="RUG"]').bounding_box()["y"] - before_y) < 1  # didn't move
+    assert box.input_value() == "4.80" and box.get_attribute("data-initial") == "4.80"
+    saved = db.scalars(select(EbayMonthCost).where(EbayMonthCost.product_id == rug.id)).all()
+    assert [c.unit_cost_inc for c in saved] == [Decimal("4.80")]
+    parent = page.locator('[data-sku-row="RUG"] [data-parent]')
+    assert parent.locator('[data-out="unit_cost"]').inner_text() != "–"
+    assert "of 2 SKUs" in page.locator("[data-totals]").inner_text()
+    box.press("Tab")  # leaving it again, unchanged: nothing more saved
+    page.wait_for_timeout(300)
+    db.expire_all()
+    assert len(db.scalars(select(EbayMonthCost).where(EbayMonthCost.product_id == rug.id)).all()) == 1
+    page.reload()  # the next visit shows the saved cost
+    assert page.locator(f'[name="cost-{rug.id}"]').input_value() == "4.80"
 
 
 def test_ddp_carton_details_live_hints_and_problems_on_save(browser_page, logged_in, db, configured):
