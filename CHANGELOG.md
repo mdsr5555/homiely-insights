@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.8.1 (18 November 2026)
 
 - **eBay Monthly report: changes happen in place, nothing moves.** A product cost (typed, or one
   of its last five) and a postage change (Change on a price row) are saved in the background:
