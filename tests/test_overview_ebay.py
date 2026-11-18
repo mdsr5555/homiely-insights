@@ -63,3 +63,62 @@ def test_ebay_top_movers_wait_for_enough_history(logged_in, db, configured):
     db.commit()
     section = logged_in.get("/").text.split('data-movers="ebay"')[1].split("Best sellers")[0]
     assert "eBay sales history starts" in section
+
+
+def test_best_sellers_amazon_uk_amazon_france_and_ebay_in_one_card(logged_in, db, configured):
+    _overview_seed(db)
+    a = account(db)
+    cover(a)
+    products = [product(db, f"MAT-{n}") for n in range(7)]
+    for n, p in enumerate(products):
+        linked_listing(db, a, f"7{n}", f"MAT-{n}", p)
+        sell(db, a, f"7{n}", f"MAT-{n}", 10 + n, 3, 1)   # MAT-6 sells the most
+    sell(db, a, "70", "MAT-0", 30, 40, 2)  # before the last 30 days: not counted
+    db.commit()
+    html = logged_in.get("/").text
+    card = html.split("data-best-sellers")[1].split("</section>\n</section>")[0]
+    amazon = card.split('data-best="amazon"')[1].split('data-best="amazon_fr"')[0]
+    ebay_part = card.split('data-best="ebay"')[1]
+    assert "Best sellers" in html.split("data-best-sellers")[1][:300]
+    assert "Amazon UK</h3>" in amazon and "BPB-2P-O" in amazon and "w-8 h-8" in amazon
+    assert "eBay</h3>" in ebay_part and "w-8 h-8" in ebay_part
+    listed = [f"MAT-{n}" for n in range(7) if f'data-best-item="MAT-{n}"' in ebay_part]
+    assert listed == ["MAT-2", "MAT-3", "MAT-4", "MAT-5", "MAT-6"]  # top 5 by units only
+    assert ebay_part.index("MAT-6") < ebay_part.index("MAT-5") < ebay_part.index("MAT-2") and ">16</span>" in ebay_part
+    assert "width: 100%" in ebay_part.split('data-best-item="MAT-6"')[1][:2000]  # the bar: units against the best seller's
+    # One card, three columns on wider screens (Amazon UK, Amazon France, eBay), stacked on phones.
+    grid = html.split("data-best-sellers")[1].split('data-best="amazon"')[0]
+    assert "grid md:grid-cols-3" in grid
+    assert card.index('data-best="amazon"') < card.index('data-best="amazon_fr"') < card.index('data-best="ebay"')
+
+
+def test_amazon_france_best_sellers(logged_in, db, monkeypatch):
+    from datetime import date
+    from app.config import get_settings
+    from app.models import DailySales, Sku
+    from app.services.sales import local_today
+    from decimal import Decimal
+    _overview_seed(db)
+    found = []
+    for n, units in enumerate([3, 9, 1, 7, 5, 4]):
+        sku = Sku(seller_sku=f"FBA-FR-{n}", asin=f"B0FR00000{n}", title=f"French {n}")
+        db.add(sku)
+        db.flush()
+        db.add(DailySales(sku_id=sku.id, channel="amazon", marketplace="FR", date=local_today() - timedelta(days=2), units=units,
+                          orders=units, revenue=Decimal("0"), currency="EUR"))
+        found.append(sku)
+    old = Sku(seller_sku="FBA-FR-OLD", asin="B0FR0000OLD", title="Old")
+    db.add(old)
+    db.flush()
+    db.add(DailySales(sku_id=old.id, channel="amazon", marketplace="FR", date=local_today() - timedelta(days=45), units=50,
+                      orders=50, revenue=Decimal("0"), currency="EUR"))  # before the last 30 days
+    db.commit()
+    settings = get_settings()
+    monkeypatch.setattr(settings, "sales_marketplaces", "UK,FR")
+    column = logged_in.get("/").text.split('data-best="amazon_fr"')[1].split('data-best="ebay"')[0]
+    listed = [part.split('"')[0] for part in column.split('data-best-item="')[1:]]
+    assert listed == ["FBA-FR-1", "FBA-FR-3", "FBA-FR-4", "FBA-FR-5", "FBA-FR-0"]  # top 5, most units first
+    assert "Amazon France" in column and f'href="/skus/{found[1].id}"' in column
+    # Not synced: says so.
+    monkeypatch.setattr(settings, "sales_marketplaces", "UK")
+    assert "Amazon France sales aren't synced." in logged_in.get("/").text.split('data-best="amazon_fr"')[1].split('data-best="ebay"')[0]

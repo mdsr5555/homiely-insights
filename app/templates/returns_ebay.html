@@ -1,10 +1,153 @@
 {% extends "base.html" %}
+{% from "_macros.html" import thumb %}
+{% from "_icons.html" import icon %}
 {% block title %}eBay returns · Homiely Insights{% endblock %}
 {% block content %}
 <h1 class="text-2xl font-semibold mb-3">Returns</h1>
+{% set tab_info %}eBay return requests (Post-Order API), synced once a day{% if synced_at %} (last {{ synced_at|localtime }}){% endif %}, with the refunds eBay records and the charges it took for the returned orders (postage labels and other charges on or after the day the return was opened, from the Finances data). No buyer details are kept (no username, name, address or the buyer's comments).{% endset %}
+{% set tab_status %}{% if synced_at %}Updated {{ synced_at|localtime }}{% endif %}{% endset %}
 {% include "_returns_tabs.html" %}
-<section class="rounded-xl bg-white border border-slate-200 p-6 text-center" data-coming-soon>
-  <h2 class="font-semibold">eBay returns</h2>
-  <p class="text-sm text-slate-500 mt-1">Coming soon.</p>
+
+<form method="get" action="/returns" class="flex flex-wrap items-center gap-2 mb-4"
+      hx-get="/returns" hx-trigger="change" hx-target="#ebay-returns" hx-select="#ebay-returns" hx-swap="outerHTML" hx-replace-url="true">
+  <input type="hidden" name="tab" value="ebay">
+  <label><span class="sr-only">Period</span>
+    <select name="period" class="h-10 rounded-full border border-slate-300 bg-white px-3 text-sm" data-period-filter>
+      {% for value, label in periods.items() %}<option value="{{ value }}" {{ 'selected' if value == period }}>{{ label }}</option>{% endfor %}
+    </select></label>
+  <span class="text-xs text-slate-500">{{ first|shortdate }} – {{ last|shortdate }}</span>
+  <noscript><button class="h-10 rounded-full border border-slate-300 px-4 text-sm">Apply</button></noscript>
+</form>
+
+<div id="ebay-returns">
+{% if not connected %}
+<p class="rounded-xl bg-white border border-slate-200 p-4 text-sm text-slate-500 mb-4">No eBay account is connected: connect one on Products → eBay.</p>
+{% endif %}
+
+{# ---------------- Summary ---------------- #}
+<dl class="grid grid-cols-2 lg:grid-cols-5 gap-3 mb-6" id="ebay-returns-summary">
+  {% for label, value, key, sub in [('Returns opened', opened|num, 'opened', ''), ('Items returned', units|num, 'units', ''),
+      ('Refunds on returns', '£%s'|format('{:,.2f}'.format(refunds)), 'refunds', 'refunded through return requests'),
+      ('All eBay refunds', '£%s'|format('{:,.2f}'.format(all_refunds)), 'all_refunds', 'every refund eBay booked, as in Reports → eBay'),
+      ('Charges deducted', '£%s'|format('{:,.2f}'.format(charges)), 'charges', 'return labels and other charges')] %}
+  <div class="rounded-xl bg-white border border-slate-200 p-3 min-w-0" data-ebay-summary="{{ key }}">
+    <dt class="text-xs text-slate-500">{{ label }}</dt><dd class="text-xl font-semibold tabular-nums">{{ value }}</dd>
+    {% if sub %}<dd class="text-[11px] leading-4 text-slate-500">{{ sub }}</dd>{% endif %}
+  </div>
+  {% endfor %}
+</dl>
+{% if all_refunds > refunds %}<p class="-mt-4 mb-6 text-xs text-slate-500" data-refunds-note>All eBay refunds include cancellations, partial refunds and "item not received" cases, which have no return request: that's why they're more than the refunds on returns. Reasons, below, splits them up.</p>{% endif %}
+
+<div class="grid gap-4 lg:grid-cols-2 mb-6">
+  {# ---------------- By product ---------------- #}
+  <section class="min-w-0" id="ebay-by-product">
+    <h2 class="text-lg font-semibold mb-2">By product</h2>
+    {% if by_product %}
+    <ul class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100 text-sm max-h-[26rem] overflow-y-auto" data-scroll-panel>
+      {% for g in by_product %}
+      <li class="flex items-start gap-3 px-3 sm:px-4 py-2.5" data-ebay-product="{{ g.item.label }}">
+        {% if g.item.product %}{{ thumb(g.item.product.display_image, "w-8 h-8") }}{% else %}<span class="w-8 h-8 shrink-0 rounded-lg bg-slate-100 flex items-center justify-center text-slate-400">{{ icon('undo', 'w-4 h-4') }}</span>{% endif %}
+        <div class="min-w-0 flex-1">
+          {% if g.item.product %}<a href="/catalogue/{{ g.item.product.id }}" class="font-mono font-semibold hover:underline break-all">{{ g.item.label }}</a>{% else %}<span class="font-mono font-semibold break-all">{{ g.item.label }}</span>{% endif %}
+          <span class="text-xs text-slate-500 truncate">{{ g.item.name }}</span>
+          <div class="text-xs text-slate-600 flex flex-wrap gap-x-3">
+            {% if g.returns %}<span><strong class="tabular-nums">{{ g.returns|num }}</strong> return{{ 's' if g.returns != 1 }}</span>{% endif %}
+            {% if g.cases %}<span><strong class="tabular-nums">{{ g.cases|num }}</strong> not received</span>{% endif %}
+            {% if g.cancels %}<span><strong class="tabular-nums">{{ g.cancels|num }}</strong> cancelled</span>{% endif %}
+            <span><strong class="tabular-nums">{{ g.units|num }}</strong> unit{{ 's' if g.units != 1 }}</span>
+            <span>Refunds <strong class="tabular-nums">£{{ '{:,.2f}'.format(g.refund) }}</strong></span>
+            <span class="min-w-0 break-words">Mostly: {{ g.reason }}</span>
+          </div>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="rounded-xl bg-white border border-slate-200 p-4 text-sm text-slate-500">No eBay returns in this period.</p>
+    {% endif %}
+  </section>
+
+  {# ---------------- Reasons ---------------- #}
+  <section class="min-w-0" id="ebay-reasons">
+    <h2 class="text-lg font-semibold mb-2">Reasons</h2>
+    {% if reasons %}
+    <ul class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4 grid gap-2.5 text-sm max-h-[26rem] overflow-y-auto" data-scroll-panel>
+      {% for b in reasons %}
+      <li data-reason="{{ b.label }}">
+        <div class="flex justify-between gap-2"><span class="min-w-0 break-words {{ 'text-slate-500' if b.other }}">{{ b.label }}{% if b.count %} <span class="text-xs text-slate-500">· {{ b.count|num }}</span>{% endif %}</span>
+          <span class="tabular-nums shrink-0"><strong class="font-semibold">£{{ '{:,.2f}'.format(b.refund) }}</strong> <span class="text-xs text-slate-500">{{ b.share }}%</span></span></div>
+        <div class="mt-1 h-2 rounded-full bg-slate-100 overflow-hidden" aria-hidden="true"><div class="h-full rounded-full {{ 'bg-slate-300' if b.other else 'bg-red-400' }}" style="width: {{ [b.share, 1]|max }}%"></div></div>
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="mt-1 text-[11px] text-slate-500">Refunds per reason: returns, item not received cases (with those escalated to eBay) and cancellations; Other refunds is the rest of eBay's refunds in the period (e.g. partial refunds given without a case). They add up to All eBay refunds.</p>
+    {% else %}
+    <p class="rounded-xl bg-white border border-slate-200 p-4 text-sm text-slate-500">Nothing to show.</p>
+    {% endif %}
+  </section>
+</div>
+
+{# ---------------- The returns themselves ---------------- #}
+<section id="ebay-returns-list">
+  <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+    <h2 class="text-lg font-semibold">Returns <span class="text-sm font-normal text-slate-500" data-returns-count>({{ rows|length|num }})</span></h2>
+    {% if rows %}<label class="relative w-full sm:w-80"><span class="sr-only">Search the returns</span>
+      <span class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-slate-400">{{ icon('search', 'w-4 h-4') }}</span>
+      <input type="search" placeholder="Order, return, item, reason or status…" autocomplete="off" data-returns-search
+             class="w-full h-10 rounded-full border border-slate-300 bg-white pl-8 pr-3 text-base sm:text-sm"></label>{% endif %}
+  </div>
+  {% if rows %}
+  <div class="rounded-xl bg-white border border-slate-200 overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead class="text-xs text-slate-500 text-left"><tr class="border-b border-slate-200">
+        <th class="px-3 py-2 font-medium">Date</th><th class="px-3 py-2 font-medium">Order / return</th><th class="px-3 py-2 font-medium">Item</th>
+        <th class="px-3 py-2 font-medium text-right">Qty</th><th class="px-3 py-2 font-medium">Reason</th><th class="px-3 py-2 font-medium">Status</th>
+        <th class="px-3 py-2 font-medium text-right">Refund</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for x in rows %}{% set r = x.row %}
+        <tr data-ebay-return="{{ r.return_ref }}" data-search="{{ [r.order_ref, r.return_ref, x.item.label, x.item.name, x.reason, r.state, r.status, r.opened_at|ukdate, {'inquiry': 'item not received case', 'case': 'item not received escalated case', 'cancel': 'cancellation cancelled'}.get(x.kind, 'return')]|select|join(' ')|lower|replace('_', ' ') }}">
+          <td class="px-3 py-2 whitespace-nowrap tabular-nums">{{ r.opened_at|ukdate }}</td>
+          <td class="px-3 py-2 font-mono text-xs break-all">{% if r.order_ref %}<a href="https://www.ebay.co.uk/sh/ord/details?orderid={{ r.order_ref|urlencode }}" target="_blank" rel="noopener noreferrer" class="text-emerald-800 underline" data-ebay-order-link title="Open this order on eBay">{{ r.order_ref }}</a>{% else %}–{% endif %}{% if x.kind == 'inquiry' %}<span class="block text-amber-700" data-case>Item not received case {{ r.return_ref[4:] }}</span>{% elif x.kind == 'case' %}<span class="block text-amber-700" data-case>Escalated case {{ r.return_ref[5:] }}</span>{% elif x.kind == 'cancel' %}<span class="block text-sky-700" data-cancel>Cancellation {{ r.return_ref[4:] }}</span>{% else %}<span class="block text-slate-500">Return {{ r.return_ref }}</span>{% endif %}</td>
+          <td class="px-3 py-2 font-mono text-xs break-all">{{ x.item.label }}</td>
+          <td class="px-3 py-2 text-right tabular-nums" data-quantity>{{ x.quantity }}</td>
+          <td class="px-3 py-2">{{ x.reason }}{% if x.detail %}<span class="block text-[11px] text-slate-500">{{ x.detail }}</span>{% endif %}</td>
+          <td class="px-3 py-2 text-xs">{{ (r.state or r.status or '–')|replace('_', ' ')|capitalize }}</td>
+          <td class="px-3 py-2 text-right tabular-nums">{{ '£{:,.2f}'.format(x.refund) if x.refund is not none else '–' }}{% if x.kind != 'return' and r.claim_amount is not none %}<span class="block text-[11px] text-slate-500">{{ 'asked' if x.kind == 'cancel' else 'claimed' }} £{{ '{:,.2f}'.format(r.claim_amount) }}</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="px-3 py-4 text-sm text-slate-500" data-returns-none hidden>No returns match.</p>
+  </div>
+  {% else %}
+  <p class="rounded-xl bg-white border border-slate-200 p-4 text-sm text-slate-500">No returns in this period.</p>
+  {% endif %}
 </section>
+</div>
+<script>
+/* The returns list's search: filters the rows already on the page as you type (no request to the
+   server, so nothing waits on it); each row carries its searchable text. One listener for the page
+   (the list is swapped in place when the period changes). */
+(function () {
+  let pending = 0;
+  document.addEventListener("input", (event) => {
+    const box = event.target.closest && event.target.closest("[data-returns-search]");
+    if (!box) return;
+    cancelAnimationFrame(pending);
+    pending = requestAnimationFrame(() => {
+      const words = box.value.toLowerCase().split(/\s+/).filter(Boolean);
+      const list = box.closest("#ebay-returns-list");
+      const rows = list.querySelectorAll("[data-ebay-return]");
+      let shown = 0;
+      rows.forEach((row) => {
+        const hit = words.every((w) => row.dataset.search.includes(w));
+        row.hidden = !hit;
+        if (hit) shown += 1;
+      });
+      list.querySelector("[data-returns-count]").textContent = words.length ? "(" + shown + " of " + rows.length + ")" : "(" + rows.length + ")";
+      list.querySelector("[data-returns-none]").hidden = shown > 0;
+    });
+  });
+})();
+</script>
 {% endblock %}

@@ -398,6 +398,7 @@ class Client:
         headers=kwargs.pop('headers',{})
         api_host=kwargs.pop('api_host',None) or host(self.account.environment)  # the Finances API: apiz.
         scope=kwargs.pop('scope',None)  # the permission this call needs (named if eBay refuses it)
+        scheme=kwargs.pop('auth_scheme','Bearer')  # the Post-Order API: IAF
         # The Finances API: eBay requires a digital signature for UK and EU sellers.
         key=signing_key(self.db,self.account) if kwargs.pop('signed',False) else None
         refreshed=False
@@ -409,7 +410,7 @@ class Client:
             signature=signature_headers(key,method,'https://'+api_host+path) if key else {}
             try:
                 response=requests.request(method,'https://'+api_host+path,
-                    headers={**headers,**signature,'Authorization':'Bearer '+token},timeout=45,**kwargs)
+                    headers={**headers,**signature,'Authorization':scheme+' '+token},timeout=45,**kwargs)
             except requests.RequestException:
                 if attempt==self.attempts-1:raise EbayError('eBay network or timeout failure. Please retry.') from None
                 time.sleep(2**attempt);continue
@@ -824,6 +825,9 @@ def sync(db, run, client=None):
         elif run.kind=='ads':
             from app.services import ebay_ads
             ebay_ads.sync(db,account,client,run,summary)
+        elif run.kind=='returns':
+            from app.services import ebay_returns
+            ebay_returns.sync(db,account,client,run,summary)
         elif run.kind==RESYNC:
             # Re-read recent orders by creation date (e.g. after a matching fix) so their lines
             # land on the right variation. Coverage isn't changed; resumes from its checkpoint.

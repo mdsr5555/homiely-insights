@@ -1041,6 +1041,26 @@ def _decimal_sum(values) -> Decimal:
     return sum((v for v in values if v is not None), Decimal("0"))
 
 
+class ShipmentDraft(Base):
+    """A new shipment saved for later: the form as it was posted (JSON), nothing else. It isn't a
+    shipment: no destinations, units or costs, so it counts nowhere (Transit, the order's shipped
+    and remaining units, Asana, agreements, product costs, stock) until it's created for real."""
+    __tablename__ = "shipment_drafts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int | None] = mapped_column(ForeignKey("purchase_orders.id", ondelete="CASCADE"), index=True)
+    form: Mapped[str] = mapped_column(Text)  # {field name: [values]}, as posted
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    saved_by_name: Mapped[str | None] = mapped_column(String(320))
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    order: Mapped["PurchaseOrder | None"] = relationship()
+
+    @property
+    def fields(self) -> dict[str, list[str]]:
+        return json.loads(self.form)
+
+
 class Shipment(Base):
     """Goods from one purchase order, sent together (same forwarder, vessel, dispatch date)
     to one or more destinations ("legs"): Amazon UK / FR warehouses or our storage unit."""
@@ -1227,6 +1247,9 @@ class ShipmentLeg(Base):
     eta: Mapped[dt.date | None] = mapped_column(Date)
     status: Mapped[str] = mapped_column(String(20), default="booked", server_default="booked")
     received_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    # When it was marked Delivered (or Received, if it skipped Delivered): its stock has arrived,
+    # so its landed cost counts from then (eBay report product costs).
+    delivered_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     # A super admin moved it back from Received (its storage units reversed): it counts in
     # Transit again, even on a completed order, and the order page notes it. Cleared when it's
     # received again.
@@ -1893,6 +1916,32 @@ class ProductMappingHistory(Base):
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     user_name: Mapped[str] = mapped_column(String(320))
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class RolePermission(Base):
+    """Whether a role has a permission, as super admins set it (Access Management -> Roles &
+    permissions; app/services/permissions.py role_can). Seeded from the defaults (0072). The
+    Super admin role isn't stored: it always has everything."""
+    __tablename__ = "role_permissions"
+    __table_args__ = (UniqueConstraint("role", "permission", name="uq_role_permission"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    role: Mapped[str] = mapped_column(String(30))
+    permission: Mapped[str] = mapped_column(String(80))
+    granted: Mapped[bool] = mapped_column(Boolean)
+
+
+class PermissionChange(Base):
+    """Each change to a role's permissions: who, when, the role, the permission, on or off (and
+    whether it was a Reset to defaults)."""
+    __tablename__ = "permission_changes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    role: Mapped[str] = mapped_column(String(30))
+    permission: Mapped[str] = mapped_column(String(80))
+    granted: Mapped[bool] = mapped_column(Boolean)
+    reset: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    user_name: Mapped[str] = mapped_column(String(320))
+    changed_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
 
 
 class ProductGroup(Base):

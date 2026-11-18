@@ -39,6 +39,7 @@ class EbayAccount(Base):
     # Fees and ad charges (Finances API, needs the sell.finances scope): read up to here.
     finances_through: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finances_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    returns_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 class EbayListing(Base):
     __tablename__ = 'ebay_listings'
@@ -199,6 +200,35 @@ class EbayFinanceTransaction(Base):
     fee_types: Mapped[str] = mapped_column(Text, default='{}')  # a sale's {fee type: amount}, for the Breakdown
     currency: Mapped[str] = mapped_column(String(3), default='GBP')
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    order_ref: Mapped[str | None] = mapped_column(String(100), index=True)  # eBay's order ID, when it names one (returns' charges)
+
+
+class EbayReturn(Base):
+    """One return request from eBay's Post-Order API (the Returns tab). eBay's own references,
+    what came back, why, its state and the refund: never the buyer (no username, name, address
+    or the buyer's comments; ebay_privacy.strip_return)."""
+    __tablename__ = 'ebay_returns'
+    __table_args__ = (UniqueConstraint('account_id', 'return_ref', name='uq_ebay_return'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey('ebay_accounts.id'), index=True)
+    return_ref: Mapped[str] = mapped_column(String(40))  # eBay's return ID
+    order_ref: Mapped[str] = mapped_column(String(100), default='', index=True)
+    item_ref: Mapped[str] = mapped_column(String(40), default='')  # the listing's item ID
+    transaction_ref: Mapped[str] = mapped_column(String(40), default='')
+    variation_id: Mapped[int | None] = mapped_column(ForeignKey('ebay_listing_variations.id'), index=True)
+    quantity: Mapped[int] = mapped_column(Integer, default=1)
+    reason: Mapped[str] = mapped_column(String(60), default='')  # eBay's code, e.g. NOT_AS_DESCRIBED
+    return_type: Mapped[str] = mapped_column(String(40), default='')  # MONEY_BACK, REPLACEMENT…
+    state: Mapped[str] = mapped_column(String(60), default='')  # e.g. CLOSED, ITEM_SHIPPED
+    status: Mapped[str] = mapped_column(String(60), default='')
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    refund_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))  # refunded to the buyer (actual)
+    currency: Mapped[str] = mapped_column(String(3), default='GBP')
+    synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    # "return" (a return request) or "inquiry" (an item not received case: return_ref "INR-<id>",
+    # what the buyer claimed, no refund amount from eBay: the order's refunds show instead).
+    kind: Mapped[str] = mapped_column(String(20), default='return', server_default='return')
+    claim_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
 
 
 class EbayAdCampaign(Base):
@@ -343,8 +373,9 @@ class EbayProductCost(Base):
 
 
 class EbaySavedReport(Base):
-    """A monthly eBay report as saved (Save this report): the product costs and postage rates
-    entered for that month, and its totals then. The latest for a month is the one shown."""
+    """A monthly eBay report saved with a name (Save report): a frozen snapshot of its figures,
+    VAT mode, postage and costs, never changed afterwards (opened read-only, downloaded, deleted).
+    Older ones (no snapshot, saved before 0073) held the product costs typed for the month."""
     __tablename__ = 'ebay_saved_reports'
     id: Mapped[int] = mapped_column(primary_key=True)
     month: Mapped[date] = mapped_column(Date, index=True)
@@ -353,3 +384,45 @@ class EbaySavedReport(Base):
     totals: Mapped[str] = mapped_column(Text, default='{}')
     saved_by: Mapped[str] = mapped_column(String(320), default='')
     saved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    name: Mapped[str | None] = mapped_column(String(200))
+    snapshot: Mapped[str | None] = mapped_column(Text)  # {"columns", "rows", "totals", "costs", "postage"}
+
+
+class EbayMonthCost(Base):
+    """A product cost chosen (one of its last five) or typed for one month of the eBay report:
+    excluding and including VAT, and where it came from. Every choice is kept (the log); the
+    latest for a product and month is the one used."""
+    __tablename__ = 'ebay_month_costs'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey('product_variants.id'), index=True)
+    month: Mapped[date] = mapped_column(Date, index=True)
+    unit_cost_ex: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    unit_cost_inc: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    source: Mapped[str] = mapped_column(String(300), default='')
+    created_by: Mapped[str] = mapped_column(String(320), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class EbaySizePostage(Base):
+    """Postage for one master product's orders of one size (its units per order) in one month,
+    copied from the month before ("Use last month's postage")."""
+    __tablename__ = 'ebay_size_postage'
+    __table_args__ = (UniqueConstraint('product_id', 'month', 'per_order', name='uq_ebay_size_postage'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey('product_variants.id'), index=True)
+    month: Mapped[date] = mapped_column(Date)
+    per_order: Mapped[int] = mapped_column(Integer)
+    rate_key: Mapped[int] = mapped_column(Integer)
+    created_by: Mapped[str] = mapped_column(String(320), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class EbayReportLog(Base):
+    """What was done to a month's eBay report: costs chosen, postage copied, reports saved or deleted."""
+    __tablename__ = 'ebay_report_log'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    month: Mapped[date] = mapped_column(Date, index=True)
+    action: Mapped[str] = mapped_column(String(40))
+    detail: Mapped[str] = mapped_column(Text, default='')
+    created_by: Mapped[str] = mapped_column(String(320), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

@@ -38,6 +38,7 @@
   <input type="hidden" name="form_token" value="{{ form_token() }}">
   <input type="hidden" name="order_id" value="{{ order.id }}">
   <input type="hidden" name="refined_form" value="1">
+  {% if v.get('draft_id') %}<input type="hidden" name="draft_id" value="{{ v.draft_id }}">{% endif %}
   <input type="hidden" name="platform_fee_base" value="{{ v.get('platform_fee_base') or 'freight' }}">
   <div class="rounded-lg px-4 py-3 text-sm bg-red-50 text-red-800 border border-red-200" data-problems tabindex="-1" hidden>
     <p class="font-medium">Please fix these before saving:</p>
@@ -190,7 +191,10 @@
 
   <div class="flex flex-wrap items-center gap-3">
     <button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2.5 hover:bg-emerald-700">{{ 'Save shipment' if shipment else 'Create shipment' }}</button>
+    {% if not shipment %}{# Save for later: a Draft, kept as it is (no checks); it counts nowhere until created. #}
+    <button type="submit" name="_action" value="draft" formnovalidate data-save-draft class="rounded-lg border border-emerald-600 px-5 py-2.5 text-emerald-800 font-medium hover:bg-emerald-50">Save for later</button>{% endif %}
     <a href="{{ '/shipments/' ~ shipment.id if shipment else '/shipments' }}" class="rounded-lg border border-slate-300 px-5 py-2.5 text-slate-700 hover:bg-slate-50">Cancel</a>
+    {% if v.get('draft_id') %}<span class="text-xs text-slate-500" data-draft-note>Draft: Create shipment checks everything and removes the draft.</span>{% endif %}
   </div>
 </form>
 
@@ -198,6 +202,14 @@
 <script>
 (function () {
   const form = document.getElementById("shipment-form");
+  // Save for later: sent as it is, past every check on this page (form.submit() fires no submit event).
+  form.querySelector("[data-save-draft]")?.addEventListener("click", (e) => {
+    e.preventDefault();
+    const action = document.createElement("input");
+    action.type = "hidden"; action.name = "_action"; action.value = "draft";
+    form.append(action);
+    HTMLFormElement.prototype.submit.call(form);
+  });
   const legsBox = document.getElementById("legs");
   const typesBox = document.getElementById("carton-types");
   const amazon = {{ amazon_destinations|list|tojson }};
@@ -580,7 +592,7 @@
     return String(d.getUTCDate()).padStart(2, "0") + "/" + String(d.getUTCMonth() + 1).padStart(2, "0") + "/" + d.getUTCFullYear();
   }
   // Not dispatched before the order was marked ready for shipment.
-  const readyOn = {{ (order.ready_at|ukdate if order and order.ready_at else '')|tojson }};
+  const readyOn = {{ (order.ready_at|ukdate if order and order.ready_at and not can(me, 'shipments.dispatch_before_ready') else '')|tojson }};
   function checkEtas() {
     const start = isoOf(dispatch.value), ready = isoOf(readyOn);
     dispatch.setCustomValidity(start && ready && start < ready

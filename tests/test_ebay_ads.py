@@ -87,6 +87,9 @@ def fake(monkeypatch, configured):
         monkeypatch.setattr(ebay.requests, "request", found)
         return found
     monkeypatch.setattr(ebay_ads, "POLL_SECONDS", 0)
+    # MONTH is last month: final as soon as it has ended, so these tests don't depend on running
+    # 72 hours into a month (the 72-hour rule itself: test_months_run_on_ebays_mountain_standard_time_days).
+    monkeypatch.setattr(ebay_ads, "FINAL_AFTER", timedelta(0))
     return install
 
 

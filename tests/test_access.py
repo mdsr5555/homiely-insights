@@ -23,6 +23,7 @@ ANY_USER = {"/help", "/notifications", "/", "/settings",
 IN_PAGE = {"orders.edit_prices_after_submit", "orders.status_backward", "orders.status_override",
            "users.manage_super_admins", "backups.view",
            "shipments.freight_paid_any_date",  # in the shipment save (test_returns_money_pnl)
+           "shipments.dispatch_before_ready",  # in the shipment save (test_targets_dates_tokens)
            "shipments.status_backward"}  # in the status changes (test_shipment_status_dropdowns)
 
 

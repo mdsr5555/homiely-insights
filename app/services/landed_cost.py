@@ -412,11 +412,14 @@ def _order_charges(order: PurchaseOrder) -> tuple[Decimal | None, Decimal]:
 
 
 def _share_order_charges(c: Cost, order: PurchaseOrder, manufacturer_misc: Decimal, units: int, order_units: int) -> None:
-    """This row's share (by units) of the order's manufacturer misc, misc charges and VAT."""
+    """This row's share of the order's manufacturer misc and misc charges (by units), and of its
+    VAT by value: VAT is charged on each line's price, so a dearer product carries more of it."""
     share = Decimal(units) / order_units if order_units else ZERO
     c.manufacturer_misc = manufacturer_misc * share
     c.order_misc = Decimal(order.misc_amount or 0) * share
-    c.vat = Decimal(order.vat_amount or 0) * share
+    goods = order.goods_total
+    by_value = c.inventory_cost / goods if c.inventory_cost is not None and goods else share
+    c.vat = Decimal(order.vat_amount or 0) * by_value
 
 
 @dataclass
@@ -614,6 +617,22 @@ class WithLanded:
 
     def history(self, variant_id):
         return self.book.history(variant_id)
+
+
+def arrival(c: Cost) -> date | None:
+    """The day this cost's stock arrived (None: still in production or on its way): its
+    destination marked Delivered or Received; for DDP, the delivery received, else the order
+    completed. A cost is only used for sales from then (eBay report product costs)."""
+    from app.services.dates import local_date
+    if c.shipment is not None:
+        if c.leg.status not in ("delivered", "received"):
+            return None
+        when = c.leg.delivered_at or c.leg.received_at
+        return local_date(when) if when else None
+    when = getattr(c.leg, "received_at", None)
+    if when is None and c.order.status == "completed":
+        when = next((a.created_at for a in c.order.activity if a.to_status == "completed" and a.created_at), None)
+    return local_date(when) if when else None
 
 
 def to_gbp(rates: Rates, c: Cost, include_vat: bool = False) -> tuple[Decimal | None, str]:

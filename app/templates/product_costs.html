@@ -4,6 +4,8 @@
 {% block title %}Product costs · Reports · Homiely Insights{% endblock %}
 {% block content %}
 {% set input = "block w-full min-w-0 h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-base sm:text-sm" %}
+{# Changing costs: super admins (product_costs.edit); everyone else sees them read-only. #}
+{% set cost_editor = can(me, 'product_costs.edit') %}
 <a href="/reports/amazon/profit-loss" class="text-sm text-slate-500 hover:underline">← Profit &amp; Loss</a>
 <div class="flex items-center justify-between gap-2 mt-2 mb-3"><h1 class="text-2xl font-semibold">Product costs</h1>{% call info() %}The landed cost of one unit of each master product in GBP (product, shipping, duty and fees to get it into Amazon), from a date. The Profit &amp; Loss uses the cost valid on each sale's day, so a new cost never changes past periods. Amazon SKUs use their master product's cost through the catalogue links. When on, Amazon UK's Profit &amp; Loss uses each SKU's Amazon UK landed cost (Products → Product cost) and Amazon France's its Amazon FR one, each from its shipment's date, in GBP at the ECB rate on that date. A cost entered here always wins.{% endcall %}</div>
 <div class="mb-4 rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm max-w-3xl" data-landed-option>
@@ -21,31 +23,31 @@
 <div class="flex flex-wrap items-center gap-2 mb-4">
   <form method="get" data-auto-filters class="flex gap-2 min-w-0"><input type="search" name="q" value="{{ q }}" placeholder="Search master SKU or name" aria-label="Search products" class="{{ input }} w-60"><button class="rounded-lg border border-slate-300 px-3 h-9 text-sm">Search</button></form>
   <a href="/reports/product-costs/export.csv" class="ml-auto inline-flex items-center rounded-lg border border-slate-300 px-3 h-9 text-sm hover:bg-slate-50">Export CSV</a>
-  <details class="relative" data-menu>
+  {% if cost_editor %}<details class="relative" data-menu>
     <summary class="list-none inline-flex items-center rounded-lg border border-slate-300 px-3 h-9 text-sm cursor-pointer hover:bg-slate-50">Import CSV</summary>
     <form method="post" action="/reports/product-costs/import" enctype="multipart/form-data" class="absolute right-0 z-30 mt-1 w-72 max-w-[calc(100vw-2rem)] rounded-xl bg-white border border-slate-200 shadow-lg p-3 grid gap-2">
       <p class="text-xs text-slate-500">Columns: master_sku, unit_cost_gbp, effective_from (DD/MM/YYYY), notes. Rows without a cost are skipped. The export is the template.</p>
       <input type="file" name="document" accept=".csv,text/csv" required class="text-sm max-w-full">
       <button class="rounded-lg bg-emerald-600 text-white px-3 h-9 text-sm">Import</button>
     </form>
-  </details>
+  </details>{% else %}<span class="text-xs text-slate-500" data-costs-read-only>Read-only: only super admins change product costs.</span>{% endif %}
 </div>
 
 <div data-results>
 <form method="post" action="/reports/product-costs/bulk" class="rounded-xl bg-white border border-slate-200 min-w-0" data-bulk>
-  <div class="flex flex-wrap items-end gap-3 p-4 border-b border-slate-100">
+  {% if cost_editor %}<div class="flex flex-wrap items-end gap-3 p-4 border-b border-slate-100">
     <p class="text-sm text-slate-600 min-w-0 flex-1 flex items-center gap-1">Bulk edit {% call info("About bulk edit", align="left") %}Bulk edit: type new costs in the table, then save them all from one date. Blank boxes are left as they are.{% endcall %}</p>
     <label class="block"><span class="block text-xs font-medium text-slate-600 mb-1">Effective from</span>{{ date_input("effective_from", today.strftime('%d/%m/%Y'), input, required=true) }}</label>
     <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-9 text-sm hover:bg-emerald-700">Save entered costs</button>
-  </div>
+  </div>{% endif %}
   <div class="overflow-x-auto">
   <table class="w-full text-sm tabular-nums">
     <thead class="bg-slate-50 text-xs text-slate-600"><tr>
       <th class="text-left font-medium px-3 py-2">Master product</th>
       <th class="text-right font-medium px-3 py-2">Current cost</th>
       <th class="text-left font-medium px-3 py-2">Latest PO price</th>
-      <th class="text-left font-medium px-3 py-2">New cost (GBP)</th>
-      <th class="text-left font-medium px-3 py-2">Notes</th>
+      {% if cost_editor %}<th class="text-left font-medium px-3 py-2">New cost (GBP)</th>
+      <th class="text-left font-medium px-3 py-2">Notes</th>{% endif %}
     </tr></thead>
     <tbody class="divide-y divide-slate-100">
       {% for variant in variants %}
@@ -62,10 +64,10 @@
             <ul>{% for h in history|reverse %}<li>£{{ '{:,.2f}'.format(h.unit_cost_gbp) }} from {{ h.effective_from.strftime('%d/%m/%Y') }}{% if h.created_by %} · {{ h.created_by }}{% endif %}{% if h.notes %} · {{ h.notes }}{% endif %}</li>{% endfor %}</ul></details>{% endif %}
         </td>
         <td class="px-3 py-2 text-xs text-slate-500 whitespace-nowrap" data-po-hint>{% set hint = hints.get(variant.id) %}{% if hint %}{{ hint[1] }} {{ '{:,.2f}'.format(hint[0]) }} <span class="block">{{ hint[2] }}</span>{% else %}–{% endif %}</td>
-        <td class="px-3 py-2"><label class="block w-28"><span class="sr-only">New cost for {{ variant.master_sku }}</span>
+        {% if cost_editor %}<td class="px-3 py-2"><label class="block w-28"><span class="sr-only">New cost for {{ variant.master_sku }}</span>
           <input name="cost-{{ variant.id }}" type="number" min="0" step="0.0001" inputmode="decimal" placeholder="£" class="{{ input }} text-right"></label></td>
         <td class="px-3 py-2"><label class="block min-w-[10rem]"><span class="sr-only">Notes for {{ variant.master_sku }}</span>
-          <input name="notes-{{ variant.id }}" maxlength="1000" placeholder="e.g. incl. freight and duty" class="{{ input }}"></label></td>
+          <input name="notes-{{ variant.id }}" maxlength="1000" placeholder="e.g. incl. freight and duty" class="{{ input }}"></label></td>{% endif %}
       </tr>
       {% else %}<tr><td colspan="5" class="px-3 py-6 text-center text-slate-500">No master products{{ ' match' if q }}. Add them under Products.</td></tr>{% endfor %}
     </tbody>

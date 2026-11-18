@@ -17,7 +17,7 @@ from app.services.accounts import can
 from app.services.amazon_inbound import last_checked, needing_attention
 from app.services.permissions import landing_page
 from app.services.forecast import GREEN, ORANGE, RED
-from app.services.sales import daily_series, local_today, sku_statuses, units_between
+from app.services.sales import daily_series, local_today, sku_statuses, units_between, units_by_sku
 from app.services.skus import listed_skus
 from app.services.trends import (
     DAILY_POINTS_UP_TO,
@@ -116,8 +116,14 @@ def overview(
     ebay_current, ebay_note = ebay.units_by_product(db, today - timedelta(days=MOVERS_DAYS - 1), today)
     ebay_previous, _ = ebay.units_by_product(db, today - timedelta(days=2 * MOVERS_DAYS - 1), today - timedelta(days=MOVERS_DAYS))
     ebay_rises, ebay_drops = top_movers(ebay_current, ebay_previous) if ebay_current is not None and ebay_previous is not None else ([], [])
+    ebay_best = best_sellers(ebay_current) if ebay_current is not None else []
     ebay_products = {p.id: p for p in db.scalars(select(ProductVariant).where(
-        ProductVariant.id.in_([m.sku_id for m in ebay_rises + ebay_drops] or [-1])))}
+        ProductVariant.id.in_([m.sku_id for m in ebay_rises + ebay_drops] + [i for i, _ in ebay_best] or [-1])))}
+
+    # Amazon France: every SKU that sold there (French listings can be SKUs of their own).
+    fr_synced = "FR" in get_settings().sales_marketplace_list
+    fr_best = best_sellers(units_by_sku(db, "FR", today - timedelta(days=MOVERS_DAYS - 1), today)) if fr_synced else []
+    fr_skus = {s.id: s for s in db.scalars(select(Sku).where(Sku.id.in_([i for i, _ in fr_best] or [-1])))}
 
     return templates.TemplateResponse(
         request,
@@ -125,6 +131,9 @@ def overview(
         {
             "skus": skus,
             "by_id": by_id,
+            "fr_best": fr_best,
+            "fr_skus": fr_skus,
+            "fr_synced": fr_synced,
             "statuses": statuses,
             "counts": counts,
             "action": action,
@@ -136,6 +145,7 @@ def overview(
             "ebay_products": ebay_products,
             "ebay_note": ebay_note,
             "best": best_sellers(current),
+            "ebay_best": ebay_best,
             "movers_days": MOVERS_DAYS,
             "sync": last_sync(db),
             # Action needed, right: Amazon's inbound shipments with a problem (cached by the sync).

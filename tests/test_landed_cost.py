@@ -329,3 +329,9 @@ def test_the_page_fits_a_phone_and_rows_expand(browser_page, logged_in, db):
         page.keyboard.press("Escape")
         page.set_viewport_size({"width": 1280, "height": 900})
         page.screenshot(path=os.path.join(os.environ["HOMIELY_SHOTS"], "cost-1280.png"), full_page=True)
+
+
+def test_the_product_cost_tab_says_prices_are_excluding_vat(logged_in, db):
+    page = unescape(logged_in.get("/products/cost").text)
+    note = page.split("data-ex-vat-note>")[1].split("</p>")[0]
+    assert "All prices are excluding VAT." in note and "VAT, where paid, is shown in the Breakdown." in note

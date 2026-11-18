@@ -41,9 +41,12 @@ def test_products_tab_is_for_super_admins_and_admins(logged_in, as_admin, db):
     for client in (logged_in, as_admin):
         html = client.get("/stock").text
         assert 'href="/catalogue"' in html.split('aria-label="Main"')[1].split("</nav>")[0]
-        products = client.get("/products")
-        assert products.status_code == 200 and "BPB-2P-O" in products.text and "show-in-overview" in products.text
         assert "← Products" in client.get(f"/skus/{orange.id}").text
+    # Super admins land on Amazon products; admins (no Amazon products by default) on Master products.
+    products = logged_in.get("/products")
+    assert products.status_code == 200 and "BPB-2P-O" in products.text and "show-in-overview" in products.text
+    response = as_admin.get("/products", follow_redirects=False)
+    assert response.status_code == 303 and response.headers["location"] == "/catalogue"
 
 
 def test_inventory_manager_is_blocked_on_the_server(as_manager, db):

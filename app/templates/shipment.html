@@ -240,10 +240,11 @@
     · {{ leg.shipping_method or s.transport_label or 'Method not yet agreed' }}
     <p>Gross {{ cost.gross|kg }} kg · Volumetric {{ cost.volumetric|kg }} kg · Calculated chargeable {{ cost.calculated|kg }} kg · Agreed {{ cost.chargeable|kg }} kg {{ '(manual override)' if leg.agreed_chargeable_weight is not none }}</p>
     <p>Rate {{ ('%.2f'|format(leg.rate_per_kg)) if leg.rate_per_kg is not none else 'not agreed' }} USD/kg · Freight {{ '%.2f'|format(cost.cost) if cost.cost is not none else 'not yet agreed' }}</p>
+    {% if leg.misc_amount is not none %}<p data-leg-misc>Miscellaneous charges {{ '%.2f'|format(leg.misc_amount) }} ({{ leg.misc_description }}) · Destination total {{ '%.2f'|format(cost.cost + leg.misc_amount) if cost.cost is not none else 'pending the freight' }}</p>{% endif %}
     {% if leg.amazon_reference_id %}<p>Amazon Reference ID: {{ leg.amazon_reference_id }}</p>{% endif %}
   </div>
   {% endfor %}
-  <p class="text-sm">Freight subtotal {{ '%.2f'|format(freight_summary.freight) }} · Pickup (once) {{ '%.2f'|format(freight_summary.pickup) }} · Platform {{ '%.2f'|format(freight_summary.platform) }}{% if s.platform_fee_type == 'percent' %} ({{ s.platform_fee_value|plain }}% of {{ 'freight' if s.platform_fee_base == 'freight' else 'freight + pickup' }}){% endif %}</p>
+  <p class="text-sm" data-freight-totals>Freight subtotal {{ '%.2f'|format(freight_summary.freight) }}{% if freight_summary.misc %} · Miscellaneous charges {{ '%.2f'|format(freight_summary.misc) }}{% endif %} · Pickup (once) {{ '%.2f'|format(freight_summary.pickup) }} · Platform {{ '%.2f'|format(freight_summary.platform) }}{% if s.platform_fee_type == 'percent' %} ({{ s.platform_fee_value|plain }}% of {{ 'freight' if s.platform_fee_base == 'freight' else 'freight + pickup' }}){% endif %}</p>
   <p class="font-semibold">{{ 'Grand total USD %.2f'|format(freight_summary.total) if freight_summary.complete else 'Grand total pending agreed rates for every destination' }}</p>
   <div class="flex items-center justify-between gap-2"><h3 class="font-medium">Freight Forwarder Agreement</h3>
   {% call info("About the Freight Forwarder Agreement") %}Made from this shipment, its freight forwarder, the order and the company profile, with the clauses in Templates → Freight Forwarder Agreement. Everything below must be filled in first.{% endcall %}</div>

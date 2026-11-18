@@ -212,13 +212,50 @@ def test_dates_show_as_dd_mm_yyyy_and_follow_the_rules(logged_in, db):
     assert dates.fmt(fresh(db, order.id).expected_ready_date) in page and created in page
 
 
-def test_dispatch_not_before_the_order_was_ready(logged_in, db):
+def test_dispatch_not_before_the_order_was_ready(logged_in, as_admin, as_manager, db):
     order, orange, _ = big_order(db)
     order.ready_at = datetime(2026, 10, 7, 9, 0, tzinfo=UTC)
     db.commit()
-    response = logged_in.post("/shipments/new", data=shipment_form(order, {orange: 10}, dispatch_date="06/10/2026"))
-    assert "The dispatch date can't be before 07/10/2026, when PO-2026-001 was marked ready for shipment." in unescape(response.text)
-    create(logged_in, order, {orange: 10}, dispatch_date="07/10/2026")
+    for client in (as_manager, as_admin):  # everyone but super admins keeps the rule
+        response = client.post("/shipments/new", data=shipment_form(order, {orange: 10}, dispatch_date="06/10/2026"))
+        assert "The dispatch date can't be before 07/10/2026, when PO-2026-001 was marked ready for shipment." in unescape(response.text)
+        assert 'const readyOn = "07/10/2026"' in client.get(f"/shipments/new?order_id={order.id}").text
+    create(as_manager, order, {orange: 10}, dispatch_date="07/10/2026")
+    # Super admins may dispatch earlier: allowed, and logged.
+    assert 'const readyOn = ""' in logged_in.get(f"/shipments/new?order_id={order.id}").text
+    shipment_id = create(logged_in, order, {orange: 10}, dispatch_date="06/10/2026")
+    db.expire_all()
+    shipment = db.get(Shipment, shipment_id)
+    assert shipment.dispatch_date == date(2026, 10, 6)
+    assert any("dispatch date 06/10/2026, before PO-2026-001 was marked ready for shipment (07/10/2026): super admin override"
+               in a.message for a in shipment.order.activity)
+
+
+def test_super_admins_change_the_ready_for_shipment_date(logged_in, as_admin, db):
+    order, orange, _ = big_order(db)
+    order.ready_at = datetime(2026, 10, 7, 9, 0, tzinfo=UTC)
+    order.order_date = date(2026, 10, 1)
+    db.commit()
+    page = logged_in.get(f"/orders/{order.id}").text
+    assert "data-ready-date-edit" in page and 'action="/orders/%d/ready-date"' % order.id in page
+    admin_page = as_admin.get(f"/orders/{order.id}").text
+    assert "data-ready-for-shipment" in admin_page and "data-ready-date-edit" not in admin_page  # seen, not changed
+    assert as_admin.post(f"/orders/{order.id}/ready-date", data={"ready_date": "03/10/2026"}, follow_redirects=False).status_code == 403
+    for value, message in [("30/09/2026", "can't be before the order date (01/10/2026)"), ("01/01/2999", "can't be in the future"),
+                           ("soon", "ready for shipment date")]:
+        page = unescape(logged_in.post(f"/orders/{order.id}/ready-date", data={"ready_date": value}).text)
+        assert message in page, value
+    db.expire_all()
+    assert dates.local_date(db.get(PurchaseOrder, order.id).ready_at) == date(2026, 10, 7)
+    response = logged_in.post(f"/orders/{order.id}/ready-date", data={"ready_date": "03/10/2026"}, follow_redirects=False)
+    assert response.status_code == 303
+    db.expire_all()
+    order = db.get(PurchaseOrder, order.id)
+    assert dates.local_date(order.ready_at) == date(2026, 10, 3)
+    assert any(a.message == "Ready for shipment date changed from 07/10/2026 to 03/10/2026 (super admin)" and a.user_name == "Olivia Owner"
+               for a in order.activity)
+    # Everyone's dispatch check follows the new date.
+    create(logged_in, order, {orange: 10}, dispatch_date="03/10/2026")
 
 
 # ---------------------------------------------------------------- platform fee as % or amount

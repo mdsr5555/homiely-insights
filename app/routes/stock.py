@@ -37,7 +37,7 @@ def channel_states(db):
 
 SORTS = {"low": "Low stock first", "best": "Best selling first", "fewest_days": "Fewest days left",
          "most_days": "Most days left", "growing": "Fastest growing", "dropping": "Biggest drop",
-         "inbound": "Most inbound", "name": "Name A–Z"}
+         "inbound": "Most inbound", "name": "Name A–Z", "group": "Product group"}
 LEGACY_SORTS = ("low", "best")  # the unmapped-inventory view (one card per Amazon SKU)
 BEST_SELLING_DAYS = 30
 GROWTH_DAYS = 30  # Fastest growing / Biggest drop: the last 30 days vs the 30 before
@@ -232,6 +232,7 @@ def stock_page(request:Request,q:str='',sort:str='low',view:str='',status:str=''
     elif sort=='dropping':shown.sort(key=lambda c:(c['growth'] is None,c['growth'] if c['growth'] is not None else 0,name(c)))
     elif sort=='inbound':shown.sort(key=lambda c:(-c['inbound'],name(c)))
     elif sort=='name':shown.sort(key=lambda c:((c['master'].name or '').casefold(),name(c)))
+    elif sort=='group':shown.sort(key=lambda c:(c['master'].group is None,(c['master'].group.name if c['master'].group else '').casefold(),(c['master'].name or '').casefold(),name(c)))  # A–Z by group, ungrouped last
     else:shown.sort(key=lambda c:(severity.get(c['status'].colour,3),days(c) is None,days(c) or 0,name(c)))  # Low stock first
     filters=dict(status=status if status in STATUS_FILTERS else '',sold_on=sold_on if sold_on in SOLD_ON else '',has=has if has in HAS else '',
                  inactive='1' if inactive else '',low_confidence='1' if low_confidence else '')

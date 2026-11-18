@@ -66,6 +66,13 @@ def _localtime(value: datetime | None) -> str:
     return f"{_local(value):%d/%m/%Y %H:%M}"
 
 
+def _daytime(value: datetime | None) -> str:
+    """17/11 14:15 (the day and time, for short status lines)."""
+    if value is None:
+        return "never"
+    return f"{_local(value):%d/%m %H:%M}"
+
+
 def _shorttime(value: datetime | None) -> str:
     """02/10/2026 14:05 (the same as localtime; kept for the narrow tables that use it)."""
     return _localtime(value)
@@ -105,6 +112,7 @@ def _fromjson(text):
 templates.env.filters["fromjson"] = _fromjson
 templates.env.filters["localtime"] = _localtime
 templates.env.filters["shorttime"] = _shorttime
+templates.env.filters["daytime"] = _daytime
 templates.env.filters["shortdate"] = _shortdate
 templates.env.filters["ukdate"] = _shortdate
 templates.env.globals["form_token"] = _form_token

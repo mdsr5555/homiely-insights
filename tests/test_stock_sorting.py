@@ -100,3 +100,16 @@ def test_the_filters(logged_in, db, configured):
     toolbar = logged_in.get("/stock").text.split("data-stock-toolbar")[1].split("</form>")[0]
     assert 'name="status"' in toolbar and 'name="sold_on"' in toolbar and 'name="has"' in toolbar
     assert 'name="inactive"' in toolbar and 'name="low_confidence"' in toolbar
+
+
+def test_the_product_group_sort(logged_in, db):
+    from app.models import ProductGroup
+    zebra, apple, mango = shop(db)
+    rugs, bowls = ProductGroup(name="Rugs", normalised_name="rugs"), ProductGroup(name="Bowls", normalised_name="bowls")
+    db.add_all([rugs, bowls])
+    db.flush()
+    zebra.group_id, mango.group_id = rugs.id, bowls.id  # Apple mat: no group
+    db.commit()
+    html = logged_in.get("/stock", params={"sort": "group"}).text
+    assert order(html) == ["CHARLIE", "ALPHA", "BRAVO"]  # Bowls, Rugs, then ungrouped
+    assert '<option value="group" selected>Product group</option>' in html

@@ -2,8 +2,9 @@
 
 Pages check these on the server (auth.require) and templates hide the controls (can()); the
 Access Management → Roles & permissions table is drawn from this list, and
-tests/test_access.py checks every route against it for every role. To give a role more or less,
-change its letters here; nothing else checks role names.
+tests/test_access.py checks every route against it for every role. The letters are the
+defaults: super admins change what each role has on Roles & permissions (stored in the
+database, see role_can below); nothing else checks role names.
 
 Roles, lowest to highest: R read-only, H HR, M inventory manager, A admin, S super admin.
 """
@@ -30,9 +31,11 @@ def _p(name: str, area: str, roles: str, description: str, changes: bool = True)
 CATALOGUE: tuple[Permission, ...] = (
     _p("overview.view", "Overview", "RMAS", "See the Overview dashboard", changes=False),
     _p("stock.view", "Stock", "RMAS", "See Stock, In production and each SKU's page and forecast", changes=False),
-    _p("products.view", "Products", "AS", "See Products: the catalogue, listings and eBay", changes=False),
+    _p("products.view", "Products", "AS", "See Products → Master products (the catalogue)", changes=False),
+    _p("products.amazon", "Products", "S", "See Products → Amazon products (the Amazon listings)", changes=False),
+    _p("products.ebay", "Products", "S", "See Products → eBay products (the eBay listings and the eBay connection)", changes=False),
     _p("products.edit", "Products", "AS", "Add and edit catalogue products and variants, archive and restore them"),
-    _p("products.map_listings", "Products", "AS", "Link marketplace listings to products, import listings, connect eBay"),
+    _p("products.map_listings", "Products", "S", "Link marketplace listings to products, import listings, connect eBay"),
     _p("products.archive", "Products", "AS", "Show SKUs on Overview, archive and unarchive SKUs"),
     _p("products.image_override", "Products", "S", "Upload a product's picture (shown instead of the Amazon / eBay one) and remove it"),
     _p("product_cost.view", "Products", "MAS", "See Products → Product cost: landed unit costs per SKU, destination and shipment", changes=False),
@@ -50,6 +53,7 @@ CATALOGUE: tuple[Permission, ...] = (
     _p("orders.status_backward", "Orders", "S", "Move an order's status backwards, or reopen a cancelled order"),
     _p("orders.status_override", "Orders", "S", "Change status with \"Override for testing\" (makes a TEST order)"),
     _p("orders.delete", "Orders", "S", "Delete an order at any status, with its shipments"),
+    _p("orders.edit_ready_date", "Orders", "S", "Change the date an order was marked ready for shipment (logged)"),
     _p("shipments.view", "Shipments", "RMAS", "See shipments, tracking, files and agreements", changes=False),
     _p("shipments.create", "Shipments", "MAS", "Create shipments"),
     _p("shipments.edit", "Shipments", "MAS", "Edit shipments, tracking and leg status, attach files, make agreements"),
@@ -59,15 +63,20 @@ CATALOGUE: tuple[Permission, ...] = (
     _p("shipments.delete", "Shipments", "S", "Delete shipments"),
     _p("shipments.status_backward", "Shipments", "S",
        "Change a shipment's (or destination's) status in any direction, back from Received too (its storage is reversed)"),
+    _p("shipments.dispatch_before_ready", "Shipments", "S",
+       "Set a shipment's dispatch date before its order was marked ready for shipment (logged)"),
     _p("shipments.freight_paid_any_date", "Shipments", "S",
        "Set a freight paid date before the shipment was created (any past date, e.g. shipments entered late); logged as an override"),
     _p("returns.view", "Returns", "AS", "See Returns", changes=False),
     _p("reports.pl.view", "Reports", "AS", "See Reports: Amazon Profit & Loss and Product costs, and export them", changes=False),
     _p("reports.ebay.view", "Reports", "AS", "See Reports: eBay reports (the monthly report and its settings), and export them", changes=False),
     _p("reports.ebay.settings", "Reports", "S", "Change eBay report settings: postage rates and the eBay fee %"),
-    _p("reports.ebay.costs", "Reports", "AS", "Enter eBay report product costs and choose each product's postage rate"),
-    _p("product_costs.edit", "Reports", "AS", "Edit, import and bulk-update product costs"),
-    _p("storage_costs.edit", "Reports", "AS", "Enter the monthly storage costs counted in Profit & Loss"),
+    _p("reports.ebay.costs", "Reports", "S", "eBay monthly report: choose or type product costs, change postage (and copy "
+       "last month's)"),
+    _p("reports.ebay.save", "Reports", "AS", "Save eBay reports (frozen copies under Saved reports)"),
+    _p("reports.ebay.delete_saved", "Reports", "S", "Delete saved eBay reports"),
+    _p("product_costs.edit", "Reports", "S", "Amazon reports: edit, import and bulk-update product costs"),
+    _p("storage_costs.edit", "Reports", "S", "Amazon reports: enter the monthly storage costs counted in Profit & Loss"),
     _p("suppliers.view", "Suppliers & Tags", "RMAS", "See the Suppliers list", changes=False),
     _p("suppliers.edit", "Suppliers & Tags", "MAS", "Add and edit suppliers"),
     _p("suppliers.deactivate", "Suppliers & Tags", "AS", "Deactivate and reactivate suppliers"),
@@ -88,6 +97,7 @@ CATALOGUE: tuple[Permission, ...] = (
     _p("payroll.approve", "HR", "HS", "Approve and lock pay runs and adjustments"),
     _p("hr.delete", "HR", "S", "Permanently delete a leaver after the payroll retention period"),
     _p("access.view", "Users & access", "RHMAS", "See Access Management → Roles & permissions", changes=False),
+    _p("access.edit_roles", "Users & access", "S", "Change which permissions each role has (Roles & permissions), and reset them"),
     _p("users.manage", "Users & access", "AS", "Invite, rename, change the role of, disable and delete users (not super admins)"),
     _p("users.manage_super_admins", "Users & access", "S", "Make someone a super admin, and change super admins"),
     _p("users.reset_passwords", "Users & access", "S", "Act on password reset requests"),
@@ -102,13 +112,62 @@ PERMISSIONS: dict[str, Permission] = {p.name: p for p in CATALOGUE}
 assert len(PERMISSIONS) == len(CATALOGUE) and all(p.area in AREAS for p in CATALOGUE)
 
 
+# ---------------------------------------------------------------- stored permissions
+# Super admins edit which permissions each role has (Access Management -> Roles & permissions,
+# services/role_permissions.py). What they set is stored in role_permissions (seeded from the
+# letters above by migration 0072); a permission with no stored row (e.g. one added since)
+# follows its letters. The Super admin role always has everything and isn't stored.
+SUPER_ADMIN = "super_admin"
+EDITABLE_ROLES = tuple(role for role in ROLE_ORDER if role != SUPER_ADMIN)
+# Never editable for any role: who may edit roles stays with super admins.
+FIXED = frozenset({"access.edit_roles", "users.manage_super_admins"})
+_CACHE_SECONDS = 5.0  # a change saved here clears it at once (invalidate)
+_cache: dict = {"at": None, "granted": {}}
+
+
+def invalidate() -> None:
+    _cache["at"] = None
+
+
+def _granted() -> dict[tuple[str, str], bool]:
+    """(role, permission) -> granted, as stored; read at most every few seconds."""
+    from time import monotonic
+    now = monotonic()
+    if _cache["at"] is not None and now - _cache["at"] < _CACHE_SECONDS:
+        return _cache["granted"]
+    granted: dict[tuple[str, str], bool] = {}
+    try:
+        from sqlalchemy import select
+
+        from app.db import session_scope
+        from app.models import RolePermission
+        with session_scope() as db:
+            granted = {(role, name): bool(on) for role, name, on in db.execute(
+                select(RolePermission.role, RolePermission.permission, RolePermission.granted))}
+    except Exception:  # noqa: BLE001  (no table yet, e.g. before the migration): the defaults
+        granted = {}
+    _cache.update(at=now, granted=granted)
+    return granted
+
+
+def default_can(role: str | None, permission: str) -> bool:
+    """Today's defaults: the letters above."""
+    return role in PERMISSIONS[permission].roles
+
+
 def role_can(role: str | None, permission: str) -> bool:
-    return role in PERMISSIONS[permission].roles  # KeyError for a misspelt permission, on purpose
+    PERMISSIONS[permission]  # KeyError for a misspelt permission, on purpose
+    if role == SUPER_ADMIN:
+        return True
+    if role is None or permission in FIXED:
+        return default_can(role, permission)
+    stored = _granted().get((role, permission))
+    return default_can(role, permission) if stored is None else stored
 
 
 def changes_anything(role: str | None) -> bool:
     """False for a role that may only look (read-only): the server then refuses every change."""
-    return any(role in p.roles for p in CATALOGUE if p.changes)
+    return any(role_can(role, p.name) for p in CATALOGUE if p.changes)
 
 
 def by_area() -> list[tuple[str, list[Permission]]]:
@@ -129,7 +188,8 @@ ROLE_SUMMARY = {
     "hr": "HR Management only: employees, documents, payroll and approval, letters, revealing sensitive values.",
     "inventory_manager": "Runs orders and shipments (not price changes after submission, cancelling or deleting), "
                          "adds and edits suppliers and tags.",
-    "admin": "Everything an inventory manager does, plus Returns, Products, Reports, price changes and cancelling, "
+    "admin": "Everything an inventory manager does, plus Returns, Master products, Reports (read-only, can save reports), "
+             "price changes and cancelling, "
              "HR Management read-only (masked), Templates (view) and managing users other than super admins.",
     "super_admin": "Everything, including Settings, backups, deleting, and managing super admins.",
 }

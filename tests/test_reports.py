@@ -542,6 +542,8 @@ def test_manual_storage_costs_count_with_amazons(logged_in, db, shop):
     assert db.get(StorageCost, date(2026, 9, 1)) is None
 
 
-def test_only_admins_and_super_admins_enter_storage_costs(as_manager, as_admin, db):
+def test_only_super_admins_enter_storage_costs(logged_in, as_manager, as_admin, db):
     assert as_manager.post("/reports/storage-costs", data={"storage_2026-09": "10"}).status_code == 403
-    assert as_admin.post("/reports/storage-costs", data={"storage_2026-09": "10"}, follow_redirects=False).status_code == 303
+    # Admins see the Amazon reports read-only.
+    assert as_admin.post("/reports/storage-costs", data={"storage_2026-09": "10"}, follow_redirects=False).status_code == 403
+    assert logged_in.post("/reports/storage-costs", data={"storage_2026-09": "10"}, follow_redirects=False).status_code == 303

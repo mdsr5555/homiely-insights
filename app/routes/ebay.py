@@ -17,7 +17,7 @@ from app.services import ebay as service, catalogue, ebay_links, idempotency, ma
 from app.services.ebay_accounts import REPLACED, kept_accounts
 from app.templating import templates, flash
 
-router=APIRouter(prefix='/ebay',dependencies=[Depends(require('products.view'))])
+router=APIRouter(prefix='/ebay',dependencies=[Depends(require('products.ebay'))])  # Products -> eBay products
 manage=require('products.map_listings')
 
 @router.get('/setup')
@@ -203,7 +203,7 @@ def queue(request:Request,account_id:int,kind:str=Form(''),form_token:str=Form('
     account=db.scalar(select(EbayAccount).where(EbayAccount.id==account_id).with_for_update())
     if account is None:raise HTTPException(404)
     if kind=='backfill':kind='sales'  # Old forms resume automatically instead of restarting history.
-    if kind not in ('listings','sales','finances','ads',service.LIMITS):raise HTTPException(400,'Choose listings, sales, fees, ads or API limits.')
+    if kind not in ('listings','sales','finances','ads','returns',service.LIMITS):raise HTTPException(400,'Choose listings, sales, fees, ads, returns or API limits.')
     if account.status!='connected':raise HTTPException(400,'Reconnect the eBay account first.')
     if account.developer_key_hash and account.developer_key_hash!=service.key_hash(service.configuration(db)):
         raise HTTPException(400,'Developer keyset changed. Reconnect this eBay account before syncing.')

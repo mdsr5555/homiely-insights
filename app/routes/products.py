@@ -37,6 +37,9 @@ def products_page(
     fbm: bool = False,
     db: Session = Depends(get_db),
 ):
+    from app.services.accounts import can
+    if not can(user, 'products.amazon'):  # Products -> Master products for everyone else
+        return RedirectResponse('/catalogue', 303)
     params=dict(request.query_params);params['view']='amazon'
     return RedirectResponse('/catalogue?'+urlencode(params),303)
 

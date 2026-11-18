@@ -13,7 +13,7 @@ import pytest
 from openpyxl import load_workbook
 from sqlalchemy import select
 
-from app.ebay_models import EbayAdCharge, EbayLineFee, EbayOrderLine, EbayPostageRate, EbaySavedReport
+from app.ebay_models import EbayAdCharge, EbayLineFee, EbayMonthCost, EbayOrderLine, EbayPostageRate, EbaySavedReport
 from app.services import ebay, ebay_finances, ebay_reports as er
 
 from .conftest import log_in, make_user, new_client
@@ -36,9 +36,10 @@ def sale(db, a, item, sku, quantity, unit_price, n, day=DAY, line=None, **discou
 
 
 def save(logged_in, costs=None, month=MONTH, vat="inc", status=303):
+    """Product costs typed in the boxes and saved for the month (in the page's VAT mode)."""
     data = dict(month=month.strftime("%Y-%m"), vat=vat)
     data.update({f"cost-{k}": v for k, v in (costs or {}).items()})
-    response = logged_in.post("/reports/ebay/monthly/save", data=data, follow_redirects=False)
+    response = logged_in.post("/reports/ebay/monthly/costs", data=data, follow_redirects=False)
     assert response.status_code == status
     return response
 
@@ -144,7 +145,7 @@ def test_ad_costs_actual_listing_charges_and_the_rest_shared_by_revenue(logged_i
     html = logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}"}).text
     breakdown = html.split(f'id="breakdown-{rug.id}"')[1].split("</dialog>")[0]
     assert "Method:" in breakdown and "Share of charges not tied to a listing" in breakdown and "of the month's revenue" in breakdown
-    assert "Entered for this report: £5.00" in breakdown and "Royal Mail · Tracked 48 · Small parcel" in breakdown
+    assert f"For {MONTH:%B %Y} only: £5.00 per item" in breakdown and "Royal Mail · Tracked 48 · Small parcel" in breakdown
     assert breakdown.count("data-postage-order>") == 2 and "27.00 kg" in breakdown  # 54 x 0.5 kg in one parcel
 
 
@@ -170,7 +171,7 @@ def test_a_multi_buy_discount_is_reported_at_the_price_the_buyer_paid(logged_in,
     assert ebay.line_discount({"discountedLineItemCost": {"value": "bad"}}, D("1")) == 0
 
 
-def test_product_costs_are_typed_on_the_page_and_kept_only_by_save_this_report(logged_in, db, configured):
+def test_product_costs_are_typed_on_the_page_and_kept_for_the_month(logged_in, db, configured):
     a = account(db)
     cover(a)
     rug = product(db, "RUG-NO-COST", weight="1")
@@ -185,43 +186,54 @@ def test_product_costs_are_typed_on_the_page_and_kept_only_by_save_this_report(l
     cost_box = html.split(f'name="cost-{rug.id}"')[1].split(">")[0]
     assert 'type="text"' in cost_box and 'inputmode="decimal"' in cost_box and 'value=""' in cost_box and "bg-white" in cost_box
     assert f'name="rate-{rug.id}"' not in html and "Royal Mail · Tracked 48 · Small parcel · £3.00 per order\">£3.00<" in html and 'data-postage="3.00"' in html
-    assert "data-save-report" in html and "Save this report" in html
+    assert "data-save-report" in html and "Save report" in html and "Save this report" not in html
     assert "Fee % setting" not in html.split("data-monthly-report")[1].split("</table>")[0]  # no fee source under the fee
     assert "still need a product cost or postage" in html
     # Worked out with the page's cost without saving anything…
     live = er.monthly(db, MONTH, costs={rug.id: D("4.50")})
     assert live.rows[0].complete and live.totals.units == 2 and db.scalar(select(EbaySavedReport)) is None
-    # …and kept for the month by Save this report.
+    # …and kept for that month (logged), not saved as a report.
     response = save(logged_in, {rug.id: "4.50"})
     assert response.headers["location"] == f"/reports/ebay/monthly?month={MONTH:%Y-%m}&vat=inc"
-    record = db.scalar(select(EbaySavedReport))
-    assert record.saved_by == "Olivia Owner" and json.loads(record.data) == {"costs": {str(rug.id): "4.50"}}
-    assert json.loads(record.totals)["net"] == str(er.cents(D("20.00") - D("9.00") - D("3.00") - D("20.00") * D("0.13")))
+    [chosen] = er.month_costs(db, MONTH).values()
+    assert (chosen.unit_cost_ex, chosen.unit_cost_inc, chosen.created_by) == (D("4.50"), D("4.50"), "Olivia Owner")
+    assert db.scalar(select(EbaySavedReport)) is None and er.month_costs(db, er.next_month(MONTH)) == {}
     report = er.monthly(db, MONTH)
-    assert report.rows[0].complete and report.totals.units == 2 and report.saved.id == record.id
+    assert report.rows[0].complete and report.totals.units == 2 and report.rows[0].cost_source == "chosen"
+    assert er.cents(report.totals.net) == er.cents(D("20.00") - D("9.00") - D("3.00") - D("20.00") * D("0.13"))
     html = logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}"}).text
-    assert 'value="4.50"' in html and "Saved by Olivia Owner" in html
+    assert 'value="4.50"' in html and "RUG-NO-COST: £4.50 excl. VAT" in html  # the month's log
     # A bad cost is refused, nothing saved.
     save(logged_in, {rug.id: "abc"}, status=303)
-    assert len(db.scalars(select(EbaySavedReport)).all()) == 1
+    db.expire_all()
+    assert er.month_costs(db, MONTH)[rug.id].unit_cost_ex == D("4.50") and len(db.scalars(select(EbayMonthCost)).all()) == 1
 
 
 def test_the_private_uk_landed_cost_comes_first_in_gbp_at_the_ecb_rate(logged_in, db, configured, monkeypatch):
     from types import SimpleNamespace
     from app.services import landed_cost
     a, rug = shop(logged_in, db)
-    fake = SimpleNamespace(leg=SimpleNamespace(destination="private_uk"), total=D("6.11"), total_inc_vat=D("6.11"), unit_vat=0, day=MONTH - timedelta(days=20),
+    arrived = datetime.combine(MONTH - timedelta(days=10), datetime.min.time(), tzinfo=UTC)
+    fake = SimpleNamespace(leg=SimpleNamespace(destination="private_uk", status="received", status_label="Received", delivered_at=arrived, received_at=arrived),
+                           total=D("6.11"), total_inc_vat=D("6.11"), unit_vat=0, day=MONTH - timedelta(days=20),
                            sku=SimpleNamespace(master_variant_id=rug.id), reference="SH-2026-001", currency="USD",
+                           shipment=SimpleNamespace(shipment_number="SH-2026-001"), breakdown_key="s1-1-1",
                            order=SimpleNamespace(po_number="PO-2026-001"))
     monkeypatch.setattr(landed_cost, "all_costs", lambda db: [fake])
     monkeypatch.setattr(landed_cost.Rates, "load", classmethod(lambda cls, db, since=None, currencies=("USD",): cls({fake.day: D("0.80")})))
-    [row] = er.monthly(db, MONTH, costs={}).rows  # nothing typed for this report
+    from app.ebay_models import EbayMonthCost
+    kept = db.scalars(select(EbayMonthCost)).all()
+    for chosen in kept:  # nothing chosen for the month yet
+        db.delete(chosen)
+    db.commit()
+    [row] = er.monthly(db, MONTH).rows
     assert row.cost_source == "landed" and row.cost_prefill == er.cents(D("6.11") * D("0.80"))  # £4.89 a unit
     assert er.cents(row.total.product_cost) == er.cents(D("6.11") * D("0.80")) * 64
     [source] = row.landed_sources
-    assert source.startswith("Private UK landed cost, SH-2026-001 (PO-2026-001") and "USD 6.11 at 0.8000 (ECB" in source
-    [row] = er.monthly(db, MONTH).rows  # the saved report's £5.00 comes first
-    assert (row.cost_source, row.unit_cost, row.cost_prefill) == ("entered", D("5.00"), D("5.00"))
+    assert source.startswith("Private UK landed cost, PO-2026-001 · SH-2026-001, arrived") and "USD 6.11 at 0.8000 (ECB" in source
+    save(logged_in, {rug.id: "5.00"})
+    [row] = er.monthly(db, MONTH).rows  # the £5.00 kept for the month comes first
+    assert (row.cost_source, row.unit_cost, row.cost_prefill) == ("chosen", D("5.00"), D("5.00"))
 
 
 def test_the_vat_toggle_applies_to_prices_fees_ads_and_postage(logged_in, db, configured):

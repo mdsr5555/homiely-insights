@@ -279,7 +279,8 @@ def _accepted_sku_ids(db: Session, include_ids: set[int] = frozenset()) -> set[i
     return {s.id for s in _orderable_skus(db, include_ids)} | set(legacy)
 
 
-_WORKER_ROLES = [role for role in ROLES if role_can(role, "orders.edit")]
+def _worker_roles() -> list[str]:
+    return [role for role in ROLES if role_can(role, "orders.edit")]  # as the roles stand now
 
 
 def _assignable_users(db: Session, include_id: int | None = None) -> list[User]:
@@ -287,7 +288,7 @@ def _assignable_users(db: Session, include_id: int | None = None) -> list[User]:
     editing still works). Only roles that can edit orders can be assigned."""
     stmt = select(User).where(
         or_(
-            User.is_active.is_(True) & User.password_hash.is_not(None) & User.role.in_(_WORKER_ROLES),
+            User.is_active.is_(True) & User.password_hash.is_not(None) & User.role.in_(_worker_roles()),
             User.id == (include_id or -1),
         )
     )
@@ -987,6 +988,7 @@ def edit_order(
         flash(request, idempotency.REPEAT_MESSAGE)
         return RedirectResponse(again, status_code=303)
     before = order_snapshot(order)
+    total_before = order.total_value
     ddp_raw, ddp_types = ddp.read_rows(posted), packing.read_types(posted)
     try:
         files = _save_details(db, order, form, user, commercial=can_edit_commercials(user, order), ddp_raw=ddp_raw, ddp_types=ddp_types)
@@ -1007,6 +1009,9 @@ def edit_order(
     if before.get("Alibaba order link") != order.alibaba_url:
         link = f"Alibaba order: {order.alibaba_url}" if order.alibaba_url else "Alibaba order link removed"
         comment = f"{comment}\n{link} (updated by {_who(user)})." if comment else f"{link} (updated by {_who(user)})."
+    if order.total_value != total_before:  # fees, VAT, miscellaneous charges or prices changed
+        total = asana.total_comment(order, total_before, _who(user))
+        comment = f"{comment}\n{total}" if comment else total
     warning = _asana(order, comment, user) if comment or order.is_ddp else None
     _done(request, f"Saved {order.po_number}.", warning)
     idempotency.done(db, form.token, f"/orders/{order.id}")
@@ -1394,6 +1399,40 @@ def save_internal_notes(order_id: int, request: Request, internal_notes: str = F
     db.commit()
     flash(request, "Internal notes saved." if changed else "No change to the internal notes.")
     return RedirectResponse(f"/orders/{order.id}#internal-notes", status_code=303)
+
+
+@router.post("/{order_id}/ready-date")
+def change_ready_date(order_id: int, request: Request, ready_date: str = Form(""), form_token: str = Form(""),
+                      db: Session = Depends(get_db), user: User = Depends(require("orders.edit_ready_date"))):
+    """Super admins: the date the order was marked ready for shipment (logged)."""
+    order = _get_order(db, order_id)
+    if (again := idempotency.claim(db, form_token, user, "order:ready-date")) is not None:
+        flash(request, idempotency.REPEAT_MESSAGE)
+        return RedirectResponse(again, status_code=303)
+    try:
+        day, problem = dates.parse(ready_date, "ready for shipment date", required=True), None
+    except dates.DateError as exc:
+        day, problem = None, str(exc)
+    if problem:
+        pass  # the date's own message
+    elif order.ready_at is None:
+        problem = f"{order.po_number} hasn't been marked ready for shipment."
+    elif day > local_today():
+        problem = "The ready for shipment date can't be in the future."
+    elif order.order_date and day < order.order_date:
+        problem = f"The ready for shipment date can't be before the order date ({dates.fmt(order.order_date)})."
+    if problem:
+        db.rollback()
+        flash(request, problem, "error")
+        return RedirectResponse(f"/orders/{order.id}", status_code=303)
+    before = dates.local_date(order.ready_at)
+    if day != before:
+        local = datetime.combine(day, datetime.min.time().replace(hour=12), tzinfo=ZoneInfo(get_settings().timezone))
+        order.ready_at = local.astimezone(UTC)
+        log(order, "change", f"Ready for shipment date changed from {dates.fmt(before)} to {dates.fmt(day)} (super admin)", user)
+    idempotency.done(db, form_token, f"/orders/{order.id}")
+    flash(request, f"Ready for shipment date: {dates.fmt(day)}." if day != before else "No change to the ready for shipment date.")
+    return RedirectResponse(f"/orders/{order.id}", status_code=303)
 
 
 @router.post("/{order_id}/asana/retry")

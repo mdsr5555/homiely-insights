@@ -153,11 +153,19 @@
       <dd class="text-xs text-slate-600 mt-0.5">{{ role_summary[role] }}</dd></div>
     {% endfor %}
   </dl>
+  {% set editing = can(me, 'access.edit_roles') %}
+  {% if editing %}
+  <p class="text-sm text-slate-600 mb-2" data-roles-help>Tick or untick a box, then <strong class="font-medium">Save changes</strong>: it takes effect at once and is logged. The Super admin role always has every permission; every role keeps “See Access Management”.</p>
+  {# Reset to defaults: one small form per role (the buttons in the table header point at them). #}
+  {% for role in editable_roles %}<form id="reset-{{ role }}" method="post" action="/access/roles/{{ role }}/reset" onsubmit="return confirm('Reset {{ role_labels[role] }} to the default permissions? This is logged.')"></form>{% endfor %}
+  <form id="roles-form" method="post" action="/access/roles"></form>
+  {% endif %}
   <div class="rounded-xl bg-white border border-slate-200 overflow-x-auto">
     <table class="w-full text-sm" data-permission-table>
       <thead class="bg-slate-50 text-xs text-slate-600">
         <tr><th scope="col" class="text-left font-medium px-3 py-2 sticky left-0 bg-slate-50 min-w-[14rem]">Permission</th>
-          {% for role in role_order %}<th scope="col" class="font-medium px-2 py-2 text-center whitespace-nowrap {{ 'text-emerald-800' if role == me.role }}" data-role="{{ role }}">{{ role_labels[role] }}</th>{% endfor %}</tr>
+          {% for role in role_order %}<th scope="col" class="font-medium px-2 py-2 text-center whitespace-nowrap {{ 'text-emerald-800' if role == me.role }}" data-role="{{ role }}">{{ role_labels[role] }}
+            {% if editing and role in editable_roles %}<button form="reset-{{ role }}" class="block mx-auto mt-0.5 text-[11px] font-normal text-emerald-800 underline" data-reset-role="{{ role }}">Reset to defaults</button>{% endif %}</th>{% endfor %}</tr>
       </thead>
       {% for area, permissions in areas %}
       <tbody class="divide-y divide-slate-100 border-t border-slate-200" data-area="{{ area }}">
@@ -165,8 +173,10 @@
         {% for p in permissions %}
         <tr data-permission="{{ p.name }}">
           <th scope="row" class="text-left font-normal px-3 py-2 sticky left-0 bg-white"><span class="block">{{ p.description }}</span><span class="block font-mono text-[11px] text-slate-400">{{ p.name }}</span></th>
-          {% for role in role_order %}
-          <td class="px-2 py-2 text-center" data-role="{{ role }}">{% if role in p.roles %}<span class="text-emerald-700 font-semibold" aria-label="Yes">✓</span>{% else %}<span class="text-slate-300" aria-label="No">–</span>{% endif %}</td>
+          {% for role in role_order %}{% set on = role_can(role, p.name) %}
+          <td class="px-2 py-2 text-center" data-role="{{ role }}">
+            {% if editing and editable(role, p.name) %}<input type="checkbox" form="roles-form" name="grant" value="{{ role }}|{{ p.name }}" {{ 'checked' if on }} aria-label="{{ role_labels[role] }}: {{ p.description }}" class="w-4 h-4 accent-emerald-600" data-grant>
+            {% elif on %}<span class="text-emerald-700 font-semibold" aria-label="Yes">✓</span>{% else %}<span class="text-slate-300" aria-label="No">–</span>{% endif %}</td>
           {% endfor %}
         </tr>
         {% endfor %}
@@ -174,6 +184,23 @@
       {% endfor %}
     </table>
   </div>
+  {% if editing %}
+  <div class="mt-3"><button form="roles-form" class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2.5 hover:bg-emerald-700" data-save-roles>Save changes</button></div>
+  <section class="mt-6" data-permission-log>
+    <h2 class="text-lg font-semibold mb-2">Recent changes</h2>
+    {% if changes %}
+    <ul class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100 text-sm">
+      {% for c in changes %}
+      <li class="px-3 py-2 flex flex-wrap gap-x-3" data-permission-change>
+        <span class="tabular-nums text-slate-500">{{ c.changed_at|localtime }}</span>
+        <span>{{ c.user_name }}</span>
+        <span>{{ role_labels.get(c.role, c.role) }}: <span class="font-mono text-xs">{{ c.permission }}</span> <strong class="{{ 'text-emerald-700' if c.granted else 'text-red-700' }}">{{ 'on' if c.granted else 'off' }}</strong>{% if c.reset %} <span class="text-xs text-slate-500">(reset to defaults)</span>{% endif %}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="rounded-xl bg-white border border-slate-200 p-4 text-sm text-slate-500">No changes yet: every role has its default permissions.</p>{% endif %}
+  </section>
+  {% endif %}
 </section>
 {% endif %}
 {% endblock %}

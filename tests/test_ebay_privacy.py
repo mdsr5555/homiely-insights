@@ -103,7 +103,8 @@ def test_ebay_tables_have_only_reviewed_columns():
         "ebay_configuration": {"id", "credentials", "updated_at"},
         "ebay_accounts": {"id", "seller_id", "developer_key_hash", "seller_name", "display_name", "marketplace", "environment",
                           "status", "tokens", "token_expires", "scopes", "created_at", "updated_at", "listings_synced_at",
-                          "sales_synced_at", "coverage_start", "coverage_end", "finances_through", "finances_synced_at"},  # our own seller account
+                          "sales_synced_at", "coverage_start", "coverage_end", "finances_through", "finances_synced_at",
+                          "returns_synced_at"},  # our own seller account
         "ebay_listings": {"id", "account_id", "item_id", "sku", "title", "status", "marketplace", "created_at", "updated_at",
                           "synced_at", "image_url"},  # image_url: the listing's own gallery picture
         "ebay_listing_variations": {"id", "listing_id", "identity", "legacy_variation_id", "mapping_conflicts", "sku",
@@ -124,7 +125,11 @@ def test_ebay_tables_have_only_reviewed_columns():
         # A price row's postage change (a product, a month, a price paid, a rate, who and when).
         "ebay_price_postage": {"id", "product_id", "month", "price", "rate_key", "created_by", "created_at"},
         # A saved Monthly report: the month, the costs and postage typed in, totals and who saved it.
-        "ebay_saved_reports": {"id", "month", "vat", "data", "totals", "saved_by", "saved_at"},
+        "ebay_saved_reports": {"id", "month", "vat", "data", "totals", "saved_by", "saved_at", "name", "snapshot"},
+        # The Monthly report's choices for a month: product costs, postage per order size, and the log.
+        "ebay_month_costs": {"id", "product_id", "month", "unit_cost_ex", "unit_cost_inc", "source", "created_by", "created_at"},
+        "ebay_size_postage": {"id", "product_id", "month", "per_order", "rate_key", "created_by", "created_at"},
+        "ebay_report_log": {"id", "month", "action", "detail", "created_by", "created_at"},
         "ebay_sync_runs": {"id", "account_id", "kind", "status", "started_at", "finished_at", "records", "error",
                            "checkpoint", "summary"},
         "ebay_identity_archives": {"id", "canonical_id", "snapshot", "created_at"},
@@ -134,7 +139,12 @@ def test_ebay_tables_have_only_reviewed_columns():
         "ebay_ad_charges": {"id", "account_id", "transaction_ref", "charge_date", "amount", "currency", "fee_type", "item_id",
                             "fetched_at"},
         "ebay_finance_transactions": {"id", "account_id", "transaction_ref", "transaction_type", "fee_type", "status",
-                                      "transaction_date", "amount", "selling_fees", "ad_fees", "fee_types", "currency", "fetched_at"},
+                                      "transaction_date", "amount", "selling_fees", "ad_fees", "fee_types", "currency", "fetched_at",
+                                      "order_ref"},  # eBay's order ID, so a return's charges can be found
+        # Returns (Post-Order API): eBay's references, the item, quantity, reason, state and refund only.
+        "ebay_returns": {"id", "account_id", "return_ref", "order_ref", "item_ref", "transaction_ref", "variation_id", "quantity",
+                         "reason", "return_type", "state", "status", "opened_at", "refund_amount", "currency", "synced_at",
+                         "kind", "claim_amount"},  # item not received cases too: never the buyer
         "ebay_postage_rates": {"id", "rate_key", "carrier", "service", "parcel_size", "min_weight_kg", "max_weight_kg", "max_length_cm",
                                "max_width_cm", "max_height_cm", "price", "includes_vat", "active", "effective_from",
                                "created_by", "created_at"},

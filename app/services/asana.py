@@ -174,11 +174,33 @@ def submitted_comment(order: PurchaseOrder, by: str) -> str:
     if order.platform_fee_amount:
         percent = f" ({order.platform_fee.normalize():f}% of the goods)" if order.platform_fee_type == "percent" else ""
         rows.append(f"Platform fee: {_money(order, order.platform_fee_amount)}{percent}")
+    if order.sample_cost:
+        rows.append(f"Sample cost: {_money(order, order.sample_cost)}")
+    rows += charge_rows(order)
     rows.append(f"Total: {_money(order, order.total_value)} ({order.currency})")
     if order.alibaba_url:
         rows.append(f"Alibaba order: {order.alibaba_url}")
     rows.append(f"Expected ready: {_date(order.expected_ready_date)}" + (" (estimated, deposit not yet paid)" if order.ready_is_estimate else ""))
     rows.append(f"Order: {_link(order)}")
+    return "\n".join(rows)
+
+
+def charge_rows(order: PurchaseOrder) -> list[str]:
+    """The order's VAT and miscellaneous charges, only those it has."""
+    rows = []
+    if order.vat_enabled and order.vat_amount:
+        rows.append(f"VAT: {_money(order, order.vat_amount)}")
+    if order.misc_enabled and order.misc_amount:
+        what = f" ({order.misc_description})" if order.misc_description else ""
+        rows.append(f"Miscellaneous charges: {_money(order, order.misc_amount)}{what}")
+    return rows
+
+
+def total_comment(order: PurchaseOrder, before, by: str) -> str:
+    """An edit changed the order total (fees, VAT, miscellaneous charges or prices)."""
+    rows = [f"Order total now {_money(order, order.total_value)} ({order.currency}), was {_money(order, before)} (updated by {by})."]
+    rows += charge_rows(order)
+    rows.append(f"Deposit {_money(order, order.deposit_amount)} · Balance {_money(order, order.balance_amount)}")
     return "\n".join(rows)
 
 

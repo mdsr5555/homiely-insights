@@ -58,22 +58,27 @@ def test_a_supplier_without_vat_costs_the_same_both_ways(logged_in, db):
 
 
 def test_ebay_monthly_product_cost_follows_the_vat_toggle(logged_in, db, configured):
-    a, rug = shop(logged_in, db)  # £5.00 saved (excluding VAT)
-    # The rug's latest order is from a UK supplier with 20% VAT: £6.00 with VAT included.
-    order_with_vat(db, rug)
+    a, rug = shop(logged_in, db)  # £5.00 typed before any order with VAT: the same both ways
+    order_with_vat(db, rug)  # the rug's latest order: a UK supplier, 20% VAT
     [row] = er.monthly(db, MONTH, "inc").rows
-    assert row.unit_cost == D("6.00") and row.vat_rate == D("0.2")
-    [row] = er.monthly(db, MONTH, "ex").rows
-    assert row.unit_cost == D("5.00") and row.vat_rate is None
-    page = unescape(logged_in.get("/reports/ebay/monthly", params={"month": MONTH.strftime("%Y-%m")}).text)
-    box = page.split(f'name="cost-{rug.id}"')[1].split("</td>")[0]
-    assert 'value="6.00"' in box and "incl. VAT 20%" in box
-    # Typed with VAT included, kept excluding it: £7.20 typed is £6.00 kept, £6.00 shown ex VAT.
+    assert row.unit_cost == D("5.00") and row.vat_rate == D("0.2")  # a month's cost stays as it was chosen
+    # Typed with VAT included, converted with the latest order's 20%: £7.20 incl. is £6.00 excl.
     save(logged_in, {rug.id: "7.20"}, vat="inc")
     db.expire_all()
-    assert er._choices(er.saved_report(db, MONTH))[0][rug.id] == D("6.00")
+    chosen = er.month_costs(db, MONTH)[rug.id]
+    assert (chosen.unit_cost_ex, chosen.unit_cost_inc) == (D("6.00"), D("7.20"))
     assert er.monthly(db, MONTH, "ex").rows[0].unit_cost == D("6.00")
     assert er.monthly(db, MONTH, "inc").rows[0].unit_cost == D("7.20")
+    page = unescape(logged_in.get("/reports/ebay/monthly", params={"month": MONTH.strftime("%Y-%m")}).text)
+    box = page.split(f'name="cost-{rug.id}"')[1].split("</td>")[0]
+    assert 'value="7.20"' in box and "incl. VAT 20%" in box
+    excl = unescape(logged_in.get("/reports/ebay/monthly", params={"month": MONTH.strftime("%Y-%m"), "vat": "ex"}).text)
+    assert 'value="6.00"' in excl.split(f'name="cost-{rug.id}"')[1][:200]  # the box follows the VAT switch
+    # Typed excluding VAT: £6.50 excl. is £7.80 incl.
+    save(logged_in, {rug.id: "6.50"}, vat="ex")
+    db.expire_all()
+    chosen = er.month_costs(db, MONTH)[rug.id]
+    assert (chosen.unit_cost_ex, chosen.unit_cost_inc) == (D("6.50"), D("7.80"))
 
 
 def test_ebay_monthly_cost_from_a_supplier_without_vat_is_the_same_both_ways(logged_in, db, configured):
@@ -89,6 +94,9 @@ def test_private_uk_landed_cost_in_the_ebay_report_with_and_without_vat(logged_i
     rug = product(db, "SBC-01-ST-MS-BK")
     for line in order.lines:
         line.sku.master_variant_id = rug.id  # the order's SKUs belong to this master product
+    from datetime import UTC, datetime
+    for destination in order.ddp_destinations:
+        destination.received_at = datetime.now(UTC)  # delivered: its stock has arrived
     db.commit()
     ex = er.landed_private_uk(db)[rug.id]
     inc = er.landed_private_uk(db, include_vat=True)[rug.id]
