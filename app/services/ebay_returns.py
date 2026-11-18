@@ -17,10 +17,12 @@ from decimal import Decimal, InvalidOperation
 from sqlalchemy import select
 
 from app.ebay_models import EbayFinanceTransaction, EbayListing, EbayVariation, EbayOrder, EbayOrderLine, EbayReturn
-from app.services.ebay_privacy import strip_inquiry, strip_return
+from app.services.ebay_privacy import strip_cancellation, strip_case, strip_inquiry, strip_return
 
 PATH = "/post-order/v2/return/search"
 INQUIRY_PATH = "/post-order/v2/inquiry/search"  # item not received cases
+CASE_PATH = "/post-order/v2/casemanagement/search"  # cases escalated to eBay customer service
+CANCEL_PATH = "/post-order/v2/cancellation/search"  # cancelled orders
 INITIAL_DAYS = 365  # the first read goes back a year
 REREAD_DAYS = 60  # returns change state for weeks: each run reads the last two months again
 WINDOW_DAYS = 30
@@ -36,6 +38,7 @@ REASONS = {
     "FOUND_BETTER_PRICE": "Found a better price", "WRONG_ITEM": "Wrong item sent", "ARRIVED_LATE": "Arrived too late",
     "EXPIRED_ITEM": "Expired item", "FAKE_OR_COUNTERFEIT": "Not genuine", "OTHER": "Other", "": "Not given",
     "ITEM_NOT_RECEIVED": "Item not received",
+    "CANCELLED_BY_SELLER": "Cancelled by you", "CANCELLED_FOR_BUYER": "Cancelled at the buyer's request",
 }
 
 
@@ -149,6 +152,76 @@ def store_inquiry(db, account, member: dict) -> bool:
     return True
 
 
+def store_case(db, account, member: dict) -> bool:
+    """One case escalated to eBay customer service, stripped first. eBay doesn't say what kind: one
+    matching a return of ours is that return escalated (left out on the page, already counted); any
+    other is an item not received case escalated (eBay's search for those leaves escalated ones out)."""
+    kept = strip_case(member)
+    case = kept.get("caseId", "")
+    opened = _when((kept.get("creationDate") or {}).get("value"))
+    if not case or opened is None:
+        return False
+    ref = f"CASE-{case}"[:40]
+    row = db.scalar(select(EbayReturn).where(EbayReturn.account_id == account.id, EbayReturn.return_ref == ref))
+    if row is None:
+        row = EbayReturn(account_id=account.id, return_ref=ref)
+    row.kind, row.quantity, row.reason, row.return_type = "case", 1, "ITEM_NOT_RECEIVED", "ESCALATED"
+    row.item_ref, row.transaction_ref = kept.get("itemId", "")[:40], kept.get("transactionId", "")[:40]
+    status = kept.get("caseStatusEnum", "")[:60]
+    row.state, row.status, row.opened_at = status, status, opened
+    claim, currency = _money(kept.get("claimAmount"))
+    row.claim_amount, row.currency, row.refund_amount = claim, currency or "GBP", None
+    row.variation_id, row.order_ref = _inquiry_line(db, account, row.item_ref, row.transaction_ref)
+    row.synced_at = datetime.now(UTC)
+    db.add(row)
+    return True
+
+
+def store_cancellation(db, account, member: dict) -> bool:
+    """One cancelled (or cancelling) order, stripped first: who asked, why, and the refund (the
+    amount asked for, once eBay closed it with a refund)."""
+    kept = strip_cancellation(member)
+    cancel = kept.get("cancelId", "")
+    opened = _when((kept.get("cancelRequestDate") or {}).get("value"))
+    if not cancel or opened is None:
+        return False
+    ref = f"CXL-{cancel}"[:40]
+    row = db.scalar(select(EbayReturn).where(EbayReturn.account_id == account.id, EbayReturn.return_ref == ref))
+    if row is None:
+        row = EbayReturn(account_id=account.id, return_ref=ref)
+    why = kept.get("cancelReason", "")
+    for_buyer = kept.get("requestorType") == "BUYER" or why == "BUYER_ASKED_CANCEL"
+    row.kind, row.quantity = "cancel", 1
+    row.reason = "CANCELLED_FOR_BUYER" if for_buyer else "CANCELLED_BY_SELLER"
+    row.return_type = why[:40]  # eBay's own reason, e.g. OUT_OF_STOCK_OR_CANNOT_FULFILL
+    row.state, row.status, row.opened_at = kept.get("cancelState", "")[:60], kept.get("cancelStatus", "")[:60], opened
+    row.order_ref, row.item_ref, row.transaction_ref = kept.get("legacyOrderId", "")[:100], "", ""
+    amount, currency = _money(kept.get("requestRefundAmount"))
+    row.claim_amount, row.currency = amount, currency or "GBP"
+    row.refund_amount = amount if row.status == "CANCEL_CLOSED_WITH_REFUND" else None
+    row.variation_id = _variation(db, account, row.order_ref, "")
+    row.synced_at = datetime.now(UTC)
+    db.add(row)
+    return True
+
+
+def cancellations(client, start: datetime, end: datetime, role: str):
+    """Cancellations requested from start to end, by `role` (eBay's search gives the seller's only
+    unless asked): paged by entries."""
+    fmt = lambda value: value.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")  # noqa: E731
+    offset = 0
+    while True:
+        data = client.request("GET", CANCEL_PATH, auth_scheme="IAF",
+                              headers={"X-EBAY-C-MARKETPLACE-ID": "EBAY_GB", "Content-Type": "application/json"},
+                              params={"creation_date_range_from": fmt(start), "creation_date_range_to": fmt(end), "role": role,
+                                      "limit": PAGE_SIZE, "offset": offset}).json()
+        found = (data.get("cancellations") or []) if isinstance(data, dict) else []
+        yield from (c for c in found if isinstance(c, dict))
+        offset += len(found)
+        if not found or offset >= int((data.get("total") if isinstance(data, dict) else 0) or 0):
+            break
+
+
 def search(client, start: datetime, end: datetime, path: str = PATH, prefix: str = ""):
     """Return requests (or, path INQUIRY_PATH with prefix "inquiry_", item not received cases)
     opened from start to end (paged)."""
@@ -177,24 +250,32 @@ def sync(db, account, client, run, summary) -> None:
     if run.checkpoint:
         start = max(start, datetime.fromisoformat(run.checkpoint))
     summary.setdefault("returns", 0)
-    summary.setdefault("item not received cases", 0)
-    inquiries = True
+    skipped: set[str] = set()
     while start < now:
         end = min(start + timedelta(days=WINDOW_DAYS), now)
         for member in search(client, start, end):
             if store(db, account, member):
                 summary["returns"] += 1
                 run.records += 1
-        if inquiries:  # item not received cases: a refusal here doesn't stop the returns
-            from app.services.ebay import EbayError
+        # Item not received cases, escalated cases and cancellations: a refusal of one doesn't
+        # stop the returns or the others (noted in the run).
+        from app.services.ebay import EbayError
+        for name, label, fetch, keep in [
+            ("inquiries", "item not received cases", lambda: search(client, start, end, INQUIRY_PATH, "inquiry_"), store_inquiry),
+            ("cases", "escalated cases", lambda: search(client, start, end, CASE_PATH, "case_"), store_case),
+            ("cancellations", "cancellations", lambda: (c for role in ("SELLER", "BUYER") for c in cancellations(client, start, end, role)),
+             store_cancellation)]:
+            if name in skipped:
+                continue
+            summary.setdefault(label, 0)
             try:
-                for member in search(client, start, end, INQUIRY_PATH, "inquiry_"):
-                    if store_inquiry(db, account, member):
-                        summary["item not received cases"] += 1
+                for member in fetch():
+                    if keep(db, account, member):
+                        summary[label] += 1
                         run.records += 1
             except EbayError as exc:
-                inquiries = False
-                summary["item not received skipped"] = str(exc)[:200]
+                skipped.add(name)
+                summary[f"{label} skipped"] = str(exc)[:200]
         run.checkpoint = end.isoformat()
         run.summary = json.dumps(summary)
         db.commit()
@@ -257,6 +338,20 @@ def all_refunds(db, account_ids, start: datetime, end: datetime) -> Decimal:
     return total
 
 
+def reason_rows(reasons: dict, every_refund: Decimal) -> list[dict]:
+    """The Reasons panel: each reason's returns and cases, its refunds and share of them, most
+    refunded first; and Other refunds: the rest of eBay's refunds in the period (partial refunds
+    given without a case, refunds not tied to one of these)."""
+    found = sorted(({"label": k, **v} for k, v in reasons.items()), key=lambda r: (-r["refund"], -r["count"], r["label"]))
+    listed = sum((r["refund"] for r in found), Decimal("0"))
+    if every_refund - listed > Decimal("0.005"):
+        found.append({"label": "Other refunds", "count": None, "units": None, "refund": every_refund - listed, "other": True})
+    total = sum((r["refund"] for r in found), Decimal("0"))
+    for r in found:
+        r["share"] = round(100 * r["refund"] / total) if total else 0
+    return found
+
+
 def page_data(db, today: date, period: str) -> dict:
     from app.models import ProductVariant
     from app.services import ebay
@@ -274,6 +369,12 @@ def page_data(db, today: date, period: str) -> dict:
     rows = list(db.scalars(select(EbayReturn).where(EbayReturn.account_id.in_(account_ids), EbayReturn.opened_at >= start,
                                                     EbayReturn.opened_at < end)
                            .order_by(EbayReturn.opened_at.desc(), EbayReturn.id.desc())))
+    # An escalated case is counted once: not when it's a return of ours escalated, nor when the
+    # item not received case it grew from is already here.
+    seen = {(r.kind, r.account_id, r.item_ref, r.transaction_ref) for r in db.scalars(
+        select(EbayReturn).where(EbayReturn.account_id.in_(account_ids), EbayReturn.kind.in_(("return", "inquiry"))))}
+    rows = [r for r in rows if r.kind != "case" or not any(
+        (kind, r.account_id, r.item_ref, r.transaction_ref) in seen for kind in ("return", "inquiry"))]
     links = ebay.product_links(db, accounts)[0] if accounts else {}
     products = {p.id: p for p in db.scalars(select(ProductVariant).where(
         ProductVariant.id.in_({links[r.variation_id] for r in rows if r.variation_id in links} or {-1})))}
@@ -291,42 +392,57 @@ def page_data(db, today: date, period: str) -> dict:
 
     # An item not received case has no refund amount from eBay: the refunds eBay booked on its order.
     order_refunds: dict[tuple[int, str], Decimal] = {}
-    case_orders = {r.order_ref for r in rows if r.kind == "inquiry" and r.order_ref}
+    case_orders = {r.order_ref for r in rows if r.kind in ("inquiry", "case", "cancel") and r.order_ref}
     if case_orders:
         for account_id, order_ref, amount in db.execute(select(EbayFinanceTransaction.account_id, EbayFinanceTransaction.order_ref,
                                                                EbayFinanceTransaction.amount)
                                                         .where(EbayFinanceTransaction.order_ref.in_(case_orders),
                                                                EbayFinanceTransaction.transaction_type == "REFUND")):
             order_refunds[(account_id, order_ref)] = order_refunds.get((account_id, order_ref), Decimal("0")) - Decimal(amount)
-    refund_of = lambda r: r.refund_amount if r.kind != "inquiry" else order_refunds.get((r.account_id, r.order_ref))  # noqa: E731
+    used: set[tuple[int, str]] = set()  # an order's refunds count once (one case or cancellation)
+
+    def refund_of(r):
+        if r.kind == "return" or (r.kind == "cancel" and r.refund_amount is not None):
+            return r.refund_amount
+        if r.kind == "cancel" and r.status != "CANCEL_CLOSED_UNKNOWN_REFUND":
+            return None  # rejected, pending or closed without a refund
+        key = (r.account_id, r.order_ref)
+        if key in used or key not in order_refunds:
+            return None
+        used.add(key)
+        return order_refunds[key]
 
     listed, grouped = [], {}
-    reasons = Counter()
+    reasons: dict[str, dict] = {}
     for r in rows:
         item, why = item_of(r), reason_label(r.reason)
-        listed.append({"row": r, "item": item, "reason": why, "refund": refund_of(r), "case": r.kind == "inquiry"})
-        reasons[why] += r.quantity
-        g = grouped.setdefault(item["key"], {"item": item, "returns": 0, "units": 0, "refund": Decimal("0"), "reasons": Counter()})
-        g["returns"] += 1
+        refund = refund_of(r)
+        listed.append({"row": r, "item": item, "reason": why, "refund": refund, "case": r.kind in ("inquiry", "case"),
+                       "kind": r.kind, "detail": reason_label(r.return_type) if r.kind == "cancel" and r.return_type else ""})
+        entry = reasons.setdefault(why, {"count": 0, "units": 0, "refund": Decimal("0")})
+        entry["count"] += 1
+        entry["units"] += r.quantity
+        entry["refund"] += refund or 0
+        g = grouped.setdefault(item["key"], {"item": item, "returns": 0, "cases": 0, "cancels": 0, "units": 0, "refund": Decimal("0"),
+                                             "reasons": Counter()})
+        g["returns" if r.kind == "return" else "cancels" if r.kind == "cancel" else "cases"] += 1
         g["units"] += r.quantity
-        g["refund"] += refund_of(r) or 0
+        g["refund"] += refund or 0
         g["reasons"][why] += r.quantity
     by_product = sorted(({**g, "reason": g["reasons"].most_common(1)[0][0]} for g in grouped.values()),
                         key=lambda g: (-g["returns"], -g["units"], g["item"]["label"]))
-    returns = [r for r in rows if r.kind != "inquiry"]
-    cases = [r for r in rows if r.kind == "inquiry"]
+    returns = [r for r in rows if r.kind == "return"]
+    every_refund = all_refunds(db, account_ids, start, end)
     units = sum(r.quantity for r in rows)
     synced = [_utc(a.returns_synced_at) for a in accounts if a.returns_synced_at]
     return {
         "period": period, "periods": PERIODS, "first": first, "last": last,
         "opened": len(returns), "units": sum(r.quantity for r in returns),
         "refunds": sum((r.refund_amount or 0 for r in returns), Decimal("0")),
-        "cases": len(cases), "case_refunds": sum((refund_of(r) or 0 for r in cases), Decimal("0")),
-        "case_claims": sum((r.claim_amount or 0 for r in cases), Decimal("0")),
-        "charges": charges(db, rows),
-        "all_refunds": all_refunds(db, account_ids, start, end),
+        "charges": charges(db, returns),
+        "all_refunds": every_refund,
         "by_product": by_product,
-        "reasons": [{"label": k, "units": v, "share": round(100 * v / (units or 1))} for k, v in reasons.most_common()],
+        "reasons": reason_rows(reasons, every_refund),
         "rows": listed,
         "connected": bool(accounts),
         "synced_at": max(synced) if synced else None,

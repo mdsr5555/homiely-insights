@@ -160,6 +160,38 @@ def strip_inquiry(member: dict) -> dict:
     return kept
 
 
+# An escalated case (Post-Order case management): its id, the listing and transaction, status,
+# when it was opened and what the buyer claims. Never the buyer's or the seller's user ID.
+CASE_KEYS = ("caseId", "itemId", "transactionId", "caseStatusEnum")
+# A cancellation: its id, the order, who asked and why, its state and the refund asked for.
+# Never the buyer's or seller's login name.
+CANCEL_KEYS = ("cancelId", "legacyOrderId", "requestorType", "cancelReason", "cancelState", "cancelStatus")
+
+
+def _dated(kept: dict, member: dict, field: str) -> None:
+    when = member.get(field)
+    if isinstance(when, dict) and "value" in when:
+        kept[field] = {"value": str(when["value"])}
+
+
+def strip_case(member: dict) -> dict:
+    """The parts of an eBay case we may keep (a new dict)."""
+    kept: dict = {k: str(member[k]) for k in CASE_KEYS if k in member and not isinstance(member[k], (dict, list))}
+    _dated(kept, member, "creationDate")
+    if isinstance(member.get("claimAmount"), dict):
+        kept["claimAmount"] = _amount(member["claimAmount"])
+    return kept
+
+
+def strip_cancellation(member: dict) -> dict:
+    """The parts of an eBay cancellation we may keep (a new dict)."""
+    kept: dict = {k: str(member[k]) for k in CANCEL_KEYS if k in member and not isinstance(member[k], (dict, list))}
+    _dated(kept, member, "cancelRequestDate")
+    if isinstance(member.get("requestRefundAmount"), dict):
+        kept["requestRefundAmount"] = _amount(member["requestRefundAmount"])
+    return kept
+
+
 def strip_return(member: dict) -> dict:
     """The parts of an eBay return we may keep (a new dict; the original isn't changed)."""
     kept: dict = {k: str(member[k]) for k in RETURN_KEYS if k in member and not isinstance(member[k], (dict, list))}

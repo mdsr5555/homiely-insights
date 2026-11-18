@@ -6,6 +6,7 @@ import json
 import logging
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from html import unescape
 
 from sqlalchemy import select
 
@@ -182,62 +183,115 @@ def inquiry(inquiry_id, item_id, transaction_id, claim="19.99", opened=None, sta
             "respondByDate": {"value": opened.isoformat().replace("+00:00", "Z")}}
 
 
-def test_item_not_received_cases_are_listed_with_the_returns(logged_in, db, configured, caplog):
+class Api:
+    """A Client whose request() answers each Post-Order search with its own items (once each, the
+    first window): returns, item not received cases, escalated cases, cancellations (by role)."""
+
+    def __init__(self, returns=(), inquiries=(), cases=(), cancels=None, refuse=()):
+        self.items = {"return": list(returns), "inquiry": list(inquiries), "casemanagement": list(cases)}
+        self.cancels = dict(cancels or {})
+        self.refuse, self.calls = set(refuse), []
+
+    def request(self, method, path, **kwargs):
+        self.calls.append((path, kwargs.get("params", {})))
+        name = path.split("/")[3]  # return, inquiry, casemanagement, cancellation
+        if name in self.refuse:
+            raise ebay.EbayError("Missing permission: sell.fulfillment")
+        if name == "cancellation":
+            found = self.cancels.pop(kwargs["params"]["role"], [])
+            return type("R", (), {"json": lambda _self: {"cancellations": found, "total": len(found)}})()
+        found, self.items[name] = self.items[name], []
+        return type("R", (), {"json": lambda _self: {"members": found, "paginationOutput": {"totalPages": 1}}})()
+
+
+def case(case_id, item_id, transaction_id, claim="19.99", opened=None, status="CLOSED"):
+    opened = opened or datetime.now(UTC) - timedelta(days=1)
+    return {"caseId": case_id, "itemId": item_id, "transactionId": transaction_id, "buyer": "buyer_jane_99", "seller": "our-seller",
+            "caseStatusEnum": status, "claimAmount": {"value": claim, "currency": "GBP"},
+            "creationDate": {"value": opened.isoformat().replace("+00:00", "Z")}}
+
+
+def cancellation(cancel_id, order_id, requestor, reason, refund="15.00", opened=None, status="CANCEL_CLOSED_WITH_REFUND"):
+    opened = opened or datetime.now(UTC) - timedelta(days=1)
+    return {"cancelId": cancel_id, "legacyOrderId": order_id, "requestorType": requestor, "cancelReason": reason,
+            "cancelState": "CLOSED", "cancelStatus": status, "buyerLoginName": "buyer_jane_99", "sellerLoginName": "our-seller",
+            "requestRefundAmount": {"value": refund, "currency": "GBP"}, "marketplaceId": "EBAY_GB",
+            "cancelRequestDate": {"value": opened.isoformat().replace("+00:00", "Z")}}
+
+
+def test_item_not_received_cases_escalated_cases_and_cancellations(logged_in, db, configured, caplog):
     caplog.set_level(logging.DEBUG)
     a = account(db)
     cover(a)
     rug = product(db, "RUG-GR")
     linked_listing(db, a, "111", "RUG-GR", rug)
-    sell(db, a, "111", "RUG-GR", 1, 5, 1)  # order O-111-1, line L-111-1
+    for n in range(1, 6):
+        sell(db, a, "111", "RUG-GR", 1, 5, n)  # orders O-111-1 … O-111-5, lines L-111-n
     recent = datetime.combine(local_today(), datetime.min.time(), tzinfo=UTC) + timedelta(hours=1)
-    ebay_returns.store(db, a, member("R1", "O-111-1", "111", opened=recent, refund="12.00"))
     run = EbaySyncRun(account_id=a.id, kind="returns", status="queued")
     db.add(run)
     db.commit()
-    # The returns sync asks for returns, then item not received cases, window by window.
-    client = Pages([], [inquiry("5001", "111", "L-111-1", opened=recent)])
-    assert ebay.sync(db, run, client=client)
-    paths = [call[1] for call in client.calls]
-    assert paths[:2] == ["/post-order/v2/return/search", "/post-order/v2/inquiry/search"]
-    assert "inquiry_creation_date_range_from" in client.calls[1][2]["params"]
-    case = db.scalar(select(EbayReturn).where(EbayReturn.kind == "inquiry"))
-    assert (case.return_ref, case.order_ref, case.reason, case.claim_amount, case.refund_amount) == (
-        "INR-5001", "O-111-1", "ITEM_NOT_RECEIVED", Decimal("19.99"), None)
-    assert case.variation_id is not None  # matched to our order line by its transaction ID
+    api = Api(returns=[member("R1", "O-111-1", "111", opened=recent, refund="12.00")],
+              inquiries=[inquiry("5001", "111", "L-111-2", opened=recent)],
+              cases=[case("7001", "111", "L-111-3", opened=recent),     # an item not received case escalated
+                     case("7002", "111", "L-111-2", opened=recent),     # the inquiry above, escalated: counted once
+                     case("7003", "111", "T1", opened=recent)],         # return R1 (item 111, transaction T1) escalated: left out
+              cancels={"SELLER": [cancellation("C1", "O-111-4", "SELLER", "OUT_OF_STOCK_OR_CANNOT_FULFILL", opened=recent)],
+                       "BUYER": [cancellation("C2", "O-111-5", "BUYER", "ORDER_MISTAKE", refund="9.00", opened=recent),
+                                 cancellation("C3", "O-111-5", "BUYER", "ORDER_MISTAKE", opened=recent, status="CANCEL_REJECTED")]})
+    assert ebay.sync(db, run, client=api)
+    paths = [path for path, _ in api.calls[:5]]
+    assert paths == ["/post-order/v2/return/search", "/post-order/v2/inquiry/search", "/post-order/v2/casemanagement/search",
+                     "/post-order/v2/cancellation/search", "/post-order/v2/cancellation/search"]
+    assert [params.get("role") for _, params in api.calls[3:5]] == ["SELLER", "BUYER"]  # both, not just the seller's
+    assert "case_creation_date_range_from" in api.calls[2][1]
+    db.refresh(run)
+    summary = json.loads(run.summary)
+    assert (summary["returns"], summary["item not received cases"], summary["escalated cases"], summary["cancellations"]) == (1, 1, 3, 3)
     stored, logged = everything_stored(db), caplog.text
     assert "buyer_jane_99" not in stored and "buyer_jane_99" not in logged and "our-seller" not in stored
-    # eBay's refund on that order is the case's refund.
-    db.add(EbayFinanceTransaction(account_id=a.id, transaction_ref="T9", transaction_type="REFUND", transaction_date=recent,
-                                  amount=Decimal("-19.99"), order_ref="O-111-1"))
+    cancel = db.scalar(select(EbayReturn).where(EbayReturn.return_ref == "CXL-C1"))
+    assert (cancel.kind, cancel.reason, cancel.return_type, cancel.refund_amount, cancel.order_ref) == (
+        "cancel", "CANCELLED_BY_SELLER", "OUT_OF_STOCK_OR_CANNOT_FULFILL", Decimal("15.00"), "O-111-4")
+    assert db.scalar(select(EbayReturn).where(EbayReturn.return_ref == "CXL-C3")).refund_amount is None  # rejected: no refund
+    # eBay's refunds in the month: the return, the two cases, the cancellations, and a partial refund.
+    for ref, order, amount in [("T1", "O-111-1", "-12.00"), ("T2", "O-111-2", "-19.99"), ("T3", "O-111-3", "-19.99"),
+                               ("T4", "O-111-4", "-15.00"), ("T5", "O-111-5", "-9.00"), ("T6", None, "-3.02")]:
+        db.add(EbayFinanceTransaction(account_id=a.id, transaction_ref=ref, transaction_type="REFUND", transaction_date=recent,
+                                      amount=Decimal(amount), order_ref=order))
     db.commit()
-    html = logged_in.get("/returns", params={"tab": "ebay"}).text
-    card = html.split('data-ebay-summary="cases"')[1].split("</div>")[0]
-    assert "Item not received" in card and ">1<" in card and "£19.99 refunded" in card and "£19.99 claimed" in card
-    assert html.split('data-ebay-summary="opened"')[1].split("</div>")[0].count(">1<") == 1  # returns alone
-    row = html.split('data-ebay-return="INR-5001"')[1].split("</tr>")[0]
-    assert "Item not received case 5001" in row and "£19.99" in row and "claimed £19.99" in row and "RUG-GR" in row
-    assert "item not received" in html.split('data-ebay-return="INR-5001"')[1].split(">")[0]  # found by the search
-    reasons = html.split('id="ebay-reasons"')[1].split("</section>")[0]
-    assert "Item not received" in reasons
+    data = ebay_returns.page_data(db, local_today(), "this_month")
+    reasons = {r["label"]: (r["count"], r["refund"]) for r in data["reasons"]}
+    assert reasons == {"Not as described": (1, Decimal("12.00")), "Item not received": (2, Decimal("39.98")),
+                       "Cancelled by you": (1, Decimal("15.00")), "Cancelled at the buyer's request": (2, Decimal("9.00")),
+                       "Other refunds": (None, Decimal("3.02"))}
+    assert sum(r["refund"] for r in data["reasons"]) == data["all_refunds"] == Decimal("79.00")  # they add up
+    assert data["opened"] == 1  # returns alone
+    html = unescape(logged_in.get("/returns", params={"tab": "ebay"}).text)
+    assert 'data-ebay-summary="cases"' not in html  # no item not received card at the top
+    panel = html.split('id="ebay-reasons"')[1].split("</section>")[0]
+    row = panel.split('data-reason="Item not received"')[1].split("</li>")[0]
+    assert "· 2" in row and "£39.98" in row
+    assert 'data-reason="Other refunds"' in panel and "They add up to All eBay refunds" in panel
+    listed = html.split('id="ebay-returns-list"')[1]
+    assert "Item not received case 5001" in listed and "Escalated case 7001" in listed and "Escalated case 7002" not in listed
+    assert "Escalated case 7003" not in listed and "Cancellation C1" in listed and "Out of stock or cannot fulfill" in listed
+    assert "cancellation" in listed.split('data-ebay-return="CXL-C1"')[1].split(">")[0]  # found by the search
+    product_row = html.split('data-ebay-product="RUG-GR"')[1].split("</li>")[0]
+    assert ">1</strong> return" in product_row and ">2</strong> not received" in product_row and ">3</strong> cancelled" in product_row
 
 
-def test_a_refused_item_not_received_search_doesnt_stop_the_returns(db, configured):
+def test_a_refused_search_doesnt_stop_the_returns_or_the_others(db, configured):
     a = account(db)
     run = EbaySyncRun(account_id=a.id, kind="returns", status="queued")
     db.add(run)
     db.commit()
-
-    asked = []
-
-    class Refusing(Pages):
-        def request(self, method, path, **kwargs):
-            if "inquiry" in path:
-                asked.append(path)
-                raise ebay.EbayError("Missing permission: sell.fulfillment")
-            return super().request(method, path, **kwargs)
-    client = Refusing([member("R1", "O-1", "111")])
-    assert ebay.sync(db, run, client=client)
+    api = Api(returns=[member("R1", "O-1", "111")], cancels={"SELLER": [cancellation("C1", "O-9", "SELLER", "ADDRESS_ISSUES")]},
+              refuse={"inquiry", "casemanagement"})
+    assert ebay.sync(db, run, client=api)
     db.refresh(run)
-    assert run.status == "success" and "Missing permission" in json.loads(run.summary)["item not received skipped"]
+    summary = json.loads(run.summary)
+    assert run.status == "success" and "Missing permission" in summary["item not received cases skipped"]
+    assert "Missing permission" in summary["escalated cases skipped"] and summary["cancellations"] == 1
     assert db.scalar(select(EbayReturn).where(EbayReturn.return_ref == "R1")) is not None
-    assert len(asked) == 1  # asked once (a year is many windows), then not again in this run
+    assert sum(1 for path, _ in api.calls if "inquiry" in path) == 1  # asked once (a year is many windows), then not again

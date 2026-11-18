@@ -53,8 +53,11 @@ reports removed).
     - returns opened, items returned, refunds on returns, all eBay refunds (as in Reports → eBay:
       cancellations and partial refunds too) and charges deducted;
     - by product and reasons side by side, and the list below with a search that filters as you type.
-    - **item not received cases** (Post-Order inquiries, synced with the returns) listed with them:
-      their count, the refunds eBay booked on their orders and what buyers claimed (0076).
+    - **item not received cases** (those escalated to eBay too) and **cancellations** (by you, or
+      at the buyer's request), synced with the returns and listed with them (0076);
+    - **Reasons** gives each reason's count and refunds (returns' reasons, Item not received,
+      Cancelled by you, Cancelled at the buyer's request) and Other refunds, the rest of eBay's
+      refunds (e.g. partial refunds): together they make up All eBay refunds.
   - **No buyer details** (username, name, address, comments) are ever stored; the privacy tests
     cover returns.
   - **Amazon returns:** the filters sit at the top, and every section follows them.

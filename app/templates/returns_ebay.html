@@ -25,9 +25,8 @@
 {% endif %}
 
 {# ---------------- Summary ---------------- #}
-<dl class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-6" id="ebay-returns-summary">
+<dl class="grid grid-cols-2 lg:grid-cols-5 gap-3 mb-6" id="ebay-returns-summary">
   {% for label, value, key, sub in [('Returns opened', opened|num, 'opened', ''), ('Items returned', units|num, 'units', ''),
-      ('Item not received', cases|num, 'cases', ('£%s refunded · £%s claimed'|format('{:,.2f}'.format(case_refunds), '{:,.2f}'.format(case_claims))) if cases else 'cases opened by buyers'),
       ('Refunds on returns', '£%s'|format('{:,.2f}'.format(refunds)), 'refunds', 'refunded through return requests'),
       ('All eBay refunds', '£%s'|format('{:,.2f}'.format(all_refunds)), 'all_refunds', 'every refund eBay booked, as in Reports → eBay'),
       ('Charges deducted', '£%s'|format('{:,.2f}'.format(charges)), 'charges', 'return labels and other charges')] %}
@@ -37,7 +36,7 @@
   </div>
   {% endfor %}
 </dl>
-{% if all_refunds > refunds %}<p class="-mt-4 mb-6 text-xs text-slate-500" data-refunds-note>All eBay refunds include cancellations, partial refunds and "item not received" cases, which have no return request: that's why they're more than the refunds on returns. Item not received cases are listed below with the refunds eBay booked on their orders (eBay doesn't give a case's refund, only what the buyer claimed); cases escalated to eBay customer service aren't included.</p>{% endif %}
+{% if all_refunds > refunds %}<p class="-mt-4 mb-6 text-xs text-slate-500" data-refunds-note>All eBay refunds include cancellations, partial refunds and "item not received" cases, which have no return request: that's why they're more than the refunds on returns. Reasons, below, splits them up.</p>{% endif %}
 
 <div class="grid gap-4 lg:grid-cols-2 mb-6">
   {# ---------------- By product ---------------- #}
@@ -52,7 +51,9 @@
           {% if g.item.product %}<a href="/catalogue/{{ g.item.product.id }}" class="font-mono font-semibold hover:underline break-all">{{ g.item.label }}</a>{% else %}<span class="font-mono font-semibold break-all">{{ g.item.label }}</span>{% endif %}
           <span class="text-xs text-slate-500 truncate">{{ g.item.name }}</span>
           <div class="text-xs text-slate-600 flex flex-wrap gap-x-3">
-            <span><strong class="tabular-nums">{{ g.returns|num }}</strong> return{{ 's' if g.returns != 1 }}</span>
+            {% if g.returns %}<span><strong class="tabular-nums">{{ g.returns|num }}</strong> return{{ 's' if g.returns != 1 }}</span>{% endif %}
+            {% if g.cases %}<span><strong class="tabular-nums">{{ g.cases|num }}</strong> not received</span>{% endif %}
+            {% if g.cancels %}<span><strong class="tabular-nums">{{ g.cancels|num }}</strong> cancelled</span>{% endif %}
             <span><strong class="tabular-nums">{{ g.units|num }}</strong> unit{{ 's' if g.units != 1 }}</span>
             <span>Refunds <strong class="tabular-nums">£{{ '{:,.2f}'.format(g.refund) }}</strong></span>
             <span class="min-w-0 break-words">Mostly: {{ g.reason }}</span>
@@ -70,14 +71,16 @@
   <section class="min-w-0" id="ebay-reasons">
     <h2 class="text-lg font-semibold mb-2">Reasons</h2>
     {% if reasons %}
-    <ul class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4 grid gap-2 text-sm max-h-[26rem] overflow-y-auto" data-scroll-panel>
+    <ul class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4 grid gap-2.5 text-sm max-h-[26rem] overflow-y-auto" data-scroll-panel>
       {% for b in reasons %}
-      <li>
-        <div class="flex justify-between gap-2"><span class="min-w-0 break-words">{{ b.label }}</span><span class="tabular-nums text-slate-600 shrink-0">{{ b.units|num }} · {{ b.share }}%</span></div>
-        <div class="mt-1 h-2 rounded-full bg-slate-100 overflow-hidden" aria-hidden="true"><div class="h-full rounded-full bg-red-400" style="width: {{ [b.share, 1]|max }}%"></div></div>
+      <li data-reason="{{ b.label }}">
+        <div class="flex justify-between gap-2"><span class="min-w-0 break-words {{ 'text-slate-500' if b.other }}">{{ b.label }}{% if b.count %} <span class="text-xs text-slate-500">· {{ b.count|num }}</span>{% endif %}</span>
+          <span class="tabular-nums shrink-0"><strong class="font-semibold">£{{ '{:,.2f}'.format(b.refund) }}</strong> <span class="text-xs text-slate-500">{{ b.share }}%</span></span></div>
+        <div class="mt-1 h-2 rounded-full bg-slate-100 overflow-hidden" aria-hidden="true"><div class="h-full rounded-full {{ 'bg-slate-300' if b.other else 'bg-red-400' }}" style="width: {{ [b.share, 1]|max }}%"></div></div>
       </li>
       {% endfor %}
     </ul>
+    <p class="mt-1 text-[11px] text-slate-500">Refunds per reason: returns, item not received cases (with those escalated to eBay) and cancellations; Other refunds is the rest of eBay's refunds in the period (e.g. partial refunds given without a case). They add up to All eBay refunds.</p>
     {% else %}
     <p class="rounded-xl bg-white border border-slate-200 p-4 text-sm text-slate-500">Nothing to show.</p>
     {% endif %}
@@ -102,14 +105,14 @@
         <th class="px-3 py-2 font-medium text-right">Refund</th></tr></thead>
       <tbody class="divide-y divide-slate-100">
         {% for x in rows %}{% set r = x.row %}
-        <tr data-ebay-return="{{ r.return_ref }}" data-search="{{ [r.order_ref, r.return_ref, x.item.label, x.item.name, x.reason, r.state, r.status, r.opened_at|ukdate, 'item not received case' if x.case else 'return']|select|join(' ')|lower|replace('_', ' ') }}">
+        <tr data-ebay-return="{{ r.return_ref }}" data-search="{{ [r.order_ref, r.return_ref, x.item.label, x.item.name, x.reason, r.state, r.status, r.opened_at|ukdate, {'inquiry': 'item not received case', 'case': 'item not received escalated case', 'cancel': 'cancellation cancelled'}.get(x.kind, 'return')]|select|join(' ')|lower|replace('_', ' ') }}">
           <td class="px-3 py-2 whitespace-nowrap tabular-nums">{{ r.opened_at|ukdate }}</td>
-          <td class="px-3 py-2 font-mono text-xs break-all">{{ r.order_ref or '–' }}{% if x.case %}<span class="block text-amber-700" data-case>Item not received case {{ r.return_ref[4:] }}</span>{% else %}<span class="block text-slate-500">Return {{ r.return_ref }}</span>{% endif %}</td>
+          <td class="px-3 py-2 font-mono text-xs break-all">{{ r.order_ref or '–' }}{% if x.kind == 'inquiry' %}<span class="block text-amber-700" data-case>Item not received case {{ r.return_ref[4:] }}</span>{% elif x.kind == 'case' %}<span class="block text-amber-700" data-case>Escalated case {{ r.return_ref[5:] }}</span>{% elif x.kind == 'cancel' %}<span class="block text-sky-700" data-cancel>Cancellation {{ r.return_ref[4:] }}</span>{% else %}<span class="block text-slate-500">Return {{ r.return_ref }}</span>{% endif %}</td>
           <td class="px-3 py-2 font-mono text-xs break-all">{{ x.item.label }}</td>
           <td class="px-3 py-2 text-right tabular-nums">{{ r.quantity }}</td>
-          <td class="px-3 py-2">{{ x.reason }}</td>
+          <td class="px-3 py-2">{{ x.reason }}{% if x.detail %}<span class="block text-[11px] text-slate-500">{{ x.detail }}</span>{% endif %}</td>
           <td class="px-3 py-2 text-xs">{{ (r.state or r.status or '–')|replace('_', ' ')|capitalize }}</td>
-          <td class="px-3 py-2 text-right tabular-nums">{{ '£{:,.2f}'.format(x.refund) if x.refund is not none else '–' }}{% if x.case and r.claim_amount is not none %}<span class="block text-[11px] text-slate-500">claimed £{{ '{:,.2f}'.format(r.claim_amount) }}</span>{% endif %}</td>
+          <td class="px-3 py-2 text-right tabular-nums">{{ '£{:,.2f}'.format(x.refund) if x.refund is not none else '–' }}{% if x.kind != 'return' and r.claim_amount is not none %}<span class="block text-[11px] text-slate-500">{{ 'asked' if x.kind == 'cancel' else 'claimed' }} £{{ '{:,.2f}'.format(r.claim_amount) }}</span>{% endif %}</td>
         </tr>
         {% endfor %}
       </tbody>
