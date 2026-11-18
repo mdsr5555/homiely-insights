@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.8.1 (18 November 2026)
+
+- **eBay Monthly report: changes happen in place, nothing moves.** A product cost (typed, or one
+  of its last five) and a postage change (Change on a price row) are saved in the background:
+  only that product's row and the totals change. The page no longer reloads, jumps to the
+  product or re-sorts the table, and the other rows stay open or closed as they were (the next
+  visit shows the chosen sort). The columns keep their widths, with the price rows open or not,
+  so a figure changing never shifts the table. Typing works out only that product and the
+  totals, so a long month doesn't hold the typing up. Save report waits for a cost still being
+  saved, so the saved copy includes it. After a save, switching VAT fetches fresh figures.
+  Fixed too: after choosing one of the last five costs, typing a different amount in the same box
+  is saved again.
+- **eBay Monthly report: sorted by product group by default** (first in the Sort list); the other
+  sorts are as before. Export and Save report follow the same default.
+
 ## v0.8.0 (18 November 2026)
 
 - **Moving to a new server** (`docs/MIGRATION-NEW-SERVER.md`): production, dev and the edge

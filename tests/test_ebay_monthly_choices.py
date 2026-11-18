@@ -71,7 +71,6 @@ def test_sorting_keeps_sub_rows_under_their_product(logged_in, db, configured):
         # B's two price rows stay inside its own group, whatever the order.
         b = html.split('data-sku-row="B-RUG"')[1].split("</tbody>")[0]
         assert b.count("data-price-point=") == 2 and "B-RUG@40.00" in b and "B-RUG@45.00" in b
-    assert skus(page(logged_in)) == expected["sales_desc"]  # the default
     # Product group: A–Z by group, ungrouped last.
     bowls, rugs = ProductGroup(name="Bowls", normalised_name="bowls"), ProductGroup(name="Rugs", normalised_name="rugs")
     db.add_all([bowls, rugs])
@@ -79,6 +78,8 @@ def test_sorting_keeps_sub_rows_under_their_product(logged_in, db, configured):
     found["B-RUG"].group_id, found["C-BOWL"].group_id = rugs.id, bowls.id
     db.commit()
     assert skus(page(logged_in, sort="group")) == ["C-BOWL", "B-RUG", "A-MAT"]
+    assert skus(page(logged_in)) == ["C-BOWL", "B-RUG", "A-MAT"]  # the default: product group
+    assert '<option value="group" selected>' in page(logged_in)
     # Column headers sort too, and turn round when clicked again.
     html = page(logged_in, sort="sales_desc")
     revenue = html.split('data-sortable="revenue"')[1].split("</th>")[0]

@@ -792,10 +792,10 @@ def vat_rate(db) -> Decimal:
 # ---------------------------------------------------------------- sorting
 
 
-SORTS = {"sales_desc": "Sales (£): high → low", "sales_asc": "Sales (£): low → high",
+SORTS = {"group": "Product group", "sales_desc": "Sales (£): high → low", "sales_asc": "Sales (£): low → high",
          "units_desc": "Units: high → low", "units_asc": "Units: low → high",
-         "profit_desc": "Profit: high → low", "profit_asc": "Profit: low → high", "group": "Product group"}
-DEFAULT_SORT = "sales_desc"
+         "profit_desc": "Profit: high → low", "profit_asc": "Profit: low → high"}
+DEFAULT_SORT = "group"
 # A column header's sort (clicking it again turns it round).
 COLUMN_SORTS = {"revenue": ("sales_desc", "sales_asc"), "units": ("units_desc", "units_asc"), "net": ("profit_desc", "profit_asc")}
 

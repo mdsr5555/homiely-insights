@@ -79,6 +79,9 @@
     return base + (query ? '?' + query : '');
   }
 
+  // Something on the page was saved in place: the ready-made pages are out of date.
+  document.addEventListener('homiely:stale', () => ready.clear());
+
   document.querySelectorAll('[data-auto-filters]').forEach((form) => {
     const selector = form.dataset.autoFilters || '[data-results]';
     let timer;

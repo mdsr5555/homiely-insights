@@ -554,7 +554,10 @@
 /* The Monthly report adds up as you type: each SKU's product cost x units, its postage for the
    chosen rate (worked out on the server per sale date), its fees and ads; then the totals (only
    the SKUs with both a product cost and postage). One set of listeners for the page (the report
-   is swapped in place when the month or VAT changes). */
+   is swapped in place when the month or VAT changes).
+   Nothing moves while you work: a product cost or a postage change is saved in the background
+   and only that product's row and the totals change (no reload, rows stay where they are until
+   the page is opened again); the columns keep their widths. */
 (function () {
   const fmt = new Intl.NumberFormat("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const money = (v) => v === null || !isFinite(v) ? "–" : (v < 0 ? "−" : "") + "£" + fmt.format(Math.abs(v));
@@ -565,14 +568,16 @@
     if (!el) return;
     const text = kind === "pct" ? pct(value) : money(value);
     if (kind === "signed" || kind === "pct") {
-      if (value === null || !isFinite(value)) { el.textContent = "–"; return; }
+      if (value === null || !isFinite(value)) { if (el.textContent !== "–") el.textContent = "–"; return; }
       const r = Math.round(value * (kind === "pct" ? 10 : 100));
       const tone = r > 0 ? "up" : r < 0 ? "down" : "zero";
       const shown = r === 0 ? (kind === "pct" ? pct(0) : money(0)) : text;
+      const span = el.querySelector("[data-signed]");
+      if (span && span.dataset.tone === tone) { if (span.textContent !== shown) span.textContent = shown; return; }
       el.innerHTML = '<span class="' + { up: "text-emerald-700", down: "text-red-700", zero: "text-slate-500" }[tone] + '" data-signed data-tone="' + tone + '">' + shown + "</span>";
     } else if (el.querySelector("[data-avg]")) {
-      el.firstChild.nodeValue = text;
-    } else {
+      if (el.firstChild.nodeValue !== text) el.firstChild.nodeValue = text;
+    } else if (el.textContent !== text) {
       el.textContent = text;
     }
   }
@@ -593,71 +598,146 @@
     put(scope, "price", price);
     put(scope, "profit", complete && unit !== null ? price - unit : null, "signed");
     put(scope, "profit_pct", complete && price ? (price - unit) / price * 100 : null, "pct");
-    const units = scope.querySelector('[data-out="units"]'); if (units) units.textContent = s.units.toLocaleString("en-GB");
+    const units = scope.querySelector('[data-out="units"]');
+    if (units) { const text = s.units.toLocaleString("en-GB"); if (units.textContent !== text) units.textContent = text; }
     put(scope, "revenue", s.revenue);
     put(scope, "cost", complete ? cost : null);
     put(scope, "net", complete ? s.revenue - cost : null, "signed");
     put(scope, "net_pct", complete && s.revenue ? (s.revenue - cost) / s.revenue * 100 : null, "pct");
   }
-  function recompute(table) {
-    const done = [];
-    let skus = 0;
-    table.querySelectorAll("tbody[data-sku-row]").forEach((body) => {
-      skus += 1;
-      const box = body.querySelector("[data-cost-input]");
-      const cost = number(box?.value);
-      // As worked out on the server (each sale's stock), until the box is changed.
-      const kept = box && box.value.trim() === (box.dataset.initial || "");
-      const points = [...body.querySelectorAll("[data-price-point]")].map((row) => {
-        const units = +row.dataset.units, price = +row.dataset.price;
-        const postage = row.dataset.postage === "" ? null : +row.dataset.postage;  // worked out per order
-        const own = row.dataset.productCost === "" || row.dataset.productCost === undefined ? null : +row.dataset.productCost;
-        const product = kept && own !== null ? own : cost === null ? null : cost * units;
-        const p = { units, revenue: price * units, fee: +row.dataset.fee, ad: +row.dataset.ad,
-                    product, postage, complete: product !== null && postage !== null };
-        show(row, p, p.complete);
-        put(row, "price", price);
-        const calc = document.getElementById(row.dataset.breakdown);
-        if (calc) { show(calc, p, p.complete); put(calc, "price", price); }
-        return p;
-      });
-      const s = sums(points);
-      const parent = body.querySelector("[data-parent]");
-      show(parent, s, s.complete);
-      body.dataset.complete = s.complete ? "yes" : "no";
-      if (s.complete) done.push(s);
+  // One product: its price rows, their Breakdowns and its own row. Its sums are kept for the totals.
+  const kept = new WeakMap();
+  function workOut(body) {
+    const box = body.querySelector("[data-cost-input]");
+    const cost = number(box?.value);
+    // As worked out on the server (each sale's stock, or the cost saved), until the box is changed.
+    const asSaved = box && box.value.trim() === (box.dataset.initial || "");
+    const points = [...body.querySelectorAll("[data-price-point]")].map((row) => {
+      const units = +row.dataset.units, price = +row.dataset.price;
+      const postage = row.dataset.postage === "" ? null : +row.dataset.postage;  // worked out per order
+      const own = row.dataset.productCost === "" || row.dataset.productCost === undefined ? null : +row.dataset.productCost;
+      const product = asSaved && own !== null ? own : cost === null ? null : cost * units;
+      const p = { units, revenue: price * units, fee: +row.dataset.fee, ad: +row.dataset.ad,
+                  product, postage, complete: product !== null && postage !== null };
+      show(row, p, p.complete);
+      put(row, "price", price);
+      const calc = document.getElementById(row.dataset.breakdown);
+      if (calc) { show(calc, p, p.complete); put(calc, "price", price); }
+      return p;
     });
-    const total = sums(done);
+    const s = sums(points);
+    show(body.querySelector("[data-parent]"), s, s.complete);
+    body.dataset.complete = s.complete ? "yes" : "no";
+    kept.set(body, s);
+    return s;
+  }
+  function addUp(table) {
+    const bodies = [...table.querySelectorAll("tbody[data-sku-row]")];
+    const done = bodies.map((body) => kept.get(body) || workOut(body)).filter((s) => s.complete);
     const foot = table.querySelector("tfoot tr");
-    show(foot, total, true);
-    foot.querySelector('[data-out="complete_count"]').textContent = "(" + done.length + " of " + skus + " SKUs)";
+    show(foot, sums(done), true);
+    foot.querySelector('[data-out="complete_count"]').textContent = "(" + done.length + " of " + bodies.length + " SKUs)";
     const note = document.querySelector("[data-incomplete-note]");
-    if (note) { note.hidden = done.length === skus; note.querySelector('[data-out="incomplete"]').textContent = skus - done.length; }
+    if (note) { note.hidden = done.length === bodies.length; note.querySelector('[data-out="incomplete"]').textContent = bodies.length - done.length; }
+  }
+  function recompute(table) {
+    table.querySelectorAll("tbody[data-sku-row]").forEach(workOut);
+    addUp(table);
+  }
+  // The columns keep the widths they were drawn with (the price rows included, open or not), so
+  // a figure changing, or rows opening, never shifts the table.
+  function lockColumns(table) {
+    const box = table.closest("[data-report-scroll]");
+    table.querySelector("colgroup[data-locked]")?.remove();
+    table.style.tableLayout = "";
+    table.style.width = "";
+    const hidden = [...table.querySelectorAll("tr[hidden]")];
+    hidden.forEach((row) => { row.hidden = false; });
+    const widths = [...table.tHead.rows[0].cells].map((cell) => cell.getBoundingClientRect().width);
+    hidden.forEach((row) => { row.hidden = true; });
+    const group = document.createElement("colgroup");
+    group.dataset.locked = "";
+    widths.forEach((width) => { const col = document.createElement("col"); col.style.width = width + "px"; group.append(col); });
+    table.prepend(group);
+    table.style.width = widths.reduce((a, b) => a + b, 0) + "px";
+    table.style.tableLayout = "fixed";
+    table.dataset.lockedFor = box ? box.clientWidth : "";
   }
   const tableOf = (el) => el.closest && el.closest("[data-monthly-report]");
-  document.addEventListener("input", (e) => { const t = tableOf(e.target); if (t && e.target.matches("[data-cost-input]")) recompute(t); });
-  const all = () => document.querySelectorAll("[data-monthly-report]").forEach(recompute);
-  document.addEventListener("homiely:results", all);
-  all();
+  // Typing: only that product is worked out again, and the totals (from the others' kept sums).
+  document.addEventListener("input", (e) => {
+    if (!e.target.matches("[data-cost-input]")) return;
+    const body = e.target.closest("tbody[data-sku-row]");
+    if (!body) return;
+    workOut(body);
+    addUp(tableOf(body));
+  });
+  // The widths are taken once the page is drawn with its styles (they're made as the page loads).
+  const lockAll = () => requestAnimationFrame(() => document.querySelectorAll("[data-monthly-report]").forEach(lockColumns));
+  document.addEventListener("homiely:results", () => { document.querySelectorAll("[data-monthly-report]").forEach(recompute); lockAll(); });
+  document.querySelectorAll("[data-monthly-report]").forEach(recompute);
+  if (document.readyState === "complete") lockAll(); else window.addEventListener("load", lockAll, { once: true });
+  let resized;
+  window.addEventListener("resize", () => {
+    clearTimeout(resized);
+    resized = setTimeout(() => document.querySelectorAll("[data-monthly-report]").forEach((table) => {
+      const box = table.closest("[data-report-scroll]");
+      if (box && String(box.clientWidth) !== table.dataset.lockedFor) lockColumns(table);
+    }), 200);
+  });
+  const flashSaved = (el) => {
+    el.dataset.saved = "";
+    el.classList.add("ring-2", "ring-emerald-500");
+    setTimeout(() => { el.classList.remove("ring-2", "ring-emerald-500"); }, 1200);
+  };
   // The product cost box: its last five costs open under it; choosing one or typing an amount saves
-  // it for this month (excl. and incl. VAT; a typed one in the page's VAT mode) and reloads.
+  // it for this month (excl. and incl. VAT; a typed one in the page's VAT mode), in place.
   const menuOf = (box) => box && document.getElementById(box.getAttribute("aria-controls") || "");
   const closeMenus = (except) => document.querySelectorAll("[data-cost-menu]").forEach((m) => { if (m !== except) m.hidden = true; });
-  async function saveCost(box, entry) {
+  const saving = new Set();  // product costs being saved: Save report waits for them
+  function saveCost(box, entry) {
+    const job = sendCost(box, entry);
+    saving.add(job);
+    job.finally(() => saving.delete(job));
+    return job;
+  }
+  async function sendCost(box, entry) {
     const form = box.closest("form");
+    const vat = form.querySelector('[name="vat"]').value;
     const data = new FormData();
     data.append("month", form.querySelector('[name="month"]').value);
-    data.append("vat", form.querySelector('[name="vat"]').value);
+    data.append("vat", vat);
     data.append("product_id", box.dataset.product);
     if (entry) data.append("entry", entry); else data.append("value", box.value.trim());
-    box.disabled = true;
+    const sent = box.value.trim();
+    box.readOnly = true;
+    box.setAttribute("aria-busy", "true");
     try {
       const response = await fetch("/reports/ebay/monthly/cost", { method: "POST", body: data, headers: { Accept: "application/json" } });
-      if (response.ok) { location.hash = "sku-" + box.dataset.product; location.reload(); return; }
-      const problem = await response.json().catch(() => ({}));
-      alert(problem.detail || "The product cost wasn't saved.");
-    } catch (_) { alert("The connection failed: the product cost wasn't saved."); }
-    box.disabled = false;
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) { alert(result.detail || "The product cost wasn't saved."); return; }
+      const body = box.closest("tbody[data-sku-row]");
+      const value = +result.value;
+      if (box.value.trim() === sent) box.value = result.value;  // unless it was changed again meanwhile
+      box.dataset.initial = result.value;
+      // The product's cost per item is now the one saved, for every price row.
+      body.querySelectorAll("[data-price-point]").forEach((row) => { row.dataset.productCost = String(value * +row.dataset.units); });
+      const note = box.closest("td").querySelector("[data-cost-vat]");
+      if (note && vat === "inc") {
+        const ex = +result.ex, inc = +result.inc, paid = ex > 0 ? Math.round((inc / ex - 1) * 100) : 0;
+        note.textContent = paid > 0 ? "incl. VAT " + paid + "%" : "no VAT paid";
+      }
+      workOut(body);
+      addUp(tableOf(body));
+      flashSaved(box);
+      document.dispatchEvent(new CustomEvent("homiely:stale"));
+    } catch (_) {
+      alert("The connection failed: the product cost wasn't saved.");
+    } finally {
+      box.readOnly = false;
+      box.removeAttribute("aria-busy");
+      delete box.dataset.choosing;
+    }
   }
   document.addEventListener("focusin", (e) => {
     if (!e.target.matches?.("[data-cost-input]")) return;
@@ -682,6 +762,9 @@
       box.value = vat === "inc" ? option.dataset.inc : option.dataset.ex;
       cell.querySelector("[data-cost-entry]").value = option.dataset.entry;
       closeMenus(null);
+      const body = box.closest("tbody[data-sku-row]");
+      workOut(body);
+      addUp(tableOf(body));
       saveCost(box, option.dataset.entry);
       return;
     }
@@ -701,22 +784,68 @@
     toggle.textContent = open ? "▾" : "▸";
     document.querySelectorAll('[data-prices="' + toggle.dataset.togglePrices + '"]').forEach((row) => { row.hidden = !open; });
   }
-  // A postage change reloads the page: take any product cost typed but not saved yet along, and
-  // show that it's working.
-  document.addEventListener("submit", (event) => {
+  // A postage change (Change on a price row): saved in the background, then only that product's
+  // row (and its windows) is brought up to date from the server; any product cost typed but not
+  // saved yet is kept. Without the script it's an ordinary form (the page comes back at the row).
+  const productWindows = (root, id) => [...root.querySelectorAll('dialog[id="breakdown-' + id + '"], dialog[id^="breakdown-' + id + '-"], dialog[id^="postage-' + id + '-"]')];
+  document.addEventListener("submit", async (event) => {
     const form = event.target;
+    if ("saveReportForm" in form.dataset && saving.size) {  // a cost still on its way: saved first
+      event.preventDefault();
+      await Promise.allSettled([...saving]);
+      form.requestSubmit();
+      return;
+    }
     if (!form.closest("[data-price-postage-dialog]") || form.method === "dialog") return;
-    form.querySelectorAll("[data-carried-cost]").forEach((input) => input.remove());
-    document.querySelectorAll("[data-cost-input]").forEach((box) => {
-      if (!box.value.trim()) return;
-      const input = document.createElement("input");
-      input.type = "hidden"; input.name = box.name; input.value = box.value.trim(); input.dataset.carriedCost = "";
-      form.appendChild(input);
-    });
+    const id = form.querySelector('[name="product_id"]')?.value;
+    const body = id && document.getElementById("sku-" + id);
+    if (!body || !window.fetch || !window.DOMParser) return;
+    event.preventDefault();
+    const data = new FormData(form);
+    const box = body.querySelector("[data-cost-input]");
+    if (box && box.value.trim()) data.set(box.name, box.value.trim());  // kept, not saved
     const button = form.querySelector("button:not([type=button])");
+    const label = button?.textContent;
     if (button) { button.disabled = true; button.textContent = "Saving…"; }
+    try {
+      const saved = await fetch(form.action, { method: "POST", body: data, redirect: "manual" });
+      if (!saved.ok && saved.type !== "opaqueredirect") throw new Error(String(saved.status));
+      // The report as it is now (with the cost kept), for this product's row; it says if it failed.
+      const query = new URLSearchParams({ month: data.get("month"), vat: data.get("vat") });
+      if (box && box.value.trim()) query.set(box.name, box.value.trim());
+      const response = await fetch("/reports/ebay/monthly?" + query);
+      if (!response.ok) throw new Error(String(response.status));
+      const page = new DOMParser().parseFromString(await response.text(), "text/html");
+      const flash = page.querySelector("[data-flash]");
+      if (flash && flash.dataset.flash === "error") { alert(flash.textContent.trim()); return; }
+      const fresh = page.getElementById("sku-" + id);
+      if (!fresh) throw new Error("no row");
+      form.closest("dialog").close();
+      const open = body.querySelector("[data-toggle-prices]")?.getAttribute("aria-expanded") === "true";
+      const typed = box ? box.value : null;
+      const old = productWindows(document, id);
+      const anchor = old[0];
+      productWindows(page, id).forEach((dialog) => anchor ? anchor.before(document.adoptNode(dialog)) : document.body.append(document.adoptNode(dialog)));
+      old.forEach((dialog) => dialog.remove());
+      const replacement = document.adoptNode(fresh);
+      body.replaceWith(replacement);
+      const newBox = replacement.querySelector("[data-cost-input]");
+      if (newBox && typed !== null && newBox.value !== typed) newBox.value = typed;
+      const toggle = replacement.querySelector("[data-toggle-prices]");
+      if (toggle) openPrices(toggle, open);
+      window.homielyEnhance?.(replacement);
+      workOut(replacement);
+      addUp(tableOf(replacement));
+      replacement.dataset.saved = "";
+      document.dispatchEvent(new CustomEvent("homiely:stale"));
+    } catch (error) {
+      console.warn("postage change:", error);
+      form.submit();  // the ordinary way: the page comes back at the product
+    } finally {
+      if (button && button.isConnected) { button.disabled = false; button.textContent = label; }
+    }
   });
-  // Back at the product whose postage was changed, with its sub-rows open.
+  // Back at the product (after a change made without the script), with its sub-rows open.
   const back = location.hash.match(/^#sku-(\d+)$/);
   if (back) {
     const toggle = document.querySelector('#sku-' + back[1] + ' [data-toggle-prices]');
