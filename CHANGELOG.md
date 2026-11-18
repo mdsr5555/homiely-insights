@@ -50,8 +50,9 @@ reports removed).
 - **Returns:**
   - **eBay returns tab** (Post-Order API, synced daily, or Sync Returns on Products → eBay):
     - period: this month, last month, 30 days, 3 or 6 months;
-    - returns opened, items returned, refunds and charges deducted;
-    - by product, reasons, and the list.
+    - returns opened, items returned, refunds on returns, all eBay refunds (as in Reports → eBay:
+      cancellations and partial refunds too) and charges deducted;
+    - by product and reasons side by side, and the list below with a search that filters as you type.
   - **No buyer details** (username, name, address, comments) are ever stored; the privacy tests
     cover returns.
   - **Amazon returns:** the filters sit at the top, and every section follows them.

@@ -144,3 +144,30 @@ def test_the_ebay_returns_tab(logged_in, db, configured):
     assert listed.count("data-ebay-return=") == 3 and "O-111-2" in listed and "Return R2" in listed and "Return R4" not in listed
     # Last 6 months takes in the older one.
     assert logged_in.get("/returns", params={"tab": "ebay", "period": "180"}).text.count("data-ebay-return=") == 4
+
+
+def test_all_ebay_refunds_side_by_side_sections_and_the_list_search(logged_in, db, configured):
+    a = account(db)
+    cover(a)
+    rug = product(db, "RUG-GR")
+    linked_listing(db, a, "111", "RUG-GR", rug)
+    sell(db, a, "111", "RUG-GR", 3, 5, 1)
+    recent = datetime.combine(local_today(), datetime.min.time(), tzinfo=UTC) + timedelta(hours=1)
+    ebay_returns.store(db, a, member("R1", "O-111-1", "111", opened=recent, refund="12.00"))
+    # Refunds eBay booked this month: one for the return, two without a return (a cancellation, a
+    # partial refund), a failed one (left out) and one last month (left out).
+    for ref, amount, status, when in [("T1", "-12.00", "", recent), ("T2", "-30.00", "", recent), ("T3", "-8.50", "", recent),
+                                      ("T4", "-99.00", "FAILED", recent), ("T5", "-40.00", "", recent - timedelta(days=40))]:
+        db.add(EbayFinanceTransaction(account_id=a.id, transaction_ref=ref, transaction_type="REFUND", transaction_date=when,
+                                      amount=Decimal(amount), status=status))
+    db.commit()
+    html = logged_in.get("/returns", params={"tab": "ebay"}).text
+    card = lambda key: html.split(f'data-ebay-summary="{key}"')[1].split("</div>")[0]  # noqa: E731
+    assert "Refunds on returns" in card("refunds") and "£12.00" in card("refunds")
+    assert "All eBay refunds" in card("all_refunds") and "£50.50" in card("all_refunds") and "data-refunds-note" in html
+    # By product and Reasons side by side on a wide screen; the list below, with its search.
+    assert 'class="min-w-0" id="ebay-by-product"' in html and "lg:col-span-2" not in html.split('id="ebay-by-product"')[0][-120:]
+    assert html.index('id="ebay-by-product"') < html.index('id="ebay-reasons"') < html.index('id="ebay-returns-list"')
+    row = html.split('data-ebay-return="R1"')[1].split(">")[0]
+    assert "o-111-1" in row and "r1" in row and "rug-gr" in row and "not as described" in row  # what the search looks in
+    assert "data-returns-search" in html and "data-returns-none" in html

@@ -189,6 +189,21 @@ def charges(db, rows: list[EbayReturn]) -> Decimal:
     return total
 
 
+def all_refunds(db, account_ids, start: datetime, end: datetime) -> Decimal:
+    """Every refund eBay booked in the period (Finances API REFUND transactions, as Reports ->
+    eBay's money summary counts them): with or without a return (cancellations, partial refunds,
+    item not received…)."""
+    total = Decimal("0")
+    for amount, status, currency in db.execute(select(EbayFinanceTransaction.amount, EbayFinanceTransaction.status, EbayFinanceTransaction.currency)
+                                               .where(EbayFinanceTransaction.account_id.in_(account_ids),
+                                                      EbayFinanceTransaction.transaction_type == "REFUND",
+                                                      EbayFinanceTransaction.transaction_date >= start,
+                                                      EbayFinanceTransaction.transaction_date < end)):
+        if (status or "").upper() != "FAILED" and (currency or "GBP") == "GBP":
+            total -= Decimal(amount)  # to the buyer: a debit (negative) to the seller
+    return total
+
+
 def page_data(db, today: date, period: str) -> dict:
     from app.models import ProductVariant
     from app.services import ebay
@@ -240,6 +255,7 @@ def page_data(db, today: date, period: str) -> dict:
         "period": period, "periods": PERIODS, "first": first, "last": last,
         "opened": len(rows), "units": units, "refunds": sum((r.refund_amount or 0 for r in rows), Decimal("0")),
         "charges": charges(db, rows),
+        "all_refunds": all_refunds(db, account_ids, start, end),
         "by_product": by_product,
         "reasons": [{"label": k, "units": v, "share": round(100 * v / (units or 1))} for k, v in reasons.most_common()],
         "rows": listed,
