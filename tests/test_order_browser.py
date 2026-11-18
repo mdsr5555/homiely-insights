@@ -463,6 +463,63 @@ def test_ebay_monthly_a_cost_saves_in_place_and_nothing_moves(browser_page, logg
     assert page.locator(f'[name="cost-{rug.id}"]').input_value() == "4.80"
 
 
+def test_ebay_monthly_a_big_month_stays_instant(browser_page, logged_in, db, configured):
+    """A month with many products and price rows: typing a cost, or choosing one, works out that
+    product and the totals at once (well under a frame), without holding the page up."""
+    from .test_ebay import account, cover
+    from .test_ebay_postage import bands, order
+    from .test_ebay_reports import MONTH
+    from .test_overview_ebay import linked_listing
+    from .test_simple_catalogue import product
+
+    a = account(db)
+    cover(a)
+    bands(logged_in)
+    products = []
+    for i in range(80):
+        sku = f"SKU-{i:03d}"
+        item = product(db, sku, name=f"Product {i}", weight="0.5")
+        linked_listing(db, a, str(5000 + i), sku, item)
+        for n, price in enumerate(("9.99", "11.49", "12.99", "14.99")):
+            order(db, a, 10000 + i * 10 + n, [(str(5000 + i), sku, 1 + n % 2, price)])
+        products.append(item)
+    page = browser_page
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.goto(f"http://localhost/reports/ebay/monthly?month={MONTH:%Y-%m}")
+    page.wait_for_selector("[data-monthly-report] colgroup[data-locked]", state="attached")
+    assert page.locator("tbody[data-sku-row]").count() == 80
+    target = products[40]
+    took = page.evaluate("""(name) => {
+        const box = document.querySelector('[name="' + name + '"]');
+        const times = [];
+        for (const value of ["4", "4.5", "4.55", "5"]) {
+            const start = performance.now();
+            box.value = value;
+            box.dispatchEvent(new Event("input", { bubbles: true }));
+            times.push(performance.now() - start);
+        }
+        return Math.max(...times);
+    }""", f"cost-{target.id}")
+    assert took < 16, took  # each keystroke: well under one frame
+    row = page.locator(f"#sku-{target.id} [data-parent]")
+    assert row.locator('[data-out="unit_cost"]').inner_text() != "–"
+    assert "(1 of 80 SKUs)" in page.locator("[data-totals]").inner_text()
+    box = page.locator(f'[name="cost-{target.id}"]')
+    box.fill("6")
+    box.press("Tab")  # saved in the background
+    page.wait_for_selector(f'[name="cost-{target.id}"][data-saved]', state="attached")
+    assert box.input_value() == "6.00"
+    # One of its last costs chosen from the list: at once too.
+    took = page.evaluate("""(id) => {
+        const option = document.querySelector('#costs-' + id + ' [data-cost-option]');
+        if (!option) return 0;
+        const start = performance.now();
+        option.click();
+        return performance.now() - start;
+    }""", target.id)
+    assert took < 16, took
+
+
 def test_ddp_carton_details_live_hints_and_problems_on_save(browser_page, logged_in, db, configured):
     from .test_super_admin_ddp import ddp_order
 

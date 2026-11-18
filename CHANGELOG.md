@@ -12,6 +12,8 @@
   saved, so the saved copy includes it. After a save, switching VAT fetches fresh figures.
   Fixed too: after choosing one of the last five costs, typing a different amount in the same box
   is saved again.
+- **eBay Monthly report: sorted by product group by default** (first in the Sort list); the other
+  sorts are as before. Export and Save report follow the same default.
 
 ## v0.8.0 (18 November 2026)
 
