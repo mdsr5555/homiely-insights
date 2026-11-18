@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.8.0 (18 November 2026)
 
 - **Moving to a new server** (`docs/MIGRATION-NEW-SERVER.md`): production, dev and the edge
   proxy from 89.116.228.177 to 72.62.132.57, step by step, with a rehearsal, checks and a
