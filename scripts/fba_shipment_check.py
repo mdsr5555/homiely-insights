@@ -50,12 +50,21 @@ def check(db, fba_id: str) -> list[str]:
     out.append("Amazon, 2024-03-20:")
     if row.plan_id and row.api_shipment_id:
         base = f"{V2024}/inboundPlans/{row.plan_id}/shipments/{row.api_shipment_id}"
+        plan = _call("getInboundPlan", out, lambda: _payload(_get(api, f"{V2024}/inboundPlans/{row.plan_id}")))
+        if plan is not None:
+            out.append(f"  plan: created {plan.get('createdAt')}, last updated {plan.get('lastUpdatedAt')}, "
+                       f"status {plan.get('status')}, marketplaces {plan.get('marketplaceIds')}, "
+                       f"shipments {[x.get('shipmentId') for x in plan.get('shipments') or []]}")
         shipment = _call("getShipment", out, lambda: _payload(_get(api, base)))
         if shipment is not None:
             source = shipment.get("source") or {}
             out += [f"  status {shipment.get('status')}, selectedDeliveryWindow {_short(shipment.get('selectedDeliveryWindow'))}",
                     f"  source type {source.get('sourceType')}, selectedTransportationOptionId {shipment.get('selectedTransportationOptionId')}",
                     f"  trackingDetails {_short(shipment.get('trackingDetails'))}",
+                    f"  dates {_short(shipment.get('dates'))}",
+                    f"  destination: country {((shipment.get('destination') or {}).get('address') or {}).get('countryCode')}, "
+                    f"warehouse {(shipment.get('destination') or {}).get('warehouseId')}, "
+                    f"so marketplace {amazon_inbound.destination_marketplace(shipment)}",
                     f"  other keys: {sorted(k for k in shipment if k not in ('source', 'destination'))}"]
         option_id = (shipment or {}).get("selectedTransportationOptionId")
         if option_id:

@@ -358,3 +358,25 @@ def test_the_check_script_shows_ours_and_amazons(monkeypatch, db):
     assert "Stored:" in out and "trackingDetails" in out and "boxes: 2" in out and "carrier UPS" in out and "/transport" not in out
     assert "items: 2 SKUs, shipped 60" in out
     assert "Not stored here" in "\n".join(fba_shipment_check.check(db, "FBA000000000"))
+
+
+def test_a_uk_shipment_listed_for_france_too_stays_uk(monkeypatch, db):
+    """One seller account: asking for France's plans can list the UK's (no marketplaceIds on the
+    plan). The destination's country decides; a row wrongly stored as France is put right."""
+    no_sleep(monkeypatch)
+    responses = plan_responses()
+    responses["/inbound/fba/2024-03-20/inboundPlans"] = lambda params: {"inboundPlans": [
+        {"inboundPlanId": "wf1", "createdAt": datetime.now(UTC).isoformat(), "lastUpdatedAt": datetime.now(UTC).isoformat()}]} \
+        if params.get("status") == "ACTIVE" else {"inboundPlans": []}
+    responses["/inbound/fba/2024-03-20/inboundPlans/wf1/shipments/sh1"]["destination"] = {
+        "warehouseId": "EMA5", "address": {"countryCode": "GB"}}
+    monkeypatch.setattr(amazon_inbound, "_client", lambda marketplace: api(responses))
+    assert fba.fetch("FR") == []  # going to Amazon UK: not France's
+    shipment(db, FBA_ID, marketplace="FR")  # stored as France before
+    db.commit()
+    uk = fba.fetch("UK", fba.known(db, "UK"))
+    fba.store(db, uk)
+    db.commit()
+    assert db.get(AmazonFbaShipment, FBA_ID).marketplace == "UK"
+    assert amazon_inbound.destination_marketplace({"destination": {"address": {"countryCode": "FR"}}}) == "FR"
+    assert amazon_inbound.destination_marketplace({}) is None

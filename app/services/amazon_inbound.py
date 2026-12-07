@@ -74,6 +74,15 @@ class FbaShipment:
 
 
 PARTNERED = "AMAZON_PARTNERED_CARRIER"
+DESTINATION_COUNTRIES = {"GB": "UK", "UK": "UK", "FR": "FR"}
+
+
+def destination_marketplace(payload: dict[str, Any] | None) -> str | None:
+    """getShipment (2024-03-20) -> the marketplace it's going to, from its destination's country
+    (GB: Amazon UK, FR: Amazon France), or None when it doesn't say. UK and France share one
+    seller account, so asking for one marketplace's plans can list the other's too: this decides."""
+    address = ((payload or {}).get("destination") or {}).get("address") or {}
+    return DESTINATION_COUNTRIES.get((address.get("countryCode") or "").strip().upper())
 
 
 def chosen_option(payload: dict[str, Any] | None, option_id: str | None) -> dict[str, Any]:
@@ -359,7 +368,8 @@ def fetch_2024(marketplace: str, sleep: Callable[[float], None] = time.sleep) ->
             if (summary.get("status") or "").upper() in GONE_STATUSES:
                 continue
             payload = _payload(_get(api, f"{V2024}/inboundPlans/{plan['inboundPlanId']}/shipments/{summary['shipmentId']}"))
-            shipment = parse_shipment_2024(payload, marketplace, plan)
+            going_to = destination_marketplace(payload)
+            shipment = parse_shipment_2024(payload, marketplace, plan) if going_to in (None, marketplace) else None
             if shipment:
                 shipment.api_shipment_id = shipment.api_shipment_id or summary["shipmentId"]
                 if shipment.has_tracking is False and shipment.tracking_kind != "ltl" and shipment.transport_option_id:

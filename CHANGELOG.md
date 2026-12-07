@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Amazon shipments: a UK shipment no longer shows as France's.** Amazon UK and France share one
+  seller account, so France's sync could list UK plans (those without marketplaceIds) and store
+  their shipments as France's, after the UK sync. Each shipment's destination country now decides
+  (GB: Amazon UK, FR: Amazon France), on the tab and the Overview panel; a wrongly stored row is
+  put right by the next sync. `fba_shipment_check` also shows the plan's dates and marketplaces,
+  the shipment's dates and its destination.
+
 - **Amazon shipments: FBA IDs open the shipment summary in Seller Central**
   (`/fba/inbound-shipment/summary/<FBA ID>`, on the tab and the Overview panel; was the Send to
   Amazon workflow page, which has no tracking), and the partnered-carrier link opens its

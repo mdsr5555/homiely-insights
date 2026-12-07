@@ -258,8 +258,10 @@ def _fetch_2024(marketplace: str, known, sleep, now: datetime) -> list[Fetched]:
         with_source = {**plan, "sourceAddress": detail.get("sourceAddress") or plan.get("sourceAddress")}
         for summary in detail.get("shipments") or []:
             payload = _payload(_get(api, f"{V2024}/inboundPlans/{plan_id}/shipments/{summary['shipmentId']}"))
-            shipment = parse_shipment(payload, marketplace, with_source)
             sleep(0.5)
+            if amazon_inbound.destination_marketplace(payload) not in (None, marketplace):
+                continue  # the other marketplace's (one seller account): its own sync stores it
+            shipment = parse_shipment(payload, marketplace, with_source)
             if not shipment:
                 continue
             shipment.api_shipment_id = shipment.api_shipment_id or summary["shipmentId"]
