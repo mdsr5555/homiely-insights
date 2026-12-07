@@ -1,0 +1,18 @@
+# Homiely Insights — notes for Claude Code
+
+Read README.md and PLAN.md for the overall app. Release notes live in docs/RELEASE-*.md and CHANGELOG.md.
+
+## Support agent module (eBay customer support)
+
+- Full spec: docs/support-agent-spec.md. Read it before any work on the support module.
+- Playbook: docs/support-playbook.md for now. In Phase 1, move it into the support module as playbook.md and load it into the agent's instructions at runtime.
+- Read docs/EBAY.md for the existing eBay integration and reuse its API client; don't create a second one.
+- The support agent's background job belongs in the existing worker/ folder, following its current patterns. The web UI (Support tab) belongs in app/.
+- Keep it a self-contained `support` module with `support_` database tables (Alembic migrations in migrations/), removable like the other channel modules.
+- Dev and staging share the production eBay keyset. Every write tool must check SUPPORT_ALLOW_WRITES and refuse when it is false. Never set it true outside production. Pass it through docker-compose from the .env files.
+- Autonomy levels are per case type and changed only by the owner in Settings. Never add automatic or time-based promotion.
+- No refund tool. Spend caps are enforced in code, not in the prompt.
+- Do not keep eBay buyer personal data longer than 90 days, and implement the eBay account-deletion endpoint.
+- Secrets live in the server environment file, never in git.
+- Work one phase at a time and show a plan before writing code.
+- Current phase: 0 (preparation, no code yet).
