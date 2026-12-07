@@ -11,6 +11,15 @@ from app.config import get_settings
 UK_DATE = re.compile(r"^\s*(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})\s*$")
 ISO_DATE = re.compile(r"^\s*(\d{4})-(\d{2})-(\d{2})\s*$")
 HINT = "DD/MM/YYYY"
+# The one delivery-time default: a new shipment's or DDP order's ETA is dispatch (or today) + this,
+# and an agreement with no delivery date says "within 45 days of dispatch" (or of the goods
+# being ready). A date entered on the order or shipment always wins.
+DEFAULT_DELIVERY_DAYS = 45
+
+
+def within_default(of: str = "dispatch") -> str:
+    """'within 45 days of dispatch': what an agreement says when no delivery date is entered."""
+    return f"within {DEFAULT_DELIVERY_DAYS} days of {of}"
 
 
 class DateError(ValueError):

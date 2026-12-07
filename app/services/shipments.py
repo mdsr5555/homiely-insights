@@ -34,9 +34,10 @@ from app.models import (
 )
 from app.config import get_settings
 from app.services.activity import log
+from app.services.dates import DEFAULT_DELIVERY_DAYS
 
 SHIPMENT_DESTINATIONS = {**ORDER_DESTINATIONS, "other": "Other"}
-DEFAULT_TRANSIT_DAYS = 60  # ETA = dispatch date + this, unless changed
+DEFAULT_TRANSIT_DAYS = DEFAULT_DELIVERY_DAYS  # ETA = dispatch date + this (45 days), unless changed
 # Orders you can ship from (as long as they still have unshipped units). Not DDP orders.
 SHIPPABLE_ORDER_STATUSES = ("ready_for_shipment",)
 # Leg statuses people pick by hand. Received only comes from "Mark received".

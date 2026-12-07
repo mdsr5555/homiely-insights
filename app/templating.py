@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from fastapi import Request
 from fastapi.templating import Jinja2Templates
 
+from app.services.dates import DEFAULT_DELIVERY_DAYS
 from app.config import get_settings
 from app.models import CHANNEL_LABELS, CURRENCY_SYMBOLS, UNITS_SOLD_ROWS
 from app.services.accounts import can
@@ -117,6 +118,7 @@ templates.env.filters["shortdate"] = _shortdate
 templates.env.filters["ukdate"] = _shortdate
 templates.env.globals["form_token"] = _form_token
 templates.env.globals["DATE_HINT"] = "DD/MM/YYYY"
+templates.env.globals["DEFAULT_DELIVERY_DAYS"] = DEFAULT_DELIVERY_DAYS
 # Available in every template and macro.
 templates.env.globals["CHANNEL_LABELS"] = CHANNEL_LABELS
 templates.env.globals["UNITS_SOLD_ROWS"] = UNITS_SOLD_ROWS

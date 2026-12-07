@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Delivery time: 45 days by default** (one setting, `dates.DEFAULT_DELIVERY_DAYS`). A new
+  shipment's ETA, and a DDP order's, is dispatch (or today) + 45 days until changed (was 60).
+  Where no delivery date is entered, the agreements say so instead of waiting for one: the
+  freight forwarder agreement "ETA for Amazon FR: within 45 days of dispatch", the DDP agreement
+  "Within 45 days of dispatch", and the supplier EXW agreement with free delivery to our
+  forwarder "within 45 days of the goods being ready". A date entered on the order or shipment
+  still wins. Tests whose fixed ETAs have now passed use a date in the future.
 ## v0.8.1 (18 November 2026)
 
 - **eBay Monthly report: changes happen in place, nothing moves.** A product cost (typed, or one
