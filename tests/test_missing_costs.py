@@ -300,3 +300,16 @@ def test_a_bundle_takes_its_vat_rate_from_its_missing_product_cost(logged_in, db
     # unticked later: no VAT any more
     logged_in.post(f"/products/cost/missing/{b.id}", data={"price": "6.08"}, headers={"Accept": "application/json"})
     assert b.id not in landed_cost.product_vat_rates(db)
+
+
+def test_cost_explain_says_the_months_own_ebay_cost_wins(logged_in, db):
+    from datetime import date
+
+    from app.models import User
+    from app.services import ebay_reports
+    from scripts import cost_explain
+    b = bundle(db)
+    ebay_reports.choose_cost(db, b, date(2026, 11, 1), "inc", db.scalars(select(User)).first(), value="7.60")
+    db.commit()
+    out = "\n".join(cost_explain.explain(db, "BUNDLE-3", date(2026, 11, 15)))
+    assert "for 11/2026 uses the cost chosen or typed for that month: £7.60 excl., £7.60 incl." in out

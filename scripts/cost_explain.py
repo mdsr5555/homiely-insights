@@ -66,6 +66,12 @@ def explain(db, master_sku: str, month: date | None = None, today: date | None =
     for c in choices:
         out.append(f"    {c.month:%m/%Y}: {_m(c.unit_cost_ex)} excl., {_m(c.unit_cost_inc)} incl. ({c.source[:80]}), by {c.created_by}")
     day = month or today
+    chosen = [c for c in choices if (c.month.year, c.month.month) == (day.year, day.month)]
+    if chosen:
+        c = chosen[-1]
+        out.append(f"  The eBay monthly report for {day:%m/%Y} uses the cost chosen or typed for that month: "
+                   f"{_m(c.unit_cost_ex)} excl., {_m(c.unit_cost_inc)} incl.")
+        return out
     landed = ebay_reports.landed_entries(db).get(product.id, [])
     found = ebay_reports.cost_on(landed, ebay_reports.product_cost_entries(db, rates).get(product.id, []), day,
                                  missing_costs.ebay_entries(db).get(product.id))
