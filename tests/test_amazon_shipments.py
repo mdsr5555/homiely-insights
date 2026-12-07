@@ -103,7 +103,10 @@ def test_finished_and_unchanged_shipments_arent_fetched_again(monkeypatch, db):
     db.commit()
     asked = []
     monkeypatch.setattr(amazon_inbound, "_client", lambda marketplace: api(plan_responses(now=now, status="CLOSED", received=40), asked))
+    db.get(AmazonFbaShipment, FBA_ID).ship_from_country = "CN"
+    db.commit()
     assert fba.fetch("UK", fba.known(db, "UK")) == []
+    assert asked and not any("/inboundPlans" not in path for path, _ in asked)  # 2024-03-20 answered: no v0 fallback
     assert not any("/items" in path or "/boxes" in path for path, _ in asked)  # nothing more asked about it
 
 
@@ -214,3 +217,74 @@ def test_overdue_uses_our_eta_and_links_our_shipment(logged_in, db):
     assert f'href="/shipments/{shipment_id}#leg-{leg.id}"' in page and "SH-2026-001" in page
 
 
+
+
+def test_where_its_sent_from_is_kept_as_country_and_town_only(monkeypatch, db):
+    no_sleep(monkeypatch)
+    responses = plan_responses()
+    p = "/inbound/fba/2024-03-20/inboundPlans"
+    responses[f"{p}/wf1"] = {"shipments": [{"shipmentId": "sh1"}], "sourceAddress": {
+        "name": "Our forwarder", "addressLine1": "1 Port Road", "city": "Ningbo", "postalCode": "315000", "countryCode": "CN"}}
+    monkeypatch.setattr(amazon_inbound, "_client", lambda marketplace: api(responses))
+    fba.store(db, fba.fetch("UK"))
+    db.commit()
+    row = db.get(AmazonFbaShipment, FBA_ID)
+    assert (row.ship_from_country, row.ship_from_city) == ("CN", "Ningbo")
+    found = fba.rows(db, local_today())[0]
+    assert (found.route, found.route_label, found.origin_from_amazon) == ("china", "China → UK", True)
+    # the shipment's own source wins over its plan's; "UK" is read as GB
+    assert fba.ship_from({"source": {"address": {"countryCode": "UK", "city": "Leicester"}}},
+                         {"sourceAddress": {"countryCode": "CN"}}) == ("GB", "Leicester")
+
+
+def test_a_finished_shipment_without_its_origin_is_asked_about_once_more(monkeypatch, db):
+    no_sleep(monkeypatch)
+    now = datetime.now(UTC)
+    monkeypatch.setattr(amazon_inbound, "_client", lambda marketplace: api(plan_responses(now=now, status="CLOSED", received=40)))
+    fba.store(db, fba.fetch("UK"))
+    db.commit()
+    assert fba.known(db, "UK")[FBA_ID][2] is False  # stored before Amazon said where from
+    assert len(fba.fetch("UK", fba.known(db, "UK"))) == 1
+
+
+def test_route_filter_and_uk_to_uk(logged_in, db):
+    shipment(db, "FBA100000011", name="From China").ship_from_country = "CN"
+    shipment(db, "FBA100000012", name="From our warehouse").ship_from_country = "GB"
+    shipment(db, "FBA100000013", name="Not said yet")
+    db.commit()
+    assert [r.shipment.fba_id for r in fba.rows(db, local_today(), route="uk")] == ["FBA100000012"]
+    assert [r.route_label for r in fba.rows(db, local_today(), route="uk")] == ["UK → UK"]
+    page = unescape(logged_in.get("/shipments/amazon", params={"route": "china"}).text)
+    assert "China → UK" in page and "FBA100000011" in page and "FBA100000012" not in page
+    assert 'name="route"' in page and "From the UK" in page
+
+
+def test_likely_our_shipment_by_skus_and_units_or_by_name(logged_in, db):
+    order, orange, _ = big_order(db)
+    shipment_id = create(logged_in, order, {orange: 60})
+    leg = legs_of(db, shipment_id)[0]
+    leg.fba_shipment_id = None  # not entered on our side
+    shipment(db, "FBA100000021", skus=(orange.seller_sku,), shipped=58)  # about the same units
+    shipment(db, "FBA100000022", skus=("SOMETHING-ELSE",), shipped=58)
+    db.commit()
+    found = {r.shipment.fba_id: r for r in fba.rows(db, local_today())}
+    assert found["FBA100000021"].linked_number == "SH-2026-001" and found["FBA100000021"].likely
+    assert found["FBA100000021"].route_label == "China → UK" and not found["FBA100000021"].origin_from_amazon
+    assert found["FBA100000022"].linked_number is None and found["FBA100000022"].route_label is None
+    page = unescape(logged_in.get("/shipments/amazon").text)
+    assert "data-likely" in page and "SH-2026-001?" in page and "from our shipment" in page
+    assert db.get(type(leg), leg.id).fba_shipment_id is None  # only shown: nothing saved
+    db.get(AmazonFbaShipment, "FBA100000022").name = "Restock sh-2026-001 part 2"  # our number in Amazon's name wins
+    db.commit()
+    found = {r.shipment.fba_id: r for r in fba.rows(db, local_today())}
+    assert found["FBA100000022"].linked_number == "SH-2026-001" and "name" in found["FBA100000022"].likely
+    assert found["FBA100000021"].linked_number is None  # one of ours matches one of Amazon's
+
+
+def test_the_tab_is_full_width_with_a_bold_fba_id_and_the_window_on_two_lines(logged_in, db):
+    shipment(db, FBA_ID, window_end=date(2026, 12, 17)).window_start = date(2026, 12, 10)
+    db.commit()
+    page = logged_in.get("/shipments/amazon").text
+    assert '<main class="max-w-none' in page and "font-bold" in page.split("data-fba-id")[0].rsplit("<span", 1)[1]
+    window = page.split("data-window>")[1].split("</td>")[0]
+    assert window.count('class="block') == 2 and "10/12/2026" in window and "17/12/2026" in window

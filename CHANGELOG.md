@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Amazon shipments: route, our shipment, layout.** A **Route** column and filter: China → UK or
+  UK → UK, from Amazon's ship-from country (country and town only; migration 0081 adds them to
+  `amazon_fba_shipments`; finished shipments are read once more on the next sync to get them).
+  **Our shipment** also shows a *likely* match (our number in Amazon's name, or the same SKUs and
+  about the same units on an Amazon destination with no FBA ID yet), marked with a ?, never saved.
+  The FBA ID is bold, the delivery window's two dates are one under the other, and the tab uses
+  the full screen width (no sideways scrolling on a laptop). Fixed: the check that skips
+  finished, unchanged shipments compared dates of different kinds and fell back to the old API.
+
 - **Amazon Profit & Loss, tidied:** the revenue → net profit waterfall is gone (the trend chart
   now spans the page); the Profit & Loss tab uses the full screen width. **One payout** chooses
   any of the last 26 settlements or the current period (not paid out yet), and says when no money

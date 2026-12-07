@@ -2,6 +2,7 @@
 {% from "_macros.html" import info %}
 {% from "_icons.html" import icon %}
 {% block title %}Amazon shipments · Shipments · Homiely Insights{% endblock %}
+{% block main_width %}max-w-none{% endblock %}
 {% block content %}
 {% set field = "h-10 rounded-full border border-slate-300 bg-white px-3 text-sm" %}
 <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
@@ -18,7 +19,8 @@
     <span class="block"><strong class="font-medium">Where it comes from:</strong> Amazon's Fulfillment Inbound API (Seller Central's shipments), for Amazon UK and Amazon France: each shipment's name, destination fulfilment centre, status, the delivery window chosen when it was created, carrier, tracking numbers (or the freight PRO and bill of lading numbers), cartons, and each SKU's units shipped and received. Nothing here can be changed: it's Amazon's own record.</span>
     <span class="block mt-2"><strong class="font-medium">How often:</strong> twice a day ({{ sync_times }}) and when the app starts{% if last_synced %}; last synced {{ last_synced|localtime }}{% endif %}. Finished shipments are kept.</span>
     <span class="block mt-2"><strong class="font-medium">Dates:</strong> created is when the shipment's plan was made in Seller Central. Shipped and receiving are the day a sync first saw Amazon's status get there (Amazon's API gives no dates for them), or our own shipment's dispatch and delivery dates when it's linked. Expected arrival is our shipment's ETA, else the end of Amazon's delivery window.</span>
-    <span class="block mt-2"><strong class="font-medium">Linked shipment:</strong> our shipment (or DDP order) whose Amazon destination has this FBA shipment ID.</span>
+    <span class="block mt-2"><strong class="font-medium">Route:</strong> where Amazon says the shipment is sent from (its ship-from country): China → UK for stock from our suppliers through the forwarder, UK → UK for stock sent from our own warehouse to Amazon UK. When Amazon doesn't say, one of our shipments counts as from China (marked "from our shipment").</span>
+    <span class="block mt-2"><strong class="font-medium">Our shipment:</strong> our shipment (or DDP order) whose Amazon destination has this FBA shipment ID. Without one, a <em>likely</em> match is shown with a ? (our shipment number in Amazon's shipment name, or an Amazon destination with no FBA ID yet with the same SKUs and about the same units): add the FBA ID on that shipment's Amazon destination to link it for good. Shipments from our UK warehouse usually have none.</span>
     <span class="block mt-2"><strong class="font-medium">Issues</strong> (the same as on the Overview):</span>
     {% for label, text in issues.items() %}<span class="block"><span class="font-medium">{{ label }}:</span> {{ text }}</span>{% endfor %}
     {% endcall %}</p>
@@ -35,6 +37,8 @@
     <option value="">All statuses</option>{% for key, label in statuses.items() %}<option value="{{ key }}" {{ 'selected' if key == status }}>{{ label }}</option>{% endfor %}</select></label>
   <label><span class="sr-only">Marketplace</span><select name="marketplace" class="{{ field }}" data-filter="marketplace">
     <option value="">UK and France</option>{% for key, label in [('UK', 'Amazon UK'), ('FR', 'Amazon France')] %}<option value="{{ key }}" {{ 'selected' if key == marketplace }}>{{ label }}</option>{% endfor %}</select></label>
+  <label><span class="sr-only">Route</span><select name="route" class="{{ field }}" data-filter="route">
+    <option value="">All routes</option>{% for key, label in routes.items() %}<option value="{{ key }}" {{ 'selected' if key == route }}>{{ label }}</option>{% endfor %}</select></label>
   <label><span class="sr-only">Issue</span><select name="issue" class="{{ field }} max-w-[11rem]" data-filter="issue">
     <option value="">Any issue or none</option>{% for key in issues %}<option value="{{ key }}" {{ 'selected' if key == issue }}>{{ key }}</option>{% endfor %}</select></label>
   <label class="flex items-center gap-1.5"><span class="text-xs text-slate-600">Sort</span><select name="sort" class="{{ field }}" data-filter="sort">
@@ -46,25 +50,27 @@
 <p class="text-xs text-slate-500 mb-2" data-amazon-shipments-count>{{ rows|length }} shipment{{ 's' if rows|length != 1 }} · {{ units[0]|num }} units shipped, {{ units[1]|num }} received{% if with_issues %} · <span class="text-red-700">{{ with_issues }} with issues</span>{% endif %}</p>
 {% if rows %}
 <div class="rounded-xl bg-white border border-slate-200 overflow-auto max-h-[calc(100dvh-14rem)]" data-amazon-shipments-scroll>
-<table class="w-full text-sm min-w-[72rem]" data-amazon-shipments>
+<table class="w-full text-sm min-w-[64rem]" data-amazon-shipments>
   <thead class="text-xs text-slate-600 text-left"><tr class="[&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-slate-50 [&>th]:border-b [&>th]:border-slate-200 [&>th]:font-medium [&>th]:px-2 [&>th]:py-2">
-    <th class="!px-3 min-w-[15rem]">Shipment</th><th>Status</th><th>Created</th><th>Delivery window</th><th>Shipped</th>
+    <th class="!px-3 min-w-[14rem]">Shipment</th><th>Route</th><th>Status</th><th>Created</th><th>Delivery window</th><th>Shipped</th>
     <th>Expected arrival</th><th>Receiving</th><th class="min-w-[11rem]">Carrier · tracking</th><th class="text-right">Cartons</th>
     <th class="text-right">Units shipped / received</th><th>Our shipment</th></tr></thead>
   <tbody class="divide-y divide-slate-100">
   {% for r in rows %}{% set s = r.shipment %}
   <tr class="align-top [&>td]:px-2 [&>td]:py-2" data-amazon-shipment="{{ s.fba_id }}">
-    <td class="!px-3"><span class="font-mono text-xs font-medium">{{ s.fba_id }}</span>
+    <td class="!px-3"><span class="font-mono text-sm font-bold text-slate-900" data-fba-id>{{ s.fba_id }}</span>
       <span class="ml-1 rounded bg-slate-100 text-slate-600 text-[10px] font-medium px-1 py-0.5">{{ 'FR' if s.marketplace == 'FR' else 'UK' }}</span>
       {% if s.fc_code %}<span class="ml-1 text-xs text-slate-500" title="Destination fulfilment centre">→ {{ s.fc_code }}</span>{% endif %}
       {% if s.name %}<span class="block text-xs text-slate-600 break-words">{{ s.name }}</span>{% endif %}
       {% if s.items %}<details class="text-xs text-slate-500"><summary class="cursor-pointer">{{ s.items|length }} SKU{{ 's' if s.items|length != 1 }}</summary>
         <ul class="mt-1 grid gap-0.5" data-items>{% for i in s.items %}<li><span class="font-mono">{{ i.seller_sku }}</span> · {{ i.quantity_shipped|num }} / {{ i.quantity_received|num }}</li>{% endfor %}</ul></details>{% endif %}</td>
+    <td class="whitespace-nowrap" data-route="{{ r.route }}">{% if r.route_label %}<span class="rounded-full px-2 py-0.5 text-[11px] font-medium {{ 'bg-rose-50 text-rose-800' if r.route == 'china' else ('bg-sky-50 text-sky-800' if r.route == 'uk' else 'bg-slate-100 text-slate-700') }}"{% if s.ship_from_city %} title="Sent from {{ s.ship_from_city }}"{% endif %}>{{ r.route_label }}</span>
+      {% if not r.origin_from_amazon %}<span class="block mt-0.5 text-[10px] text-slate-400">from our shipment</span>{% endif %}{% else %}<span class="text-slate-400" title="Amazon hasn't said where it's sent from yet (next sync)">–</span>{% endif %}</td>
     <td><span class="whitespace-nowrap" data-status>{{ r.status_label }}</span>
       {% if r.issues %}<ul class="mt-1 flex flex-wrap gap-1" data-issue-pills>{% for issue in r.issues %}
         <li class="whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium {{ 'bg-red-100 text-red-800' if issue.severity == 1 else ('bg-amber-100 text-amber-800' if issue.severity == 2 else 'bg-slate-100 text-slate-700') }}" title="{{ issue.text }}">{{ issue.label or issue.text }}<span class="sr-only">: {{ issue.text }}</span></li>{% endfor %}</ul>{% endif %}</td>
     <td class="whitespace-nowrap">{{ (s.created_at|ukdate) if s.created_at else '–' }}</td>
-    <td class="whitespace-nowrap" data-window>{% if s.window_start or s.window_end %}{{ s.window_start|ukdate if s.window_start else '?' }} – {{ s.window_end|ukdate if s.window_end else '?' }}{% else %}–{% endif %}</td>
+    <td class="whitespace-nowrap" data-window>{% if s.window_start or s.window_end %}<span class="block">{{ s.window_start|ukdate if s.window_start else '?' }}</span><span class="block text-slate-500"><span class="sr-only">to </span>– {{ s.window_end|ukdate if s.window_end else '?' }}</span>{% else %}–{% endif %}</td>
     <td class="whitespace-nowrap">{{ r.shipped_on|ukdate if r.shipped_on else '–' }}</td>
     <td class="whitespace-nowrap" data-eta>{{ r.eta|ukdate if r.eta else '–' }}</td>
     <td class="whitespace-nowrap">{{ r.receiving_on|ukdate if r.receiving_on else '–' }}</td>
@@ -74,7 +80,8 @@
       {% if not s.carrier and not s.tracking_list and not s.pro_number and not s.bol_number %}<span class="text-slate-400">–</span>{% endif %}</td>
     <td class="text-right tabular-nums">{{ s.cartons|num if s.cartons else '–' }}</td>
     <td class="text-right tabular-nums whitespace-nowrap" data-units>{{ s.units_shipped|num if s.units_shipped is not none else '–' }} / {{ s.units_received|num if s.units_received is not none else '–' }}</td>
-    <td class="whitespace-nowrap">{% if r.linked_number %}<a href="{{ r.linked_url }}" class="text-emerald-800 underline" data-linked>{{ r.linked_number }}</a>{% else %}<span class="text-slate-400">–</span>{% endif %}</td>
+    <td class="whitespace-nowrap">{% if r.linked_number and r.likely %}<a href="{{ r.linked_url }}" class="text-amber-800 underline decoration-dotted" title="Likely, not linked: {{ r.likely }}. Add this FBA ID on that shipment's Amazon destination to link it." data-likely>{{ r.linked_number }}?</a><span class="block text-[10px] text-amber-700">likely</span>
+      {% elif r.linked_number %}<a href="{{ r.linked_url }}" class="font-medium text-emerald-800 underline" data-linked>{{ r.linked_number }}</a>{% else %}<span class="text-slate-400">–</span>{% endif %}</td>
   </tr>
   {% endfor %}
   </tbody>

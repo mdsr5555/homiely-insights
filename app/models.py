@@ -1695,6 +1695,10 @@ class AmazonFbaShipment(Base):
     units_received: Mapped[int | None] = mapped_column(Integer)
     plan_id: Mapped[str | None] = mapped_column(String(80))
     api_shipment_id: Mapped[str | None] = mapped_column(String(80))
+    # Where it's sent from (Amazon's ship-from address: our forwarder or our own warehouse, never a
+    # customer): country code and town only, for the route (China → UK, UK → UK).
+    ship_from_country: Mapped[str | None] = mapped_column(String(2))
+    ship_from_city: Mapped[str | None] = mapped_column(String(100))
     source: Mapped[str] = mapped_column(String(12))  # "2024-03-20" or "v0"
     updated_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))  # Amazon's last change
     first_seen_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))

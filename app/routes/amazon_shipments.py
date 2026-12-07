@@ -17,17 +17,18 @@ router = APIRouter(prefix="/shipments/amazon", dependencies=[Depends(require("sh
 
 @router.get("")
 def amazon_shipments_page(request: Request, period: str = fba.DEFAULT_PERIOD, status: str = "", marketplace: str = "",
-                          issue: str = "", q: str = "", sort: str = fba.DEFAULT_SORT, db: Session = Depends(get_db)):
+                          issue: str = "", route: str = "", q: str = "", sort: str = fba.DEFAULT_SORT, db: Session = Depends(get_db)):
     period = period if period in fba.PERIODS else fba.DEFAULT_PERIOD
     sort = sort if sort in fba.SORTS else fba.DEFAULT_SORT
     issue = issue if issue in fba.ISSUES else ""
     marketplace = marketplace if marketplace in ("UK", "FR") else ""
+    route = route if route in fba.ROUTES else ""
     statuses = fba.statuses(db)
     status = status if status in statuses else ""
-    found = fba.rows(db, local_today(), period=period, status=status, marketplace=marketplace, issue=issue, q=q, sort=sort)
+    found = fba.rows(db, local_today(), period=period, status=status, marketplace=marketplace, issue=issue, q=q, sort=sort, route=route)
     return templates.TemplateResponse(request, "shipments_amazon.html", {
         "tab": "amazon", "rows": found, "periods": fba.PERIODS, "period": period, "statuses": statuses, "status": status,
-        "marketplace": marketplace, "issues": fba.ISSUES, "issue": issue, "q": q, "sorts": fba.SORTS, "sort": sort,
+        "marketplace": marketplace, "issues": fba.ISSUES, "issue": issue, "routes": fba.ROUTES, "route": route, "q": q, "sorts": fba.SORTS, "sort": sort,
         "last_synced": fba.last_synced(db), "sync_times": fba.SYNC_TIMES, "manual_sync": not get_settings().syncs_scheduled,
         "units": (sum(r.shipment.units_shipped or 0 for r in found), sum(r.shipment.units_received or 0 for r in found)),
         "with_issues": sum(1 for r in found if r.issues),

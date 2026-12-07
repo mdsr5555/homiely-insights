@@ -17,11 +17,11 @@ same, 1 otherwise. Needs only Python (no app, no database): run it anywhere.
 """
 import sys
 
-# Changed by the next release's migrations (0077-0080): why each one differs.
+# Changed by the next release's migrations (0077-0081): why each one differs.
 RELEASE = {
     "public.alembic_version": "the database version",
     "public.notifications": "0078: new columns (message, link, key) for the shipment reminders",
-    "public.amazon_fba_shipments": "0077: new (Shipments → Amazon shipments)",
+    "public.amazon_fba_shipments": "0077: new (Shipments → Amazon shipments); 0081: ship-from country and town",
     "public.amazon_fba_shipment_items": "0077: new (each Amazon shipment's SKUs)",
     "public.manual_product_costs": "0079: new (Products → Product cost → Missing product costs)",
     "public.amazon_ads_connections": "0080: new (the Amazon Ads connection)",

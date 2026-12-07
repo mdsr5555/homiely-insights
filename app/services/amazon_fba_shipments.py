@@ -14,8 +14,14 @@ What is fetched, per marketplace:
 - v0 getShipmentItemsByShipmentId: each SKU's units shipped and received (2024-03-20 doesn't
   report received quantities). v0 getShipments only if 2024-03-20 fails.
 
-A finished shipment (CLOSED or CANCELLED) whose plan hasn't changed since it was stored isn't
-asked about again. Shipments are never deleted: a plan that drops out of the lookback keeps
+Where it's sent from: the shipment's source address (else its plan's), country code and town
+only (our forwarder in China or our own UK warehouse, never a customer), for the route column
+(China → UK, UK → UK). Our shipment: the one whose Amazon destination has this FBA ID; failing
+that, a likely one (our shipment number in Amazon's shipment name, or an Amazon destination with
+no FBA ID yet with the same SKUs and about the same units), shown as likely, never saved.
+
+A finished shipment (CLOSED or CANCELLED) whose plan hasn't changed since it was stored (and whose
+ship-from country is known) isn't asked about again. Shipments are never deleted: a plan that drops out of the lookback keeps
 its last stored state. Shipped / receiving / closed dates are the day a sync first saw the
 status reach that stage (Amazon gives no dates for them).
 """
@@ -57,6 +63,10 @@ ISSUES = {"Missing tracking IDs": "Shipped or not yet shipped, with no carrier t
 SORTS = {"newest": "Newest first", "oldest": "Oldest first", "eta": "Expected arrival (soonest)",
          "issues": "Issues first", "units": "Units shipped (high → low)", "fba": "FBA shipment ID (A–Z)"}
 DEFAULT_SORT = "newest"
+ROUTES = {"china": "From China", "uk": "From the UK"}
+COUNTRY_NAMES = {"CN": "China", "HK": "Hong Kong", "GB": "UK", "FR": "France", "DE": "Germany", "IT": "Italy", "ES": "Spain",
+                 "NL": "Netherlands", "PL": "Poland", "IE": "Ireland", "US": "USA", "VN": "Vietnam", "IN": "India", "TR": "Turkey"}
+LIKELY_UNITS = 0.10  # a likely match: the same SKUs and total units within 10%
 
 
 # ---------------------------------------------------------------- parsing (pure)
@@ -84,6 +94,8 @@ class Fetched:
     plan_id: str | None = None
     api_shipment_id: str | None = None
     transport_option_id: str | None = None
+    ship_from_country: str | None = None
+    ship_from_city: str | None = None
     source: str = "2024-03-20"
     updated_at: datetime | None = None
     items: list[tuple[str, str | None, int, int]] = field(default_factory=list)  # (SKU, FNSKU, shipped, received)
@@ -115,6 +127,7 @@ def parse_shipment(payload: dict[str, Any], marketplace: str, plan: dict[str, An
     numbers = [str(item.get("trackingId")).strip() for item in spd.get("spdTrackingItems") or [] if (item or {}).get("trackingId")]
     pro = ", ".join(n for n in ltl.get("freightBillNumber") or [] if n) or None
     window = payload.get("selectedDeliveryWindow") or {}
+    country, city = ship_from(payload, plan)
     return Fetched(
         fba_id=fba_id, marketplace=marketplace, name=payload.get("name") or None,
         fc_code=((payload.get("destination") or {}).get("warehouseId") or "").strip().upper() or None,
@@ -124,8 +137,18 @@ def parse_shipment(payload: dict[str, Any], marketplace: str, plan: dict[str, An
         pro_number=pro, bol_number=(ltl.get("billOfLadingNumber") or None),
         plan_id=plan.get("inboundPlanId"), api_shipment_id=payload.get("shipmentId"),
         transport_option_id=payload.get("selectedTransportationOptionId"),
-        updated_at=_time(plan.get("lastUpdatedAt")),
+        updated_at=_time(plan.get("lastUpdatedAt")), ship_from_country=country, ship_from_city=city,
     )
+
+
+def ship_from(payload: dict[str, Any], plan: dict[str, Any] | None = None) -> tuple[str | None, str | None]:
+    """(country code, town) the shipment is sent from: its source address, else its plan's.
+    Only these two are kept (the address itself is never stored)."""
+    address = ((payload.get("source") or {}).get("address") or (plan or {}).get("sourceAddress") or {})
+    country = (address.get("countryCode") or "").strip().upper()[:2] or None
+    country = "GB" if country == "UK" else country
+    city = (address.get("city") or "").strip()[:100] or None
+    return country, city
 
 
 def parse_items(payload: dict[str, Any] | None) -> list[tuple[str, str | None, int, int]]:
@@ -213,15 +236,21 @@ def _fetch_2024(marketplace: str, known, sleep, now: datetime) -> list[Fetched]:
     for plan in plans:
         plan_id = plan["inboundPlanId"]
         detail = _payload(_get(api, f"{V2024}/inboundPlans/{plan_id}"))
+        with_source = {**plan, "sourceAddress": detail.get("sourceAddress") or plan.get("sourceAddress")}
         for summary in detail.get("shipments") or []:
             payload = _payload(_get(api, f"{V2024}/inboundPlans/{plan_id}/shipments/{summary['shipmentId']}"))
-            shipment = parse_shipment(payload, marketplace, plan)
+            shipment = parse_shipment(payload, marketplace, with_source)
             sleep(0.5)
             if not shipment:
                 continue
             shipment.api_shipment_id = shipment.api_shipment_id or summary["shipmentId"]
-            status, stored_update = known.get(shipment.fba_id, (None, None))
-            if status in FINISHED and shipment.status == status and stored_update and shipment.updated_at and shipment.updated_at <= stored_update:
+            entry = known.get(shipment.fba_id, (None, None))
+            status, stored_update = entry[:2]
+            if stored_update is not None and stored_update.tzinfo is None:
+                stored_update = stored_update.replace(tzinfo=UTC)  # as some databases give it back
+            origin_known = entry[2] if len(entry) > 2 else True
+            if status in FINISHED and shipment.status == status and stored_update and shipment.updated_at \
+                    and shipment.updated_at <= stored_update and origin_known:
                 continue  # finished and unchanged: what's stored stands
             try:
                 boxes = _all_pages(api, f"{V2024}/inboundPlans/{plan_id}/shipments/{shipment.api_shipment_id}/boxes", "boxes", sleep=sleep)
@@ -254,9 +283,10 @@ def _add_items(marketplace: str, shipments: Sequence[Fetched], sleep) -> None:
 # ---------------------------------------------------------------- storing
 
 
-def known(session: Session, marketplace: str) -> dict[str, tuple[str | None, datetime | None]]:
-    return {fba_id: (status, updated) for fba_id, status, updated in session.execute(
-        select(AmazonFbaShipment.fba_id, AmazonFbaShipment.status, AmazonFbaShipment.updated_at)
+def known(session: Session, marketplace: str) -> dict[str, tuple[str | None, datetime | None, bool]]:
+    """FBA ID -> (stored status, stored plan update, whether its ship-from country is known)."""
+    return {fba_id: (status, updated, country is not None) for fba_id, status, updated, country in session.execute(
+        select(AmazonFbaShipment.fba_id, AmazonFbaShipment.status, AmazonFbaShipment.updated_at, AmazonFbaShipment.ship_from_country)
         .where(AmazonFbaShipment.marketplace == marketplace))}
 
 
@@ -274,7 +304,8 @@ def store(session: Session, shipments: Iterable[Fetched], now: datetime | None =
             first = True
         else:
             first = False
-        for name in ("name", "fc_code", "status", "carrier", "pro_number", "bol_number", "cartons", "plan_id", "api_shipment_id"):
+        for name in ("name", "fc_code", "status", "carrier", "pro_number", "bol_number", "cartons", "plan_id", "api_shipment_id",
+                     "ship_from_country", "ship_from_city"):
             value = getattr(s, name)
             if value is not None or name == "status":
                 setattr(row, name, value)
@@ -318,6 +349,30 @@ class Row:
     eta: date | None  # what we expect: our shipment's ETA, else the end of Amazon's delivery window
     shipped_on: date | None
     receiving_on: date | None
+    likely: str | None = None  # our shipment isn't linked by FBA ID: why this one is likely
+
+    @property
+    def origin(self) -> str | None:
+        """Country code it's sent from: Amazon's, else China when it's one of our shipments (they
+        come from our suppliers through the forwarder)."""
+        return self.shipment.ship_from_country or ("CN" if self.linked_number else None)
+
+    @property
+    def origin_from_amazon(self) -> bool:
+        return self.shipment.ship_from_country is not None
+
+    @property
+    def route(self) -> str:
+        """China, the UK, other or "" (unknown): the Route filter."""
+        origin = self.origin
+        return "china" if origin in ("CN", "HK") else "uk" if origin == "GB" else "other" if origin else ""
+
+    @property
+    def route_label(self) -> str | None:
+        if not self.origin:
+            return None
+        to = "France" if self.shipment.marketplace == "FR" else "UK"
+        return f"{COUNTRY_NAMES.get(self.origin, self.origin)} → {to}"
 
     @property
     def status_label(self) -> str:
@@ -345,8 +400,76 @@ def _app_dates(session: Session, fba_ids: Sequence[str]) -> dict[str, tuple[date
     return found
 
 
+def _likely_links(session: Session, shipments: Sequence[AmazonFbaShipment]) -> dict[str, tuple[str, str, date | None, str]]:
+    """FBA ID -> (our shipment number, its page, its ETA, why) for Amazon shipments no FBA ID links:
+    our shipment number in Amazon's shipment name, else an Amazon destination of ours with no FBA
+    ID yet, for the same marketplace, with the same SKUs and total units within 10%. Each of ours
+    matches one Amazon shipment at most. Only shown: nothing is saved."""
+    from app.models import DdpDestination, PurchaseOrder, Shipment, ShipmentLeg, ShipmentLine, Sku
+    if not shipments:
+        return {}
+    candidates: list[dict[str, Any]] = []  # number, url, eta, destination, skus {SKU: units}
+    no_fba = or_(ShipmentLeg.fba_shipment_id.is_(None), ShipmentLeg.fba_shipment_id == "")
+    for leg, shipment in session.execute(
+        select(ShipmentLeg, Shipment).join(Shipment, Shipment.id == ShipmentLeg.shipment_id)
+        .where(ShipmentLeg.destination.in_(("amazon_uk", "amazon_fr")), no_fba, Shipment.status != "cancelled")):
+        candidates.append({"key": ("leg", leg.id), "number": shipment.shipment_number, "url": f"/shipments/{shipment.id}#leg-{leg.id}",
+                           "eta": leg.eta, "destination": leg.destination, "skus": {}})
+    by_leg = {c["key"][1]: c for c in candidates}
+    if by_leg:
+        for leg_id, seller_sku, units in session.execute(
+            select(ShipmentLine.leg_id, Sku.seller_sku, ShipmentLine.units).join(Sku, Sku.id == ShipmentLine.sku_id)
+            .where(ShipmentLine.leg_id.in_(list(by_leg)))):
+            skus = by_leg[leg_id]["skus"]
+            skus[seller_sku] = skus.get(seller_sku, 0) + (units or 0)
+    no_ddp_fba = or_(DdpDestination.fba_shipment_id.is_(None), DdpDestination.fba_shipment_id == "")
+    ddp = {}
+    for destination, order in session.execute(
+        select(DdpDestination, PurchaseOrder).join(PurchaseOrder, PurchaseOrder.id == DdpDestination.order_id)
+        .where(DdpDestination.destination.in_(("amazon_uk", "amazon_fr")), no_ddp_fba)):
+        found = {"key": ("ddp", destination.id), "number": f"{order.po_number} (DDP)", "url": f"/orders/{order.id}#deliveries",
+                 "eta": destination.eta or order.ddp_eta, "destination": destination.destination, "skus": {}}
+        candidates.append(found)
+        ddp[destination.id] = found
+    if ddp:
+        from app.models import DdpDestinationLine
+        for destination_id, seller_sku, units in session.execute(
+            select(DdpDestinationLine.destination_id, Sku.seller_sku, DdpDestinationLine.units).join(Sku, Sku.id == DdpDestinationLine.sku_id)
+            .where(DdpDestinationLine.destination_id.in_(list(ddp)))):
+            skus = ddp[destination_id]["skus"]
+            skus[seller_sku] = skus.get(seller_sku, 0) + (units or 0)
+    found: dict[str, tuple[str, str, date | None, str]] = {}
+    used: set = set()
+    for s in shipments:  # our number in Amazon's shipment name
+        name = (s.name or "").upper()
+        for c in candidates:
+            number = c["number"].split(" ")[0].upper()
+            if c["key"] not in used and number and number in name:
+                found[s.fba_id] = (c["number"], c["url"], c["eta"], f"Amazon's shipment name has {c['number'].split(' ')[0]}")
+                used.add(c["key"])
+                break
+    pairs = []
+    for s in shipments:
+        if s.fba_id in found or not s.items:
+            continue
+        theirs = {i.seller_sku: i.quantity_shipped or 0 for i in s.items}
+        total = sum(theirs.values())
+        want = "amazon_fr" if s.marketplace == "FR" else "amazon_uk"
+        for c in candidates:
+            ours = sum(c["skus"].values())
+            if c["destination"] == want and c["skus"] and set(c["skus"]) == set(theirs) and total \
+                    and abs(ours - total) <= LIKELY_UNITS * max(ours, total):
+                pairs.append((abs(ours - total), s.fba_id, c))
+    for _, fba_id, c in sorted(pairs, key=lambda p: (p[0], p[1])):
+        if fba_id in found or c["key"] in used:
+            continue
+        found[fba_id] = (c["number"], c["url"], c["eta"], "The same SKUs and about the same units, sent to the same Amazon")
+        used.add(c["key"])
+    return found
+
+
 def rows(session: Session, today: date, period: str = DEFAULT_PERIOD, status: str = "", marketplace: str = "",
-         issue: str = "", q: str = "", sort: str = DEFAULT_SORT) -> list[Row]:
+         issue: str = "", q: str = "", sort: str = DEFAULT_SORT, route: str = "") -> list[Row]:
     """The Amazon shipments shown on the tab: created (or first seen) in the period, filtered and sorted."""
     days = PERIODS.get(period, PERIODS[DEFAULT_PERIOD])[1]
     since = datetime.combine(today - timedelta(days=days), datetime.min.time(), tzinfo=UTC)
@@ -359,16 +482,22 @@ def rows(session: Session, today: date, period: str = DEFAULT_PERIOD, status: st
     shipments = list(session.scalars(stmt))
     ids = [s.fba_id for s in shipments]
     links = amazon_inbound._links(session, ids)
+    likely = _likely_links(session, [s for s in shipments if s.fba_id not in links])
     app_dates = _app_dates(session, ids)
     found: list[Row] = []
     for s in shipments:
         number, url, leg_eta = links.get(s.fba_id, (None, None, None))
+        why = None
+        if number is None and s.fba_id in likely:
+            number, url, leg_eta, why = likely[s.fba_id]
         eta = leg_eta or s.window_end
         dispatched, arrived = app_dates.get(s.fba_id, (None, None))
         row = Row(shipment=s, issues=amazon_inbound.shipment_issues(s, eta, today), linked_number=number, linked_url=url,
                   eta=eta, shipped_on=s.shipped_on or (dispatched if (s.status or "") in SHIPPED_OR_LATER else None),
-                  receiving_on=s.receiving_on or (arrived if (s.status or "") in RECEIVING_OR_LATER else None))
+                  receiving_on=s.receiving_on or (arrived if (s.status or "") in RECEIVING_OR_LATER else None), likely=why)
         if issue and not any(i.label == issue for i in row.issues):
+            continue
+        if route and row.route != route:
             continue
         found.append(row)
     words = [w for w in (q or "").lower().split() if w]

@@ -1191,6 +1191,22 @@ every Booked destination to In transit (logged); **Not now** leaves them.
 the order as not shipped, and anything its received Private UK destinations added to storage is
 taken back out.
 
+**The Amazon shipments tab** (Shipments → Amazon shipments, read-only): every FBA inbound
+shipment Amazon has for us, UK and France, synced twice a day (on dev with **Sync Amazon
+shipments now**). It uses the screen's full width and fits a laptop screen without scrolling
+sideways. For each shipment:
+- the **FBA ID** in bold, the marketplace, destination fulfilment centre and Amazon's name;
+- **Route**: **China → UK** (stock from our suppliers through the forwarder) or **UK → UK**
+  (stock sent from our own warehouse to Amazon UK), from the ship-from country Amazon has for the
+  shipment (only the country and town are kept). When Amazon doesn't say, one of our shipments
+  counts as from China ("from our shipment"). The **Route** filter shows one or the other;
+- the **delivery window** with its first and last day one under the other;
+- **Our shipment**: the shipment (or DDP order) whose Amazon destination has this FBA ID. When
+  none has, a **likely** one is shown in amber with a **?**: our shipment number in Amazon's
+  shipment name, or an Amazon UK / FR destination of ours with no FBA ID yet, the same SKUs and
+  total units within 10%. Nothing is saved: to link it for good, open it and enter the FBA ID on
+  its Amazon destination. UK → UK shipments usually have no shipment of ours.
+
 ### Templates (account menu; super admins edit, admins view)
 
 Every template is a panel, closed until you open it, in two groups: **Agreements** (Supplier
