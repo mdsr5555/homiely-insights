@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from app.models import AmazonFbaShipment, AmazonFbaShipmentItem, SyncRun
 from app.services import amazon_fba_shipments as fba
-from app.services import amazon_inbound
+from app.services import amazon, amazon_inbound
 from app.services.sales import local_today
 from worker import jobs
 
@@ -360,23 +360,28 @@ def test_the_check_script_shows_ours_and_amazons(monkeypatch, db):
     assert "Not stored here" in "\n".join(fba_shipment_check.check(db, "FBA000000000"))
 
 
-def test_a_uk_shipment_listed_for_france_too_stays_uk(monkeypatch, db):
-    """One seller account: asking for France's plans can list the UK's (no marketplaceIds on the
-    plan). The destination's country decides; a row wrongly stored as France is put right."""
+def test_a_france_plan_shipping_to_a_uk_warehouse_is_stored_as_uk(monkeypatch, db):
+    """One seller account: a plan filed under Amazon France (its marketplaceIds) can ship to a UK
+    warehouse, and the UK sync never lists that plan. The destination's country decides; a row
+    wrongly stored as France is put right, and a finished one isn't fetched again needlessly."""
     no_sleep(monkeypatch)
+    fr_id = amazon.MARKETPLACES["FR"].marketplace_id
     responses = plan_responses()
     responses["/inbound/fba/2024-03-20/inboundPlans"] = lambda params: {"inboundPlans": [
-        {"inboundPlanId": "wf1", "createdAt": datetime.now(UTC).isoformat(), "lastUpdatedAt": datetime.now(UTC).isoformat()}]} \
-        if params.get("status") == "ACTIVE" else {"inboundPlans": []}
+        {"inboundPlanId": "wf1", "marketplaceIds": [fr_id], "createdAt": datetime.now(UTC).isoformat(),
+         "lastUpdatedAt": datetime.now(UTC).isoformat()}]} if params.get("status") == "ACTIVE" else {"inboundPlans": []}
     responses["/inbound/fba/2024-03-20/inboundPlans/wf1/shipments/sh1"]["destination"] = {
-        "warehouseId": "EMA5", "address": {"countryCode": "GB"}}
+        "warehouseId": "BHX4", "address": {"countryCode": "GB"}}
     monkeypatch.setattr(amazon_inbound, "_client", lambda marketplace: api(responses))
-    assert fba.fetch("FR") == []  # going to Amazon UK: not France's
+    assert fba.fetch("UK") == []  # the UK sync doesn't list France's plans
     shipment(db, FBA_ID, marketplace="FR")  # stored as France before
     db.commit()
-    uk = fba.fetch("UK", fba.known(db, "UK"))
-    fba.store(db, uk)
+    found = fba.fetch("FR", fba.known(db, "FR"))
+    assert [s.marketplace for s in found] == ["UK"]
+    fba.store(db, found)
     db.commit()
     assert db.get(AmazonFbaShipment, FBA_ID).marketplace == "UK"
+    assert FBA_ID in fba.known(db, "FR")  # every marketplace's rows: the finished-shipment skip still works
+    assert [s.marketplace for s in amazon_inbound.fetch_2024("FR", sleep=lambda _s: None)] == ["UK"]
     assert amazon_inbound.destination_marketplace({"destination": {"address": {"countryCode": "FR"}}}) == "FR"
     assert amazon_inbound.destination_marketplace({}) is None

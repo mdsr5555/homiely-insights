@@ -9,10 +9,13 @@
   instead of 17.
 
 - **Amazon shipments: a UK shipment no longer shows as France's.** Amazon UK and France share one
-  seller account, so France's sync could list UK plans (those without marketplaceIds) and store
-  their shipments as France's, after the UK sync. Each shipment's destination country now decides
-  (GB: Amazon UK, FR: Amazon France), on the tab and the Overview panel; a wrongly stored row is
-  put right by the next sync. `fba_shipment_check` also shows the plan's dates and marketplaces,
+  seller account, and a plan filed under Amazon France (its marketplaceIds) can ship to a UK
+  warehouse; the UK sync never lists that plan. Whichever sync finds a shipment now stores it under
+  its destination country (GB: Amazon UK, FR: Amazon France), on the tab and the Overview panel
+  (cached under its own marketplace); a wrongly stored row is put right by the next sync. The
+  finished-shipment skip looks at every marketplace's stored rows. The **Created** column is now
+  **Plan created**: Amazon's API dates only the plan, so Seller Central's own "Created" on the
+  shipment summary can be a few days later. `fba_shipment_check` also shows the plan's dates and marketplaces,
   the shipment's dates and its destination.
 
 - **Amazon shipments: FBA IDs open the shipment summary in Seller Central**

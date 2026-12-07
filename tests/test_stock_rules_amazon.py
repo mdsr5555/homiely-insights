@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 from sqlalchemy import func, select
 
+from app.config import get_settings
 from app.models import AmazonInboundShipment, InventorySnapshot, PurchaseOrder
 from app.services import amazon_inbound
 from app.services.amazon_inbound import (
@@ -247,6 +248,19 @@ def test_sync_caches_amazon_shipments_and_never_fails(db, monkeypatch):
     assert jobs.refresh_amazon_shipments() == 0  # logged; the last list is kept
     db.expire_all()
     assert db.get(AmazonInboundShipment, FBA_ID) is not None
+
+
+def test_sync_caches_a_shipment_under_its_destination_marketplace(db, monkeypatch):
+    """A plan filed under Amazon France can ship to a UK warehouse: it's cached under the UK."""
+    monkeypatch.setattr(get_settings(), "enabled_marketplaces", "UK,FR")
+
+    def fetch(marketplace):
+        return [FbaShipment(FBA_ID, "UK", "Bags", "BHX4", "SHIPPED", "spd", False)] if marketplace == "FR" else []
+
+    monkeypatch.setattr(amazon_inbound, "fetch_shipments", fetch)
+    assert jobs.refresh_amazon_shipments() == 1
+    db.expire_all()
+    assert db.get(AmazonInboundShipment, FBA_ID).marketplace == "UK"
 
 
 def test_fetch_uses_2024_03_20_and_falls_back_to_v0(monkeypatch):

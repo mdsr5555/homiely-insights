@@ -369,7 +369,8 @@ def fetch_2024(marketplace: str, sleep: Callable[[float], None] = time.sleep) ->
                 continue
             payload = _payload(_get(api, f"{V2024}/inboundPlans/{plan['inboundPlanId']}/shipments/{summary['shipmentId']}"))
             going_to = destination_marketplace(payload)
-            shipment = parse_shipment_2024(payload, marketplace, plan) if going_to in (None, marketplace) else None
+            # A plan filed under one marketplace can ship to the other's warehouse: the destination decides.
+            shipment = parse_shipment_2024(payload, going_to or marketplace, plan)
             if shipment:
                 shipment.api_shipment_id = shipment.api_shipment_id or summary["shipmentId"]
                 if shipment.has_tracking is False and shipment.tracking_kind != "ltl" and shipment.transport_option_id:

@@ -259,9 +259,9 @@ def _fetch_2024(marketplace: str, known, sleep, now: datetime) -> list[Fetched]:
         for summary in detail.get("shipments") or []:
             payload = _payload(_get(api, f"{V2024}/inboundPlans/{plan_id}/shipments/{summary['shipmentId']}"))
             sleep(0.5)
-            if amazon_inbound.destination_marketplace(payload) not in (None, marketplace):
-                continue  # the other marketplace's (one seller account): its own sync stores it
-            shipment = parse_shipment(payload, marketplace, with_source)
+            # One seller account: a plan filed under Amazon France can ship to a UK warehouse (and the
+            # other sync never lists that plan). The destination's country decides where it's stored.
+            shipment = parse_shipment(payload, amazon_inbound.destination_marketplace(payload) or marketplace, with_source)
             if not shipment:
                 continue
             shipment.api_shipment_id = shipment.api_shipment_id or summary["shipmentId"]
@@ -333,10 +333,10 @@ def _add_items(marketplace: str, shipments: Sequence[Fetched], sleep) -> None:
 
 
 def known(session: Session, marketplace: str) -> dict[str, tuple[str | None, datetime | None, bool]]:
-    """FBA ID -> (stored status, stored plan update, whether its ship-from country is known)."""
+    """FBA ID -> (stored status, stored plan update, whether its ship-from country is known), of every
+    marketplace: a plan of one can hold a shipment stored under the other (its destination's)."""
     return {fba_id: (status, updated, country is not None) for fba_id, status, updated, country in session.execute(
-        select(AmazonFbaShipment.fba_id, AmazonFbaShipment.status, AmazonFbaShipment.updated_at, AmazonFbaShipment.ship_from_country)
-        .where(AmazonFbaShipment.marketplace == marketplace))}
+        select(AmazonFbaShipment.fba_id, AmazonFbaShipment.status, AmazonFbaShipment.updated_at, AmazonFbaShipment.ship_from_country))}
 
 
 def store(session: Session, shipments: Iterable[Fetched], now: datetime | None = None) -> int:

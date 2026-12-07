@@ -1195,7 +1195,11 @@ taken back out.
 shipment Amazon has for us, UK and France, synced twice a day (on dev with **Sync Amazon
 shipments now**). It uses the screen's full width and fits a laptop screen without scrolling
 sideways. For each shipment:
-- the **FBA ID** in bold, the marketplace, destination fulfilment centre and Amazon's name;
+- the **FBA ID** in bold, the marketplace, destination fulfilment centre and Amazon's name. The
+  marketplace is the destination warehouse's country (a plan filed under Amazon France can ship
+  to a UK warehouse: it shows as UK);
+- **Plan created**: when the shipment's plan was made. Amazon's API dates only the plan, so
+  Seller Central's own "Created" on the shipment summary can be a few days later;
 - **Route**: **China → UK** (stock from our suppliers through the forwarder) or **UK → UK**
   (stock sent from our own warehouse to Amazon UK), from the ship-from country Amazon has for the
   shipment (only the country and town are kept). When Amazon doesn't say, one of our shipments

@@ -646,14 +646,16 @@ def refresh_amazon_shipments() -> int:
     """Fetch Amazon's open FBA inbound shipments for each enabled marketplace and cache them
     (services/amazon_inbound.py). A marketplace that fails keeps its last cached list.
     Returns shipments cached."""
-    total = 0
+    total, fetched = 0, {}
     for marketplace in get_settings().marketplaces:
         try:
-            shipments = amazon_inbound.fetch_shipments(marketplace)
+            fetched[marketplace] = amazon_inbound.fetch_shipments(marketplace)
         except Exception:
             log.exception("Could not fetch Amazon inbound shipments for %s (does the SP-API app have the "
                           "Amazon Fulfillment role?)", marketplace)
-            continue
+    # A plan filed under one marketplace can ship to the other's: each shipment is cached under its own.
+    for marketplace in fetched:
+        shipments = [s for found in fetched.values() for s in found if s.marketplace == marketplace]
         with session_scope() as session:
             total += amazon_inbound.store(session, marketplace, shipments)
     log.info("Amazon shipments: %s cached", total)
