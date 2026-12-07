@@ -52,11 +52,43 @@ PASSWORD = "a-long-test-password"
 
 
 def pytest_configure(config):
-    # scripts/test.sh: a live progress bar instead of dots (tests/progress.py).
-    if os.environ.get("TEST_PROGRESS") == "1":
-        from tests.progress import Progress
+    # scripts/test.sh: a live progress bar instead of dots (tests/progress.py). With parallel
+    # workers (pytest -n, pytest-xdist) only the main process draws it.
+    if os.environ.get("TEST_PROGRESS") == "1" and not hasattr(config, "workerinput"):
+        from tests.progress import Progress, XdistTotal
 
-        config.pluginmanager.register(Progress(config), "homiely-progress")
+        progress = Progress(config)
+        config.pluginmanager.register(progress, "homiely-progress")
+        if config.pluginmanager.hasplugin("xdist"):
+            config.pluginmanager.register(XdistTotal(progress), "homiely-progress-xdist")
+
+
+def shard(items, part: int, parts: int) -> list:
+    """The tests of part `part` (1..parts) of the suite: whole files, the biggest first, each
+    to the part with the fewest tests so far, so the parts are about the same size. The same on
+    every machine (collection is), so the parts never overlap or miss a test."""
+    files: dict[str, list] = {}
+    for item in items:
+        files.setdefault(item.nodeid.split("::")[0], []).append(item)
+    sizes = [0] * parts
+    mine: list = []
+    for name in sorted(files, key=lambda f: (-len(files[f]), f)):
+        target = min(range(parts), key=lambda i: (sizes[i], i))
+        sizes[target] += len(files[name])
+        if target == part - 1:
+            mine += files[name]
+    return mine
+
+
+def pytest_collection_modifyitems(config, items):
+    # CI runs the suite in parts on separate machines: TEST_SHARD=2/4 runs the second quarter.
+    wanted = os.environ.get("TEST_SHARD", "")
+    if not wanted:
+        return
+    part, parts = (int(n) for n in wanted.split("/"))
+    keep = set(map(id, shard(items, part, parts)))
+    config.hook.pytest_deselected(items=[i for i in items if id(i) not in keep])
+    items[:] = [i for i in items if id(i) in keep]
 
 
 @pytest.fixture(autouse=True)

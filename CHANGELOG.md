@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **CI tests in parallel:** the suite runs in 4 parts on 4 machines at once (`TEST_SHARD`, whole
+  files, about 319 tests each), each part over the machine's processors (pytest-xdist, `-n auto`).
+  A final job, still named **tests**, passes only when every part did, so the production deploy's
+  CI check is unchanged. Locally, `pytest -n 4 --dist loadfile` runs everything in about 5 minutes
+  instead of 17.
+
 - **Amazon shipments: a UK shipment no longer shows as France's.** Amazon UK and France share one
   seller account, so France's sync could list UK plans (those without marketplaceIds) and store
   their shipments as France's, after the UK sync. Each shipment's destination country now decides
