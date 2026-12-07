@@ -196,14 +196,14 @@ def test_needing_attention_links_our_shipments_and_sorts_by_severity(logged_in, 
     assert [r.shipment.fba_id for r in rows] == ["FBA00000001", "FBA00000002", FBA_ID]  # red, then orange
     first = rows[2]
     assert first.linked_number == "SH-2026-001" and first.linked_url.startswith(f"/shipments/{uk}#leg-")
-    assert first.eta == date(2026, 10, 1) and first.seller_central_url == "https://sellercentral.amazon.co.uk/fba/sendtoamazon?wf=wf1"
-    assert rows[0].seller_central_url.endswith("/fba/inbound-queue/index.html")
+    assert first.eta == date(2026, 10, 1) and first.seller_central_url == f"https://sellercentral.amazon.co.uk/fba/inbound-shipment/summary/{first.shipment.fba_id}"
+    assert rows[0].seller_central_url.endswith(f"/fba/inbound-shipment/summary/{rows[0].shipment.fba_id}")
 
     tick(db, orange)
     html = logged_in.get("/").text
     panel = html.split('id="action-amazon"')[1].split("</section>")[0]
     for text in [FBA_ID, "Bags 1", "→ BHX4", "Overdue: the ETA was 01/10/2026", "SH-2026-001", "Units shipped 60 · received 0",
-                 "Missing tracking", "Not marked as shipped", 'href="https://sellercentral.amazon.co.uk/fba/sendtoamazon?wf=wf1"']:
+                 "Missing tracking", "Not marked as shipped", f'href="https://sellercentral.amazon.co.uk/fba/inbound-shipment/summary/{FBA_ID}"']:
         assert text in panel, text
     assert panel.index("FBA00000001") < panel.index("FBA00000002") < panel.index(FBA_ID)
     # Pills: red for missing tracking / not shipped, orange for overdue; the full text on tap.

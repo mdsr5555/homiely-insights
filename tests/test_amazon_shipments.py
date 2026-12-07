@@ -322,7 +322,8 @@ def test_the_partnered_link_and_v0_never_moving_a_status_back(logged_in, db):
     row.carrier, row.carrier_partnered, row.plan_id = "UPS", True, "wf9"
     db.commit()
     page = unescape(logged_in.get("/shipments/amazon").text)
-    assert "data-partnered" in page and "fba/sendtoamazon?wf=wf9" in page and "Missing tracking" not in page.split("data-results")[1]
+    assert "data-partnered" in page and f"https://sellercentral.amazon.co.uk/fba/inbound-shipment/summary/{FBA_ID}/tracking" in page
+    assert f'href="https://sellercentral.amazon.co.uk/fba/inbound-shipment/summary/{FBA_ID}" target="_blank"' in page  # the FBA ID and "Missing tracking" not in page.split("data-results")[1]
 
 
 def test_shipped_after_its_window_is_expected_days_after_shipping(db):

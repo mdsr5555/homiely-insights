@@ -1208,8 +1208,10 @@ sideways. For each shipment:
   its Amazon destination. UK → UK shipments usually have no shipment of ours.
 - **Tracking and status**: the box tracking numbers (or freight PRO / bill of lading) Amazon has
   for the shipment. With **Amazon's partnered carrier** (e.g. UPS booked through Amazon) Amazon
-  keeps the tracking and its API doesn't give it out: the row says "Amazon partnered · tracking in
-  Seller Central" (a link to the shipment) and it's never **Missing tracking IDs**. Amazon's own
+  keeps the tracking and its API doesn't give it out: the row's "Amazon partnered · tracking numbers
+  in Seller Central" opens the shipment's **Carrier updates** there (each box's tracking number and
+  where it is), and it's never **Missing tracking IDs**. The **FBA ID** opens its shipment summary
+  in Seller Central (on the Overview panel too). Amazon's own
   status (v0) is used when it's further along than the current API's. A shipment Amazon has
   received units of is never **Overdue**, and one marked as shipped only after its delivery window
   ended is expected 5 days after it was shipped. To see exactly what Amazon says about one

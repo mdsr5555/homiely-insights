@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Amazon shipments: FBA IDs open the shipment summary in Seller Central**
+  (`/fba/inbound-shipment/summary/<FBA ID>`, on the tab and the Overview panel; was the Send to
+  Amazon workflow page, which has no tracking), and the partnered-carrier link opens its
+  **Carrier updates** tab (`…/tracking`) with each box's tracking number.
+
 - **Amazon shipments: Amazon's partnered carrier is never "Missing tracking IDs".** With UPS
   booked through Amazon, Amazon keeps the tracking and the Fulfillment Inbound API gives none
   (`trackingDetails` is null; v0 getTransportDetails is retired): the chosen transportation

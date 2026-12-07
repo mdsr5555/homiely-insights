@@ -220,11 +220,11 @@ def shipment_issues(s, eta: date | None, today: date) -> list[Issue]:
     return sorted(issues, key=lambda i: i.severity)
 
 
-def seller_central_url(s) -> str:
+def seller_central_url(s, tab: str = "") -> str:
+    """The shipment's summary in Seller Central (Manage shipments → the shipment), or one of its
+    tabs: "tracking" is Carrier updates (each box's tracking number and its carrier's events)."""
     base = SELLER_CENTRAL.get(s.marketplace, SELLER_CENTRAL["UK"])
-    if s.plan_id:  # Send to Amazon workflow (2024-03-20 inbound plans)
-        return f"{base}/fba/sendtoamazon?wf={s.plan_id}"
-    return f"{base}/fba/inbound-queue/index.html"
+    return f"{base}/fba/inbound-shipment/summary/{s.fba_id}" + (f"/{tab}" if tab else "")
 
 
 def _links(session: Session, fba_ids: Sequence[str]) -> dict[str, tuple[str, str, date | None]]:
