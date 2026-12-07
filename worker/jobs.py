@@ -660,6 +660,34 @@ def refresh_amazon_shipments() -> int:
     return total
 
 
+def _sync_amazon_shipments() -> int:
+    """Shipments → Amazon shipments: every FBA inbound shipment of UK and FR (the sales
+    marketplaces), from the Fulfillment Inbound API (services/amazon_fba_shipments.py). A
+    marketplace that fails keeps what's stored; the job fails only if every one did."""
+    from app.services import amazon_fba_shipments
+
+    total, problems = 0, []
+    marketplaces = get_settings().sales_marketplace_list
+    for marketplace in marketplaces:
+        try:
+            with session_scope() as session:
+                known = amazon_fba_shipments.known(session, marketplace)
+            shipments = amazon_fba_shipments.fetch(marketplace, known)
+            with session_scope() as session:
+                total += amazon_fba_shipments.store(session, shipments)
+        except Exception as exc:
+            log.exception("Could not sync the Amazon shipments of %s", marketplace)
+            problems.append(f"{marketplace}: {exc}")
+    log.info("Amazon shipments: %s synced", total)
+    if problems and len(problems) == len(marketplaces):
+        raise RuntimeError("; ".join(problems))
+    return total
+
+
+def sync_amazon_shipments() -> bool:
+    return _run_job("sync_amazon_shipments", _sync_amazon_shipments)
+
+
 def sync_fba_shipments() -> bool:
     return _run_job("sync_fba_shipments", refresh_amazon_shipments)
 
@@ -679,6 +707,7 @@ JOBS: dict[str, Callable[[], bool]] = {
     "backfill_sales": backfill_sales,  # by hand: up to 5 years, about 1-2 hours
     "sync_inbound": sync_inbound,  # also runs after every sync_inventory
     "sync_fba_shipments": sync_fba_shipments,  # also runs after every sync_inventory
+    "sync_amazon_shipments": sync_amazon_shipments,  # twice a day and at start-up: Shipments → Amazon shipments
     "sync_returns": sync_returns,  # daily: the last 45 days of returns (UK and FR)
     "backfill_returns": backfill_returns,  # by hand: the last 12 months of returns (about an hour)
 }

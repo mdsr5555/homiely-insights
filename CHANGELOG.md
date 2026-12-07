@@ -9,6 +9,19 @@
   "Within 45 days of dispatch", and the supplier EXW agreement with free delivery to our
   forwarder "within 45 days of the goods being ready". A date entered on the order or shipment
   still wins. Tests whose fixed ETAs have now passed use a date in the future.
+- **Shipments: two tabs.** Overview is the Shipments page as before. **Amazon shipments** (new,
+  read-only) lists every FBA inbound shipment Amazon has for us, UK and France: FBA shipment ID
+  and name, marketplace, destination FC, status, created date, the delivery window chosen when
+  it was created, shipped / expected arrival / receiving dates, carrier and tracking numbers (PRO
+  and bill of lading for freight), cartons, units shipped vs received with each SKU, the issue
+  pills as on the Overview (Missing tracking, Not shipped, Discrepancy, Overdue, Stalled), and our
+  shipment (or DDP order) with that FBA ID. Filters: period (15 days to 6 months), status,
+  marketplace, issue; search as you type (FBA ID, name, SKU, tracking number); sorting; an ⓘ on
+  where it comes from, how often and what each pill means. Synced from the Fulfillment Inbound API
+  (2024-03-20; v0 for the units received per SKU, and for everything if 2024-03-20 fails) at
+  07:50 and 19:50 and at start-up, into its own tables (migration 0077); finished shipments
+  aren't asked about again. Amazon's API gives no shipped or receiving dates: they're the day a
+  sync first saw the status, or our own shipment's dates when it's linked.
 ## v0.8.1 (18 November 2026)
 
 - **eBay Monthly report: changes happen in place, nothing moves.** A product cost (typed, or one

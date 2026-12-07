@@ -14,6 +14,7 @@ from app.config import get_settings
 from app.db import get_engine
 from app.hr import routes as hr_routes
 from app.routes import (
+    amazon_shipments,
     access,
     coming_soon,
     doc_templates,
@@ -90,6 +91,7 @@ app.include_router(hr_routes.router)  # HR Management (app/hr), its own module
 app.include_router(users.router)
 app.include_router(access.router)
 app.include_router(notifications.router)
+app.include_router(amazon_shipments.router)  # /shipments/amazon, before /shipments/{id}
 app.include_router(shipments.router)
 app.include_router(returns.router)
 app.include_router(orders.router)

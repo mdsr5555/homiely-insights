@@ -1,0 +1,216 @@
+"""Shipments → Amazon shipments: the sync (Fulfillment Inbound 2024-03-20 with v0 items, mocked),
+what's stored, and the read-only tab's filters, search, sorting, issue pills and links."""
+from datetime import UTC, date, datetime, timedelta
+from html import unescape
+from types import SimpleNamespace
+
+from sqlalchemy import select
+
+from app.models import AmazonFbaShipment, AmazonFbaShipmentItem, SyncRun
+from app.services import amazon_fba_shipments as fba
+from app.services import amazon_inbound
+from app.services.sales import local_today
+from worker import jobs
+
+from .test_shipments import FBA_ID, big_order, create, legs_of
+
+UK = "A1F83G8C2ARO7P"
+FR = "A13V1IB3VIYZZH"
+
+
+def api(responses, asked=None):
+    asked = asked if asked is not None else []
+
+    class FakeApi:
+        def _request(self, path, params=None, add_marketplace=True):
+            asked.append((path, dict(params or {})))
+            found = responses.get(path, {})
+            if callable(found):
+                found = found(dict(params or {}))
+            return SimpleNamespace(payload=found, pagination=None)
+
+    return FakeApi()
+
+
+def plan_responses(now=None, status="SHIPPED", tracking=None, received=0):
+    now = now or datetime.now(UTC)
+    p = "/inbound/fba/2024-03-20/inboundPlans"
+    return {
+        p: lambda params: {"inboundPlans": [
+            {"inboundPlanId": "wf1", "marketplaceIds": [UK], "createdAt": (now - timedelta(days=5)).isoformat(),
+             "lastUpdatedAt": now.isoformat()}]} if params.get("status") == "ACTIVE" else {"inboundPlans": []},
+        f"{p}/wf1": {"shipments": [{"shipmentId": "sh1", "status": status}]},
+        f"{p}/wf1/shipments/sh1": {
+            "shipmentConfirmationId": FBA_ID, "name": "Bread baskets (05/12)", "status": status,
+            "destination": {"warehouseId": "BHX4"}, "selectedTransportationOptionId": "to1",
+            "selectedDeliveryWindow": {"startDate": "2026-12-10T00:00:00Z", "endDate": "2026-12-17T00:00:00Z"},
+            "trackingDetails": tracking if tracking is not None else {"spdTrackingDetail": {"spdTrackingItems": [
+                {"boxId": "b1", "trackingId": "1Z999AA10123456784"}, {"boxId": "b2", "trackingId": "1Z999AA10123456785"}]}}},
+        f"{p}/wf1/shipments/sh1/boxes": {"boxes": [{"boxId": "b1", "quantity": 1}, {"boxId": "b2", "quantity": 1}]},
+        f"{p}/wf1/transportationOptions": {"transportationOptions": [
+            {"transportationOptionId": "to0", "carrier": {"name": "DHL"}},
+            {"transportationOptionId": "to1", "carrier": {"name": "UPS", "alphaCode": "UPSN"}}]},
+        f"/fba/inbound/v0/shipments/{FBA_ID}/items": {"ItemData": [
+            {"SellerSKU": "BPB-2P-O", "FulfillmentNetworkSKU": "X0BPB2PO01", "QuantityShipped": 40, "QuantityReceived": received},
+            {"SellerSKU": "BPB-4P-OO", "FulfillmentNetworkSKU": "X0BPB4PO01", "QuantityShipped": 20, "QuantityReceived": 0}]},
+    }
+
+
+def no_sleep(monkeypatch):
+    monkeypatch.setattr(fba.time, "sleep", lambda s: None)
+    monkeypatch.setattr(amazon_inbound.time, "sleep", lambda s: None)
+
+
+def test_the_sync_reads_2024_03_20_and_v0_items_and_stores_everything(monkeypatch, db):
+    no_sleep(monkeypatch)
+    asked = []
+    monkeypatch.setattr(amazon_inbound, "_client", lambda marketplace: api(plan_responses(), asked))
+    shipments = fba.fetch("UK")
+    assert len(shipments) == 1
+    s = shipments[0]
+    assert (s.fba_id, s.name, s.fc_code, s.status, s.carrier, s.cartons) == (FBA_ID, "Bread baskets (05/12)", "BHX4", "SHIPPED", "UPS", 2)
+    assert (s.window_start, s.window_end) == (date(2026, 12, 10), date(2026, 12, 17))
+    assert s.tracking_numbers == ["1Z999AA10123456784", "1Z999AA10123456785"] and s.has_tracking is True
+    assert (s.units_shipped, s.units_received) == (60, 0)
+    assert asked[0][0] == "/inbound/fba/2024-03-20/inboundPlans" and asked[0][1]["status"] == "ACTIVE"
+    assert any(path.endswith(f"/fba/inbound/v0/shipments/{FBA_ID}/items") for path, _ in asked)  # v0 only for the items
+    fba.store(db, shipments)
+    db.commit()
+    row = db.get(AmazonFbaShipment, FBA_ID)
+    assert (row.marketplace, row.status, row.carrier, row.cartons, row.units_shipped) == ("UK", "SHIPPED", "UPS", 2, 60)
+    assert row.created_at is not None and row.shipped_on == local_today()  # seen on its way for the first time today
+    assert [(i.seller_sku, i.quantity_shipped) for i in row.items] == [("BPB-2P-O", 40), ("BPB-4P-OO", 20)]
+
+
+def test_freight_keeps_its_pro_and_bol_and_missing_tracking_is_flagged(monkeypatch, db):
+    no_sleep(monkeypatch)
+    freight = {"ltlTrackingDetail": {"billOfLadingNumber": "BOL123", "freightBillNumber": ["PRO9", ""]}}
+    monkeypatch.setattr(amazon_inbound, "_client", lambda marketplace: api(plan_responses(tracking=freight)))
+    s = fba.fetch("UK")[0]
+    assert (s.tracking_kind, s.pro_number, s.bol_number, s.has_tracking) == ("ltl", "PRO9", "BOL123", True)
+    monkeypatch.setattr(amazon_inbound, "_client", lambda marketplace: api(plan_responses(tracking={})))
+    fba.store(db, fba.fetch("UK"))
+    db.commit()
+    found = fba.rows(db, local_today())
+    assert [i.label for i in found[0].issues] == ["Missing tracking IDs"]
+
+
+def test_finished_and_unchanged_shipments_arent_fetched_again(monkeypatch, db):
+    no_sleep(monkeypatch)
+    now = datetime.now(UTC)
+    monkeypatch.setattr(amazon_inbound, "_client", lambda marketplace: api(plan_responses(now=now, status="CLOSED", received=40)))
+    fba.store(db, fba.fetch("UK"))
+    db.commit()
+    asked = []
+    monkeypatch.setattr(amazon_inbound, "_client", lambda marketplace: api(plan_responses(now=now, status="CLOSED", received=40), asked))
+    assert fba.fetch("UK", fba.known(db, "UK")) == []
+    assert not any("/items" in path or "/boxes" in path for path, _ in asked)  # nothing more asked about it
+
+
+def test_v0_when_2024_03_20_fails(monkeypatch, db):
+    no_sleep(monkeypatch)
+    responses = plan_responses()
+    responses["/fba/inbound/v0/shipments"] = {"ShipmentData": [{"ShipmentId": FBA_ID, "ShipmentStatus": "RECEIVING", "ShipmentName": "Old"}]}
+    monkeypatch.setattr(amazon_inbound, "_client", lambda marketplace: api(responses))
+
+    def refuse(*args, **kwargs):
+        raise RuntimeError("403")
+
+    monkeypatch.setattr(fba, "_fetch_2024", refuse)
+    s = fba.fetch("UK")[0]
+    assert (s.fba_id, s.status, s.source, s.units_shipped) == (FBA_ID, "RECEIVING", "v0", 60)
+
+
+def test_the_job_syncs_uk_and_fr_and_a_failing_marketplace_keeps_its_rows(monkeypatch, db):
+    no_sleep(monkeypatch)
+    calls = []
+
+    def fetch(marketplace, known=None, **kwargs):
+        calls.append(marketplace)
+        if marketplace == "FR":
+            raise RuntimeError("403 Unauthorized")
+        return [fba.Fetched(fba_id=FBA_ID, marketplace="UK", status="SHIPPED", items=[("BPB-2P-O", None, 10, 0)])]
+
+    monkeypatch.setattr(fba, "fetch", fetch)
+    monkeypatch.setattr(jobs, "get_settings", lambda: SimpleNamespace(sales_marketplace_list=("UK", "FR")))
+    assert jobs.sync_amazon_shipments()  # FR failed, UK synced: the job still succeeds
+    assert calls == ["UK", "FR"]
+    db.expire_all()
+    assert db.get(AmazonFbaShipment, FBA_ID).units_shipped == 10
+    assert db.scalar(select(SyncRun).where(SyncRun.job == "sync_amazon_shipments")).status == "success"
+
+
+def test_the_schedule_runs_it_twice_a_day_and_at_start_up():
+    from worker import main
+    added = []
+
+    class Scheduler:
+        def add_job(self, fn, trigger, **kwargs):
+            added.append((kwargs.get("id"), trigger, kwargs))
+
+    ids = main.add_jobs(Scheduler(), SimpleNamespace(syncs_scheduled=True), datetime.now(UTC))
+    job = next(kwargs for id_, _, kwargs in added if id_ == "sync_amazon_shipments")
+    assert "sync_amazon_shipments" in ids and job["hour"] == "7,19" and job["next_run_time"] is not None
+
+
+def shipment(db, fba_id, *, status="SHIPPED", marketplace="UK", created_days=3, shipped=60, received=0, name="", tracking="1Z1",
+             skus=("BPB-2P-O",), window_end=None, kind="spd", has_tracking=True):
+    now = datetime.now(UTC)
+    row = AmazonFbaShipment(fba_id=fba_id, marketplace=marketplace, name=name, status=status, source="2024-03-20",
+                            created_at=now - timedelta(days=created_days), first_seen_at=now, synced_at=now,
+                            units_shipped=shipped, units_received=received, tracking_numbers=tracking, tracking_kind=kind,
+                            has_tracking=has_tracking, window_end=window_end, updated_at=now - timedelta(days=created_days))
+    row.items = [AmazonFbaShipmentItem(seller_sku=sku, quantity_shipped=shipped, quantity_received=received) for sku in skus]
+    db.add(row)
+    return row
+
+
+def test_the_tab_filters_searches_and_sorts(logged_in, db):
+    today = local_today()
+    shipment(db, "FBA100000001", name="Baskets", created_days=3)
+    shipment(db, "FBA100000002", marketplace="FR", name="Rugs FR", created_days=10, skus=("RUG-FF-GR-L",), tracking="TRK-FR-9")
+    shipment(db, "FBA100000003", status="WORKING", name="Still working", created_days=40, tracking=None, has_tracking=False)
+    shipment(db, "FBA100000004", status="CLOSED", name="Short", created_days=100, shipped=50, received=45)
+    shipment(db, "FBA100000005", status="CLOSED", name="Too old", created_days=200)
+    db.commit()
+    ids = lambda **f: [r.shipment.fba_id for r in fba.rows(db, today, **f)]  # noqa: E731
+    assert ids() == ["FBA100000001", "FBA100000002"]  # last 30 days, newest first
+    assert ids(period="6m") == ["FBA100000001", "FBA100000002", "FBA100000003", "FBA100000004"]
+    assert ids(period="6m", sort="oldest")[0] == "FBA100000004"
+    assert ids(period="6m", marketplace="FR") == ["FBA100000002"]
+    assert ids(period="6m", status="WORKING") == ["FBA100000003"]
+    assert ids(period="6m", issue="Discrepancy") == ["FBA100000004"]
+    assert ids(period="6m", issue="Not shipped") == ["FBA100000003"]
+    assert ids(period="6m", q="rug-ff") == ["FBA100000002"]  # by SKU
+    assert ids(period="6m", q="trk-fr") == ["FBA100000002"]  # by tracking number
+    assert ids(period="6m", q="fba100000004") == ["FBA100000004"]  # by FBA ID
+    assert ids(period="6m", q="baskets") == ["FBA100000001"]  # by name
+    assert ids(period="6m", sort="issues")[0] in ("FBA100000003", "FBA100000004")  # red issues first
+
+    page = unescape(logged_in.get("/shipments/amazon", params={"period": "6m"}).text)
+    assert 'data-tab="amazon"' in page and 'data-current data-tab="amazon"' in page
+    row = page.split('data-amazon-shipment="FBA100000004"')[1].split("</tr>")[0]
+    assert "Discrepancy" in row and "50 / 45" in row and "Closed" in row
+    assert "Not shipped" in page.split('data-amazon-shipment="FBA100000003"')[1].split("</tr>")[0]
+    assert "4 shipments" in page and "About Amazon shipments" in page and "twice a day" in page
+    assert "<form" not in page.split("<div data-results>")[1].split('data-amazon-shipments-scroll')[0]  # read-only
+    assert 'name="q"' in page and "data-auto-filters" in page  # filters as you type
+    searched = unescape(logged_in.get("/shipments/amazon", params={"period": "6m", "q": "RUG"}).text)
+    assert "FBA100000002" in searched and "FBA100000001" not in searched
+    assert "Shipments views" in unescape(logged_in.get("/shipments").text)  # the Overview tab has the tabs too
+
+
+def test_overdue_uses_our_eta_and_links_our_shipment(logged_in, db):
+    order, orange, _ = big_order(db)
+    shipment_id = create(logged_in, order, {orange: 60})
+    leg = legs_of(db, shipment_id)[0]
+    leg.eta = local_today() - timedelta(days=5)
+    shipment(db, FBA_ID, status="IN_TRANSIT", window_end=local_today() + timedelta(days=10))
+    db.commit()
+    row = fba.rows(db, local_today())[0]
+    assert row.eta == leg.eta  # ours wins over Amazon's window
+    assert [i.label for i in row.issues] == ["Overdue"] and row.linked_number == "SH-2026-001"
+    page = unescape(logged_in.get("/shipments/amazon").text)
+    assert f'href="/shipments/{shipment_id}#leg-{leg.id}"' in page and "SH-2026-001" in page
+
+

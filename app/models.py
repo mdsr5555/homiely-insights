@@ -1654,6 +1654,62 @@ class AmazonInboundShipment(Base):
     checked_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
 
 
+class AmazonFbaShipment(Base):
+    """Shipments → Amazon shipments: one FBA inbound shipment, as Amazon has it (UK and FR),
+    synced from the Fulfillment Inbound API twice a day (services/amazon_fba_shipments.py).
+    Read-only in the app. Shipped / receiving / closed dates are the day a sync first saw Amazon's
+    status reach that stage (Amazon's API gives no such dates); blank when a shipment was already
+    past it on the first sync."""
+
+    __tablename__ = "amazon_fba_shipments"
+
+    fba_id: Mapped[str] = mapped_column(String(20), primary_key=True)
+    marketplace: Mapped[str] = mapped_column(String(2), index=True)
+    name: Mapped[str | None] = mapped_column(String(300))
+    fc_code: Mapped[str | None] = mapped_column(String(10))
+    status: Mapped[str | None] = mapped_column(String(30), index=True)
+    created_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))  # the inbound plan's
+    window_start: Mapped[dt.date | None] = mapped_column(Date)  # delivery window chosen when it was created
+    window_end: Mapped[dt.date | None] = mapped_column(Date)
+    shipped_on: Mapped[dt.date | None] = mapped_column(Date)
+    receiving_on: Mapped[dt.date | None] = mapped_column(Date)
+    closed_on: Mapped[dt.date | None] = mapped_column(Date)
+    carrier: Mapped[str | None] = mapped_column(String(120))
+    tracking_kind: Mapped[str | None] = mapped_column(String(10))  # "spd" small parcel, "ltl" freight
+    has_tracking: Mapped[bool | None] = mapped_column(Boolean)
+    tracking_numbers: Mapped[str | None] = mapped_column(Text)  # one per line
+    pro_number: Mapped[str | None] = mapped_column(String(120))
+    bol_number: Mapped[str | None] = mapped_column(String(120))
+    cartons: Mapped[int | None] = mapped_column(Integer)
+    units_shipped: Mapped[int | None] = mapped_column(Integer)
+    units_received: Mapped[int | None] = mapped_column(Integer)
+    plan_id: Mapped[str | None] = mapped_column(String(80))
+    api_shipment_id: Mapped[str | None] = mapped_column(String(80))
+    source: Mapped[str] = mapped_column(String(12))  # "2024-03-20" or "v0"
+    updated_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))  # Amazon's last change
+    first_seen_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
+    synced_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
+    items: Mapped[list["AmazonFbaShipmentItem"]] = relationship(
+        cascade="all, delete-orphan", order_by="AmazonFbaShipmentItem.seller_sku", lazy="selectin")
+
+    @property
+    def tracking_list(self) -> list[str]:
+        return [t for t in (self.tracking_numbers or "").splitlines() if t.strip()]
+
+
+class AmazonFbaShipmentItem(Base):
+    """One SKU on an Amazon FBA shipment: units shipped and received (v0 shipment items)."""
+
+    __tablename__ = "amazon_fba_shipment_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fba_id: Mapped[str] = mapped_column(ForeignKey("amazon_fba_shipments.fba_id", ondelete="CASCADE"), index=True)
+    seller_sku: Mapped[str] = mapped_column(String(100))
+    fnsku: Mapped[str | None] = mapped_column(String(20))
+    quantity_shipped: Mapped[int] = mapped_column(Integer, default=0)
+    quantity_received: Mapped[int] = mapped_column(Integer, default=0)
+
+
 RETURN_CHANNELS = ("fba", "fbm")
 
 

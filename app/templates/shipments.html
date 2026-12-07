@@ -13,6 +13,7 @@
   </a>
   {% endif %}
 </div>
+{% set tab = 'overview' %}{% include "_shipments_tabs.html" %}
 
 {# Works without JavaScript (press Enter); with htmx the list updates as you type. #}
 <form method="get" action="/shipments" role="search" class="flex flex-wrap items-center gap-2 mb-3"
