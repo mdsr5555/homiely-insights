@@ -123,3 +123,14 @@ def test_manual_amazon_syncs_are_for_copies_without_schedules(monkeypatch, logge
     response = logged_in.post("/settings/manual-syncs/sync_sales", follow_redirects=True)
     assert "on its schedule" in response.text and db.scalar(select(func.count()).select_from(ManualSync)) == 0
     assert 'action="/settings/manual-syncs/' not in logged_in.get("/settings").text
+
+
+def test_dev_can_sync_amazon_shipments_and_settlements_with_a_button(logged_in, db, monkeypatch):
+    from app.config import get_settings
+    from app.services import manual_sync
+    from worker import manual_jobs
+    assert {"sync_amazon_shipments", "sync_settlements"} <= set(manual_sync.AMAZON_JOBS) <= set(manual_jobs._jobs())
+    assert "Sync Amazon shipments now" not in logged_in.get("/shipments/amazon").text  # production: on its schedule
+    monkeypatch.setattr(get_settings(), "app_env", "dev")
+    page = logged_in.get("/shipments/amazon").text
+    assert 'action="/settings/manual-syncs/sync_amazon_shipments"' in page and "only syncs when asked" in page

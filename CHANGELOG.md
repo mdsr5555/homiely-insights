@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Amazon Profit & Loss, tidied:** the revenue → net profit waterfall is gone (the trend chart
+  now spans the page); the Profit & Loss tab uses the full screen width. **One payout** chooses
+  any of the last 26 settlements or the current period (not paid out yet), and says when no money
+  lines are held for those dates instead of showing only 0.00. The **Unit cost** pop-up lists the
+  last 5 landed costs of stock sent to Private UK or Amazon UK (UK) or Amazon FR (France), each
+  tagged with its destination.
+- **Dev: sync buttons for Amazon settlements and Amazon shipments** (Settings → Sync, and on
+  Shipments → Amazon shipments), since dev syncs only when asked.
+
 - **Delivery time: 45 days by default** (one setting, `dates.DEFAULT_DELIVERY_DAYS`). A new
   shipment's ETA, and a DDP order's, is dispatch (or today) + 45 days until changed (was 60).
   Where no delivery date is entered, the agreements say so instead of waiting for one: the

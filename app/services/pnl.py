@@ -890,33 +890,57 @@ class ModeCheck:
     against Amazon's payout."""
     mode: str
     lines: list[tuple[str, Decimal]]
-    payout: Decimal
+    payout: Decimal | None  # None: the current period, not paid out yet
+    money_lines: int = 0  # how many of our money lines are in its window (0: none synced for those dates)
 
     @property
     def total(self) -> Decimal:
         return sum((amount for _, amount in self.lines), ZERO)
 
     @property
-    def difference(self) -> Decimal:
-        return self.payout - self.total
+    def difference(self) -> Decimal | None:
+        return None if self.payout is None else self.payout - self.total
 
     @property
     def matched(self) -> bool:
-        return abs(self.difference) <= Decimal("0.05")
+        return self.difference is not None and abs(self.difference) <= Decimal("0.05")
 
 
 def settlement_modes(db: Session, settlement: AmazonSettlement, company: CompanyProfile | None = None) -> dict[str, ModeCheck]:
     """A settlement reconciled including and excluding VAT: the same money lines (posted in its
     window, in its currency), shown the way each mode of the report shows them, with the VAT
     taken out as its own lines, so both add up to the same payout."""
+    reserves = sum((Decimal(line.amount) for line in settlement.lines if line.is_reserve), ZERO)
+    return window_modes(db, settlement.marketplace or "UK", settlement.currency, settlement.start_at, settlement.end_at,
+                        Decimal(settlement.total_amount), reserves, company)
+
+
+def current_period(db: Session, marketplace: str, now: datetime | None = None) -> tuple[datetime, datetime, str] | None:
+    """The settlement period still open (Amazon pays it out at its end): from the end of the
+    account's last settlement to now, (start, now, currency). None before any settlement."""
+    now = now or datetime.now(UTC)
+    last = db.scalar(select(AmazonSettlement).where(AmazonSettlement.marketplace == marketplace)
+                     .order_by(AmazonSettlement.end_at.desc()).limit(1))
+    if last is None:
+        return None
+    end_at = last.end_at if last.end_at.tzinfo else last.end_at.replace(tzinfo=UTC)
+    return end_at, now, last.currency
+
+
+def window_modes(db: Session, marketplace: str, currency: str, start_at: datetime, end_at: datetime, payout: Decimal | None,
+                 reserves: Decimal = ZERO, company: CompanyProfile | None = None) -> dict[str, ModeCheck]:
+    """Our money lines posted in [start_at, end_at) in `currency`, as both VAT modes show them
+    (a settlement's window, or the current period's with no payout yet)."""
     company = company if company is not None else db.get(CompanyProfile, 1)
-    rules = vat_rules(company, settlement.marketplace or "UK")
+    rules = vat_rules(company, marketplace)
     E = AmazonFinancialEvent
     sums: dict[str, Decimal] = defaultdict(lambda: ZERO)
-    for category, event_type, charge_type, amount in db.execute(
-            select(E.category, E.event_type, E.charge_type, func.sum(E.amount)).where(
-                E.currency == settlement.currency, E.posted_at >= settlement.start_at, E.posted_at < settlement.end_at)
+    lines = 0
+    for category, event_type, charge_type, amount, n in db.execute(
+            select(E.category, E.event_type, E.charge_type, func.sum(E.amount), func.count(E.id)).where(
+                E.currency == currency, E.marketplace == marketplace, E.posted_at >= start_at, E.posted_at < end_at)
             .group_by(E.category, E.event_type, E.charge_type)):
+        lines += n
         amount = Decimal(amount or 0)
         if category in REVENUE:
             sums["revenue"] += amount
@@ -934,21 +958,19 @@ def settlement_modes(db: Session, settlement: AmazonSettlement, company: Company
             sums["tax"] += amount
         else:
             sums["fees"] += amount
-    reserves = sum((Decimal(line.amount) for line in settlement.lines if line.is_reserve), ZERO)
-    payout = Decimal(settlement.total_amount)
     fees_ex = _cents(sums["fees"] / rules.fee_factor) if rules.fees else sums["fees"]
     incl = ModeCheck("incl", [
         ("Revenue including VAT (sales, shipping, gift wrap, promotions)", sums["revenue"] + sums["sales_vat"]),
         ("Refunds including VAT", sums["refunds"] + sums["refund_vat"]),
         ("Amazon fees", sums["fees"]), ("Reimbursements", sums["reimbursements"]), ("Ads, including VAT", sums["ads"] + sums["ads_vat"]),
-        ("Other taxes Amazon posted", sums["tax"]), ("Reserve held / released", reserves)], payout)
+        ("Other taxes Amazon posted", sums["tax"]), ("Reserve held / released", reserves)], payout, lines)
     excl = ModeCheck("excl", [
         ("Revenue excluding VAT (as Amazon posts it)", sums["revenue"]),
-        ("VAT on sales (Tax lines" + (", less the VAT Amazon withheld" if rules.marketplace == "FR" else "") + ")", sums["sales_vat"]),
+        ("VAT on sales (Tax lines" + (", less the VAT Amazon withheld" if marketplace == "FR" else "") + ")", sums["sales_vat"]),
         ("Refunds excluding VAT", sums["refunds"]), ("VAT on refunds", sums["refund_vat"]),
         ("Amazon fees excluding VAT", fees_ex), ("VAT on fees", sums["fees"] - fees_ex),
         ("Reimbursements", sums["reimbursements"]), ("Ads excluding VAT", sums["ads"]), ("VAT on ads", sums["ads_vat"]),
-        ("Other taxes Amazon posted", sums["tax"]), ("Reserve held / released", reserves)], payout)
+        ("Other taxes Amazon posted", sums["tax"]), ("Reserve held / released", reserves)], payout, lines)
     return {"incl": incl, "excl": excl}
 
 

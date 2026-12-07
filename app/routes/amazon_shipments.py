@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
 from app.auth import require
+from app.config import get_settings
 from app.db import get_db
 from app.services import amazon_fba_shipments as fba
 from app.services.sales import local_today
@@ -27,7 +28,7 @@ def amazon_shipments_page(request: Request, period: str = fba.DEFAULT_PERIOD, st
     return templates.TemplateResponse(request, "shipments_amazon.html", {
         "tab": "amazon", "rows": found, "periods": fba.PERIODS, "period": period, "statuses": statuses, "status": status,
         "marketplace": marketplace, "issues": fba.ISSUES, "issue": issue, "q": q, "sorts": fba.SORTS, "sort": sort,
-        "last_synced": fba.last_synced(db), "sync_times": fba.SYNC_TIMES,
+        "last_synced": fba.last_synced(db), "sync_times": fba.SYNC_TIMES, "manual_sync": not get_settings().syncs_scheduled,
         "units": (sum(r.shipment.units_shipped or 0 for r in found), sum(r.shipment.units_received or 0 for r in found)),
         "with_issues": sum(1 for r in found if r.issues),
     })

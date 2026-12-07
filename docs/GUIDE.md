@@ -851,26 +851,31 @@ and the address remembers it (exports follow it). How each kind of money is trea
 in "VAT in Amazon Profit & Loss".
 
 **Account-level costs** (subscription, storage without SKU detail, the storage costs entered by
-hand, other costs not tied to a SKU) are one line in the table, the totals and the waterfall.
+hand, other costs not tied to a SKU) are one line in the table and the totals.
 They're never shared out across SKUs.
 
 The page shows:
 - nine large KPI cards (revenue, units, Amazon fees, refunds, ad spend, COGS, net profit, margin,
   ROI), each with an ⓘ and the change;
-- a waterfall (revenue → net profit) and a revenue and profit trend, loaded just after the page
-  (so the page never waits for them), axes from 0, redrawn when the VAT switch changes;
-- the table by master product: it fits the screen and scrolls inside its own box, its header
+- a revenue and profit trend across the page's width, loaded just after the page (so the page
+  never waits for it), axes from 0, redrawn when the VAT switch changes (the revenue → net profit
+  waterfall was removed);
+- the table by master product: the page uses the whole screen width on this tab; the table and scrolls inside its own box, its header
   row and product column stay put, every heading has an ⓘ. **Live search** (SKU, name or
   product group), **sorting** by product group, name, revenue, units, profit or ROI both ways
   (click a heading, or the Sort list), 50 products a page, and slim summary boxes above it for
   the products matching the search (all pages): products, units, revenue, net profit, margin, ROI.
   Account-level costs and the total are at the bottom;
 - **Unit cost**: click it for the product's last 5 landed costs (Products → Product cost), in
-  the VAT mode shown. Super admins can choose one or type one: it's saved in Reports → Product
+  the VAT mode shown, newest first, each with a small tag for where that stock went. Amazon UK
+  shows stock sent to **Private UK** or **Amazon UK**; Amazon France shows **Amazon FR** only. Super admins can choose one or type one: it's saved in Reports → Product
   costs from the period's first day (a typed amount including VAT is stored without the VAT
   of the product's latest order);
 - a breakdown by type: open a line for how its VAT is treated and its charge types;
-- the settlement reconciliation, and the latest settlement in the VAT mode shown;
+- the settlement reconciliation, and **One payout**: choose any of the last 26 settlements of the
+  account (dates, amount paid) or the **current period** (from the last settlement's end until
+  now, "Not paid out yet"), shown in both VAT modes. When we hold no money lines for those dates
+  (dev before its finances are synced, for example) it says so instead of showing only 0.00;
 - CSV or Excel exports of what's on screen.
 
 The figures for each filter combination are kept for 10 minutes, or until the data changes (new

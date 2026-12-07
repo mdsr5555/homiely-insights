@@ -419,7 +419,7 @@ def test_dashboard_filters_table_and_banners(logged_in, db, shop):
     assert "OVAL" in page and "data-account-level" in page and "£252.00" in page
     # The account-level costs (the ads are shared out over the SKUs by revenue): −£30 as posted, −£25 without UK VAT.
     assert 'Account-level costs: <span data-i="−£30.00" data-e="−£25.00">−£30.00</span>' in page
-    assert "pnl-waterfall" in page and "pnl-trend" in page and "data-how" in page
+    assert "pnl-trend" in page and "data-how" in page and "pnl-waterfall" not in page  # the waterfall chart is gone
     # One SKU chosen.
     one = logged_in.get(f"/reports/amazon/profit-loss?{q}&sku=m{shop['round'].id}").text
     table = one.split("data-pnl-table")[1].split("</tbody>")[0]
@@ -721,3 +721,37 @@ def test_a_settlement_belongs_to_the_marketplace_its_lines_name_not_its_currency
     # France's latest settlement for the checks: the one with orders in it, before a fees-only one.
     latest = pnl.last_settlements(db, "FR", 2, now=datetime(2026, 12, 7, tzinfo=UTC))
     assert [s.settlement_id for s in latest] == ["702", "703"]
+
+
+def test_the_cost_popup_lists_the_accounts_own_destinations_each_tagged(db, monkeypatch):
+    """Amazon UK: the last 5 landed costs of stock sent to Private UK or Amazon UK; Amazon France:
+    Amazon FR's only."""
+    from app.routes import reports as routes
+    from app.services import ebay_reports
+    entries = [ebay_reports.CostEntry(f"landed:{n}", date(2026, 9, n), D(n), D(n) * D("1.2"), f"source {n}", destination=where)
+               for n, where in enumerate(["private_uk", "amazon_uk", "amazon_fr", "private_uk", "amazon_uk", "amazon_fr", "amazon_uk",
+                                          "private_uk"], start=1)]
+    monkeypatch.setattr(ebay_reports, "all_landed_entries", lambda db: {7: entries})
+    uk = routes.cost_prices(db, {7}, "UK")[7]
+    assert [p["key"] for p in uk] == ["landed:8", "landed:7", "landed:5", "landed:4", "landed:2"]  # newest first, no FR
+    assert {p["where"] for p in uk} == {"Private UK", "Amazon UK"} and uk[0]["destination"] == "private_uk"
+    fr = routes.cost_prices(db, {7}, "FR")[7]
+    assert [p["key"] for p in fr] == ["landed:6", "landed:3"] and {p["where"] for p in fr} == {"Amazon FR"}
+
+
+def test_payouts_panel_any_settlement_or_the_current_period(logged_in, db, shop):
+    q = "period=custom&start=01/09/2026&end=30/09/2026"
+    for sid, start, end, total in (("801", datetime(2026, 9, 1, tzinfo=UTC), datetime(2026, 9, 15, tzinfo=UTC), "95.00"),
+                                   ("802", datetime(2026, 9, 15, tzinfo=UTC), datetime(2026, 9, 29, tzinfo=UTC), "40.00")):
+        db.add(AmazonSettlement(settlement_id=sid, marketplace="UK", currency="GBP", total_amount=D(total), start_at=start, end_at=end))
+    db.commit()
+    page = logged_in.get(f"/reports/amazon/profit-loss?{q}").text
+    panel = page.split("data-settlement-modes")[1].split("</section>")[0]
+    assert '<option value="current"' in panel and '<option value="802" selected' in panel and '<option value="801"' in panel
+    older = logged_in.get(f"/reports/amazon/profit-loss?{q}&settlement=801").text.split("data-settlement-modes")[1]
+    assert '<option value="801" selected' in older and "95.00" in older
+    now = logged_in.get(f"/reports/amazon/profit-loss?{q}&settlement=current").text.split("data-settlement-modes")[1]
+    assert '<option value="current" selected' in now and "Not paid out yet" in now
+    assert "data-no-money-lines" in now  # nothing posted since 29/09 here: said so, not just 0.00
+    start, _, currency = pnl.current_period(db, "UK")
+    assert start == datetime(2026, 9, 29, tzinfo=UTC) and currency == "GBP"

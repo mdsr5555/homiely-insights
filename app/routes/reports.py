@@ -13,7 +13,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import require
+from app.config import get_settings
 from app.db import get_db
+from app.amazon_finance_models import AmazonSettlement
 from app.models import CompanyProfile, ProductVariant, StorageCost, User
 from app.services import dates, pnl, product_costs
 from app.services.sales import local_today
@@ -144,21 +146,28 @@ def chart_data(report: pnl.Report) -> dict:
             "trend": [[label, float(revenue), float(net)] for label, revenue, net in report.trend], "unit": report.trend_unit}
 
 
+# The cost pop-up's landed costs: Amazon UK's report, stock landed at Private UK or Amazon UK;
+# Amazon France's, at Amazon FR only.
+POPUP_DESTINATIONS = {"UK": ("private_uk", "amazon_uk"), "FR": ("amazon_fr",)}
+
+
 def cost_prices(db: Session, variant_ids: set[int], marketplace: str) -> dict[int, list[dict]]:
-    """The cost pop-up: each product's last 5 landed costs (Products → Product cost), the
-    marketplace's own destination first, newest first, excl. and incl. VAT."""
+    """The cost pop-up: each product's last 5 landed costs (Products → Product cost) for the
+    account's destinations (POPUP_DESTINATIONS), newest first, excl. and incl. VAT, each tagged
+    with where its stock went."""
     from app.services import ebay_reports
-    from app.services.pnl_costs import MARKETPLACE_DESTINATION
     if not variant_ids:
         return {}
     everything = ebay_reports.all_landed_entries(db)
-    destination = MARKETPLACE_DESTINATION.get(marketplace)
+    wanted = POPUP_DESTINATIONS.get(marketplace, ("private_uk", "amazon_uk"))
     found = {}
     for variant_id in variant_ids:
-        entries = sorted(everything.get(variant_id, []), key=lambda e: (e.destination == destination, e.day, e.key), reverse=True)[:5]
+        entries = sorted((e for e in everything.get(variant_id, []) if e.destination in wanted), key=lambda e: (e.day, e.key),
+                         reverse=True)[:5]
         found[variant_id] = [{"key": e.key, "when": e.when, "ex": f"{e.ex:.2f}", "inc": f"{e.inc:.2f}", "source": e.source,
                               "status": "arrived" if e.arrived else (e.status or "on its way"),
-                              "where": ebay_reports.DESTINATION_NAMES.get(e.destination, e.destination)} for e in entries]
+                              "where": ebay_reports.DESTINATION_NAMES.get(e.destination, e.destination), "destination": e.destination}
+                             for e in entries]
     return found
 
 
@@ -175,7 +184,17 @@ def amazon_tab(tab: str, request: Request, db: Session = Depends(get_db)):
     both, comparison, comparison_range, options = _reports(db, filters)
     report = both[filters.vat]
     company = db.get(CompanyProfile, 1)
-    latest = pnl.last_settlements(db, filters.marketplace, 1)
+    # The payouts panel: a settlement chosen from the account's (default: the latest with orders),
+    # or the current period that Amazon hasn't paid out yet.
+    choices = list(db.scalars(select(AmazonSettlement).where(AmazonSettlement.marketplace == filters.marketplace)
+                              .order_by(AmazonSettlement.end_at.desc()).limit(26)))
+    asked = request.query_params.get("settlement", "")
+    current = pnl.current_period(db, filters.marketplace)
+    if asked == "current" and current:
+        latest, chosen_modes = [], pnl.window_modes(db, filters.marketplace, current[2], current[0], current[1], None)
+    else:
+        latest = [c for c in choices if c.settlement_id == asked] or pnl.last_settlements(db, filters.marketplace, 1)
+        chosen_modes = pnl.settlement_modes(db, latest[0], company) if latest else None
     variant_ids = {r.variant_id for r in both["incl"].rows if r.variant_id}
     sort = request.query_params.get("sort") if request.query_params.get("sort") in SORTS else "revenue-desc"
     context.update({
@@ -185,8 +204,10 @@ def amazon_tab(tab: str, request: Request, db: Session = Depends(get_db)):
         "account_costs": {m: sum(pnl.account_level(both[m]), Decimal("0")) for m in ("incl", "excl")}, "accounts": pnl.ACCOUNTS,
         "currency": filters.currency, "currency_symbol": filters.symbol,
         "reconciliation": pnl.reconcile(db, filters.start, filters.end, filters.marketplace),
-        "settlement": latest[0] if latest else None,
-        "settlement_modes": pnl.settlement_modes(db, latest[0], company) if latest else None,
+        "settlement": latest[0] if latest else None, "settlement_choices": choices, "current_period": current,
+        "syncs_scheduled": get_settings().syncs_scheduled,
+        "settlement_asked": "current" if asked == "current" and current else (latest[0].settlement_id if latest else ""),
+        "settlement_modes": chosen_modes,
         "last_synced": pnl.last_synced(db), "v": values, "errors": errors, "periods": pnl.PERIODS,
         "options": [r for r in options if r.key != pnl.UNALLOCATED], "query": query_string(values),
         "query_string": query_string, "vat_registered": company.vat_registered if company else True,
@@ -199,7 +220,6 @@ def amazon_tab(tab: str, request: Request, db: Session = Depends(get_db)):
 
 def advertising(request: Request, db: Session, context: dict):
     """Amazon reports → Advertising: the Amazon Ads connection, its profiles, and the figures."""
-    from app.config import get_settings
     from app.services import amazon_ads, manual_sync
     filters, values, errors = read_filters(request)
     summary = amazon_ads.summary(db, filters.marketplace, filters.start, filters.end) if amazon_ads.connected(db) else None

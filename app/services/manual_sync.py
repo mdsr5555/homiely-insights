@@ -18,7 +18,9 @@ from app.ebay_models import EbaySyncRun
 from app.models import ManualSync, SyncRun, User
 
 AMAZON_JOBS = {"sync_inventory": "Amazon inventory", "sync_sales": "Amazon sales", "sync_listings": "Amazon listings",
-               "sync_returns": "Amazon returns", "sync_finances": "Amazon finances", "sync_amazon_ads": "Amazon Ads reports"}
+               "sync_returns": "Amazon returns", "sync_finances": "Amazon finances",
+               "sync_settlements": "Amazon settlements (payouts)", "sync_amazon_shipments": "Amazon shipments (FBA inbound)",
+               "sync_amazon_ads": "Amazon Ads reports"}
 EBAY_KINDS = {"listings": "eBay listings", "sales": "eBay sales", "resync": "eBay orders re-read", "finances": "eBay fees", "ads": "eBay ad data", "returns": "eBay returns", "limits": "eBay API limits check"}
 LOCK_ID = 741036
 STALE = timedelta(hours=3)

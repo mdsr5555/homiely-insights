@@ -3,6 +3,8 @@
 {% from "_macros.html" import thumb, info %}
 {% from "_dates.html" import date_input %}
 {% block title %}Amazon reports · {{ tabs[tab][0] }} · Homiely Insights{% endblock %}
+{# Profit & Loss is a wide worksheet: it uses the whole screen width. #}
+{% block main_width %}{{ 'max-w-none' if tab == 'profit-loss' else 'max-w-5xl' }}{% endblock %}
 {% block content %}
 <div class="flex items-center justify-between gap-2 mb-4">
   <h1 class="text-2xl font-semibold">Amazon reports</h1>
@@ -146,11 +148,7 @@
 {% endfor %}
 
 {# ---------------- Charts: loaded after the page, from the same cached figures ---------------- #}
-<section class="grid gap-4 lg:grid-cols-2 mb-4" data-charts data-src="/reports/amazon/profit-loss/charts.json?{{ query }}">
-  <div class="rounded-xl bg-white border border-slate-200 p-4 min-w-0">
-    <h2 class="text-sm font-semibold mb-2">Revenue to net profit</h2>
-    <div class="chart-box"><canvas id="pnl-waterfall" role="img" aria-label="Waterfall from revenue to net profit"></canvas></div>
-  </div>
+<section class="mb-4" data-charts data-src="/reports/amazon/profit-loss/charts.json?{{ query }}">
   <div class="rounded-xl bg-white border border-slate-200 p-4 min-w-0">
     <h2 class="text-sm font-semibold mb-2">Revenue and net profit by {{ report.trend_unit }}</h2>
     <div class="chart-box"><canvas id="pnl-trend" role="img" aria-label="Revenue and net profit by {{ report.trend_unit }}"></canvas></div>
@@ -263,7 +261,7 @@
       <div class="min-w-0"><h2 class="font-semibold">Product cost · <span class="font-mono" data-cost-sku></span></h2>
         <p class="text-xs text-slate-500 truncate" data-cost-name></p></div>
       <form method="dialog"><button class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" aria-label="Close">✕</button></form></div>
-    <p class="text-xs text-slate-600 mb-2">The last 5 landed costs (Products → Product cost), <span data-cost-mode>{{ 'including' if mode == 'incl' else 'excluding' }}</span> VAT.
+    <p class="text-xs text-slate-600 mb-2">The last 5 landed costs (Products → Product cost) of stock sent to {{ 'Amazon FR' if v.marketplace == 'FR' else 'Private UK or Amazon UK' }}, <span data-cost-mode>{{ 'including' if mode == 'incl' else 'excluding' }}</span> VAT.
       {% if cost_editor %}Choose one, or type one, to use from {{ v.start }} (saved in Reports → Product costs).{% else %}Only super admins can change costs.{% endif %}</p>
     <ul class="divide-y divide-slate-100 text-sm mb-3" data-cost-list></ul>
     {% if cost_editor %}
@@ -302,7 +300,7 @@
   </div>
 
   {# ---------------- Settlement reconciliation ---------------- #}
-  <div class="rounded-xl bg-white border border-slate-200 p-4 min-w-0" data-reconciliation>
+  <div id="settlement" class="rounded-xl bg-white border border-slate-200 p-4 min-w-0 scroll-mt-20" data-reconciliation>
     <h2 class="flex items-center justify-between gap-2 text-sm font-semibold mb-2">Reconciliation with Amazon payouts{% call info("About the reconciliation") %}For each settlement period: Amazon's payout against every money line we hold for the same dates and currency (including VAT and taxes) plus reserve movements.{% endcall %}</h2>
     <div class="overflow-x-auto">
     <table class="w-full text-sm tabular-nums">
@@ -322,19 +320,31 @@
       </tbody>
     </table>
     </div>
-    {% if settlement_modes %}
+    {% if settlement_choices or current_period %}
     <div class="mt-4" data-settlement-modes>
-      <h3 class="flex items-center justify-between gap-2 text-sm font-semibold mb-1">Latest settlement, {{ 'including' if mode == 'incl' else 'excluding' }} VAT{% call info("About the VAT reconciliation") %}The latest settlement ({{ settlement.settlement_id }}) in both VAT modes: excluding VAT takes the VAT out of sales, refunds and fees and shows it as its own lines, so both add up to the same payout.{% endcall %}</h3>
+      <h3 class="flex items-center justify-between gap-2 text-sm font-semibold mb-2">One payout, {{ 'including' if mode == 'incl' else 'excluding' }} VAT{% call info("About one payout") %}Choose a settlement (Amazon pays out every 14 days or so), or the current period Amazon hasn't paid yet: our money lines for its dates, as each VAT mode shows them. Excluding VAT shows the VAT as its own lines, so both add up to the same payout. A difference is usually timing (orders Amazon settles in another period). Settlements are listed for the last 90 days of syncs.{% endcall %}</h3>
+      <label class="block mb-2"><span class="sr-only">Settlement</span>
+        <select class="block w-full h-10 rounded-lg border border-slate-300 bg-white px-2 text-base sm:text-sm" data-settlement-select>
+          {% if current_period %}<option value="current" {{ 'selected' if settlement_asked == 'current' }}>Current period, not paid out yet: from {{ current_period[0]|localtime }}</option>{% endif %}
+          {% for c in settlement_choices %}<option value="{{ c.settlement_id }}" {{ 'selected' if c.settlement_id == settlement_asked }}>{{ c.start_at.strftime('%d/%m/%Y') }} – {{ c.end_at.strftime('%d/%m/%Y') }} · paid {{ '{:,.2f}'.format(c.total_amount) }} {{ c.currency }} · {{ c.settlement_id }}</option>{% endfor %}
+        </select></label>
+      {% if settlement_modes %}
+      {% if not settlement_modes.incl.money_lines %}<p class="mb-2 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900" data-no-money-lines>We hold no Amazon money lines for these dates yet, so ours shows 0.00. They come from the Amazon finances sync{% if not syncs_scheduled %} (on this copy: Settings → Amazon sync → Amazon finances){% endif %}.</p>{% endif %}
       {% for m in ('incl', 'excl') %}{% set c = settlement_modes[m] %}
       <table class="w-full text-sm tabular-nums" data-only="{{ m }}" data-settlement-mode="{{ m }}" {{ 'hidden' if m != mode }}>
         <tbody class="divide-y divide-slate-100">
           {% for text, amount in c.lines %}<tr><td class="py-1">{{ text }}</td><td class="py-1 text-right whitespace-nowrap">{{ '{:,.2f}'.format(amount) }}</td></tr>{% endfor %}
           <tr class="font-medium"><td class="py-1">Our total</td><td class="py-1 text-right">{{ '{:,.2f}'.format(c.total) }}</td></tr>
+          {% if c.payout is none %}
+          <tr><td class="py-1 text-slate-600" colspan="2">Not paid out yet: Amazon settles this period at its end (the total so far is what it would pay, less any reserve).</td></tr>
+          {% else %}
           <tr class="font-medium"><td class="py-1">Amazon payout ({{ settlement.currency }})</td><td class="py-1 text-right">{{ '{:,.2f}'.format(c.payout) }}</td></tr>
           <tr><td class="py-1">Difference</td><td class="py-1 text-right whitespace-nowrap">{% if c.matched %}<span class="text-emerald-700 font-medium">✓ Matched</span>{% else %}<span class="text-red-700 font-medium">{{ '{:+,.2f}'.format(c.difference) }}</span> <span class="text-xs text-slate-500">(timing)</span>{% endif %}</td></tr>
+          {% endif %}
         </tbody>
       </table>
       {% endfor %}
+      {% endif %}
     </div>
     {% endif %}
   </div>
@@ -473,6 +483,15 @@
   }
   document.querySelectorAll('[data-vat-toggle] input').forEach(r => r.addEventListener('change', () => setMode(r.value)));
 
+  // ---------------- One payout: another settlement, or the current period ----------------
+  const settlementSelect = document.querySelector('[data-settlement-select]');
+  if (settlementSelect) settlementSelect.addEventListener('change', () => {
+    const url = new URL(location.href);
+    url.searchParams.set('settlement', settlementSelect.value);
+    url.hash = 'settlement';
+    location.href = url;
+  });
+
   // ---------------- Cost pop-up ----------------
   const prices = JSON.parse(document.getElementById('pnl-prices').textContent);
   const dialog = document.querySelector('[data-cost-dialog]');
@@ -481,6 +500,7 @@
   const costForm = dialog.querySelector('[data-cost-form]');
   const editor = {{ 'true' if cost_editor else 'false' }};
   let product = null;
+  const TAGS = { private_uk: 'bg-violet-100 text-violet-800', amazon_uk: 'bg-amber-100 text-amber-900', amazon_fr: 'bg-sky-100 text-sky-900' };
   async function save(data) {
     data.append('variant_id', product); data.append('start', periodStart); data.append('vat', mode);
     error.hidden = true;
@@ -504,13 +524,16 @@
       item.className = 'flex w-full items-start justify-between gap-3 px-2 py-2 text-left rounded-lg' + (editor ? ' hover:bg-emerald-50' : '');
       if (editor) { item.type = 'button'; item.dataset.entry = p.key; }
       const left = document.createElement('span'); left.className = 'min-w-0';
-      left.innerHTML = '<span class="block text-xs text-slate-500"></span><span class="block text-xs text-slate-600 break-words"></span>';
-      left.children[0].textContent = p.when + ' · ' + p.where + ' · ' + p.status;
+      left.innerHTML = '<span class="flex flex-wrap items-center gap-1.5 text-xs text-slate-500"><span data-cost-tag></span><span></span></span><span class="block text-xs text-slate-600 break-words"></span>';
+      const tag = left.querySelector('[data-cost-tag]');
+      tag.textContent = p.where;
+      tag.className = 'rounded px-1.5 py-0.5 text-[11px] font-medium ' + (TAGS[p.destination] || 'bg-slate-100 text-slate-700');
+      left.children[0].children[1].textContent = p.when + ' · ' + p.status;
       left.children[1].textContent = p.source;
       const right = document.createElement('span'); right.className = 'font-semibold tabular-nums whitespace-nowrap';
       right.textContent = '£' + (mode === 'incl' ? p.inc : p.ex);
       item.append(left, right); li.append(item); return li;
-    }) : [Object.assign(document.createElement('li'), { className: 'py-2 text-slate-500', textContent: 'No landed costs for this product yet.' })]));
+    }) : [Object.assign(document.createElement('li'), { className: 'py-2 text-slate-500', textContent: {{ ('No landed costs for this product at Amazon FR yet.' if v.marketplace == 'FR' else 'No landed costs for this product at Private UK or Amazon UK yet.')|tojson }} })]));
     dialog.showModal();
   });
   list.addEventListener('click', (e) => {
@@ -527,23 +550,8 @@
   function drawCharts() {
     if (!window.Chart || !chartData) return;
     const data = chartData[mode];
-    let running = 0;
-    const last = data.waterfall.length - 1;
-    const bars = data.waterfall.map(([label, value], i) => {
-      if (i === 0) { running = value; return [0, value]; }
-      if (i === last) return [0, value];
-      const from = running; running += value; return [from, running];
-    });
-    const colours = data.waterfall.map(([label, value], i) => i === 0 ? '#0f766e' : i === last ? (value >= 0 ? '#047857' : '#b91c1c') : '#f87171');
     const common = { maintainAspectRatio: false, responsive: true, animation: false,
       scales: { x: { ticks: { autoSkip: true, maxRotation: 0 } }, y: { beginAtZero: true, grace: '5%', ticks: { callback: axisMoney } } } };
-    if (charts.waterfall) charts.waterfall.destroy();
-    charts.waterfall = new Chart(document.getElementById('pnl-waterfall'), {
-      type: 'bar',
-      data: { labels: data.waterfall.map(d => d[0]), datasets: [{ data: bars, backgroundColor: colours }] },
-      options: { ...common, scales: { ...common.scales, x: { ticks: { autoSkip: false, maxRotation: 45, font: { size: 11 } } } },
-                 plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => money(data.waterfall[c.dataIndex][1]) } } } },
-    });
     if (charts.trend) charts.trend.destroy();
     charts.trend = new Chart(document.getElementById('pnl-trend'), {
       type: 'bar',
