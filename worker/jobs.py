@@ -709,6 +709,24 @@ def shipment_notifications() -> bool:
     return _run_job("shipment_notifications", _shipment_notifications)
 
 
+def _sync_amazon_ads() -> int:
+    """Amazon Ads reports (SP by SKU, SB and SD by campaign) for the chosen UK and FR profiles:
+    the last 14 days (60 the first time). Nothing to do while Amazon Ads isn't connected."""
+    from app.services import amazon_ads
+
+    with session_scope() as session:
+        if not amazon_ads.connected(session):
+            return 0
+        result = amazon_ads.sync(session, _local_today())
+        if result.problems and not result.rows:
+            raise RuntimeError("; ".join(result.problems))
+        return result.rows
+
+
+def sync_amazon_ads() -> bool:
+    return _run_job("sync_amazon_ads", _sync_amazon_ads)
+
+
 def backfill_sales(years: int = BACKFILL_YEARS) -> bool:
     return _run_job("backfill_sales", lambda: _backfill_sales(years))
 
@@ -724,6 +742,7 @@ JOBS: dict[str, Callable[[], bool]] = {
     "sync_returns": sync_returns,  # daily: the last 45 days of returns (UK and FR)
     "backfill_returns": backfill_returns,  # by hand: the last 12 months of returns (about an hour)
     "shipment_notifications": shipment_notifications,  # daily and at start-up, every environment: the bell's shipment reminders
+    "sync_amazon_ads": sync_amazon_ads,  # daily at 09:20 once Amazon Ads is connected: Advertising, and ad spend per SKU
 }
 
 

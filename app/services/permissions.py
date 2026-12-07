@@ -79,6 +79,8 @@ CATALOGUE: tuple[Permission, ...] = (
     _p("reports.ebay.delete_saved", "Reports", "S", "Delete saved eBay reports"),
     _p("product_costs.edit", "Reports", "S", "Amazon reports: edit, import and bulk-update product costs"),
     _p("storage_costs.edit", "Reports", "S", "Amazon reports: enter the monthly storage costs counted in Profit & Loss"),
+    _p("amazon_ads.manage", "Reports", "S", "Amazon reports → Advertising: connect or disconnect Amazon Ads, choose its UK and FR "
+       "profiles, sync it now (dev)"),
     _p("suppliers.view", "Suppliers & Tags", "RMAS", "See the Suppliers list", changes=False),
     _p("suppliers.edit", "Suppliers & Tags", "MAS", "Add and edit suppliers"),
     _p("suppliers.deactivate", "Suppliers & Tags", "AS", "Deactivate and reactivate suppliers"),

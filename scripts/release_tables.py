@@ -17,20 +17,16 @@ same, 1 otherwise. Needs only Python (no app, no database): run it anywhere.
 """
 import sys
 
-# Changed by v0.8.0's migrations (0070-0076): why each one differs.
+# Changed by the next release's migrations (0077-0080): why each one differs.
 RELEASE = {
     "public.alembic_version": "the database version",
-    "public.shipment_legs": "0073: a new column (when each destination was delivered), filled in from the received date",
-    "public.ebay_accounts": "0071: a new column (when returns were last synced); the fees sync reads the last year again",
-    "public.ebay_finance_transactions": "0071: a new column (the eBay order each transaction names)",
-    "public.ebay_saved_reports": "0073: new columns (name, frozen copy); 0074: the old saved reports removed",
-    "public.ebay_returns": "0071: new (eBay returns); 0076: new columns",
-    "public.shipment_drafts": "0070: new (shipments saved for later)",
-    "public.role_permissions": "0072: new, seeded from the default permissions",
-    "public.permission_changes": "0072: new (the log of permission changes)",
-    "public.ebay_month_costs": "0073: new (eBay report costs chosen per month)",
-    "public.ebay_size_postage": "0073: new (postage copied from last month)",
-    "public.ebay_report_log": "0073: new (what was done to an eBay report)",
+    "public.notifications": "0078: new columns (message, link, key) for the shipment reminders",
+    "public.amazon_fba_shipments": "0077: new (Shipments → Amazon shipments)",
+    "public.amazon_fba_shipment_items": "0077: new (each Amazon shipment's SKUs)",
+    "public.manual_product_costs": "0079: new (Products → Product cost → Missing product costs)",
+    "public.amazon_ads_connections": "0080: new (the Amazon Ads connection)",
+    "public.amazon_ads_profiles": "0080: new (Amazon Ads profiles)",
+    "public.amazon_ads_daily": "0080: new (Amazon Ads daily reports)",
 }
 # Written by the syncs and by people using the app: their counts only.
 IN_USE = {

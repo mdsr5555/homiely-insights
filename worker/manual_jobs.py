@@ -20,7 +20,7 @@ def _jobs() -> dict:
     from worker import finance_jobs, jobs
 
     return {"sync_inventory": jobs.sync_inventory, "sync_sales": jobs.sync_sales, "sync_listings": jobs.sync_listings,
-            "sync_returns": jobs.sync_returns, "sync_finances": finance_jobs.sync_finances}
+            "sync_returns": jobs.sync_returns, "sync_finances": finance_jobs.sync_finances, "sync_amazon_ads": jobs.sync_amazon_ads}
 
 
 def process_queue() -> int | None:

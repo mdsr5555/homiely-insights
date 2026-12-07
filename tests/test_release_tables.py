@@ -19,13 +19,14 @@ BEFORE = {"public.product_variants": (120, "aaa"), "public.ebay_product_mappings
 
 
 def test_the_same_products_and_links_match(tmp_path, capsys):
-    after = {**BEFORE, "public.shipment_legs": (40, "changed"), "public.alembic_version": (1, "v76"), "public.daily_sales": (9050, "new"),
-             "public.role_permissions": (260, "seeded")}
+    after = {**BEFORE, "public.alembic_version": (1, "v80"), "public.daily_sales": (9050, "new"),
+             "public.manual_product_costs": (0, "empty"), "public.amazon_ads_daily": (0, "empty")}
     code = release_tables.compare(write(tmp_path / "b.txt", BEFORE), write(tmp_path / "a.txt", after))
     out = capsys.readouterr().out
     assert code == 0 and "RESULT: MATCH" in out
     assert "public.product_variants: 120 rows, the same" in out and "hr.employees: 1 rows, the same" in out
-    assert "public.role_permissions: none -> 260 rows" in out and "0072" in out  # the release's own changes, explained
+    assert "public.manual_product_costs: none -> 0 rows" in out and "0079" in out  # the release's own changes, explained
+    assert "public.amazon_ads_daily: none -> 0 rows" in out and "0080" in out
     assert "public.daily_sales: 9,000 -> 9,050 rows" in out  # in use: counts only
 
 

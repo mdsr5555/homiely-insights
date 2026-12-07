@@ -26,6 +26,7 @@ SALES_HOURS = "*/3"  # Amazon sales: every 3 hours
 EBAY_HOURS = "6,14,22"  # eBay: three times a day
 USD_RATES_HOUR = 16  # USD -> GBP, daily (ECB rates)
 NOTIFICATIONS_HOUR = 8  # the bell's shipment reminders: daily at 08:05, and at start-up
+ADS_HOUR = 9  # Amazon Ads reports: daily at 09:20 (yesterday's are final enough by then)
 AMAZON_SHIPMENTS_HOURS = "7,19"  # Shipments → Amazon shipments: 07:50 and 19:50, and at start-up
 
 
@@ -50,8 +51,10 @@ def add_jobs(scheduler, settings: Settings, now: datetime) -> list[str]:
     # start-up (after the listings and stock, which also start then).
     scheduler.add_job(jobs.sync_amazon_shipments, "cron", hour=AMAZON_SHIPMENTS_HOURS, minute=50, id="sync_amazon_shipments",
                       next_run_time=now)
+    # Amazon Ads (SP, SB, SD daily reports): does nothing until Amazon Ads is connected.
+    scheduler.add_job(jobs.sync_amazon_ads, "cron", hour=ADS_HOUR, minute=20, id="sync_amazon_ads")
     return ["sync_listings", "sync_inventory", "sync_sales", "sync_returns", "sync_finances", "sync_settlements",
-            "sync_fee_estimates", "sync_amazon_shipments"]
+            "sync_fee_estimates", "sync_amazon_shipments", "sync_amazon_ads"]
 
 
 ONCE_STEPS = (("listings", "sync_listings"), ("stock", "sync_inventory"), ("sales", "sync_sales"), ("returns", "sync_returns"))

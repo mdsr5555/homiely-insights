@@ -52,7 +52,7 @@ MATRIX = {
     "products.view": {S, A}, "products.edit": {S, A}, "products.map_listings": {S}, "products.archive": {S, A}, "products.image_override": {S}, "shipments.freight_paid_any_date": {S},
     "shipments.dispatch_before_ready": {S}, "orders.edit_ready_date": {S}, "access.edit_roles": {S}, "reports.ebay.delete_saved": {S},
     "products.amazon": {S}, "products.ebay": {S}, "reports.ebay.save": {S, A},
-    "product_cost.view": {S, A, M}, "product_cost.edit": {S}, "product_cost.manual_edit": {S},
+    "product_cost.view": {S, A, M}, "product_cost.edit": {S}, "product_cost.manual_edit": {S}, "amazon_ads.manage": {S},
     "orders.create": {S, A, M}, "orders.edit": {S, A, M}, "orders.submit": {S, A, M},
     "orders.edit_prices_after_submit": {S, A}, "orders.complete_shortfall": {S, A}, "orders.remove_attachments": {S, A},
     "orders.cancel": {S, A}, "orders.status_forward": {S, A},
