@@ -29,6 +29,8 @@ from app.models import DailySales, ManualProductCost, MarketplaceListing, Produc
 
 CENT = Decimal("0.01")
 UNITS_DAYS = 30
+VAT_RATE = Decimal("20")  # the one VAT rate a typed price can include (the tick box)
+SOLD_DAYS = 365  # an inactive or draft product is listed when it sold (or is listed) in this time
 
 
 class ManualCostError(ValueError):
@@ -97,6 +99,13 @@ class ManualBook:
         return list(self.by_variant.get(variant_id, []))
 
 
+def shown_price(entry: ManualEntry | None) -> tuple[Decimal | None, bool]:
+    """(the price in the box, whether "incl. VAT" is ticked): including VAT when it has VAT."""
+    if entry is None:
+        return None, False
+    return (entry.unit_cost_inc, True) if entry.vat_percent else (cents(entry.unit_cost_gbp), False)
+
+
 class WithMissing:
     """`book` (any cost book: entry / cost / history), falling back to the manual missing costs
     when it has nothing for the day."""
@@ -142,6 +151,16 @@ def parse_vat(value: str) -> Decimal | None:
     return vat.quantize(Decimal("0.01"))
 
 
+def set_price(db: Session, variant: ProductVariant, price: str, includes_vat: bool, who: str, today: date) -> ManualProductCost:
+    """The grid's one box: a price including 20% VAT (ticked: kept as price ÷ 1.20 with VAT 20%)
+    or with no VAT on it (unticked)."""
+    amount = parse_cost(price)
+    if not includes_vat:
+        return set_cost(db, variant, str(amount), "", who, today)
+    ex = (amount / (1 + VAT_RATE / 100)).quantize(Decimal("0.0001"), ROUND_HALF_UP)
+    return set_cost(db, variant, str(ex), str(VAT_RATE), who, today)
+
+
 def set_cost(db: Session, variant: ProductVariant, cost: str, vat: str, who: str, today: date) -> ManualProductCost:
     """A cost from today (a second change the same day replaces the first)."""
     unit_cost, vat_percent = parse_cost(cost), parse_vat(vat)
@@ -179,11 +198,29 @@ def with_automatic_cost(db: Session, costs=None) -> set[int]:
     return {c.sku.master_variant_id for c in costs if c.total is not None and c.sku is not None and c.sku.master_variant_id}
 
 
+def _sold_or_listed(db: Session, ids: list[int], today: date) -> set[int]:
+    """Of these products, the ones sold on Amazon in the last SOLD_DAYS or linked to an Amazon
+    or eBay listing: an inactive or draft product can still be selling."""
+    if not ids:
+        return set()
+    from app.ebay_models import EbayMapping
+    found = set(db.scalars(select(Sku.master_variant_id).join(DailySales, DailySales.sku_id == Sku.id)
+                           .where(Sku.master_variant_id.in_(ids), DailySales.date >= today - timedelta(days=SOLD_DAYS),
+                                  DailySales.units > 0).distinct()))
+    found |= set(db.scalars(select(MarketplaceListing.variant_id).where(
+        MarketplaceListing.variant_id.in_(ids), MarketplaceListing.mapping_status == "confirmed")))
+    found |= set(db.scalars(select(EbayMapping.product_id).where(EbayMapping.product_id.in_(ids), EbayMapping.status == "confirmed")))
+    return found
+
+
 def missing(db: Session, today: date, costs=None) -> list[MissingRow]:
-    """Every active master product without an automatic cost, best sellers first (then SKU)."""
+    """Every master product without an automatic cost that's active, or inactive / draft but still
+    sold or listed somewhere (an archived one never), best sellers first (then SKU)."""
     has_cost = with_automatic_cost(db, costs)
-    products = [p for p in db.scalars(select(ProductVariant).where(ProductVariant.status == "active")
-                                      .order_by(ProductVariant.master_sku)) if p.id not in has_cost]
+    candidates = [p for p in db.scalars(select(ProductVariant).where(ProductVariant.status != "archived")
+                                        .order_by(ProductVariant.master_sku)) if p.id not in has_cost]
+    selling = _sold_or_listed(db, [p.id for p in candidates if p.status != "active"], today)
+    products = [p for p in candidates if p.status == "active" or p.id in selling]
     if not products:
         return []
     ids = [p.id for p in products]

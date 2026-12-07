@@ -2706,6 +2706,16 @@ The page:
   is saved. The server fetches the rate once a day (and when the worker starts); if it couldn't,
   the page shows USD only.
 
+**Missing product costs** (below the list): every master product with no automatic cost (e.g. a
+bundle). It lists active products, and inactive or draft ones still sold on Amazon in the last
+year or linked to an Amazon or eBay listing (marked with their status); archived ones never.
+Super admins type one **price** per unit and tick **incl. VAT 20%** when the price includes VAT
+(kept as the price ÷ 1.20 plus 20% VAT), or leave it unticked when there's no VAT on it. Save
+keeps the row in place. To see where any product's cost comes from (automatic costs, Reports →
+Product costs, Missing product costs, the eBay monthly choices and what an eBay sale uses):
+`docker compose exec web python -m scripts.cost_explain BPB-15P-RO 2026-11` (the SKU, and
+optionally the month).
+
 **Who:**
 - **Admins and inventory managers** see the tab read-only, like super admins. Inventory
   managers see only this tab of Products.

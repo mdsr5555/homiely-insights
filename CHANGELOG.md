@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Missing product costs: one price box and an "incl. VAT 20%" tick box** (ticked: the price
+  includes VAT and is kept as price ÷ 1.20 with VAT 20%; unticked: no VAT). Saving no longer moves
+  the row (fixed column widths). Inactive or draft products still sold or listed (Amazon, eBay)
+  are listed too, with their status; before, only active ones were, so an inactive product sold
+  on eBay appeared nowhere. New read-only `scripts/cost_explain.py SKU [YYYY-MM]`: where a
+  product's cost comes from, and what an eBay sale uses.
+
 - **Amazon shipments: route, our shipment, layout.** A **Route** column and filter: China → UK or
   UK → UK, from Amazon's ship-from country (country and town only; migration 0081 adds them to
   `amazon_fba_shipments`; finished shipments are read once more on the next sync to get them).

@@ -77,13 +77,13 @@
 <p class="rounded-xl bg-white border border-slate-200 px-3 py-6 text-center text-sm text-slate-500">{{ 'Nothing matches.' if v.q or v.destination else 'No landed costs yet: they appear once an order has a shipment.' }}</p>
 {% endfor %}
 
-{# Missing product costs: active master products with no automatic (landed) cost, e.g. bundles. #}
+{# Missing product costs: master products with no automatic (landed) cost, e.g. bundles. #}
 {% set can_set = can(me, 'product_cost.manual_edit') %}
 <section id="missing-costs" class="mt-6" data-missing-costs>
   <h2 class="flex items-center gap-1.5 text-lg font-semibold mb-1">Missing product costs
     {% call info("About missing product costs") %}
-    <span class="block">Every active master product with no automatic cost: none of its order lines is on a shipment (or DDP delivery) whose landed cost works out, e.g. a bundle made from other products.</span>
-    <span class="block mt-2"><strong class="font-medium">The cost</strong> is per unit, in GBP, excluding VAT; the VAT % (optional) is what it costs including VAT. It's dated the day it's set: a sale uses the newest one dated on or before it, and the first one also covers sales before it, so changing it later doesn't change past reports.</span>
+    <span class="block">Every master product with no automatic cost: none of its order lines is on a shipment (or DDP delivery) whose landed cost works out, e.g. a bundle made from other products. Active ones, and inactive or draft ones still sold or listed on Amazon or eBay (marked with their status).</span>
+    <span class="block mt-2"><strong class="font-medium">The price</strong> is per unit, in GBP. Tick <strong class="font-medium">incl. VAT 20%</strong> when it includes VAT (the reports take 20% out of it for "excluding VAT"); leave it unticked when there's no VAT on it (the same both ways). It's dated the day it's set: a sale uses the newest one dated on or before it, and the first one also covers sales before it, so changing it later doesn't change past reports.</span>
     <span class="block mt-2"><strong class="font-medium">Used</strong> wherever there's no automatic cost: Amazon Profit & Loss (after Reports → Product costs and the landed costs) and the eBay reports (after the Private UK landed costs and Reports → Product costs).</span>
     <span class="block mt-2">When a product gets an automatic cost, it leaves this list: that cost applies from its stock's arrival, and these stay in its history for the sales before.</span>
     <span class="block mt-2"><strong class="font-medium">Units</strong>: sold in the last 30 days on each marketplace it's on.</span>
@@ -92,24 +92,23 @@
   {% if missing %}
   <ul class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100">
     {% for m in missing %}{% set p = m.product %}
-    <li class="grid grid-cols-[2.5rem_minmax(0,1fr)] lg:grid-cols-[2.5rem_minmax(0,1fr)_13rem_auto] gap-x-3 gap-y-2 items-center px-3 py-2.5" data-missing-product="{{ p.master_sku }}">
+    <li class="grid grid-cols-[2.5rem_minmax(0,1fr)] lg:grid-cols-[2.5rem_minmax(0,1fr)_13rem_21rem] gap-x-3 gap-y-2 items-center px-3 py-2.5" data-missing-product="{{ p.master_sku }}">
       {{ thumb(p.display_image, "w-10 h-10") }}
       <div class="min-w-0"><a href="/catalogue/{{ p.id }}" class="block font-mono text-sm font-medium break-all text-slate-800 hover:underline">{{ p.master_sku }}</a>
-        <p class="text-xs text-slate-500 truncate" title="{{ p.name }}">{{ p.name }}</p></div>
+        <p class="text-xs text-slate-500 truncate" title="{{ p.name }}">{% if p.status != 'active' %}<span class="mr-1 rounded bg-amber-100 px-1 text-[10px] font-medium text-amber-800" data-missing-status>{{ p.status|capitalize }}</span>{% endif %}{{ p.name }}</p></div>
       <div class="col-start-2 lg:col-start-auto flex flex-wrap gap-1 text-xs" data-sold-on>
         {% for label in m.sold_on %}<span class="rounded-full bg-slate-100 px-2 py-0.5 text-slate-700 whitespace-nowrap">{{ label }} · <span class="tabular-nums font-medium">{{ m.units[label]|num if m.units[label] is not none else '–' }}</span></span>
         {% else %}<span class="text-slate-400">Not sold on a marketplace</span>{% endfor %}</div>
-      <form method="post" action="/products/cost/missing/{{ p.id }}" class="col-start-2 lg:col-start-auto flex flex-wrap items-center gap-2" data-missing-form>
+      {% set shown, ticked = shown_price(m.latest) %}
+      <form method="post" action="/products/cost/missing/{{ p.id }}" class="col-start-2 lg:col-start-auto grid grid-cols-[auto_auto_auto] justify-start items-center gap-x-3 gap-y-1" data-missing-form>
         <label class="flex items-center gap-1"><span class="text-xs text-slate-500">£</span>
-          <input name="cost" inputmode="decimal" autocomplete="off" aria-label="{{ p.master_sku }}: unit cost excl. VAT" placeholder="excl. VAT"
-                 value="{{ '%.2f'|format(m.latest.unit_cost_gbp) if m.latest else '' }}" {{ 'disabled' if not can_set }} required
-                 class="w-24 rounded-lg border border-slate-300 px-2 py-1.5 text-right tabular-nums text-base sm:text-sm bg-white disabled:bg-slate-50" data-missing-cost></label>
-        <label class="flex items-center gap-1"><span class="text-xs text-slate-500">VAT</span>
-          <input name="vat" inputmode="decimal" autocomplete="off" aria-label="{{ p.master_sku }}: VAT % (optional)" placeholder="–"
-                 value="{{ '%g'|format(m.latest.vat_percent) if m.latest and m.latest.vat_percent is not none else '' }}" {{ 'disabled' if not can_set }}
-                 class="w-14 rounded-lg border border-slate-300 px-2 py-1.5 text-right tabular-nums text-base sm:text-sm bg-white disabled:bg-slate-50" data-missing-vat><span class="text-xs text-slate-500">%</span></label>
-        {% if can_set %}<button class="rounded-lg bg-emerald-600 text-white text-sm font-medium px-3 py-1.5 hover:bg-emerald-700" data-missing-save>Save</button>{% endif %}
-        <span class="basis-full text-[11px] text-slate-500" data-missing-set>{% if m.latest %}Set {{ m.latest.effective_from|shortdate }}{% if m.latest.created_by %} by {{ m.latest.created_by }}{% endif %}{% if m.history|length > 1 %} · {{ m.history|length - 1 }} earlier{% endif %}{% else %}No cost yet: reports show it as missing{% endif %}</span>
+          <input name="price" inputmode="decimal" autocomplete="off" aria-label="{{ p.master_sku }}: unit price" placeholder="0.00"
+                 value="{{ '%.2f'|format(shown) if shown is not none else '' }}" {{ 'disabled' if not can_set }} required
+                 class="w-24 rounded-lg border border-slate-300 px-2 py-1.5 text-right tabular-nums text-base sm:text-sm bg-white disabled:bg-slate-50" data-missing-price></label>
+        <label class="flex items-center gap-1.5 text-xs text-slate-700 whitespace-nowrap"><input type="checkbox" name="vat_included" value="1" {{ 'checked' if ticked }} {{ 'disabled' if not can_set }}
+                 class="h-4 w-4 rounded border-slate-300 text-emerald-600" data-missing-vat> incl. VAT 20%</label>
+        {% if can_set %}<button class="rounded-lg bg-emerald-600 text-white text-sm font-medium px-3 py-1.5 hover:bg-emerald-700 disabled:opacity-60" data-missing-save>Save</button>{% else %}<span></span>{% endif %}
+        <span class="col-span-3 truncate text-[11px] text-slate-500" data-missing-set>{% if m.latest %}Set {{ m.latest.effective_from|shortdate }}{% if m.latest.created_by %} by {{ m.latest.created_by }}{% endif %}{% if m.history|length > 1 %} · {{ m.history|length - 1 }} earlier{% endif %}{% else %}No cost yet: reports show it as missing{% endif %}</span>
       </form>
     </li>
     {% endfor %}
@@ -196,8 +195,8 @@ document.addEventListener("submit", async (event) => {
     const response = await fetch(form.action, { method: "POST", body: new FormData(form), headers: { Accept: "application/json" } });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) { note.textContent = result.error || "Not saved."; note.classList.add("text-red-700"); return; }
-    form.querySelector("[data-missing-cost]").value = result.cost;
-    form.querySelector("[data-missing-vat]").value = result.vat;
+    form.querySelector("[data-missing-price]").value = result.price;
+    form.querySelector("[data-missing-vat]").checked = result.vat_included;
     note.classList.remove("text-red-700");
     note.textContent = "Saved · set " + result.set_on + (result.by ? " by " + result.by : "");
     form.dataset.saved = "1";

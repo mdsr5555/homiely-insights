@@ -74,7 +74,8 @@ def test_super_admins_set_a_cost_dated_today_with_who(logged_in, db):
     response = set_cost(logged_in, b, "4.5", "20")
     assert response.status_code == 200
     today = local_today()
-    assert response.json() == {"cost": "4.50", "vat": "20", "inc": "5.40", "set_on": f"{today:%d/%m/%Y}", "by": "Olivia Owner"}
+    assert response.json() == {"price": "5.40", "vat_included": True, "cost": "4.50", "vat": "20", "inc": "5.40",
+                               "set_on": f"{today:%d/%m/%Y}", "by": "Olivia Owner"}
     # The same day again replaces it; validation keeps the old one.
     assert set_cost(logged_in, b, "4.75").json()["vat"] == ""
     assert set_cost(logged_in, b, "abc").status_code == 400
@@ -207,12 +208,72 @@ def test_a_cost_saves_in_place_and_the_rows_fit_wide_and_on_a_phone(browser_page
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), width  # no sideways scrolling
         if SHOTS:
             section.screenshot(path=os.path.join(SHOTS, f"missing-costs-{width}.png"))
-    form = page.locator("[data-missing-form]")
-    form.locator("[data-missing-cost]").fill("3.2")
-    form.locator("[data-missing-vat]").fill("20")
+    product(db, "ZZ-SHORT", name="Short")
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.goto("http://localhost/products/cost")
+    form = page.locator('[data-missing-product="BPB-BUNDLE-3-ROUND-NATURAL"] [data-missing-form]')
+    other = page.locator('[data-missing-product="ZZ-SHORT"] [data-missing-price]')
+    before = form.locator("[data-missing-price]").bounding_box()
+    assert abs(before["x"] - other.bounding_box()["x"]) < 1  # the boxes line up row to row
+    form.locator("[data-missing-price]").fill("3.84")
+    form.locator("[data-missing-vat]").check()
     form.locator("[data-missing-save]").click()
     page.locator("[data-missing-form][data-saved]").wait_for()
     assert page.url.endswith("/products/cost")  # no reload
-    assert form.locator("[data-missing-cost]").input_value() == "3.20" and "Saved · set" in form.inner_text()
+    assert form.locator("[data-missing-price]").input_value() == "3.84" and "Saved · set" in form.inner_text()
+    after = form.locator("[data-missing-price]").bounding_box()
+    assert abs(after["x"] - before["x"]) < 1 and abs(after["y"] - before["y"]) < 1  # nothing moves when it saves
+    assert abs(after["x"] - other.bounding_box()["x"]) < 1
+    if SHOTS:
+        page.locator("[data-missing-costs]").screenshot(path=os.path.join(SHOTS, "missing-costs-saved.png"))
     db.expire_all()
     assert db.scalar(select(ManualProductCost)).unit_cost_gbp == D("3.2000")
+
+
+def test_one_price_box_and_a_vat_tick_box(logged_in, db):
+    """Ticked: the price includes 20% VAT (kept as price ÷ 1.20, VAT 20%). Unticked: no VAT."""
+    b = bundle(db)
+    headers = {"Accept": "application/json"}
+    saved = logged_in.post(f"/products/cost/missing/{b.id}", data={"price": "7.30", "vat_included": "1"}, headers=headers).json()
+    assert (saved["price"], saved["vat_included"], saved["cost"], saved["vat"], saved["inc"]) == ("7.30", True, "6.08", "20", "7.30")
+    db.expire_all()
+    row = db.scalars(select(ManualProductCost)).one()
+    assert (row.unit_cost_gbp, row.vat_percent) == (D("6.0833"), D("20.00"))
+    section = unescape(logged_in.get("/products/cost").text).split("data-missing-costs")[1].split("</section>")[0]
+    assert 'name="price"' in section and 'value="7.30"' in section and 'name="vat_included"' in section and "incl. VAT 20%" in section
+    assert re.search(r'name="vat_included" value="1" checked', section) and 'name="vat"' not in section
+    plain = logged_in.post(f"/products/cost/missing/{b.id}", data={"price": "6.08"}, headers=headers).json()
+    assert (plain["price"], plain["vat_included"], plain["vat"], plain["inc"]) == ("6.08", False, "", "6.08")
+    section = unescape(logged_in.get("/products/cost").text).split("data-missing-costs")[1].split("</section>")[0]
+    assert not re.search(r'name="vat_included" value="1" checked', section)
+    # the eBay reports read it the same way: including VAT 20%
+    logged_in.post(f"/products/cost/missing/{b.id}", data={"price": "7.30", "vat_included": "1"}, headers=headers)
+    entry = missing_costs.ebay_entries(db)[b.id][-1]
+    assert (entry.ex, entry.inc, entry.vat_percent) == (D("6.08"), D("7.30"), D("20"))
+
+
+def test_an_inactive_product_still_selling_is_listed_with_its_status(logged_in, db):
+    from app.models import Sku
+    selling = product(db, "GE-10M-BK-N40-S2", status="inactive")
+    product(db, "OLD-ONE", status="inactive")  # neither sold nor listed: left out
+    product(db, "GONE", status="archived")
+    sku = Sku(seller_sku="GE-10M-AMZ", asin="B0GE10M001", title="Edging")
+    db.add(sku)
+    db.commit()
+    link(db, sku, selling)
+    db.add(DailySales(sku_id=sku.id, channel="amazon", marketplace="UK", date=local_today() - timedelta(days=200), units=1, orders=1,
+                      revenue=D("9"), currency="GBP"))
+    db.commit()
+    assert [r.product.master_sku for r in missing_costs.missing(db, local_today())] == ["GE-10M-BK-N40-S2"]
+    section = unescape(logged_in.get("/products/cost").text).split("data-missing-costs")[1].split("</section>")[0]
+    assert "data-missing-status>Inactive" in section
+
+
+def test_the_cost_explain_script_says_where_a_cost_comes_from(logged_in, db):
+    from scripts import cost_explain
+    b = bundle(db)
+    logged_in.post(f"/products/cost/missing/{b.id}", data={"price": "7.30", "vat_included": "1"}, headers={"Accept": "application/json"})
+    out = "\n".join(cost_explain.explain(db, "bundle-3"))
+    assert "Status: active" in out and "On Missing product costs: yes" in out and "VAT 20.00" in out
+    assert "uses: £6.08 excl., £7.30 incl. (VAT 20%)" in out
+    assert "No master product NOPE" in cost_explain.explain(db, "nope")[0]

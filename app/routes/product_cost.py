@@ -40,21 +40,26 @@ def product_cost(request: Request, q: str = "", destination: str = "", db: Sessi
         "groups": groups, "destinations": SHIPMENT_DESTINATIONS, "v": {"q": q, "destination": destination},
         "rate": landed_cost.today_rate(db), "card_fee": landed_cost.CARD_FEE_PERCENT,
         "fx": landed_cost.TodayFx.load(db), "cost_money": landed_cost.money,
-        "missing": missing,
+        "missing": missing, "shown_price": missing_costs.shown_price,
     })
 
 
 @router.post("/missing/{variant_id}")
-def save_missing_cost(variant_id: int, request: Request, cost: str = Form(""), vat: str = Form(""),
+def save_missing_cost(variant_id: int, request: Request, price: str = Form(""), vat_included: str = Form(""),
+                      cost: str = Form(""), vat: str = Form(""),
                       db: Session = Depends(get_db), user: User = Depends(require("product_cost.manual_edit"))):
-    """Missing product costs: a product's unit cost (excl. VAT, optional VAT %) from today. Saved
-    in place (JSON) from the page; a plain form post comes back to the page."""
+    """Missing product costs: a product's unit cost from today: `price` with `vat_included` ticked
+    (including 20% VAT) or not (no VAT); `cost` excl. VAT with an optional `vat` % also works.
+    Saved in place (JSON) from the page; a plain form post comes back to the page."""
     product = db.get(ProductVariant, variant_id)
     if product is None:
         raise HTTPException(status_code=404, detail="Product not found")
     wants_json = "application/json" in request.headers.get("accept", "")
     try:
-        row = missing_costs.set_cost(db, product, cost, vat, user.name or user.email, local_today())
+        if price.strip() or not cost.strip():
+            row = missing_costs.set_price(db, product, price, bool(vat_included), user.name or user.email, local_today())
+        else:
+            row = missing_costs.set_cost(db, product, cost, vat, user.name or user.email, local_today())
     except missing_costs.ManualCostError as exc:
         db.rollback()
         if wants_json:
@@ -63,10 +68,12 @@ def save_missing_cost(variant_id: int, request: Request, cost: str = Form(""), v
         return RedirectResponse("/products/cost#missing-costs", status_code=303)
     db.commit()
     entry = missing_costs._entry(row)
+    shown, ticked = missing_costs.shown_price(entry)
     if wants_json:
-        return JSONResponse({"cost": f"{entry.unit_cost_gbp:.2f}", "vat": missing_costs.pct(entry.vat_percent),
+        return JSONResponse({"price": f"{shown:.2f}", "vat_included": ticked,
+                             "cost": f"{entry.unit_cost_gbp:.2f}", "vat": missing_costs.pct(entry.vat_percent),
                              "inc": f"{entry.unit_cost_inc:.2f}", "set_on": f"{row.effective_from:%d/%m/%Y}", "by": row.created_by or ""})
-    flash(request, f"{product.master_sku}: £{entry.unit_cost_gbp:,.2f} excl. VAT from {row.effective_from:%d/%m/%Y}.")
+    flash(request, f"{product.master_sku}: £{shown:,.2f} {'incl. VAT' if ticked else 'no VAT'} from {row.effective_from:%d/%m/%Y}.")
     return RedirectResponse("/products/cost#missing-costs", status_code=303)
 
 
