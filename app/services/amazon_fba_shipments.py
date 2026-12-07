@@ -270,8 +270,9 @@ def _fetch_2024(marketplace: str, known, sleep, now: datetime) -> list[Fetched]:
             if stored_update is not None and stored_update.tzinfo is None:
                 stored_update = stored_update.replace(tzinfo=UTC)  # as some databases give it back
             origin_known = entry[2] if len(entry) > 2 else True
+            same_marketplace = entry[3] == shipment.marketplace if len(entry) > 3 else True
             if status in FINISHED and shipment.status == status and stored_update and shipment.updated_at \
-                    and shipment.updated_at <= stored_update and origin_known:
+                    and shipment.updated_at <= stored_update and origin_known and same_marketplace:
                 continue  # finished and unchanged: what's stored stands
             try:
                 boxes = _all_pages(api, f"{V2024}/inboundPlans/{plan_id}/shipments/{shipment.api_shipment_id}/boxes", "boxes", sleep=sleep)
@@ -332,11 +333,12 @@ def _add_items(marketplace: str, shipments: Sequence[Fetched], sleep) -> None:
 # ---------------------------------------------------------------- storing
 
 
-def known(session: Session, marketplace: str) -> dict[str, tuple[str | None, datetime | None, bool]]:
-    """FBA ID -> (stored status, stored plan update, whether its ship-from country is known), of every
-    marketplace: a plan of one can hold a shipment stored under the other (its destination's)."""
-    return {fba_id: (status, updated, country is not None) for fba_id, status, updated, country in session.execute(
-        select(AmazonFbaShipment.fba_id, AmazonFbaShipment.status, AmazonFbaShipment.updated_at, AmazonFbaShipment.ship_from_country))}
+def known(session: Session, marketplace: str) -> dict[str, tuple[str | None, datetime | None, bool, str]]:
+    """FBA ID -> (stored status, stored plan update, whether its ship-from country is known, stored
+    marketplace), of every marketplace: a plan of one can hold a shipment stored under the other."""
+    return {fba_id: (status, updated, country is not None, mp) for fba_id, status, updated, country, mp in session.execute(
+        select(AmazonFbaShipment.fba_id, AmazonFbaShipment.status, AmazonFbaShipment.updated_at,
+               AmazonFbaShipment.ship_from_country, AmazonFbaShipment.marketplace))}
 
 
 def store(session: Session, shipments: Iterable[Fetched], now: datetime | None = None) -> int:

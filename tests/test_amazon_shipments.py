@@ -382,6 +382,13 @@ def test_a_france_plan_shipping_to_a_uk_warehouse_is_stored_as_uk(monkeypatch, d
     db.commit()
     assert db.get(AmazonFbaShipment, FBA_ID).marketplace == "UK"
     assert FBA_ID in fba.known(db, "FR")  # every marketplace's rows: the finished-shipment skip still works
+    # A closed one stored as France before is still put right (the skip needs the same marketplace).
+    responses["/inbound/fba/2024-03-20/inboundPlans/wf1/shipments/sh1"]["status"] = "CLOSED"
+    row = db.get(AmazonFbaShipment, FBA_ID)
+    row.status, row.marketplace, row.updated_at, row.ship_from_country = "CLOSED", "FR", found[0].updated_at, "GB"
+    db.commit()
+    assert fba.known(db, "FR")[FBA_ID][3] == "FR"
+    assert [s.marketplace for s in fba.fetch("FR", fba.known(db, "FR"))] == ["UK"]
     assert [s.marketplace for s in amazon_inbound.fetch_2024("FR", sleep=lambda _s: None)] == ["UK"]
     assert amazon_inbound.destination_marketplace({"destination": {"address": {"countryCode": "FR"}}}) == "FR"
     assert amazon_inbound.destination_marketplace({}) is None
