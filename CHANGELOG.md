@@ -50,6 +50,51 @@
   their row past its column, over the next one, on a computer and on a phone. Each column now
   keeps its width: a long name ends with "…" (the full name shows on hover) and the units stay on
   the right. The browser test now uses long names and checks every row stays in its column.
+- **Amazon Profit & Loss overhaul.**
+  - **Never hangs:** one pass over the money builds both VAT modes; each filter combination is
+    kept for 10 minutes or until the data changes; the charts load after the page; the table
+    shows 50 products a page. A year of UK and France data (about 97,000 money lines) builds in
+    about 1.5 s (a test checks it).
+  - **Including VAT / Excluding VAT** is a switch that changes every figure at once, without
+    reloading. VAT is applied per marketplace: UK sales and refunds ÷ 1.20 (we pay the VAT);
+    France the same (Amazon, the deemed supplier, withholds it); Amazon's fees ÷ 1.20 when
+    VAT-registered (UK VAT, invoiced from Amazon's UK branch for both marketplaces since August
+    2024); ads with their VAT line added back including VAT (France: reverse charge);
+    reimbursements unchanged. Each Breakdown line says how. Docs: GUIDE.md, "VAT in Amazon
+    Profit & Loss", with sources.
+  - The reconcile script (`scripts.pnl_reconcile`) also shows each settlement including and
+    excluding VAT (both adding up to the payout), and VAT checks; the page shows the latest
+    settlement in the mode chosen.
+  - Charts: a fixed height, axes from 0, every waterfall step labelled, redrawn when the VAT
+    switch changes.
+  - The table fits the screen like the eBay report: it scrolls inside its own box, with a sticky
+    header row and product column. It has a product group column and an ⓘ on every heading.
+    You can sort by group, name, revenue, units, profit or ROI both ways (headings or a list),
+    and search live. Slim summary boxes show the products matching the search.
+  - Nine large KPI cards, each with an ⓘ (profit per unit stays in the table).
+  - **ROI = net profit ÷ (COGS + ad spend)**.
+  - **Product cost** for a sale: a Reports → Product costs one, else the landed cost (Products
+    → Product cost) of stock that had arrived by the sale's day, else Missing product costs.
+    The Unit cost box opens the last 5 landed costs in the VAT mode shown; super admins choose
+    or type one, which is saved from the period's first day.
+  - Ad spend Amazon charges for the whole account is shared over the SKUs by revenue and
+    marked estimated (until Amazon Ads is connected).
+
+- **Amazon Ads API (Amazon reports → Advertising), ready to switch on** (migration 0080, its own
+  module and tables).
+  - **Connect:** a super admin clicks Connect Amazon Ads (Login with Amazon, EU). The callback is
+    https://inventory.homiely.com/amazon-ads/callback, or the dev address. The refresh token is
+    kept encrypted with its own key (`AMAZON_ADS_TOKEN_KEY`).
+  - **Profiles:** choose the UK and FR profiles.
+  - **Syncs:** daily SP (by SKU), SB and SD (by campaign) reports at 09:20 on production; the
+    Sync button on dev.
+  - **The tab:** spend, ad sales, ACoS, ROAS, orders, units, impressions, clicks, CTR, CPC, by ad
+    type, SKU and campaign. "Not connected" until set up.
+  - **Profit & Loss:** once connected, each SKU's own ad spend replaces the estimate.
+  - **Keys:** `AMAZON_ADS_CLIENT_ID`, `AMAZON_ADS_CLIENT_SECRET` and `AMAZON_ADS_TOKEN_KEY`
+    (in .env.example).
+  - **Permission:** `amazon_ads.manage` (super admins).
+
 ## v0.8.1 (18 November 2026)
 
 - **eBay Monthly report: changes happen in place, nothing moves.** A product cost (typed, or one

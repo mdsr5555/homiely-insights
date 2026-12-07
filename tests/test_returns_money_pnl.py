@@ -255,9 +255,11 @@ def _form(order, orange, orange_fr, **fields):
 
 def test_pnl_filter_defaults(logged_in, db):
     page = logged_in.get("/reports/amazon/profit-loss").text
-    for name, value in (("marketplace", "UK"), ("period", "30d"), ("compare", "on"), ("vat", "incl")):
+    for name, value in (("marketplace", "UK"), ("period", "30d"), ("compare", "on")):
         select_html = page.split(f'name="{name}"')[1].split("</select>")[0]
         assert f'value="{value}" selected' in select_html, name
+    # VAT: a switch (radio buttons), Including VAT by default, kept in the filters form too.
+    assert 'name="vat-mode" value="incl" class="peer sr-only" checked' in page and 'name="vat" value="incl" data-vat-field' in page
     assert 'name="group"' not in page and 'name="fee_vat"' not in page and 'name="allocate"' not in page
     assert "Amazon UK" in page and "Amazon France" in page and "All SKUs" in page
 

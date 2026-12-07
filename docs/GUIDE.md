@@ -803,8 +803,8 @@ can be tagged later the same way.
 **Reports** is a dropdown: **Amazon reports**, **eBay reports** and **TikTok Shop reports**
 (the last says "Coming soon"; eBay reports: below). Amazon reports has eight tabs, each with its own address:
 Profit & Loss, Sales & Traffic, Inventory Health, Lost & Damaged, Advertising, Search & Brand,
-Returns & Quality and Listing Health. Only **Profit & Loss** is built; the others say what
-they'll show. Other roles don't see Reports at all.
+Returns & Quality and Listing Health. **Profit & Loss** and **Advertising** are built; the others
+say what they'll show. Other roles don't see Reports at all.
 
 **Profit & Loss** works from the money Amazon actually posts (the Finances API), by the day it
 was posted, for **one account at a time, in its own currency**: Amazon UK in £, Amazon France in
@@ -817,16 +817,23 @@ of that day.
   inventory, inbound placement, low-inventory, removal/disposal, subscription and other fees,
   with **reimbursements** counted as income.
 - **Refunds** = money returned to customers (the referral fee Amazon gives back is in fees).
-- **Ads** = Sponsored Products charges, excluding the VAT on them.
+- **Ads** = Sponsored Products charges (with their VAT when including VAT and VAT was charged).
+  Amazon posts them for the whole account, so until Amazon Ads is connected they're **shared
+  over the SKUs by revenue** and marked **est.** (estimated); once connected, each SKU's own spend.
 - **Storage** = Amazon's storage and aged-inventory fees **plus the storage costs you enter
   yourselves**: under the table, **Storage costs entered by hand** has a box per month (GBP).
   Each month's amount is spread over its days (half a month shows half) and sits in the Amazon
   UK account's **Account-level costs**.
   Admins and super admins can enter them; a blank or 0 removes a month.
-- **COGS** = units sold × the product cost valid on the sale day (see Product costs). We don't
+- **COGS** = units sold × the product cost valid on the sale day. In order: a cost set on
+  Reports → Product costs (or from the cost pop-up) always wins; else the **landed cost from
+  Products → Product cost of stock that had arrived by the sale's day** (the marketplace's own
+  Amazon destination first, then any); else the product's **Missing product costs** one (e.g.
+  bundles); else the product's first landed cost (stock that arrived after the sale). We don't
   resell returned units, so a **return never reduces COGS**: the returned unit's cost stays in
   COGS and only the refund shows.
-- **Net profit** = revenue − fees − refunds − ads − storage − COGS; also margin %, ROI % and
+- **Net profit** = revenue − fees − refunds − ads − storage − COGS; also margin % (net profit ÷
+  revenue), **ROI % = net profit ÷ (COGS + ad spend)** ("–" only when there's no cost at all) and
   profit per unit.
 
 Filters are kept in the address, so a view can be bookmarked:
@@ -837,19 +844,38 @@ Filters are kept in the address, so a view can be bookmarked:
 | **Period** | last 7/30 days, this or last month, last 3/6/12 months, year to date, or custom DD/MM/YYYY | last 30 days |
 | **SKUs** | all, or chosen from a searchable list with pictures | all |
 | **Compare with previous period** | on or off; always the same number of days, immediately before | on |
-| **VAT** | including (as Amazon posts it) or excluding; applied alike to revenue, refunds and Amazon's fees, at the account's VAT rate (not to reimbursements) | including |
+
+**Including VAT / Excluding VAT** is a switch above the KPI cards: it changes every figure on
+the page at once (cards, table, summary, charts, breakdown, reconciliation) without reloading,
+and the address remembers it (exports follow it). How each kind of money is treated is below,
+in "VAT in Amazon Profit & Loss".
 
 **Account-level costs** (subscription, storage without SKU detail, the storage costs entered by
 hand, other costs not tied to a SKU) are one line in the table, the totals and the waterfall.
 They're never shared out across SKUs.
 
 The page shows:
-- KPI cards with the change;
-- a waterfall (revenue → net profit);
-- a revenue and profit trend;
-- a sortable, searchable table by master SKU, with totals;
-- a breakdown by fee type;
+- nine large KPI cards (revenue, units, Amazon fees, refunds, ad spend, COGS, net profit, margin,
+  ROI), each with an ⓘ and the change;
+- a waterfall (revenue → net profit) and a revenue and profit trend, loaded just after the page
+  (so the page never waits for them), axes from 0, redrawn when the VAT switch changes;
+- the table by master product: it fits the screen and scrolls inside its own box, its header
+  row and product column stay put, every heading has an ⓘ. **Live search** (SKU, name or
+  product group), **sorting** by product group, name, revenue, units, profit or ROI both ways
+  (click a heading, or the Sort list), 50 products a page, and slim summary boxes above it for
+  the products matching the search (all pages): products, units, revenue, net profit, margin, ROI.
+  Account-level costs and the total are at the bottom;
+- **Unit cost**: click it for the product's last 5 landed costs (Products → Product cost), in
+  the VAT mode shown. Super admins can choose one or type one: it's saved in Reports → Product
+  costs from the period's first day (a typed amount including VAT is stored without the VAT
+  of the product's latest order);
+- a breakdown by type: open a line for how its VAT is treated and its charge types;
+- the settlement reconciliation, and the latest settlement in the VAT mode shown;
 - CSV or Excel exports of what's on screen.
+
+The figures for each filter combination are kept for 10 minutes, or until the data changes (new
+money, a cost saved, a shipment arriving…), so moving around the page and back is instant; a
+year of data builds in a couple of seconds.
 
 Click a SKU for its own breakdown, trend and the costs used.
 
@@ -875,6 +901,88 @@ SKUs under Products → Amazon products.
 
 The VAT settings (VAT-registered, UK and FR rates, both 20% by default) are in **Settings →
 Company profile**.
+
+#### VAT in Amazon Profit & Loss
+
+**Including VAT** shows the money as it flows (what buyers paid, the fees and ads as charged).
+**Excluding VAT** takes out the VAT that is paid over or reclaimed, by each marketplace's rules.
+Each line of the page's Breakdown repeats the rule for its kind of money.
+
+| Money | Amazon UK (UK-established seller) | Amazon France |
+|---|---|---|
+| **Sales, shipping, gift wrap, promotions** | Prices include UK VAT, which **we** pay to HMRC in our VAT return: Amazon is only the deemed supplier for sellers established outside the UK [1][2]. Excluding: ÷ 1.20. | Prices include French VAT. For a seller established outside the EU with stock in France, **Amazon is the deemed supplier**: it collects the VAT and pays it to the French tax office, posting it as *MarketplaceFacilitator* VAT withheld [3][4][5][6]. Excluding: ÷ 1.20. |
+| **Refunds** | Include VAT the same way: ÷ 1.20. | Include VAT (Amazon gives back the VAT it withheld): ÷ 1.20. |
+| **Amazon's fees** (referral, FBA, storage, the rest) | UK VAT charged on them, reclaimed in our return [7]. Excluding: ÷ 1.20. Not VAT-registered: kept in, it's a cost. | Since August 2024 Amazon invoices a UK-established seller's fees for every marketplace from its UK branch (Amazon EU Sàrl, UK Branch) with UK VAT [8][9]: ÷ 1.20. Fulfilment fees for orders sent from French warehouses may carry none: the reconcile script checks it (below). |
+| **Ads** (Sponsored Products) | Posted excluding VAT, with the VAT as its own line [4]: including VAT adds it back. | Reverse charge: no VAT on them, the same in both modes [9]. |
+| **Reimbursements** | Compensation, outside the scope of VAT [10]: the same in both modes. | The same. |
+| **VAT withheld, other taxes** | Never profit (paid over or reclaimed). | Never profit. |
+
+How it's checked against Amazon's own payouts (read-only, on the server):
+- `docker compose exec -T web python -m scripts.pnl_reconcile` (Amazon UK) and
+  `docker compose exec -T web python -m scripts.pnl_reconcile FR 1` (France).
+- For each settlement: Amazon's figures against ours, then the settlement **including VAT and
+  excluding VAT** (the VAT as its own lines, so both add up to the same payout), then what the
+  money says about VAT: whether orders carry a separate Tax line, the VAT withheld by Amazon, the
+  referral fee as a % of the price (about 15%: fees posted without VAT; about 18%: with 20% VAT)
+  and the VAT on ads.
+
+Sources:
+1. Value Added Tax Act 1994, section 5A (deemed supplier): https://www.legislation.gov.uk/ukpga/1994/23/section/5A
+2. HMRC, VAT when selling through an online marketplace: https://www.gov.uk/guidance/charging-vat-when-using-an-online-marketplace-to-sell-goods-to-customers-in-the-uk
+3. Amazon SP-API, VAT Calculation Service guide: https://developer-docs.amazon.com/sp-api/docs/vat-calculation-service-guide
+4. Amazon SP-API, Finances API v0 model (ItemTaxWithheldList, TaxCollectionModel MarketplaceFacilitator, ProductAdsPaymentEvent baseValue / taxValue / transactionValue): https://developer-docs.amazon.com/sp-api/docs/finances-api-v0-model and https://raw.githubusercontent.com/amzn/selling-partner-api-models/main/models/finances-api-model/financesV0.json
+5. French tax administration (BOFiP), deemed supplier for marketplaces: https://bofip.impots.gouv.fr/bofip/13160-PGP.html
+6. Irish Revenue's explanation of the EU deemed-supplier rules (the same EU directive): https://www.revenue.ie
+7. A2X, VAT on Amazon fees: https://www.a2xaccounting.com/resources/vat-guide
+8. Seller Central Europe forum, Amazon's August 2024 notice on fees invoiced by its UK branch: https://sellercentral-europe.amazon.com/seller-forums (thread cd546ed0…)
+9. A2X, Amazon marketplace facilitator tax: https://support.a2xaccounting.com/en/articles/4817188
+10. Reimbursements outside the scope of VAT (compensation, no supply), as explained by Link My Books and Zmartly.
+
+#### Amazon Ads (Amazon reports → Advertising)
+
+The Advertising tab connects the **Amazon Ads API** (Europe) and shows, for Amazon UK or Amazon
+France and a period:
+- spend, ad sales, ACoS, ROAS, orders, units, impressions, clicks, CTR and CPC (each with an ⓘ);
+- tables by ad type (Sponsored Products, Brands, Display), Sponsored Products by SKU, and
+  Sponsored Brands / Display by campaign.
+
+The figures are in the profile's currency, excluding VAT, with sales within 7 days of a click as
+Amazon attributes them.
+
+Until it's connected the tab says **Not connected**, and Profit & Loss shares the account's ad
+charges over the SKUs by revenue (marked *estimated*). Once connected, and loaded back to the
+start of the period shown, Profit & Loss uses each SKU's own Sponsored Products spend. Sponsored
+Brands and Display are account-level ads. Including VAT adds UK VAT to UK ads; France's are
+reverse-charged.
+
+- **Syncs:** production asks Amazon for the last 14 days every day at 09:20 (the first time,
+  the last 60 days). Amazon restates recent days, so each day is replaced, never added twice.
+  Dev only syncs with **Sync Amazon Ads now** on the tab.
+- **Who:** super admins connect, choose the profiles, sync and disconnect (permission
+  `amazon_ads.manage`). Admins see the figures.
+- **Security:** the authorisation (refresh token) is kept encrypted with `AMAZON_ADS_TOKEN_KEY`.
+  It is never shown or logged. Disconnecting removes it and keeps the reports.
+
+**Setting it up (once Amazon approves the Ads API application):**
+1. In the Amazon developer console, open the Login with Amazon **security profile** linked to the
+   Ads API application. Under *Web settings*, set *Allowed Return URLs* to
+   `https://inventory.homiely.com/amazon-ads/callback` and
+   `https://dev.inventory.homiely.com/amazon-ads/callback`. Copy its **Client ID** and
+   **Client secret**.
+2. On the server, make a token key for each environment (a different one for prod and dev):
+   `docker compose run --rm --no-deps web python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
+3. Add these lines to that environment's `.env`, then deploy (or `docker compose up -d`):
+   `AMAZON_ADS_CLIENT_ID=…`, `AMAZON_ADS_CLIENT_SECRET=…` and `AMAZON_ADS_TOKEN_KEY=…`.
+4. As a super admin, open Reports → Amazon reports → Advertising and click **Connect Amazon Ads**.
+   Sign in with the Amazon account that runs the ads and allow access. You come back to the tab.
+5. Check the **Profile for Amazon UK** and **Profile for Amazon France** (each country's seller
+   profile is chosen automatically when there's only one), then **Save profiles**.
+6. Wait for the 09:20 sync (production), or click **Sync Amazon Ads now** (dev). Each report
+   takes Amazon a few minutes to prepare.
+
+Still to confirm with our own money (the reconcile script on dev): whether the product price
+Amazon posts for France is the price with VAT and a separate withheld line (assumed), and
+whether the fees are posted including VAT (assumed, from the referral %).
 
 ### Returns (admins and super admins)
 

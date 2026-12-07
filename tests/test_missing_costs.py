@@ -145,23 +145,24 @@ def test_profit_and_loss_uses_it_where_no_automatic_cost_with_its_own_vat(logged
     assert pnl.build(db, pnl.Filters(day, day, vat="excl")).total.cogs == D("6")
 
 
-def test_an_automatic_cost_takes_over_from_its_date_and_the_product_leaves_the_list(logged_in, db):
+def test_an_automatic_cost_takes_over_from_its_arrival_and_the_product_leaves_the_list(logged_in, db):
     from app.services import catalogue, pnl
+    from .test_landed_cost import arrive
     shipment, sku = garden_edging(logged_in, db)
     variant = catalogue.save_variant(db, dict(master_sku="EDGING", name="Garden edging", status="active"), None)
-    shipment_day = shipment.created_at.date()
-    before = shipment_day - timedelta(days=20)
-    # Before it had a landed cost (no ECB rate yet, so none works out): listed, a manual cost is set.
+    arrived = shipment.created_at.date()
+    before = arrived - timedelta(days=20)
     db.add(ManualProductCost(variant_id=variant.id, unit_cost_gbp=D("2"), effective_from=before, created_by="Olivia Owner"))
     db.commit()
     link(db, sku, variant)
     pnl_sale(db, sku, before)
-    pnl_sale(db, sku, shipment_day)
-    logged_in.post("/products/cost/settings", data={"landed_costs_in_pnl": "yes"})
-    assert pnl.build(db, pnl.Filters(shipment_day, shipment_day, vat="excl")).total.cogs == D("4")  # still the manual one
-    add_rate(db, shipment_day - timedelta(days=1), "0.8")
-    assert pnl.build(db, pnl.Filters(shipment_day, shipment_day, vat="excl")).total.cogs == D("6.45") * D("0.8") * 2  # landed now
-    assert pnl.build(db, pnl.Filters(before, before, vat="excl")).total.cogs == D("4")  # the manual one stays for earlier sales
+    pnl_sale(db, sku, arrived)
+    excl = lambda day: pnl.build(db, pnl.Filters(day, day, vat="excl")).total.cogs  # noqa: E731
+    assert excl(arrived) == D("4")  # no landed cost yet (on its way): the manual one
+    add_rate(db, arrived - timedelta(days=1), "0.8")
+    arrive(db, shipment, "amazon_uk", arrived)
+    assert excl(arrived) == D("6.45") * D("0.8") * 2  # landed from its arrival
+    assert excl(before) == D("4")  # the manual one stays for earlier sales
     assert "EDGING" not in [r.product.master_sku for r in missing_costs.missing(db, local_today())]
 
 

@@ -192,15 +192,18 @@ def test_pnl_by_master_sku_with_costs_by_date(db, shop):
     assert oval.units == 15 and oval.revenue == D("180.00") and oval.referral == D("-18.00") and oval.fba == D("-25.00")
     assert oval.refunds == D("-12.00")
     assert oval.cogs == D("65")  # 10 × £4 before 15/09, 5 × £5 after
-    assert oval.net == D("180") - 18 - 25 - 12 - 65
+    # The account's £36 of Sponsored Products shared out by revenue (estimated until the Ads API).
+    assert oval.ads == D("-25.71") and oval.ads_estimated
+    assert oval.net == D("180") - 18 - 25 - 12 - 65 - D("25.71")
     rnd = rows[f"m{shop['round'].id}"]
     assert rnd.storage == D("-6.00") and rnd.other == D("9.00")  # reimbursement is income
     loose = rows[f"s{shop['loose'].id}"]
     assert not loose.mapped and loose.missing_cost and loose.missing_cost_units == 2
     assert report.missing_costs == [loose] and report.total.missing_cost  # never silently zero
     unallocated = rows[pnl.UNALLOCATED]
-    assert unallocated.other == D("-30.00") and unallocated.ads == D("-36.00")
-    assert report.total.revenue == D("252.00") and report.total.ads == D("-36.00")
+    assert unallocated.other == D("-30.00") and unallocated.ads == 0
+    assert report.total.revenue == D("252.00") and report.total.ads == D("-36.00") and report.ads_estimated
+    assert sum(r.ads for r in report.rows) == D("-36.00")  # to the cent
     assert "tax" not in {c for c, _, _ in report.breakdown[:-1]} and report.breakdown[-1][0] == "tax"
 
 
@@ -228,15 +231,28 @@ def test_group_by_amazon_sku_and_sku_filter(db, shop):
     assert [r.key for r in just_a.rows] == [f"s{shop['a'].id}"] and just_a.total.revenue == D("120.00")
 
 
-def test_account_level_costs_are_one_line_in_the_totals_and_waterfall(db, shop):
+def test_account_level_costs_are_one_line_and_ads_are_shared_by_revenue(db, shop):
     report = pnl.build(db, filters())
     rows = {r.key: r for r in report.rows}
     account = rows[pnl.UNALLOCATED]
-    assert account.label == "Account-level costs" and account.fees + account.ads == D("-66.00")  # £30 + £36 ads
-    assert rows[f"m{shop['oval'].id}"].ads == 0  # never shared out across SKUs
+    assert account.label == "Account-level costs" and account.fees == D("-30.00") and account.ads == 0  # the subscription
+    # Ads: each SKU's share of the revenue (£252: oval £168 after the refund-free revenue £180…), estimated.
+    revenue = sum(r.revenue for r in report.rows if r.key != pnl.UNALLOCATED)
+    for r in report.rows:
+        if r.key != pnl.UNALLOCATED:
+            assert abs(r.ads - D("-36") * r.revenue / revenue) < D("0.02") and r.ads_estimated
     steps = dict(pnl.waterfall(report.total, pnl.account_level(report)))
-    assert steps["Account-level costs"] == D("-66.00")
+    assert steps["Account-level costs"] == D("-30.00") and steps["Ads"] == D("-36.00")
     assert sum(v for k, v in steps.items() if k != "Net profit") == steps["Net profit"] == report.total.net  # it adds up
+
+
+def test_roi_is_net_profit_over_cogs_and_ad_spend(db, shop):
+    report = pnl.build(db, filters())
+    oval = next(r for r in report.rows if r.key == f"m{shop['oval'].id}")
+    assert oval.roi == oval.net / (oval.cogs - oval.ads) * 100
+    loose = next(r for r in report.rows if r.key == f"s{shop['loose'].id}")
+    assert loose.cogs == 0 and loose.ads < 0 and loose.roi is not None  # ads are a cost too
+    assert pnl.Row("x", "x").roi is None  # no cost at all: "–"
 
 
 def test_estimates_for_orders_not_yet_posted(db, shop):
@@ -355,10 +371,11 @@ def test_navigation_order_and_reports_menu(logged_in, as_manager):
 
 
 def test_tabs_each_have_a_url_and_coming_soon(logged_in):
-    for slug in ("sales-traffic", "inventory-health", "lost-damaged", "advertising", "search-brand", "returns-quality",
-                 "listing-health"):
+    for slug in ("sales-traffic", "inventory-health", "lost-damaged", "search-brand", "returns-quality", "listing-health"):
         page = logged_in.get(f"/reports/amazon/{slug}")
         assert page.status_code == 200 and "data-coming-soon" in page.text and 'aria-current=page' in page.text
+    advertising = logged_in.get("/reports/amazon/advertising").text  # built: the Amazon Ads connection (tests/test_amazon_ads.py)
+    assert "data-ads-connection" in advertising and "data-coming-soon" not in advertising
     assert logged_in.get("/reports/amazon/nope").status_code == 404
     assert "Coming soon" in logged_in.get("/reports/ebay/overview").text and "Coming soon" in logged_in.get("/reports/tiktok").text
     assert logged_in.get("/reports/ebay", follow_redirects=False).headers["location"] == "/reports/ebay/monthly"
@@ -370,7 +387,9 @@ def test_dashboard_filters_table_and_banners(logged_in, db, shop):
     page = logged_in.get(f"/reports/amazon/profit-loss?{q}").text
     assert "data-kpis" in page and "data-pnl-table" in page and "data-fee-breakdown" in page and "data-reconciliation" in page
     assert "AMZ-LOOSE" in page and "data-no-cost" in page and "data-missing-costs" in page
-    assert "OVAL" in page and "data-account-level" in page and "Account-level costs: −£66.00" in page and "£252.00" in page
+    assert "OVAL" in page and "data-account-level" in page and "£252.00" in page
+    # The account-level costs (the ads are shared out over the SKUs by revenue): −£30 as posted, −£25 without UK VAT.
+    assert 'Account-level costs: <span data-i="−£30.00" data-e="−£25.00">−£30.00</span>' in page
     assert "pnl-waterfall" in page and "pnl-trend" in page and "data-how" in page
     # One SKU chosen.
     one = logged_in.get(f"/reports/amazon/profit-loss?{q}&sku=m{shop['round'].id}").text
@@ -547,3 +566,76 @@ def test_only_super_admins_enter_storage_costs(logged_in, as_manager, as_admin, 
     # Admins see the Amazon reports read-only.
     assert as_admin.post("/reports/storage-costs", data={"storage_2026-09": "10"}, follow_redirects=False).status_code == 403
     assert logged_in.post("/reports/storage-costs", data={"storage_2026-09": "10"}, follow_redirects=False).status_code == 303
+
+
+# ---------------------------------------------------------------- the page: VAT switch, table, charts, cost pop-up
+
+
+def test_pnl_page_has_the_vat_switch_both_modes_and_column_help(logged_in, db, shop):
+    q = "period=custom&start=01/09/2026&end=30/09/2026"
+    page = logged_in.get(f"/reports/amazon/profit-loss?{q}&vat=excl").text
+    assert "data-vat-toggle" in page and 'value="excl" class="peer sr-only" checked' in page
+    # Both modes are on the page, the one asked for shown: the switch needs no reload.
+    assert 'data-kpis data-only="incl" hidden' in page and 'data-kpis data-only="excl" >' in page.replace('data-only="excl"  >', 'data-only="excl" >')
+    assert page.count('data-fee-breakdown data-only=') == 2 and "data-i=" in page and "data-e=" in page
+    # The 9 KPI cards, each with an ⓘ; every column heading with an ⓘ.
+    kpis = page.split('data-only="excl"')[1].split("</section>")[0]
+    for label in ("Revenue", "Units sold", "Amazon fees", "Refunds", "Ad spend", "COGS", "Net profit", "Margin %", "ROI %"):
+        assert f'data-kpi="{label}"' in kpis and f'aria-label="About {label}"' in kpis, label
+    head = page.split("data-pnl-table")[1].split("</thead>")[0]
+    for text in ("Product", "Group", "Units", "Revenue", "Referral", "FBA", "Storage", "Other fees", "Refunds", "Ads", "Unit cost",
+                 "COGS", "Net profit", "Margin", "ROI", "Per unit"):
+        assert f'aria-label="About {text}"' in head, text
+    for key in ("label", "group", "units", "revenue", "net", "roi"):
+        assert f'data-sort="{key}"' in head, key
+    for value in ("group-asc", "group-desc", "label-asc", "label-desc", "revenue-desc", "revenue-asc", "units-desc", "units-asc",
+                  "net-desc", "net-asc", "roi-desc", "roi-asc"):
+        assert f'<option value="{value}"' in page, value
+    # Own scroll box, sticky header and product column, slim summary, pages; charts loaded separately.
+    assert "data-report-scroll" in page and "[&>th]:sticky" in page and "sticky left-0" in page
+    assert "data-summary" in page and "data-pager" in page and 'data-src="/reports/amazon/profit-loss/charts.json?' in page
+    assert "data-cost-dialog" in page and f'data-cost-open="{shop["oval"].id}"' in page
+    assert "Breakdown by type" in page and 'data-vat-note="fees"' in page and "VAT:" in page
+
+
+def test_pnl_charts_load_separately_in_both_vat_modes(logged_in, db, shop):
+    data = logged_in.get("/reports/amazon/profit-loss/charts.json?period=custom&start=01/09/2026&end=30/09/2026").json()
+    report = pnl.build(db, filters())
+    assert set(data) >= {"incl", "excl", "symbol"} and data["symbol"] == "£"
+    for mode in ("incl", "excl"):
+        waterfall = data[mode]["waterfall"]
+        assert waterfall[0][0] == "Revenue" and waterfall[-1][0] == "Net profit"
+        assert abs(sum(v for _, v in waterfall[1:-1]) + waterfall[0][1] - waterfall[-1][1]) < 0.01  # it adds up
+        assert data[mode]["trend"] and data[mode]["unit"]
+    assert data["incl"]["waterfall"][0][1] == float(report.total.revenue)
+    assert data["excl"]["waterfall"][0][1] < data["incl"]["waterfall"][0][1]  # VAT taken out
+
+
+def test_pnl_cost_popup_saves_a_cost_from_the_periods_start(logged_in, as_admin, db, shop):
+    oval = shop["oval"]
+    before = pnl.cached(db, filters())["excl"]
+    form = {"variant_id": oval.id, "start": "01/09/2026", "vat": "excl", "value": "6.00"}
+    assert as_admin.post("/reports/amazon/profit-loss/cost", data=form).status_code == 403  # super admins only
+    bad = logged_in.post("/reports/amazon/profit-loss/cost", data=form | {"value": "lots"})
+    assert bad.status_code == 400 and "number" in bad.json()["error"]
+    saved = logged_in.post("/reports/amazon/profit-loss/cost", data=form)
+    assert saved.status_code == 200 and saved.json()["ex"] == "6.00" and saved.json()["from"] == "01/09/2026"
+    db.expire_all()
+    cost = db.scalar(select(ProductCost).where(ProductCost.variant_id == oval.id, ProductCost.effective_from == date(2026, 9, 1)))
+    assert cost.unit_cost_gbp == D("6") and "Typed on Profit & Loss" in cost.notes
+    after = pnl.cached(db, filters())["excl"]  # the cache was cleared: the new cost counts
+    row = next(r for r in after.rows if r.key == f"m{oval.id}")
+    assert after is not before and row.cogs == D("6") * 10 + D("5") * 5  # from 01/09, until the £5 from 15/09
+    # A landed cost that isn't the product's: refused.
+    wrong = logged_in.post("/reports/amazon/profit-loss/cost", data={"variant_id": oval.id, "start": "01/09/2026", "entry": "landed:nope"})
+    assert wrong.status_code == 400
+
+
+def test_pnl_reports_are_cached_until_the_data_changes(db, shop):
+    pnl.clear_cache()
+    first = pnl.cached(db, filters())
+    assert pnl.cached(db, filters()) is first and set(first) == {"incl", "excl"}
+    db.add(ProductCost(variant_id=shop["round"].id, unit_cost_gbp=D("9"), effective_from=date(2026, 9, 20)))
+    db.commit()
+    assert pnl.cached(db, filters()) is not first
+    assert pnl.cached(db, filters(), now=10 ** 9) is not first  # and it never outlives CACHE_SECONDS

@@ -250,7 +250,16 @@ def test_the_worker_fetches_usd_rates_from_the_first_shipment(logged_in, db):
     assert worker_main.USD_RATES_HOUR == 16
 
 
-def test_profit_and_loss_converts_at_the_shipment_dates_ecb_rate(logged_in, db):
+def arrive(db, shipment, destination, day):
+    """A destination's stock arrived (Delivered) on `day`."""
+    from app.models import ShipmentLeg
+    leg = next(l for l in db.get(Shipment, shipment.id).legs if l.destination == destination)
+    leg.status, leg.delivered_at = "delivered", datetime.combine(day, datetime.min.time(), UTC) + timedelta(hours=12)
+    db.commit()
+    return leg
+
+
+def test_profit_and_loss_uses_landed_costs_from_the_stocks_arrival(logged_in, db):
     from app.amazon_finance_models import AmazonFinancialEvent
     from app.models import ProductCost
     from app.services import catalogue, pnl
@@ -263,19 +272,26 @@ def test_profit_and_loss_converts_at_the_shipment_dates_ecb_rate(logged_in, db):
                                 charge_type="Principal", seller_sku=sku.seller_sku, sku_id=sku.id, quantity=2, amount=D("30"),
                                 currency="GBP", fx_rate=D("1"), amount_gbp=D("30")))
     db.commit()
-    filters = pnl.Filters(day, day)
-    assert pnl.build(db, filters).total.cogs == 0  # off: no cost
-    assert logged_in.post("/products/cost/settings", data={"landed_costs_in_pnl": "yes"}, follow_redirects=False).status_code == 303
-    assert pnl.build(db, filters).total.cogs == 0  # on, but no ECB rate for the shipment's date yet: left out
+    filters = pnl.Filters(day, day, vat="excl")
+    assert pnl.build(db, filters).total.cogs == 0  # on its way: not a cost yet
+    arrive(db, shipment, "amazon_uk", day)
+    assert pnl.build(db, filters).total.cogs == 0  # arrived, but no ECB rate for the shipment's date yet: left out
     shipped = shipment.created_at.date()
     add_rate(db, shipped - timedelta(days=3), "0.8")  # the latest working day on or before the shipment date
     add_rate(db, shipped + timedelta(days=1), "0.5")  # later rates don't apply
     assert pnl.build(db, filters).total.cogs == D("6.45") * D("0.8") * 2  # Amazon UK's landed cost, in GBP
+    # A sale before any stock had arrived, with no other cost known: the first landed cost, said so.
+    earlier = day - timedelta(days=1)
+    db.add(AmazonFinancialEvent(posted_at=datetime.now(UTC), posted_date=earlier, marketplace="UK", event_type="Test",
+                                category="sales", charge_type="Principal", seller_sku=sku.seller_sku, sku_id=sku.id, quantity=1,
+                                amount=D("15"), currency="GBP", fx_rate=D("1"), amount_gbp=D("15")))
+    db.commit()
+    report = pnl.build(db, pnl.Filters(earlier, earlier, vat="excl"))
+    assert report.total.cogs == D("6.45") * D("0.8")
+    assert "none had arrived by the sale" in next(iter(report.costs_used.values()))[0].notes
     db.add(ProductCost(variant_id=variant.id, unit_cost_gbp=D("4"), effective_from=day))
     db.commit()
-    assert pnl.build(db, filters).total.cogs == D("8")  # a manual cost wins
-    page = logged_in.get("/reports/product-costs").text
-    assert "Use landed costs automatically" in page and "ECB rate on that date" in page
+    assert pnl.build(db, filters).total.cogs == D("8")  # a cost set by hand wins
 
 
 @pytest.mark.parametrize("role,view,edit", [("super_admin", True, True), ("admin", True, False), ("inventory_manager", True, False),

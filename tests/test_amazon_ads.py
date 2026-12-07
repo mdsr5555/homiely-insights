@@ -1,0 +1,191 @@
+"""Amazon Ads API: settings, the Advertising tab's states, connecting (Login with Amazon, the
+callback, encrypted tokens, profiles), the daily reports (SP by SKU, SB / SD by campaign), the
+sync, and Profit & Loss using each SKU's own ad spend once it covers the period."""
+import gzip
+import json
+from datetime import date
+from decimal import Decimal as D
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+from cryptography.fernet import Fernet
+from pydantic import SecretStr
+from sqlalchemy import select
+
+from app.amazon_ads_models import AmazonAdsConnection, AmazonAdsDaily, AmazonAdsProfile
+from app.config import get_settings
+from app.services import amazon_ads, pnl
+
+from .test_reports import filters, shop  # noqa: F401  (shop: a fixture)
+
+KEY = Fernet.generate_key().decode()
+
+
+@pytest.fixture
+def ads_keys(monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "amazon_ads_client_id", SecretStr("amzn1.application-oa2-client.test"))
+    monkeypatch.setattr(settings, "amazon_ads_client_secret", SecretStr("not-a-real-secret"))
+    monkeypatch.setattr(settings, "amazon_ads_token_key", SecretStr(KEY))
+    monkeypatch.setattr(settings, "app_base_url", "https://dev.inventory.homiely.com")
+    return settings
+
+
+class Response:
+    def __init__(self, data=None, status=200, content=b""):
+        self.data, self.status_code, self.content, self.headers, self.text = data, status, content, {}, json.dumps(data)
+
+    def json(self):
+        return self.data
+
+    def raise_for_status(self):
+        pass
+
+
+class FakeAmazon:
+    """The Ads API: profiles, report creation, status, and the gzip download."""
+
+    def __init__(self, reports):
+        self.reports, self.asked = reports, []
+
+    def request(self, method, url, headers=None, **kwargs):
+        path = url.replace(amazon_ads.API, "")
+        self.asked.append((method, path, headers.get("Amazon-Advertising-API-Scope")))
+        if path == "/v2/profiles":
+            return Response([{"profileId": 111, "countryCode": "UK", "currencyCode": "GBP", "accountInfo": {"name": "Homiely", "type": "seller"}},
+                             {"profileId": 222, "countryCode": "FR", "currencyCode": "EUR", "accountInfo": {"name": "Homiely FR", "type": "seller"}},
+                             {"profileId": 333, "countryCode": "DE", "currencyCode": "EUR", "accountInfo": {"type": "seller"}}])
+        if method == "POST" and path == "/reporting/reports":
+            kind = {"spAdvertisedProduct": "SP", "sbCampaigns": "SB", "sdCampaigns": "SD"}[kwargs["json"]["configuration"]["reportTypeId"]]
+            if kind not in self.reports:
+                return Response({"code": "UNAUTHORIZED"}, 403)
+            return Response({"reportId": kind})
+        if path.startswith("/reporting/reports/"):
+            return Response({"status": "COMPLETED", "url": "https://download.example/" + path.rsplit("/", 1)[1]})
+        raise AssertionError(path)
+
+    def get(self, url, timeout=None):
+        return Response(content=gzip.compress(json.dumps(self.reports[url.rsplit("/", 1)[1]]).encode()))
+
+
+def connect(db, monkeypatch, fake):
+    monkeypatch.setattr(amazon_ads, "_token", lambda data: {"refresh_token": "Atzr|secret-refresh", "access_token": "Atza|access",
+                                                            "expires": 9e12})
+    monkeypatch.setattr(amazon_ads.requests, "Session", lambda: fake)
+    conn = amazon_ads.connect(db, "the-code", "Olivia Owner")
+    db.commit()
+    return conn
+
+
+SP = [{"date": "2026-09-10", "advertisedSku": "AMZ-OVAL", "advertisedAsin": "B0OVAL0001", "impressions": 1000, "clicks": 40,
+       "cost": 12.5, "sales7d": 96, "purchases7d": 8, "unitsSoldClicks7d": 8},
+      {"date": "2026-09-20", "advertisedSku": "AMZ-ROUND", "advertisedAsin": "B0ROUND001", "impressions": 500, "clicks": 10,
+       "cost": 4.25, "sales7d": 12, "purchases7d": 1, "unitsSoldClicks7d": 1}]
+SB = [{"date": "2026-09-12", "campaignName": "Brand baskets", "impressions": 300, "clicks": 6, "cost": 3, "sales": 24,
+       "purchases": 2, "unitsSold": 2}]
+
+
+def test_not_set_up_then_not_connected(logged_in, db, monkeypatch):
+    page = logged_in.get("/reports/amazon/advertising").text
+    assert 'data-ads-state="not-configured"' in page and "Not connected" in page and "Coming soon" not in page
+    settings = get_settings()
+    monkeypatch.setattr(settings, "amazon_ads_client_id", SecretStr("x"))
+    monkeypatch.setattr(settings, "amazon_ads_client_secret", SecretStr("y"))
+    monkeypatch.setattr(settings, "amazon_ads_token_key", SecretStr(KEY))
+    page = logged_in.get("/reports/amazon/advertising").text
+    assert 'data-ads-state="not-connected"' in page and "Connect Amazon Ads" in page
+
+
+def test_settings_need_both_keys_and_a_token_key():
+    from app.config import Settings
+    base = dict(database_url="sqlite://", app_env="dev", secret_key="x" * 40, app_domain="dev.inventory.homiely.com")
+    with pytest.raises(ValueError, match="together"):
+        Settings(_env_file=None, **base, amazon_ads_client_id="id")
+    with pytest.raises(ValueError, match="AMAZON_ADS_TOKEN_KEY"):
+        Settings(_env_file=None, **base, amazon_ads_client_id="id", amazon_ads_client_secret="secret", amazon_ads_token_key="nope")
+    assert Settings(_env_file=None, **base, amazon_ads_client_id="id", amazon_ads_client_secret="s", amazon_ads_token_key=KEY).amazon_ads_configured
+
+
+def test_connect_goes_to_amazon_and_back_to_the_exact_callback(logged_in, as_admin, db, ads_keys, monkeypatch):
+    assert as_admin.post("/amazon-ads/connect", follow_redirects=False).status_code == 403  # super admins only
+    response = logged_in.post("/amazon-ads/connect", follow_redirects=False)
+    target = urlparse(response.headers["location"])
+    query = parse_qs(target.query)
+    assert target.netloc == "eu.account.amazon.com" and query["scope"] == ["advertising::campaign_management"]
+    assert query["redirect_uri"] == ["https://dev.inventory.homiely.com/amazon-ads/callback"]
+    assert logged_in.get("/amazon-ads/callback?code=x&state=forged").status_code == 400  # not the state we sent (and it's spent)
+    query = parse_qs(urlparse(logged_in.post("/amazon-ads/connect", follow_redirects=False).headers["location"]).query)
+    fake = FakeAmazon({"SP": SP})
+    monkeypatch.setattr(amazon_ads, "_token", lambda data: {"refresh_token": "Atzr|secret-refresh", "access_token": "Atza|access",
+                                                            "expires": 9e12})
+    monkeypatch.setattr(amazon_ads.requests, "Session", lambda: fake)
+    back = logged_in.get(f"/amazon-ads/callback?code=the-code&state={query['state'][0]}", follow_redirects=False)
+    assert back.status_code == 303 and back.headers["location"] == "/reports/amazon/advertising"
+    conn = db.scalar(select(AmazonAdsConnection))
+    assert conn.status == "connected" and "secret-refresh" not in conn.tokens  # encrypted
+    assert amazon_ads.unseal(conn.tokens)["refresh_token"] == "Atzr|secret-refresh"
+    chosen = {p.marketplace: p.profile_id for p in db.scalars(select(AmazonAdsProfile)) if p.selected}
+    assert chosen == {"UK": 111, "FR": 222}  # the one seller profile of each, chosen; Germany not
+    page = logged_in.get("/reports/amazon/advertising").text
+    assert 'data-ads-state="connected"' in page and "data-ads-profiles" in page
+    assert "Sync Amazon Ads now" not in page  # production syncs daily on its own
+    monkeypatch.setattr(get_settings(), "app_env", "dev")
+    assert "Sync Amazon Ads now" in logged_in.get("/reports/amazon/advertising").text  # dev: the button only
+    assert "secret-refresh" not in page and "Atza|access" not in page
+    # The same state can't be used twice.
+    assert logged_in.get(f"/amazon-ads/callback?code=the-code&state={query['state'][0]}").status_code == 400
+
+
+def test_reports_sync_and_the_advertising_tab(logged_in, db, ads_keys, monkeypatch, shop):  # noqa: F811
+    fake = FakeAmazon({"SP": SP, "SB": SB})
+    connect(db, monkeypatch, fake)
+    result = amazon_ads.sync(db, date(2026, 10, 1), sleep=lambda s: None)
+    db.commit()
+    assert result.rows == 3 + 3 and result.problems == []  # UK and FR each: 2 SP rows + 1 SB; SD isn't on the profiles
+    uk = amazon_ads.profile_for(db, "UK")
+    assert uk.synced_from == date(2026, 8, 2) and uk.synced_to == date(2026, 9, 30)  # the first sync: 60 days
+    assert ("POST", "/reporting/reports", "111") in fake.asked
+    row = db.scalar(select(AmazonAdsDaily).where(AmazonAdsDaily.profile_id == uk.id, AmazonAdsDaily.seller_sku == "AMZ-OVAL"))
+    assert row.cost == D("12.50") and row.sales == D("96.00") and row.orders == 8 and row.currency == "GBP"
+    # Again: the last 14 days are replaced, not added twice.
+    amazon_ads.sync(db, date(2026, 10, 1), sleep=lambda s: None)
+    db.commit()
+    assert db.scalar(select(AmazonAdsDaily).where(AmazonAdsDaily.profile_id == uk.id, AmazonAdsDaily.seller_sku == "AMZ-OVAL")).id
+    assert len(db.scalars(select(AmazonAdsDaily).where(AmazonAdsDaily.profile_id == uk.id)).all()) == 3
+    summary = amazon_ads.summary(db, "UK", date(2026, 9, 1), date(2026, 9, 30))
+    assert summary.total.cost == D("19.75") and summary.total.sales == D("132") and round(summary.total.acos, 2) == D("14.96")
+    page = logged_in.get("/reports/amazon/advertising?period=custom&start=01/09/2026&end=30/09/2026").text
+    assert "data-ads-kpis" in page and "£19.75" in page and "AMZ-OVAL" in page and "Brand baskets (SB)" in page
+
+
+def test_profit_and_loss_uses_each_skus_own_ad_spend(db, ads_keys, monkeypatch, shop):  # noqa: F811
+    before = pnl.build(db, filters())
+    assert before.ads_estimated and before.total.ads == D("-36.00")
+    fake = FakeAmazon({"SP": SP, "SB": SB})
+    connect(db, monkeypatch, fake)
+    amazon_ads.sync(db, date(2026, 10, 1), sleep=lambda s: None)
+    db.commit()
+    for vat, factor in (("incl", D("1.2")), ("excl", D("1"))):
+        report = pnl.build(db, filters(vat=vat))
+        rows = {r.key: r for r in report.rows}
+        assert report.ads_from_api and not report.ads_estimated
+        assert rows[f"m{shop['oval'].id}"].ads == -(D("12.50") * factor).quantize(D("0.01"))
+        assert rows[f"m{shop['round'].id}"].ads == -(D("4.25") * factor).quantize(D("0.01"))
+        assert rows["unallocated"].ads == -(D("3") * factor).quantize(D("0.01"))  # Sponsored Brands: account-level
+        assert report.total.ads == -(D("19.75") * factor).quantize(D("0.01"))  # Amazon's £36 charge replaced, not added
+    # A period before the reports were loaded: still estimated.
+    early = pnl.build(db, filters(start=date(2026, 7, 1), end=date(2026, 9, 30)))
+    assert early.ads_estimated and not early.ads_from_api
+
+
+def test_a_refused_refresh_asks_to_connect_again(db, ads_keys, monkeypatch):
+    conn = AmazonAdsConnection(status="connected", tokens=amazon_ads.seal({"refresh_token": "r", "access_token": "a", "expires": 0}))
+    db.add(conn)
+    db.commit()
+
+    def refused(data):
+        raise amazon_ads.AdsError("Amazon refused the Ads authorisation (400 invalid_grant).")
+    monkeypatch.setattr(amazon_ads, "_token", refused)
+    with pytest.raises(amazon_ads.AdsError):
+        amazon_ads.Client(db).access_token()
+    assert conn.status == "reconnect_required" and not amazon_ads.connected(db)

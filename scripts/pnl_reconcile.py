@@ -8,8 +8,13 @@ refunds, fees, advertising, VAT, reserve, payout), with the differences explaine
 "Ours" is every money line the Finances API posted in the settlement's window, in its currency.
 Differences usually come from timing: Amazon settles some orders in a different period from the
 one they were posted in. Those are counted separately below each settlement.
+
+Each settlement is then reconciled including and excluding VAT (the report's two modes: the
+VAT taken out as its own lines, so both add up to the same payout), followed by what the money
+says about VAT (docs/GUIDE.md, "VAT in Amazon Profit & Loss").
 """
 import sys
+from datetime import timedelta
 
 from app.db import session_scope
 from app.services import pnl
@@ -44,6 +49,27 @@ def report(db, marketplace: str = "UK", count: int = 2) -> list[str]:
                        + ", ".join(f"{pnl.KIND_LABELS[k]} {_m(v)}" for k, v in c.only_in_ours.items()))
         unexplained = c.payout - c.our_payout - sum(c.only_in_settlement.values(), pnl.ZERO) + sum(c.only_in_ours.values(), pnl.ZERO)
         out.append(f"  Left unexplained after timing: {_m(unexplained)}" + ("  (matches)" if abs(unexplained) <= 1 else "  <- to look into"))
+        out += vat_modes(db, s)
+    return out
+
+
+def vat_modes(db, s) -> list[str]:
+    """The settlement including and excluding VAT, and the VAT checks."""
+    out = []
+    for mode, title in (("incl", "Including VAT"), ("excl", "Excluding VAT")):
+        check = pnl.settlement_modes(db, s)[mode]
+        out += ["", f"  {title}"]
+        out += [f"    {label:52}{_m(amount):>14}" for label, amount in check.lines]
+        out += [f"    {'Our total':52}{_m(check.total):>14}", f"    {'Amazon payout':52}{_m(check.payout):>14}",
+                f"    {'Difference':52}{_m(check.difference):>14}" + ("  (matches)" if check.matched else "  (timing: see above)")]
+    checks = pnl.vat_checks(db, s.marketplace or "UK", s.start_at.date(), (s.end_at - timedelta(seconds=1)).date())
+    share = "–" if checks["referral_share"] is None else f"{checks['referral_share']}%"
+    out += ["", "  VAT checks:",
+            f"    Tax lines on orders: {checks['order_tax_lines']} ({_m(checks['order_tax'])}): none means prices include VAT, no separate line",
+            f"    VAT withheld by Amazon (marketplace facilitator): {checks['withheld_lines']} lines; sales {_m(checks['withheld_on_sales'])}, "
+            f"refunds {_m(checks['withheld_on_refunds'])}",
+            f"    Referral fee / product price: {share} (about 15%: fees without VAT; about 18%: 15% + 20% VAT)",
+            f"    VAT on ads: {_m(checks['ads_vat'])}"]
     return out
 
 
