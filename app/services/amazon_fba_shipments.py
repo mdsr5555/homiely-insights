@@ -15,9 +15,9 @@ What is fetched, per marketplace:
   report received quantities). v0 getShipments only if 2024-03-20 fails.
 - v0 getShipments by ID: Amazon's own status, used when it's further along than 2024-03-20's
   (which can stay Shipped while Amazon is already receiving).
-- v0 getTransportDetails, for a shipment on its way or later with no tracking numbers from
-  2024-03-20 (Amazon's partnered carrier, e.g. UPS, and parcels sent from the UK): each box's
-  carrier tracking ID, the carrier, or the freight PRO number.
+- Amazon's partnered carrier (the chosen transportation option's shippingSolution): the API has
+  no box tracking IDs for it (Amazon keeps them; v0 getTransportDetails is retired), so such a
+  shipment is never "Missing tracking IDs"; Seller Central has its tracking.
 
 Where it's sent from: the shipment's source address (else its plan's), country code and town
 only (our forwarder in China or our own UK warehouse, never a customer), for the route column
@@ -72,6 +72,7 @@ ROUTES = {"china": "From China", "uk": "From the UK"}
 COUNTRY_NAMES = {"CN": "China", "HK": "Hong Kong", "GB": "UK", "FR": "France", "DE": "Germany", "IT": "Italy", "ES": "Spain",
                  "NL": "Netherlands", "PL": "Poland", "IE": "Ireland", "US": "USA", "VN": "Vietnam", "IN": "India", "TR": "Turkey"}
 LIKELY_UNITS = 0.10  # a likely match: the same SKUs and total units within 10%
+SHIPPED_LATE_DAYS = 5  # shipped after its delivery window ended: expected this many days after shipping
 STATUS_ORDER = ("WORKING", "READY_TO_SHIP", "UNCONFIRMED", "SHIPPED", "IN_TRANSIT", "DELIVERED", "CHECKED_IN", "RECEIVING", "CLOSED")
 
 
@@ -102,6 +103,7 @@ class Fetched:
     transport_option_id: str | None = None
     ship_from_country: str | None = None
     ship_from_city: str | None = None
+    carrier_partnered: bool | None = None
     source: str = "2024-03-20"
     updated_at: datetime | None = None
     items: list[tuple[str, str | None, int, int]] = field(default_factory=list)  # (SKU, FNSKU, shipped, received)
@@ -165,32 +167,6 @@ def parse_items(payload: dict[str, Any] | None) -> list[tuple[str, str | None, i
         if sku:
             found.append((sku, item.get("FulfillmentNetworkSKU") or None, int(item.get("QuantityShipped") or 0),
                           int(item.get("QuantityReceived") or 0)))
-    return found
-
-
-def parse_transport_v0(payload: dict[str, Any] | None) -> dict[str, Any]:
-    """getTransportDetails (v0) -> {"numbers": [...], "carrier": str | None, "pro": str | None,
-    "kind": "spd" | "ltl" | None}: small parcels' tracking IDs (partnered or not), freight's PRO."""
-    content = (payload or {}).get("TransportContent") or {}
-    details = content.get("TransportDetails") or {}
-    found: dict[str, Any] = {"numbers": [], "carrier": None, "pro": None, "kind": None}
-    for key in ("PartneredSmallParcelData", "NonPartneredSmallParcelData"):
-        data = details.get(key) or {}
-        for package in data.get("PackageList") or []:
-            number = str((package or {}).get("TrackingId") or "").strip()
-            if number:
-                found["numbers"].append(number)
-            found["carrier"] = found["carrier"] or (package or {}).get("CarrierName") or None
-        found["carrier"] = found["carrier"] or data.get("CarrierName") or None
-        if data:
-            found["kind"] = "spd"
-    for key in ("PartneredLtlData", "NonPartneredLtlData"):
-        data = details.get(key) or {}
-        if data:
-            found["kind"] = "ltl"
-            found["pro"] = found["pro"] or data.get("ProNumber") or None
-            found["carrier"] = found["carrier"] or data.get("CarrierName") or None
-    found["numbers"] = list(dict.fromkeys(found["numbers"]))
     return found
 
 
@@ -302,6 +278,10 @@ def _fetch_2024(marketplace: str, known, sleep, now: datetime) -> list[Fetched]:
                     options = _get(api, f"{V2024}/inboundPlans/{plan_id}/transportationOptions",
                                    {"shipmentId": shipment.api_shipment_id})
                     shipment.carrier = parse_carrier(_payload(options), shipment.transport_option_id)
+                    shipment.carrier_partnered = amazon_inbound.is_partnered(
+                        amazon_inbound.chosen_option(_payload(options), shipment.transport_option_id))
+                    if shipment.carrier_partnered and not shipment.tracking_numbers and shipment.tracking_kind != "ltl":
+                        shipment.has_tracking = None  # Amazon keeps its tracking: never "missing"
             except Exception:  # noqa: BLE001 - cartons and carrier are details: never stop the rest
                 log.warning("Couldn't read the boxes or carrier of %s", shipment.fba_id, exc_info=True)
             found.append(shipment)
@@ -311,8 +291,8 @@ def _fetch_2024(marketplace: str, known, sleep, now: datetime) -> list[Fetched]:
 
 
 def _add_v0(marketplace: str, shipments: Sequence[Fetched], sleep) -> None:
-    """From v0: Amazon's own status where it's further along, and the tracking IDs (or PRO) of a
-    shipment on its way or later that 2024-03-20 gave none for. Never stops the rest."""
+    """From v0 getShipments (still supported): Amazon's own status where it's further along than
+    2024-03-20's. Never stops the rest."""
     api = amazon_inbound._client(marketplace)
     marketplace_id = amazon.MARKETPLACES[marketplace].marketplace_id
     ids = [s.fba_id for s in shipments]
@@ -331,19 +311,6 @@ def _add_v0(marketplace: str, shipments: Sequence[Fetched], sleep) -> None:
         sleep(0.5)
     for s in shipments:
         s.status = further(s.status, statuses.get(s.fba_id))
-        if (s.status or "") in amazon_inbound.NOT_SHIPPED or s.tracking_numbers or s.pro_number or s.bol_number:
-            continue
-        try:
-            found = parse_transport_v0(_payload(_get(api, f"/fba/inbound/v0/shipments/{s.fba_id}/transport")))
-        except Exception:  # noqa: BLE001
-            log.warning("Couldn't read the v0 transport details of %s", s.fba_id, exc_info=True)
-            continue
-        if found["numbers"]:
-            s.tracking_numbers, s.tracking_kind, s.has_tracking = found["numbers"], "spd", True
-        elif found["pro"]:
-            s.pro_number, s.tracking_kind, s.has_tracking = found["pro"], "ltl", True
-        s.carrier = s.carrier or found["carrier"]
-        sleep(0.5)
 
 
 def _add_items(marketplace: str, shipments: Sequence[Fetched], sleep) -> None:
@@ -385,7 +352,7 @@ def store(session: Session, shipments: Iterable[Fetched], now: datetime | None =
         else:
             first = False
         for name in ("name", "fc_code", "status", "carrier", "pro_number", "bol_number", "cartons", "plan_id", "api_shipment_id",
-                     "ship_from_country", "ship_from_city"):
+                     "ship_from_country", "ship_from_city", "carrier_partnered"):
             value = getattr(s, name)
             if value is not None or name == "status":
                 setattr(row, name, value)
@@ -571,6 +538,8 @@ def rows(session: Session, today: date, period: str = DEFAULT_PERIOD, status: st
         if number is None and s.fba_id in likely:
             number, url, leg_eta, why = likely[s.fba_id]
         eta = leg_eta or s.window_end
+        if not leg_eta and eta and s.shipped_on and s.shipped_on > eta:
+            eta = s.shipped_on + timedelta(days=SHIPPED_LATE_DAYS)  # sent after the window: judged from shipping
         dispatched, arrived = app_dates.get(s.fba_id, (None, None))
         row = Row(shipment=s, issues=amazon_inbound.shipment_issues(s, eta, today), linked_number=number, linked_url=url,
                   eta=eta, shipped_on=s.shipped_on or (dispatched if (s.status or "") in SHIPPED_OR_LATER else None),

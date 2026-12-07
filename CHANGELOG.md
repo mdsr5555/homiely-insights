@@ -2,11 +2,13 @@
 
 ## Unreleased
 
-- **Amazon shipments: tracking IDs and status from v0 when the current API has none.** Parcel
-  shipments (partnered UPS, DPD, sent from our UK warehouse) showed "Missing tracking IDs" because
-  the 2024-03-20 shipment gave no tracking numbers: the boxes' IDs now come from v0
-  getTransportDetails, and Amazon's own v0 status is used when it's further along (2024-03-20 can
-  stay Shipped while Amazon receives). Not Overdue once Amazon has received units. New read-only
+- **Amazon shipments: Amazon's partnered carrier is never "Missing tracking IDs".** With UPS
+  booked through Amazon, Amazon keeps the tracking and the Fulfillment Inbound API gives none
+  (`trackingDetails` is null; v0 getTransportDetails is retired): the chosen transportation
+  option's `shippingSolution` is now read (migration 0082, `carrier_partnered`), such shipments
+  link to Seller Central instead, on the tab and the Overview panel. Amazon's own v0 status is
+  used when further along. Not Overdue once units are received, nor when marked as shipped after
+  its delivery window (then expected 5 days after shipping). New read-only
   `scripts/fba_shipment_check.py FBA…`: what's stored and what Amazon says about one shipment.
 
 - **Missing product costs, simpler:** every one carries 20% VAT; **incl. VAT 20%** is ticked to

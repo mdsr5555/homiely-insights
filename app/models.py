@@ -1699,6 +1699,9 @@ class AmazonFbaShipment(Base):
     # customer): country code and town only, for the route (China → UK, UK → UK).
     ship_from_country: Mapped[str | None] = mapped_column(String(2))
     ship_from_city: Mapped[str | None] = mapped_column(String(100))
+    # Amazon's partnered carrier (e.g. UPS booked through Amazon): Amazon keeps its tracking, and
+    # the API gives no box tracking IDs for it, so it's never "Missing tracking IDs".
+    carrier_partnered: Mapped[bool | None] = mapped_column(Boolean)
     source: Mapped[str] = mapped_column(String(12))  # "2024-03-20" or "v0"
     updated_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))  # Amazon's last change
     first_seen_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))

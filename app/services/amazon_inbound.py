@@ -70,6 +70,24 @@ class FbaShipment:
     amazon_reference_id: str | None = None
     source: str = "2024-03-20"
     updated_at: datetime | None = None
+    transport_option_id: str | None = None
+
+
+PARTNERED = "AMAZON_PARTNERED_CARRIER"
+
+
+def chosen_option(payload: dict[str, Any] | None, option_id: str | None) -> dict[str, Any]:
+    """listTransportationOptions -> the option chosen for the shipment ({} when not there)."""
+    for option in (payload or {}).get("transportationOptions") or []:
+        if option_id and option.get("transportationOptionId") == option_id:
+            return option
+    return {}
+
+
+def is_partnered(option: dict[str, Any]) -> bool | None:
+    """Amazon's partnered carrier (True), the seller's own (False), or not known (None)."""
+    solution = (option or {}).get("shippingSolution")
+    return None if not solution else solution == PARTNERED
 
 
 @dataclass(frozen=True)
@@ -138,6 +156,7 @@ def parse_shipment_2024(payload: dict[str, Any], marketplace: str, plan: dict[st
         plan_id=(plan or {}).get("inboundPlanId"),
         api_shipment_id=payload.get("shipmentId"),
         amazon_reference_id=payload.get("amazonReferenceId"),
+        transport_option_id=payload.get("selectedTransportationOptionId"),
         source="2024-03-20",
         updated_at=_time((plan or {}).get("lastUpdatedAt")),
     )
@@ -181,7 +200,7 @@ def shipment_issues(s, eta: date | None, today: date) -> list[Issue]:
         issues.append(Issue(OVERDUE, label="Overdue", text=f"Overdue: the ETA was {fmt(eta)} ({late} day{'s' if late != 1 else ''} ago) and Amazon hasn't started receiving."))
     # Not shipped yet or on its way, with no tracking: both pills show for a Working shipment
     # without tracking; with tracking entered it's only "Not shipped".
-    if (status in ON_THE_WAY or status in NOT_SHIPPED) and s.has_tracking is False:
+    if (status in ON_THE_WAY or status in NOT_SHIPPED) and s.has_tracking is False and not getattr(s, "carrier_partnered", None):
         if s.tracking_kind == "ltl":
             issues.append(Issue(MISSING_TRACKING, "Missing tracking: no PRO or bill of lading number for this freight shipment.", "Missing tracking IDs"))
         else:
@@ -343,6 +362,14 @@ def fetch_2024(marketplace: str, sleep: Callable[[float], None] = time.sleep) ->
             shipment = parse_shipment_2024(payload, marketplace, plan)
             if shipment:
                 shipment.api_shipment_id = shipment.api_shipment_id or summary["shipmentId"]
+                if shipment.has_tracking is False and shipment.tracking_kind != "ltl" and shipment.transport_option_id:
+                    try:  # Amazon's partnered carrier: its tracking stays with Amazon, never "missing"
+                        options = _payload(_get(api, f"{V2024}/inboundPlans/{plan['inboundPlanId']}/transportationOptions",
+                                                {"shipmentId": shipment.api_shipment_id}))
+                        if is_partnered(chosen_option(options, shipment.transport_option_id)):
+                            shipment.has_tracking = None
+                    except Exception:  # noqa: BLE001
+                        log.warning("Couldn't read the transportation option of %s", shipment.fba_id, exc_info=True)
                 found.append(shipment)
             sleep(0.5)
     return found

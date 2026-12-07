@@ -1,6 +1,7 @@
 """One Amazon FBA shipment, read-only: what we have stored and what Amazon's Fulfillment Inbound
 API says about it right now (2024-03-20 shipment: status, delivery window, tracking details,
-boxes; v0: status, transport details with each box's tracking ID, units shipped and received).
+boxes, the transportation option chosen (carrier, Amazon partnered or not); v0: status, units
+shipped and received).
 No addresses are printed. Nothing is changed.
 
     docker compose exec -T web python -m scripts.fba_shipment_check FBA15N0T4DFQ
@@ -38,7 +39,8 @@ def check(db, fba_id: str) -> list[str]:
         return out
     found = next((r for r in fba.rows(db, local_today(), period="6m") if r.shipment.fba_id == fba_id), None)
     out += ["Stored:",
-            f"  marketplace {row.marketplace}, status {row.status}, source {row.source}, ship from {row.ship_from_country or '?'}",
+            f"  marketplace {row.marketplace}, status {row.status}, source {row.source}, ship from {row.ship_from_country or '?'}, "
+            f"Amazon partnered carrier {row.carrier_partnered}",
             f"  delivery window {row.window_start} – {row.window_end}, shipped on {row.shipped_on}, receiving on {row.receiving_on}",
             f"  carrier {row.carrier}, tracking kind {row.tracking_kind}, has tracking {row.has_tracking}, numbers {row.tracking_list}",
             f"  units shipped {row.units_shipped}, received {row.units_received}, plan {row.plan_id}, shipment {row.api_shipment_id}",
@@ -55,6 +57,13 @@ def check(db, fba_id: str) -> list[str]:
                     f"  source type {source.get('sourceType')}, selectedTransportationOptionId {shipment.get('selectedTransportationOptionId')}",
                     f"  trackingDetails {_short(shipment.get('trackingDetails'))}",
                     f"  other keys: {sorted(k for k in shipment if k not in ('source', 'destination'))}"]
+        option_id = (shipment or {}).get("selectedTransportationOptionId")
+        if option_id:
+            options = _call("listTransportationOptions", out, lambda: _payload(_get(
+                api, f"{V2024}/inboundPlans/{row.plan_id}/transportationOptions", {"shipmentId": row.api_shipment_id})))
+            chosen = amazon_inbound.chosen_option(options, option_id)
+            out.append(f"  transportation option: carrier {(chosen.get('carrier') or {}).get('name')}, "
+                       f"shippingSolution {chosen.get('shippingSolution')}, shippingMode {chosen.get('shippingMode')}")
         boxes = _call("listShipmentBoxes", out, lambda: _payload(_get(api, f"{base}/boxes")))
         if boxes is not None:
             items = boxes.get("boxes") or []
@@ -69,13 +78,6 @@ def check(db, fba_id: str) -> list[str]:
         "QueryType": "SHIPMENT", "ShipmentIdList": fba_id, "MarketplaceId": marketplace_id})))
     for item in (listed or {}).get("ShipmentData") or []:
         out.append(f"  status {item.get('ShipmentStatus')}, label prep {item.get('LabelPrepType')}, box contents {item.get('BoxContentsSource')}")
-    transport = _call("getTransportDetails", out, lambda: _payload(_get(api, f"/fba/inbound/v0/shipments/{fba_id}/transport")))
-    if transport is not None:
-        content = transport.get("TransportContent") or {}
-        out += [f"  transport header {_short(content.get('TransportHeader'))}",
-                f"  transport result {_short(content.get('TransportResult'))}",
-                f"  transport details {_short(content.get('TransportDetails'))}",
-                f"  read as: {fba.parse_transport_v0(transport)}"]
     items = _call("getShipmentItems", out, lambda: _payload(_get(api, f"/fba/inbound/v0/shipments/{fba_id}/items",
                                                                     {"MarketplaceId": marketplace_id})))
     if items is not None:

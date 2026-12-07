@@ -290,35 +290,51 @@ def test_the_tab_is_full_width_with_a_bold_fba_id_and_the_window_on_two_lines(lo
     assert window.count('class="block') == 2 and "10/12/2026" in window and "17/12/2026" in window
 
 
-def test_tracking_ids_and_status_from_v0_when_2024_03_20_has_none(monkeypatch, db):
-    """A UPS (Amazon partnered) parcel shipment from the UK: 2024-03-20 gives no tracking IDs and
-    still says Shipped; v0 has the boxes' tracking IDs and Amazon is already receiving."""
+def test_amazons_partnered_carrier_is_never_missing_tracking(monkeypatch, db):
+    """UPS booked through Amazon: no tracking details in the API (Amazon keeps them), so no "Missing
+    tracking IDs"; the row links to Seller Central. Amazon's own v0 status wins when further along."""
     no_sleep(monkeypatch)
-    responses = plan_responses(tracking={"spdTrackingDetail": {"spdTrackingItems": []}}, received=10)
+    responses = plan_responses(tracking={})
+    responses["/inbound/fba/2024-03-20/inboundPlans/wf1/shipments/sh1"]["trackingDetails"] = None
+    responses["/inbound/fba/2024-03-20/inboundPlans/wf1/transportationOptions"]["transportationOptions"][1]["shippingSolution"] =         "AMAZON_PARTNERED_CARRIER"
     responses["/fba/inbound/v0/shipments"] = {"ShipmentData": [{"ShipmentId": FBA_ID, "ShipmentStatus": "RECEIVING"}]}
-    responses[f"/fba/inbound/v0/shipments/{FBA_ID}/transport"] = {"TransportContent": {
-        "TransportHeader": {"ShipmentType": "SP", "IsPartnered": True},
-        "TransportDetails": {"PartneredSmallParcelData": {"PackageList": [
-            {"TrackingId": "1Z0000000000000001", "CarrierName": "UPS"}, {"TrackingId": "1Z0000000000000002", "CarrierName": "UPS"}]}}}}
     asked = []
     monkeypatch.setattr(amazon_inbound, "_client", lambda marketplace: api(responses, asked))
     s = fba.fetch("UK")[0]
-    assert s.tracking_numbers == ["1Z0000000000000001", "1Z0000000000000002"] and s.has_tracking is True and s.status == "RECEIVING"
-    status_call = next(p for path, p in asked if path == "/fba/inbound/v0/shipments")
-    assert status_call["QueryType"] == "SHIPMENT" and status_call["ShipmentIdList"] == FBA_ID
+    assert (s.carrier, s.carrier_partnered, s.has_tracking, s.status) == ("UPS", True, None, "RECEIVING")
+    assert not any(path.endswith("/transport") for path, _ in asked)  # v0 getTransportDetails is retired
     fba.store(db, [s])
     db.commit()
     row = fba.rows(db, local_today())[0]
     assert not any(i.label == "Missing tracking IDs" for i in row.issues)
+    # the seller's own carrier with no tracking: still flagged
+    responses["/inbound/fba/2024-03-20/inboundPlans/wf1/transportationOptions"]["transportationOptions"][1]["shippingSolution"] =         "USE_YOUR_OWN_CARRIER"
+    responses["/fba/inbound/v0/shipments"] = {}
+    own = fba.fetch("UK")[0]
+    assert (own.carrier_partnered, own.has_tracking) == (False, False)
+    assert [i.label for i in amazon_inbound.shipment_issues(own, None, local_today())] == ["Missing tracking IDs"]
 
 
-def test_v0_never_moves_a_status_back_and_dpd_non_partnered_ids_are_read(monkeypatch):
+def test_the_partnered_link_and_v0_never_moving_a_status_back(logged_in, db):
     assert fba.further("RECEIVING", "SHIPPED") == "RECEIVING" and fba.further("SHIPPED", "CLOSED") == "CLOSED"
     assert fba.further("SHIPPED", None) == "SHIPPED" and fba.further("SHIPPED", "ODD") == "SHIPPED"
-    found = fba.parse_transport_v0({"TransportContent": {"TransportDetails": {"NonPartneredSmallParcelData": {
-        "CarrierName": "DPD", "PackageList": [{"TrackingId": "15501234567890"}, {"TrackingId": "15501234567890"}]}}}})
-    assert found == {"numbers": ["15501234567890"], "carrier": "DPD", "pro": None, "kind": "spd"}
-    assert fba.parse_transport_v0({"TransportContent": {"TransportDetails": {"PartneredLtlData": {"ProNumber": "PRO7"}}}})["pro"] == "PRO7"
+    row = shipment(db, FBA_ID, status="IN_TRANSIT", tracking="", has_tracking=None)
+    row.carrier, row.carrier_partnered, row.plan_id = "UPS", True, "wf9"
+    db.commit()
+    page = unescape(logged_in.get("/shipments/amazon").text)
+    assert "data-partnered" in page and "fba/sendtoamazon?wf=wf9" in page and "Missing tracking" not in page.split("data-results")[1]
+
+
+def test_shipped_after_its_window_is_expected_days_after_shipping(db):
+    today = local_today()
+    late = shipment(db, "FBA100000041", status="IN_TRANSIT", window_end=today - timedelta(days=2))
+    late.shipped_on = today - timedelta(days=1)  # sent after the window ended
+    shipment(db, "FBA100000042", status="IN_TRANSIT", window_end=today - timedelta(days=2)).shipped_on = today - timedelta(days=9)
+    db.commit()
+    found = {r.shipment.fba_id: r for r in fba.rows(db, today)}
+    assert found["FBA100000041"].eta == today + timedelta(days=fba.SHIPPED_LATE_DAYS - 1)
+    assert "Overdue" not in [i.label for i in found["FBA100000041"].issues]
+    assert "Overdue" in [i.label for i in found["FBA100000042"].issues]
 
 
 def test_not_overdue_once_amazon_has_received_units(db):
@@ -337,9 +353,7 @@ def test_the_check_script_shows_ours_and_amazons(monkeypatch, db):
     monkeypatch.setattr(amazon_inbound, "_client", lambda marketplace: api(responses))
     fba.store(db, fba.fetch("UK"))
     db.commit()
-    responses[f"/fba/inbound/v0/shipments/{FBA_ID}/transport"] = {"TransportContent": {"TransportDetails": {
-        "PartneredSmallParcelData": {"PackageList": [{"TrackingId": "1Z9", "CarrierName": "UPS"}]}}}}
     out = "\n".join(fba_shipment_check.check(db, FBA_ID.lower()))
-    assert "Stored:" in out and "trackingDetails" in out and "boxes: 2" in out and "'numbers': ['1Z9']" in out
+    assert "Stored:" in out and "trackingDetails" in out and "boxes: 2" in out and "carrier UPS" in out and "/transport" not in out
     assert "items: 2 SKUs, shipped 60" in out
     assert "Not stored here" in "\n".join(fba_shipment_check.check(db, "FBA000000000"))
