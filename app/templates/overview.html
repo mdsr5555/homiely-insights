@@ -174,8 +174,8 @@
 
 {# ---------------- Best sellers: Amazon UK, Amazon France and eBay in one card (stacked on phones) ---------------- #}
 {% macro best_row(rank, units, top, accent, href, code, name) -%}
-<li>
-  <a href="{{ href }}" class="flex items-center gap-2.5 rounded-lg px-1.5 py-1.5 hover:bg-slate-50" data-best-item="{{ code }}">
+<li class="min-w-0">
+  <a href="{{ href }}" class="flex min-w-0 items-center gap-2.5 rounded-lg px-1.5 py-1.5 hover:bg-slate-50" data-best-item="{{ code }}" title="{{ code }}{{ ' · ' ~ name if name }}">
     <span class="w-5 shrink-0 text-center text-xs font-semibold tabular-nums {{ 'text-amber-600' if rank == 1 else 'text-slate-400' }}">{{ rank }}</span>
     {{ caller() }}
     <span class="min-w-0 flex-1">
@@ -191,23 +191,23 @@
 {% set empty = "text-sm text-slate-500 px-1.5 py-2" %}
 <section class="mt-6 mb-2" data-best-sellers>
   <h2 class="flex items-center justify-between gap-2 text-lg font-semibold mb-2">Best sellers{% call info("About best sellers") %}Most units sold in the last {{ movers_days }} days, top 5 each: Amazon UK (the SKUs on the Stock tab), Amazon France (every SKU sold there) and eBay (master products linked to eBay). The bar shows each one's units against the best seller's.{% endcall %}</h2>
-  <div class="rounded-xl bg-white border border-slate-200 grid md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-slate-100">
+  <div class="rounded-xl bg-white border border-slate-200 grid grid-cols-1 md:grid-cols-3 overflow-hidden divide-y md:divide-y-0 md:divide-x divide-slate-100">
     <section class="min-w-0 p-3 sm:p-4" data-best="amazon">
       {{ best_head("Amazon UK", "bg-emerald-500") }}
-      {% if best %}<ol class="grid gap-1">{% for sku_id, units in best %}{% set sku = by_id[sku_id] %}
+      {% if best %}<ol class="grid grid-cols-1 gap-1">{% for sku_id, units in best %}{% set sku = by_id[sku_id] %}
         {% call best_row(loop.index, units, best[0][1], "bg-emerald-500", "/skus/" ~ sku.id, sku.seller_sku, sku.title) %}{{ sku_image(sku, "w-8 h-8") }}{% endcall %}{% endfor %}</ol>
       {% else %}<p class="{{ empty }}">No sales in the last {{ movers_days }} days.</p>{% endif %}
     </section>
     <section class="min-w-0 p-3 sm:p-4" data-best="amazon_fr">
       {{ best_head("Amazon France", "bg-sky-500") }}
-      {% if fr_best %}<ol class="grid gap-1">{% for sku_id, units in fr_best %}{% set sku = fr_skus[sku_id] %}
+      {% if fr_best %}<ol class="grid grid-cols-1 gap-1">{% for sku_id, units in fr_best %}{% set sku = fr_skus[sku_id] %}
         {% call best_row(loop.index, units, fr_best[0][1], "bg-sky-500", "/skus/" ~ sku.id, sku.seller_sku, sku.title) %}{{ sku_image(sku, "w-8 h-8") }}{% endcall %}{% endfor %}</ol>
       {% elif not fr_synced %}<p class="{{ empty }}">Amazon France sales aren't synced.</p>
       {% else %}<p class="{{ empty }}">No Amazon France sales in the last {{ movers_days }} days.</p>{% endif %}
     </section>
     <section class="min-w-0 p-3 sm:p-4" data-best="ebay">
       {{ best_head("eBay", "bg-amber-500") }}
-      {% if ebay_best %}<ol class="grid gap-1">{% for product_id, units in ebay_best %}{% set p = ebay_products[product_id] %}
+      {% if ebay_best %}<ol class="grid grid-cols-1 gap-1">{% for product_id, units in ebay_best %}{% set p = ebay_products[product_id] %}
         {% call best_row(loop.index, units, ebay_best[0][1], "bg-amber-500", "/catalogue/" ~ p.id, p.master_sku, p.name) %}{{ thumb(p.display_image, "w-8 h-8") }}{% endcall %}{% endfor %}</ol>
       {% elif ebay_note %}<p class="{{ empty }}">{{ ebay_note }}</p>
       {% else %}<p class="{{ empty }}">No eBay sales in the last {{ movers_days }} days.</p>{% endif %}

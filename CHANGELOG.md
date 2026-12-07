@@ -35,6 +35,10 @@
     skipped, super admins and inventory managers get a reminder 3 days after the freight paid
     date, then weekly until the order moves on.
 - Tests: the worker's scheduled-job counts include the Amazon shipments sync.
+- **Overview: Best sellers lines up again.** Long product names (Amazon France's especially) pushed
+  their row past its column, over the next one, on a computer and on a phone. Each column now
+  keeps its width: a long name ends with "…" (the full name shows on hover) and the units stay on
+  the right. The browser test now uses long names and checks every row stays in its column.
 ## v0.8.1 (18 November 2026)
 
 - **eBay Monthly report: changes happen in place, nothing moves.** A product cost (typed, or one
