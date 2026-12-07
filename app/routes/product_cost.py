@@ -2,14 +2,15 @@
 (services/landed_cost.py), read-only: one group per SKU, a row per destination with its latest
 cost, and its history underneath. GBP is shown at today's ECB rate (display only). Super admins
 choose whether Profit & Loss uses landed costs (on Reports -> Product costs)."""
-from fastapi import APIRouter, Depends, Request
-from fastapi.responses import RedirectResponse
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.auth import require
 from app.db import get_db
-from app.models import CompanyProfile, SHIPMENT_DESTINATIONS, User
-from app.services import landed_cost
+from app.models import CompanyProfile, ProductVariant, SHIPMENT_DESTINATIONS, User
+from app.services import landed_cost, missing_costs
+from app.services.sales import local_today
 from app.templating import flash, templates
 
 router = APIRouter(prefix="/products/cost", dependencies=[Depends(require("product_cost.view"))])
@@ -22,8 +23,12 @@ def _back(form) -> str:
 
 @router.get("")
 def product_cost(request: Request, q: str = "", destination: str = "", db: Session = Depends(get_db)):
-    groups = landed_cost.grouped(landed_cost.all_costs(db))
+    costs = landed_cost.all_costs(db)
+    groups = landed_cost.grouped(costs)
+    missing = missing_costs.missing(db, local_today(), costs)
     text = q.strip().lower()
+    if text:
+        missing = [m for m in missing if text in m.product.master_sku.lower() or text in (m.product.name or "").lower()]
     if text:
         groups = [g for g in groups if any(text in (value or "").lower()
                                            for s in g.skus for value in (s.display_sku, s.title, s.display_name))]
@@ -35,7 +40,34 @@ def product_cost(request: Request, q: str = "", destination: str = "", db: Sessi
         "groups": groups, "destinations": SHIPMENT_DESTINATIONS, "v": {"q": q, "destination": destination},
         "rate": landed_cost.today_rate(db), "card_fee": landed_cost.CARD_FEE_PERCENT,
         "fx": landed_cost.TodayFx.load(db), "cost_money": landed_cost.money,
+        "missing": missing,
     })
+
+
+@router.post("/missing/{variant_id}")
+def save_missing_cost(variant_id: int, request: Request, cost: str = Form(""), vat: str = Form(""),
+                      db: Session = Depends(get_db), user: User = Depends(require("product_cost.manual_edit"))):
+    """Missing product costs: a product's unit cost (excl. VAT, optional VAT %) from today. Saved
+    in place (JSON) from the page; a plain form post comes back to the page."""
+    product = db.get(ProductVariant, variant_id)
+    if product is None:
+        raise HTTPException(status_code=404, detail="Product not found")
+    wants_json = "application/json" in request.headers.get("accept", "")
+    try:
+        row = missing_costs.set_cost(db, product, cost, vat, user.name or user.email, local_today())
+    except missing_costs.ManualCostError as exc:
+        db.rollback()
+        if wants_json:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        flash(request, f"{product.master_sku}: {exc}", "error")
+        return RedirectResponse("/products/cost#missing-costs", status_code=303)
+    db.commit()
+    entry = missing_costs._entry(row)
+    if wants_json:
+        return JSONResponse({"cost": f"{entry.unit_cost_gbp:.2f}", "vat": missing_costs.pct(entry.vat_percent),
+                             "inc": f"{entry.unit_cost_inc:.2f}", "set_on": f"{row.effective_from:%d/%m/%Y}", "by": row.created_by or ""})
+    flash(request, f"{product.master_sku}: £{entry.unit_cost_gbp:,.2f} excl. VAT from {row.effective_from:%d/%m/%Y}.")
+    return RedirectResponse("/products/cost#missing-costs", status_code=303)
 
 
 @router.post("/settings")

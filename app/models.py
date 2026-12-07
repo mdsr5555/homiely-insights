@@ -2048,6 +2048,30 @@ class StorageCost(Base):
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
+class ManualProductCost(Base):
+    """Products -> Product cost -> Missing product costs: a unit cost typed for a master product
+    with no automatic (landed) cost, e.g. a bundle. Excluding VAT, with an optional VAT %; from
+    the day it was set (the first one also covers sales before it), so later changes don't alter
+    past reports. Used wherever no automatic cost exists (services/missing_costs.py)."""
+
+    __tablename__ = "manual_product_costs"
+    __table_args__ = (
+        UniqueConstraint("variant_id", "effective_from", name="uq_manual_product_cost_day"),
+        CheckConstraint("unit_cost_gbp >= 0", name="manual_cost_not_negative"),
+        CheckConstraint("vat_percent IS NULL OR (vat_percent >= 0 AND vat_percent <= 100)", name="manual_cost_vat_range"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    variant_id: Mapped[int] = mapped_column(ForeignKey("product_variants.id", ondelete="CASCADE"), index=True)
+    unit_cost_gbp: Mapped[Decimal] = mapped_column(Numeric(12, 4))  # excluding VAT
+    vat_percent: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
+    effective_from: Mapped[dt.date] = mapped_column(Date)
+    created_by: Mapped[str | None] = mapped_column(String(320))
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    variant: Mapped[ProductVariant] = relationship()
+
+
 class ProductCost(Base):
     """A master product's landed unit cost in GBP from a date (Reports → Product costs). A
     period uses the cost valid at the time: the newest one effective on or before the day."""

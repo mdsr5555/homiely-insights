@@ -35,6 +35,17 @@
     skipped, super admins and inventory managers get a reminder 3 days after the freight paid
     date, then weekly until the order moves on.
 - Tests: the worker's scheduled-job counts include the Amazon shipments sync.
+- **Products → Product cost: Missing product costs** (at the bottom; migration 0079). Every active
+  master product with no automatic (landed) cost, e.g. bundles: image, SKU, name, where it's sold
+  (Amazon UK / FR, eBay) with its units in the last 30 days, and a unit cost box (GBP excluding
+  VAT, with an optional VAT %), with the date it was set and who set it; saved in place. New
+  permission **product_cost.manual_edit** (super admins by default; Access Management can change
+  it). Each cost counts from the day it's set (the first one also covers earlier sales), so a
+  later change doesn't alter past reports. Used only where no automatic cost exists: Amazon Profit
+  & Loss (after Reports → Product costs and the landed costs; including VAT uses its own VAT %)
+  and the eBay reports (after the Private UK landed costs and Reports → Product costs). When a
+  product gets an automatic cost it leaves the list; that cost applies from its own date and the
+  manual one stays for the sales before.
 - **Overview: Best sellers lines up again.** Long product names (Amazon France's especially) pushed
   their row past its column, over the next one, on a computer and on a phone. Each column now
   keeps its width: a long name ends with "…" (the full name shows on hover) and the units stay on

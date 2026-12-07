@@ -693,6 +693,9 @@ class WithVat:
         found = self.book.entry(variant_id, day)
         if found is None:
             return None
+        inc = getattr(found, "unit_cost_inc", None)
+        if inc is not None:  # a Missing product costs one: its own VAT %
+            return VatEntry(inc, found.effective_from, found.notes, found.created_by or "Missing product costs")
         if isinstance(found, LandedEntry) and self.landed_inc is not None:
             options = [e for e in self.landed_inc.get(variant_id or -1, []) if e.effective_from <= day]
             return options[-1] if options else found
@@ -713,7 +716,8 @@ class WithVat:
 
 
 def with_landed(db: Session, book, marketplace: str, include_vat: bool = False):
-    """`book` with landed costs added, when that's switched on (CompanyProfile.landed_costs_in_pnl).
+    """`book` with landed costs added, when that's switched on (CompanyProfile.landed_costs_in_pnl),
+    then the Missing product costs where there's still none.
     `include_vat`: every cost including the VAT paid to the supplier (WithVat)."""
     profile = db.get(CompanyProfile, 1)
     landed_on = bool(profile and profile.landed_costs_in_pnl)
@@ -737,4 +741,7 @@ def with_landed(db: Session, book, marketplace: str, include_vat: bool = False):
             for variant_id in found:
                 found[variant_id].sort(key=lambda e: e.effective_from)
     costs = WithLanded(book, dict(entries)) if landed_on else book
+    # Products with no automatic cost (e.g. bundles): Products -> Product cost -> Missing product costs.
+    from app.services.missing_costs import ManualBook, WithMissing
+    costs = WithMissing(costs, ManualBook.load(db))
     return WithVat(costs, product_vat_rates(db), dict(entries_inc)) if include_vat else costs
