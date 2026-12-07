@@ -1206,6 +1206,12 @@ sideways. For each shipment:
   shipment name, or an Amazon UK / FR destination of ours with no FBA ID yet, the same SKUs and
   total units within 10%. Nothing is saved: to link it for good, open it and enter the FBA ID on
   its Amazon destination. UK → UK shipments usually have no shipment of ours.
+- **Tracking and status**: from Amazon's current inbound API, and where that has no tracking
+  numbers for a shipment on its way (Amazon's partnered UPS, parcels sent from the UK) or says it's
+  less far along than Amazon really is, from the older v0 API (each box's tracking ID, and
+  Amazon's own status). A shipment Amazon has received units of is never **Overdue**. To see
+  exactly what Amazon says about one shipment (read-only):
+  `docker compose exec -T web python -m scripts.fba_shipment_check FBA15N0T4DFQ`.
 
 ### Templates (account menu; super admins edit, admins view)
 

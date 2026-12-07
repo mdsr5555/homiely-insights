@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Amazon shipments: tracking IDs and status from v0 when the current API has none.** Parcel
+  shipments (partnered UPS, DPD, sent from our UK warehouse) showed "Missing tracking IDs" because
+  the 2024-03-20 shipment gave no tracking numbers: the boxes' IDs now come from v0
+  getTransportDetails, and Amazon's own v0 status is used when it's further along (2024-03-20 can
+  stay Shipped while Amazon receives). Not Overdue once Amazon has received units. New read-only
+  `scripts/fba_shipment_check.py FBA…`: what's stored and what Amazon says about one shipment.
+
 - **Missing product costs, simpler:** every one carries 20% VAT; **incl. VAT 20%** is ticked to
   start with and only says whether the price typed includes it. Unticking takes the VAT off the
   figure in the box at once (£5.00 → £4.17), ticking puts it back. The newest typed cost wins: a

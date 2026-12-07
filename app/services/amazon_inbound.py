@@ -175,7 +175,8 @@ def shipment_issues(s, eta: date | None, today: date) -> list[Issue]:
     status = (s.status or "").upper()
     shipped, received = s.units_shipped, s.units_received
     issues: list[Issue] = []
-    if eta and eta < today and (status in NOT_SHIPPED or status in ON_THE_WAY):
+    if eta and eta < today and (status in NOT_SHIPPED or status in ON_THE_WAY) and not received:
+        # (units received: Amazon has it, whatever the status still says)
         late = (today - eta).days
         issues.append(Issue(OVERDUE, label="Overdue", text=f"Overdue: the ETA was {fmt(eta)} ({late} day{'s' if late != 1 else ''} ago) and Amazon hasn't started receiving."))
     # Not shipped yet or on its way, with no tracking: both pills show for a Working shipment
