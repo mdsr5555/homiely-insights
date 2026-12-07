@@ -470,12 +470,15 @@ def fetch_settlement_reports(since: datetime) -> Iterator[tuple[str, str]]:
     api = Reports(credentials=_credentials(), marketplace=MARKETPLACES[get_settings().marketplaces[0]])
     params: dict[str, Any] = {"reportTypes": [SETTLEMENT_REPORT], "createdSince": since.isoformat(), "pageSize": 100}
     while True:
-        response = with_backoff(lambda: api.get_reports(**params))
+        response = with_backoff(lambda: api.get_reports(**params), attempts=14, max_delay=65)
         payload = response.payload or {}
         for report in payload.get("reports") or []:
             if report.get("processingStatus") != "DONE" or not report.get("reportDocumentId"):
                 continue
-            document = with_backoff(lambda: api.get_report_document(report["reportDocumentId"])).payload
+            # Report documents: a burst of 15, then about one a minute. Ninety days of settlements
+            # (UK, France and other marketplaces) can be more: wait for the quota (up to ~10
+            # minutes a document) rather than give up.
+            document = with_backoff(lambda: api.get_report_document(report["reportDocumentId"]), attempts=14, max_delay=65).payload
             data = requests.get(document["url"], timeout=120).content
             if document.get("compressionAlgorithm") == "GZIP":
                 data = gzip.decompress(data)

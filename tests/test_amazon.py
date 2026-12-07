@@ -296,3 +296,18 @@ def test_parse_catalog_uk_barcode():
     info = amazon.parse_catalog_item(item, "UK")
     assert (info.gtin_type, info.gtin) == ("EAN", "5012345678900")
     assert amazon.parse_catalog_item({"asin": "B0X"}, "UK").gtin is None
+
+
+def test_with_backoff_can_wait_longer_for_slow_quotas():
+    """Settlement report documents: about one a minute after a burst. Waits capped at a minute,
+    many more tries, instead of giving up after a minute in all."""
+    calls, waits = [], []
+
+    def call():
+        calls.append(1)
+        if len(calls) < 10:
+            raise _throttled()
+        return "ok"
+
+    assert amazon.with_backoff(call, sleep=waits.append, attempts=14, max_delay=65) == "ok"
+    assert len(calls) == 10 and waits[:6] == [2, 4, 8, 16, 32, 64] and waits[6:] == [65, 65, 65]
