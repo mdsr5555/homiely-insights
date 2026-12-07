@@ -2,12 +2,27 @@
 {% block title %}Notifications · Homiely Insights{% endblock %}
 {% block content %}
 {% from "_macros.html" import info %}
-<div class="flex items-center justify-between gap-2 mb-4"><h1 class="text-2xl font-semibold">Notifications</h1>{% if items %}{% call info() %}Reset emails the person a link to choose a new password. It works once and expires after 24 hours.{% endcall %}{% endif %}</div>
+<div class="flex items-center justify-between gap-2 mb-4"><h1 class="text-2xl font-semibold">Notifications</h1>{% if items %}{% call info("About notifications") %}
+  <span class="block"><strong class="font-medium">Shipment not arrived:</strong> a shipment dispatched 30 days ago that isn't Delivered or Received yet. Sent once per shipment to super admins, inventory managers and the order's assignee.</span>
+  <span class="block mt-2"><strong class="font-medium">Freight paid, order still Ready for shipment:</strong> 3 days after a shipment's freight paid date, if its purchase order is still Ready for shipment; then weekly until the order moves on. Sent to super admins and inventory managers.</span>
+  <span class="block mt-2"><strong class="font-medium">Password reset requests</strong> (super admins): Reset emails the person a link to choose a new password. It works once and expires after 24 hours.</span>
+  <span class="block mt-2">Checked every morning. They appear here only; nothing is emailed.</span>{% endcall %}{% endif %}</div>
 {% if not items %}
 <p class="rounded-xl bg-white border border-slate-200 p-6 text-center text-slate-500">Nothing here yet.</p>
 {% else %}
 <ul class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100">
   {% for n in items %}
+  {% if n.message %}
+  <li class="px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-2 {{ 'bg-emerald-50/60' if n.id in new_ids }}" data-notification="{{ n.kind }}">
+    <div class="min-w-0 flex-1">
+      <p class="text-sm break-words">
+        {% if n.id in new_ids %}<span class="inline-block w-2 h-2 rounded-full bg-emerald-600 mr-1 align-middle" aria-label="New"></span>{% endif %}
+        {{ n.message }}</p>
+      <p class="text-xs text-slate-500">{{ n.created_at|localtime }}</p>
+    </div>
+    {% if n.link %}<a href="{{ n.link }}" class="shrink-0 text-center rounded-lg border border-slate-300 text-sm font-medium px-4 py-2.5 text-slate-700 hover:bg-slate-50">{{ 'Open order' if n.link.startswith('/orders/') else 'Open shipment' }}</a>{% endif %}
+  </li>
+  {% else %}
   {% set u = n.subject_user %}
   <li class="px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-2 {{ 'bg-emerald-50/60' if n.id in new_ids }}">
     <div class="min-w-0 flex-1">
@@ -28,6 +43,7 @@
       {% endif %}
     {% endif %}
   </li>
+  {% endif %}
   {% endfor %}
 </ul>
 {% endif %}

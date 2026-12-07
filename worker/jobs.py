@@ -696,6 +696,19 @@ def sync_inbound() -> bool:
     return _run_job("sync_inbound", refresh_amazon_inbound)
 
 
+def _shipment_notifications() -> int:
+    """The bell's shipment reminders (services/notifications.py): not arrived 30 days after
+    dispatch; freight paid but the order still Ready for shipment. In-app only, every environment."""
+    from app.services import notifications
+
+    with session_scope() as session:
+        return notifications.send_due(session, _local_today())
+
+
+def shipment_notifications() -> bool:
+    return _run_job("shipment_notifications", _shipment_notifications)
+
+
 def backfill_sales(years: int = BACKFILL_YEARS) -> bool:
     return _run_job("backfill_sales", lambda: _backfill_sales(years))
 
@@ -710,6 +723,7 @@ JOBS: dict[str, Callable[[], bool]] = {
     "sync_amazon_shipments": sync_amazon_shipments,  # twice a day and at start-up: Shipments → Amazon shipments
     "sync_returns": sync_returns,  # daily: the last 45 days of returns (UK and FR)
     "backfill_returns": backfill_returns,  # by hand: the last 12 months of returns (about an hour)
+    "shipment_notifications": shipment_notifications,  # daily and at start-up, every environment: the bell's shipment reminders
 }
 
 

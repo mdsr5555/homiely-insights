@@ -22,6 +22,19 @@
   07:50 and 19:50 and at start-up, into its own tables (migration 0077); finished shipments
   aren't asked about again. Amazon's API gives no shipped or receiving dates: they're the day a
   sync first saw the status, or our own shipment's dates when it's linked.
+- **Shipment notifications in the bell** (in-app only, nothing is emailed; checked daily at 08:05
+  and when the worker starts, in every environment; each one is logged on the order and the
+  shipment; migration 0078):
+  - **Not arrived:** a shipment dispatched 30 days ago that isn't Delivered or Received:
+    "SH-2026-xxx was dispatched 30 days ago and hasn't arrived. Check with the
+    forwarder/supplier.", with a link, once per shipment, to super admins, inventory managers and
+    the order's assignee.
+  - **Freight paid, order still Ready for shipment:** saving a freight paid date on a shipment
+    whose purchase order is Ready for shipment asks "Freight is paid for SH-xxx. Mark PO-xxx as
+    Completed?" (the usual completion rules, with the balance paid date if it's missing). If it's
+    skipped, super admins and inventory managers get a reminder 3 days after the freight paid
+    date, then weekly until the order moves on.
+- Tests: the worker's scheduled-job counts include the Amazon shipments sync.
 ## v0.8.1 (18 November 2026)
 
 - **eBay Monthly report: changes happen in place, nothing moves.** A product cost (typed, or one

@@ -259,12 +259,17 @@ class UserToken(Base):
     user: Mapped[User] = relationship()
 
 
+NOTIFICATION_KINDS = ("password_reset_request", "shipment_not_arrived", "freight_paid_order_open")
+
+
 class Notification(Base):
-    """An in-app notification for one user (the bell). For now: password reset requests."""
+    """An in-app notification for one user (the bell): password reset requests (for super
+    admins), and shipment reminders (services/notifications.py), which carry their own message
+    and link."""
 
     __tablename__ = "notifications"
     __table_args__ = (
-        CheckConstraint("kind IN ('password_reset_request')", name="kind_valid"),
+        CheckConstraint(_in("kind", NOTIFICATION_KINDS), name="kind_valid"),
         Index("ix_notifications_recipient", "recipient_id", "read_at"),
     )
 
@@ -281,6 +286,11 @@ class Notification(Base):
     read_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     # Set when a super admin acted on it (sent the reset link).
     resolved_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    # Shipment reminders: what it says, where it links, and what it's about (the same key is
+    # never sent twice, e.g. "shipment_not_arrived:12" or "freight_paid_order_open:12:2026-12-07").
+    message: Mapped[str | None] = mapped_column(Text)
+    link: Mapped[str | None] = mapped_column(String(300))
+    key: Mapped[str | None] = mapped_column(String(120), index=True)
 
     subject_user: Mapped[User | None] = relationship(foreign_keys=[subject_user_id])
 

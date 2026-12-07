@@ -1,4 +1,4 @@
-"""The bell: a user's notifications (for now, password reset requests for super admins)."""
+"""The bell: a user's notifications (password reset requests for super admins; shipment reminders)."""
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Request

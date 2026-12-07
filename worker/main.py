@@ -25,6 +25,7 @@ log = logging.getLogger("worker")
 SALES_HOURS = "*/3"  # Amazon sales: every 3 hours
 EBAY_HOURS = "6,14,22"  # eBay: three times a day
 USD_RATES_HOUR = 16  # USD -> GBP, daily (ECB rates)
+NOTIFICATIONS_HOUR = 8  # the bell's shipment reminders: daily at 08:05, and at start-up
 AMAZON_SHIPMENTS_HOURS = "7,19"  # Shipments → Amazon shipments: 07:50 and 19:50, and at start-up
 
 
@@ -102,6 +103,9 @@ def main(argv: list[str]) -> int:
     # after the ECB publishes (about 16:00 CET).
     from worker import finance_jobs
     scheduler.add_job(finance_jobs.sync_usd_rates, "cron", hour=USD_RATES_HOUR, minute=30, id="usd_rates",
+                      next_run_time=datetime.now(tz))
+    # The bell's shipment reminders (in-app only, no email), in every environment.
+    scheduler.add_job(jobs.shipment_notifications, "cron", hour=NOTIFICATIONS_HOUR, minute=5, id="shipment_notifications",
                       next_run_time=datetime.now(tz))
     if add_jobs(scheduler, settings, datetime.now(tz)):
         log.info("Worker started (%s, marketplaces: %s)", settings.app_env, ", ".join(settings.marketplaces))

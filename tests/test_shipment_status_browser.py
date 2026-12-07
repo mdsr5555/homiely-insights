@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-from app.models import PurchaseOrder
+from app.models import PurchaseOrder, Shipment
 from app.services import dates
 from app.services.sales import local_today
 
@@ -96,7 +96,8 @@ def test_complete_and_in_transit_pop_ups(browser_page, logged_in, db):
     page.goto(f"http://localhost/shipments/{shipment_id}")
     complete = page.locator("#complete-prompt")
     complete.wait_for()
-    assert f"All units of {order.po_number} are now on shipments." in complete.inner_text()
+    # The freight was paid with it: the question is worded for the freight.
+    assert f"Freight is paid for {fresh(db, Shipment, shipment_id).shipment_number}. Mark {order.po_number} as Completed?" in complete.inner_text()
     shot(page, "complete")
     complete.get_by_role("button", name="Not now").click()
     transit = page.locator("#transit-prompt")
