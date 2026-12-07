@@ -31,8 +31,7 @@ def explain(db, master_sku: str, month: date | None = None, today: date | None =
         linked = db.scalars(select(Sku.seller_sku).where(func.upper(Sku.seller_sku) == sku)).all()
         return [f"No master product {sku}." + (f" An Amazon SKU has that name: {linked}." if linked else "")
                 + (f" Similar master SKUs: {', '.join(near)}" if near else "")]
-    out = [f"{product.master_sku} (id {product.id}): {product.name}", f"  Status: {product.status}"
-           + ("" if product.status == "active" else "  <- Missing product costs lists only active products")]
+    out = [f"{product.master_sku} (id {product.id}): {product.name}", f"  Status: {product.status}"]
     ebay_links = db.scalar(select(func.count()).select_from(EbayMapping).where(EbayMapping.product_id == product.id,
                                                                                 EbayMapping.status == "confirmed"))
     out.append(f"  eBay listings linked: {ebay_links}")
@@ -48,7 +47,9 @@ def explain(db, master_sku: str, month: date | None = None, today: date | None =
     out.append(f"  On Missing product costs: {'yes' if listed else 'no'}"
                + (" (it has an automatic cost)" if automatic else "" if listed else " (not active)" if product.status != "active" else ""))
     rates = landed_cost.product_vat_rates(db)
-    out.append(f"  VAT rate of its latest order: {rates.get(product.id) or 'none (no order with VAT)'}")
+    rate = rates.get(product.id)
+    out.append(f"  VAT rate for costs typed incl. VAT: {f'{rate * 100:.0f}%' if rate else 'none'}"
+               " (its latest order's; with no order, its Missing product cost's)")
     saved = db.scalars(select(ProductCost).where(ProductCost.variant_id == product.id).order_by(ProductCost.effective_from)).all()
     out.append(f"  Reports → Product costs: {len(saved)}" + ("  <- these come before Missing product costs" if saved else ""))
     for c in saved:

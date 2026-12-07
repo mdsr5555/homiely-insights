@@ -265,7 +265,7 @@ def pnl_cost(request: Request, variant_id: int = Form(...), start: str = Form(""
             rate = landed_cost.product_vat_rates(db).get(variant.id)
             ex = landed_cost.cents(typed / (1 + rate)) if vat == "incl" and rate else typed
             note = f"Typed on Profit & Loss: £{typed:,.2f} {'incl.' if vat == 'incl' else 'excl.'} VAT" + \
-                (f" (VAT {rate * 100:.0f}%, its latest order's)" if vat == "incl" and rate else "")
+                (f" (VAT {rate * 100:.0f}%)" if vat == "incl" and rate else "")
         row = product_costs.set_cost(db, variant, str(ex), start, note[:1000], user.name or user.email)
         db.commit()
     except product_costs.CostError as exc:

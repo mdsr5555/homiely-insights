@@ -503,7 +503,7 @@ def choose_cost(db, product: ProductVariant, month: date, vat: str, user, entry_
             inc, ex = typed, (cents(typed / (1 + rate)) if rate else typed)
         else:
             ex, inc = typed, (cents(typed * (1 + rate)) if rate else typed)
-        note = f", VAT {rate * 100:.0f}% (its latest order)" if rate else ", no VAT on its latest order"
+        note = f", VAT {rate * 100:.0f}%" if rate else ", no VAT (none on its latest order or its Missing product cost)"
         source = f"Typed: £{typed:,.2f} {'incl.' if vat == 'inc' else 'excl.'} VAT{note}"
     row = EbayMonthCost(product_id=product.id, month=month, unit_cost_ex=ex, unit_cost_inc=inc, source=source[:300],
                         created_by=who(user))

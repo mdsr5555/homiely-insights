@@ -654,7 +654,8 @@ def to_gbp(rates: Rates, c: Cost, include_vat: bool = False) -> tuple[Decimal | 
 def product_vat_rates(db: Session) -> dict[int, Decimal]:
     """Master product -> the VAT rate its latest order was charged (VAT ÷ goods, e.g. 0.20), for
     costs typed by hand: they're excluding VAT, and get this added when VAT is included. Products
-    whose latest order had no VAT (e.g. Chinese suppliers) aren't listed (0)."""
+    whose latest order had no VAT (e.g. Chinese suppliers) aren't listed (0). A product with no
+    order at all (e.g. a bundle) takes the VAT % of its latest Missing product cost, if it has one."""
     from app.models import PurchaseOrderLine
     rows = db.execute(select(PurchaseOrderLine, PurchaseOrder).join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderLine.order_id)
                       .where(PurchaseOrder.status.not_in(("finding_supplier", "cancelled")))
@@ -669,6 +670,15 @@ def product_vat_rates(db: Session) -> dict[int, Decimal]:
         goods = order.goods_total
         if order.vat_enabled and goods:
             found[variant_id] = Decimal(order.vat_amount) / goods
+    from app.models import ManualProductCost
+    for variant_id, vat in db.execute(select(ManualProductCost.variant_id, ManualProductCost.vat_percent)
+                                      .order_by(ManualProductCost.effective_from, ManualProductCost.id)):
+        if variant_id in latest:
+            continue  # its orders say
+        if vat:
+            found[variant_id] = Decimal(vat) / 100  # the newest wins
+        else:
+            found.pop(variant_id, None)
     return found
 
 

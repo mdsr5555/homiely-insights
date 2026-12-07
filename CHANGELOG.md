@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **A product with no order (e.g. a bundle) takes its VAT rate from its Missing product cost.**
+  Costs typed including VAT on Profit & Loss or the eBay monthly report used the product's latest
+  order's VAT rate; a bundle has no order, so "£7.60 incl. VAT" was kept as £7.60 with no VAT.
+  Now, with 20% VAT ticked on its Missing product cost, it's kept as £6.33 + 20%.
+
 - **Missing product costs: one price box and an "incl. VAT 20%" tick box** (ticked: the price
   includes VAT and is kept as price ÷ 1.20 with VAT 20%; unticked: no VAT). Saving no longer moves
   the row (fixed column widths). Inactive or draft products still sold or listed (Amazon, eBay)

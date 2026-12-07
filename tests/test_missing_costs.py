@@ -277,3 +277,26 @@ def test_the_cost_explain_script_says_where_a_cost_comes_from(logged_in, db):
     assert "Status: active" in out and "On Missing product costs: yes" in out and "VAT 20.00" in out
     assert "uses: £6.08 excl., £7.30 incl. (VAT 20%)" in out
     assert "No master product NOPE" in cost_explain.explain(db, "nope")[0]
+
+
+def test_a_bundle_takes_its_vat_rate_from_its_missing_product_cost(logged_in, db):
+    """No order to say what VAT it carries: amounts typed including VAT on Profit & Loss or the
+    eBay monthly report lose the 20% its Missing product cost says it has."""
+    from datetime import date
+
+    from app.models import ProductCost
+    from app.services import ebay_reports, landed_cost
+    b = bundle(db)
+    assert b.id not in landed_cost.product_vat_rates(db)
+    logged_in.post(f"/products/cost/missing/{b.id}", data={"price": "7.30", "vat_included": "1"}, headers={"Accept": "application/json"})
+    assert landed_cost.product_vat_rates(db)[b.id] == D("0.2")
+    saved = logged_in.post("/reports/amazon/profit-loss/cost", data={"variant_id": b.id, "start": "08/11/2026", "vat": "incl", "value": "7.30"})
+    assert saved.json()["ex"] == "6.08" and "(VAT 20%)" in saved.json()["notes"]
+    assert db.scalars(select(ProductCost)).one().unit_cost_gbp == D("6.0800")
+    from app.models import User
+    row = ebay_reports.choose_cost(db, b, date(2026, 11, 1), "inc", db.scalars(select(User)).first(), value="7.30")
+    assert (row.unit_cost_ex, row.unit_cost_inc) == (D("6.08"), D("7.30")) and "VAT 20%" in row.source
+    db.commit()
+    # unticked later: no VAT any more
+    logged_in.post(f"/products/cost/missing/{b.id}", data={"price": "6.08"}, headers={"Accept": "application/json"})
+    assert b.id not in landed_cost.product_vat_rates(db)
