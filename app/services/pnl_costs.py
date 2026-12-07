@@ -2,7 +2,8 @@
 excluding or including the VAT paid to the supplier. In order:
 
 1. a cost set for the product on Reports -> Product costs (or from the Profit & Loss cost
-   pop-up), the newest effective on or before the sale: set by hand, so it always wins;
+   pop-up), the newest effective on or before the sale: set by hand, so it always wins, unless
+   its Missing product cost is dated after it (and by the sale): the newest typed one wins;
 2. the landed cost from Products -> Product cost of stock that had arrived by the sale's day
    (its destination Delivered or Received; DDP: delivered, else the order completed), newest
    first: the marketplace's own Amazon destination (Amazon UK for UK sales, Amazon FR for French
@@ -78,6 +79,11 @@ class PnlCosts:
 
     def _find(self, variant_id: int, day: date, inc: bool) -> CostUsed | None:
         found = self.book.entry(variant_id, day)
+        typed_later = self.manual.entry(variant_id, day) if found is not None else None
+        if typed_later is not None and day >= typed_later.effective_from > found.effective_from:
+            # a Missing product cost set since: the newest typed cost wins
+            return CostUsed(typed_later.unit_cost_inc if inc else typed_later.unit_cost_gbp, typed_later.effective_from,
+                            typed_later.notes, typed_later.created_by or "Missing product costs", "missing")
         if found is not None:
             value = Decimal(found.unit_cost_gbp)
             note = found.notes or "Reports → Product costs"

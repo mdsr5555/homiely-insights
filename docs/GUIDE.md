@@ -2709,10 +2709,18 @@ The page:
 **Missing product costs** (below the list): every master product with no automatic cost (e.g. a
 bundle). It lists active products, and inactive or draft ones still sold on Amazon in the last
 year or linked to an Amazon or eBay listing (marked with their status); archived ones never.
-Super admins type one **price** per unit and tick **incl. VAT 20%** when the price includes VAT
-(kept as the price ÷ 1.20 plus 20% VAT), or leave it unticked when there's no VAT on it. Save
-keeps the row in place. A product with no order takes its VAT rate from here: a cost typed including VAT
-on Profit & Loss or the eBay monthly report then has this VAT taken out (with no tick, none). To see where any product's cost comes from (automatic costs, Reports →
+Super admins type one **price** per unit. Every Missing product cost carries **20% VAT**.
+**incl. VAT 20%** is ticked to start with: the price typed includes the VAT. Untick it to see
+and type the price excluding VAT: the box changes at once (£5.00 becomes £4.17, since £4.17 +
+20% = £5.00), and ticking it again puts the VAT back. Either way it's saved as the same cost, and
+the reports show it including or excluding VAT as their switch says. Save keeps the row in place,
+and reports pick the change up straight away. A product with no order takes its VAT rate from
+here, so a cost typed including VAT on Profit & Loss or the eBay monthly report has it taken out.
+The **newest typed cost wins**: a Missing product cost dated after a Reports → Product costs entry
+is used from its date (a cost typed for one month on the eBay monthly report still wins for that
+month). To remove old typed costs so the Missing product cost applies again (YES to confirm):
+`docker compose exec web python -m scripts.clear_typed_costs BPB-15P-RO`.
+To see where any product's cost comes from (automatic costs, Reports →
 Product costs, Missing product costs, the eBay monthly choices and what an eBay sale uses):
 `docker compose exec web python -m scripts.cost_explain BPB-15P-RO 2026-11` (the SKU, and
 optionally the month).

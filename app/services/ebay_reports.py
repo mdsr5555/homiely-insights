@@ -385,15 +385,20 @@ def _day(entry) -> date:
 
 def cost_on(landed: list, saved: list, day: date, manual: list | None = None):
     """A unit's product cost for a sale on `day`: the newest Private UK landed cost whose stock had
-    arrived by then, else the Reports -> Product costs one valid then, else the Missing product
-    costs one (`manual`: the newest dated by then, else its first); with none yet, the earliest
+    arrived by then, else the newest typed one valid then, Reports -> Product costs or Missing
+    product costs (the same day: Reports -> Product costs), else the Missing product costs one
+    (`manual`: the newest dated by then, else its first); with none yet, the earliest
     one there is (landed first: stock that arrived after the sale, never stock still on its way).
     CostEntry lists give a CostEntry; (day, cost, source) lists give (cost, source)."""
-    for entries in (landed, saved):
-        valid = [e for e in entries if _day(e) <= day]
-        if valid:
-            last = valid[-1]
-            return last if isinstance(last, CostEntry) else (last[1], last[2])
+    valid = [e for e in landed if _day(e) <= day]
+    if valid:
+        last = valid[-1]
+        return last if isinstance(last, CostEntry) else (last[1], last[2])
+    valid = [e for e in saved if _day(e) <= day]
+    newer_manual = [e for e in manual or [] if e.day <= day]
+    if valid and not (newer_manual and newer_manual[-1].day > _day(valid[-1])):
+        last = valid[-1]
+        return last if isinstance(last, CostEntry) else (last[1], last[2])
     if manual:
         valid = [e for e in manual if e.day <= day]
         return valid[-1] if valid else manual[0]

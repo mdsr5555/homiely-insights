@@ -83,7 +83,7 @@
   <h2 class="flex items-center gap-1.5 text-lg font-semibold mb-1">Missing product costs
     {% call info("About missing product costs") %}
     <span class="block">Every master product with no automatic cost: none of its order lines is on a shipment (or DDP delivery) whose landed cost works out, e.g. a bundle made from other products. Active ones, and inactive or draft ones still sold or listed on Amazon or eBay (marked with their status).</span>
-    <span class="block mt-2"><strong class="font-medium">The price</strong> is per unit, in GBP. Tick <strong class="font-medium">incl. VAT 20%</strong> when it includes VAT (the reports take 20% out of it for "excluding VAT"); leave it unticked when there's no VAT on it (the same both ways). It's dated the day it's set: a sale uses the newest one dated on or before it, and the first one also covers sales before it, so changing it later doesn't change past reports.</span>
+    <span class="block mt-2"><strong class="font-medium">The price</strong> is per unit, in GBP, and always carries 20% VAT. <strong class="font-medium">incl. VAT 20%</strong> is ticked to start with: the price you type includes the VAT. Untick it to see and type the price excluding VAT: the box changes at once (£5.00 becomes £4.17, as £4.17 + 20% = £5.00), and ticking it again adds the VAT back. The reports show it including VAT or excluding VAT, as their switch says. It's dated the day it's set: a sale uses the newest one dated on or before it, and the first one also covers sales before it, so changing it later doesn't change past reports.</span>
     <span class="block mt-2"><strong class="font-medium">Used</strong> wherever there's no automatic cost: Amazon Profit & Loss (after Reports → Product costs and the landed costs) and the eBay reports (after the Private UK landed costs and Reports → Product costs).</span>
     <span class="block mt-2">When a product gets an automatic cost, it leaves this list: that cost applies from its stock's arrival, and these stay in its history for the sales before.</span>
     <span class="block mt-2"><strong class="font-medium">Units</strong>: sold in the last 30 days on each marketplace it's on.</span>
@@ -105,7 +105,7 @@
           <input name="price" inputmode="decimal" autocomplete="off" aria-label="{{ p.master_sku }}: unit price" placeholder="0.00"
                  value="{{ '%.2f'|format(shown) if shown is not none else '' }}" {{ 'disabled' if not can_set }} required
                  class="w-24 rounded-lg border border-slate-300 px-2 py-1.5 text-right tabular-nums text-base sm:text-sm bg-white disabled:bg-slate-50" data-missing-price></label>
-        <label class="flex items-center gap-1.5 text-xs text-slate-700 whitespace-nowrap"><input type="checkbox" name="vat_included" value="1" {{ 'checked' if ticked }} {{ 'disabled' if not can_set }}
+        <label class="flex items-center gap-1.5 text-xs text-slate-700 whitespace-nowrap" title="Ticked: the price includes 20% VAT. Unticked: it excludes it (the box changes)"><input type="checkbox" name="vat_included" value="1" {{ 'checked' if ticked }} {{ 'disabled' if not can_set }}
                  class="h-4 w-4 rounded border-slate-300 text-emerald-600" data-missing-vat> incl. VAT 20%</label>
         {% if can_set %}<button class="rounded-lg bg-emerald-600 text-white text-sm font-medium px-3 py-1.5 hover:bg-emerald-700 disabled:opacity-60" data-missing-save>Save</button>{% else %}<span></span>{% endif %}
         <span class="col-span-3 truncate text-[11px] text-slate-500" data-missing-set>{% if m.latest %}Set {{ m.latest.effective_from|shortdate }}{% if m.latest.created_by %} by {{ m.latest.created_by }}{% endif %}{% if m.history|length > 1 %} · {{ m.history|length - 1 }} earlier{% endif %}{% else %}No cost yet: reports show it as missing{% endif %}</span>
@@ -184,6 +184,20 @@
 {% endfor %}{% endfor %}{% endfor %}
 </div>
 <script>
+// Missing product costs: ticking or unticking "incl. VAT 20%" adds or takes off the VAT in the box
+// (back to the exact figure when nothing was typed in between).
+document.addEventListener("change", (event) => {
+  const tick = event.target.closest("[data-missing-vat]");
+  if (!tick) return;
+  const box = tick.form.querySelector("[data-missing-price]");
+  const value = parseFloat((box.value || "").replace(/[£,\s]/g, ""));
+  if (!isFinite(value)) return;
+  const converted = tick.checked ? value * 1.2 : value / 1.2;
+  const back = tick.form.dataset.before;
+  box.value = back && tick.form.dataset.after === box.value ? back : converted.toFixed(2);
+  tick.form.dataset.before = value.toFixed(2);
+  tick.form.dataset.after = box.value;
+});
 // Missing product costs: saved in place (the list can be swapped as you search: one listener).
 document.addEventListener("submit", async (event) => {
   const form = event.target.closest("[data-missing-form]");
@@ -200,6 +214,7 @@ document.addEventListener("submit", async (event) => {
     note.classList.remove("text-red-700");
     note.textContent = "Saved · set " + result.set_on + (result.by ? " by " + result.by : "");
     form.dataset.saved = "1";
+    delete form.dataset.before; delete form.dataset.after;
     document.dispatchEvent(new CustomEvent("homiely:stale"));
   } finally { if (button) button.disabled = false; }
 });

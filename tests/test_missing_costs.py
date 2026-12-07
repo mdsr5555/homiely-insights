@@ -143,7 +143,16 @@ def test_profit_and_loss_uses_it_where_no_automatic_cost_with_its_own_vat(logged
     from app.models import ProductCost
     db.add(ProductCost(variant_id=b.id, unit_cost_gbp=D("3"), effective_from=day))
     db.commit()
-    assert pnl.build(db, pnl.Filters(day, day, vat="excl")).total.cogs == D("6")
+    assert pnl.build(db, pnl.Filters(day, day, vat="excl")).total.cogs == D("6")  # the same day: it wins
+    # A Missing product cost dated after it wins from its date: the newest typed cost.
+    later = day + timedelta(days=3)
+    db.query(ProductCost).update({ProductCost.effective_from: day - timedelta(days=5)})
+    db.add(ManualProductCost(variant_id=b.id, unit_cost_gbp=D("5"), vat_percent=D("20"), effective_from=later))
+    db.commit()
+    pnl_sale(db, sku, later)
+    assert pnl.build(db, pnl.Filters(later, later, vat="excl")).total.cogs == D("10")
+    assert pnl.build(db, pnl.Filters(day, day, vat="excl")).total.cogs == D("8")  # today's £4 is newer than the moved £3
+    assert pnl.build(db, pnl.Filters(day - timedelta(days=2), day - timedelta(days=2), vat="excl")).total.cogs == 0  # no sale then
 
 
 def test_an_automatic_cost_takes_over_from_its_arrival_and_the_product_leaves_the_list(logged_in, db):
@@ -243,9 +252,13 @@ def test_one_price_box_and_a_vat_tick_box(logged_in, db):
     assert 'name="price"' in section and 'value="7.30"' in section and 'name="vat_included"' in section and "incl. VAT 20%" in section
     assert re.search(r'name="vat_included" value="1" checked', section) and 'name="vat"' not in section
     plain = logged_in.post(f"/products/cost/missing/{b.id}", data={"price": "6.08"}, headers=headers).json()
-    assert (plain["price"], plain["vat_included"], plain["vat"], plain["inc"]) == ("6.08", False, "", "6.08")
+    assert (plain["price"], plain["vat_included"], plain["vat"], plain["inc"]) == ("6.08", False, "20", "7.30")  # typed excl. VAT
     section = unescape(logged_in.get("/products/cost").text).split("data-missing-costs")[1].split("</section>")[0]
-    assert not re.search(r'name="vat_included" value="1" checked', section)
+    assert re.search(r'name="vat_included" value="1" checked', section) and 'value="7.30"' in section  # shown incl. again
+    other = bundle(db, "BUNDLE-NEW")
+    section = unescape(logged_in.get("/products/cost").text).split("data-missing-costs")[1].split("</section>")[0]
+    new_row = section.split(f'action="/products/cost/missing/{other.id}"')[1].split("</form>")[0]
+    assert re.search(r'name="vat_included" value="1" checked', new_row)  # ticked to start with
     # the eBay reports read it the same way: including VAT 20%
     logged_in.post(f"/products/cost/missing/{b.id}", data={"price": "7.30", "vat_included": "1"}, headers=headers)
     entry = missing_costs.ebay_entries(db)[b.id][-1]
@@ -297,9 +310,9 @@ def test_a_bundle_takes_its_vat_rate_from_its_missing_product_cost(logged_in, db
     row = ebay_reports.choose_cost(db, b, date(2026, 11, 1), "inc", db.scalars(select(User)).first(), value="7.30")
     assert (row.unit_cost_ex, row.unit_cost_inc) == (D("6.08"), D("7.30")) and "VAT 20%" in row.source
     db.commit()
-    # unticked later: no VAT any more
+    # unticked: the price typed excludes VAT; it still carries 20%
     logged_in.post(f"/products/cost/missing/{b.id}", data={"price": "6.08"}, headers={"Accept": "application/json"})
-    assert b.id not in landed_cost.product_vat_rates(db)
+    assert landed_cost.product_vat_rates(db)[b.id] == D("0.2")
 
 
 def test_cost_explain_says_the_months_own_ebay_cost_wins(logged_in, db):
@@ -313,3 +326,60 @@ def test_cost_explain_says_the_months_own_ebay_cost_wins(logged_in, db):
     db.commit()
     out = "\n".join(cost_explain.explain(db, "BUNDLE-3", date(2026, 11, 15)))
     assert "for 11/2026 uses the cost chosen or typed for that month: £7.60 excl., £7.60 incl." in out
+
+
+def test_ebay_uses_the_newest_typed_cost(db):
+    """A Missing product cost set after a Reports -> Product costs one is what later sales use."""
+    from datetime import date
+
+    from app.services.ebay_reports import CostEntry, cost_on
+    saved = [CostEntry("cost:1", date(2026, 11, 8), D("7.60"), D("7.60"), "Reports → Product costs")]
+    manual = [CostEntry("manual:1", date(2026, 12, 7), D("4.17"), D("5.00"), "Missing product costs", destination="manual")]
+    assert cost_on([], saved, date(2026, 12, 10), manual).key == "manual:1"  # December: the newer one
+    assert cost_on([], saved, date(2026, 11, 20), manual).key == "cost:1"  # November: before it was set
+    assert cost_on([], [], date(2026, 11, 20), manual).key == "manual:1"  # alone, it covers earlier sales too
+
+
+@pytest.mark.skipif(os.environ.get("BROWSER_TESTS") != "1", reason="optional browser checks")
+def test_unticking_takes_the_vat_off_in_the_box(browser_page, logged_in, db):
+    b = bundle(db)
+    page = browser_page
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.goto("http://localhost/products/cost")
+    form = page.locator(f'[data-missing-product="{b.master_sku}"] [data-missing-form]')
+    tick, box = form.locator("[data-missing-vat]"), form.locator("[data-missing-price]")
+    assert tick.is_checked()  # ticked to start with
+    box.fill("5")
+    tick.uncheck()
+    assert box.input_value() == "4.17"
+    tick.check()
+    assert box.input_value() == "5.00"  # back to what was typed
+    tick.uncheck()
+    form.locator("[data-missing-save]").click()
+    page.locator("[data-missing-form][data-saved]").wait_for()
+    db.expire_all()
+    row = db.scalar(select(ManualProductCost))
+    assert (row.unit_cost_gbp, row.vat_percent) == (D("4.1700"), D("20.00"))
+
+
+def test_the_clean_up_script_removes_typed_costs_but_keeps_the_latest_missing_cost(logged_in, db):
+    from datetime import date
+
+    from app.ebay_models import EbayMonthCost, EbayReportLog
+    from app.models import ProductCost, User
+    from app.services import ebay_reports
+    from scripts import clear_typed_costs
+    b = bundle(db)
+    db.add(ManualProductCost(variant_id=b.id, unit_cost_gbp=D("6"), vat_percent=None, effective_from=date(2026, 12, 1)))
+    db.add(ManualProductCost(variant_id=b.id, unit_cost_gbp=D("4.1667"), vat_percent=D("20"), effective_from=date(2026, 12, 7)))
+    db.add(ProductCost(variant_id=b.id, unit_cost_gbp=D("7.60"), effective_from=date(2026, 11, 8), notes="Typed on Profit & Loss"))
+    ebay_reports.choose_cost(db, b, date(2026, 11, 1), "inc", db.scalars(select(User)).first(), value="7.60")
+    db.commit()
+    rows, lines = clear_typed_costs.found(db, ["bundle-3", "nope"])
+    text = "\n".join(lines)
+    assert len(rows) == 3 and "NOPE: no such master product" in text and "kept: Missing product cost from 07/12/2026" in text
+    assert clear_typed_costs.remove(db, rows) == 3
+    db.commit()
+    assert db.scalars(select(ProductCost)).all() == [] and db.scalars(select(EbayMonthCost)).all() == []
+    assert [r.effective_from for r in db.scalars(select(ManualProductCost))] == [date(2026, 12, 7)]
+    assert "removed" in db.scalars(select(EbayReportLog).where(EbayReportLog.created_by == "Clean-up script")).one().detail

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Missing product costs, simpler:** every one carries 20% VAT; **incl. VAT 20%** is ticked to
+  start with and only says whether the price typed includes it. Unticking takes the VAT off the
+  figure in the box at once (£5.00 → £4.17), ticking puts it back. The newest typed cost wins: a
+  Missing product cost dated after a Reports → Product costs entry is what later sales use (eBay
+  reports and Profit & Loss). Saving refreshes Profit & Loss's cached figures (a same-day change
+  was missed). New `scripts/clear_typed_costs.py SKU…`: removes a product's old typed costs
+  (Reports → Product costs, eBay monthly ones, earlier Missing product costs) after YES.
+
 - **A product with no order (e.g. a bundle) takes its VAT rate from its Missing product cost.**
   Costs typed including VAT on Profit & Loss or the eBay monthly report used the product's latest
   order's VAT rate; a bundle has no order, so "£7.60 incl. VAT" was kept as £7.60 with no VAT.

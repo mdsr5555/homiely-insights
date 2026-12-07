@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from sqlalchemy import func, select
@@ -100,9 +100,10 @@ class ManualBook:
 
 
 def shown_price(entry: ManualEntry | None) -> tuple[Decimal | None, bool]:
-    """(the price in the box, whether "incl. VAT" is ticked): including VAT when it has VAT."""
+    """(the price in the box, whether "incl. VAT 20%" is ticked): including VAT, ticked (also
+    with no cost yet); a cost kept with no VAT (set before VAT was always 20%) as it is, unticked."""
     if entry is None:
-        return None, False
+        return None, True
     return (entry.unit_cost_inc, True) if entry.vat_percent else (cents(entry.unit_cost_gbp), False)
 
 
@@ -152,11 +153,11 @@ def parse_vat(value: str) -> Decimal | None:
 
 
 def set_price(db: Session, variant: ProductVariant, price: str, includes_vat: bool, who: str, today: date) -> ManualProductCost:
-    """The grid's one box: a price including 20% VAT (ticked: kept as price ÷ 1.20 with VAT 20%)
-    or with no VAT on it (unticked)."""
+    """The grid's one box. The cost always carries 20% VAT; the tick box says whether the price
+    typed includes it (ticked: kept as price ÷ 1.20) or not (unticked: kept as typed)."""
     amount = parse_cost(price)
     if not includes_vat:
-        return set_cost(db, variant, str(amount), "", who, today)
+        return set_cost(db, variant, str(amount), str(VAT_RATE), who, today)
     ex = (amount / (1 + VAT_RATE / 100)).quantize(Decimal("0.0001"), ROUND_HALF_UP)
     return set_cost(db, variant, str(ex), str(VAT_RATE), who, today)
 
@@ -170,6 +171,7 @@ def set_cost(db: Session, variant: ProductVariant, cost: str, vat: str, who: str
         row = ManualProductCost(variant_id=variant.id, effective_from=today)
         db.add(row)
     row.unit_cost_gbp, row.vat_percent, row.created_by = unit_cost, vat_percent, who
+    row.created_at = datetime.now(UTC)  # reports cached before this change see it as new
     db.flush()
     return row
 
