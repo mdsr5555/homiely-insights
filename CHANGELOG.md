@@ -56,11 +56,14 @@
     shows 50 products a page. A year of UK and France data (about 97,000 money lines) builds in
     about 1.5 s (a test checks it).
   - **Including VAT / Excluding VAT** is a switch that changes every figure at once, without
-    reloading. VAT is applied per marketplace: UK sales and refunds ÷ 1.20 (we pay the VAT);
-    France the same (Amazon, the deemed supplier, withholds it); Amazon's fees ÷ 1.20 when
-    VAT-registered (UK VAT, invoiced from Amazon's UK branch for both marketplaces since August
-    2024); ads with their VAT line added back including VAT (France: reverse charge);
-    reimbursements unchanged. Each Breakdown line says how. Docs: GUIDE.md, "VAT in Amazon
+    reloading. VAT is applied per marketplace, as checked against real settlements:
+    - Amazon posts sales and refunds without VAT and the VAT as its own Tax line. Including VAT
+      adds it back (UK). In France Amazon withholds that VAT again as the deemed supplier, so
+      revenue is the same in both modes.
+    - Amazon's fees are posted including UK VAT (invoiced from its UK branch for both
+      marketplaces since August 2024): ÷ 1.20 when VAT-registered.
+    - Ads have their VAT line added back including VAT (France: reverse charge).
+    - Reimbursements are unchanged. Each Breakdown line says how. Docs: GUIDE.md, "VAT in Amazon
     Profit & Loss", with sources.
   - The reconcile script (`scripts.pnl_reconcile`) also shows each settlement including and
     excluding VAT (both adding up to the payout), and VAT checks; the page shows the latest

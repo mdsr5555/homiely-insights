@@ -224,39 +224,48 @@ class VatRules:
         return 1 + self.fee_rate / 100 if self.fees else Decimal("1")
 
 
+ORDER_VAT = ("Tax", "ShippingTax", "GiftWrapTax")
+
+
+def is_order_vat(event_type: str | None, charge_type: str | None) -> bool:
+    """The VAT on an order or a refund, posted as its own line: the Tax line (Amazon's VAT
+    Calculation Service) and, where Amazon is the deemed supplier, the same VAT withheld."""
+    return event_type in ("ShipmentEvent", "RefundEvent") and bool(charge_type) and (
+        charge_type in ORDER_VAT or charge_type.startswith("MarketplaceFacilitator"))
+
+
 def vat_rules(company: CompanyProfile | None, marketplace: str) -> VatRules:
     registered = company.vat_registered if company is not None else True
     uk = Decimal(company.vat_rate_uk if company is not None else 20)
     fr = Decimal(company.vat_rate_fr if company is not None else 20)
     if marketplace == "FR":
         return VatRules("FR", True, fr, registered, uk, (
-            ("revenue", f"Prices include French VAT ({fr:g}%). Amazon is the deemed supplier (EU marketplace facilitator rules for a "
-                        "seller not established in the EU, with stock in France): it collects that VAT and pays it to the French "
-                        "tax office, taking it back from each sale as \"VAT withheld\". Excluding VAT: ÷ "
-                        f"{1 + fr / 100:g}."),
-            ("refunds", "Refunds include French VAT the same way (Amazon gives back the VAT it withheld). Excluding VAT: ÷ "
-                        f"{1 + fr / 100:g}."),
+            ("revenue", f"Amazon posts each sale without VAT, with the French VAT ({fr:g}%) as its own Tax line, and takes the same "
+                        "VAT back as \"VAT withheld\": it's the deemed supplier (EU marketplace facilitator rules for a seller not "
+                        "established in the EU, with stock in France) and pays it to the French tax office. So we keep the price "
+                        "without VAT in both modes; including VAT shows the Tax line and the VAT withheld, which cancel out."),
+            ("refunds", "Refunds the same: posted without VAT, the VAT refunded and the VAT Amazon gives back cancel out."),
             ("fees", (f"Since August 2024 Amazon invoices a UK-established seller's fees for every marketplace from its UK branch, "
-                      f"with UK VAT ({uk:g}%), reclaimed in our VAT return. Excluding VAT: ÷ {1 + uk / 100:g}. (Fulfilment fees "
-                      "for orders sent from French warehouses may carry no VAT: see the reconciliation check.)") if registered else
+                      f"with UK VAT ({uk:g}%), reclaimed in our VAT return. The fees are posted including it (the payout only "
+                      f"adds up that way). Excluding VAT: ÷ {1 + uk / 100:g}.") if registered else
              "Not VAT-registered: the VAT on fees is a cost, kept in."),
             ("ads", "Sponsored Products ads for Amazon France are invoiced under the reverse charge (no VAT on them): the same "
                     "in both modes; any VAT Amazon does post on them is added back including VAT."),
             ("reimbursement", "Reimbursements (lost or damaged stock): compensation, no VAT."),
-            ("tax", "VAT withheld by Amazon and other taxes: passed to the tax offices, never in profit."),
+            ("tax", "Other taxes Amazon posts: passed to the tax offices, never in profit."),
         ))
     revenue = registered
     return VatRules("UK", revenue, uk, registered, uk, (
-        ("revenue", (f"Prices include UK VAT ({uk:g}%), which we pay to HMRC in our VAT return (Amazon doesn't collect it for a "
-                     f"UK-established seller). Excluding VAT: ÷ {1 + uk / 100:g}.") if registered else
-         "Not VAT-registered: no VAT to take out."),
-        ("refunds", f"Refunds include UK VAT the same way. Excluding VAT: ÷ {1 + uk / 100:g}." if registered else
-         "Not VAT-registered: no VAT to take out."),
+        ("revenue", f"Amazon posts each sale without VAT, with the UK VAT ({uk:g}%) as its own Tax line (Amazon's VAT Calculation "
+                    "Service). We pay that VAT to HMRC in our VAT return. Including VAT adds the Tax line back (what buyers paid); "
+                    "excluding VAT leaves it out."),
+        ("refunds", "Refunds the same: posted without VAT, with the VAT refunded as its own line (added back including VAT)."),
         ("fees", (f"Amazon charges UK VAT ({uk:g}%) on its fees (referral, FBA, storage and the rest), reclaimed in our VAT return. "
-                  f"Excluding VAT: ÷ {1 + uk / 100:g}.") if registered else "Not VAT-registered: the VAT on fees is a cost, kept in."),
+                  f"The fees are posted including it (the payout only adds up that way). Excluding VAT: ÷ {1 + uk / 100:g}.")
+         if registered else "Not VAT-registered: the VAT on fees is a cost, kept in."),
         ("ads", "Sponsored Products ads are posted excluding VAT, with the UK VAT on them as its own line: including VAT adds it back."),
         ("reimbursement", "Reimbursements (lost or damaged stock): compensation, no VAT."),
-        ("tax", "VAT and other taxes Amazon posts (e.g. the VAT on ads): passed to HMRC or reclaimed, never in profit."),
+        ("tax", "Other taxes Amazon posts: passed to HMRC or reclaimed, never in profit."),
     ))
 
 
@@ -429,24 +438,34 @@ def build_both(db: Session, filters: Filters, detail: bool = True) -> dict[str, 
         amount = Decimal(event.amount) if event.currency == filters.currency else \
             _cents(Decimal(event.amount_gbp) * from_gbp(event.posted_date))
         ads_vat = category == "tax" and event.event_type == "ProductAdsPaymentEvent"
+        order_vat = category == "tax" and is_order_vat(event.event_type, event.charge_type)
+        posted_category = category
         for m in modes.values():
+            category = posted_category
             value = amount
-            if m.mode == "excl":
-                if category in REVENUE or category == "refund":
-                    value = _cents(amount / rules.revenue_factor) if rules.revenue else amount
-                elif category in FEES_WITH_VAT:
-                    value = _cents(amount / rules.fee_factor) if rules.fees else amount
+            if m.mode == "excl" and category in FEES_WITH_VAT:
+                value = _cents(amount / rules.fee_factor) if rules.fees else amount
+            # Sales and refunds are posted without their VAT (its own Tax line, and in France the
+            # same VAT withheld by Amazon): including VAT adds those lines back, excluding VAT
+            # leaves them out.
+            if category == "tax" and m.mode == "incl" and order_vat:
+                category_now = "sales" if event.event_type == "ShipmentEvent" else "refund"
+            elif category == "tax" and m.mode == "incl" and ads_vat:
+                category_now = "advertising"
+            else:
+                category_now = category
             if detail:
-                m.charge_types[category][event.charge_type] += value
-            if category == "tax" and not (ads_vat and m.mode == "incl"):
-                continue  # passed through (the VAT on ads counts as ads, including VAT)
+                m.charge_types[category_now][event.charge_type] += value
+            if category_now == "tax":
+                continue  # passed through (paid over or reclaimed)
             row = row_for(m, event.sku_id, event.seller_sku)
-            counted = "advertising" if ads_vat else category
+            counted = category_now
+            category = category_now
             row.categories[counted] += value
             b = bucket(m, event.posted_date) if detail else None
             if category in REVENUE:
                 row.revenue += value
-                if category == "sales" and event.quantity:
+                if category == "sales" and event.quantity and posted_category == "sales":
                     row.units += event.quantity
                     if m.mode == "incl":
                         last_sale[filters.marketplace] = max(last_sale.get(filters.marketplace, event.posted_date), event.posted_date)
@@ -462,7 +481,7 @@ def build_both(db: Session, filters: Filters, detail: bool = True) -> dict[str, 
                             b[2] -= cost
             elif category == "refund":
                 row.refunds += value
-                if event.quantity and event.charge_type == "Principal":
+                if event.quantity and event.charge_type == "Principal" and posted_category == "refund":
                     row.refunded_units += abs(event.quantity)
             elif category == "referral_fee":
                 row.referral += value
@@ -894,9 +913,10 @@ def settlement_modes(db: Session, settlement: AmazonSettlement, company: Company
     rules = vat_rules(company, settlement.marketplace or "UK")
     E = AmazonFinancialEvent
     sums: dict[str, Decimal] = defaultdict(lambda: ZERO)
-    for category, event_type, amount in db.execute(select(E.category, E.event_type, func.sum(E.amount)).where(
-            E.currency == settlement.currency, E.posted_at >= settlement.start_at, E.posted_at < settlement.end_at)
-            .group_by(E.category, E.event_type)):
+    for category, event_type, charge_type, amount in db.execute(
+            select(E.category, E.event_type, E.charge_type, func.sum(E.amount)).where(
+                E.currency == settlement.currency, E.posted_at >= settlement.start_at, E.posted_at < settlement.end_at)
+            .group_by(E.category, E.event_type, E.charge_type)):
         amount = Decimal(amount or 0)
         if category in REVENUE:
             sums["revenue"] += amount
@@ -908,25 +928,27 @@ def settlement_modes(db: Session, settlement: AmazonSettlement, company: Company
             sums["ads"] += amount
         elif category == "tax" and event_type == "ProductAdsPaymentEvent":
             sums["ads_vat"] += amount
+        elif category == "tax" and is_order_vat(event_type, charge_type):
+            sums["sales_vat" if event_type == "ShipmentEvent" else "refund_vat"] += amount
         elif category == "tax":
             sums["tax"] += amount
         else:
             sums["fees"] += amount
     reserves = sum((Decimal(line.amount) for line in settlement.lines if line.is_reserve), ZERO)
     payout = Decimal(settlement.total_amount)
-    revenue_ex = _cents(sums["revenue"] / rules.revenue_factor)
-    refunds_ex = _cents(sums["refunds"] / rules.revenue_factor)
-    fees_ex = _cents(sums["fees"] / rules.fee_factor)
+    fees_ex = _cents(sums["fees"] / rules.fee_factor) if rules.fees else sums["fees"]
     incl = ModeCheck("incl", [
-        ("Revenue (sales, shipping, gift wrap, promotions)", sums["revenue"]), ("Refunds", sums["refunds"]),
+        ("Revenue including VAT (sales, shipping, gift wrap, promotions)", sums["revenue"] + sums["sales_vat"]),
+        ("Refunds including VAT", sums["refunds"] + sums["refund_vat"]),
         ("Amazon fees", sums["fees"]), ("Reimbursements", sums["reimbursements"]), ("Ads, including VAT", sums["ads"] + sums["ads_vat"]),
-        ("VAT and taxes Amazon posted (withheld, etc.)", sums["tax"]), ("Reserve held / released", reserves)], payout)
+        ("Other taxes Amazon posted", sums["tax"]), ("Reserve held / released", reserves)], payout)
     excl = ModeCheck("excl", [
-        ("Revenue excluding VAT", revenue_ex), ("VAT in revenue", sums["revenue"] - revenue_ex),
-        ("Refunds excluding VAT", refunds_ex), ("VAT in refunds", sums["refunds"] - refunds_ex),
+        ("Revenue excluding VAT (as Amazon posts it)", sums["revenue"]),
+        ("VAT on sales (Tax lines" + (", less the VAT Amazon withheld" if rules.marketplace == "FR" else "") + ")", sums["sales_vat"]),
+        ("Refunds excluding VAT", sums["refunds"]), ("VAT on refunds", sums["refund_vat"]),
         ("Amazon fees excluding VAT", fees_ex), ("VAT on fees", sums["fees"] - fees_ex),
         ("Reimbursements", sums["reimbursements"]), ("Ads excluding VAT", sums["ads"]), ("VAT on ads", sums["ads_vat"]),
-        ("VAT and taxes Amazon posted (withheld, etc.)", sums["tax"]), ("Reserve held / released", reserves)], payout)
+        ("Other taxes Amazon posted", sums["tax"]), ("Reserve held / released", reserves)], payout)
     return {"incl": incl, "excl": excl}
 
 

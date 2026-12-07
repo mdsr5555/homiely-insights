@@ -20,7 +20,7 @@ def test_a_year_of_data_is_quick_and_cached(db, logged_in):
     both = pnl.cached(db, filters)
     took = time.perf_counter() - started
     assert took < 15, f"a year took {took:.1f}s"  # about 1.5s on a laptop; CI machines are slower
-    assert len(both["incl"].rows) >= 150 and both["excl"].total.revenue < both["incl"].total.revenue
+    assert len(both["incl"].rows) >= 150 and both["excl"].total.revenue < both["incl"].total.revenue  # UK: the Tax lines
     started = time.perf_counter()
     assert pnl.cached(db, filters) is both
     assert time.perf_counter() - started < 0.5  # from the cache

@@ -59,8 +59,9 @@ def year_of_data(db, today: date, skus: int = 150, orders_per_day: int = 60, day
                 line("referral_fee", "Commission", -price * D("0.15"))
                 line("fba_fee", "FBAPerUnitFulfillmentFee", -D("3.10") * qty)
                 line("other_fee", "DigitalServicesFee", -price * D("0.002"))
+                line("tax", "Tax", price * D("0.2"))  # the VAT, as its own line (Amazon's VAT Calculation Service)
                 if market == "FR":
-                    line("tax", "MarketplaceFacilitatorVAT-Principal", -price / 6)
+                    line("tax", "MarketplaceFacilitatorVAT-Principal", -price * D("0.2"))  # withheld: Amazon pays it
                 if rng.random() < 0.04:
                     line("refund", "Principal", -price, -qty, event="RefundEvent")
                     line("referral_fee", "Commission", price * D("0.12"), event="RefundEvent")

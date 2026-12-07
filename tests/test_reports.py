@@ -208,19 +208,48 @@ def test_pnl_by_master_sku_with_costs_by_date(db, shop):
 
 
 def test_vat_toggle_applies_to_revenue_and_fees_alike(db, shop):
+    """As Amazon posts it (checked against real settlements): sales and refunds without VAT, the
+    VAT as its own Tax line (France: the same VAT withheld again); fees including VAT."""
     assert pnl.Filters(date(2026, 9, 1), date(2026, 9, 30)).vat == "incl"  # including VAT by default
+    d = date(2026, 9, 10)
+    sale = AmazonFinancialEvent(posted_at=datetime(2026, 9, 10, 10, tzinfo=UTC), posted_date=d, marketplace="UK",
+                                event_type="ShipmentEvent", category="tax", charge_type="Tax", seller_sku="AMZ-OVAL",
+                                sku_id=shop["a"].id, quantity=0, amount=D("24.00"), currency="GBP", fx_rate=D("1"), amount_gbp=D("24.00"))
+    refund = AmazonFinancialEvent(posted_at=datetime(2026, 9, 20, 10, tzinfo=UTC), posted_date=date(2026, 9, 20), marketplace="UK",
+                                  event_type="RefundEvent", category="tax", charge_type="Tax", seller_sku="AMZ-OVAL-2",
+                                  sku_id=shop["b"].id, quantity=0, amount=D("-2.40"), currency="GBP", fx_rate=D("1"), amount_gbp=D("-2.40"))
+    db.add_all([sale, refund])
+    db.commit()
     incl = pnl.build(db, filters(vat="incl")).total
     excl = pnl.build(db, filters(vat="excl")).total
-    assert excl.revenue == D("210.00") and excl.refunds == D("-10.00")  # ÷ 1.20
-    assert incl.referral == D("-18.00") and excl.referral == D("-15.00")  # fees too, ÷ 1.20
+    assert excl.revenue == D("252.00") and excl.refunds == D("-12.00")  # as posted: no VAT in them
+    assert incl.revenue == D("276.00") and incl.refunds == D("-14.40")  # + the Tax lines: what buyers paid
+    assert incl.units == excl.units == 21 and incl.refunded_units == 1  # Tax lines are never units
+    assert incl.referral == D("-18.00") and excl.referral == D("-15.00")  # fees are posted with VAT: ÷ 1.20
     assert excl.fba == D("-20.83") and excl.storage == D("-5.00")
     assert excl.other - incl.other == D("5.00")  # subscription £30 → £25; the £9 reimbursement unchanged
     assert excl.ads == incl.ads and excl.cogs == incl.cogs
     company = db.get(CompanyProfile, 1)
     company.vat_registered = False
     db.commit()
-    plain = pnl.build(db, filters(vat="excl")).total  # not registered: nothing to exclude
-    assert plain.revenue == incl.revenue and plain.referral == incl.referral
+    plain = pnl.build(db, filters(vat="excl")).total  # not registered: the VAT on fees is a cost, kept in
+    assert plain.referral == incl.referral
+
+
+def test_france_vat_withheld_by_amazon_cancels_out(db, shop):
+    d = date(2026, 9, 12)
+    db.add(AmazonFxRate(currency="EUR", date=d, rate_to_gbp=D("0.86")))
+    for charge, amount, category in (("Principal", "50.00", "sales"), ("Tax", "10.00", "tax"),
+                                     ("MarketplaceFacilitatorVAT-Principal", "-10.00", "tax"), ("Commission", "-9.00", "referral_fee")):
+        db.add(AmazonFinancialEvent(posted_at=datetime(2026, 9, 12, 10, tzinfo=UTC), posted_date=d, marketplace="FR",
+                                    event_type="ShipmentEvent", category=category, charge_type=charge, seller_sku="AMZ-OVAL",
+                                    sku_id=shop["a"].id, quantity=1 if charge == "Principal" else 0, amount=D(amount),
+                                    currency="EUR", fx_rate=D("0.86"), amount_gbp=D(amount) * D("0.86")))
+    db.commit()
+    incl = pnl.build(db, filters(marketplace="FR", vat="incl")).total
+    excl = pnl.build(db, filters(marketplace="FR", vat="excl")).total
+    assert incl.revenue == excl.revenue == D("50.00")  # Amazon keeps the VAT it collects: never ours
+    assert incl.referral == D("-9.00") and excl.referral == D("-7.50")  # UK VAT on fees, reclaimed
 
 
 def test_group_by_amazon_sku_and_sku_filter(db, shop):
@@ -608,7 +637,7 @@ def test_pnl_charts_load_separately_in_both_vat_modes(logged_in, db, shop):
         assert abs(sum(v for _, v in waterfall[1:-1]) + waterfall[0][1] - waterfall[-1][1]) < 0.01  # it adds up
         assert data[mode]["trend"] and data[mode]["unit"]
     assert data["incl"]["waterfall"][0][1] == float(report.total.revenue)
-    assert data["excl"]["waterfall"][0][1] < data["incl"]["waterfall"][0][1]  # VAT taken out
+    assert data["excl"]["waterfall"][1][1] > data["incl"]["waterfall"][1][1]  # the VAT taken out of the fees
 
 
 def test_pnl_cost_popup_saves_a_cost_from_the_periods_start(logged_in, as_admin, db, shop):
@@ -639,3 +668,27 @@ def test_pnl_reports_are_cached_until_the_data_changes(db, shop):
     db.commit()
     assert pnl.cached(db, filters()) is not first
     assert pnl.cached(db, filters(), now=10 ** 9) is not first  # and it never outlives CACHE_SECONDS
+
+
+def test_a_settlement_adds_up_to_its_payout_in_both_vat_modes(db, shop):
+    """Like the real Amazon UK settlement checked on dev: the sales without VAT, their Tax line,
+    fees including VAT; both modes add up to the payout, with the VAT as its own lines."""
+    start, end = datetime(2026, 10, 1, tzinfo=UTC), datetime(2026, 10, 15, tzinfo=UTC)
+    when, d = datetime(2026, 10, 5, 10, tzinfo=UTC), date(2026, 10, 5)
+    for event_type, category, charge, amount in (("ShipmentEvent", "sales", "Principal", "100.00"), ("ShipmentEvent", "tax", "Tax", "20.00"),
+                                                 ("ShipmentEvent", "referral_fee", "Commission", "-18.00"),
+                                                 ("RefundEvent", "refund", "Principal", "-10.00"), ("RefundEvent", "tax", "Tax", "-2.00")):
+        db.add(AmazonFinancialEvent(posted_at=when, posted_date=d, marketplace="UK", event_type=event_type, category=category,
+                                    charge_type=charge, seller_sku="AMZ-OVAL", sku_id=shop["a"].id, quantity=0, amount=D(amount),
+                                    currency="GBP", fx_rate=D("1"), amount_gbp=D(amount)))
+    settlement = AmazonSettlement(settlement_id="900", marketplace="UK", currency="GBP", total_amount=D("90.00"), start_at=start, end_at=end)
+    db.add(settlement)
+    db.commit()
+    modes = pnl.settlement_modes(db, settlement)
+    incl, excl = dict(modes["incl"].lines), dict(modes["excl"].lines)
+    assert modes["incl"].matched and modes["excl"].matched and modes["incl"].total == modes["excl"].total == D("90.00")
+    assert incl["Revenue including VAT (sales, shipping, gift wrap, promotions)"] == D("120.00")
+    assert incl["Refunds including VAT"] == D("-12.00") and incl["Amazon fees"] == D("-18.00")
+    assert excl["Revenue excluding VAT (as Amazon posts it)"] == D("100.00") and excl["VAT on sales (Tax lines)"] == D("20.00")
+    assert excl["Refunds excluding VAT"] == D("-10.00") and excl["VAT on refunds"] == D("-2.00")
+    assert excl["Amazon fees excluding VAT"] == D("-15.00") and excl["VAT on fees"] == D("-3.00")

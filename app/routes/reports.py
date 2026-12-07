@@ -89,8 +89,9 @@ COLUMN_INFO = {
     "label": "The master product (or an Amazon SKU not linked to one), with its picture and name. Open it for its own page.",
     "group": "The master product's product group (Products → Master products).",
     "units": "Units sold in the period (estimated ones included, marked est.); refunded units aren't taken off.",
-    "revenue": "What buyers paid: product price + shipping + gift wrap − promotions. Including VAT as posted; excluding VAT "
-               "without the VAT in it (see the Breakdown for each marketplace's rule).",
+    "revenue": "Product price + shipping + gift wrap − promotions. Amazon posts them without VAT and the VAT as its own line: "
+               "including VAT adds that line back (what buyers paid); excluding VAT leaves it out. Amazon France: the VAT is "
+               "withheld by Amazon, so the same in both (see the Breakdown).",
     "referral": "Amazon's referral fees (its commission on each sale), net of the part it gives back on refunds.",
     "fba": "Fulfilment by Amazon fees: picking, packing and delivering each order.",
     "storage": "Amazon's monthly and aged-inventory storage fees for this SKU (storage entered by hand is an account-level cost).",

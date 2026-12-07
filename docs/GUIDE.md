@@ -910,9 +910,9 @@ Each line of the page's Breakdown repeats the rule for its kind of money.
 
 | Money | Amazon UK (UK-established seller) | Amazon France |
 |---|---|---|
-| **Sales, shipping, gift wrap, promotions** | Prices include UK VAT, which **we** pay to HMRC in our VAT return: Amazon is only the deemed supplier for sellers established outside the UK [1][2]. Excluding: ÷ 1.20. | Prices include French VAT. For a seller established outside the EU with stock in France, **Amazon is the deemed supplier**: it collects the VAT and pays it to the French tax office, posting it as *MarketplaceFacilitator* VAT withheld [3][4][5][6]. Excluding: ÷ 1.20. |
-| **Refunds** | Include VAT the same way: ÷ 1.20. | Include VAT (Amazon gives back the VAT it withheld): ÷ 1.20. |
-| **Amazon's fees** (referral, FBA, storage, the rest) | UK VAT charged on them, reclaimed in our return [7]. Excluding: ÷ 1.20. Not VAT-registered: kept in, it's a cost. | Since August 2024 Amazon invoices a UK-established seller's fees for every marketplace from its UK branch (Amazon EU Sàrl, UK Branch) with UK VAT [8][9]: ÷ 1.20. Fulfilment fees for orders sent from French warehouses may carry none: the reconcile script checks it (below). |
+| **Sales, shipping, gift wrap, promotions** | Amazon posts them **without VAT**, with the UK VAT as its own **Tax** line (its VAT Calculation Service [3][4]). **We** pay that VAT to HMRC in our VAT return: Amazon is only the deemed supplier for sellers established outside the UK [1][2]. Including VAT adds the Tax line back (what buyers paid); excluding VAT leaves it out. | Posted **without VAT**, with the French VAT as a Tax line, and the same VAT taken back as *MarketplaceFacilitator* VAT withheld: for a seller established outside the EU with stock in France, **Amazon is the deemed supplier** and pays it to the French tax office [4][5][6]. The two cancel, so revenue is the price without VAT in both modes. |
+| **Refunds** | The same: posted without VAT, with the VAT refunded as its own line. | The same (the VAT refunded and the VAT Amazon gives back cancel). |
+| **Amazon's fees** (referral, FBA, storage, the rest) | Posted **including** UK VAT [7]; we reclaim it in our return. Excluding: ÷ 1.20. Not VAT-registered: kept in, it's a cost. | Since August 2024 Amazon invoices a UK-established seller's fees for every marketplace from its UK branch (Amazon EU Sàrl, UK Branch) with UK VAT [8][9]: ÷ 1.20. |
 | **Ads** (Sponsored Products) | Posted excluding VAT, with the VAT as its own line [4]: including VAT adds it back. | Reverse charge: no VAT on them, the same in both modes [9]. |
 | **Reimbursements** | Compensation, outside the scope of VAT [10]: the same in both modes. | The same. |
 | **VAT withheld, other taxes** | Never profit (paid over or reclaimed). | Never profit. |
@@ -980,9 +980,15 @@ reverse-charged.
 6. Wait for the 09:20 sync (production), or click **Sync Amazon Ads now** (dev). Each report
    takes Amazon a few minutes to prepare.
 
-Still to confirm with our own money (the reconcile script on dev): whether the product price
-Amazon posts for France is the price with VAT and a separate withheld line (assumed), and
-whether the fees are posted including VAT (assumed, from the referral %).
+**Checked against our own money** (the reconcile script on dev, 7 Dec 2026, settlements of
+October and November 2026):
+- the UK orders carried 422 separate Tax lines (£971.55), and the French ones 55 (€206.46): the
+  product price Amazon posts has no VAT in it;
+- France had 46 VAT-withheld lines (−€204.01 on sales): the deemed-supplier rule;
+- with the fees counted as posted, our lines add up to Amazon's UK payout to the penny, with no
+  separate VAT-on-fees line: the fees include their VAT. The referral fee is 20.5% of the French
+  price without VAT, which fits 15% of the price with VAT, plus 20% VAT;
+- in both modes the latest UK settlement adds up to its payout (£2,635.04).
 
 ### Returns (admins and super admins)
 
