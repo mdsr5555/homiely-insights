@@ -885,7 +885,9 @@ Click a SKU for its own breakdown, trend and the costs used.
   price and the Product Fees API, and marked **est.** until the real figures arrive.
 - **Reconciliation**: for each settlement (Amazon's payout), the payout against every money
   line we hold for the same dates and currency (including VAT and taxes) plus reserve movements.
-  **✓ Matched** means within 5p/5c; otherwise the difference is shown. For a closer look, by
+  **✓ Matched** means within 5p/5c; otherwise the difference is shown. A settlement belongs to the
+  account its lines name (Amazon.co.uk, Amazon.fr; a euro settlement for Amazon.de is not France's),
+  and the checks use the latest settlements that have orders in them. For a closer look, by
   sales, refunds, fees, advertising, VAT, reserve and payout, with the timing differences
   explained:
   - `docker compose exec web python -m scripts.pnl_reconcile` (the last two Amazon UK

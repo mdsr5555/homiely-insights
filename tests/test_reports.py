@@ -692,3 +692,32 @@ def test_a_settlement_adds_up_to_its_payout_in_both_vat_modes(db, shop):
     assert excl["Revenue excluding VAT (as Amazon posts it)"] == D("100.00") and excl["VAT on sales (Tax lines)"] == D("20.00")
     assert excl["Refunds excluding VAT"] == D("-10.00") and excl["VAT on refunds"] == D("-2.00")
     assert excl["Amazon fees excluding VAT"] == D("-15.00") and excl["VAT on fees"] == D("-3.00")
+
+
+def settlement_text(settlement_id, currency, total, names, transaction="Order"):
+    rows = [["settlement-id", "settlement-start-date", "settlement-end-date", "deposit-date", "total-amount", "currency",
+             "transaction-type", "order-id", "amount-type", "amount-description", "amount", "posted-date", "sku", "marketplace-name"],
+            [settlement_id, "20.10.2026 00:00:00 UTC", "17.11.2026 00:00:00 UTC", "19.11.2026 00:00:00 UTC", total, currency,
+             "", "", "", "", "", "", "", ""]]
+    rows += [[settlement_id, "", "", "", "", "", transaction, "403-1", "ItemFees", "FBAStorageFee", "-0,44", "01.11.2026", "", name]
+             for name in names]
+    return "\n".join("\t".join(r) for r in rows)
+
+
+def test_a_settlement_belongs_to_the_marketplace_its_lines_name_not_its_currency(db):
+    """Seen on dev: euro settlements of a few cents for another Amazon marketplace were taken for
+    Amazon France's (by their currency) and shown as its latest payout."""
+    assert af.settlement_marketplace("Amazon.fr", "EUR") == "FR" and af.settlement_marketplace("Amazon.co.uk", "GBP") == "UK"
+    assert af.settlement_marketplace("Amazon.de", "EUR") == "DE" and af.settlement_marketplace("Amazon.com.be", "EUR") == "BE"
+    assert af.settlement_marketplace(None, "EUR") == "FR"  # no line names one: its currency, as before
+    germany = af.parse_settlement(settlement_text("701", "EUR", "-0,53", ["Amazon.de", "Amazon.de", "Amazon.fr"], "other-transaction"))
+    assert germany.marketplace_name == "Amazon.de"
+    finance_jobs.store_settlement(db, "R701", germany)
+    finance_jobs.store_settlement(db, "R702", af.parse_settlement(settlement_text("702", "EUR", "208,41", ["Amazon.fr"])))
+    finance_jobs.store_settlement(db, "R703", af.parse_settlement(settlement_text("703", "EUR", "-1,58", [""], "other-transaction")))
+    db.commit()
+    by_id = {s.settlement_id: s.marketplace for s in db.scalars(select(AmazonSettlement))}
+    assert by_id == {"701": "DE", "702": "FR", "703": "FR"}
+    # France's latest settlement for the checks: the one with orders in it, before a fees-only one.
+    latest = pnl.last_settlements(db, "FR", 2, now=datetime(2026, 12, 7, tzinfo=UTC))
+    assert [s.settlement_id for s in latest] == ["702", "703"]

@@ -65,6 +65,9 @@
     - Ads have their VAT line added back including VAT (France: reverse charge).
     - Reimbursements are unchanged. Each Breakdown line says how. Docs: GUIDE.md, "VAT in Amazon
     Profit & Loss", with sources.
+  - Settlements belong to the marketplace their lines name, not their currency. On dev, two
+    euro settlements of a few cents for another marketplace had been shown as Amazon France's
+    latest payout. The checks use the latest settlements that have orders in them.
   - The reconcile script (`scripts.pnl_reconcile`) also shows each settlement including and
     excluding VAT (both adding up to the payout), and VAT checks; the page shows the latest
     settlement in the mode chosen.

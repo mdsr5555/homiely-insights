@@ -138,7 +138,7 @@ def store_settlement(session, report_id: str, settlement: af.Settlement) -> Amaz
         session.add(row)
     row.start_at, row.end_at, row.deposit_date = settlement.start_at, settlement.end_at, settlement.deposit_date
     row.total_amount, row.currency, row.report_id = settlement.total_amount, settlement.currency, report_id
-    row.marketplace = af.CURRENCY_MARKETPLACE.get(settlement.currency)
+    row.marketplace = af.settlement_marketplace(settlement.marketplace_name, settlement.currency)
     row.fetched_at = datetime.now(UTC)
     row.lines.clear()
     session.flush()

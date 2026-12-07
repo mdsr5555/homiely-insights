@@ -982,8 +982,11 @@ def vat_checks(db: Session, marketplace: str, start: date, end: date) -> dict[st
 
 
 def last_settlements(db: Session, marketplace: str = "UK", count: int = 2, now: datetime | None = None) -> list[AmazonSettlement]:
-    """The last `count` complete settlement periods (ended, paid out or due) for a marketplace."""
+    """The last `count` complete settlement periods (ended, paid out or due) for a marketplace,
+    those with orders in them first (a settlement of a few fees only is a poor check)."""
     now = now or datetime.now(UTC)
+    with_orders = select(AmazonSettlementLine.id).where(AmazonSettlementLine.settlement_id == AmazonSettlement.id,
+                                                       AmazonSettlementLine.transaction_type == "Order").exists()
     return list(db.scalars(select(AmazonSettlement).where(AmazonSettlement.marketplace == marketplace,
                                                           AmazonSettlement.end_at <= now)
-                           .order_by(AmazonSettlement.end_at.desc()).limit(count)))
+                           .order_by(with_orders.desc(), AmazonSettlement.end_at.desc()).limit(count)))
