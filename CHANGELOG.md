@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.9.1 (8 December 2026)
 
 - **Amazon Ads: Sponsored Brands and Sponsored Display are loaded on production too.** Amazon may
   keep only about 60 days of them, so on production's first sync (90 days) it refused the oldest
