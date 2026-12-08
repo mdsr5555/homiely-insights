@@ -18,17 +18,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The tests in 4 parts on 4 machines at once (TEST_SHARD, tests/conftest.py: whole files, about
+  # The tests in 6 parts on 6 machines at once (TEST_SHARD, tests/conftest.py: whole files, about
   # the same number of tests each), each part spread over the machine's processors (pytest -n
   # auto, pytest-xdist). "tests" below passes only when every part did: it's the job the
   # production deploy checks (scripts/ci_status.py).
   tests-part:
-    name: tests part ${{ matrix.part }} of 4
+    name: tests part ${{ matrix.part }} of 6
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -38,10 +38,10 @@ jobs:
       - name: System libraries for WeasyPrint (as in the Dockerfile)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-dejavu-core
       - run: pip install -r requirements.txt
-      - name: Tests, part ${{ matrix.part }} of 4 (a progress line every 10%)
+      - name: Tests, part ${{ matrix.part }} of 6 (a progress line every 10%)
         env:
           TEST_PROGRESS: "1"
-          TEST_SHARD: ${{ matrix.part }}/4
+          TEST_SHARD: ${{ matrix.part }}/6
         run: pytest -q -p no:warnings -n auto --dist loadfile
 
   tests:
