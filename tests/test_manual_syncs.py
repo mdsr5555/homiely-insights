@@ -134,3 +134,20 @@ def test_dev_can_sync_amazon_shipments_and_settlements_with_a_button(logged_in, 
     monkeypatch.setattr(get_settings(), "app_env", "dev")
     page = logged_in.get("/shipments/amazon").text
     assert 'action="/settings/manual-syncs/sync_amazon_shipments"' in page and "only syncs when asked" in page
+
+
+def test_a_sync_cut_off_by_a_restart_is_failed_when_the_worker_starts(db):
+    from worker import manual_jobs
+
+    now = datetime.now(UTC)
+    db.add(ManualSync(job="sync_amazon_ads", status="running", requested_at=now, started_at=now))
+    db.add(ManualSync(job="sync_sales", status="queued", requested_at=now))
+    db.add(SyncRun(job="sync_amazon_ads", status="running", started_at=now))
+    db.add(SyncRun(job="sync_inventory", status="running", started_at=now))  # not a manual one: left alone
+    db.commit()
+    assert manual_jobs.recover_interrupted() == 1
+    db.expire_all()
+    assert [(m.job, m.status) for m in db.scalars(select(ManualSync).order_by(ManualSync.id))] == [
+        ("sync_amazon_ads", "failed"), ("sync_sales", "queued")]
+    assert {r.job: r.status for r in db.scalars(select(SyncRun))} == {"sync_amazon_ads": "failed", "sync_inventory": "running"}
+    assert manual_jobs.recover_interrupted() == 0

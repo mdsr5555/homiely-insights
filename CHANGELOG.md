@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **A sync cut off by a deploy no longer blocks the Sync buttons for 3 hours.** When the worker
+  starts, a manual sync it was running is marked "Interrupted (the worker restarted)" at once.
+
 - **Amazon Ads: the first sync loads 90 days (was 60), in parts.** Enough for whole months in Profit &
   Loss (Amazon keeps about 95 days). Amazon allows 31 days a report at most, so
   a longer period is asked for in parts (the first sync failed with "range (59 days) must not exceed
