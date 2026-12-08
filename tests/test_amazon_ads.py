@@ -90,9 +90,11 @@ SB = [{"date": "2026-09-12", "campaignName": "Brand baskets", "impressions": 300
 
 
 def test_not_set_up_then_not_connected(logged_in, db, monkeypatch):
+    settings = get_settings()
+    for name in ("amazon_ads_client_id", "amazon_ads_client_secret", "amazon_ads_token_key"):  # blank even where the server's .env has keys
+        monkeypatch.setattr(settings, name, SecretStr(""))
     page = logged_in.get("/reports/amazon/advertising").text
     assert 'data-ads-state="not-configured"' in page and "Not connected" in page and "Coming soon" not in page
-    settings = get_settings()
     monkeypatch.setattr(settings, "amazon_ads_client_id", SecretStr("x"))
     monkeypatch.setattr(settings, "amazon_ads_client_secret", SecretStr("y"))
     monkeypatch.setattr(settings, "amazon_ads_token_key", SecretStr(KEY))
@@ -100,8 +102,10 @@ def test_not_set_up_then_not_connected(logged_in, db, monkeypatch):
     assert 'data-ads-state="not-connected"' in page and "Connect Amazon Ads" in page
 
 
-def test_settings_need_both_keys_and_a_token_key():
+def test_settings_need_both_keys_and_a_token_key(monkeypatch):
     from app.config import Settings
+    for name in ("AMAZON_ADS_CLIENT_ID", "AMAZON_ADS_CLIENT_SECRET", "AMAZON_ADS_TOKEN_KEY"):  # the server's own keys
+        monkeypatch.delenv(name, raising=False)
     base = dict(database_url="sqlite://", app_env="dev", secret_key="x" * 40, app_domain="dev.inventory.homiely.com")
     with pytest.raises(ValueError, match="together"):
         Settings(_env_file=None, **base, amazon_ads_client_id="id")
