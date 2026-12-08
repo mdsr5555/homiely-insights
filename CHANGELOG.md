@@ -2,10 +2,10 @@
 
 ## Unreleased
 
-- **The address is now insights.homiely.com** (dev: dev.insights.homiely.com). The old addresses
-  redirect to the same page on the new ones (deploy/edge/sites/redirects.caddy, OLD_PROD_DOMAIN /
-  OLD_DEV_DOMAIN in the edge proxy's .env). Defaults, example settings and the guide use the new
-  name. The switch itself is server settings: docs/RENAME-insights.md.
+- **The address is now insights.homiely.com** (dev: dev.insights.homiely.com), switched on the
+  server on 8 December 2026 (docs/RENAME-insights.md). The old addresses were retired, not
+  redirected (the owner's choice), so old links to inventory.homiely.com no longer work.
+  Defaults, example settings and the guide use the new name.
 
 ## v0.9.1 (8 December 2026)
 

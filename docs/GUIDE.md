@@ -2560,8 +2560,8 @@ it is now; part B after v0.4.0 is released.
 homiely.com → **DNS / Nameservers**), add a record: type **A**, name **`dev.insights`**,
 pointing to the same IP address as `insights` (on the server: `dig +short insights.homiely.com`),
 TTL default. If `insights` also has an **AAAA** record, add one for `dev.insights` with the
-same value. (Until 9 December 2026 the addresses were inventory.homiely.com and
-dev.inventory.homiely.com; their records stay, and the edge proxy redirects them to the new ones.) Check after a few minutes: `dig +short dev.insights.homiely.com` shows the IP.
+same value. (Until 8 December 2026 the addresses were inventory.homiely.com and
+dev.inventory.homiely.com; their DNS records were removed, so old links to them no longer work.) Check after a few minutes: `dig +short dev.insights.homiely.com` shows the IP.
 
 **2. Google Drive for the off-site copies (rclone).** On your PC, open PowerShell and connect
 with a tunnel (it lets the Google sign-in page talk to rclone on the server):
