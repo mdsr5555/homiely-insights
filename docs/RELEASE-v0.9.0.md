@@ -228,6 +228,9 @@ python3 /opt/backups/release-v0.9.0/release_tables.py /opt/backups/release-v0.9.
 
 Expected:
 1. The reconciliation: every order and shipment `MATCHES`, **`RESULT: MATCH`**, `exit code: 0`.
+   Or `exit code: 3` with only `CHANGED  Count: activity log entries 1290 -> 1298` (the rehearsal
+   on 8 December): the new shipment reminders, sent when the worker starts, are logged on their
+   orders and shipments (notifications 0 -> 16 in the tables). Fine.
 2. The tables: `MUST MATCH (N tables the same, 0 problems)`, the RELEASE list (the 0077-0086
    tables), and **`RESULT: MATCH. Products, links, costs, suppliers, orders and shipments: all N
    tables the same.`**, `exit code: 0`.
@@ -379,9 +382,12 @@ python3 /opt/backups/release-v0.9.0/release_tables.py /opt/backups/release-v0.9.
 
 Expected: `RESULT: MATCH`, `exit code: 0`, `same as the dev rehearsal`; then the tables'
 `RESULT: MATCH. Products, links, costs, suppliers, orders and shipments: all N tables the same.`,
-`exit code: 0`. A `NOTES` line "amazon_status updated by Amazon's inbound check" is fine.
+`exit code: 0`. A `NOTES` line "amazon_status updated by Amazon's inbound check" is fine. As in
+the rehearsal, the reconciliation may say `exit code: 3` with only the activity log count changed
+(the shipment reminders); then `diff` prints that one line with production's numbers: fine.
 
-**STOP if** an `exit code` is `1` or `3`, or `diff` prints lines: don't let staff in yet, send me
+**STOP if** an `exit code` is `1`, a `3` lists anything other than the activity log count, or `diff`
+prints any other line: don't let staff in yet, send me
 `prod-compare.txt` and `prod-tables.txt`, and be ready for **Rollback B**.
 
 **6.7 [SERVER] Health, privacy and the deletion endpoint:**
