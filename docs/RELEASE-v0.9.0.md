@@ -71,7 +71,7 @@ never pasted into a chat, never shown on screen.
 | `ANTHROPIC_API_KEY` | the **homiely-support-prod** key, typed at a hidden prompt |
 | `SUPPORT_AI_MODEL` | `claude-opus-5-5` |
 | `SUPPORT_AI_EFFORT` | `medium` |
-| `SUPPORT_AI_MONTHLY_BUDGET_USD` | `20` (a hard cap, in code: no Claude call once the month reaches it) |
+| `SUPPORT_AI_MONTHLY_BUDGET_USD` | `30` (a hard cap, in code: no Claude call once the month reaches it) |
 | `SUPPORT_EBAY_SCHEDULED` | `true` (checks every 2 hours, 08:00-20:00) |
 | `SUPPORT_CHECK_HOURS` | `8-20/2` |
 | `AMAZON_ADS_CLIENT_ID`, `AMAZON_ADS_CLIENT_SECRET` | copied from dev's `.env` (the same security profile) |
@@ -311,7 +311,7 @@ cd /opt/homiely-insights
   echo "SUPPORT_ALLOW_WRITES=false"
   echo "SUPPORT_AI_MODEL=claude-opus-5-5"
   echo "SUPPORT_AI_EFFORT=medium"
-  echo "SUPPORT_AI_MONTHLY_BUDGET_USD=20"
+  echo "SUPPORT_AI_MONTHLY_BUDGET_USD=30"
   echo "SUPPORT_EBAY_SCHEDULED=true"
   echo "SUPPORT_CHECK_HOURS=8-20/2"
   grep -E '^AMAZON_ADS_CLIENT_(ID|SECRET)=' /opt/homiely-dev/.env
@@ -323,7 +323,7 @@ grep -E '^(EBAY_DELETION_TOKEN|SUPPORT_|ANTHROPIC_API_KEY|AMAZON_ADS_)' .env | s
 
 Expected: 11 lines. Long values show only their first 4 characters and `(set)` (e.g.
 `SUPPORT_ALLOW_WRITES=fals… (set)`); short ones show whole (`SUPPORT_EBAY_SCHEDULED=true`,
-`SUPPORT_AI_MONTHLY_BUDGET_USD=20`). **STOP if** any line says `(EMPTY)`, or
+`SUPPORT_AI_MONTHLY_BUDGET_USD=30`). **STOP if** any line says `(EMPTY)`, or
 `SUPPORT_ALLOW_WRITES` doesn't start with `fals`.
 
 **6.3 [SERVER] Before the upgrade**, with v0.8.1 still running: the snapshot and the table
@@ -449,7 +449,7 @@ docker compose exec -T worker python -m worker.jobs sync_amazon_ads
 From tomorrow it syncs by itself at 09:20.
 
 **7.4 [BROWSER] Support → eBay on production:** press **Check now**; within a few minutes the open
-cases appear with suggestions. From then on it checks every 2 hours, 08:00-20:00, within the $20 a
+cases appear with suggestions. From then on it checks every 2 hours, 08:00-20:00, within the $30 a
 month cap. Nothing is ever sent to a buyer.
 
 **7.5 [BROWSER] Dev:** reconnect Amazon Ads on <https://dev.inventory.homiely.com> (Reports →
