@@ -25,7 +25,7 @@ def test_concurrent_requests_queue_one_operation(monkeypatch):
     with admin.begin() as connection:connection.execute(text(f'CREATE SCHEMA {schema}'))
     engine=create_engine(os.environ['HOMIELY_TEST_POSTGRES_URL'],connect_args={'options':'-csearch_path='+schema})
     try:
-        Base.metadata.create_all(engine,tables=[t for t in Base.metadata.sorted_tables if t.schema!='hr'])
+        Base.metadata.create_all(engine,tables=[t for t in Base.metadata.sorted_tables if t.schema is None])
         with Session(engine) as db:
             a=EbayAccount(tokens='test-only',scopes='test',token_expires=datetime.now(UTC));db.add(a);db.commit();account_id=a.id
         def request(_):

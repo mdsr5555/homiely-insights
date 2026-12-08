@@ -14,7 +14,7 @@ Anything the order doesn't have is left out (never shown as a [placeholder]).
 from decimal import Decimal
 
 from app.models import TRANSPORT_MODES, CompanyProfile, PurchaseOrder, Supplier
-from app.services import agreement, ddp_terms, order_charges
+from app.services import agreement, dates, ddp_terms, order_charges
 from app.services.agreement import (AgreementError, Block, Check, Section, Table, kg_text, long_date, money,
                                     payment_sentence, quantity_text, unit_money)
 from app.services.freight_agreement import contents_text
@@ -75,8 +75,6 @@ def checklist(order: PurchaseOrder, company: CompanyProfile | None) -> list[Chec
             problems.append("address")
         if d.is_amazon and not d.fba_shipment_id:
             problems.append("FBA shipment ID")
-        if d.eta is None:
-            problems.append("ETA")
         if not d.contents and not d.received:
             problems.append("cartons")
         checks.append(Check(f"Destination {n} ({d.destination_label})", not problems, ", ".join(problems), edit))
@@ -229,7 +227,8 @@ def build(order: PurchaseOrder, company: CompanyProfile | None, terms: agreement
               ("Transport mode", MODES[order.ddp_transport_mode]),
               ("Vessel / flight", (order.ddp_vessel or "").strip() or TO_BE_ADVISED),
               ("Shipping date", long_date(order.ddp_dispatch_date))]
-    method += [(f"ETA, destination {n} ({d.destination_label})", long_date(d.eta)) for n, d in enumerate(destinations, 1)]
+    method += [(f"ETA, destination {n} ({d.destination_label})", long_date(d.eta) if d.eta else dates.within_default("dispatch").capitalize())
+               for n, d in enumerate(destinations, 1)]
     packing_list = Table(
         ["Type", "SKU (per carton)", "Carton size (cm)", "kg / carton", "Cartons", "Units per carton", "Units", "Gross kg", "CBM"],
         [[t.letter, contents_text(t), _cm(t), kg_text(t.weight_kg), f"{t.cartons:,}", f"{sum(n for _, n in t.per_carton):,}",

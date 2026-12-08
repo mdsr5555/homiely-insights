@@ -116,7 +116,7 @@ def test_scheduled_amazon_syncs_only_where_switched_on(as_env):
 
     now = datetime(2026, 10, 7, 9)
     # Dev never schedules syncs, even with SYNC_ENABLED (it shares production's keysets: manual only).
-    for env, enabled, expected in [("prod", None, 7), ("dev", None, 0), ("dev", True, 0), ("staging", True, 7),
+    for env, enabled, expected in [("prod", None, 9), ("dev", None, 0), ("dev", True, 0), ("staging", True, 9),
                                    ("staging", None, 0), ("prod", False, 0)]:
         scheduler = FakeScheduler()
         add_jobs(scheduler, as_env(env, sync_enabled=enabled), now)

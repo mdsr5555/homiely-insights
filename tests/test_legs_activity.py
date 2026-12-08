@@ -52,7 +52,7 @@ MATRIX = {
     "products.view": {S, A}, "products.edit": {S, A}, "products.map_listings": {S}, "products.archive": {S, A}, "products.image_override": {S}, "shipments.freight_paid_any_date": {S},
     "shipments.dispatch_before_ready": {S}, "orders.edit_ready_date": {S}, "access.edit_roles": {S}, "reports.ebay.delete_saved": {S},
     "products.amazon": {S}, "products.ebay": {S}, "reports.ebay.save": {S, A},
-    "product_cost.view": {S, A, M}, "product_cost.edit": {S},
+    "product_cost.view": {S, A, M}, "product_cost.edit": {S}, "product_cost.manual_edit": {S}, "amazon_ads.manage": {S},
     "orders.create": {S, A, M}, "orders.edit": {S, A, M}, "orders.submit": {S, A, M},
     "orders.edit_prices_after_submit": {S, A}, "orders.complete_shortfall": {S, A}, "orders.remove_attachments": {S, A},
     "orders.cancel": {S, A}, "orders.status_forward": {S, A},
@@ -67,6 +67,7 @@ MATRIX = {
     "hr.view": {S, A, H}, "payroll.view": {S, A, H},  # admins: read-only, masked
     "hr.manage": {S, H}, "hr.documents": {S, H}, "hr.reveal_sensitive": {S, H}, "hr.letters": {S, H},
     "payroll.manage": {S, H}, "payroll.approve": {S, H}, "hr.delete": {S},
+    "support.view": {S, A, M}, "support.claims": {S, A, M}, "support.review": {S, A, M},
     "access.view": {S, A, M, H, R}, "users.manage": {S, A}, "users.manage_super_admins": {S},
     "users.reset_passwords": {S},
     "settings.manage": {S}, "company.edit": {S}, "backups.view": {S},

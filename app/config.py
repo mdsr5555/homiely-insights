@@ -102,6 +102,28 @@ class Settings(BaseSettings):
     ebay_token_key: SecretStr = SecretStr("")  # dedicated Fernet encryption key
     ebay_environment: str = "sandbox"
     ebay_sync_enabled: bool = False
+    # Support: the verification token typed in eBay's developer portal for Marketplace Account
+    # Deletion notifications (32-80 letters, digits, _ or -). Blank: the endpoint answers 503.
+    ebay_deletion_token: SecretStr = SecretStr("")
+    # Support: replies and labels can only be sent where this is true (production, later).
+    support_allow_writes: bool = False
+    # Support's assistant (app/support/ai.py): the Anthropic API key (never shown or logged), the
+    # model and its effort, and a hard monthly spend cap in US dollars (checked in code before
+    # every call). Blank key: no suggestions, the queue still lists the cases.
+    anthropic_api_key: SecretStr = SecretStr("")
+    support_ai_model: str = "claude-opus-5-5"
+    support_ai_effort: str = "medium"
+    support_ai_monthly_budget_usd: float = 20.0
+    # Support → eBay on a schedule (production): off until switched on; then at these hours
+    # (a cron hour field: every 2 hours from 08:00 to 20:00).
+    support_ebay_scheduled: bool = False
+    support_check_hours: str = "8-20/2"
+    # Amazon Ads API (app/services/amazon_ads.py): the Login with Amazon app's keys, and the
+    # Fernet key that encrypts the Ads refresh token (its own, one per environment). Blank:
+    # Advertising shows "not connected" and Profit & Loss keeps estimating ad spend per SKU.
+    amazon_ads_client_id: SecretStr = SecretStr("")
+    amazon_ads_client_secret: SecretStr = SecretStr("")
+    amazon_ads_token_key: SecretStr = SecretStr("")
     # Manual syncs (the Sync buttons): each kind at most once in this many minutes, so a mistake
     # can't flood eBay or Amazon (dev shares production's keysets and quotas).
     manual_sync_min_minutes: int = 10
@@ -144,6 +166,24 @@ class Settings(BaseSettings):
             except (ValueError, TypeError):
                 raise ValueError('Set a valid EBAY_TOKEN_KEY for encrypted eBay storage.') from None
         return self
+
+    @model_validator(mode="after")
+    def _amazon_ads(self):
+        values = (self.amazon_ads_client_id.get_secret_value(), self.amazon_ads_client_secret.get_secret_value())
+        if any(values) and not all(values):
+            raise ValueError("Set AMAZON_ADS_CLIENT_ID and AMAZON_ADS_CLIENT_SECRET together.")
+        if all(values):
+            from cryptography.fernet import Fernet
+            try:
+                Fernet(self.amazon_ads_token_key.get_secret_value().encode())
+            except (ValueError, TypeError):
+                raise ValueError("Set a valid AMAZON_ADS_TOKEN_KEY (a Fernet key) for the Amazon Ads connection.") from None
+        return self
+
+    @property
+    def amazon_ads_configured(self) -> bool:
+        return bool(self.amazon_ads_client_id.get_secret_value() and self.amazon_ads_client_secret.get_secret_value()
+                    and self.amazon_ads_token_key.get_secret_value())
 
     @field_validator("ebay_environment")
     @classmethod

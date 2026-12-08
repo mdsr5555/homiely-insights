@@ -40,7 +40,7 @@ FBA_ID = "FBA15K2X9QZ1"
 STORE_ADDRESS = "Homiely storage\n1 High Street\nCoventry CV1 1AA\nUnited Kingdom"
 LEG_FIELDS = {"fba_shipment_id": "fba", "courier": "courier", "tracking": "tracking", "fc_code": "fc_code", "leg_eta": "eta"}
 # Every destination needs its own ETA and at least one complete carton size.
-DEFAULT_LEG_ETA = "04/12/2026"  # the dispatch date the helper uses (05/10/2026) + 60 days
+DEFAULT_LEG_ETA = "04/12/2027"  # an ETA after the helper's dispatch date (05/10/2026), still in the future
 DEFAULT_CARTONS = [(1, 60, 40, 40, 12)]
 
 
@@ -227,7 +227,7 @@ def test_create_a_shipment(logged_in, db):
     shipment = fresh(db, Shipment, shipment_id)
     leg = shipment.legs[0]
     assert shipment.shipment_number == "SH-2026-001" and shipment.status == "booked"
-    assert leg.eta == date(2026, 12, 4) and shipment.eta == leg.eta  # the shipment's ETA is its earliest leg's
+    assert leg.eta == date(2027, 12, 4) and shipment.eta == leg.eta  # the shipment's ETA is its earliest leg's
     assert leg.fba_shipment_id == FBA_ID  # tidied to upper case
     assert [t.number for t in leg.tracking] == ["1Z999AA1", "1Z999AA2"]
     assert [(line.sku_id, line.units) for line in leg.lines] == [(orange.id, 60), (orange_fr.id, 40)]

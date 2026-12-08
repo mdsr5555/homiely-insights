@@ -52,18 +52,21 @@ def _credentials() -> dict[str, str]:
     return creds
 
 
-def with_backoff(call: Callable[[], T], sleep: Callable[[float], None] = time.sleep) -> T:
-    """Run `call`, retrying with exponential backoff when Amazon throttles (HTTP 429)."""
+def with_backoff(call: Callable[[], T], sleep: Callable[[float], None] = time.sleep, attempts: int = MAX_ATTEMPTS,
+                 max_delay: float | None = None) -> T:
+    """Run `call`, retrying with exponential backoff when Amazon throttles (HTTP 429).
+    `attempts` / `max_delay`: for slow quotas (e.g. one report document a minute), more and
+    capped waits."""
     from app.services.api_calls import count
 
-    for attempt in range(1, MAX_ATTEMPTS + 1):
+    for attempt in range(1, attempts + 1):
         try:
             count("amazon")
             return call()
         except SellingApiRequestThrottledException:
-            if attempt == MAX_ATTEMPTS:
+            if attempt == attempts:
                 raise
-            delay = 2**attempt
+            delay = 2**attempt if max_delay is None else min(2**attempt, max_delay)
             log.warning("Throttled by Amazon, retrying in %ss (attempt %s)", delay, attempt)
             sleep(delay)
     raise AssertionError("unreachable")

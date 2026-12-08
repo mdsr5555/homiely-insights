@@ -22,9 +22,23 @@ from worker import jobs
 log = logging.getLogger("worker")
 
 
+SUPPORT_PURGE_HOUR = 3  # Support's 90-day clean-up, nightly
 SALES_HOURS = "*/3"  # Amazon sales: every 3 hours
 EBAY_HOURS = "6,14,22"  # eBay: three times a day
 USD_RATES_HOUR = 16  # USD -> GBP, daily (ECB rates)
+NOTIFICATIONS_HOUR = 8  # the bell's shipment reminders: daily at 08:05, and at start-up
+ADS_HOUR = 9  # Amazon Ads reports: daily at 09:20 (yesterday's are final enough by then)
+AMAZON_SHIPMENTS_HOURS = "7,19"  # Shipments → Amazon shipments: 07:50 and 19:50, and at start-up
+
+
+def support_jobs(scheduler, settings: Settings) -> list[str]:
+    """Support's eBay queue on a schedule (every 2 hours, 08:00-20:00 by default): only where
+    syncs run on a schedule (production) and SUPPORT_EBAY_SCHEDULED is on. Dev uses Check now."""
+    if not (settings.syncs_scheduled and settings.support_ebay_scheduled):
+        return []
+    scheduler.add_job(jobs.support_ebay, "cron", hour=settings.support_check_hours or "8-20/2", minute=35,
+                      id="support_ebay")
+    return ["support_ebay"]
 
 
 def add_jobs(scheduler, settings: Settings, now: datetime) -> list[str]:
@@ -44,8 +58,14 @@ def add_jobs(scheduler, settings: Settings, now: datetime) -> list[str]:
     scheduler.add_job(finance_jobs.sync_finances, "cron", hour=7, minute=0, id="sync_finances")
     scheduler.add_job(finance_jobs.sync_settlements, "cron", hour=7, minute=20, id="sync_settlements")
     scheduler.add_job(finance_jobs.sync_fee_estimates, "cron", hour=7, minute=40, id="sync_fee_estimates")
+    # Shipments → Amazon shipments (every FBA inbound shipment, UK and FR): twice a day, and once at
+    # start-up (after the listings and stock, which also start then).
+    scheduler.add_job(jobs.sync_amazon_shipments, "cron", hour=AMAZON_SHIPMENTS_HOURS, minute=50, id="sync_amazon_shipments",
+                      next_run_time=now)
+    # Amazon Ads (SP, SB, SD daily reports): does nothing until Amazon Ads is connected.
+    scheduler.add_job(jobs.sync_amazon_ads, "cron", hour=ADS_HOUR, minute=20, id="sync_amazon_ads")
     return ["sync_listings", "sync_inventory", "sync_sales", "sync_returns", "sync_finances", "sync_settlements",
-            "sync_fee_estimates"]
+            "sync_fee_estimates", "sync_amazon_shipments", "sync_amazon_ads"]
 
 
 ONCE_STEPS = (("listings", "sync_listings"), ("stock", "sync_inventory"), ("sales", "sync_sales"), ("returns", "sync_returns"))
@@ -90,6 +110,7 @@ def main(argv: list[str]) -> int:
     scheduler.add_job(ebay_jobs.process_queue, "interval", seconds=30, id="ebay_queue",executor="ebay")
     # Manual syncs (the Sync buttons), in every environment; one at a time with the scheduled jobs.
     from worker import manual_jobs
+    manual_jobs.recover_interrupted()  # a sync cut off by the restart: failed now, not after 3 hours
     scheduler.add_job(manual_jobs.process_queue, "interval", seconds=15, id="manual_syncs")
     # eBay sales three times a day (listings once a day), when EBAY_SYNC_ENABLED is on.
     scheduler.add_job(ebay_jobs.schedule_syncs, "cron", hour=EBAY_HOURS, minute=15, id="ebay_schedule", executor="ebay")
@@ -98,6 +119,16 @@ def main(argv: list[str]) -> int:
     from worker import finance_jobs
     scheduler.add_job(finance_jobs.sync_usd_rates, "cron", hour=USD_RATES_HOUR, minute=30, id="usd_rates",
                       next_run_time=datetime.now(tz))
+    # The bell's shipment reminders (in-app only, no email), in every environment.
+    scheduler.add_job(jobs.shipment_notifications, "cron", hour=NOTIFICATIONS_HOUR, minute=5, id="shipment_notifications",
+                      next_run_time=datetime.now(tz))
+    # Amazon Ads reports Amazon has finished (it can take hours), every environment: only calls
+    # Amazon when some are waiting.
+    scheduler.add_job(jobs.collect_amazon_ads, "interval", minutes=15, id="collect_amazon_ads")
+    # Support keeps buyer data 90 days at most (app/support/privacy.py), in every environment.
+    scheduler.add_job(jobs.support_purge, "cron", hour=SUPPORT_PURGE_HOUR, minute=40, id="support_purge",
+                      next_run_time=datetime.now(tz))
+    support_jobs(scheduler, settings)
     if add_jobs(scheduler, settings, datetime.now(tz)):
         log.info("Worker started (%s, marketplaces: %s)", settings.app_env, ", ".join(settings.marketplaces))
     else:

@@ -19,12 +19,23 @@ pytestmark = pytest.mark.skipif(os.environ.get("BROWSER_TESTS") != "1", reason="
 SHOTS = os.environ.get("HOMIELY_SCREENSHOTS")
 
 
+def rows_inside_their_columns(page):
+    """Every best seller row (and its units) stays inside its own column: long names are cut with …"""
+    for key in ("amazon", "amazon_fr", "ebay"):
+        column = page.locator(f'[data-best="{key}"]').bounding_box()
+        for row in page.locator(f'[data-best="{key}"] [data-best-item]').all():
+            box = row.bounding_box()
+            assert box["x"] >= column["x"] - 1 and box["x"] + box["width"] <= column["x"] + column["width"] + 1, key
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")  # no sideways scrolling
+
+
 def test_three_columns_wide_stacked_on_a_phone(browser_page, logged_in, db, configured, monkeypatch):
     from app.config import get_settings
     monkeypatch.setattr(get_settings(), "sales_marketplaces", "UK,FR")  # Amazon France sales synced
     _overview_seed(db)
     for n, units in enumerate([12, 30, 7, 19, 3]):
-        sku = Sku(seller_sku=f"FBA-FRF-BLK-0{n}-FR", asin=f"B0FR00000{n}", title=f"Tapis {n}")
+        sku = Sku(seller_sku=f"FBA-FRF-BLK-0{n}-FR", asin=f"B0FR00000{n}", title=f"Homiely Repose-pieds Ergonomique Hauteur Réglable 16cm, Antidérapant {n}, avec Maille Respirante, "
+                  "Convient pour Bureau, Voyages et Confort à la Maison")  # long names must not spill out
         db.add(sku)
         db.flush()
         db.add(DailySales(sku_id=sku.id, channel="amazon", marketplace="FR", date=local_today() - timedelta(days=3), units=units,
@@ -46,6 +57,7 @@ def test_three_columns_wide_stacked_on_a_phone(browser_page, logged_in, db, conf
     assert columns[0]["x"] < columns[1]["x"] < columns[2]["x"]
     assert abs(columns[0]["width"] - columns[2]["width"]) < 4  # equal columns
     assert page.locator('[data-best="amazon_fr"] [data-best-item]').count() == 5
+    rows_inside_their_columns(page)
     if SHOTS:
         card.screenshot(path=os.path.join(SHOTS, "best-wide.png"))
     page.set_viewport_size({"width": 390, "height": 900})
@@ -53,5 +65,6 @@ def test_three_columns_wide_stacked_on_a_phone(browser_page, logged_in, db, conf
     assert columns[0]["y"] < columns[1]["y"] < columns[2]["y"]  # stacked
     card_box = page.locator("[data-best-sellers]").bounding_box()
     assert card_box["x"] >= 0 and card_box["x"] + card_box["width"] <= 390  # the card fits the phone
+    rows_inside_their_columns(page)
     if SHOTS:
         page.locator("[data-best-sellers]").screenshot(path=os.path.join(SHOTS, "best-phone.png"))

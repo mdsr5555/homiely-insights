@@ -12,6 +12,7 @@ day they were listed for.
 from __future__ import annotations
 
 import csv
+from collections import Counter
 import io
 import logging
 from collections.abc import Callable, Iterator
@@ -59,6 +60,17 @@ NOT_PROFIT = ("tax",)  # passed through to the tax authorities: in reconciliatio
 MARKETPLACE_NAMES = {"amazon.co.uk": "UK", "amazon.fr": "FR", "amazon.de": "DE", "amazon.it": "IT", "amazon.es": "ES",
                      "amazon.nl": "NL", "amazon.se": "SE", "amazon.pl": "PL", "amazon.com.be": "BE", "amazon.ie": "IE"}
 CURRENCY_MARKETPLACE = {"GBP": "UK", "EUR": "FR"}
+
+
+def settlement_marketplace(name: str | None, currency: str) -> str | None:
+    """The account a settlement belongs to, from its lines' marketplace-name (Amazon.co.uk: UK,
+    Amazon.fr: FR, Amazon.de: DE…); only from its currency when no line names one (a euro
+    settlement for Amazon.de is not Amazon France's)."""
+    name = (name or "").strip().lower()
+    if name.startswith("amazon."):
+        country = name.rsplit(".", 1)[-1].upper()
+        return "UK" if country in ("UK", "GB") else country[:2]
+    return CURRENCY_MARKETPLACE.get(currency)
 
 CHARGE_CATEGORIES = {
     "Principal": "sales", "Shipping": "shipping", "GiftWrap": "gift_wrap",
@@ -376,6 +388,7 @@ class Settlement:
     total_amount: Decimal
     currency: str
     lines: list[dict[str, Any]]
+    marketplace_name: str | None = None  # the most common marketplace-name of its lines (Amazon.co.uk, Amazon.fr, Amazon.de…)
 
 
 def _settlement_time(value: str | None) -> datetime | None:
@@ -415,13 +428,16 @@ def parse_settlement(text: str) -> Settlement | None:
     if reader.fieldnames is None:
         return None
     reader.fieldnames = [f.strip().lower() for f in reader.fieldnames]
-    header, lines = None, []
+    header, lines, names = None, [], Counter()
     for row in reader:
         if header is None and (row.get("total-amount") or "").strip():
             header = row
             continue
         if not (row.get("amount") or "").strip():
             continue
+        name = (row.get("marketplace-name") or "").strip()
+        if name:
+            names[name] += 1
         description = (row.get("amount-description") or "").strip()
         transaction = (row.get("transaction-type") or "").strip()
         posted = _settlement_time(row.get("posted-date-time") or row.get("posted-date"))
@@ -438,7 +454,8 @@ def parse_settlement(text: str) -> Settlement | None:
     if start is None or end is None:
         return None
     return Settlement(header["settlement-id"].strip(), start, end, _settlement_time(header.get("deposit-date")),
-                      _decimal(header.get("total-amount")), (header.get("currency") or "").strip(), lines)
+                      _decimal(header.get("total-amount")), (header.get("currency") or "").strip(), lines,
+                      names.most_common(1)[0][0] if names else None)
 
 
 def fetch_settlement_reports(since: datetime) -> Iterator[tuple[str, str]]:
@@ -453,12 +470,15 @@ def fetch_settlement_reports(since: datetime) -> Iterator[tuple[str, str]]:
     api = Reports(credentials=_credentials(), marketplace=MARKETPLACES[get_settings().marketplaces[0]])
     params: dict[str, Any] = {"reportTypes": [SETTLEMENT_REPORT], "createdSince": since.isoformat(), "pageSize": 100}
     while True:
-        response = with_backoff(lambda: api.get_reports(**params))
+        response = with_backoff(lambda: api.get_reports(**params), attempts=14, max_delay=65)
         payload = response.payload or {}
         for report in payload.get("reports") or []:
             if report.get("processingStatus") != "DONE" or not report.get("reportDocumentId"):
                 continue
-            document = with_backoff(lambda: api.get_report_document(report["reportDocumentId"])).payload
+            # Report documents: a burst of 15, then about one a minute. Ninety days of settlements
+            # (UK, France and other marketplaces) can be more: wait for the quota (up to ~10
+            # minutes a document) rather than give up.
+            document = with_backoff(lambda: api.get_report_document(report["reportDocumentId"]), attempts=14, max_delay=65).payload
             data = requests.get(document["url"], timeout=120).content
             if document.get("compressionAlgorithm") == "GZIP":
                 data = gzip.decompress(data)

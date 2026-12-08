@@ -1,5 +1,238 @@
 # Changelog
 
+## v0.9.0 (8 December 2026)
+
+- **Server tests run in 6 parts** (scripts/test.sh), one container each in turn: the whole suite in one
+  process outgrew dev's memory cap. The tests never use the server's own keys and switches.
+
+- **Amazon Ads: reports are collected when Amazon has made them.** Amazon can take hours, so a sync
+  asks for the reports (remembered in amazon_ads_reports, migration 0086), waits about 3 minutes,
+  and a new **collect_amazon_ads** job (every 15 minutes, every copy; it only calls Amazon when some
+  are waiting) stores the rest once ready. Nothing is asked for twice; the card shows how many are
+  being made, and History shows the collections. Amazon's "425 duplicate" (the same report already
+  being made) uses the report Amazon names instead of failing.
+
+- **Support: an inbox for eBay customer support, and the channel as the heading.** Three panes:
+  the conversations (Action needed, Waiting for buyer, Done) on the left, the conversation (order,
+  tracking, timeline, the reply box with the draft: Copy reply, Open on eBay) in the middle, the
+  assistant's suggestion and Decide on the right; checks and set-up fold away below. Each Support
+  page is headed by what was chosen in the Support menu (e.g. "eBay customer support", "Carrier
+  claims") and the row of channel tabs is gone. Tracking is read through the eBay account each case
+  came from.
+
+- **Amazon Ads syncs are much quicker.** Every report is asked for at once and each is collected when
+  Amazon has made it, so a sync takes about as long as the slowest report, not all of them in turn
+  (each is logged as it arrives).
+- **Sync history.** Under Amazon Ads' sync button and Support → eBay's Check now: the recent runs,
+  scheduled or asked for (who and when), how long each took, the result, rows and any error; the page
+  refreshes itself while one is queued or running.
+
+- **A sync cut off by a deploy no longer blocks the Sync buttons for 3 hours.** When the worker
+  starts, a manual sync it was running is marked "Interrupted (the worker restarted)" at once.
+
+- **Amazon Ads: the first sync loads 90 days (was 60), in parts.** Enough for whole months in Profit &
+  Loss (Amazon keeps about 95 days). Amazon allows 31 days a report at most, so
+  a longer period is asked for in parts (the first sync failed with "range (59 days) must not exceed
+  maximum range (31 days)"). On dev the first sync loads 3 weeks (its data is never released).
+
+- **Support, step 3: the eBay queue at Level 0.** Support → eBay lists every open item not received
+  inquiry and escalated case with its item, SKU, order and tracking (read from eBay's Fulfillment
+  API once, never the address) and a suggestion from Claude: case type, summary, next step, draft
+  reply (Copy reply), flagged for a person when it should be. Mark done, Reject (with why) or Start
+  a carrier claim (filled in). **Check now** (manual queue, allowed on production too); on
+  production also every 2 hours 08:00-20:00 when `SUPPORT_EBAY_SCHEDULED=true`. Cost kept low:
+  only new or changed cases, one call each, at most 15 a check, the playbook cached, and a hard
+  monthly cap in code (`SUPPORT_AI_MONTHLY_BUDGET_USD`, 20 by default; spend shown on the page).
+  New settings `ANTHROPIC_API_KEY`, `SUPPORT_AI_MODEL`, `SUPPORT_AI_EFFORT`. The playbook moved to
+  app/support/playbook.md. Migration 0085 (support_threads, support_proposals, support_reviews,
+  support_ai_calls: no buyer data). New permission `support.review`. Requires `anthropic`.
+
+- **Support, step 2: eBay account deletion notifications and the 90-day limit.** A public endpoint,
+  `/api/support/ebay-deletion`, answers eBay's challenge (with `EBAY_DELETION_TOKEN`, new in
+  `.env`) and acts on Marketplace Account Deletion notifications checked with eBay's signature
+  (ECDSA, eBay's public key by key ID, cached; at most 30 key look-ups an hour): Support forgets
+  that buyer in every table holding buyer data (app/support/privacy.py; none yet). Only counts per
+  day are kept (migration 0084, support_ebay_deletion_days), shown on Support → eBay with the
+  endpoint's address. A nightly **support_purge** job (every environment) removes buyer data
+  older than 90 days. `SUPPORT_ALLOW_WRITES` is now a setting (false by default).
+
+- **Support tab (new), step 1: Carrier claims.** A **Support** menu with each channel's customer
+  support (eBay first, being set up at Level 0: suggest only, never send; Amazon, TikTok Shop,
+  Website and Temu later) and **Carrier claims**: Evri, Royal Mail, Yodel and Other tabs, each
+  claim with its tracking number (carrier tracking link), the order on any platform (linked),
+  SKU, reason, status, the carrier's claim number, amounts claimed and paid, dates, a follow-up
+  date (due ones first and counted per carrier) and a history of every change. Its own module
+  (app/support) and its own schema, `support` (migration 0083: support_carrier_claims and
+  support_carrier_claim_events); new permissions `support.view` and `support.claims` (inventory
+  managers, admins, super admins). References only: no buyer personal data.
+
+- **CI tests in parallel:** the suite runs in 4 parts on 4 machines at once (`TEST_SHARD`, whole
+  files, about 319 tests each), each part over the machine's processors (pytest-xdist, `-n auto`).
+  A final job, still named **tests**, passes only when every part did, so the production deploy's
+  CI check is unchanged. Locally, `pytest -n 4 --dist loadfile` runs everything in about 5 minutes
+  instead of 17.
+
+- **Amazon shipments: a UK shipment no longer shows as France's.** Amazon UK and France share one
+  seller account, and a plan filed under Amazon France (its marketplaceIds) can ship to a UK
+  warehouse; the UK sync never lists that plan. Whichever sync finds a shipment now stores it under
+  its destination country (GB: Amazon UK, FR: Amazon France), on the tab and the Overview panel
+  (cached under its own marketplace); a wrongly stored row is put right by the next sync. The
+  finished-shipment skip looks at every marketplace's stored rows. The **Created** column is now
+  **Plan created**: Amazon's API dates only the plan, so Seller Central's own "Created" on the
+  shipment summary can be a few days later. `fba_shipment_check` also shows the plan's dates and marketplaces,
+  the shipment's dates and its destination.
+
+- **Amazon shipments: FBA IDs open the shipment summary in Seller Central**
+  (`/fba/inbound-shipment/summary/<FBA ID>`, on the tab and the Overview panel; was the Send to
+  Amazon workflow page, which has no tracking), and the partnered-carrier link opens its
+  **Carrier updates** tab (`…/tracking`) with each box's tracking number.
+
+- **Amazon shipments: Amazon's partnered carrier is never "Missing tracking IDs".** With UPS
+  booked through Amazon, Amazon keeps the tracking and the Fulfillment Inbound API gives none
+  (`trackingDetails` is null; v0 getTransportDetails is retired): the chosen transportation
+  option's `shippingSolution` is now read (migration 0082, `carrier_partnered`), such shipments
+  link to Seller Central instead, on the tab and the Overview panel. Amazon's own v0 status is
+  used when further along. Not Overdue once units are received, nor when marked as shipped after
+  its delivery window (then expected 5 days after shipping). New read-only
+  `scripts/fba_shipment_check.py FBA…`: what's stored and what Amazon says about one shipment.
+
+- **Missing product costs, simpler:** every one carries 20% VAT; **incl. VAT 20%** is ticked to
+  start with and only says whether the price typed includes it. Unticking takes the VAT off the
+  figure in the box at once (£5.00 → £4.17), ticking puts it back. The newest typed cost wins: a
+  Missing product cost dated after a Reports → Product costs entry is what later sales use (eBay
+  reports and Profit & Loss). Saving refreshes Profit & Loss's cached figures (a same-day change
+  was missed). New `scripts/clear_typed_costs.py SKU…`: removes a product's old typed costs
+  (Reports → Product costs, eBay monthly ones, earlier Missing product costs) after YES.
+
+- **A product with no order (e.g. a bundle) takes its VAT rate from its Missing product cost.**
+  Costs typed including VAT on Profit & Loss or the eBay monthly report used the product's latest
+  order's VAT rate; a bundle has no order, so "£7.60 incl. VAT" was kept as £7.60 with no VAT.
+  Now, with 20% VAT ticked on its Missing product cost, it's kept as £6.33 + 20%.
+
+- **Missing product costs: one price box and an "incl. VAT 20%" tick box** (ticked: the price
+  includes VAT and is kept as price ÷ 1.20 with VAT 20%; unticked: no VAT). Saving no longer moves
+  the row (fixed column widths). Inactive or draft products still sold or listed (Amazon, eBay)
+  are listed too, with their status; before, only active ones were, so an inactive product sold
+  on eBay appeared nowhere. New read-only `scripts/cost_explain.py SKU [YYYY-MM]`: where a
+  product's cost comes from, and what an eBay sale uses.
+
+- **Amazon shipments: route, our shipment, layout.** A **Route** column and filter: China → UK or
+  UK → UK, from Amazon's ship-from country (country and town only; migration 0081 adds them to
+  `amazon_fba_shipments`; finished shipments are read once more on the next sync to get them).
+  **Our shipment** also shows a *likely* match (our number in Amazon's name, or the same SKUs and
+  about the same units on an Amazon destination with no FBA ID yet), marked with a ?, never saved.
+  The FBA ID is bold, the delivery window's two dates are one under the other, and the tab uses
+  the full screen width (no sideways scrolling on a laptop). Fixed: the check that skips
+  finished, unchanged shipments compared dates of different kinds and fell back to the old API.
+
+- **Amazon Profit & Loss, tidied:** the revenue → net profit waterfall is gone (the trend chart
+  now spans the page); the Profit & Loss tab uses the full screen width. **One payout** chooses
+  any of the last 26 settlements or the current period (not paid out yet), and says when no money
+  lines are held for those dates instead of showing only 0.00. The **Unit cost** pop-up lists the
+  last 5 landed costs of stock sent to Private UK or Amazon UK (UK) or Amazon FR (France), each
+  tagged with its destination.
+- **Dev: sync buttons for Amazon settlements and Amazon shipments** (Settings → Sync, and on
+  Shipments → Amazon shipments), since dev syncs only when asked.
+
+- **Delivery time: 45 days by default** (one setting, `dates.DEFAULT_DELIVERY_DAYS`). A new
+  shipment's ETA, and a DDP order's, is dispatch (or today) + 45 days until changed (was 60).
+  Where no delivery date is entered, the agreements say so instead of waiting for one: the
+  freight forwarder agreement "ETA for Amazon FR: within 45 days of dispatch", the DDP agreement
+  "Within 45 days of dispatch", and the supplier EXW agreement with free delivery to our
+  forwarder "within 45 days of the goods being ready". A date entered on the order or shipment
+  still wins. Tests whose fixed ETAs have now passed use a date in the future.
+- **Shipments: two tabs.** Overview is the Shipments page as before. **Amazon shipments** (new,
+  read-only) lists every FBA inbound shipment Amazon has for us, UK and France: FBA shipment ID
+  and name, marketplace, destination FC, status, created date, the delivery window chosen when
+  it was created, shipped / expected arrival / receiving dates, carrier and tracking numbers (PRO
+  and bill of lading for freight), cartons, units shipped vs received with each SKU, the issue
+  pills as on the Overview (Missing tracking, Not shipped, Discrepancy, Overdue, Stalled), and our
+  shipment (or DDP order) with that FBA ID. Filters: period (15 days to 6 months), status,
+  marketplace, issue; search as you type (FBA ID, name, SKU, tracking number); sorting; an ⓘ on
+  where it comes from, how often and what each pill means. Synced from the Fulfillment Inbound API
+  (2024-03-20; v0 for the units received per SKU, and for everything if 2024-03-20 fails) at
+  07:50 and 19:50 and at start-up, into its own tables (migration 0077); finished shipments
+  aren't asked about again. Amazon's API gives no shipped or receiving dates: they're the day a
+  sync first saw the status, or our own shipment's dates when it's linked.
+- **Shipment notifications in the bell** (in-app only, nothing is emailed; checked daily at 08:05
+  and when the worker starts, in every environment; each one is logged on the order and the
+  shipment; migration 0078):
+  - **Not arrived:** a shipment dispatched 30 days ago that isn't Delivered or Received:
+    "SH-2026-xxx was dispatched 30 days ago and hasn't arrived. Check with the
+    forwarder/supplier.", with a link, once per shipment, to super admins, inventory managers and
+    the order's assignee.
+  - **Freight paid, order still Ready for shipment:** saving a freight paid date on a shipment
+    whose purchase order is Ready for shipment asks "Freight is paid for SH-xxx. Mark PO-xxx as
+    Completed?" (the usual completion rules, with the balance paid date if it's missing). If it's
+    skipped, super admins and inventory managers get a reminder 3 days after the freight paid
+    date, then weekly until the order moves on.
+- Tests: the worker's scheduled-job counts include the Amazon shipments sync.
+- **Products → Product cost: Missing product costs** (at the bottom; migration 0079). Every active
+  master product with no automatic (landed) cost, e.g. bundles: image, SKU, name, where it's sold
+  (Amazon UK / FR, eBay) with its units in the last 30 days, and a unit cost box (GBP excluding
+  VAT, with an optional VAT %), with the date it was set and who set it; saved in place. New
+  permission **product_cost.manual_edit** (super admins by default; Access Management can change
+  it). Each cost counts from the day it's set (the first one also covers earlier sales), so a
+  later change doesn't alter past reports. Used only where no automatic cost exists: Amazon Profit
+  & Loss (after Reports → Product costs and the landed costs; including VAT uses its own VAT %)
+  and the eBay reports (after the Private UK landed costs and Reports → Product costs). When a
+  product gets an automatic cost it leaves the list; that cost applies from its own date and the
+  manual one stays for the sales before.
+- **Overview: Best sellers lines up again.** Long product names (Amazon France's especially) pushed
+  their row past its column, over the next one, on a computer and on a phone. Each column now
+  keeps its width: a long name ends with "…" (the full name shows on hover) and the units stay on
+  the right. The browser test now uses long names and checks every row stays in its column.
+- **Amazon Profit & Loss overhaul.**
+  - **Never hangs:** one pass over the money builds both VAT modes; each filter combination is
+    kept for 10 minutes or until the data changes; the charts load after the page; the table
+    shows 50 products a page. A year of UK and France data (about 97,000 money lines) builds in
+    about 1.5 s (a test checks it).
+  - **Including VAT / Excluding VAT** is a switch that changes every figure at once, without
+    reloading. VAT is applied per marketplace, as checked against real settlements:
+    - Amazon posts sales and refunds without VAT and the VAT as its own Tax line. Including VAT
+      adds it back (UK). In France Amazon withholds that VAT again as the deemed supplier, so
+      revenue is the same in both modes.
+    - Amazon's fees are posted including UK VAT (invoiced from its UK branch for both
+      marketplaces since August 2024): ÷ 1.20 when VAT-registered.
+    - Ads have their VAT line added back including VAT (France: reverse charge).
+    - Reimbursements are unchanged. Each Breakdown line says how. Docs: GUIDE.md, "VAT in Amazon
+    Profit & Loss", with sources.
+  - Settlements belong to the marketplace their lines name, not their currency. On dev, two
+    euro settlements of a few cents for another marketplace had been shown as Amazon France's
+    latest payout. The checks use the latest settlements that have orders in them.
+  - The reconcile script (`scripts.pnl_reconcile`) also shows each settlement including and
+    excluding VAT (both adding up to the payout), and VAT checks; the page shows the latest
+    settlement in the mode chosen.
+  - Charts: a fixed height, axes from 0, every waterfall step labelled, redrawn when the VAT
+    switch changes.
+  - The table fits the screen like the eBay report: it scrolls inside its own box, with a sticky
+    header row and product column. It has a product group column and an ⓘ on every heading.
+    You can sort by group, name, revenue, units, profit or ROI both ways (headings or a list),
+    and search live. Slim summary boxes show the products matching the search.
+  - Nine large KPI cards, each with an ⓘ (profit per unit stays in the table).
+  - **ROI = net profit ÷ (COGS + ad spend)**.
+  - **Product cost** for a sale: a Reports → Product costs one, else the landed cost (Products
+    → Product cost) of stock that had arrived by the sale's day, else Missing product costs.
+    The Unit cost box opens the last 5 landed costs in the VAT mode shown; super admins choose
+    or type one, which is saved from the period's first day.
+  - Ad spend Amazon charges for the whole account is shared over the SKUs by revenue and
+    marked estimated (until Amazon Ads is connected).
+
+- **Amazon Ads API (Amazon reports → Advertising), ready to switch on** (migration 0080, its own
+  module and tables).
+  - **Connect:** a super admin clicks Connect Amazon Ads (Login with Amazon, EU). The callback is
+    https://inventory.homiely.com/amazon-ads/callback, or the dev address. The refresh token is
+    kept encrypted with its own key (`AMAZON_ADS_TOKEN_KEY`).
+  - **Profiles:** choose the UK and FR profiles.
+  - **Syncs:** daily SP (by SKU), SB and SD (by campaign) reports at 09:20 on production; the
+    Sync button on dev.
+  - **The tab:** spend, ad sales, ACoS, ROAS, orders, units, impressions, clicks, CTR, CPC, by ad
+    type, SKU and campaign. "Not connected" until set up.
+  - **Profit & Loss:** once connected, each SKU's own ad spend replaces the estimate.
+  - **Keys:** `AMAZON_ADS_CLIENT_ID`, `AMAZON_ADS_CLIENT_SECRET` and `AMAZON_ADS_TOKEN_KEY`
+    (in .env.example).
+  - **Permission:** `amazon_ads.manage` (super admins).
+
 ## v0.8.1 (18 November 2026)
 
 - **eBay Monthly report: changes happen in place, nothing moves.** A product cost (typed, or one

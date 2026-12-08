@@ -1,0 +1,224 @@
+"""The Support tab: each channel's customer support (eBay first) and Carrier claims."""
+from datetime import timedelta
+
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from urllib.parse import urlencode
+
+from fastapi.responses import RedirectResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.auth import require
+from app.db import get_db
+from app.models import User
+from app.services import idempotency
+from app.services.sales import local_today
+from app.services import manual_sync
+from app.support import ai, channels, claims, privacy
+from app.support.ebay import cases, deletion
+from app.support.models import (ACTIONS, CARRIERS, CASE_TYPES, DECISIONS, PLATFORMS, REASONS, STATUSES,
+                                THREAD_STATUSES, CarrierClaim, DeletionDay, SupportThread)
+from app.templating import flash, templates
+
+router = APIRouter(prefix="/support", dependencies=[Depends(require("support.view"))])
+
+CLAIM_FIELDS = claims.FIELDS
+
+
+def _context(**extra) -> dict:
+    return {"channels": channels.CHANNELS, "carriers": CARRIERS, "platforms": PLATFORMS, "reasons": REASONS,
+            "statuses": STATUSES, **extra}
+
+
+@router.get("")
+def support_home():
+    return RedirectResponse("/support/ebay", status_code=303)
+
+
+# ---------------------------------------------------------------- Carrier claims (before /{channel})
+
+
+def _carrier(value: str) -> str:
+    return value if value in CARRIERS else "evri"
+
+
+@router.get("/claims")
+def claims_page(request: Request, carrier: str = "evri", view: str = "open", q: str = "", db: Session = Depends(get_db)):
+    carrier = _carrier(carrier)
+    view = view if view in claims.VIEWS else "open"
+    today = local_today()
+    return templates.TemplateResponse(request, "support/claims.html", _context(
+        section="claims", carrier=carrier, view=view, views=claims.VIEWS, q=q[:100],
+        rows=claims.rows(db, carrier, view, today, q[:100]), counts=claims.counts(db, today)))
+
+
+async def _form(request: Request) -> dict:
+    data = await request.form()
+    return {name: str(data.get(name) or "") for name in (*CLAIM_FIELDS, "form_token")}
+
+
+def _form_page(request: Request, claim: CarrierClaim | None, form: dict, error: str | None = None, status_code: int = 200):
+    return templates.TemplateResponse(request, "support/claim_form.html", _context(
+        section="claims", claim=claim, form=form, error=error, carrier=form.get("carrier") or "evri"), status_code=status_code)
+
+
+@router.get("/claims/new")
+def new_claim(request: Request, carrier: str = "evri", _user: User = Depends(require("support.claims"))):
+    form = {"carrier": _carrier(carrier), "platform": "ebay", "reason": "lost", "status": "not_started"}
+    # Filled in from an eBay case (Start a carrier claim on the queue).
+    for name in ("tracking_number", "order_id", "sku", "shipped_on"):
+        if value := str(request.query_params.get(name) or "").strip()[:200]:
+            form[name] = value
+    return _form_page(request, None, form)
+
+
+@router.post("/claims/new")
+async def create_claim(request: Request, db: Session = Depends(get_db), user: User = Depends(require("support.claims"))):
+    form = await _form(request)
+    if (again := idempotency.claim(db, form["form_token"], user, "support:claim:new")) is not None:
+        flash(request, idempotency.REPEAT_MESSAGE)
+        return RedirectResponse(again, status_code=303)
+    try:
+        claim = claims.create(db, form, user)
+    except claims.ClaimError as exc:
+        db.rollback()
+        return _form_page(request, None, form, str(exc), 400)
+    url = f"/support/claims/{claim.id}"
+    idempotency.done(db, form["form_token"], url)
+    flash(request, f"Added the {CARRIERS[claim.carrier]} claim for {claim.tracking_number}.")
+    return RedirectResponse(url, status_code=303)
+
+
+def _get(db: Session, claim_id: int) -> CarrierClaim:
+    claim = db.get(CarrierClaim, claim_id)
+    if claim is None:
+        raise HTTPException(status_code=404)
+    return claim
+
+
+@router.get("/claims/{claim_id}")
+def claim_page(claim_id: int, request: Request, db: Session = Depends(get_db)):
+    claim = _get(db, claim_id)
+    return templates.TemplateResponse(request, "support/claim.html", _context(
+        section="claims", claim=claim, carrier=claim.carrier, row=claims.row(claim, local_today())))
+
+
+@router.get("/claims/{claim_id}/edit")
+def edit_claim_page(claim_id: int, request: Request, db: Session = Depends(get_db),
+                    _user: User = Depends(require("support.claims"))):
+    claim = _get(db, claim_id)
+    return _form_page(request, claim, claims.form_values(claim))
+
+
+@router.post("/claims/{claim_id}/edit")
+async def edit_claim(claim_id: int, request: Request, db: Session = Depends(get_db),
+                     user: User = Depends(require("support.claims"))):
+    claim = _get(db, claim_id)
+    form = await _form(request)
+    try:
+        claims.update(db, claim, form, user)
+    except claims.ClaimError as exc:
+        db.rollback()
+        return _form_page(request, db.get(CarrierClaim, claim_id), form, str(exc), 400)
+    flash(request, "Saved the claim.")
+    return RedirectResponse(f"/support/claims/{claim.id}", status_code=303)
+
+
+@router.post("/claims/{claim_id}/status")
+def claim_status(claim_id: int, request: Request, status: str = Form(""), note: str = Form(""),
+                 db: Session = Depends(get_db), user: User = Depends(require("support.claims"))):
+    claim = _get(db, claim_id)
+    try:
+        claims.change_status(db, claim, status or claim.status, note, user)
+    except claims.ClaimError as exc:
+        flash(request, str(exc))
+        return RedirectResponse(f"/support/claims/{claim.id}", status_code=303)
+    flash(request, f"Saved. The claim is {STATUSES[claim.status].lower()}.")
+    return RedirectResponse(f"/support/claims/{claim.id}", status_code=303)
+
+
+# ---------------------------------------------------------------- eBay's queue (before /{channel})
+
+
+@router.post("/ebay/check")
+def ebay_check(request: Request, db: Session = Depends(get_db), user: User = Depends(require("support.review"))):
+    try:
+        manual_sync.request(db, "support_ebay", user)
+    except manual_sync.ManualSyncError as exc:
+        flash(request, str(exc))
+    else:
+        flash(request, "Checking eBay: it starts within 15 seconds. Reload this page in a minute.")
+    return RedirectResponse("/support/ebay", status_code=303)
+
+
+def _thread(db: Session, thread_id: int) -> SupportThread:
+    thread = db.get(SupportThread, thread_id)
+    if thread is None or thread.channel != "ebay":
+        raise HTTPException(status_code=404)
+    return thread
+
+
+@router.post("/ebay/threads/{thread_id}/review")
+def ebay_review(thread_id: int, request: Request, decision: str = Form(""), note: str = Form(""),
+                db: Session = Depends(get_db), user: User = Depends(require("support.review"))):
+    thread = _thread(db, thread_id)
+    try:
+        cases.review(db, thread, decision, note, user)
+    except cases.ReviewError as exc:
+        flash(request, str(exc))
+        return RedirectResponse(f"/support/ebay?t={thread.id}", status_code=303)
+    if decision == "claim":
+        return RedirectResponse("/support/claims/new?" + urlencode(cases.claim_prefill(thread)), status_code=303)
+    flash(request, f"{thread.source_ref}: {DECISIONS[decision].lower()}.")
+    return RedirectResponse("/support/ebay", status_code=303)
+
+
+# ---------------------------------------------------------------- each channel's customer support
+
+
+INBOX_VIEWS = {"action": "Action needed", "buyer": "Waiting for buyer", "done": "Done"}
+
+
+def _inbox(db: Session, view: str, thread_id: int | None) -> dict:
+    """The eBay inbox: its three lists, the list shown and the conversation open in the middle."""
+    open_threads = cases.queue(db)
+    lists = {"action": [t for t in open_threads if t.status != "with_buyer"],
+             "buyer": [t for t in open_threads if t.status == "with_buyer"], "done": cases.recent(db)}
+    selected = db.get(SupportThread, thread_id) if thread_id else None
+    if selected is not None and selected.channel != "ebay":
+        selected = None
+    if view not in INBOX_VIEWS:
+        view = next((key for key, rows in lists.items() if selected in rows), None) if selected else None
+        view = view or ("action" if lists["action"] or not lists["buyer"] else "buyer")
+    if selected is None and lists[view]:
+        selected = lists[view][0]
+    # A suggestion made before the facts changed (e.g. the tracking found since): shown as out of date.
+    stale = bool(selected and selected.proposal and selected.facts_hash and selected.facts_hash != cases.facts_hash(selected))
+    return {"views": INBOX_VIEWS, "lists": lists, "view": view, "selected": selected, "stale": stale}
+
+
+@router.get("/{channel}")
+def channel_page(channel: str, request: Request, view: str = "", t: int | None = None, db: Session = Depends(get_db)):
+    found = channels.BY_KEY.get(channel)
+    if found is None:
+        raise HTTPException(status_code=404)
+    if found.key != "ebay":
+        return templates.TemplateResponse(request, "support/coming_later.html", _context(section=found.key, channel=found))
+    since = local_today() - timedelta(days=6)
+    days = db.scalars(select(DeletionDay).where(DeletionDay.day >= since).order_by(DeletionDay.day.desc())).all()
+    return templates.TemplateResponse(request, "support/ebay.html", _context(
+        section="ebay", channel=found, deletion_url=deletion.endpoint_url(),
+        deletion_ready=deletion.verification_token() is not None, deletion_days=days,
+        deletion_week={name: sum(getattr(d, name) or 0 for d in days) for name in ("received", "verified", "refused", "failed")},
+        retention_days=privacy.RETENTION_DAYS, inbox=_inbox(db, view, t),
+        case_types=CASE_TYPES, actions=ACTIONS, thread_statuses=THREAD_STATUSES, decisions=DECISIONS,
+        ai_ready=ai.configured(), ai_model=ai.model(), ai_spent=ai.spent_this_month(db), ai_budget=ai.budget(),
+        ai_calls=ai.calls_this_month(db), last_check=_last_check(db), check_busy=manual_sync.busy(db),
+        sync_history=manual_sync.history(db, "support_ebay"),
+        order_url=lambda ref: channels.order_url("ebay", ref, None), tracking_url=channels.tracking_url))
+
+
+def _last_check(db: Session):
+    from app.models import SyncRun
+
+    return db.scalar(select(SyncRun).where(SyncRun.job == "support_ebay").order_by(SyncRun.id.desc()).limit(1))

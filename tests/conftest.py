@@ -35,6 +35,17 @@ os.environ["MAIL_REDIRECT_TO"] = ""
 os.environ["ALERT_EMAILS"] = ""
 os.environ["SYNC_ENABLED"] = ""
 os.environ["ASANA_ENABLED"] = ""
+# Never the server's own keys and switches (the tests also run inside dev's containers, whose .env
+# has real ones): each test that needs one sets it.
+for _name in ("EBAY_DELETION_TOKEN", "ANTHROPIC_API_KEY", "AMAZON_ADS_CLIENT_ID", "AMAZON_ADS_CLIENT_SECRET",
+              "AMAZON_ADS_TOKEN_KEY", "APP_DOMAIN"):
+    os.environ.pop(_name, None)
+os.environ["SUPPORT_ALLOW_WRITES"] = "false"
+os.environ["SUPPORT_EBAY_SCHEDULED"] = "false"
+os.environ["SUPPORT_AI_MODEL"] = "claude-opus-5-5"
+os.environ["SUPPORT_AI_EFFORT"] = "medium"
+os.environ["SUPPORT_AI_MONTHLY_BUDGET_USD"] = "20"
+os.environ["SUPPORT_CHECK_HOURS"] = "8-20/2"
 # HR Management: a test-only encryption key and a throwaway folder for HR files.
 os.environ["HR_ENCRYPTION_KEY"] = "q8cR2N3ZJkzYb7t4fJ0P1x0xG4uVb6S5r2cE1rT0yHs="
 os.environ["HR_ENCRYPTION_OLD_KEYS"] = ""
@@ -52,11 +63,43 @@ PASSWORD = "a-long-test-password"
 
 
 def pytest_configure(config):
-    # scripts/test.sh: a live progress bar instead of dots (tests/progress.py).
-    if os.environ.get("TEST_PROGRESS") == "1":
-        from tests.progress import Progress
+    # scripts/test.sh: a live progress bar instead of dots (tests/progress.py). With parallel
+    # workers (pytest -n, pytest-xdist) only the main process draws it.
+    if os.environ.get("TEST_PROGRESS") == "1" and not hasattr(config, "workerinput"):
+        from tests.progress import Progress, XdistTotal
 
-        config.pluginmanager.register(Progress(config), "homiely-progress")
+        progress = Progress(config)
+        config.pluginmanager.register(progress, "homiely-progress")
+        if config.pluginmanager.hasplugin("xdist"):
+            config.pluginmanager.register(XdistTotal(progress), "homiely-progress-xdist")
+
+
+def shard(items, part: int, parts: int) -> list:
+    """The tests of part `part` (1..parts) of the suite: whole files, the biggest first, each
+    to the part with the fewest tests so far, so the parts are about the same size. The same on
+    every machine (collection is), so the parts never overlap or miss a test."""
+    files: dict[str, list] = {}
+    for item in items:
+        files.setdefault(item.nodeid.split("::")[0], []).append(item)
+    sizes = [0] * parts
+    mine: list = []
+    for name in sorted(files, key=lambda f: (-len(files[f]), f)):
+        target = min(range(parts), key=lambda i: (sizes[i], i))
+        sizes[target] += len(files[name])
+        if target == part - 1:
+            mine += files[name]
+    return mine
+
+
+def pytest_collection_modifyitems(config, items):
+    # CI runs the suite in parts on separate machines: TEST_SHARD=2/4 runs the second quarter.
+    wanted = os.environ.get("TEST_SHARD", "")
+    if not wanted:
+        return
+    part, parts = (int(n) for n in wanted.split("/"))
+    keep = set(map(id, shard(items, part, parts)))
+    config.hook.pytest_deselected(items=[i for i in items if id(i) not in keep])
+    items[:] = [i for i in items if id(i) in keep]
 
 
 @pytest.fixture(autouse=True)

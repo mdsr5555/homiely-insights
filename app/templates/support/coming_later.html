@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ channel.label }} · Homiely Insights{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold mb-4">{{ channel.label }}</h1>
+<div class="rounded-xl bg-white border border-slate-200 p-6 text-sm text-slate-600 max-w-2xl" data-coming-later>
+  <p>Coming later. eBay customer support is being built first; this channel will use the same queue, case types and levels once eBay's are working well.</p>
+  <p class="mt-2">Parcels lost or damaged on the way can already be tracked under <a href="/support/claims" class="text-emerald-800 underline">Carrier claims</a>, whichever platform the order came from.</p>
+</div>
+{% endblock %}

@@ -13,7 +13,7 @@ lists what's missing; generating is blocked until it's complete.
 from decimal import Decimal
 
 from app.models import CompanyProfile, Shipment, Supplier
-from app.services import agreement, freight, freight_terms
+from app.services import agreement, dates, freight, freight_terms
 from app.services.agreement import AgreementError, Block, Check, Section, Signatory, Table, long_date, money, unit_money
 from app.services.company import missing_labels
 from app.services.orders import plain_number
@@ -104,8 +104,6 @@ def checklist(shipment: Shipment, company: CompanyProfile | None) -> list[Check]
             problems.append("FBA shipment ID")
         if leg.is_amazon and not leg.fc_code:
             problems.append("FC code")
-        if leg.eta is None:
-            problems.append("ETA")
         if not leg.cartons or any(None in (c.length_cm, c.width_cm, c.height_cm, c.weight_kg) for c in leg.cartons):
             problems.append("carton sizes and weights")
         if not leg.total_units:
@@ -272,6 +270,7 @@ def build(shipment: Shipment, company: CompanyProfile | None, terms: agreement.T
     method = Block("Shipping Method", pairs=[("Transport Mode", mode), ("Vessel", vessel),
                                              ("Shipping Date", _day(shipment.dispatch_date))],
                    bullets=[f"ETA for {leg.destination_label} = {_day(leg.eta)} ({_days(shipment.dispatch_date, leg.eta)})"
+                            if leg.eta else f"ETA for {leg.destination_label}: {dates.within_default('dispatch')}"
                             for leg in shipment.legs])
     scope = Section(SECTIONS[1], " ".join(clause("ff_scope")), [
         Block("Collection of Goods", bullets=clause("ff_collection")),

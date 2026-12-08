@@ -10,6 +10,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.config import get_settings
 
 
+SCHEMAS = ("hr", "support")  # besides the main one
+
+
 @lru_cache
 def get_engine() -> Engine:
     engine = create_engine(get_settings().database_url, pool_pre_ping=True)
@@ -19,16 +22,18 @@ def get_engine() -> Engine:
 
 
 def _attach_schemas(engine: Engine) -> None:
-    """SQLite (tests) has no schemas: each one (hr, the HR module's) is an attached database
-    file next to the main one, so the same models work on SQLite and PostgreSQL."""
+    """SQLite (tests) has no schemas: each one (hr, the HR module's; support, the Support
+    module's) is an attached database file next to the main one, so the same models work on
+    SQLite and PostgreSQL."""
     from sqlalchemy import event
 
     database = engine.url.database or ""
-    hr_file = ":memory:" if database in ("", ":memory:") else f"{database}.hr"
+    files = {schema: ":memory:" if database in ("", ":memory:") else f"{database}.{schema}" for schema in SCHEMAS}
 
     @event.listens_for(engine, "connect")
     def _attach(dbapi_connection, _record):
-        dbapi_connection.execute(f"ATTACH DATABASE '{hr_file}' AS hr")
+        for schema, file in files.items():
+            dbapi_connection.execute(f"ATTACH DATABASE '{file}' AS {schema}")
 
 
 @lru_cache

@@ -307,11 +307,16 @@
 </dialog>
 {% endif %}
 
-{% if complete_prompt %}
-<dialog data-prompt id="complete-prompt" class="rounded-xl p-0 w-[min(30rem,calc(100vw-2rem))] backdrop:bg-slate-900/40">
+{% if complete_prompt or freight_complete_prompt %}
+<dialog data-prompt id="complete-prompt"{{ ' data-freight-complete' if freight_complete_prompt }} class="rounded-xl p-0 w-[min(30rem,calc(100vw-2rem))] backdrop:bg-slate-900/40">
   <form method="post" action="/orders/{{ s.order.id }}/complete" class="p-4 grid gap-3">
+    {% if freight_complete_prompt %}
+    <h2 class="text-lg font-semibold">Freight is paid for {{ s.shipment_number }}. Mark {{ s.order.po_number }} as Completed?</h2>
+    <p class="text-sm text-slate-600">{{ s.order.po_number }} is still Ready for shipment. If you skip this, super admins and inventory managers get a reminder in the bell 3 days after the freight paid date, then weekly until it's done.</p>
+    {% else %}
     <h2 class="text-lg font-semibold">All units of {{ s.order.po_number }} are now on shipments.</h2>
     <p class="text-sm text-slate-600">Mark the order as Completed?</p>
+    {% endif %}
     {% if s.order.balance_paid_date is none %}
     <input type="hidden" name="needs_balance_paid" value="1">
     <label class="block"><span class="text-sm text-slate-600">Balance paid on <span class="text-red-600" aria-hidden="true">*</span></span>

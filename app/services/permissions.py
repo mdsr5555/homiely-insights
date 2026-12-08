@@ -40,6 +40,8 @@ CATALOGUE: tuple[Permission, ...] = (
     _p("products.image_override", "Products", "S", "Upload a product's picture (shown instead of the Amazon / eBay one) and remove it"),
     _p("product_cost.view", "Products", "MAS", "See Products → Product cost: landed unit costs per SKU, destination and shipment", changes=False),
     _p("product_cost.edit", "Products", "S", "Choose whether Profit & Loss uses landed costs (Reports -> Product costs)"),
+    _p("product_cost.manual_edit", "Products", "S", "Products → Product cost → Missing product costs: set the unit cost of "
+       "products with no automatic cost (e.g. bundles), used by the Amazon and eBay reports"),
     _p("orders.view", "Orders", "RMAS", "See orders, their files and agreements", changes=False),
     _p("orders.create", "Orders", "MAS", "Create orders"),
     _p("orders.edit", "Orders", "MAS", "Edit orders, attach files, make agreements, retry Asana"),
@@ -77,6 +79,8 @@ CATALOGUE: tuple[Permission, ...] = (
     _p("reports.ebay.delete_saved", "Reports", "S", "Delete saved eBay reports"),
     _p("product_costs.edit", "Reports", "S", "Amazon reports: edit, import and bulk-update product costs"),
     _p("storage_costs.edit", "Reports", "S", "Amazon reports: enter the monthly storage costs counted in Profit & Loss"),
+    _p("amazon_ads.manage", "Reports", "S", "Amazon reports → Advertising: connect or disconnect Amazon Ads, choose its UK and FR "
+       "profiles, sync it now (dev)"),
     _p("suppliers.view", "Suppliers & Tags", "RMAS", "See the Suppliers list", changes=False),
     _p("suppliers.edit", "Suppliers & Tags", "MAS", "Add and edit suppliers"),
     _p("suppliers.deactivate", "Suppliers & Tags", "AS", "Deactivate and reactivate suppliers"),
@@ -96,6 +100,9 @@ CATALOGUE: tuple[Permission, ...] = (
     _p("payroll.manage", "HR", "HS", "Create pay runs, edit payslips, adjustments, payslip PDFs and emails, exports"),
     _p("payroll.approve", "HR", "HS", "Approve and lock pay runs and adjustments"),
     _p("hr.delete", "HR", "S", "Permanently delete a leaver after the payroll retention period"),
+    _p("support.view", "Support", "MAS", "See Support: each channel's customer support and Carrier claims", changes=False),
+    _p("support.claims", "Support", "MAS", "Add and edit carrier claims, change their status and add notes"),
+    _p("support.review", "Support", "MAS", "Review the assistant's suggestions (mark done or reject) and check eBay now"),
     _p("access.view", "Users & access", "RHMAS", "See Access Management → Roles & permissions", changes=False),
     _p("access.edit_roles", "Users & access", "S", "Change which permissions each role has (Roles & permissions), and reset them"),
     _p("users.manage", "Users & access", "AS", "Invite, rename, change the role of, disable and delete users (not super admins)"),
@@ -107,7 +114,7 @@ CATALOGUE: tuple[Permission, ...] = (
 )
 
 AREAS = ("Overview", "Stock", "Products", "Orders", "Shipments", "Returns", "Reports", "Suppliers & Tags",
-         "Templates", "HR", "Users & access", "Settings & backups")
+         "Templates", "HR", "Support", "Users & access", "Settings & backups")
 PERMISSIONS: dict[str, Permission] = {p.name: p for p in CATALOGUE}
 assert len(PERMISSIONS) == len(CATALOGUE) and all(p.area in AREAS for p in CATALOGUE)
 

@@ -13,7 +13,11 @@ from app import auth
 from app.config import get_settings
 from app.db import get_engine
 from app.hr import routes as hr_routes
+from app.support import public_routes as support_public_routes
+from app.support import routes as support_routes
 from app.routes import (
+    amazon_ads,
+    amazon_shipments,
     access,
     coming_soon,
     doc_templates,
@@ -86,10 +90,14 @@ app.include_router(skus.router)
 app.include_router(settings.router)
 app.include_router(doc_templates.router)
 app.include_router(reports.router)
+app.include_router(amazon_ads.router)  # Amazon Ads connection (Reports → Advertising)
 app.include_router(hr_routes.router)  # HR Management (app/hr), its own module
+app.include_router(support_routes.router)  # Support (app/support), its own module
+app.include_router(support_public_routes.router)  # eBay's account deletion notifications (no login)
 app.include_router(users.router)
 app.include_router(access.router)
 app.include_router(notifications.router)
+app.include_router(amazon_shipments.router)  # /shipments/amazon, before /shipments/{id}
 app.include_router(shipments.router)
 app.include_router(returns.router)
 app.include_router(orders.router)

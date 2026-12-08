@@ -34,7 +34,7 @@ class Progress:
     def pytest_collection_modifyitems(self, items):
         self.total = len(items)
 
-    # -- no dots: the bar replaces them
+    # -- no dots: the bar replaces them (with parallel workers the total comes from XdistTotal)
     @pytest.hookimpl(tryfirst=True)
     def pytest_report_teststatus(self, report):
         if report.when == "call":
@@ -93,3 +93,14 @@ class Progress:
         if step != self.last_step:
             self.last_step = step
             print(self.line(), flush=True)
+
+
+class XdistTotal:
+    """With parallel workers (pytest-xdist) the main process collects nothing itself: the total
+    is what the workers collected (each collects the whole run)."""
+
+    def __init__(self, progress: Progress):
+        self.progress = progress
+
+    def pytest_xdist_node_collection_finished(self, node, ids):
+        self.progress.total = max(self.progress.total, len(ids))

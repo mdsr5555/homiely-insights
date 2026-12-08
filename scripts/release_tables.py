@@ -17,20 +17,24 @@ same, 1 otherwise. Needs only Python (no app, no database): run it anywhere.
 """
 import sys
 
-# Changed by v0.8.0's migrations (0070-0076): why each one differs.
+# Changed by the next release's migrations (0077-0084): why each one differs.
 RELEASE = {
     "public.alembic_version": "the database version",
-    "public.shipment_legs": "0073: a new column (when each destination was delivered), filled in from the received date",
-    "public.ebay_accounts": "0071: a new column (when returns were last synced); the fees sync reads the last year again",
-    "public.ebay_finance_transactions": "0071: a new column (the eBay order each transaction names)",
-    "public.ebay_saved_reports": "0073: new columns (name, frozen copy); 0074: the old saved reports removed",
-    "public.ebay_returns": "0071: new (eBay returns); 0076: new columns",
-    "public.shipment_drafts": "0070: new (shipments saved for later)",
-    "public.role_permissions": "0072: new, seeded from the default permissions",
-    "public.permission_changes": "0072: new (the log of permission changes)",
-    "public.ebay_month_costs": "0073: new (eBay report costs chosen per month)",
-    "public.ebay_size_postage": "0073: new (postage copied from last month)",
-    "public.ebay_report_log": "0073: new (what was done to an eBay report)",
+    "public.notifications": "0078: new columns (message, link, key) for the shipment reminders",
+    "public.amazon_fba_shipments": "0077: new (Shipments → Amazon shipments); 0081: ship-from country and town; 0082: partnered carrier",
+    "public.amazon_fba_shipment_items": "0077: new (each Amazon shipment's SKUs)",
+    "public.manual_product_costs": "0079: new (Products → Product cost → Missing product costs)",
+    "public.amazon_ads_connections": "0080: new (the Amazon Ads connection)",
+    "public.amazon_ads_profiles": "0080: new (Amazon Ads profiles)",
+    "public.amazon_ads_daily": "0080: new (Amazon Ads daily reports)",
+    "support.support_carrier_claims": "0083: new (Support → Carrier claims)",
+    "support.support_carrier_claim_events": "0083: new (each carrier claim's history)",
+    "support.support_ebay_deletion_days": "0084: new (eBay account deletion notifications, counts per day)",
+    "support.support_threads": "0085: new (Support → eBay queue: one per open eBay case, references only)",
+    "support.support_proposals": "0085: new (the assistant's suggestions, never sent)",
+    "support.support_reviews": "0085: new (what a person decided about each suggestion)",
+    "support.support_ai_calls": "0085: new (each Claude call's tokens and cost, for the monthly cap)",
+    "public.amazon_ads_reports": "0086: new (Amazon Ads reports asked for, collected when Amazon has made them)",
 }
 # Written by the syncs and by people using the app: their counts only.
 IN_USE = {

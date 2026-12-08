@@ -70,6 +70,33 @@ class FbaShipment:
     amazon_reference_id: str | None = None
     source: str = "2024-03-20"
     updated_at: datetime | None = None
+    transport_option_id: str | None = None
+
+
+PARTNERED = "AMAZON_PARTNERED_CARRIER"
+DESTINATION_COUNTRIES = {"GB": "UK", "UK": "UK", "FR": "FR"}
+
+
+def destination_marketplace(payload: dict[str, Any] | None) -> str | None:
+    """getShipment (2024-03-20) -> the marketplace it's going to, from its destination's country
+    (GB: Amazon UK, FR: Amazon France), or None when it doesn't say. UK and France share one
+    seller account, so asking for one marketplace's plans can list the other's too: this decides."""
+    address = ((payload or {}).get("destination") or {}).get("address") or {}
+    return DESTINATION_COUNTRIES.get((address.get("countryCode") or "").strip().upper())
+
+
+def chosen_option(payload: dict[str, Any] | None, option_id: str | None) -> dict[str, Any]:
+    """listTransportationOptions -> the option chosen for the shipment ({} when not there)."""
+    for option in (payload or {}).get("transportationOptions") or []:
+        if option_id and option.get("transportationOptionId") == option_id:
+            return option
+    return {}
+
+
+def is_partnered(option: dict[str, Any]) -> bool | None:
+    """Amazon's partnered carrier (True), the seller's own (False), or not known (None)."""
+    solution = (option or {}).get("shippingSolution")
+    return None if not solution else solution == PARTNERED
 
 
 @dataclass(frozen=True)
@@ -138,6 +165,7 @@ def parse_shipment_2024(payload: dict[str, Any], marketplace: str, plan: dict[st
         plan_id=(plan or {}).get("inboundPlanId"),
         api_shipment_id=payload.get("shipmentId"),
         amazon_reference_id=payload.get("amazonReferenceId"),
+        transport_option_id=payload.get("selectedTransportationOptionId"),
         source="2024-03-20",
         updated_at=_time((plan or {}).get("lastUpdatedAt")),
     )
@@ -175,12 +203,13 @@ def shipment_issues(s, eta: date | None, today: date) -> list[Issue]:
     status = (s.status or "").upper()
     shipped, received = s.units_shipped, s.units_received
     issues: list[Issue] = []
-    if eta and eta < today and (status in NOT_SHIPPED or status in ON_THE_WAY):
+    if eta and eta < today and (status in NOT_SHIPPED or status in ON_THE_WAY) and not received:
+        # (units received: Amazon has it, whatever the status still says)
         late = (today - eta).days
         issues.append(Issue(OVERDUE, label="Overdue", text=f"Overdue: the ETA was {fmt(eta)} ({late} day{'s' if late != 1 else ''} ago) and Amazon hasn't started receiving."))
     # Not shipped yet or on its way, with no tracking: both pills show for a Working shipment
     # without tracking; with tracking entered it's only "Not shipped".
-    if (status in ON_THE_WAY or status in NOT_SHIPPED) and s.has_tracking is False:
+    if (status in ON_THE_WAY or status in NOT_SHIPPED) and s.has_tracking is False and not getattr(s, "carrier_partnered", None):
         if s.tracking_kind == "ltl":
             issues.append(Issue(MISSING_TRACKING, "Missing tracking: no PRO or bill of lading number for this freight shipment.", "Missing tracking IDs"))
         else:
@@ -200,11 +229,11 @@ def shipment_issues(s, eta: date | None, today: date) -> list[Issue]:
     return sorted(issues, key=lambda i: i.severity)
 
 
-def seller_central_url(s) -> str:
+def seller_central_url(s, tab: str = "") -> str:
+    """The shipment's summary in Seller Central (Manage shipments → the shipment), or one of its
+    tabs: "tracking" is Carrier updates (each box's tracking number and its carrier's events)."""
     base = SELLER_CENTRAL.get(s.marketplace, SELLER_CENTRAL["UK"])
-    if s.plan_id:  # Send to Amazon workflow (2024-03-20 inbound plans)
-        return f"{base}/fba/sendtoamazon?wf={s.plan_id}"
-    return f"{base}/fba/inbound-queue/index.html"
+    return f"{base}/fba/inbound-shipment/summary/{s.fba_id}" + (f"/{tab}" if tab else "")
 
 
 def _links(session: Session, fba_ids: Sequence[str]) -> dict[str, tuple[str, str, date | None]]:
@@ -339,9 +368,19 @@ def fetch_2024(marketplace: str, sleep: Callable[[float], None] = time.sleep) ->
             if (summary.get("status") or "").upper() in GONE_STATUSES:
                 continue
             payload = _payload(_get(api, f"{V2024}/inboundPlans/{plan['inboundPlanId']}/shipments/{summary['shipmentId']}"))
-            shipment = parse_shipment_2024(payload, marketplace, plan)
+            going_to = destination_marketplace(payload)
+            # A plan filed under one marketplace can ship to the other's warehouse: the destination decides.
+            shipment = parse_shipment_2024(payload, going_to or marketplace, plan)
             if shipment:
                 shipment.api_shipment_id = shipment.api_shipment_id or summary["shipmentId"]
+                if shipment.has_tracking is False and shipment.tracking_kind != "ltl" and shipment.transport_option_id:
+                    try:  # Amazon's partnered carrier: its tracking stays with Amazon, never "missing"
+                        options = _payload(_get(api, f"{V2024}/inboundPlans/{plan['inboundPlanId']}/transportationOptions",
+                                                {"shipmentId": shipment.api_shipment_id}))
+                        if is_partnered(chosen_option(options, shipment.transport_option_id)):
+                            shipment.has_tracking = None
+                    except Exception:  # noqa: BLE001
+                        log.warning("Couldn't read the transportation option of %s", shipment.fba_id, exc_info=True)
                 found.append(shipment)
             sleep(0.5)
     return found

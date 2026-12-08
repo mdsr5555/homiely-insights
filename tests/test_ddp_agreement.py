@@ -156,15 +156,14 @@ def test_the_checklist_blocks_an_incomplete_ddp_order(logged_in, db):
     order.ddp_destinations[1].fc_code = None
     db.commit()
     checks = {c.label: c for c in ddp_agreement.checklist(order, db.get(CompanyProfile, 1))}
-    for label in ("Transport mode", "Shipping date", "Destination 2 (Amazon FR)",
-                  "Company profile: EORI number (we're the importer of record)"):
+    for label in ("Transport mode", "Shipping date", "Company profile: EORI number (we're the importer of record)"):
         assert not checks[label].ok and not checks[label].warning, label
-    assert checks["Destination 2 (Amazon FR)"].detail == "ETA"
+    assert checks["Destination 2 (Amazon FR)"].ok  # no ETA: the agreement says "within 45 days of dispatch"
     assert checks["Vessel / flight"].warning and checks["Destination 2 (Amazon FR): FC code"].warning  # shown, not blocking
     with pytest.raises(agreement.AgreementError, match="Not ready: .*Transport mode"):
         build(db, order)
     page = unescape(logged_in.get(f"/orders/{order.id}").text)
-    assert "4 things to fill in before the agreement can be made" in page and "data-generate-agreement" not in page
+    assert "3 things to fill in before the agreement can be made" in page and "data-generate-agreement" not in page
     assert logged_in.get(f"/orders/{order.id}/agreement/preview").status_code == 409
     # No importer of record chosen at all.
     order.importer_of_record = None

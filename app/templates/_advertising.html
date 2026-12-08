@@ -1,0 +1,103 @@
+{# Amazon reports → Advertising (included by reports_amazon.html): the Amazon Ads connection and its figures. #}
+{% from "_reports.html" import gbp, pct with context %}
+{% from "_macros.html" import info %}
+{% set input = "block w-full min-w-0 h-10 rounded-lg border border-slate-300 bg-white px-3 text-base sm:text-sm" %}
+{% set label = "block text-xs font-medium text-slate-600 mb-1" %}
+{% set manager = can(me, 'amazon_ads.manage') %}
+{% set conn = ads_connection %}
+
+<section class="rounded-xl bg-white border border-slate-200 p-4 mb-4" data-ads-connection>
+  <h2 class="flex items-center justify-between gap-2 text-sm font-semibold mb-2">Amazon Ads connection{% call info("About the Amazon Ads connection") %}Sponsored Products, Sponsored Brands and Sponsored Display reports from the Amazon Ads API (Europe), read once a day: spend, sales, impressions, clicks, orders and units, by day, for the Amazon UK and Amazon France profiles. Once connected, Profit &amp; Loss uses each SKU's own Sponsored Products spend instead of sharing the account's ad charges by revenue. The authorisation is kept encrypted and never shown.{% endcall %}</h2>
+  {% if not ads_configured %}
+  <p class="text-sm text-slate-600" data-ads-state="not-configured"><strong class="font-medium">Not connected.</strong> Amazon Ads isn't set up on this server yet (its keys go in the server's settings: Help &amp; Guide → "Amazon Ads"). Until then, Profit &amp; Loss shares the account's ad charges over the SKUs by revenue (estimated).</p>
+  {% elif not ads_connected %}
+  <div class="flex flex-wrap items-center gap-3" data-ads-state="not-connected">
+    <p class="text-sm text-slate-600 mr-auto"><strong class="font-medium">Not connected.</strong>
+      {% if conn and conn.status == 'reconnect_required' %}<span class="text-red-700">Amazon refused the saved authorisation: connect again.</span>{% endif %}
+      Connect with the Amazon account that runs the ads (Amazon asks you to sign in and allow access).</p>
+    {% if manager %}<form method="post" action="/amazon-ads/connect"><button class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-10 hover:bg-emerald-700">Connect Amazon Ads</button></form>{% endif %}
+  </div>
+  {% else %}
+  <div data-ads-state="connected">
+    <p class="text-sm text-slate-600 mb-3"><span class="text-emerald-700 font-medium">✓ Connected</span>{% if conn.connected_by %} by {{ conn.connected_by }}{% endif %}{% if conn.connected_at %}, {{ conn.connected_at|localtime }}{% endif %} ·
+      Last sync: {{ conn.last_sync_at|localtime if conn.last_sync_at else 'not yet (daily at 09:20)' }}
+      {% if conn.last_error %}<span class="block text-red-700 text-xs mt-1" data-ads-error>{{ conn.last_error }}</span>{% endif %}</p>
+    <form method="post" action="/amazon-ads/profiles" class="grid gap-3 sm:grid-cols-3 items-end" data-ads-profiles>
+      {% for key, market in [('uk', 'UK'), ('fr', 'FR')] %}
+      <label class="block min-w-0"><span class="{{ label }}">Profile for {{ accounts[market] }}</span>
+        <select name="{{ key }}" class="{{ input }}" {{ 'disabled' if not manager }}>
+          <option value="0">None</option>
+          {% for p in ads_profiles %}<option value="{{ p.id }}" {{ 'selected' if p.selected and p.marketplace == market }}>{{ p.country_code }} · {{ p.name or p.profile_id }} · {{ p.currency }}{{ ' · ' ~ p.account_type if p.account_type }}</option>{% endfor %}
+        </select></label>
+      {% endfor %}
+      {% if manager %}<div class="flex flex-wrap gap-2"><button class="rounded-lg border border-slate-300 px-4 h-10 text-sm hover:bg-slate-50">Save profiles</button></div>{% endif %}
+    </form>
+    {% if manager %}
+    <div class="flex flex-wrap gap-2 mt-3">
+      {% if ads_manual %}<form method="post" action="/amazon-ads/sync"><button class="rounded-lg border border-slate-300 px-4 h-10 text-sm hover:bg-slate-50" data-ads-sync>Sync Amazon Ads now</button></form>
+      {% if ads_last_manual %}<span class="self-center text-xs text-slate-500">Last asked {{ ads_last_manual.requested_at|localtime }}: {{ ads_last_manual.status }}{% if ads_last_manual.error %} ({{ ads_last_manual.error }}){% endif %}</span>{% endif %}{% endif %}
+      <form method="post" action="/amazon-ads/disconnect" class="ml-auto"><button class="rounded-lg border border-red-200 text-red-700 px-4 h-10 text-sm hover:bg-red-50">Disconnect</button></form>
+    </div>
+    {% if ads_pending %}<p class="mt-2 text-xs text-amber-800" data-ads-pending>{{ ads_pending|length }} report{{ '' if ads_pending|length == 1 else 's' }} being made by Amazon (asked {{ ads_pending[0].asked_at|daytime }}): collected automatically within 15 minutes of being ready. Amazon can take a few hours.</p>{% endif %}
+    {% include "_sync_history.html" %}
+    {% endif %}
+  </div>
+  {% endif %}
+</section>
+
+{% if ads_connected %}
+<form method="get" class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 sm:grid-cols-3 mb-4" data-ads-filters>
+  <label class="block min-w-0"><span class="{{ label }}">Account</span>
+    <select name="marketplace" class="{{ input }}">{% for value, text in accounts.items() %}<option value="{{ value }}" {{ 'selected' if value == v.marketplace }}>{{ text }}</option>{% endfor %}</select></label>
+  <label class="block min-w-0"><span class="{{ label }}">Period</span>
+    <select name="period" class="{{ input }}">{% for value, text in periods.items() if value != 'custom' %}<option value="{{ value }}" {{ 'selected' if value == v.period }}>{{ text }}</option>{% endfor %}</select></label>
+  <div class="flex items-end"><button class="rounded-lg bg-emerald-600 text-white font-medium px-5 h-10 hover:bg-emerald-700">Apply</button></div>
+</form>
+{% if not ads %}
+<p class="rounded-xl bg-white border border-slate-200 p-4 text-sm text-slate-600" data-ads-empty>No profile is chosen for {{ accounts[v.marketplace] }}: choose one above.</p>
+{% else %}{% set t = ads.total %}
+<p class="text-xs text-slate-500 mb-3">{{ accounts[v.marketplace] }} · {{ v.start }} to {{ v.end }} · {{ ads.currency }}, excluding VAT · sales and orders within 7 days of a click (Sponsored Products), as Amazon attributes them</p>
+<section class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-4" data-ads-kpis>
+  {% for text, value, help in [
+      ('Spend', gbp(t.cost), 'What the ads cost (excluding VAT).'),
+      ('Ad sales', gbp(t.sales), 'Sales Amazon attributes to the ads.'),
+      ('ACoS', pct(t.acos), 'Advertising cost of sales: spend ÷ ad sales.'),
+      ('ROAS', '–' if t.roas is none else '{:,.2f}'.format(t.roas), 'Return on ad spend: ad sales ÷ spend.'),
+      ('Orders', t.orders|num, 'Orders attributed to the ads.'),
+      ('Units', t.units|num, 'Units in those orders.'),
+      ('Impressions', t.impressions|num, 'Times the ads were shown.'),
+      ('Clicks', t.clicks|num, 'Clicks on the ads.'),
+      ('CTR', pct(t.ctr), 'Click-through rate: clicks ÷ impressions.'),
+      ('CPC', gbp(t.cpc), 'Cost per click: spend ÷ clicks.')] %}
+  <div class="rounded-xl bg-white border border-slate-200 p-4 min-w-0" data-ads-kpi="{{ text }}">
+    <p class="flex items-center justify-between gap-1 text-sm text-slate-500">{{ text }}{% call info("About " ~ text, "right" if loop.index % 2 == 0 else "left") %}{{ help }}{% endcall %}</p>
+    <p class="text-2xl font-semibold tabular-nums mt-1">{{ value }}</p>
+  </div>
+  {% endfor %}
+</section>
+
+{% macro metrics_table(title, items, first, key) %}
+<section class="mb-4 min-w-0" data-ads-table="{{ key }}">
+  <h2 class="text-sm font-semibold mb-2">{{ title }}</h2>
+  <div class="rounded-xl bg-white border border-slate-200 overflow-auto max-h-[70dvh]">
+    <table class="w-full text-sm tabular-nums min-w-[52rem]">
+      <thead class="text-xs text-slate-600"><tr class="[&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-slate-50 [&>th]:border-b [&>th]:border-slate-200 [&>th]:px-3 [&>th]:py-2 [&>th]:font-medium [&>th]:text-right">
+        <th class="!text-left left-0 !z-20">{{ first }}</th><th>Spend</th><th>Ad sales</th><th>ACoS</th><th>ROAS</th><th>Orders</th><th>Units</th><th>Impressions</th><th>Clicks</th><th>CTR</th><th>CPC</th><th>Conversion</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for m in items %}
+        <tr class="[&>td]:px-3 [&>td]:py-2 [&>td]:text-right [&>td]:whitespace-nowrap">
+          <td class="!text-left sticky left-0 bg-white font-mono text-xs max-w-[18rem] truncate">{{ m.label }}</td>
+          <td>{{ gbp(m.cost) }}</td><td>{{ gbp(m.sales) }}</td><td>{{ pct(m.acos) }}</td><td>{{ '–' if m.roas is none else '{:,.2f}'.format(m.roas) }}</td>
+          <td>{{ m.orders|num }}</td><td>{{ m.units|num }}</td><td>{{ m.impressions|num }}</td><td>{{ m.clicks|num }}</td><td>{{ pct(m.ctr) }}</td><td>{{ gbp(m.cpc) }}</td><td>{{ pct(m.conversion) }}</td>
+        </tr>
+        {% else %}<tr><td colspan="12" class="px-3 py-4 text-slate-500">Nothing in this period.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endmacro %}
+{{ metrics_table("By ad type", ads.by_product, "Ad type", "product") }}
+{{ metrics_table("Sponsored Products by SKU", ads.by_sku, "SKU", "sku") }}
+{% if ads.by_campaign %}{{ metrics_table("Sponsored Brands and Display by campaign", ads.by_campaign, "Campaign", "campaign") }}{% endif %}
+{% endif %}
+{% endif %}

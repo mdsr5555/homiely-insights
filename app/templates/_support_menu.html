@@ -1,0 +1,25 @@
+{# The Support item in the main menu: a dropdown with each channel's customer support and Carrier
+   claims. In the compact phone menu (`compact`) its links are listed under a small heading. #}
+{% set support_links = [('/support/ebay', 'eBay customer support'), ('/support/amazon', 'Amazon customer support'),
+                        ('/support/tiktok', 'TikTok Shop customer support'), ('/support/website', 'Website customer support'),
+                        ('/support/temu', 'Temu customer support'), ('/support/claims', 'Carrier claims')] %}
+{% if compact %}
+<p class="px-2.5 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Support</p>
+{% for href, text in support_links %}
+<a href="{{ href }}" class="block px-2.5 py-2.5 rounded-lg hover:bg-slate-100 {{ 'bg-emerald-50 text-emerald-800 font-medium' if path.startswith(href) }}">{{ text }}</a>
+{% endfor %}
+{% else %}
+<details class="relative flex-1 md:flex-none min-w-0" data-menu data-support-menu>
+  <summary {{ 'aria-current=page' if active }}
+           class="list-none cursor-pointer w-full justify-center px-1 md:px-3 h-11 md:h-14 inline-flex items-center gap-0.5 border-b-[3px] font-medium text-[13px] md:text-sm whitespace-nowrap
+                  {{ 'border-emerald-600 text-emerald-800 bg-emerald-50' if active else 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50' }}">
+    Support<svg viewBox="0 0 20 20" class="w-3.5 h-3.5 shrink-0" fill="currentColor" aria-hidden="true"><path d="M5.5 7.5 10 12l4.5-4.5"/></svg>
+  </summary>
+  <div class="absolute right-0 md:left-0 md:right-auto mt-1 w-60 rounded-xl bg-white border border-slate-200 shadow-lg p-1.5 z-30">
+    {% for href, text in support_links %}
+    {% if href == '/support/claims' %}<div class="my-1 border-t border-slate-100"></div>{% endif %}
+    <a href="{{ href }}" class="block px-2.5 py-2.5 rounded-lg text-sm hover:bg-slate-100 {{ 'bg-emerald-50 text-emerald-800 font-medium' if path.startswith(href) }}">{{ text }}{% if href not in ('/support/ebay', '/support/claims') %} <span class="text-xs text-slate-400">· later</span>{% endif %}</a>
+    {% endfor %}
+  </div>
+</details>
+{% endif %}

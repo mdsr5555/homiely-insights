@@ -1,0 +1,19 @@
+{# A job's recent runs (manual_sync.history): sync_history = the rows. #}
+{% if sync_history %}
+<details class="mt-3 text-xs" data-sync-history {{ 'open' if sync_history[0].status in ('queued', 'running') }}>
+  <summary class="cursor-pointer text-slate-600">History ({{ sync_history|length }} recent run{{ '' if sync_history|length == 1 else 's' }})</summary>
+  <ul class="mt-2 divide-y divide-slate-100">
+    {% for r in sync_history %}
+    <li class="py-1.5" data-history-row>
+      <span class="font-medium {{ 'text-emerald-700' if r.status == 'success' else 'text-red-700' if r.status == 'failed' else 'text-amber-700' }}">{{ {'success': 'Done', 'failed': 'Failed', 'running': 'Running', 'queued': 'Queued'}[r.status] or r.status }}</span>
+      · {{ (r.started_at or r.asked_at)|localtime }}
+      · {{ r.by }}{% if r.asked_at and r.started_at %} (asked {{ r.asked_at|daytime }}){% endif %}
+      {% if r.minutes is not none %}· {{ 'under a minute' if r.minutes < 1 else r.minutes ~ ' min' }}{% endif %}
+      {% if r.rows is not none %}· {{ r.rows }} row{{ '' if r.rows == 1 else 's' }}{% endif %}
+      {% if r.error %}<span class="block text-red-700 break-words">{{ r.error }}</span>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</details>
+{% if sync_history[0].status in ('queued', 'running') %}<p class="mt-1 text-xs text-amber-800" data-sync-pending>Running: this page refreshes every 30 seconds.</p><script>setTimeout(() => location.reload(), 30000);</script>{% endif %}
+{% endif %}

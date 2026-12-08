@@ -914,6 +914,10 @@ def _transit_prompt(request: Request, shipment: Shipment, paid_before: date | No
     shipment page asks whether to move them to In transit."""
     if shipment.freight_paid_on and shipment.freight_paid_on != paid_before and any(leg.status == "booked" for leg in shipment.legs):
         request.session["transit_prompt"] = shipment.id
+    # And its order is still Ready for shipment: ask whether to mark it Completed (skipped, the
+    # bell reminds managers 3 days after the freight paid date, then weekly: services/notifications.py).
+    if shipment.freight_paid_on and shipment.freight_paid_on != paid_before and shipment.order.status == "ready_for_shipment":
+        request.session["freight_complete_prompt"] = shipment.id
 
 
 # ---------------------------------------------------------------- list
@@ -1398,6 +1402,9 @@ def shipment_page(shipment_id: int, request: Request, db: Session = Depends(get_
     order = shipment.order
     complete_prompt = request.session.pop("complete_prompt", None) == order.id and order.status == "ready_for_shipment" and order.remaining_units == 0
     transit_prompt = request.session.pop("transit_prompt", None) == shipment.id and any(leg.status == "booked" for leg in shipment.legs)
+    freight_prompt = request.session.pop("freight_complete_prompt", None) == shipment.id and order.status == "ready_for_shipment"
+    if freight_prompt:
+        complete_prompt = False  # the same question, worded for the freight
     return templates.TemplateResponse(
         request,
         "shipment.html",
@@ -1412,6 +1419,7 @@ def shipment_page(shipment_id: int, request: Request, db: Session = Depends(get_
             "saved_status": request.session.pop("saved_status", None),
             "complete_prompt": complete_prompt and can(user, "orders.submit"),
             "transit_prompt": transit_prompt and can(user, "shipments.edit"),
+            "freight_complete_prompt": freight_prompt and can(user, "orders.submit"),
             "freight_summary": freight.summary(shipment),
             "agreement_checks": freight_agreement.checklist(shipment, get_profile(db)),
             "arrival": arrival_note(shipment.eta, today),

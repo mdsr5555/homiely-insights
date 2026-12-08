@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ carriers[claim.carrier] }} claim {{ claim.tracking_number }} · Homiely Insights{% endblock %}
+{% set c = claim %}
+{% block content %}
+<h1 class="text-2xl font-semibold mb-4">Carrier claims</h1>
+<p class="mb-3 text-sm"><a href="/support/claims?carrier={{ c.carrier }}" class="text-emerald-800 underline">← {{ carriers[c.carrier] }} claims</a></p>
+
+<div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_24rem]" data-claim-page="{{ c.id }}">
+  <section class="rounded-xl bg-white border border-slate-200 p-4 sm:p-5 text-sm">
+    <div class="flex flex-wrap items-start gap-2">
+      <div>
+        <h2 class="text-lg font-semibold">{{ carriers[c.carrier] if c.carrier != 'other' else (c.carrier_name or 'Other carrier') }} claim</h2>
+        <p class="font-mono text-base mt-0.5">{% if row.tracking_url %}<a href="{{ row.tracking_url }}" target="_blank" rel="noopener noreferrer" class="text-emerald-800 underline font-semibold" data-tracking-link>{{ c.tracking_number }}</a>{% else %}<span class="font-semibold">{{ c.tracking_number }}</span>{% endif %}</p>
+      </div>
+      <span class="ml-auto rounded-full px-2.5 py-1 text-xs font-medium bg-slate-100" data-status="{{ c.status }}">{{ statuses[c.status] }}</span>
+      {% if can(me, 'support.claims') %}<a href="/support/claims/{{ c.id }}/edit" class="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 h-9 hover:bg-slate-50" data-edit-claim>{{ icon('pencil', 'w-4 h-4') }} Edit</a>{% endif %}
+    </div>
+    <dl class="mt-4 grid grid-cols-[9rem_minmax(0,1fr)] gap-x-3 gap-y-2">
+      <dt class="text-slate-500">Order</dt>
+      <dd>{{ platforms[c.platform] }}{% if c.order_id or row.order_url %} · <span class="font-mono">{% if row.order_url %}<a href="{{ row.order_url }}" target="_blank" rel="noopener noreferrer" class="text-emerald-800 underline" data-order-link>{{ c.order_id or 'Open order' }}</a>{% else %}{{ c.order_id }}{% endif %}</span>{% endif %}</dd>
+      <dt class="text-slate-500">SKU</dt><dd>{{ c.sku or '–' }}</dd>
+      <dt class="text-slate-500">Reason</dt><dd>{{ reasons[c.reason] }}</dd>
+      <dt class="text-slate-500">Date sent</dt><dd>{{ c.shipped_on|ukdate if c.shipped_on else '–' }}</dd>
+      <dt class="text-slate-500">Claim number</dt><dd class="font-mono">{{ c.claim_reference or '–' }}</dd>
+      <dt class="text-slate-500">Claimed on</dt><dd>{{ c.submitted_on|ukdate if c.submitted_on else '–' }}</dd>
+      <dt class="text-slate-500">Item value</dt><dd class="tabular-nums">{{ '£%.2f'|format(c.item_value) if c.item_value is not none else '–' }}</dd>
+      <dt class="text-slate-500">Claimed</dt><dd class="tabular-nums">{{ '£%.2f'|format(c.amount_claimed) if c.amount_claimed is not none else '–' }}</dd>
+      <dt class="text-slate-500">Paid</dt><dd class="tabular-nums">{{ '£%.2f'|format(c.amount_paid) if c.amount_paid is not none else '–' }}</dd>
+      <dt class="text-slate-500">Follow up on</dt><dd class="{{ 'text-red-700 font-medium' if row.follow_up_due }}">{{ c.follow_up_on|ukdate if c.follow_up_on else '–' }}{% if row.follow_up_due %} (due){% endif %}</dd>
+      <dt class="text-slate-500">Settled on</dt><dd>{{ c.resolved_on|ukdate if c.resolved_on else '–' }}</dd>
+      <dt class="text-slate-500">Notes</dt><dd class="whitespace-pre-line">{{ c.notes or '–' }}</dd>
+      <dt class="text-slate-500">Added</dt><dd>{{ c.created_at|ukdate if c.created_at else '' }}{% if c.created_by %} by {{ c.created_by.name or c.created_by.email }}{% endif %}</dd>
+    </dl>
+  </section>
+
+  <aside class="space-y-4">
+    {% if can(me, 'support.claims') %}
+    <form method="post" action="/support/claims/{{ c.id }}/status" class="rounded-xl bg-white border border-slate-200 p-4 text-sm space-y-2" data-claim-status-form>
+      <h3 class="font-semibold">Update</h3>
+      <label class="block"><span class="text-slate-600">Status</span>
+        <select name="status" class="mt-1 w-full rounded-lg border border-slate-300 px-3 bg-white">
+          {% for key, label in statuses.items() %}<option value="{{ key }}" {{ 'selected' if c.status == key }}>{{ label }}</option>{% endfor %}
+        </select></label>
+      <label class="block"><span class="text-slate-600">Note <span class="text-slate-400">(what happened: a call, an email, the carrier's answer)</span></span>
+        <textarea name="note" rows="3" maxlength="2000" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"></textarea></label>
+      <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-10 hover:bg-emerald-700">Save update</button>
+    </form>
+    {% endif %}
+    <section class="rounded-xl bg-white border border-slate-200 p-4 text-sm" data-claim-history>
+      <h3 class="font-semibold mb-2">History</h3>
+      <ol class="space-y-2">
+        {% for e in c.events %}
+        <li class="border-l-2 border-slate-200 pl-3">
+          <p class="text-xs text-slate-500">{{ e.at|ukdate if e.at else '' }}{% if e.user %} · {{ e.user.name or e.user.email }}{% endif %}</p>
+          {% if e.to_status %}<p>{% if e.from_status %}{{ statuses[e.from_status] }} → {% endif %}<span class="font-medium">{{ statuses[e.to_status] }}</span></p>{% endif %}
+          {% if e.note %}<p class="whitespace-pre-line text-slate-700">{{ e.note }}</p>{% endif %}
+        </li>
+        {% endfor %}
+      </ol>
+    </section>
+  </aside>
+</div>
+{% endblock %}

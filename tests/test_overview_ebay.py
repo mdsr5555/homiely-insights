@@ -88,7 +88,7 @@ def test_best_sellers_amazon_uk_amazon_france_and_ebay_in_one_card(logged_in, db
     assert "width: 100%" in ebay_part.split('data-best-item="MAT-6"')[1][:2000]  # the bar: units against the best seller's
     # One card, three columns on wider screens (Amazon UK, Amazon France, eBay), stacked on phones.
     grid = html.split("data-best-sellers")[1].split('data-best="amazon"')[0]
-    assert "grid md:grid-cols-3" in grid
+    assert "grid grid-cols-1 md:grid-cols-3" in grid
     assert card.index('data-best="amazon"') < card.index('data-best="amazon_fr"') < card.index('data-best="ebay"')
 
 

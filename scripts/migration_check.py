@@ -30,7 +30,7 @@ from sqlalchemy import inspect, select, text
 from app.config import get_settings
 from app.db import session_scope
 
-SCHEMAS = ("public", "hr")
+SCHEMAS = ("public", "hr", "support")
 # The counts people check by eye (table, optional condition, label).
 SUMMARY = (
     ("purchase_orders", "", "Orders"),

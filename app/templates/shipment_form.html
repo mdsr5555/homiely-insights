@@ -570,7 +570,7 @@
     const free = Array.from(select.options).find((o) => !usedDest.has(o.value));
     if (free) select.value = free.value;
     const legEta = leg.querySelector("[data-leg-eta]");
-    if (isoOf(dispatch.value)) legEta.value = plusDays(dispatch.value, 60);
+    if (isoOf(dispatch.value)) legEta.value = plusDays(dispatch.value, {{ DEFAULT_DELIVERY_DAYS }});
     wire(leg);
     leg.querySelector("[data-content-row]").remove();
     addContent(leg, true);
@@ -580,7 +580,7 @@
   form.addEventListener("input", refresh);
   form.addEventListener("change", refresh);
 
-  // Dates are DD/MM/YYYY. Each destination's ETA: dispatch + 60 days until you change it,
+  // Dates are DD/MM/YYYY. Each destination's ETA: dispatch + 45 days (the default) until you change it,
   // and never before dispatch (checked here and on the server).
   function isoOf(text) {
     const m = /^\s*(\d{1,2})\/(\d{1,2})\/(\d{4})\s*$/.exec(text || "");
@@ -605,7 +605,7 @@
   legsBox.addEventListener("input", (e) => { if (e.target.matches("[data-leg-eta]")) e.target.dataset.touched = "1"; checkEtas(); });
   dispatch.addEventListener("input", () => {
     if (isNew && isoOf(dispatch.value)) {
-      legsBox.querySelectorAll("[data-leg-eta]").forEach((input) => { if (!input.dataset.touched) input.value = plusDays(dispatch.value, 60); });
+      legsBox.querySelectorAll("[data-leg-eta]").forEach((input) => { if (!input.dataset.touched) input.value = plusDays(dispatch.value, {{ DEFAULT_DELIVERY_DAYS }}); });
     }
     checkEtas();
   });

@@ -27,7 +27,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import AgreementTerms, CompanyProfile, PurchaseOrder, PurchaseOrderLine, Supplier
-from app.services import ddp_terms, freight_terms, order_charges, supplier_countries
+from app.services import dates, ddp_terms, freight_terms, order_charges, supplier_countries
 from app.services.company import missing_labels
 from app.services.labels import gtin_for
 from app.services.logo import find_logo
@@ -533,8 +533,9 @@ def build(order: PurchaseOrder, company: CompanyProfile | None, terms: Terms) ->
         "place": place,
         "port": _join(order.port_of_loading, "China"),
         "forwarder": forwarder_text,
-        "within": f" within {order.domestic_delivery_days} business days of the goods being ready"
-                  if exw_free and order.domestic_delivery_days else "",
+        # No delivery time entered: the default (45 days) of the goods being ready.
+        "within": (f" within {order.domestic_delivery_days} business days of the goods being ready" if order.domestic_delivery_days
+                   else f" {dates.within_default('the goods being ready')}") if exw_free else "",
     }
     shipping = [fill(b, values) for b in terms.bullets(shipping_key(order))]
     if order.incoterm == "FOB":

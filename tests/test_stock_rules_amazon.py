@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 from sqlalchemy import func, select
 
+from app.config import get_settings
 from app.models import AmazonInboundShipment, InventorySnapshot, PurchaseOrder
 from app.services import amazon_inbound
 from app.services.amazon_inbound import (
@@ -196,14 +197,14 @@ def test_needing_attention_links_our_shipments_and_sorts_by_severity(logged_in, 
     assert [r.shipment.fba_id for r in rows] == ["FBA00000001", "FBA00000002", FBA_ID]  # red, then orange
     first = rows[2]
     assert first.linked_number == "SH-2026-001" and first.linked_url.startswith(f"/shipments/{uk}#leg-")
-    assert first.eta == date(2026, 10, 1) and first.seller_central_url == "https://sellercentral.amazon.co.uk/fba/sendtoamazon?wf=wf1"
-    assert rows[0].seller_central_url.endswith("/fba/inbound-queue/index.html")
+    assert first.eta == date(2026, 10, 1) and first.seller_central_url == f"https://sellercentral.amazon.co.uk/fba/inbound-shipment/summary/{first.shipment.fba_id}"
+    assert rows[0].seller_central_url.endswith(f"/fba/inbound-shipment/summary/{rows[0].shipment.fba_id}")
 
     tick(db, orange)
     html = logged_in.get("/").text
     panel = html.split('id="action-amazon"')[1].split("</section>")[0]
     for text in [FBA_ID, "Bags 1", "→ BHX4", "Overdue: the ETA was 01/10/2026", "SH-2026-001", "Units shipped 60 · received 0",
-                 "Missing tracking", "Not marked as shipped", 'href="https://sellercentral.amazon.co.uk/fba/sendtoamazon?wf=wf1"']:
+                 "Missing tracking", "Not marked as shipped", f'href="https://sellercentral.amazon.co.uk/fba/inbound-shipment/summary/{FBA_ID}"']:
         assert text in panel, text
     assert panel.index("FBA00000001") < panel.index("FBA00000002") < panel.index(FBA_ID)
     # Pills: red for missing tracking / not shipped, orange for overdue; the full text on tap.
@@ -247,6 +248,19 @@ def test_sync_caches_amazon_shipments_and_never_fails(db, monkeypatch):
     assert jobs.refresh_amazon_shipments() == 0  # logged; the last list is kept
     db.expire_all()
     assert db.get(AmazonInboundShipment, FBA_ID) is not None
+
+
+def test_sync_caches_a_shipment_under_its_destination_marketplace(db, monkeypatch):
+    """A plan filed under Amazon France can ship to a UK warehouse: it's cached under the UK."""
+    monkeypatch.setattr(get_settings(), "enabled_marketplaces", "UK,FR")
+
+    def fetch(marketplace):
+        return [FbaShipment(FBA_ID, "UK", "Bags", "BHX4", "SHIPPED", "spd", False)] if marketplace == "FR" else []
+
+    monkeypatch.setattr(amazon_inbound, "fetch_shipments", fetch)
+    assert jobs.refresh_amazon_shipments() == 1
+    db.expire_all()
+    assert db.get(AmazonInboundShipment, FBA_ID).marketplace == "UK"
 
 
 def test_fetch_uses_2024_03_20_and_falls_back_to_v0(monkeypatch):

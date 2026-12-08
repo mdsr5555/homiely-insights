@@ -192,32 +192,64 @@ def test_pnl_by_master_sku_with_costs_by_date(db, shop):
     assert oval.units == 15 and oval.revenue == D("180.00") and oval.referral == D("-18.00") and oval.fba == D("-25.00")
     assert oval.refunds == D("-12.00")
     assert oval.cogs == D("65")  # 10 × £4 before 15/09, 5 × £5 after
-    assert oval.net == D("180") - 18 - 25 - 12 - 65
+    # The account's £36 of Sponsored Products shared out by revenue (estimated until the Ads API).
+    assert oval.ads == D("-25.71") and oval.ads_estimated
+    assert oval.net == D("180") - 18 - 25 - 12 - 65 - D("25.71")
     rnd = rows[f"m{shop['round'].id}"]
     assert rnd.storage == D("-6.00") and rnd.other == D("9.00")  # reimbursement is income
     loose = rows[f"s{shop['loose'].id}"]
     assert not loose.mapped and loose.missing_cost and loose.missing_cost_units == 2
     assert report.missing_costs == [loose] and report.total.missing_cost  # never silently zero
     unallocated = rows[pnl.UNALLOCATED]
-    assert unallocated.other == D("-30.00") and unallocated.ads == D("-36.00")
-    assert report.total.revenue == D("252.00") and report.total.ads == D("-36.00")
+    assert unallocated.other == D("-30.00") and unallocated.ads == 0
+    assert report.total.revenue == D("252.00") and report.total.ads == D("-36.00") and report.ads_estimated
+    assert sum(r.ads for r in report.rows) == D("-36.00")  # to the cent
     assert "tax" not in {c for c, _, _ in report.breakdown[:-1]} and report.breakdown[-1][0] == "tax"
 
 
 def test_vat_toggle_applies_to_revenue_and_fees_alike(db, shop):
+    """As Amazon posts it (checked against real settlements): sales and refunds without VAT, the
+    VAT as its own Tax line (France: the same VAT withheld again); fees including VAT."""
     assert pnl.Filters(date(2026, 9, 1), date(2026, 9, 30)).vat == "incl"  # including VAT by default
+    d = date(2026, 9, 10)
+    sale = AmazonFinancialEvent(posted_at=datetime(2026, 9, 10, 10, tzinfo=UTC), posted_date=d, marketplace="UK",
+                                event_type="ShipmentEvent", category="tax", charge_type="Tax", seller_sku="AMZ-OVAL",
+                                sku_id=shop["a"].id, quantity=0, amount=D("24.00"), currency="GBP", fx_rate=D("1"), amount_gbp=D("24.00"))
+    refund = AmazonFinancialEvent(posted_at=datetime(2026, 9, 20, 10, tzinfo=UTC), posted_date=date(2026, 9, 20), marketplace="UK",
+                                  event_type="RefundEvent", category="tax", charge_type="Tax", seller_sku="AMZ-OVAL-2",
+                                  sku_id=shop["b"].id, quantity=0, amount=D("-2.40"), currency="GBP", fx_rate=D("1"), amount_gbp=D("-2.40"))
+    db.add_all([sale, refund])
+    db.commit()
     incl = pnl.build(db, filters(vat="incl")).total
     excl = pnl.build(db, filters(vat="excl")).total
-    assert excl.revenue == D("210.00") and excl.refunds == D("-10.00")  # ÷ 1.20
-    assert incl.referral == D("-18.00") and excl.referral == D("-15.00")  # fees too, ÷ 1.20
+    assert excl.revenue == D("252.00") and excl.refunds == D("-12.00")  # as posted: no VAT in them
+    assert incl.revenue == D("276.00") and incl.refunds == D("-14.40")  # + the Tax lines: what buyers paid
+    assert incl.units == excl.units == 21 and incl.refunded_units == 1  # Tax lines are never units
+    assert incl.referral == D("-18.00") and excl.referral == D("-15.00")  # fees are posted with VAT: ÷ 1.20
     assert excl.fba == D("-20.83") and excl.storage == D("-5.00")
     assert excl.other - incl.other == D("5.00")  # subscription £30 → £25; the £9 reimbursement unchanged
     assert excl.ads == incl.ads and excl.cogs == incl.cogs
     company = db.get(CompanyProfile, 1)
     company.vat_registered = False
     db.commit()
-    plain = pnl.build(db, filters(vat="excl")).total  # not registered: nothing to exclude
-    assert plain.revenue == incl.revenue and plain.referral == incl.referral
+    plain = pnl.build(db, filters(vat="excl")).total  # not registered: the VAT on fees is a cost, kept in
+    assert plain.referral == incl.referral
+
+
+def test_france_vat_withheld_by_amazon_cancels_out(db, shop):
+    d = date(2026, 9, 12)
+    db.add(AmazonFxRate(currency="EUR", date=d, rate_to_gbp=D("0.86")))
+    for charge, amount, category in (("Principal", "50.00", "sales"), ("Tax", "10.00", "tax"),
+                                     ("MarketplaceFacilitatorVAT-Principal", "-10.00", "tax"), ("Commission", "-9.00", "referral_fee")):
+        db.add(AmazonFinancialEvent(posted_at=datetime(2026, 9, 12, 10, tzinfo=UTC), posted_date=d, marketplace="FR",
+                                    event_type="ShipmentEvent", category=category, charge_type=charge, seller_sku="AMZ-OVAL",
+                                    sku_id=shop["a"].id, quantity=1 if charge == "Principal" else 0, amount=D(amount),
+                                    currency="EUR", fx_rate=D("0.86"), amount_gbp=D(amount) * D("0.86")))
+    db.commit()
+    incl = pnl.build(db, filters(marketplace="FR", vat="incl")).total
+    excl = pnl.build(db, filters(marketplace="FR", vat="excl")).total
+    assert incl.revenue == excl.revenue == D("50.00")  # Amazon keeps the VAT it collects: never ours
+    assert incl.referral == D("-9.00") and excl.referral == D("-7.50")  # UK VAT on fees, reclaimed
 
 
 def test_group_by_amazon_sku_and_sku_filter(db, shop):
@@ -228,15 +260,28 @@ def test_group_by_amazon_sku_and_sku_filter(db, shop):
     assert [r.key for r in just_a.rows] == [f"s{shop['a'].id}"] and just_a.total.revenue == D("120.00")
 
 
-def test_account_level_costs_are_one_line_in_the_totals_and_waterfall(db, shop):
+def test_account_level_costs_are_one_line_and_ads_are_shared_by_revenue(db, shop):
     report = pnl.build(db, filters())
     rows = {r.key: r for r in report.rows}
     account = rows[pnl.UNALLOCATED]
-    assert account.label == "Account-level costs" and account.fees + account.ads == D("-66.00")  # £30 + £36 ads
-    assert rows[f"m{shop['oval'].id}"].ads == 0  # never shared out across SKUs
+    assert account.label == "Account-level costs" and account.fees == D("-30.00") and account.ads == 0  # the subscription
+    # Ads: each SKU's share of the revenue (£252: oval £168 after the refund-free revenue £180…), estimated.
+    revenue = sum(r.revenue for r in report.rows if r.key != pnl.UNALLOCATED)
+    for r in report.rows:
+        if r.key != pnl.UNALLOCATED:
+            assert abs(r.ads - D("-36") * r.revenue / revenue) < D("0.02") and r.ads_estimated
     steps = dict(pnl.waterfall(report.total, pnl.account_level(report)))
-    assert steps["Account-level costs"] == D("-66.00")
+    assert steps["Account-level costs"] == D("-30.00") and steps["Ads"] == D("-36.00")
     assert sum(v for k, v in steps.items() if k != "Net profit") == steps["Net profit"] == report.total.net  # it adds up
+
+
+def test_roi_is_net_profit_over_cogs_and_ad_spend(db, shop):
+    report = pnl.build(db, filters())
+    oval = next(r for r in report.rows if r.key == f"m{shop['oval'].id}")
+    assert oval.roi == oval.net / (oval.cogs - oval.ads) * 100
+    loose = next(r for r in report.rows if r.key == f"s{shop['loose'].id}")
+    assert loose.cogs == 0 and loose.ads < 0 and loose.roi is not None  # ads are a cost too
+    assert pnl.Row("x", "x").roi is None  # no cost at all: "–"
 
 
 def test_estimates_for_orders_not_yet_posted(db, shop):
@@ -355,10 +400,11 @@ def test_navigation_order_and_reports_menu(logged_in, as_manager):
 
 
 def test_tabs_each_have_a_url_and_coming_soon(logged_in):
-    for slug in ("sales-traffic", "inventory-health", "lost-damaged", "advertising", "search-brand", "returns-quality",
-                 "listing-health"):
+    for slug in ("sales-traffic", "inventory-health", "lost-damaged", "search-brand", "returns-quality", "listing-health"):
         page = logged_in.get(f"/reports/amazon/{slug}")
         assert page.status_code == 200 and "data-coming-soon" in page.text and 'aria-current=page' in page.text
+    advertising = logged_in.get("/reports/amazon/advertising").text  # built: the Amazon Ads connection (tests/test_amazon_ads.py)
+    assert "data-ads-connection" in advertising and "data-coming-soon" not in advertising
     assert logged_in.get("/reports/amazon/nope").status_code == 404
     assert "Coming soon" in logged_in.get("/reports/ebay/overview").text and "Coming soon" in logged_in.get("/reports/tiktok").text
     assert logged_in.get("/reports/ebay", follow_redirects=False).headers["location"] == "/reports/ebay/monthly"
@@ -370,8 +416,10 @@ def test_dashboard_filters_table_and_banners(logged_in, db, shop):
     page = logged_in.get(f"/reports/amazon/profit-loss?{q}").text
     assert "data-kpis" in page and "data-pnl-table" in page and "data-fee-breakdown" in page and "data-reconciliation" in page
     assert "AMZ-LOOSE" in page and "data-no-cost" in page and "data-missing-costs" in page
-    assert "OVAL" in page and "data-account-level" in page and "Account-level costs: −£66.00" in page and "£252.00" in page
-    assert "pnl-waterfall" in page and "pnl-trend" in page and "data-how" in page
+    assert "OVAL" in page and "data-account-level" in page and "£252.00" in page
+    # The account-level costs (the ads are shared out over the SKUs by revenue): −£30 as posted, −£25 without UK VAT.
+    assert 'Account-level costs: <span data-i="−£30.00" data-e="−£25.00">−£30.00</span>' in page
+    assert "pnl-trend" in page and "data-how" in page and "pnl-waterfall" not in page  # the waterfall chart is gone
     # One SKU chosen.
     one = logged_in.get(f"/reports/amazon/profit-loss?{q}&sku=m{shop['round'].id}").text
     table = one.split("data-pnl-table")[1].split("</tbody>")[0]
@@ -547,3 +595,163 @@ def test_only_super_admins_enter_storage_costs(logged_in, as_manager, as_admin, 
     # Admins see the Amazon reports read-only.
     assert as_admin.post("/reports/storage-costs", data={"storage_2026-09": "10"}, follow_redirects=False).status_code == 403
     assert logged_in.post("/reports/storage-costs", data={"storage_2026-09": "10"}, follow_redirects=False).status_code == 303
+
+
+# ---------------------------------------------------------------- the page: VAT switch, table, charts, cost pop-up
+
+
+def test_pnl_page_has_the_vat_switch_both_modes_and_column_help(logged_in, db, shop):
+    q = "period=custom&start=01/09/2026&end=30/09/2026"
+    page = logged_in.get(f"/reports/amazon/profit-loss?{q}&vat=excl").text
+    assert "data-vat-toggle" in page and 'value="excl" class="peer sr-only" checked' in page
+    # Both modes are on the page, the one asked for shown: the switch needs no reload.
+    assert 'data-kpis data-only="incl" hidden' in page and 'data-kpis data-only="excl" >' in page.replace('data-only="excl"  >', 'data-only="excl" >')
+    assert page.count('data-fee-breakdown data-only=') == 2 and "data-i=" in page and "data-e=" in page
+    # The 9 KPI cards, each with an ⓘ; every column heading with an ⓘ.
+    kpis = page.split('data-only="excl"')[1].split("</section>")[0]
+    for label in ("Revenue", "Units sold", "Amazon fees", "Refunds", "Ad spend", "COGS", "Net profit", "Margin %", "ROI %"):
+        assert f'data-kpi="{label}"' in kpis and f'aria-label="About {label}"' in kpis, label
+    head = page.split("data-pnl-table")[1].split("</thead>")[0]
+    for text in ("Product", "Group", "Units", "Revenue", "Referral", "FBA", "Storage", "Other fees", "Refunds", "Ads", "Unit cost",
+                 "COGS", "Net profit", "Margin", "ROI", "Per unit"):
+        assert f'aria-label="About {text}"' in head, text
+    for key in ("label", "group", "units", "revenue", "net", "roi"):
+        assert f'data-sort="{key}"' in head, key
+    for value in ("group-asc", "group-desc", "label-asc", "label-desc", "revenue-desc", "revenue-asc", "units-desc", "units-asc",
+                  "net-desc", "net-asc", "roi-desc", "roi-asc"):
+        assert f'<option value="{value}"' in page, value
+    # Own scroll box, sticky header and product column, slim summary, pages; charts loaded separately.
+    assert "data-report-scroll" in page and "[&>th]:sticky" in page and "sticky left-0" in page
+    assert "data-summary" in page and "data-pager" in page and 'data-src="/reports/amazon/profit-loss/charts.json?' in page
+    assert "data-cost-dialog" in page and f'data-cost-open="{shop["oval"].id}"' in page
+    assert "Breakdown by type" in page and 'data-vat-note="fees"' in page and "VAT:" in page
+
+
+def test_pnl_charts_load_separately_in_both_vat_modes(logged_in, db, shop):
+    data = logged_in.get("/reports/amazon/profit-loss/charts.json?period=custom&start=01/09/2026&end=30/09/2026").json()
+    report = pnl.build(db, filters())
+    assert set(data) >= {"incl", "excl", "symbol"} and data["symbol"] == "£"
+    for mode in ("incl", "excl"):
+        waterfall = data[mode]["waterfall"]
+        assert waterfall[0][0] == "Revenue" and waterfall[-1][0] == "Net profit"
+        assert abs(sum(v for _, v in waterfall[1:-1]) + waterfall[0][1] - waterfall[-1][1]) < 0.01  # it adds up
+        assert data[mode]["trend"] and data[mode]["unit"]
+    assert data["incl"]["waterfall"][0][1] == float(report.total.revenue)
+    assert data["excl"]["waterfall"][1][1] > data["incl"]["waterfall"][1][1]  # the VAT taken out of the fees
+
+
+def test_pnl_cost_popup_saves_a_cost_from_the_periods_start(logged_in, as_admin, db, shop):
+    oval = shop["oval"]
+    before = pnl.cached(db, filters())["excl"]
+    form = {"variant_id": oval.id, "start": "01/09/2026", "vat": "excl", "value": "6.00"}
+    assert as_admin.post("/reports/amazon/profit-loss/cost", data=form).status_code == 403  # super admins only
+    bad = logged_in.post("/reports/amazon/profit-loss/cost", data=form | {"value": "lots"})
+    assert bad.status_code == 400 and "number" in bad.json()["error"]
+    saved = logged_in.post("/reports/amazon/profit-loss/cost", data=form)
+    assert saved.status_code == 200 and saved.json()["ex"] == "6.00" and saved.json()["from"] == "01/09/2026"
+    db.expire_all()
+    cost = db.scalar(select(ProductCost).where(ProductCost.variant_id == oval.id, ProductCost.effective_from == date(2026, 9, 1)))
+    assert cost.unit_cost_gbp == D("6") and "Typed on Profit & Loss" in cost.notes
+    after = pnl.cached(db, filters())["excl"]  # the cache was cleared: the new cost counts
+    row = next(r for r in after.rows if r.key == f"m{oval.id}")
+    assert after is not before and row.cogs == D("6") * 10 + D("5") * 5  # from 01/09, until the £5 from 15/09
+    # A landed cost that isn't the product's: refused.
+    wrong = logged_in.post("/reports/amazon/profit-loss/cost", data={"variant_id": oval.id, "start": "01/09/2026", "entry": "landed:nope"})
+    assert wrong.status_code == 400
+
+
+def test_pnl_reports_are_cached_until_the_data_changes(db, shop):
+    pnl.clear_cache()
+    first = pnl.cached(db, filters())
+    assert pnl.cached(db, filters()) is first and set(first) == {"incl", "excl"}
+    db.add(ProductCost(variant_id=shop["round"].id, unit_cost_gbp=D("9"), effective_from=date(2026, 9, 20)))
+    db.commit()
+    assert pnl.cached(db, filters()) is not first
+    assert pnl.cached(db, filters(), now=10 ** 9) is not first  # and it never outlives CACHE_SECONDS
+
+
+def test_a_settlement_adds_up_to_its_payout_in_both_vat_modes(db, shop):
+    """Like the real Amazon UK settlement checked on dev: the sales without VAT, their Tax line,
+    fees including VAT; both modes add up to the payout, with the VAT as its own lines."""
+    start, end = datetime(2026, 10, 1, tzinfo=UTC), datetime(2026, 10, 15, tzinfo=UTC)
+    when, d = datetime(2026, 10, 5, 10, tzinfo=UTC), date(2026, 10, 5)
+    for event_type, category, charge, amount in (("ShipmentEvent", "sales", "Principal", "100.00"), ("ShipmentEvent", "tax", "Tax", "20.00"),
+                                                 ("ShipmentEvent", "referral_fee", "Commission", "-18.00"),
+                                                 ("RefundEvent", "refund", "Principal", "-10.00"), ("RefundEvent", "tax", "Tax", "-2.00")):
+        db.add(AmazonFinancialEvent(posted_at=when, posted_date=d, marketplace="UK", event_type=event_type, category=category,
+                                    charge_type=charge, seller_sku="AMZ-OVAL", sku_id=shop["a"].id, quantity=0, amount=D(amount),
+                                    currency="GBP", fx_rate=D("1"), amount_gbp=D(amount)))
+    settlement = AmazonSettlement(settlement_id="900", marketplace="UK", currency="GBP", total_amount=D("90.00"), start_at=start, end_at=end)
+    db.add(settlement)
+    db.commit()
+    modes = pnl.settlement_modes(db, settlement)
+    incl, excl = dict(modes["incl"].lines), dict(modes["excl"].lines)
+    assert modes["incl"].matched and modes["excl"].matched and modes["incl"].total == modes["excl"].total == D("90.00")
+    assert incl["Revenue including VAT (sales, shipping, gift wrap, promotions)"] == D("120.00")
+    assert incl["Refunds including VAT"] == D("-12.00") and incl["Amazon fees"] == D("-18.00")
+    assert excl["Revenue excluding VAT (as Amazon posts it)"] == D("100.00") and excl["VAT on sales (Tax lines)"] == D("20.00")
+    assert excl["Refunds excluding VAT"] == D("-10.00") and excl["VAT on refunds"] == D("-2.00")
+    assert excl["Amazon fees excluding VAT"] == D("-15.00") and excl["VAT on fees"] == D("-3.00")
+
+
+def settlement_text(settlement_id, currency, total, names, transaction="Order"):
+    rows = [["settlement-id", "settlement-start-date", "settlement-end-date", "deposit-date", "total-amount", "currency",
+             "transaction-type", "order-id", "amount-type", "amount-description", "amount", "posted-date", "sku", "marketplace-name"],
+            [settlement_id, "20.10.2026 00:00:00 UTC", "17.11.2026 00:00:00 UTC", "19.11.2026 00:00:00 UTC", total, currency,
+             "", "", "", "", "", "", "", ""]]
+    rows += [[settlement_id, "", "", "", "", "", transaction, "403-1", "ItemFees", "FBAStorageFee", "-0,44", "01.11.2026", "", name]
+             for name in names]
+    return "\n".join("\t".join(r) for r in rows)
+
+
+def test_a_settlement_belongs_to_the_marketplace_its_lines_name_not_its_currency(db):
+    """Seen on dev: euro settlements of a few cents for another Amazon marketplace were taken for
+    Amazon France's (by their currency) and shown as its latest payout."""
+    assert af.settlement_marketplace("Amazon.fr", "EUR") == "FR" and af.settlement_marketplace("Amazon.co.uk", "GBP") == "UK"
+    assert af.settlement_marketplace("Amazon.de", "EUR") == "DE" and af.settlement_marketplace("Amazon.com.be", "EUR") == "BE"
+    assert af.settlement_marketplace(None, "EUR") == "FR"  # no line names one: its currency, as before
+    germany = af.parse_settlement(settlement_text("701", "EUR", "-0,53", ["Amazon.de", "Amazon.de", "Amazon.fr"], "other-transaction"))
+    assert germany.marketplace_name == "Amazon.de"
+    finance_jobs.store_settlement(db, "R701", germany)
+    finance_jobs.store_settlement(db, "R702", af.parse_settlement(settlement_text("702", "EUR", "208,41", ["Amazon.fr"])))
+    finance_jobs.store_settlement(db, "R703", af.parse_settlement(settlement_text("703", "EUR", "-1,58", [""], "other-transaction")))
+    db.commit()
+    by_id = {s.settlement_id: s.marketplace for s in db.scalars(select(AmazonSettlement))}
+    assert by_id == {"701": "DE", "702": "FR", "703": "FR"}
+    # France's latest settlement for the checks: the one with orders in it, before a fees-only one.
+    latest = pnl.last_settlements(db, "FR", 2, now=datetime(2026, 12, 7, tzinfo=UTC))
+    assert [s.settlement_id for s in latest] == ["702", "703"]
+
+
+def test_the_cost_popup_lists_the_accounts_own_destinations_each_tagged(db, monkeypatch):
+    """Amazon UK: the last 5 landed costs of stock sent to Private UK or Amazon UK; Amazon France:
+    Amazon FR's only."""
+    from app.routes import reports as routes
+    from app.services import ebay_reports
+    entries = [ebay_reports.CostEntry(f"landed:{n}", date(2026, 9, n), D(n), D(n) * D("1.2"), f"source {n}", destination=where)
+               for n, where in enumerate(["private_uk", "amazon_uk", "amazon_fr", "private_uk", "amazon_uk", "amazon_fr", "amazon_uk",
+                                          "private_uk"], start=1)]
+    monkeypatch.setattr(ebay_reports, "all_landed_entries", lambda db: {7: entries})
+    uk = routes.cost_prices(db, {7}, "UK")[7]
+    assert [p["key"] for p in uk] == ["landed:8", "landed:7", "landed:5", "landed:4", "landed:2"]  # newest first, no FR
+    assert {p["where"] for p in uk} == {"Private UK", "Amazon UK"} and uk[0]["destination"] == "private_uk"
+    fr = routes.cost_prices(db, {7}, "FR")[7]
+    assert [p["key"] for p in fr] == ["landed:6", "landed:3"] and {p["where"] for p in fr} == {"Amazon FR"}
+
+
+def test_payouts_panel_any_settlement_or_the_current_period(logged_in, db, shop):
+    q = "period=custom&start=01/09/2026&end=30/09/2026"
+    for sid, start, end, total in (("801", datetime(2026, 9, 1, tzinfo=UTC), datetime(2026, 9, 15, tzinfo=UTC), "95.00"),
+                                   ("802", datetime(2026, 9, 15, tzinfo=UTC), datetime(2026, 9, 29, tzinfo=UTC), "40.00")):
+        db.add(AmazonSettlement(settlement_id=sid, marketplace="UK", currency="GBP", total_amount=D(total), start_at=start, end_at=end))
+    db.commit()
+    page = logged_in.get(f"/reports/amazon/profit-loss?{q}").text
+    panel = page.split("data-settlement-modes")[1].split("</section>")[0]
+    assert '<option value="current"' in panel and '<option value="802" selected' in panel and '<option value="801"' in panel
+    older = logged_in.get(f"/reports/amazon/profit-loss?{q}&settlement=801").text.split("data-settlement-modes")[1]
+    assert '<option value="801" selected' in older and "95.00" in older
+    now = logged_in.get(f"/reports/amazon/profit-loss?{q}&settlement=current").text.split("data-settlement-modes")[1]
+    assert '<option value="current" selected' in now and "Not paid out yet" in now
+    assert "data-no-money-lines" in now  # nothing posted since 29/09 here: said so, not just 0.00
+    start, _, currency = pnl.current_period(db, "UK")
+    assert start == datetime(2026, 9, 29, tzinfo=UTC) and currency == "GBP"

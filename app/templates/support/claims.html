@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import info %}
+{% block title %}Carrier claims · Homiely Insights{% endblock %}
+{% set status_class = {'not_started': 'bg-slate-100 text-slate-700', 'submitted': 'bg-sky-50 text-sky-800', 'waiting': 'bg-amber-50 text-amber-800',
+                        'info_requested': 'bg-orange-50 text-orange-800', 'approved': 'bg-emerald-50 text-emerald-800',
+                        'paid': 'bg-emerald-100 text-emerald-900', 'rejected': 'bg-red-50 text-red-800'} %}
+{% block content %}
+<div class="flex items-center justify-between gap-2 mb-4">
+  <h1 class="text-2xl font-semibold">Carrier claims</h1>
+  {% call info("About Carrier claims") %}Every claim we make with a carrier for a lost, damaged or late parcel, from any platform: its tracking number, the order it belongs to, the carrier's claim number, the money claimed and paid, and a history of each change. Set a follow-up date and the claim moves to the top (and shows in "Follow up due") when that day comes. Only references are kept here: never a buyer's name, address or message.{% endcall %}
+</div>
+
+<nav aria-label="Carriers" class="flex flex-wrap gap-1.5 mb-3" data-carrier-tabs>
+  {% for key, label in carriers.items() %}
+  {% set c = counts[key] %}
+  <a href="/support/claims?carrier={{ key }}" data-carrier="{{ key }}" {{ 'aria-current=page' if key == carrier }}
+     class="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium border {{ 'bg-emerald-600 border-emerald-600 text-white' if key == carrier else 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50' }}">
+    {{ label }}
+    {% if c.open %}<span class="rounded-full px-1.5 text-xs {{ 'bg-white/20' if key == carrier else 'bg-slate-100 text-slate-600' }}" title="Open claims">{{ c.open }}</span>{% endif %}
+    {% if c.follow_up %}<span class="rounded-full px-1.5 text-xs bg-red-100 text-red-800" title="Follow-up due">{{ c.follow_up }} due</span>{% endif %}
+  </a>
+  {% endfor %}
+</nav>
+
+<div class="flex flex-wrap items-center gap-2 mb-3">
+  <div class="flex flex-wrap gap-1 text-sm" data-claim-views>
+    {% for key, label in views.items() %}
+    <a href="/support/claims?carrier={{ carrier }}&view={{ key }}" class="rounded-full px-3 py-1 border {{ 'bg-slate-800 border-slate-800 text-white' if key == view else 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50' }}">{{ label }}</a>
+    {% endfor %}
+  </div>
+  <form method="get" action="/support/claims" class="flex items-center gap-1.5 ml-auto">
+    <input type="hidden" name="carrier" value="{{ carrier }}"><input type="hidden" name="view" value="{{ view }}">
+    <input name="q" value="{{ q }}" maxlength="100" placeholder="Tracking, order, claim no. or SKU" class="w-56 rounded-lg border border-slate-300 px-3 text-sm bg-white">
+    <button class="rounded-lg border border-slate-300 bg-white px-3 text-sm h-10 hover:bg-slate-50">Search</button>
+  </form>
+  {% if can(me, 'support.claims') %}
+  <a href="/support/claims/new?carrier={{ carrier }}" data-new-claim class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 text-white font-medium px-4 h-10 text-sm hover:bg-emerald-700">{{ icon('plus', 'w-4 h-4') }} New {{ carriers[carrier] if carrier != 'other' else '' }} claim</a>
+  {% endif %}
+</div>
+
+{% if rows %}
+<div class="rounded-xl bg-white border border-slate-200 overflow-x-auto">
+<table class="w-full text-sm" data-claims>
+  <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+    <tr><th class="px-3 py-2">Tracking</th><th class="px-3 py-2">Order</th><th class="px-3 py-2">Reason</th><th class="px-3 py-2">Status</th>
+        <th class="px-3 py-2">Claim no.</th><th class="px-3 py-2 text-right">Claimed</th><th class="px-3 py-2 text-right">Paid</th>
+        <th class="px-3 py-2">Claimed on</th><th class="px-3 py-2">Follow up</th><th class="px-3 py-2"></th></tr>
+  </thead>
+  <tbody class="divide-y divide-slate-100">
+  {% for r in rows %}{% set c = r.claim %}
+  <tr data-claim="{{ c.id }}" class="{{ 'bg-red-50/40' if r.follow_up_due }}">
+    <td class="px-3 py-2 font-mono text-xs whitespace-nowrap">{% if r.tracking_url %}<a href="{{ r.tracking_url }}" target="_blank" rel="noopener noreferrer" class="text-emerald-800 underline font-semibold" data-tracking-link>{{ c.tracking_number }}</a>{% else %}<span class="font-semibold">{{ c.tracking_number }}</span>{% endif %}{% if c.carrier == 'other' and c.carrier_name %}<span class="block font-sans text-slate-500">{{ c.carrier_name }}</span>{% endif %}</td>
+    <td class="px-3 py-2"><span class="text-xs text-slate-500">{{ platforms[c.platform] }}</span>
+      {% if c.order_id or r.order_url %}<span class="block font-mono text-xs whitespace-nowrap">{% if r.order_url %}<a href="{{ r.order_url }}" target="_blank" rel="noopener noreferrer" class="text-emerald-800 underline" data-order-link>{{ c.order_id or 'Open order' }}</a>{% else %}{{ c.order_id }}{% endif %}</span>{% endif %}
+      {% if c.sku %}<span class="block text-xs text-slate-500 whitespace-nowrap">{{ c.sku }}</span>{% endif %}</td>
+    <td class="px-3 py-2">{{ reasons[c.reason] }}</td>
+    <td class="px-3 py-2"><span class="rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap {{ status_class[c.status] }}" data-status="{{ c.status }}">{{ statuses[c.status] }}</span></td>
+    <td class="px-3 py-2 font-mono text-xs whitespace-nowrap">{{ c.claim_reference or '–' }}</td>
+    <td class="px-3 py-2 text-right tabular-nums">{{ '£%.2f'|format(c.amount_claimed) if c.amount_claimed is not none else '–' }}</td>
+    <td class="px-3 py-2 text-right tabular-nums">{{ '£%.2f'|format(c.amount_paid) if c.amount_paid is not none else '–' }}</td>
+    <td class="px-3 py-2 whitespace-nowrap">{{ c.submitted_on|ukdate if c.submitted_on else '–' }}</td>
+    <td class="px-3 py-2 whitespace-nowrap {{ 'text-red-700 font-medium' if r.follow_up_due }}" {{ 'data-follow-up-due' if r.follow_up_due }}>{{ c.follow_up_on|ukdate if c.follow_up_on else '–' }}</td>
+    <td class="px-3 py-2 text-right"><a href="/support/claims/{{ c.id }}" class="text-emerald-800 underline whitespace-nowrap">Open</a></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p class="rounded-xl bg-white border border-slate-200 p-6 text-sm text-slate-500" data-no-claims>No {{ views[view]|lower if view != 'all' else '' }} {{ carriers[carrier] }} claims{% if q %} matching "{{ q }}"{% endif %}.</p>
+{% endif %}
+{% endblock %}

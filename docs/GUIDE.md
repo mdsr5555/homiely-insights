@@ -803,8 +803,8 @@ can be tagged later the same way.
 **Reports** is a dropdown: **Amazon reports**, **eBay reports** and **TikTok Shop reports**
 (the last says "Coming soon"; eBay reports: below). Amazon reports has eight tabs, each with its own address:
 Profit & Loss, Sales & Traffic, Inventory Health, Lost & Damaged, Advertising, Search & Brand,
-Returns & Quality and Listing Health. Only **Profit & Loss** is built; the others say what
-they'll show. Other roles don't see Reports at all.
+Returns & Quality and Listing Health. **Profit & Loss** and **Advertising** are built; the others
+say what they'll show. Other roles don't see Reports at all.
 
 **Profit & Loss** works from the money Amazon actually posts (the Finances API), by the day it
 was posted, for **one account at a time, in its own currency**: Amazon UK in £, Amazon France in
@@ -817,16 +817,23 @@ of that day.
   inventory, inbound placement, low-inventory, removal/disposal, subscription and other fees,
   with **reimbursements** counted as income.
 - **Refunds** = money returned to customers (the referral fee Amazon gives back is in fees).
-- **Ads** = Sponsored Products charges, excluding the VAT on them.
+- **Ads** = Sponsored Products charges (with their VAT when including VAT and VAT was charged).
+  Amazon posts them for the whole account, so until Amazon Ads is connected they're **shared
+  over the SKUs by revenue** and marked **est.** (estimated); once connected, each SKU's own spend.
 - **Storage** = Amazon's storage and aged-inventory fees **plus the storage costs you enter
   yourselves**: under the table, **Storage costs entered by hand** has a box per month (GBP).
   Each month's amount is spread over its days (half a month shows half) and sits in the Amazon
   UK account's **Account-level costs**.
   Admins and super admins can enter them; a blank or 0 removes a month.
-- **COGS** = units sold × the product cost valid on the sale day (see Product costs). We don't
+- **COGS** = units sold × the product cost valid on the sale day. In order: a cost set on
+  Reports → Product costs (or from the cost pop-up) always wins; else the **landed cost from
+  Products → Product cost of stock that had arrived by the sale's day** (the marketplace's own
+  Amazon destination first, then any); else the product's **Missing product costs** one (e.g.
+  bundles); else the product's first landed cost (stock that arrived after the sale). We don't
   resell returned units, so a **return never reduces COGS**: the returned unit's cost stays in
   COGS and only the refund shows.
-- **Net profit** = revenue − fees − refunds − ads − storage − COGS; also margin %, ROI % and
+- **Net profit** = revenue − fees − refunds − ads − storage − COGS; also margin % (net profit ÷
+  revenue), **ROI % = net profit ÷ (COGS + ad spend)** ("–" only when there's no cost at all) and
   profit per unit.
 
 Filters are kept in the address, so a view can be bookmarked:
@@ -837,19 +844,43 @@ Filters are kept in the address, so a view can be bookmarked:
 | **Period** | last 7/30 days, this or last month, last 3/6/12 months, year to date, or custom DD/MM/YYYY | last 30 days |
 | **SKUs** | all, or chosen from a searchable list with pictures | all |
 | **Compare with previous period** | on or off; always the same number of days, immediately before | on |
-| **VAT** | including (as Amazon posts it) or excluding; applied alike to revenue, refunds and Amazon's fees, at the account's VAT rate (not to reimbursements) | including |
+
+**Including VAT / Excluding VAT** is a switch above the KPI cards: it changes every figure on
+the page at once (cards, table, summary, charts, breakdown, reconciliation) without reloading,
+and the address remembers it (exports follow it). How each kind of money is treated is below,
+in "VAT in Amazon Profit & Loss".
 
 **Account-level costs** (subscription, storage without SKU detail, the storage costs entered by
-hand, other costs not tied to a SKU) are one line in the table, the totals and the waterfall.
+hand, other costs not tied to a SKU) are one line in the table and the totals.
 They're never shared out across SKUs.
 
 The page shows:
-- KPI cards with the change;
-- a waterfall (revenue → net profit);
-- a revenue and profit trend;
-- a sortable, searchable table by master SKU, with totals;
-- a breakdown by fee type;
+- nine large KPI cards (revenue, units, Amazon fees, refunds, ad spend, COGS, net profit, margin,
+  ROI), each with an ⓘ and the change;
+- a revenue and profit trend across the page's width, loaded just after the page (so the page
+  never waits for it), axes from 0, redrawn when the VAT switch changes (the revenue → net profit
+  waterfall was removed);
+- the table by master product: the page uses the whole screen width on this tab; the table and scrolls inside its own box, its header
+  row and product column stay put, every heading has an ⓘ. **Live search** (SKU, name or
+  product group), **sorting** by product group, name, revenue, units, profit or ROI both ways
+  (click a heading, or the Sort list), 50 products a page, and slim summary boxes above it for
+  the products matching the search (all pages): products, units, revenue, net profit, margin, ROI.
+  Account-level costs and the total are at the bottom;
+- **Unit cost**: click it for the product's last 5 landed costs (Products → Product cost), in
+  the VAT mode shown, newest first, each with a small tag for where that stock went. Amazon UK
+  shows stock sent to **Private UK** or **Amazon UK**; Amazon France shows **Amazon FR** only. Super admins can choose one or type one: it's saved in Reports → Product
+  costs from the period's first day (a typed amount including VAT is stored without the VAT
+  of the product's latest order);
+- a breakdown by type: open a line for how its VAT is treated and its charge types;
+- the settlement reconciliation, and **One payout**: choose any of the last 26 settlements of the
+  account (dates, amount paid) or the **current period** (from the last settlement's end until
+  now, "Not paid out yet"), shown in both VAT modes. When we hold no money lines for those dates
+  (dev before its finances are synced, for example) it says so instead of showing only 0.00;
 - CSV or Excel exports of what's on screen.
+
+The figures for each filter combination are kept for 10 minutes, or until the data changes (new
+money, a cost saved, a shipment arriving…), so moving around the page and back is instant; a
+year of data builds in a couple of seconds.
 
 Click a SKU for its own breakdown, trend and the costs used.
 
@@ -859,7 +890,9 @@ Click a SKU for its own breakdown, trend and the costs used.
   price and the Product Fees API, and marked **est.** until the real figures arrive.
 - **Reconciliation**: for each settlement (Amazon's payout), the payout against every money
   line we hold for the same dates and currency (including VAT and taxes) plus reserve movements.
-  **✓ Matched** means within 5p/5c; otherwise the difference is shown. For a closer look, by
+  **✓ Matched** means within 5p/5c; otherwise the difference is shown. A settlement belongs to the
+  account its lines name (Amazon.co.uk, Amazon.fr; a euro settlement for Amazon.de is not France's),
+  and the checks use the latest settlements that have orders in them. For a closer look, by
   sales, refunds, fees, advertising, VAT, reserve and payout, with the timing differences
   explained:
   - `docker compose exec web python -m scripts.pnl_reconcile` (the last two Amazon UK
@@ -875,6 +908,99 @@ SKUs under Products → Amazon products.
 
 The VAT settings (VAT-registered, UK and FR rates, both 20% by default) are in **Settings →
 Company profile**.
+
+#### VAT in Amazon Profit & Loss
+
+**Including VAT** shows the money as it flows (what buyers paid, the fees and ads as charged).
+**Excluding VAT** takes out the VAT that is paid over or reclaimed, by each marketplace's rules.
+Each line of the page's Breakdown repeats the rule for its kind of money.
+
+| Money | Amazon UK (UK-established seller) | Amazon France |
+|---|---|---|
+| **Sales, shipping, gift wrap, promotions** | Amazon posts them **without VAT**, with the UK VAT as its own **Tax** line (its VAT Calculation Service [3][4]). **We** pay that VAT to HMRC in our VAT return: Amazon is only the deemed supplier for sellers established outside the UK [1][2]. Including VAT adds the Tax line back (what buyers paid); excluding VAT leaves it out. | Posted **without VAT**, with the French VAT as a Tax line, and the same VAT taken back as *MarketplaceFacilitator* VAT withheld: for a seller established outside the EU with stock in France, **Amazon is the deemed supplier** and pays it to the French tax office [4][5][6]. The two cancel, so revenue is the price without VAT in both modes. |
+| **Refunds** | The same: posted without VAT, with the VAT refunded as its own line. | The same (the VAT refunded and the VAT Amazon gives back cancel). |
+| **Amazon's fees** (referral, FBA, storage, the rest) | Posted **including** UK VAT [7]; we reclaim it in our return. Excluding: ÷ 1.20. Not VAT-registered: kept in, it's a cost. | Since August 2024 Amazon invoices a UK-established seller's fees for every marketplace from its UK branch (Amazon EU Sàrl, UK Branch) with UK VAT [8][9]: ÷ 1.20. |
+| **Ads** (Sponsored Products) | Posted excluding VAT, with the VAT as its own line [4]: including VAT adds it back. | Reverse charge: no VAT on them, the same in both modes [9]. |
+| **Reimbursements** | Compensation, outside the scope of VAT [10]: the same in both modes. | The same. |
+| **VAT withheld, other taxes** | Never profit (paid over or reclaimed). | Never profit. |
+
+How it's checked against Amazon's own payouts (read-only, on the server):
+- `docker compose exec -T web python -m scripts.pnl_reconcile` (Amazon UK) and
+  `docker compose exec -T web python -m scripts.pnl_reconcile FR 1` (France).
+- For each settlement: Amazon's figures against ours, then the settlement **including VAT and
+  excluding VAT** (the VAT as its own lines, so both add up to the same payout), then what the
+  money says about VAT: whether orders carry a separate Tax line, the VAT withheld by Amazon, the
+  referral fee as a % of the price (about 15%: fees posted without VAT; about 18%: with 20% VAT)
+  and the VAT on ads.
+
+Sources:
+1. Value Added Tax Act 1994, section 5A (deemed supplier): https://www.legislation.gov.uk/ukpga/1994/23/section/5A
+2. HMRC, VAT when selling through an online marketplace: https://www.gov.uk/guidance/charging-vat-when-using-an-online-marketplace-to-sell-goods-to-customers-in-the-uk
+3. Amazon SP-API, VAT Calculation Service guide: https://developer-docs.amazon.com/sp-api/docs/vat-calculation-service-guide
+4. Amazon SP-API, Finances API v0 model (ItemTaxWithheldList, TaxCollectionModel MarketplaceFacilitator, ProductAdsPaymentEvent baseValue / taxValue / transactionValue): https://developer-docs.amazon.com/sp-api/docs/finances-api-v0-model and https://raw.githubusercontent.com/amzn/selling-partner-api-models/main/models/finances-api-model/financesV0.json
+5. French tax administration (BOFiP), deemed supplier for marketplaces: https://bofip.impots.gouv.fr/bofip/13160-PGP.html
+6. Irish Revenue's explanation of the EU deemed-supplier rules (the same EU directive): https://www.revenue.ie
+7. A2X, VAT on Amazon fees: https://www.a2xaccounting.com/resources/vat-guide
+8. Seller Central Europe forum, Amazon's August 2024 notice on fees invoiced by its UK branch: https://sellercentral-europe.amazon.com/seller-forums (thread cd546ed0…)
+9. A2X, Amazon marketplace facilitator tax: https://support.a2xaccounting.com/en/articles/4817188
+10. Reimbursements outside the scope of VAT (compensation, no supply), as explained by Link My Books and Zmartly.
+
+#### Amazon Ads (Amazon reports → Advertising)
+
+The Advertising tab connects the **Amazon Ads API** (Europe) and shows, for Amazon UK or Amazon
+France and a period:
+- spend, ad sales, ACoS, ROAS, orders, units, impressions, clicks, CTR and CPC (each with an ⓘ);
+- tables by ad type (Sponsored Products, Brands, Display), Sponsored Products by SKU, and
+  Sponsored Brands / Display by campaign.
+
+The figures are in the profile's currency, excluding VAT, with sales within 7 days of a click as
+Amazon attributes them.
+
+Until it's connected the tab says **Not connected**, and Profit & Loss shares the account's ad
+charges over the SKUs by revenue (marked *estimated*). Once connected, and loaded back to the
+start of the period shown, Profit & Loss uses each SKU's own Sponsored Products spend. Sponsored
+Brands and Display are account-level ads. Including VAT adds UK VAT to UK ads; France's are
+reverse-charged.
+
+- **Syncs:** production asks Amazon for the last 14 days every day at 09:20 (the first time,
+  the last 90 days, asked for in parts of 31 days; on dev 21 days). Amazon makes each report in the
+  background, sometimes over hours: the sync asks for them, waits about 3 minutes for quick ones,
+  and the rest are collected automatically (every 15 minutes, in every copy) once ready; the card
+  says how many are being made. A report made in the last 12 hours isn't asked for again; one not
+  made within 6 hours fails and is asked for by the next sync. A period counts for Profit & Loss
+  once all its Sponsored Products parts are in. Amazon restates recent days, so each day is replaced, never added twice.
+  Dev only syncs with **Sync Amazon Ads now** on the tab.
+- **Who:** super admins connect, choose the profiles, sync and disconnect (permission
+  `amazon_ads.manage`). Admins see the figures.
+- **Security:** the authorisation (refresh token) is kept encrypted with `AMAZON_ADS_TOKEN_KEY`.
+  It is never shown or logged. Disconnecting removes it and keeps the reports.
+
+**Setting it up (once Amazon approves the Ads API application):**
+1. In the Amazon developer console, open the Login with Amazon **security profile** linked to the
+   Ads API application. Under *Web settings*, set *Allowed Return URLs* to
+   `https://inventory.homiely.com/amazon-ads/callback` and
+   `https://dev.inventory.homiely.com/amazon-ads/callback`. Copy its **Client ID** and
+   **Client secret**.
+2. On the server, make a token key for each environment (a different one for prod and dev):
+   `docker compose run --rm --no-deps web python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
+3. Add these lines to that environment's `.env`, then deploy (or `docker compose up -d`):
+   `AMAZON_ADS_CLIENT_ID=…`, `AMAZON_ADS_CLIENT_SECRET=…` and `AMAZON_ADS_TOKEN_KEY=…`.
+4. As a super admin, open Reports → Amazon reports → Advertising and click **Connect Amazon Ads**.
+   Sign in with the Amazon account that runs the ads and allow access. You come back to the tab.
+5. Check the **Profile for Amazon UK** and **Profile for Amazon France** (each country's seller
+   profile is chosen automatically when there's only one), then **Save profiles**.
+6. Wait for the 09:20 sync (production), or click **Sync Amazon Ads now** (dev). Each report
+   takes Amazon a few minutes to prepare.
+
+**Checked against our own money** (the reconcile script on dev, 7 Dec 2026, settlements of
+October and November 2026):
+- the UK orders carried 422 separate Tax lines (£971.55), and the French ones 55 (€206.46): the
+  product price Amazon posts has no VAT in it;
+- France had 46 VAT-withheld lines (−€204.01 on sales): the deemed-supplier rule;
+- with the fees counted as posted, our lines add up to Amazon's UK payout to the penny, with no
+  separate VAT-on-fees line: the fees include their VAT. The referral fee is 20.5% of the French
+  price without VAT, which fits 15% of the price with VAT, plus 20% VAT;
+- in both modes the latest UK settlement adds up to its payout (£2,635.04).
 
 ### Returns (admins and super admins)
 
@@ -1070,6 +1196,37 @@ every Booked destination to In transit (logged); **Not now** leaves them.
 the order as not shipped, and anything its received Private UK destinations added to storage is
 taken back out.
 
+**The Amazon shipments tab** (Shipments → Amazon shipments, read-only): every FBA inbound
+shipment Amazon has for us, UK and France, synced twice a day (on dev with **Sync Amazon
+shipments now**). It uses the screen's full width and fits a laptop screen without scrolling
+sideways. For each shipment:
+- the **FBA ID** in bold, the marketplace, destination fulfilment centre and Amazon's name. The
+  marketplace is the destination warehouse's country (a plan filed under Amazon France can ship
+  to a UK warehouse: it shows as UK);
+- **Plan created**: when the shipment's plan was made. Amazon's API dates only the plan, so
+  Seller Central's own "Created" on the shipment summary can be a few days later;
+- **Route**: **China → UK** (stock from our suppliers through the forwarder) or **UK → UK**
+  (stock sent from our own warehouse to Amazon UK), from the ship-from country Amazon has for the
+  shipment (only the country and town are kept). When Amazon doesn't say, one of our shipments
+  counts as from China ("from our shipment"). The **Route** filter shows one or the other;
+- the **delivery window** with its first and last day one under the other;
+- **Our shipment**: the shipment (or DDP order) whose Amazon destination has this FBA ID. When
+  none has, a **likely** one is shown in amber with a **?**: our shipment number in Amazon's
+  shipment name, or an Amazon UK / FR destination of ours with no FBA ID yet, the same SKUs and
+  total units within 10%. Nothing is saved: to link it for good, open it and enter the FBA ID on
+  its Amazon destination. UK → UK shipments usually have no shipment of ours.
+- **Tracking and status**: the box tracking numbers (or freight PRO / bill of lading) Amazon has
+  for the shipment. With **Amazon's partnered carrier** (e.g. UPS booked through Amazon) Amazon
+  keeps the tracking and its API doesn't give it out: the row's "Amazon partnered · tracking numbers
+  in Seller Central" opens the shipment's **Carrier updates** there (each box's tracking number and
+  where it is), and it's never **Missing tracking IDs**. The **FBA ID** opens its shipment summary
+  in Seller Central (on the Overview panel too). Amazon's own
+  status (v0) is used when it's further along than the current API's. A shipment Amazon has
+  received units of is never **Overdue**, and one marked as shipped only after its delivery window
+  ended is expected 5 days after it was shipped. To see exactly what Amazon says about one
+  shipment (read-only):
+  `docker compose exec -T web python -m scripts.fba_shipment_check FBA15N0T4DFQ`.
+
 ### Templates (account menu; super admins edit, admins view)
 
 Every template is a panel, closed until you open it, in two groups: **Agreements** (Supplier
@@ -1164,6 +1321,75 @@ Drive. If the passphrase file is missing, HR is left out and you're emailed.
 (`--no-hr` leaves HR out). A dev refresh from production never copies HR data. To check a
 backup's HR part by hand:
 `openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass file:.hr-backup-passphrase -in hr.dump.enc | docker compose exec -T db pg_restore --list | head`
+
+### Support (main menu; inventory managers, admins and super admins)
+
+Customer support for every sales channel, and the claims we make with carriers. Its own module
+(app/support) with its own tables in a separate database schema, `support`: it only reads the rest
+of the app, so it can be removed without touching anything else. The plan is
+docs/support-agent-spec.md.
+
+The **Support** menu has each channel's customer support, then **Carrier claims**; the page's
+heading is the one chosen (e.g. "eBay customer support"):
+
+- **eBay customer support** (Level 0: the assistant suggests, people decide; nothing is ever sent
+  to a buyer or to eBay from here). An inbox in three panes. **Left**: the conversations, in
+  **Action needed** (our turn), **Waiting for buyer** (eBay waits for the buyer: no suggestion is
+  asked for) and **Done**, escalated cases first, then the oldest: every open eBay **item not
+  received** inquiry and **case escalated to eBay** (from the eBay returns sync). **Middle**: the
+  conversation: the item and SKU, the order (linked to eBay), its tracking number (read from eBay
+  once, linked to the carrier's tracking page), a timeline (opened, dispatched, eBay's status, the
+  decisions made) and, at the bottom, the reply box with the assistant's draft: **Copy reply** and
+  **Open on eBay** (paste it there). **Right**: the assistant's suggestion (case type from
+  app/support/playbook.md, a short summary, the next step; amber when a person must decide: low
+  confidence, angry buyer, anything outside the playbook) and **Decide**: **Mark done**, **Reject**
+  (with why: it's how the playbook improves) or **Start a carrier claim** (a new claim filled in
+  with the tracking number, carrier, order and SKU). Below them, **Checks** (the history) and
+  **Set-up and privacy**. A case that changes on eBay comes back; one closed on eBay leaves. Buyer
+  messages come later.
+  **Check now** reads eBay's open cases and asks for suggestions (within 15 seconds; at most once
+  every 10 minutes). On production it also runs by itself when `SUPPORT_EBAY_SCHEDULED=true`,
+  every 2 hours from 08:00 to 20:00 (`SUPPORT_CHECK_HOURS`); dev only with the button.
+  **Cost**: only new or changed cases go to Claude, one call each (at most 15 a check), with the
+  playbook cached. `ANTHROPIC_API_KEY` (server only), `SUPPORT_AI_MODEL` (claude-opus-5-5 by
+  default), `SUPPORT_AI_EFFORT` (medium) and `SUPPORT_AI_MONTHLY_BUDGET_USD` (20) are in `.env`.
+  The budget is enforced in code: a call that could take the month over it isn't made, and the
+  cases wait for next month. The page shows this month's spend. Only references go to Claude
+  (order, item, SKU, tracking, eBay's status), never the buyer.
+- **Amazon, TikTok Shop, Website and Temu customer support**: coming later, on the same design.
+- **Carrier claims**: one tab per carrier (**Evri**, **Royal Mail**, **Yodel**, **Other**), each with
+  its open claims and how many have a follow-up due. Each claim keeps the tracking number (linked to
+  the carrier's tracking page), the platform and order ID (linked to the order on eBay, Amazon or
+  TikTok Shop; for the website or Temu, paste the order's link), the SKU, the reason (lost,
+  damaged, late, wrong address), the carrier's claim number, the item value and the amounts claimed
+  and paid, and the dates (sent, claimed, follow up, settled). **Open** shows claims not yet paid or
+  rejected, follow-ups due first; **Follow up due** those whose follow-up date has come; **Paid or
+  rejected** the settled ones. Search by tracking number, order ID, claim number or SKU.
+  On a claim's page, **Update** changes the status and/or adds a note (a call, an email, the
+  carrier's answer); every change is kept in its **History** with who and when. The first status
+  after Not started fills in "Claimed on" with today; Paid or Rejected fills in "Settled on" and
+  clears the follow-up. Only references are kept: never type a buyer's name, address, phone or
+  email on a claim.
+
+**Buyer data and eBay's account deletion notifications.** Support may keep eBay buyer messages
+for 90 days at most (the owner's decision, 8 December 2026), so the app handles eBay's Marketplace
+Account Deletion notifications:
+
+- The endpoint is `<APP_BASE_URL>/api/support/ebay-deletion` (production:
+  `https://inventory.homiely.com/api/support/ebay-deletion`), shown on Support → eBay. It needs
+  `EBAY_DELETION_TOKEN` in `.env`: the verification token typed in eBay's developer portal (32 to
+  80 letters, digits, `_` or `-`). Without it the endpoint answers 503.
+- When eBay saves the endpoint it sends a challenge; the app answers it. Each notification is
+  checked with eBay's signature (eBay's public key, fetched once a day per key); one that isn't
+  signed by eBay changes nothing. A signed one makes Support forget that buyer at once, in every
+  table that holds buyer data (app/support/privacy.py).
+- eBay sends a notification for every eBay account that's closed, ours or not. Only the counts per
+  day are kept (Support → eBay shows the last 7 days), never who it was about.
+- The **support_purge** job (nightly at 03:40 and at start-up, every environment) removes buyer
+  data older than 90 days, and the daily counts after a year.
+
+Who: inventory managers, admins and super admins see Support, add and update claims and review
+suggestions (`support.view`, `support.claims`, `support.review`); read-only and HR users don't see it.
 
 ### Settings (account menu; super admins only)
 
@@ -2568,6 +2794,25 @@ The page:
   rate and its date are above the list, and in each Breakdown). It's for display only; nothing
   is saved. The server fetches the rate once a day (and when the worker starts); if it couldn't,
   the page shows USD only.
+
+**Missing product costs** (below the list): every master product with no automatic cost (e.g. a
+bundle). It lists active products, and inactive or draft ones still sold on Amazon in the last
+year or linked to an Amazon or eBay listing (marked with their status); archived ones never.
+Super admins type one **price** per unit. Every Missing product cost carries **20% VAT**.
+**incl. VAT 20%** is ticked to start with: the price typed includes the VAT. Untick it to see
+and type the price excluding VAT: the box changes at once (£5.00 becomes £4.17, since £4.17 +
+20% = £5.00), and ticking it again puts the VAT back. Either way it's saved as the same cost, and
+the reports show it including or excluding VAT as their switch says. Save keeps the row in place,
+and reports pick the change up straight away. A product with no order takes its VAT rate from
+here, so a cost typed including VAT on Profit & Loss or the eBay monthly report has it taken out.
+The **newest typed cost wins**: a Missing product cost dated after a Reports → Product costs entry
+is used from its date (a cost typed for one month on the eBay monthly report still wins for that
+month). To remove old typed costs so the Missing product cost applies again (YES to confirm):
+`docker compose exec web python -m scripts.clear_typed_costs BPB-15P-RO`.
+To see where any product's cost comes from (automatic costs, Reports →
+Product costs, Missing product costs, the eBay monthly choices and what an eBay sale uses):
+`docker compose exec web python -m scripts.cost_explain BPB-15P-RO 2026-11` (the SKU, and
+optionally the month).
 
 **Who:**
 - **Admins and inventory managers** see the tab read-only, like super admins. Inventory

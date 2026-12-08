@@ -54,8 +54,8 @@ def run(source, account_id=0, checks='ABCDEF'):
         return [row for row in results if row['test'] in checks]
     # Detached copy: refresh and failures never update the server account or its tokens.
     memory=create_engine('sqlite://')
-    # The HR module's tables live in their own schema and play no part here.
-    Base.metadata.create_all(memory,tables=[t for t in Base.metadata.sorted_tables if t.schema!='hr'])
+    # The HR and Support modules' tables live in their own schemas and play no part here.
+    Base.metadata.create_all(memory,tables=[t for t in Base.metadata.sorted_tables if t.schema is None])
     with Session(memory) as scratch:
         account=EbayAccount(environment=stored.environment,tokens=stored.tokens,token_expires=stored.token_expires,
             scopes=stored.scopes,status=stored.status,developer_key_hash=stored.developer_key_hash)

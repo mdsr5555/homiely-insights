@@ -50,7 +50,7 @@ def test_production_keeps_its_schedules(monkeypatch):
     monkeypatch.setattr(settings, "app_env", "prod")
     monkeypatch.setattr(settings, "sync_enabled", None)
     scheduler = FakeScheduler()
-    assert len(add_jobs(scheduler, settings, datetime.now(UTC))) == 7 and "sync_sales" in scheduler.ids
+    assert len(add_jobs(scheduler, settings, datetime.now(UTC))) == 9 and "sync_sales" in scheduler.ids
     monkeypatch.setattr(settings, "ebay_sync_enabled", True)
     assert settings.ebay_syncs_scheduled
 
@@ -123,3 +123,50 @@ def test_manual_amazon_syncs_are_for_copies_without_schedules(monkeypatch, logge
     response = logged_in.post("/settings/manual-syncs/sync_sales", follow_redirects=True)
     assert "on its schedule" in response.text and db.scalar(select(func.count()).select_from(ManualSync)) == 0
     assert 'action="/settings/manual-syncs/' not in logged_in.get("/settings").text
+
+
+def test_dev_can_sync_amazon_shipments_and_settlements_with_a_button(logged_in, db, monkeypatch):
+    from app.config import get_settings
+    from app.services import manual_sync
+    from worker import manual_jobs
+    assert {"sync_amazon_shipments", "sync_settlements"} <= set(manual_sync.AMAZON_JOBS) <= set(manual_jobs._jobs())
+    assert "Sync Amazon shipments now" not in logged_in.get("/shipments/amazon").text  # production: on its schedule
+    monkeypatch.setattr(get_settings(), "app_env", "dev")
+    page = logged_in.get("/shipments/amazon").text
+    assert 'action="/settings/manual-syncs/sync_amazon_shipments"' in page and "only syncs when asked" in page
+
+
+def test_a_sync_cut_off_by_a_restart_is_failed_when_the_worker_starts(db):
+    from worker import manual_jobs
+
+    now = datetime.now(UTC)
+    db.add(ManualSync(job="sync_amazon_ads", status="running", requested_at=now, started_at=now))
+    db.add(ManualSync(job="sync_sales", status="queued", requested_at=now))
+    db.add(SyncRun(job="sync_amazon_ads", status="running", started_at=now))
+    db.add(SyncRun(job="sync_inventory", status="running", started_at=now))  # not a manual one: left alone
+    db.commit()
+    assert manual_jobs.recover_interrupted() == 1
+    db.expire_all()
+    assert [(m.job, m.status) for m in db.scalars(select(ManualSync).order_by(ManualSync.id))] == [
+        ("sync_amazon_ads", "failed"), ("sync_sales", "queued")]
+    assert {r.job: r.status for r in db.scalars(select(SyncRun))} == {"sync_amazon_ads": "failed", "sync_inventory": "running"}
+    assert manual_jobs.recover_interrupted() == 0
+
+
+def test_history_shows_who_asked_how_long_and_the_result(db, logged_in):
+    now = datetime.now(UTC)
+    db.add(SyncRun(job="sync_amazon_ads", status="success", rows=42, started_at=now - timedelta(hours=5),
+                   finished_at=now - timedelta(hours=5) + timedelta(minutes=7)))  # the schedule
+    db.add(ManualSync(job="sync_amazon_ads", status="failed", requested_by_name="Olivia Owner", requested_at=now - timedelta(hours=1),
+                      started_at=now - timedelta(hours=1), finished_at=now - timedelta(minutes=50), error="Amazon said 400"))
+    db.add(SyncRun(job="sync_amazon_ads", status="failed", started_at=now - timedelta(hours=1) + timedelta(seconds=1),
+                   finished_at=now - timedelta(minutes=50), error="Amazon said 400"))
+    db.add(ManualSync(job="sync_amazon_ads", status="queued", requested_by_name="Olivia Owner", requested_at=now))
+    db.commit()
+    rows = manual_sync.history(db, "sync_amazon_ads")
+    assert [(r.status, r.by) for r in rows] == [("queued", "Olivia Owner"), ("failed", "Olivia Owner"), ("success", "Schedule")]
+    assert rows[1].minutes == 9 and rows[1].error == "Amazon said 400" and rows[2].rows == 42 and rows[2].minutes == 7
+    db.add(SyncRun(job="support_ebay", status="running", started_at=now))
+    db.commit()
+    page = logged_in.get("/support/ebay").text
+    assert "data-sync-history" in page and "data-sync-pending" in page and "Schedule" in page

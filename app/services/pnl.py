@@ -38,9 +38,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.amazon_finance_models import AmazonFeeEstimate, AmazonFinancialEvent, AmazonFxRate, AmazonSettlement, AmazonSettlementLine
-from app.models import CompanyProfile, DailySales, ProductVariant, Sku, SyncRun
+from app.models import CompanyProfile, DailySales, ProductGroup, ProductVariant, Sku, SyncRun
 from app.services.amazon_finance import AMAZON_FEES, CATEGORIES, REVENUE
-from app.services.product_costs import CostBook
 
 ZERO = Decimal("0")
 PERIODS = {
@@ -118,6 +117,7 @@ class Row:
     image: str | None = None
     variant_id: int | None = None
     mapped: bool = True
+    group: str = ""  # the master product's product group
     units: int = 0
     refunded_units: int = 0
     revenue: Decimal = ZERO
@@ -129,6 +129,7 @@ class Row:
     ads: Decimal = ZERO
     cogs: Decimal = ZERO
     missing_cost_units: int = 0
+    ads_estimated: bool = False  # its ads are a share of the account's Sponsored Products charges
     estimated_units: int = 0
     estimated_revenue: Decimal = ZERO
     categories: dict = field(default_factory=lambda: defaultdict(lambda: ZERO))
@@ -150,8 +151,20 @@ class Row:
         return (self.net / self.revenue * 100) if self.revenue else None
 
     @property
+    def invested(self) -> Decimal:
+        """What was spent to make the profit: COGS + ad spend."""
+        return self.cogs - self.ads
+
+    @property
     def roi(self) -> Decimal | None:
-        return (self.net / self.cogs * 100) if self.cogs and not self.missing_cost else None
+        """Net profit ÷ (COGS + ad spend), in %; None ("–") only when there's no cost at all."""
+        return (self.net / self.invested * 100) if self.invested else None
+
+    @property
+    def unit_cost(self) -> Decimal | None:
+        """The average product cost per unit sold (of the units that have one)."""
+        costed = self.units - self.missing_cost_units
+        return (self.cogs / costed) if costed > 0 and self.cogs else None
 
     @property
     def per_unit(self) -> Decimal | None:
@@ -180,17 +193,90 @@ class Report:
     missing_costs: list[Row]
     costs_used: dict[str, list] = field(default_factory=dict)
     manual_storage: Decimal = ZERO  # the storage costs entered by hand counted in this period (negative)
+    ads_estimated: bool = False  # the account's Sponsored Products charges shared out by revenue
+    vat_notes: dict[str, str] = field(default_factory=dict)  # kind -> how VAT is treated (the Breakdown)
+    vat_rules: "VatRules | None" = None
+    ads_from_api: bool = False  # ad spend per SKU from Amazon Ads (not estimated)
+
+
+@dataclass(frozen=True)
+class VatRules:
+    """How VAT sits in one marketplace's money (docs/GUIDE.md, "VAT in Amazon Profit & Loss").
+
+    Including VAT shows the money as it flows (what buyers paid, the fees and ads as charged);
+    excluding VAT takes the VAT out where there is some: `revenue` (sales, promotions, refunds)
+    at the marketplace's rate, `fees` (Amazon's fees, storage included) at the fee rate. Ads are
+    posted excluding VAT, with any VAT on them as a separate line: added back including VAT.
+    Reimbursements carry no VAT."""
+    marketplace: str
+    revenue: bool
+    rate: Decimal
+    fees: bool
+    fee_rate: Decimal
+    notes: tuple[tuple[str, str], ...]
+
+    @property
+    def revenue_factor(self) -> Decimal:
+        return 1 + self.rate / 100 if self.revenue else Decimal("1")
+
+    @property
+    def fee_factor(self) -> Decimal:
+        return 1 + self.fee_rate / 100 if self.fees else Decimal("1")
+
+
+ORDER_VAT = ("Tax", "ShippingTax", "GiftWrapTax")
+
+
+def is_order_vat(event_type: str | None, charge_type: str | None) -> bool:
+    """The VAT on an order or a refund, posted as its own line: the Tax line (Amazon's VAT
+    Calculation Service) and, where Amazon is the deemed supplier, the same VAT withheld."""
+    return event_type in ("ShipmentEvent", "RefundEvent") and bool(charge_type) and (
+        charge_type in ORDER_VAT or charge_type.startswith("MarketplaceFacilitator"))
+
+
+def vat_rules(company: CompanyProfile | None, marketplace: str) -> VatRules:
+    registered = company.vat_registered if company is not None else True
+    uk = Decimal(company.vat_rate_uk if company is not None else 20)
+    fr = Decimal(company.vat_rate_fr if company is not None else 20)
+    if marketplace == "FR":
+        return VatRules("FR", True, fr, registered, uk, (
+            ("revenue", f"Amazon posts each sale without VAT, with the French VAT ({fr:g}%) as its own Tax line, and takes the same "
+                        "VAT back as \"VAT withheld\": it's the deemed supplier (EU marketplace facilitator rules for a seller not "
+                        "established in the EU, with stock in France) and pays it to the French tax office. So we keep the price "
+                        "without VAT in both modes; including VAT shows the Tax line and the VAT withheld, which cancel out."),
+            ("refunds", "Refunds the same: posted without VAT, the VAT refunded and the VAT Amazon gives back cancel out."),
+            ("fees", (f"Since August 2024 Amazon invoices a UK-established seller's fees for every marketplace from its UK branch, "
+                      f"with UK VAT ({uk:g}%), reclaimed in our VAT return. The fees are posted including it (the payout only "
+                      f"adds up that way). Excluding VAT: ÷ {1 + uk / 100:g}.") if registered else
+             "Not VAT-registered: the VAT on fees is a cost, kept in."),
+            ("ads", "Sponsored Products ads for Amazon France are invoiced under the reverse charge (no VAT on them): the same "
+                    "in both modes; any VAT Amazon does post on them is added back including VAT."),
+            ("reimbursement", "Reimbursements (lost or damaged stock): compensation, no VAT."),
+            ("tax", "Other taxes Amazon posts: passed to the tax offices, never in profit."),
+        ))
+    revenue = registered
+    return VatRules("UK", revenue, uk, registered, uk, (
+        ("revenue", f"Amazon posts each sale without VAT, with the UK VAT ({uk:g}%) as its own Tax line (Amazon's VAT Calculation "
+                    "Service). We pay that VAT to HMRC in our VAT return. Including VAT adds the Tax line back (what buyers paid); "
+                    "excluding VAT leaves it out."),
+        ("refunds", "Refunds the same: posted without VAT, with the VAT refunded as its own line (added back including VAT)."),
+        ("fees", (f"Amazon charges UK VAT ({uk:g}%) on its fees (referral, FBA, storage and the rest), reclaimed in our VAT return. "
+                  f"The fees are posted including it (the payout only adds up that way). Excluding VAT: ÷ {1 + uk / 100:g}.")
+         if registered else "Not VAT-registered: the VAT on fees is a cost, kept in."),
+        ("ads", "Sponsored Products ads are posted excluding VAT, with the UK VAT on them as its own line: including VAT adds it back."),
+        ("reimbursement", "Reimbursements (lost or damaged stock): compensation, no VAT."),
+        ("tax", "Other taxes Amazon posts: passed to HMRC or reclaimed, never in profit."),
+    ))
 
 
 def _vat_factors(db: Session, filters: Filters) -> dict[str | None, Decimal]:
-    company = db.get(CompanyProfile, 1)
-    if filters.vat != "excl" or (company is not None and not company.vat_registered):
+    """The revenue divisor per marketplace for `filters.vat` (estimates use it)."""
+    if filters.vat != "excl":
         return defaultdict(lambda: Decimal("1"))
-    uk = Decimal(company.vat_rate_uk if company else 20)
-    fr = Decimal(company.vat_rate_fr if company else 20)
-    factors = defaultdict(lambda: 1 + fr / 100)  # other EU marketplaces: the FR rate
-    factors["UK"] = 1 + uk / 100
-    factors[None] = 1 + uk / 100
+    company = db.get(CompanyProfile, 1)
+    factors = defaultdict(lambda: vat_rules(company, "FR").revenue_factor)
+    factors["UK"] = factors[None] = vat_rules(company, "UK").revenue_factor
+    factors["FR"] = vat_rules(company, "FR").revenue_factor
     return factors
 
 
@@ -212,17 +298,29 @@ def gbp_converter(db: Session, currency: str, end: date):
     rates = sorted((d, Decimal(r)) for d, r in db.execute(select(AmazonFxRate.date, AmazonFxRate.rate_to_gbp)
                    .where(AmazonFxRate.currency == currency, AmazonFxRate.date <= end)))
     days = [d for d, _ in rates]
+    memo: dict[date, Decimal] = {}
 
     def factor(day: date) -> Decimal:
+        if day in memo:
+            return memo[day]
         if not rates:
-            return Decimal("1") / _gbp_rate(db, currency)
-        i = bisect_right(days, day) - 1
-        rate = rates[max(i, 0)][1]
-        return Decimal("1") / rate if rate else Decimal("1")
+            found = Decimal("1") / _gbp_rate(db, currency)
+        else:
+            i = bisect_right(days, day) - 1
+            rate = rates[max(i, 0)][1]
+            found = Decimal("1") / rate if rate else Decimal("1")
+        memo[day] = found
+        return found
     return factor
 
 
 FEES_WITH_VAT = tuple(c for c in AMAZON_FEES if c != "reimbursement")
+MONEY = ("revenue", "referral", "fba", "storage", "other", "refunds", "ads", "cogs", "estimated_revenue")
+CENTS = Decimal("0.01")
+
+
+def _cents(value: Decimal) -> Decimal:
+    return value.quantize(CENTS, rounding=ROUND_HALF_UP)
 
 
 def manual_storage_by_day(db: Session, start: date, end: date) -> dict[date, Decimal]:
@@ -255,146 +353,309 @@ def _gbp_rate(db: Session, currency: str) -> Decimal:
     return rate or Decimal("1")
 
 
-def build(db: Session, filters: Filters, detail: bool = True) -> Report:
-    """The whole report for these filters. `detail=False` skips the trend and breakdown (for
-    the comparison period)."""
-    vat = _vat_factors(db, filters)
-    from_gbp = gbp_converter(db, filters.currency, filters.end)
+class _Mode:
+    """One VAT mode's report while it's built (both are built in one pass over the money)."""
 
-    def in_account(event) -> Decimal:
-        """The event's money in the account's currency (as posted when it's the same)."""
-        if event.currency == filters.currency:
-            return Decimal(event.amount)
-        return (Decimal(event.amount_gbp) * from_gbp(event.posted_date)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    from app.services.landed_cost import with_landed
-    # Manual costs, else landed (when switched on); with VAT included, the VAT paid to the supplier too.
-    costs = with_landed(db, CostBook.load(db), filters.marketplace, include_vat=filters.vat != "excl")
+    def __init__(self, mode: str, detail: bool):
+        self.mode, self.detail = mode, detail
+        self.rows: dict[str, Row] = {}
+        self.trend: dict[date, list] = {}
+        self.costs_used: dict[str, set] = defaultdict(set)
+        self.charge_types: dict[str, dict[str, Decimal]] = defaultdict(lambda: defaultdict(lambda: ZERO))
+        self.ads_from_api = False  # Amazon Ads reports gave each SKU's own spend
+
+
+def build(db: Session, filters: Filters, detail: bool = True) -> Report:
+    """The whole report for these filters (`filters.vat`). `detail=False` skips the trend and
+    breakdown (for the comparison period)."""
+    return build_both(db, filters, detail)[filters.vat]
+
+
+def build_both(db: Session, filters: Filters, detail: bool = True) -> dict[str, Report]:
+    """The report including and excluding VAT, from one pass over the money: {"incl", "excl"}."""
+    company = db.get(CompanyProfile, 1)
+    rules = vat_rules(company, filters.marketplace)
+    from_gbp = gbp_converter(db, filters.currency, filters.end)
+    from app.services.pnl_costs import PnlCosts
+    costs = PnlCosts.load(db, filters.marketplace)
     skus = {s.id: s for s in db.scalars(select(Sku))}
     variants = {v.id: v for v in db.scalars(select(ProductVariant))}
-    rows: dict[str, Row] = {}
+    group_names = dict(db.execute(select(ProductGroup.id, ProductGroup.name)).all())
     unit = trend_unit(filters.start, filters.end)
-    trend: dict[date, list] = {}
-    costs_used: dict[str, set] = defaultdict(set)
-    charge_types: dict[str, dict[str, Decimal]] = defaultdict(lambda: defaultdict(lambda: ZERO))
+    modes = {"incl": _Mode("incl", detail), "excl": _Mode("excl", detail)}
+    buckets: dict[date, tuple[date, str]] = {}
+    row_keys: dict[tuple, tuple] = {}
 
-    def row_for(sku_id: int | None, seller_sku: str | None) -> Row:
+    def key_for(sku_id: int | None, seller_sku: str | None) -> tuple:
+        """(key, label, name, image, variant id, mapped, group) for a SKU (memoised)."""
+        memo = (sku_id, seller_sku)
+        if memo in row_keys:
+            return row_keys[memo]
         sku = skus.get(sku_id) if sku_id else None
         if sku is None and not seller_sku:
-            key = UNALLOCATED
-            if key not in rows:
-                rows[key] = Row(key, ACCOUNT_LEVEL, "Subscription, storage and other costs not tied to a SKU", mapped=True)
-            return rows[key]
-        variant = variants.get(sku.master_variant_id) if sku and sku.master_variant_id else None
-        if filters.group == "master" and variant is not None:
-            key = f"m{variant.id}"
-            if key not in rows:
-                rows[key] = Row(key, variant.master_sku, variant.name, variant.display_image,
-                                variant.id)
-            return rows[key]
-        key = f"s{sku.id}" if sku else f"x{seller_sku}"
-        if key not in rows:
-            rows[key] = Row(key, sku.seller_sku if sku else seller_sku, (sku.title or "") if sku else "",
-                            sku.display_image if sku else None, variant.id if variant else None,
-                            mapped=variant is not None)
-        return rows[key]
-
-    def bucket(day: date) -> list:
-        start, label = _bucket(day, unit)
-        return trend.setdefault(start, [label, ZERO, ZERO])
-
-    # One account at a time: its own marketplace's money only (never another's).
-    query = select(AmazonFinancialEvent).where(AmazonFinancialEvent.posted_date >= filters.start,
-                                               AmazonFinancialEvent.posted_date <= filters.end,
-                                               AmazonFinancialEvent.marketplace == filters.marketplace)
-    last_sale: dict[str, date] = {}
-    for event in db.scalars(query):
-        category = event.category
-        amount = in_account(event)
-        # Excluding VAT: revenue, refunds and Amazon's fees alike, at the marketplace's rate.
-        if category in REVENUE or category == "refund" or category in FEES_WITH_VAT:
-            amount = (amount / vat[event.marketplace]).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        if detail:
-            charge_types[category][event.charge_type] += amount
-        if category == "tax":
-            continue
-        row = row_for(event.sku_id, event.seller_sku)
-        row.categories[category] += amount
-        b = bucket(event.posted_date) if detail else None
-        if category in REVENUE:
-            row.revenue += amount
-            if category == "sales" and event.quantity:
-                row.units += event.quantity
-                last_sale[event.marketplace or "UK"] = max(last_sale.get(event.marketplace or "UK", event.posted_date),
-                                                            event.posted_date)
-                variant_id = skus[event.sku_id].master_variant_id if event.sku_id in skus else None
-                entry = costs.entry(variant_id, event.posted_date)
-                if entry is None:
-                    row.missing_cost_units += event.quantity
-                else:
-                    cost = entry.unit_cost_gbp * event.quantity * from_gbp(event.posted_date)
-                    row.cogs += cost
-                    costs_used[row.key].add(entry)
-                    if b:
-                        b[2] -= cost
-        elif category == "refund":
-            row.refunds += amount
-            if event.quantity and event.charge_type == "Principal":
-                row.refunded_units += event.quantity
-        elif category == "referral_fee":
-            row.referral += amount
-        elif category == "fba_fee":
-            row.fba += amount
-        elif category in STORAGE:
-            row.storage += amount
-        elif category == "advertising":
-            row.ads += amount
+            found = (UNALLOCATED, ACCOUNT_LEVEL, "Subscription, storage and other costs not tied to a SKU", None, None, True, "")
         else:
-            row.other += amount
-        if b:
-            if category in REVENUE:
-                b[1] += amount
-            b[2] += amount
+            variant = variants.get(sku.master_variant_id) if sku and sku.master_variant_id else None
+            group = group_names.get(variant.group_id, "") if variant is not None and variant.group_id else ""
+            if filters.group == "master" and variant is not None:
+                found = (f"m{variant.id}", variant.master_sku, variant.name, variant.display_image, variant.id, True, group)
+            else:
+                found = (f"s{sku.id}" if sku else f"x{seller_sku}", sku.seller_sku if sku else seller_sku,
+                         (sku.title or "") if sku else "", sku.display_image if sku else None,
+                         variant.id if variant else None, variant is not None, group)
+        row_keys[memo] = found
+        return found
 
-    # Storage costs entered by hand (GBP): account-level costs of the UK account.
+    def row_for(m: _Mode, sku_id: int | None, seller_sku: str | None) -> Row:
+        key, label, name, image, variant_id, mapped, group = key_for(sku_id, seller_sku)
+        row = m.rows.get(key)
+        if row is None:
+            row = m.rows[key] = Row(key, label, name, image, variant_id, mapped=mapped, group=group)
+        return row
+
+    def bucket(m: _Mode, day: date) -> list:
+        if day not in buckets:
+            buckets[day] = _bucket(day, unit)
+        start, label = buckets[day]
+        return m.trend.setdefault(start, [label, ZERO, ZERO])
+
+    E = AmazonFinancialEvent
+    # One account at a time: its own marketplace's money only (never another's). Plain columns
+    # (not ORM objects): a year is a few hundred thousand lines.
+    query = (select(E.posted_date, E.category, E.charge_type, E.event_type, E.sku_id, E.seller_sku, E.quantity, E.amount,
+                    E.currency, E.amount_gbp)
+             .where(E.posted_date >= filters.start, E.posted_date <= filters.end, E.marketplace == filters.marketplace))
+    last_sale: dict[str, date] = {}
+    # Amazon Ads connected and loaded for the whole period: each SKU's own Sponsored Products
+    # spend (and Sponsored Brands / Display as account-level ads) instead of the account's ad
+    # charges shared out by revenue.
+    from app.services import amazon_ads
+    ads_api = amazon_ads.spend_by_sku(db, filters.marketplace, filters.start, filters.end)
+    for event in db.execute(query):
+        if ads_api is not None and (event.category == "advertising" or event.event_type == "ProductAdsPaymentEvent"):
+            continue  # replaced by the Amazon Ads reports below
+        category = event.category
+        amount = Decimal(event.amount) if event.currency == filters.currency else \
+            _cents(Decimal(event.amount_gbp) * from_gbp(event.posted_date))
+        ads_vat = category == "tax" and event.event_type == "ProductAdsPaymentEvent"
+        order_vat = category == "tax" and is_order_vat(event.event_type, event.charge_type)
+        posted_category = category
+        for m in modes.values():
+            category = posted_category
+            value = amount
+            if m.mode == "excl" and category in FEES_WITH_VAT:
+                value = _cents(amount / rules.fee_factor) if rules.fees else amount
+            # Sales and refunds are posted without their VAT (its own Tax line, and in France the
+            # same VAT withheld by Amazon): including VAT adds those lines back, excluding VAT
+            # leaves them out.
+            if category == "tax" and m.mode == "incl" and order_vat:
+                category_now = "sales" if event.event_type == "ShipmentEvent" else "refund"
+            elif category == "tax" and m.mode == "incl" and ads_vat:
+                category_now = "advertising"
+            else:
+                category_now = category
+            if detail:
+                m.charge_types[category_now][event.charge_type] += value
+            if category_now == "tax":
+                continue  # passed through (paid over or reclaimed)
+            row = row_for(m, event.sku_id, event.seller_sku)
+            counted = category_now
+            category = category_now
+            row.categories[counted] += value
+            b = bucket(m, event.posted_date) if detail else None
+            if category in REVENUE:
+                row.revenue += value
+                if category == "sales" and event.quantity and posted_category == "sales":
+                    row.units += event.quantity
+                    if m.mode == "incl":
+                        last_sale[filters.marketplace] = max(last_sale.get(filters.marketplace, event.posted_date), event.posted_date)
+                    variant_id = skus[event.sku_id].master_variant_id if event.sku_id in skus else None
+                    entry = costs.entry(variant_id, event.posted_date, m.mode)
+                    if entry is None:
+                        row.missing_cost_units += event.quantity
+                    else:
+                        cost = entry.unit_cost_gbp * event.quantity * from_gbp(event.posted_date)
+                        row.cogs += cost
+                        m.costs_used[row.key].add(entry)
+                        if b:
+                            b[2] -= cost
+            elif category == "refund":
+                row.refunds += value
+                if event.quantity and event.charge_type == "Principal" and posted_category == "refund":
+                    row.refunded_units += abs(event.quantity)
+            elif category == "referral_fee":
+                row.referral += value
+            elif category == "fba_fee":
+                row.fba += value
+            elif category in STORAGE:
+                row.storage += value
+            elif category == "advertising" or ads_vat:
+                row.ads += value
+            else:
+                row.other += value
+            if b:
+                if category in REVENUE:
+                    b[1] += value
+                b[2] += value
+
+    # Storage costs entered by hand (GBP): account-level costs of the UK account, no VAT.
     manual = ZERO
     if filters.marketplace == "UK":
         by_day = manual_storage_by_day(db, filters.start, filters.end)
-        manual = -sum(by_day.values(), ZERO).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        manual = -_cents(sum(by_day.values(), ZERO))
         if manual:
-            row = row_for(None, None)
-            row.storage += manual
-            row.categories["manual_storage"] += manual
-            if detail:
-                for day, amount in by_day.items():
-                    bucket(day)[2] -= amount
+            for m in modes.values():
+                row = row_for(m, None, None)
+                row.storage += manual
+                row.categories["manual_storage"] += manual
+                if detail:
+                    for day, amount in by_day.items():
+                        bucket(m, day)[2] -= amount
 
-    estimated = _add_estimates(db, filters, row_for, last_sale, vat, costs, skus, costs_used, bucket if detail else None,
-                               from_gbp)
-    # Account-level costs stay one line (never shared out across SKUs).
-    selected = [r for r in rows.values() if not filters.skus or r.key in filters.skus]
+    if ads_api is not None:
+        sku_ids = {}
+        for sku in skus.values():
+            sku_ids.setdefault(sku.seller_sku, sku.id)
+        # Ads reports are excluding VAT; including VAT adds the UK VAT Amazon charges on them
+        # (France: reverse charge, none).
+        ads_vat = rules.fee_factor if rules.marketplace == "UK" and rules.fees else Decimal("1")
+        for day, seller_sku, cost in ads_api:
+            for m in modes.values():
+                value = -_cents(cost * (ads_vat if m.mode == "incl" else 1))
+                row = row_for(m, sku_ids.get(seller_sku), seller_sku or None) if seller_sku else row_for(m, None, None)
+                row.ads += value
+                row.categories["advertising"] += value
+                if detail:
+                    m.charge_types["advertising"]["Amazon Ads: " + ("Sponsored Products" if seller_sku else "Sponsored Brands / Display")] += value
+                    bucket(m, day)[2] += value
+
+    reports = {}
+    for m in modes.values():
+        m.ads_from_api = ads_api is not None
+        vat = _vat_factors(db, replace(filters, vat=m.mode))
+        estimated = _add_estimates(db, filters, lambda sku_id, seller_sku, m=m: row_for(m, sku_id, seller_sku), last_sale, vat,
+                                   costs, skus, m.costs_used, (lambda day, m=m: bucket(m, day)) if detail else None, from_gbp,
+                                   m.mode, rules)
+        reports[m.mode] = _finish(m, replace(filters, vat=m.mode), estimated, manual, unit, rules)
+    return reports
+
+
+# ---------------------------------------------------------------- the cache
+
+CACHE_SECONDS = 600
+CACHE_SIZE = 24
+_cache: dict[tuple, tuple[tuple, float, dict[str, Report]]] = {}
+
+
+def data_version(db: Session) -> tuple:
+    """Changes whenever anything the report reads changes (money, sales, costs, shipments,
+    settings): a cached report is only used while it's the same."""
+    from app.amazon_ads_models import AmazonAdsConnection, AmazonAdsDaily
+    from app.models import ManualProductCost, ProductCost, PurchaseOrder, Shipment, ShipmentLeg, StorageCost
+    parts = (
+        select(func.max(AmazonFinancialEvent.id)).scalar_subquery(),
+        select(func.count(AmazonFinancialEvent.id)).scalar_subquery(),
+        select(func.max(DailySales.id)).scalar_subquery(),
+        select(func.max(AmazonFeeEstimate.fetched_at)).scalar_subquery(),
+        select(func.max(AmazonFxRate.date)).scalar_subquery(),
+        select(func.max(ProductCost.id)).scalar_subquery(),
+        select(func.count(ProductCost.id)).scalar_subquery(),
+        select(func.max(ProductCost.created_at)).scalar_subquery(),
+        select(func.max(ManualProductCost.id)).scalar_subquery(),
+        select(func.count(ManualProductCost.id)).scalar_subquery(),
+        select(func.max(ManualProductCost.created_at)).scalar_subquery(),
+        select(func.max(StorageCost.updated_at)).scalar_subquery(),
+        select(func.max(AmazonAdsDaily.id)).scalar_subquery(),
+        select(func.count(AmazonAdsDaily.id)).scalar_subquery(),
+        select(func.max(AmazonAdsConnection.updated_at)).scalar_subquery(),
+        select(func.max(Shipment.updated_at)).scalar_subquery(),
+        select(func.max(ShipmentLeg.delivered_at)).scalar_subquery(),
+        select(func.max(ShipmentLeg.received_at)).scalar_subquery(),
+        select(func.max(PurchaseOrder.updated_at)).scalar_subquery(),
+        select(func.max(ProductVariant.updated_at)).scalar_subquery(),
+        select(func.max(Sku.id)).scalar_subquery(),
+        select(func.max(CompanyProfile.updated_at)).scalar_subquery(),
+    )
+    return tuple(db.execute(select(*parts)).one())
+
+
+def cached(db: Session, filters: Filters, detail: bool = True, now: float | None = None) -> dict[str, Report]:
+    """build_both, kept for CACHE_SECONDS per filter combination while the data stays the same."""
+    import time
+    now = time.monotonic() if now is None else now
+    key = (filters.start, filters.end, filters.marketplace, filters.skus, filters.group, detail)
+    version = data_version(db)
+    hit = _cache.get(key)
+    if hit and hit[0] == version and now - hit[1] < CACHE_SECONDS:
+        return hit[2]
+    reports = build_both(db, filters, detail)
+    if len(_cache) >= CACHE_SIZE:
+        _cache.pop(min(_cache, key=lambda k: _cache[k][1]))
+    _cache[key] = (version, now, reports)
+    return reports
+
+
+def clear_cache() -> None:
+    _cache.clear()
+
+
+def _allocate_ads(rows: dict[str, Row]) -> bool:
+    """Sponsored Products charges Amazon posts for the whole account, shared out over the SKUs by
+    their revenue, to the cent (labelled estimated: the Amazon Ads API gives each SKU's own spend).
+    True if anything was shared out."""
+    account = rows.get(UNALLOCATED)
+    if account is None or not account.ads:
+        return False
+    selling = sorted((r for r in rows.values() if r.key != UNALLOCATED and r.revenue > 0), key=lambda r: (-r.revenue, r.key))
+    revenue = sum((r.revenue for r in selling), ZERO)
+    if not selling or revenue <= 0:
+        return False
+    spend, given = account.ads, ZERO
+    for r in selling:
+        share = _cents(spend * r.revenue / revenue)
+        r.ads += share
+        r.categories["advertising"] += share
+        r.ads_estimated = True
+        given += share
+    selling[0].ads += spend - given  # the rounding, on the best seller
+    selling[0].categories["advertising"] += spend - given
+    account.categories["advertising"] -= spend
+    account.ads = ZERO
+    return True
+
+
+def _finish(m: _Mode, filters: Filters, estimated: bool, manual: Decimal, unit: str, rules: VatRules) -> Report:
+    for r in m.rows.values():
+        for name in MONEY:
+            setattr(r, name, _cents(getattr(r, name)))
+    ads_estimated = False if m.ads_from_api else _allocate_ads(m.rows)
+    account = m.rows.get(UNALLOCATED)
+    if account is not None and not (account.revenue or account.fees or account.ads or account.refunds or account.units):
+        del m.rows[UNALLOCATED]  # nothing left on it (its ads shared out)
+    selected = [r for r in m.rows.values() if not filters.skus or r.key in filters.skus]
     total = Row("total", "Total")
     for r in selected:
         total.add(r)
-    for r in selected:
-        for name in ("revenue", "referral", "fba", "storage", "other", "refunds", "ads", "cogs"):
-            setattr(r, name, getattr(r, name).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
-    for name in ("revenue", "referral", "fba", "storage", "other", "refunds", "ads", "cogs"):
+    for name in MONEY:
         setattr(total, name, sum((getattr(r, name) for r in selected), ZERO))
+    total.ads_estimated = any(r.ads_estimated for r in selected)
+    detail = m.detail
     breakdown = [(c, label, total.categories.get(c, ZERO)) for c, label in CATEGORIES.items()
                  if c != "tax" and total.categories.get(c)] if detail else []
     if detail and total.categories.get("manual_storage"):
         breakdown.append(("manual_storage", "Storage costs entered by hand", total.categories["manual_storage"]))
-    tax = sum(charge_types["tax"].values(), ZERO) if detail else ZERO
+    tax = sum((v for k, v in m.charge_types["tax"].items()), ZERO) if detail else ZERO
     if tax:
         breakdown.append(("tax", CATEGORIES["tax"], tax))
-    trend_rows = [(label, revenue, net) for _, (label, revenue, net) in sorted(trend.items())] if detail else []
-    return Report(filters, sorted(selected, key=lambda r: (r.key == UNALLOCATED, -r.revenue)), total, trend_rows, unit,
-                  breakdown, {c: sorted(v.items()) for c, v in charge_types.items()}, estimated,
+    trend_rows = [(label, revenue, net) for _, (label, revenue, net) in sorted(m.trend.items())] if detail else []
+    return Report(filters, sorted(selected, key=lambda r: (r.key == UNALLOCATED, -r.revenue, r.label)), total, trend_rows, unit,
+                  breakdown, {c: sorted(v.items()) for c, v in m.charge_types.items()}, estimated,
                   [r for r in selected if r.missing_cost],
-                  {k: sorted(v, key=lambda c: c.effective_from) for k, v in costs_used.items()}, manual)
+                  {k: sorted(v, key=lambda c: (c.effective_from, c.unit_cost_gbp)) for k, v in m.costs_used.items()}, manual,
+                  ads_estimated=ads_estimated, vat_notes=dict(rules.notes), vat_rules=rules, ads_from_api=m.ads_from_api)
 
 
-def _add_estimates(db, filters, row_for, last_sale, vat, costs, skus, costs_used, bucket, from_gbp) -> bool:
+def _add_estimates(db, filters, row_for, last_sale, vat, costs, skus, costs_used, bucket, from_gbp, mode="incl", rules=None) -> bool:
     """Orders from the orders report after the last day Amazon posted sales for: revenue
     from the order, fees from the Product Fees API estimate. Flagged as estimated."""
     query = select(DailySales).where(DailySales.channel == "amazon", DailySales.date >= filters.start,
@@ -408,6 +669,7 @@ def _add_estimates(db, filters, row_for, last_sale, vat, costs, skus, costs_used
     if not posted_until:
         return False  # no posted sales at all: nothing to estimate against
     estimates = {(e.seller_sku, e.marketplace): e for e in db.scalars(select(AmazonFeeEstimate))}
+    fee_factor = rules.fee_factor if (rules is not None and mode == "excl") else Decimal("1")
     found = False
     for sale in db.scalars(query):
         cutoff = posted_until.get(sale.marketplace)
@@ -430,14 +692,14 @@ def _add_estimates(db, filters, row_for, last_sale, vat, costs, skus, costs_used
         if estimate is not None and estimate.error is None:
             if estimate.currency != sale.currency:
                 rate = Decimal("1") if estimate.currency == filters.currency else _gbp_rate(db, estimate.currency) * from_gbp(sale.date)
-            rate = rate / vat[sale.marketplace]  # treated like posted fees (including VAT unless excluded)
+            rate = rate / fee_factor  # treated like posted fees
             row.referral -= estimate.referral_fee * rate * sale.units
             row.fba -= estimate.fba_fee * rate * sale.units
             row.other -= estimate.other_fees * rate * sale.units
             row.categories["referral_fee"] -= estimate.referral_fee * rate * sale.units
             row.categories["fba_fee"] -= estimate.fba_fee * rate * sale.units
             row.categories["other_fee"] -= estimate.other_fees * rate * sale.units
-        entry = costs.entry(sku.master_variant_id, sale.date)
+        entry = costs.entry(sku.master_variant_id, sale.date, mode)
         cost = entry.unit_cost_gbp * sale.units * from_gbp(sale.date) if entry else ZERO
         if entry is None:
             row.missing_cost_units += sale.units
@@ -463,13 +725,12 @@ def kpis(report: Report, comparison: Report | None) -> list[dict]:
     items = [("Revenue", t.revenue, c.revenue if c else None, "money"),
              ("Units sold", t.units, c.units if c else None, "count"),
              ("Amazon fees", t.fees, c.fees if c else None, "money"),
-             ("Ad spend", t.ads, c.ads if c else None, "money"),
              ("Refunds", t.refunds, c.refunds if c else None, "money"),
+             ("Ad spend", t.ads, c.ads if c else None, "money"),
              ("COGS", t.cogs, c.cogs if c else None, "money"),
              ("Net profit", t.net, c.net if c else None, "money"),
              ("Margin %", t.margin, c.margin if c else None, "percent"),
-             ("ROI %", t.roi, c.roi if c else None, "percent"),
-             ("Profit per unit", t.per_unit, c.per_unit if c else None, "money")]
+             ("ROI %", t.roi, c.roi if c else None, "percent")]
     return [{"label": label, "value": value, "previous": previous, "kind": kind,
              "change": (value - previous) if kind == "percent" and value is not None and previous is not None
              else change(value, previous) if kind != "percent" else None}
@@ -623,9 +884,131 @@ def settlement_check(db: Session, settlement: AmazonSettlement) -> SettlementChe
                            dict(only_settlement), dict(only_ours), outside, elsewhere)
 
 
-def last_settlements(db: Session, marketplace: str = "UK", count: int = 2, now: datetime | None = None) -> list[AmazonSettlement]:
-    """The last `count` complete settlement periods (ended, paid out or due) for a marketplace."""
+@dataclass
+class ModeCheck:
+    """One settlement's money in one VAT mode: lines (label, amount) that add up to our total,
+    against Amazon's payout."""
+    mode: str
+    lines: list[tuple[str, Decimal]]
+    payout: Decimal | None  # None: the current period, not paid out yet
+    money_lines: int = 0  # how many of our money lines are in its window (0: none synced for those dates)
+
+    @property
+    def total(self) -> Decimal:
+        return sum((amount for _, amount in self.lines), ZERO)
+
+    @property
+    def difference(self) -> Decimal | None:
+        return None if self.payout is None else self.payout - self.total
+
+    @property
+    def matched(self) -> bool:
+        return self.difference is not None and abs(self.difference) <= Decimal("0.05")
+
+
+def settlement_modes(db: Session, settlement: AmazonSettlement, company: CompanyProfile | None = None) -> dict[str, ModeCheck]:
+    """A settlement reconciled including and excluding VAT: the same money lines (posted in its
+    window, in its currency), shown the way each mode of the report shows them, with the VAT
+    taken out as its own lines, so both add up to the same payout."""
+    reserves = sum((Decimal(line.amount) for line in settlement.lines if line.is_reserve), ZERO)
+    return window_modes(db, settlement.marketplace or "UK", settlement.currency, settlement.start_at, settlement.end_at,
+                        Decimal(settlement.total_amount), reserves, company)
+
+
+def current_period(db: Session, marketplace: str, now: datetime | None = None) -> tuple[datetime, datetime, str] | None:
+    """The settlement period still open (Amazon pays it out at its end): from the end of the
+    account's last settlement to now, (start, now, currency). None before any settlement."""
     now = now or datetime.now(UTC)
+    last = db.scalar(select(AmazonSettlement).where(AmazonSettlement.marketplace == marketplace)
+                     .order_by(AmazonSettlement.end_at.desc()).limit(1))
+    if last is None:
+        return None
+    end_at = last.end_at if last.end_at.tzinfo else last.end_at.replace(tzinfo=UTC)
+    return end_at, now, last.currency
+
+
+def window_modes(db: Session, marketplace: str, currency: str, start_at: datetime, end_at: datetime, payout: Decimal | None,
+                 reserves: Decimal = ZERO, company: CompanyProfile | None = None) -> dict[str, ModeCheck]:
+    """Our money lines posted in [start_at, end_at) in `currency`, as both VAT modes show them
+    (a settlement's window, or the current period's with no payout yet)."""
+    company = company if company is not None else db.get(CompanyProfile, 1)
+    rules = vat_rules(company, marketplace)
+    E = AmazonFinancialEvent
+    sums: dict[str, Decimal] = defaultdict(lambda: ZERO)
+    lines = 0
+    for category, event_type, charge_type, amount, n in db.execute(
+            select(E.category, E.event_type, E.charge_type, func.sum(E.amount), func.count(E.id)).where(
+                E.currency == currency, E.marketplace == marketplace, E.posted_at >= start_at, E.posted_at < end_at)
+            .group_by(E.category, E.event_type, E.charge_type)):
+        lines += n
+        amount = Decimal(amount or 0)
+        if category in REVENUE:
+            sums["revenue"] += amount
+        elif category == "refund":
+            sums["refunds"] += amount
+        elif category == "reimbursement":
+            sums["reimbursements"] += amount
+        elif category == "advertising":
+            sums["ads"] += amount
+        elif category == "tax" and event_type == "ProductAdsPaymentEvent":
+            sums["ads_vat"] += amount
+        elif category == "tax" and is_order_vat(event_type, charge_type):
+            sums["sales_vat" if event_type == "ShipmentEvent" else "refund_vat"] += amount
+        elif category == "tax":
+            sums["tax"] += amount
+        else:
+            sums["fees"] += amount
+    fees_ex = _cents(sums["fees"] / rules.fee_factor) if rules.fees else sums["fees"]
+    incl = ModeCheck("incl", [
+        ("Revenue including VAT (sales, shipping, gift wrap, promotions)", sums["revenue"] + sums["sales_vat"]),
+        ("Refunds including VAT", sums["refunds"] + sums["refund_vat"]),
+        ("Amazon fees", sums["fees"]), ("Reimbursements", sums["reimbursements"]), ("Ads, including VAT", sums["ads"] + sums["ads_vat"]),
+        ("Other taxes Amazon posted", sums["tax"]), ("Reserve held / released", reserves)], payout, lines)
+    excl = ModeCheck("excl", [
+        ("Revenue excluding VAT (as Amazon posts it)", sums["revenue"]),
+        ("VAT on sales (Tax lines" + (", less the VAT Amazon withheld" if marketplace == "FR" else "") + ")", sums["sales_vat"]),
+        ("Refunds excluding VAT", sums["refunds"]), ("VAT on refunds", sums["refund_vat"]),
+        ("Amazon fees excluding VAT", fees_ex), ("VAT on fees", sums["fees"] - fees_ex),
+        ("Reimbursements", sums["reimbursements"]), ("Ads excluding VAT", sums["ads"]), ("VAT on ads", sums["ads_vat"]),
+        ("Other taxes Amazon posted", sums["tax"]), ("Reserve held / released", reserves)], payout, lines)
+    return {"incl": incl, "excl": excl}
+
+
+def vat_checks(db: Session, marketplace: str, start: date, end: date) -> dict[str, object]:
+    """What the money itself says about VAT (docs/GUIDE.md lists the questions it settles):
+    whether orders carry their own Tax lines, whether Amazon withholds VAT (marketplace
+    facilitator), and the referral fee as a share of the product price (15% = no VAT on fees,
+    18% = 15% + 20% VAT)."""
+    E = AmazonFinancialEvent
+    base = (E.marketplace == marketplace, E.posted_date >= start, E.posted_date <= end)
+
+    def total(*conditions) -> Decimal:
+        return Decimal(db.scalar(select(func.coalesce(func.sum(E.amount), 0)).where(*base, *conditions)) or 0)
+
+    def count(*conditions) -> int:
+        return db.scalar(select(func.count(E.id)).where(*base, *conditions)) or 0
+
+    principal = total(E.category == "sales", E.charge_type == "Principal", E.event_type == "ShipmentEvent")
+    commission = total(E.category == "referral_fee", E.charge_type == "Commission", E.event_type == "ShipmentEvent")
+    withheld = E.charge_type.like("MarketplaceFacilitator%")
+    return {
+        "order_tax_lines": count(E.category == "tax", E.charge_type.in_(("Tax", "ShippingTax")), E.event_type == "ShipmentEvent"),
+        "order_tax": total(E.category == "tax", E.charge_type.in_(("Tax", "ShippingTax")), E.event_type == "ShipmentEvent"),
+        "withheld_lines": count(withheld),
+        "withheld_on_sales": total(withheld, E.event_type == "ShipmentEvent"),
+        "withheld_on_refunds": total(withheld, E.event_type == "RefundEvent"),
+        "principal": principal,
+        "referral_share": (-commission / principal * 100).quantize(Decimal("0.1")) if principal else None,
+        "ads_vat": total(E.category == "tax", E.event_type == "ProductAdsPaymentEvent"),
+    }
+
+
+def last_settlements(db: Session, marketplace: str = "UK", count: int = 2, now: datetime | None = None) -> list[AmazonSettlement]:
+    """The last `count` complete settlement periods (ended, paid out or due) for a marketplace,
+    those with orders in them first (a settlement of a few fees only is a poor check)."""
+    now = now or datetime.now(UTC)
+    with_orders = select(AmazonSettlementLine.id).where(AmazonSettlementLine.settlement_id == AmazonSettlement.id,
+                                                       AmazonSettlementLine.transaction_type == "Order").exists()
     return list(db.scalars(select(AmazonSettlement).where(AmazonSettlement.marketplace == marketplace,
                                                           AmazonSettlement.end_at <= now)
-                           .order_by(AmazonSettlement.end_at.desc()).limit(count)))
+                           .order_by(with_orders.desc(), AmazonSettlement.end_at.desc()).limit(count)))

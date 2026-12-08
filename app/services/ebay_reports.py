@@ -383,16 +383,25 @@ def _day(entry) -> date:
     return entry.day if isinstance(entry, CostEntry) else entry[0]
 
 
-def cost_on(landed: list, saved: list, day: date):
+def cost_on(landed: list, saved: list, day: date, manual: list | None = None):
     """A unit's product cost for a sale on `day`: the newest Private UK landed cost whose stock had
-    arrived by then, else the Reports -> Product costs one valid then; with none yet, the earliest
+    arrived by then, else the newest typed one valid then, Reports -> Product costs or Missing
+    product costs (the same day: Reports -> Product costs), else the Missing product costs one
+    (`manual`: the newest dated by then, else its first); with none yet, the earliest
     one there is (landed first: stock that arrived after the sale, never stock still on its way).
     CostEntry lists give a CostEntry; (day, cost, source) lists give (cost, source)."""
-    for entries in (landed, saved):
-        valid = [e for e in entries if _day(e) <= day]
-        if valid:
-            last = valid[-1]
-            return last if isinstance(last, CostEntry) else (last[1], last[2])
+    valid = [e for e in landed if _day(e) <= day]
+    if valid:
+        last = valid[-1]
+        return last if isinstance(last, CostEntry) else (last[1], last[2])
+    valid = [e for e in saved if _day(e) <= day]
+    newer_manual = [e for e in manual or [] if e.day <= day]
+    if valid and not (newer_manual and newer_manual[-1].day > _day(valid[-1])):
+        last = valid[-1]
+        return last if isinstance(last, CostEntry) else (last[1], last[2])
+    if manual:
+        valid = [e for e in manual if e.day <= day]
+        return valid[-1] if valid else manual[0]
     for entries in (landed, saved):
         if entries:
             first, note = entries[0], " (its first cost: none dated before the sale)"
@@ -486,7 +495,9 @@ def choose_cost(db, product: ProductVariant, month: date, vat: str, user, entry_
     if entry_key:
         landed = all_landed_entries(db).get(product.id, [])
         saved = product_cost_entries(db, landed_cost.product_vat_rates(db)).get(product.id, [])
-        entry = next((e for e in [*landed, *saved] if e.key == entry_key), None)
+        from app.services import missing_costs
+        manual = missing_costs.ebay_entries(db).get(product.id, [])
+        entry = next((e for e in [*landed, *saved, *manual] if e.key == entry_key), None)
         if entry is None:
             raise ReportError("That cost isn't one of the product's costs any more: choose again.")
         ex, inc, source = entry.ex, entry.inc, f"Chosen: {entry.source}"
@@ -497,7 +508,7 @@ def choose_cost(db, product: ProductVariant, month: date, vat: str, user, entry_
             inc, ex = typed, (cents(typed / (1 + rate)) if rate else typed)
         else:
             ex, inc = typed, (cents(typed * (1 + rate)) if rate else typed)
-        note = f", VAT {rate * 100:.0f}% (its latest order)" if rate else ", no VAT on its latest order"
+        note = f", VAT {rate * 100:.0f}%" if rate else ", no VAT (none on its latest order or its Missing product cost)"
         source = f"Typed: £{typed:,.2f} {'incl.' if vat == 'inc' else 'excl.'} VAT{note}"
     row = EbayMonthCost(product_id=product.id, month=month, unit_cost_ex=ex, unit_cost_inc=inc, source=source[:300],
                         created_by=who(user))
@@ -1047,6 +1058,8 @@ def monthly(db, month: date, vat: str = "inc", costs: dict | None = None, sort: 
     everything = all_landed_entries(db)
     landed = landed_entries(db, everything)  # Private UK, each from the day its stock arrived, excl. and incl. VAT
     saved_costs = product_cost_entries(db, landed_cost.product_vat_rates(db))
+    from app.services import missing_costs
+    manual_costs = missing_costs.ebay_entries(db)  # products with no automatic cost (e.g. bundles)
     products = {p.id: p for p in db.scalars(select(ProductVariant).where(ProductVariant.id.in_(set(links.values()) or [-1])))}
     fee_rows = {(f.account_id, f.order_ref, f.line_ref): f for f in db.scalars(
         select(EbayLineFee).where(EbayLineFee.order_ref.in_({ref for _, _, ref, _ in lines} or ["-"])))}
@@ -1089,7 +1102,7 @@ def monthly(db, month: date, vat: str = "inc", costs: dict | None = None, sort: 
             row.discount_units += units
         sale = Sale(row, order_ref, cents(gross / divide), cents(gross), units)
         # The cost of the stock there on the sale's date (VAT mode applied).
-        found = cost_on(landed.get(product_id, []), saved_costs.get(product_id, []), day)
+        found = cost_on(landed.get(product_id, []), saved_costs.get(product_id, []), day, manual_costs.get(product_id))
         if found:
             row.landed_ex += found.ex * units
             row.landed_inc += found.inc * units

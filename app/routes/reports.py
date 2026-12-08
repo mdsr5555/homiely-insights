@@ -13,7 +13,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import require
+from app.config import get_settings
 from app.db import get_db
+from app.amazon_finance_models import AmazonSettlement
 from app.models import CompanyProfile, ProductVariant, StorageCost, User
 from app.services import dates, pnl, product_costs
 from app.services.sales import local_today
@@ -84,36 +86,195 @@ def query_string(values: dict, **changes) -> str:
     return urlencode(pairs)
 
 
+# The ⓘ on each column of the Profit & Loss table, and on each KPI card.
+COLUMN_INFO = {
+    "label": "The master product (or an Amazon SKU not linked to one), with its picture and name. Open it for its own page.",
+    "group": "The master product's product group (Products → Master products).",
+    "units": "Units sold in the period (estimated ones included, marked est.); refunded units aren't taken off.",
+    "revenue": "Product price + shipping + gift wrap − promotions. Amazon posts them without VAT and the VAT as its own line: "
+               "including VAT adds that line back (what buyers paid); excluding VAT leaves it out. Amazon France: the VAT is "
+               "withheld by Amazon, so the same in both (see the Breakdown).",
+    "referral": "Amazon's referral fees (its commission on each sale), net of the part it gives back on refunds.",
+    "fba": "Fulfilment by Amazon fees: picking, packing and delivering each order.",
+    "storage": "Amazon's monthly and aged-inventory storage fees for this SKU (storage entered by hand is an account-level cost).",
+    "other": "Every other Amazon fee for this SKU (closing, digital services, refund administration, inbound placement, "
+             "removal…), less reimbursements for lost or damaged stock.",
+    "refunds": "Money returned to buyers (net of the fees Amazon gives back, which are under the fees).",
+    "ads": "Sponsored Products spend. Until Amazon Ads is connected, the account's ad charges are shared over the SKUs by "
+           "their revenue (estimated); once connected, each SKU's own spend.",
+    "unit_cost": "The product cost per unit used for this period's sales (an average when it changed). Click to see the last "
+                 "5 landed costs and choose one, or type one (super admins).",
+    "cogs": "Cost of goods sold: each unit sold × the product cost valid on the sale's day (Products → Product cost: the "
+            "landed cost of stock that had arrived by then; else Missing product costs).",
+    "net": "Net profit: revenue + fees + refunds + ads − COGS (fees, refunds and ads are negative).",
+    "margin": "Net profit ÷ revenue.",
+    "roi": "Return on investment: net profit ÷ (COGS + ad spend). \"–\" only when there's no cost at all.",
+    "per_unit": "Net profit ÷ units sold.",
+}
+KPI_INFO = {
+    "Revenue": COLUMN_INFO["revenue"], "Units sold": COLUMN_INFO["units"],
+    "Amazon fees": "Every Amazon fee (referral, FBA, storage, other, account-level such as the subscription), less "
+                   "reimbursements.",
+    "Refunds": COLUMN_INFO["refunds"],
+    "Ad spend": "Sponsored Products spend for the account (as charged; with VAT when including VAT and VAT was charged).",
+    "COGS": COLUMN_INFO["cogs"], "Net profit": "Revenue + fees + refunds + ads − COGS, account-level costs included.",
+    "Margin %": COLUMN_INFO["margin"], "ROI %": COLUMN_INFO["roi"],
+}
+SORTS = {"revenue-desc": "Revenue, highest first", "revenue-asc": "Revenue, lowest first",
+         "units-desc": "Units, most first", "units-asc": "Units, fewest first",
+         "net-desc": "Profit, highest first", "net-asc": "Profit, lowest first",
+         "roi-desc": "ROI, highest first", "roi-asc": "ROI, lowest first",
+         "group-asc": "Product group, A–Z", "group-desc": "Product group, Z–A",
+         "label-asc": "Name, A–Z", "label-desc": "Name, Z–A"}
+PAGE_SIZE = 50
+
+
+def _reports(db: Session, filters: pnl.Filters):
+    """Both VAT modes (cached per filter combination), the comparison period's, and every row of
+    the period for the SKU picker."""
+    both = pnl.cached(db, filters)
+    comparison_range = pnl.compare_range(filters.start, filters.end)
+    comparison = (pnl.cached(db, replace(filters, start=comparison_range[0], end=comparison_range[1]), detail=False)
+                  if filters.compare else None)
+    options = both["incl"].rows if not filters.skus else pnl.cached(db, replace(filters, skus=()), detail=False)["incl"].rows
+    return both, comparison, comparison_range, options
+
+
+def chart_data(report: pnl.Report) -> dict:
+    account = pnl.account_level(report)
+    return {"waterfall": [[label, float(value)] for label, value in pnl.waterfall(report.total, account)],
+            "trend": [[label, float(revenue), float(net)] for label, revenue, net in report.trend], "unit": report.trend_unit}
+
+
+# The cost pop-up's landed costs: Amazon UK's report, stock landed at Private UK or Amazon UK;
+# Amazon France's, at Amazon FR only.
+POPUP_DESTINATIONS = {"UK": ("private_uk", "amazon_uk"), "FR": ("amazon_fr",)}
+
+
+def cost_prices(db: Session, variant_ids: set[int], marketplace: str) -> dict[int, list[dict]]:
+    """The cost pop-up: each product's last 5 landed costs (Products → Product cost) for the
+    account's destinations (POPUP_DESTINATIONS), newest first, excl. and incl. VAT, each tagged
+    with where its stock went."""
+    from app.services import ebay_reports
+    if not variant_ids:
+        return {}
+    everything = ebay_reports.all_landed_entries(db)
+    wanted = POPUP_DESTINATIONS.get(marketplace, ("private_uk", "amazon_uk"))
+    found = {}
+    for variant_id in variant_ids:
+        entries = sorted((e for e in everything.get(variant_id, []) if e.destination in wanted), key=lambda e: (e.day, e.key),
+                         reverse=True)[:5]
+        found[variant_id] = [{"key": e.key, "when": e.when, "ex": f"{e.ex:.2f}", "inc": f"{e.inc:.2f}", "source": e.source,
+                              "status": "arrived" if e.arrived else (e.status or "on its way"),
+                              "where": ebay_reports.DESTINATION_NAMES.get(e.destination, e.destination), "destination": e.destination}
+                             for e in entries]
+    return found
+
+
 @router.get("/amazon/{tab}")
 def amazon_tab(tab: str, request: Request, db: Session = Depends(get_db)):
     if tab not in AMAZON_TABS:
         raise HTTPException(status_code=404)
     context = {"tabs": AMAZON_TABS, "tab": tab}
+    if tab == "advertising":
+        return advertising(request, db, context)
     if tab != "profit-loss":
         return templates.TemplateResponse(request, "reports_amazon.html", context)
     filters, values, errors = read_filters(request)
-    report = pnl.build(db, filters)
-    comparison_range = pnl.compare_range(filters.start, filters.end)
-    comparison = (pnl.build(db, replace(filters, start=comparison_range[0], end=comparison_range[1]), detail=False)
-                  if filters.compare else None)
-    account = pnl.account_level(report)
-    # Everything the SKU picker can offer: every row of the period, whatever is selected.
-    all_rows = pnl.build(db, replace(filters, skus=()), detail=False).rows
+    both, comparison, comparison_range, options = _reports(db, filters)
+    report = both[filters.vat]
     company = db.get(CompanyProfile, 1)
+    # The payouts panel: a settlement chosen from the account's (default: the latest with orders),
+    # or the current period that Amazon hasn't paid out yet.
+    choices = list(db.scalars(select(AmazonSettlement).where(AmazonSettlement.marketplace == filters.marketplace)
+                              .order_by(AmazonSettlement.end_at.desc()).limit(26)))
+    asked = request.query_params.get("settlement", "")
+    current = pnl.current_period(db, filters.marketplace)
+    if asked == "current" and current:
+        latest, chosen_modes = [], pnl.window_modes(db, filters.marketplace, current[2], current[0], current[1], None)
+    else:
+        latest = [c for c in choices if c.settlement_id == asked] or pnl.last_settlements(db, filters.marketplace, 1)
+        chosen_modes = pnl.settlement_modes(db, latest[0], company) if latest else None
+    variant_ids = {r.variant_id for r in both["incl"].rows if r.variant_id}
+    sort = request.query_params.get("sort") if request.query_params.get("sort") in SORTS else "revenue-desc"
     context.update({
-        "report": report, "comparison": comparison, "comparison_range": comparison_range,
-        "kpis": pnl.kpis(report, comparison), "waterfall": pnl.waterfall(report.total, account),
-        "account_costs": sum(account, Decimal("0")), "accounts": pnl.ACCOUNTS,
+        "report": report, "both": both, "excl_rows": {r.key: r for r in both["excl"].rows},
+        "comparison": comparison[filters.vat] if comparison else None, "comparison_range": comparison_range,
+        "kpis": {m: pnl.kpis(both[m], comparison[m] if comparison else None) for m in ("incl", "excl")},
+        "account_costs": {m: sum(pnl.account_level(both[m]), Decimal("0")) for m in ("incl", "excl")}, "accounts": pnl.ACCOUNTS,
         "currency": filters.currency, "currency_symbol": filters.symbol,
-        "chart": {"waterfall": [[label, float(value)] for label, value in pnl.waterfall(report.total, account)],
-                  "trend": [[label, float(revenue), float(net)] for label, revenue, net in report.trend]},
         "reconciliation": pnl.reconcile(db, filters.start, filters.end, filters.marketplace),
+        "settlement": latest[0] if latest else None, "settlement_choices": choices, "current_period": current,
+        "syncs_scheduled": get_settings().syncs_scheduled,
+        "settlement_asked": "current" if asked == "current" and current else (latest[0].settlement_id if latest else ""),
+        "settlement_modes": chosen_modes,
         "last_synced": pnl.last_synced(db), "v": values, "errors": errors, "periods": pnl.PERIODS,
-        "options": [r for r in all_rows if r.key != pnl.UNALLOCATED], "query": query_string(values),
+        "options": [r for r in options if r.key != pnl.UNALLOCATED], "query": query_string(values),
         "query_string": query_string, "vat_registered": company.vat_registered if company else True,
         "storage_months": storage_months(db, filters.start, filters.end),
+        "column_info": COLUMN_INFO, "kpi_info": KPI_INFO, "sorts": SORTS, "sort": sort, "page_size": PAGE_SIZE,
+        "prices": cost_prices(db, variant_ids, filters.marketplace),
     })
     return templates.TemplateResponse(request, "reports_amazon.html", context)
+
+
+def advertising(request: Request, db: Session, context: dict):
+    """Amazon reports → Advertising: the Amazon Ads connection, its profiles, and the figures."""
+    from app.services import amazon_ads, manual_sync
+    filters, values, errors = read_filters(request)
+    summary = amazon_ads.summary(db, filters.marketplace, filters.start, filters.end) if amazon_ads.connected(db) else None
+    context.update({
+        "ads_configured": amazon_ads.configured(), "ads_connection": amazon_ads.connection(db), "ads_connected": amazon_ads.connected(db),
+        "ads_profiles": amazon_ads.profiles(db), "ads": summary, "ads_names": amazon_ads.AD_PRODUCT_NAMES,
+        "ads_redirect": amazon_ads.redirect_uri(), "ads_manual": not get_settings().syncs_scheduled,
+        "ads_last_manual": next((m for m in manual_sync.recent(db, 20) if m.job == "sync_amazon_ads"), None),
+        "sync_history": manual_sync.history(db, "sync_amazon_ads", also={"collect_amazon_ads": "Collected automatically"}),
+        "ads_pending": amazon_ads.pending_reports(db) if amazon_ads.connected(db) else [],
+        "v": values, "errors": errors, "periods": pnl.PERIODS, "accounts": pnl.ACCOUNTS, "currency_symbol": pnl.SYMBOLS.get(
+            summary.currency if summary else filters.currency, "£"),
+    })
+    return templates.TemplateResponse(request, "reports_amazon.html", context)
+
+
+@router.get("/amazon/profit-loss/charts.json")
+def pnl_charts(request: Request, db: Session = Depends(get_db)):
+    """The charts, both VAT modes, loaded after the page (from the same cached reports)."""
+    from fastapi.responses import JSONResponse
+    filters, _, _ = read_filters(request)
+    both = pnl.cached(db, filters)
+    return JSONResponse({m: chart_data(both[m]) for m in ("incl", "excl")} | {"symbol": filters.symbol})
+
+
+@router.post("/amazon/profit-loss/cost")
+def pnl_cost(request: Request, variant_id: int = Form(...), start: str = Form(""), vat: str = Form("incl"), entry: str = Form(""),
+             value: str = Form(""), db: Session = Depends(get_db), user: User = Depends(require("product_costs.edit"))):
+    """The cost pop-up: a product's cost from the report's first day (Reports → Product costs),
+    one of its last 5 landed costs or an amount typed in the VAT mode shown (kept excluding VAT:
+    a typed amount including VAT loses the VAT rate of the product's latest order)."""
+    from fastapi.responses import JSONResponse
+    from app.services import ebay_reports, landed_cost
+    variant = db.get(ProductVariant, variant_id)
+    if variant is None:
+        raise HTTPException(status_code=404)
+    try:
+        if entry:
+            found = next((e for e in ebay_reports.all_landed_entries(db).get(variant.id, []) if e.key == entry), None)
+            if found is None:
+                raise product_costs.CostError("That cost isn't one of the product's costs any more: choose again.")
+            ex, note = found.ex, f"Chosen on Profit & Loss: {found.source}"
+        else:
+            typed = product_costs.parse_cost(value)
+            rate = landed_cost.product_vat_rates(db).get(variant.id)
+            ex = landed_cost.cents(typed / (1 + rate)) if vat == "incl" and rate else typed
+            note = f"Typed on Profit & Loss: £{typed:,.2f} {'incl.' if vat == 'incl' else 'excl.'} VAT" + \
+                (f" (VAT {rate * 100:.0f}%)" if vat == "incl" and rate else "")
+        row = product_costs.set_cost(db, variant, str(ex), start, note[:1000], user.name or user.email)
+        db.commit()
+    except product_costs.CostError as exc:
+        db.rollback()
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    pnl.clear_cache()
+    return JSONResponse({"ex": f"{Decimal(row.unit_cost_gbp):.2f}", "from": dates.fmt(row.effective_from), "notes": row.notes or ""})
 
 
 def storage_months(db: Session, start: date, end: date) -> list[tuple[date, StorageCost | None]]:
@@ -273,6 +434,7 @@ def save_cost(request: Request, variant_id: int = Form(...), unit_cost: str = Fo
     try:
         product_costs.set_cost(db, variant, unit_cost, effective_from, notes, user.name or user.email)
         db.commit()
+        pnl.clear_cache()
     except product_costs.CostError as exc:
         db.rollback()
         flash(request, f"{variant.master_sku}: {exc}", "error")

@@ -259,12 +259,17 @@ class UserToken(Base):
     user: Mapped[User] = relationship()
 
 
+NOTIFICATION_KINDS = ("password_reset_request", "shipment_not_arrived", "freight_paid_order_open")
+
+
 class Notification(Base):
-    """An in-app notification for one user (the bell). For now: password reset requests."""
+    """An in-app notification for one user (the bell): password reset requests (for super
+    admins), and shipment reminders (services/notifications.py), which carry their own message
+    and link."""
 
     __tablename__ = "notifications"
     __table_args__ = (
-        CheckConstraint("kind IN ('password_reset_request')", name="kind_valid"),
+        CheckConstraint(_in("kind", NOTIFICATION_KINDS), name="kind_valid"),
         Index("ix_notifications_recipient", "recipient_id", "read_at"),
     )
 
@@ -281,6 +286,11 @@ class Notification(Base):
     read_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     # Set when a super admin acted on it (sent the reset link).
     resolved_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    # Shipment reminders: what it says, where it links, and what it's about (the same key is
+    # never sent twice, e.g. "shipment_not_arrived:12" or "freight_paid_order_open:12:2026-12-07").
+    message: Mapped[str | None] = mapped_column(Text)
+    link: Mapped[str | None] = mapped_column(String(300))
+    key: Mapped[str | None] = mapped_column(String(120), index=True)
 
     subject_user: Mapped[User | None] = relationship(foreign_keys=[subject_user_id])
 
@@ -1654,6 +1664,69 @@ class AmazonInboundShipment(Base):
     checked_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
 
 
+class AmazonFbaShipment(Base):
+    """Shipments → Amazon shipments: one FBA inbound shipment, as Amazon has it (UK and FR),
+    synced from the Fulfillment Inbound API twice a day (services/amazon_fba_shipments.py).
+    Read-only in the app. Shipped / receiving / closed dates are the day a sync first saw Amazon's
+    status reach that stage (Amazon's API gives no such dates); blank when a shipment was already
+    past it on the first sync."""
+
+    __tablename__ = "amazon_fba_shipments"
+
+    fba_id: Mapped[str] = mapped_column(String(20), primary_key=True)
+    marketplace: Mapped[str] = mapped_column(String(2), index=True)
+    name: Mapped[str | None] = mapped_column(String(300))
+    fc_code: Mapped[str | None] = mapped_column(String(10))
+    status: Mapped[str | None] = mapped_column(String(30), index=True)
+    created_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))  # the inbound plan's
+    window_start: Mapped[dt.date | None] = mapped_column(Date)  # delivery window chosen when it was created
+    window_end: Mapped[dt.date | None] = mapped_column(Date)
+    shipped_on: Mapped[dt.date | None] = mapped_column(Date)
+    receiving_on: Mapped[dt.date | None] = mapped_column(Date)
+    closed_on: Mapped[dt.date | None] = mapped_column(Date)
+    carrier: Mapped[str | None] = mapped_column(String(120))
+    tracking_kind: Mapped[str | None] = mapped_column(String(10))  # "spd" small parcel, "ltl" freight
+    has_tracking: Mapped[bool | None] = mapped_column(Boolean)
+    tracking_numbers: Mapped[str | None] = mapped_column(Text)  # one per line
+    pro_number: Mapped[str | None] = mapped_column(String(120))
+    bol_number: Mapped[str | None] = mapped_column(String(120))
+    cartons: Mapped[int | None] = mapped_column(Integer)
+    units_shipped: Mapped[int | None] = mapped_column(Integer)
+    units_received: Mapped[int | None] = mapped_column(Integer)
+    plan_id: Mapped[str | None] = mapped_column(String(80))
+    api_shipment_id: Mapped[str | None] = mapped_column(String(80))
+    # Where it's sent from (Amazon's ship-from address: our forwarder or our own warehouse, never a
+    # customer): country code and town only, for the route (China → UK, UK → UK).
+    ship_from_country: Mapped[str | None] = mapped_column(String(2))
+    ship_from_city: Mapped[str | None] = mapped_column(String(100))
+    # Amazon's partnered carrier (e.g. UPS booked through Amazon): Amazon keeps its tracking, and
+    # the API gives no box tracking IDs for it, so it's never "Missing tracking IDs".
+    carrier_partnered: Mapped[bool | None] = mapped_column(Boolean)
+    source: Mapped[str] = mapped_column(String(12))  # "2024-03-20" or "v0"
+    updated_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))  # Amazon's last change
+    first_seen_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
+    synced_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
+    items: Mapped[list["AmazonFbaShipmentItem"]] = relationship(
+        cascade="all, delete-orphan", order_by="AmazonFbaShipmentItem.seller_sku", lazy="selectin")
+
+    @property
+    def tracking_list(self) -> list[str]:
+        return [t for t in (self.tracking_numbers or "").splitlines() if t.strip()]
+
+
+class AmazonFbaShipmentItem(Base):
+    """One SKU on an Amazon FBA shipment: units shipped and received (v0 shipment items)."""
+
+    __tablename__ = "amazon_fba_shipment_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fba_id: Mapped[str] = mapped_column(ForeignKey("amazon_fba_shipments.fba_id", ondelete="CASCADE"), index=True)
+    seller_sku: Mapped[str] = mapped_column(String(100))
+    fnsku: Mapped[str | None] = mapped_column(String(20))
+    quantity_shipped: Mapped[int] = mapped_column(Integer, default=0)
+    quantity_received: Mapped[int] = mapped_column(Integer, default=0)
+
+
 RETURN_CHANNELS = ("fba", "fbm")
 
 
@@ -1982,6 +2055,30 @@ class StorageCost(Base):
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
+class ManualProductCost(Base):
+    """Products -> Product cost -> Missing product costs: a unit cost typed for a master product
+    with no automatic (landed) cost, e.g. a bundle. Excluding VAT, with an optional VAT %; from
+    the day it was set (the first one also covers sales before it), so later changes don't alter
+    past reports. Used wherever no automatic cost exists (services/missing_costs.py)."""
+
+    __tablename__ = "manual_product_costs"
+    __table_args__ = (
+        UniqueConstraint("variant_id", "effective_from", name="uq_manual_product_cost_day"),
+        CheckConstraint("unit_cost_gbp >= 0", name="manual_cost_not_negative"),
+        CheckConstraint("vat_percent IS NULL OR (vat_percent >= 0 AND vat_percent <= 100)", name="manual_cost_vat_range"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    variant_id: Mapped[int] = mapped_column(ForeignKey("product_variants.id", ondelete="CASCADE"), index=True)
+    unit_cost_gbp: Mapped[Decimal] = mapped_column(Numeric(12, 4))  # excluding VAT
+    vat_percent: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
+    effective_from: Mapped[dt.date] = mapped_column(Date)
+    created_by: Mapped[str | None] = mapped_column(String(320))
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    variant: Mapped[ProductVariant] = relationship()
+
+
 class ProductCost(Base):
     """A master product's landed unit cost in GBP from a date (Reports → Product costs). A
     period uses the cost valid at the time: the newest one effective on or before the day."""
@@ -2002,4 +2099,6 @@ class ProductCost(Base):
 # Register independent channel models with the shared metadata.
 from app import ebay_models  # noqa: E402,F401
 from app import amazon_finance_models  # noqa: E402,F401
+from app import amazon_ads_models  # noqa: E402,F401
 from app.hr import models as hr_models  # noqa: E402,F401
+from app.support import models as support_models  # noqa: E402,F401

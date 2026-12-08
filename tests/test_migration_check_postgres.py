@@ -38,6 +38,7 @@ def scratch(monkeypatch, tmp_path):
     engine = create_engine(base.set(database=name))
     with engine.begin() as connection:
         connection.execute(text("CREATE SCHEMA hr"))
+        connection.execute(text("CREATE SCHEMA support"))
         connection.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"))
         connection.execute(text("INSERT INTO alembic_version VALUES ('0069')"))
         Base.metadata.create_all(connection)

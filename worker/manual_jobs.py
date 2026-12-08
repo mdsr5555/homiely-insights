@@ -20,7 +20,29 @@ def _jobs() -> dict:
     from worker import finance_jobs, jobs
 
     return {"sync_inventory": jobs.sync_inventory, "sync_sales": jobs.sync_sales, "sync_listings": jobs.sync_listings,
-            "sync_returns": jobs.sync_returns, "sync_finances": finance_jobs.sync_finances}
+            "sync_returns": jobs.sync_returns, "sync_finances": finance_jobs.sync_finances,
+            "sync_settlements": finance_jobs.sync_settlements, "sync_amazon_shipments": jobs.sync_amazon_shipments,
+            "sync_amazon_ads": jobs.sync_amazon_ads, "support_ebay": jobs.support_ebay}
+
+
+INTERRUPTED = "Interrupted (the worker restarted)."
+
+
+def recover_interrupted() -> int:
+    """At the worker's start: a manual sync still "running" was cut off by the restart (only this
+    worker runs them), so it and its job's run are failed now, and the buttons work again at once
+    instead of after STALE."""
+    now = datetime.now(UTC)
+    with session_scope() as db:
+        jobs = set(db.scalars(select(ManualSync.job).where(ManualSync.status == "running")))
+        if not jobs:
+            return 0
+        count = db.execute(update(ManualSync).where(ManualSync.status == "running")
+                           .values(status="failed", finished_at=now, error=INTERRUPTED)).rowcount
+        db.execute(update(SyncRun).where(SyncRun.status == "running", SyncRun.job.in_(jobs), SyncRun.started_at >= now - STALE)
+                   .values(status="failed", finished_at=now, error=INTERRUPTED))
+    log.info("Marked %s manual sync(s) interrupted by the restart: %s", count, ", ".join(sorted(jobs)))
+    return count
 
 
 def process_queue() -> int | None:
@@ -30,7 +52,7 @@ def process_queue() -> int | None:
         # A worker that died mid-run leaves its sync "running": after a while it's failed, so
         # the buttons work again.
         db.execute(update(ManualSync).where(ManualSync.status == "running", ManualSync.started_at < now - STALE)
-                   .values(status="failed", finished_at=now, error="Interrupted (the worker restarted)."))
+                   .values(status="failed", finished_at=now, error=INTERRUPTED))
         row = db.scalar(select(ManualSync).where(ManualSync.status == "queued").order_by(ManualSync.id)
                         .with_for_update(skip_locked=True).limit(1))
         if row is None:

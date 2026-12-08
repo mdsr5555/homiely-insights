@@ -646,18 +646,48 @@ def refresh_amazon_shipments() -> int:
     """Fetch Amazon's open FBA inbound shipments for each enabled marketplace and cache them
     (services/amazon_inbound.py). A marketplace that fails keeps its last cached list.
     Returns shipments cached."""
-    total = 0
+    total, fetched = 0, {}
     for marketplace in get_settings().marketplaces:
         try:
-            shipments = amazon_inbound.fetch_shipments(marketplace)
+            fetched[marketplace] = amazon_inbound.fetch_shipments(marketplace)
         except Exception:
             log.exception("Could not fetch Amazon inbound shipments for %s (does the SP-API app have the "
                           "Amazon Fulfillment role?)", marketplace)
-            continue
+    # A plan filed under one marketplace can ship to the other's: each shipment is cached under its own.
+    for marketplace in fetched:
+        shipments = [s for found in fetched.values() for s in found if s.marketplace == marketplace]
         with session_scope() as session:
             total += amazon_inbound.store(session, marketplace, shipments)
     log.info("Amazon shipments: %s cached", total)
     return total
+
+
+def _sync_amazon_shipments() -> int:
+    """Shipments → Amazon shipments: every FBA inbound shipment of UK and FR (the sales
+    marketplaces), from the Fulfillment Inbound API (services/amazon_fba_shipments.py). A
+    marketplace that fails keeps what's stored; the job fails only if every one did."""
+    from app.services import amazon_fba_shipments
+
+    total, problems = 0, []
+    marketplaces = get_settings().sales_marketplace_list
+    for marketplace in marketplaces:
+        try:
+            with session_scope() as session:
+                known = amazon_fba_shipments.known(session, marketplace)
+            shipments = amazon_fba_shipments.fetch(marketplace, known)
+            with session_scope() as session:
+                total += amazon_fba_shipments.store(session, shipments)
+        except Exception as exc:
+            log.exception("Could not sync the Amazon shipments of %s", marketplace)
+            problems.append(f"{marketplace}: {exc}")
+    log.info("Amazon shipments: %s synced", total)
+    if problems and len(problems) == len(marketplaces):
+        raise RuntimeError("; ".join(problems))
+    return total
+
+
+def sync_amazon_shipments() -> bool:
+    return _run_job("sync_amazon_shipments", _sync_amazon_shipments)
 
 
 def sync_fba_shipments() -> bool:
@@ -668,19 +698,115 @@ def sync_inbound() -> bool:
     return _run_job("sync_inbound", refresh_amazon_inbound)
 
 
+def _support_purge() -> int:
+    """Support's buyer data older than 90 days (app/support/privacy.py), and the daily counts of
+    eBay's account deletion notifications after a year. Every environment: dev copies production."""
+    from app.support import privacy
+    from app.support.models import DeletionDay
+
+    with session_scope() as session:
+        removed = privacy.purge(session)
+        old_days = session.execute(delete(DeletionDay).where(
+            DeletionDay.day < datetime.now(UTC).date() - timedelta(days=365))).rowcount or 0
+    log.info("Support: %s rows of buyer data older than %s days removed, %s old deletion counts",
+             removed, privacy.RETENTION_DAYS, old_days)
+    return removed
+
+
+def support_purge() -> bool:
+    return _run_job("support_purge", _support_purge)
+
+
+def _support_ebay() -> int:
+    """Support → eBay at Level 0: open eBay cases into the queue, their tracking, and a suggestion
+    for each new or changed one (within the monthly budget). Nothing is sent to anyone."""
+    from app.support.ebay import cases
+
+    with session_scope() as session:
+        result = cases.check(session, _local_today())
+    log.info("Support eBay: %s", {k: v for k, v in result.items() if k != "reason"})
+    if result.get("reason"):
+        log.info("Support eBay: suggestions waiting: %s", result["reason"])
+    return result.get("suggested", 0)
+
+
+def support_ebay() -> bool:
+    return _run_job("support_ebay", _support_ebay)
+
+
+def _shipment_notifications() -> int:
+    """The bell's shipment reminders (services/notifications.py): not arrived 30 days after
+    dispatch; freight paid but the order still Ready for shipment. In-app only, every environment."""
+    from app.services import notifications
+
+    with session_scope() as session:
+        return notifications.send_due(session, _local_today())
+
+
+def shipment_notifications() -> bool:
+    return _run_job("shipment_notifications", _shipment_notifications)
+
+
+def _sync_amazon_ads() -> int:
+    """Amazon Ads reports (SP by SKU, SB and SD by campaign) for the chosen UK and FR profiles:
+    the last 14 days (90 the first time, 21 on dev), asked for and collected when Amazon has made
+    them (collect_amazon_ads). Nothing to do while Amazon Ads isn't connected."""
+    from app.services import amazon_ads
+
+    with session_scope() as session:
+        if not amazon_ads.connected(session):
+            return 0
+        result = amazon_ads.sync(session, _local_today())
+        if result.problems and not result.rows:
+            raise RuntimeError("; ".join(result.problems))
+        return result.rows
+
+
+def sync_amazon_ads() -> bool:
+    return _run_job("sync_amazon_ads", _sync_amazon_ads)
+
+
+def _collect_amazon_ads() -> int:
+    from app.services import amazon_ads
+
+    with session_scope() as session:
+        result = amazon_ads.sync(session, _local_today(), asking=False, wait_rounds=0)
+        if result.problems and not result.rows:
+            raise RuntimeError("; ".join(result.problems))
+        return result.rows
+
+
+def collect_amazon_ads() -> bool:
+    """The Amazon Ads reports Amazon has finished since they were asked for (it can take hours).
+    Every environment, every 15 minutes; it only calls Amazon (and is only recorded) when some
+    are waiting."""
+    from app.services import amazon_ads
+
+    with session_scope() as session:
+        if not amazon_ads.connected(session) or not amazon_ads.pending_reports(session):
+            return True
+    return _run_job("collect_amazon_ads", _collect_amazon_ads)
+
+
 def backfill_sales(years: int = BACKFILL_YEARS) -> bool:
     return _run_job("backfill_sales", lambda: _backfill_sales(years))
 
 
 JOBS: dict[str, Callable[[], bool]] = {
     "sync_inventory": sync_inventory,
+    "support_ebay": support_ebay,  # Support's eBay queue; scheduled on production with SUPPORT_EBAY_SCHEDULED
     "sync_listings": sync_listings,
     "sync_sales": sync_sales,
     "backfill_sales": backfill_sales,  # by hand: up to 5 years, about 1-2 hours
     "sync_inbound": sync_inbound,  # also runs after every sync_inventory
     "sync_fba_shipments": sync_fba_shipments,  # also runs after every sync_inventory
+    "sync_amazon_shipments": sync_amazon_shipments,  # twice a day and at start-up: Shipments → Amazon shipments
     "sync_returns": sync_returns,  # daily: the last 45 days of returns (UK and FR)
     "backfill_returns": backfill_returns,  # by hand: the last 12 months of returns (about an hour)
+    "shipment_notifications": shipment_notifications,  # daily and at start-up, every environment: the bell's shipment reminders
+    "support_purge": support_purge,  # daily and at start-up, every environment: Support's buyer data kept 90 days at most
+    "sync_amazon_ads": sync_amazon_ads,
+    "collect_amazon_ads": collect_amazon_ads,  # every 15 minutes: Amazon Ads reports Amazon has finished  # daily at 09:20 once Amazon Ads is connected: Advertising, and ad spend per SKU
 }
 
 
