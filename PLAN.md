@@ -112,14 +112,14 @@ SP_CLIENT_ID=
 SP_CLIENT_SECRET=
 SP_REFRESH_TOKEN=
 SESSION_SECRET=
-APP_DOMAIN=inventory.homiely.com
+APP_DOMAIN=insights.homiely.com
 TIMEZONE=Europe/London
 ENABLED_MARKETPLACES=UK
 ```
 
 - **`ENABLED_MARKETPLACES`** (comma-separated, default `UK`): the only marketplaces that are synced, shown and used in calculations. **FR is switched off for now.** All FR code stays in place, so setting `UK,FR` turns it back on with no code changes.
 - **Stock status:** `LEAD_TIME_DAYS` (default 60) and `TARGET_COVER_DAYS` (default 90), see section 8. Optional: the defaults are right unless the supply chain changes.
-- **Email:** `SMTP_HOST`, `SMTP_PORT` (587 = STARTTLS, 465 = SSL), `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` (e.g. `Homiely <no-reply@homiely.com>`), and `APP_BASE_URL` (e.g. `https://inventory.homiely.com`, used to build links in emails). If `SMTP_HOST` or `SMTP_FROM` is blank, nothing is emailed: invite and reset links are shown on screen to the person who created them, so nothing is blocked.
+- **Email:** `SMTP_HOST`, `SMTP_PORT` (587 = STARTTLS, 465 = SSL), `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` (e.g. `Homiely <no-reply@homiely.com>`), and `APP_BASE_URL` (e.g. `https://insights.homiely.com`, used to build links in emails). If `SMTP_HOST` or `SMTP_FROM` is blank, nothing is emailed: invite and reset links are shown on screen to the person who created them, so nothing is blocked.
 - **Asana** (optional): `ASANA_PAT` (a personal access token), `ASANA_WORKSPACE_GID`, `ASANA_PROJECT_GID`. Blank = no Asana tasks (orders still work, with a warning and Retry Asana).
 - `UPLOAD_DIR` (optional, default `/data/uploads`): where uploaded files (the logo, order attachments under `orders/<order id>/`) are stored. In Docker this is the `uploads` volume, so they survive rebuilds and are **never in git**.
 - SP-API region: **Europe** (`https://sellingpartnerapi-eu.amazon.com`). One refresh token covers UK and FR.
@@ -494,9 +494,9 @@ Wherever this section mentions FR, it only applies while FR is in `ENABLED_MARKE
 
 | | Folder | `COMPOSE_PROJECT_NAME` | `APP_ENV` | Runs | Address |
 |---|---|---|---|---|---|
-| Production | `/opt/homiely-insights` | `homiely-insights` | `prod` | a release tag from `main` | `inventory.homiely.com` |
-| Dev | `/opt/homiely-dev` | `homiely-dev` | `dev` | the `dev` branch | `dev.inventory.homiely.com` (+ HTTP basic auth) |
-| Staging (later) | `/opt/homiely-staging` | `homiely-staging` | `staging` | a release candidate | e.g. `staging.inventory.homiely.com` |
+| Production | `/opt/homiely-insights` | `homiely-insights` | `prod` | a release tag from `main` | `insights.homiely.com` |
+| Dev | `/opt/homiely-dev` | `homiely-dev` | `dev` | the `dev` branch | `dev.insights.homiely.com` (+ HTTP basic auth) |
+| Staging (later) | `/opt/homiely-staging` | `homiely-staging` | `staging` | a release candidate | e.g. `staging.insights.homiely.com` |
 
 Compose services per environment: `db` (Postgres 16, `127.0.0.1:${DB_PORT}`), `web` (uvicorn, `127.0.0.1:${WEB_PORT}`; on the shared `homiely-edge` network as `${COMPOSE_PROJECT_NAME}-web`; `/opt/backups/${APP_ENV}` mounted read-only at `/backups`), `worker`. Dev adds `docker-compose.dev.yml` (`COMPOSE_FILE` in its `.env`): hard memory caps without swap (db 256 MB, web 384 MB, worker 320 MB), `oom_score_adj` 500, a small Postgres (shared_buffers 32 MB, 20 connections).
 
@@ -536,7 +536,7 @@ Compose services per environment: `db` (Postgres 16, `127.0.0.1:${DB_PORT}`), `w
 - Brought forward from v0.4: `sync_sales`, `backfill_sales`, the weighted sales rate, N-day forecasts, stock cover and run-out dates.
 - Settings: logo, users, sync status.
 - Caddy + HTTPS deployment on the VPS.
-- Done when: the user logs in at `https://inventory.homiely.com` on phone and desktop, maps products and enables Show in Stock on the master Products page, then sees live stock, sales and forecast on the Stock tab.
+- Done when: the user logs in at `https://insights.homiely.com` on phone and desktop, maps products and enables Show in Stock on the master Products page, then sees live stock, sales and forecast on the Stock tab.
 
 **v0.3: Suppliers, orders, storage and shipments**
 - (Done on `dev`: Suppliers master list; Orders tab in four stages (Finding supplier with an Asana task for the assignee, Move to production, Mark ready for shipment, Mark as completed) with PO numbers, lines, splits, incoterms (DDP orders without shipments), payments, attachments, history, super admin status changes and deletes, and a purchase agreement PDF using the company profile; Shipments tab (create from an order, contents limited to what is left, cartons, transport, tracking links, FBA shipment IDs checked with Amazon, Mark received into storage); Storage, Transit and Production on the Stock tab and in the pipeline; open orders and shipments on SKU pages; FBA / FBM tags and the Show FBM filter; Lucide icons; the compact Stock toolbar; seasonal forecasts and the 5-year sales backfill.)

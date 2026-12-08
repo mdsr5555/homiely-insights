@@ -33,7 +33,7 @@ class Settings(BaseSettings):
     sp_client_secret: SecretStr = SecretStr("")
     sp_refresh_token: SecretStr = SecretStr("")
     session_secret: SecretStr = SecretStr("")
-    app_domain: str = "inventory.homiely.com"
+    app_domain: str = "insights.homiely.com"
     timezone: str = "Europe/London"
     # Comma-separated, e.g. "UK" or "UK,FR". The first is the main marketplace (where out-of-stock
     # days are judged; forecasts use every marketplace's sales). Stock (FBA inventory) is synced for
@@ -82,7 +82,7 @@ class Settings(BaseSettings):
     smtp_user: str = ""
     smtp_password: SecretStr = SecretStr("")
     smtp_from: str = ""
-    # Used to build links in emails, e.g. https://inventory.homiely.com
+    # Used to build links in emails, e.g. https://insights.homiely.com
     app_base_url: str = ""
     # Outside production every email goes to this one address (the subject names who it was
     # for). Blank: nothing is emailed and links are shown on screen instead.

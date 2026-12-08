@@ -174,7 +174,7 @@ you never need to type stock or sales figures in.
 **Who it's for:** you (the owner) and a few staff. Each person has their own login and a
 **role** that controls what they can do (see [section 4](#4-users-and-roles)).
 
-**Address:** https://inventory.homiely.com
+**Address:** https://insights.homiely.com
 
 **Marketplaces:** Amazon UK for stock, forecasts and reorder suggestions; Amazon France for its
 listings, sales (Units sold, return rates) and returns (see `ENABLED_MARKETPLACES` and
@@ -196,7 +196,7 @@ Docker. Think of them as three workers in one office:
 | **worker** | Background jobs (APScheduler) | The clerk who phones Amazon on a timetable and files what it hears. |
 
 The server runs **two copies** of these three, each with its own data: **production** (the
-real app, `inventory.homiely.com`) and **dev** (a test copy, `dev.inventory.homiely.com`).
+real app, `insights.homiely.com`) and **dev** (a test copy, `dev.insights.homiely.com`).
 See section 9.
 
 In front of both sits the **edge proxy** (**caddy**, in its own folder): the doorman. It
@@ -978,8 +978,8 @@ reverse-charged.
 **Setting it up (once Amazon approves the Ads API application):**
 1. In the Amazon developer console, open the Login with Amazon **security profile** linked to the
    Ads API application. Under *Web settings*, set *Allowed Return URLs* to
-   `https://inventory.homiely.com/amazon-ads/callback` and
-   `https://dev.inventory.homiely.com/amazon-ads/callback`. Copy its **Client ID** and
+   `https://insights.homiely.com/amazon-ads/callback` and
+   `https://dev.insights.homiely.com/amazon-ads/callback`. Copy its **Client ID** and
    **Client secret**.
 2. On the server, make a token key for each environment (a different one for prod and dev):
    `docker compose run --rm --no-deps web python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
@@ -1376,7 +1376,7 @@ for 90 days at most (the owner's decision, 8 December 2026), so the app handles 
 Account Deletion notifications:
 
 - The endpoint is `<APP_BASE_URL>/api/support/ebay-deletion` (production:
-  `https://inventory.homiely.com/api/support/ebay-deletion`), shown on Support → eBay. It needs
+  `https://insights.homiely.com/api/support/ebay-deletion`), shown on Support → eBay. It needs
   `EBAY_DELETION_TOKEN` in `.env`: the verification token typed in eBay's developer portal (32 to
   80 letters, digits, `_` or `-`). Without it the endpoint answers 503.
 - When eBay saves the endpoint it sends a challenge; the app answers it. Each notification is
@@ -1735,7 +1735,7 @@ to `homiely-insights_pgdata` or `homiely-insights_uploads`).
 **Before any of these**, connect to the server and go to the app folder:
 
 ```
-ssh root@inventory.homiely.com
+ssh root@insights.homiely.com
 cd /opt/homiely-insights
 ```
 
@@ -2231,7 +2231,7 @@ folder.
 | `SP_CLIENT_SECRET` | Amazon SP-API app "Client secret". Expires periodically and must be rotated. |
 | `SP_REFRESH_TOKEN` | Amazon refresh token from authorising your app on your seller account. Covers UK and FR. |
 | `SESSION_SECRET` | Long random text that protects login cookies. Make one with `openssl rand -hex 32`. Changing it logs everyone out. Dev has its own (never production's). |
-| `APP_DOMAIN` | The website's address without `https://`: `inventory.homiely.com` (dev: `dev.inventory.homiely.com`). The edge proxy's own `.env` (`/opt/homiely-edge/.env`) decides which addresses get certificates. |
+| `APP_DOMAIN` | The website's address without `https://`: `insights.homiely.com` (dev: `dev.insights.homiely.com`). The edge proxy's own `.env` (`/opt/homiely-edge/.env`) decides which addresses get certificates. |
 | `TIMEZONE` | `Europe/London`. Decides what counts as "a day" for sales and when the timetable runs. |
 | `ENABLED_MARKETPLACES` | The Amazon marketplace for forecasts, reorder suggestions and the Overview: `UK`. |
 | `SALES_MARKETPLACES` | The Amazon marketplaces whose listings, sales and stock (FBA inventory) are synced, each kept apart: `UK,FR` (the default). France's stock shows in its own block on the Stock tab. |
@@ -2240,7 +2240,7 @@ folder.
 | `SMTP_USER` | The full mailbox address the app logs in as, e.g. `contact@homiely.com`. |
 | `SMTP_PASSWORD` | That mailbox's password (not your Hostinger account password). |
 | `SMTP_FROM` | What people see in "From", e.g. `Homiely <contact@homiely.com>`. The address must match `SMTP_USER`. |
-| `APP_BASE_URL` | The full address used in email links: `https://inventory.homiely.com`. |
+| `APP_BASE_URL` | The full address used in email links: `https://insights.homiely.com`. |
 | `ORDER_NOW_DAYS` | Optional, default `10`. Products with this many days of stock left or fewer are **Order now** (red). |
 | `ORDER_SOON_DAYS` | Optional, default `60`. Products with more than `ORDER_NOW_DAYS` and up to this many days left are **Order soon** (orange); over it, **Healthy** (green). |
 | `LEAD_TIME_DAYS` | Optional, default `60`. Days from ordering to stock arriving at Amazon: "order by" is this many days before the run-out date. |
@@ -2426,7 +2426,7 @@ server's memory.
 
 | | Production | Dev |
 |---|---|---|
-| Address | <https://inventory.homiely.com> | <https://dev.inventory.homiely.com> (a browser password first, then the app's login) |
+| Address | <https://insights.homiely.com> | <https://dev.insights.homiely.com> (a browser password first, then the app's login) |
 | Folder | `/opt/homiely-insights` | `/opt/homiely-dev` |
 | Runs | a release tag from `main` | the `dev` branch (or a release being rehearsed) |
 | Data | the real data | a copy of production's, refreshed when you choose |
@@ -2557,16 +2557,17 @@ it is now; part B after v0.4.0 is released.
 ### Part A: before the release
 
 **1. DNS.** Where homiely.com's DNS is managed (e.g. Hostinger hPanel → **Domains** →
-homiely.com → **DNS / Nameservers**), add a record: type **A**, name **`dev.inventory`**,
-pointing to the same IP address as `inventory` (on the server: `dig +short inventory.homiely.com`),
-TTL default. If `inventory` also has an **AAAA** record, add one for `dev.inventory` with the
-same value. Check after a few minutes: `dig +short dev.inventory.homiely.com` shows the IP.
+homiely.com → **DNS / Nameservers**), add a record: type **A**, name **`dev.insights`**,
+pointing to the same IP address as `insights` (on the server: `dig +short insights.homiely.com`),
+TTL default. If `insights` also has an **AAAA** record, add one for `dev.insights` with the
+same value. (Until 9 December 2026 the addresses were inventory.homiely.com and
+dev.inventory.homiely.com; their records stay, and the edge proxy redirects them to the new ones.) Check after a few minutes: `dig +short dev.insights.homiely.com` shows the IP.
 
 **2. Google Drive for the off-site copies (rclone).** On your PC, open PowerShell and connect
 with a tunnel (it lets the Google sign-in page talk to rclone on the server):
 
 ```
-ssh -L 53682:127.0.0.1:53682 root@inventory.homiely.com
+ssh -L 53682:127.0.0.1:53682 root@insights.homiely.com
 ```
 
 Then, in that SSH window:
@@ -2676,8 +2677,8 @@ docker stop homiely-insights-caddy-1 && docker compose up -d
 need new ones.) Check both addresses:
 
 ```
-curl -sI https://inventory.homiely.com/login | head -1
-curl -sI https://dev.inventory.homiely.com | head -1
+curl -sI https://insights.homiely.com/login | head -1
+curl -sI https://dev.insights.homiely.com | head -1
 ```
 
 The first should say `200`, the second `401` (dev asking for its password). Then open both in
@@ -3068,7 +3069,7 @@ docker compose exec web python -m scripts.ebay_privacy_check --fix    # remove
 ```
 
 **Keysets.** eBay allows one production keyset, so production and dev share it. Dev has its own
-RuName (callback `https://dev.inventory.homiely.com/ebay/callback`), its own `EBAY_TOKEN_KEY` and
+RuName (callback `https://dev.insights.homiely.com/ebay/callback`), its own `EBAY_TOKEN_KEY` and
 its own seller connection, and syncs only when you press **Sync** (section 9).
 
 ### eBay sales reporting and compact forms

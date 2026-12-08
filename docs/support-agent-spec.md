@@ -27,7 +27,7 @@ Build it as a separate module inside the existing Homiely Insights app, with its
 | Question | Recommendation | Why |
 | --- | --- | --- |
 | Same app or a separate app? | Same app and same repo, as a self-contained `support` module | Reuses login, master SKUs, eBay credentials and the dev/staging/prod pipeline. Its own module matches the rule that each channel can be removed cleanly. |
-| Where does the UI go? | A new **Support** tab in inventory.homiely.com | The team already works there; the review queue sits next to stock and SKU data. |
+| Where does the UI go? | A new **Support** tab in insights.homiely.com | The team already works there; the review queue sits next to stock and SKU data. |
 | New DNS record? | Not now. Add `support.homiely.com` later only if outside staff need access without seeing inventory. | A subdomain adds a certificate, CORS and a second login for no gain at this size. |
 | Where does the agent run? | A separate background worker process (systemd service or cron job) on the same VPS, not inside web requests | Agent runs take 10 to 60 seconds and must not slow the web app or die when a page closes. |
 | Database | Same database, new tables prefixed `support_` | Easy to back up and easy to drop if the module is removed. |
@@ -161,7 +161,7 @@ Alerts: when a thread is within 6 hours of its eBay deadline and still unreviewe
 
 The production eBay keyset is registered with the exemption "I do not persist eBay data". A support agent has to keep messages and drafts, so that exemption no longer fits. Before going live:
 
-- Switch the keyset to Marketplace Account Deletion notifications, with an endpoint such as `inventory.homiely.com/api/support/ebay-deletion` that deletes a buyer's data when eBay notifies us.
+- Switch the keyset to Marketplace Account Deletion notifications, with an endpoint such as `insights.homiely.com/api/support/ebay-deletion` that deletes a buyer's data when eBay notifies us.
 - Keep message text and buyer names for 90 days at most, then delete them automatically. Keep only order numbers, case types and decisions after that.
 
 ### Secrets

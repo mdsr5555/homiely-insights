@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **The address is now insights.homiely.com** (dev: dev.insights.homiely.com). The old addresses
+  redirect to the same page on the new ones (deploy/edge/sites/redirects.caddy, OLD_PROD_DOMAIN /
+  OLD_DEV_DOMAIN in the edge proxy's .env). Defaults, example settings and the guide use the new
+  name. The switch itself is server settings: docs/RENAME-insights.md.
+
 ## v0.9.1 (8 December 2026)
 
 - **Amazon Ads: Sponsored Brands and Sponsored Display are loaded on production too.** Amazon may
