@@ -8,6 +8,7 @@ keysets and so their quotas). Production keeps its schedules.
   rows and the API calls used. eBay syncs keep their own queue (ebay_sync_runs) and are checked
   here before they're queued.
 """
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import or_, select, text
@@ -123,3 +124,51 @@ def recent(db: Session, limit: int = 10) -> list[ManualSync]:
 def active(db: Session) -> bool:
     return db.scalar(select(ManualSync.id).where(or_(ManualSync.status == "queued", ManualSync.status == "running"),
                                                  ManualSync.requested_at >= _now() - STALE).limit(1)) is not None
+
+
+@dataclass
+class HistoryRow:
+    asked_at: datetime | None  # when someone pressed the button (None: the schedule)
+    by: str  # who asked, or "Schedule"
+    started_at: datetime | None
+    finished_at: datetime | None
+    status: str  # queued, running, success, failed
+    rows: int | None
+    error: str | None
+
+    @property
+    def minutes(self) -> int | None:
+        """How long it took (or has been running), in whole minutes."""
+        if self.started_at is None:
+            return None
+        end = _aware(self.finished_at) or _now()
+        return max(0, int((end - _aware(self.started_at)).total_seconds() // 60))
+
+
+def history(db: Session, job: str, limit: int = 10) -> list[HistoryRow]:
+    """A job's recent runs, newest first: scheduled and asked-for ones (who asked, when it ran, how
+    long, the result), and one still waiting in the queue."""
+    runs = list(db.scalars(select(SyncRun).where(SyncRun.job == job).order_by(SyncRun.started_at.desc()).limit(limit)))
+    asked = list(db.scalars(select(ManualSync).where(ManualSync.job == job).order_by(ManualSync.requested_at.desc())
+                            .limit(limit * 2)))
+    rows, used = [], set()
+    for m in asked:
+        if m.status == "queued":
+            rows.append(HistoryRow(m.requested_at, m.requested_by_name or "Someone", None, None, "queued", None, None))
+            used.add(m.id)
+    for run in runs:
+        start = _aware(run.started_at)
+        match = next((m for m in asked if m.id not in used and m.started_at is not None
+                      and abs((_aware(m.started_at) - start).total_seconds()) < 120), None)
+        if match is not None:
+            used.add(match.id)
+        rows.append(HistoryRow(match.requested_at if match else None, (match.requested_by_name or "Someone") if match else "Schedule",
+                               run.started_at, run.finished_at, run.status, run.rows,
+                               run.error or (match.error if match else None)))
+    # An asked-for sync whose run wasn't recorded (e.g. interrupted before it started recording).
+    for m in asked:
+        if m.id not in used and m.status in ("running", "failed") and len(rows) < limit:
+            rows.append(HistoryRow(m.requested_at, m.requested_by_name or "Someone", m.started_at, m.finished_at, m.status,
+                                   m.rows, m.error))
+    rows.sort(key=lambda r: _aware(r.started_at or r.asked_at) or _now(), reverse=True)
+    return rows[:limit]

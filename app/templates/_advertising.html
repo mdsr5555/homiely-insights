@@ -38,6 +38,7 @@
       {% if ads_last_manual %}<span class="self-center text-xs text-slate-500">Last asked {{ ads_last_manual.requested_at|localtime }}: {{ ads_last_manual.status }}{% if ads_last_manual.error %} ({{ ads_last_manual.error }}){% endif %}</span>{% endif %}{% endif %}
       <form method="post" action="/amazon-ads/disconnect" class="ml-auto"><button class="rounded-lg border border-red-200 text-red-700 px-4 h-10 text-sm hover:bg-red-50">Disconnect</button></form>
     </div>
+    {% include "_sync_history.html" %}
     {% endif %}
   </div>
   {% endif %}

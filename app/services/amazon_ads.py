@@ -45,7 +45,7 @@ DEV_FIRST_DAYS = 21  # on dev: 3 weeks (its data is never released, and it's qui
 SYNC_DAYS = 14  # every sync after that: the last 14 days (attribution keeps changing them)
 MAX_REPORT_DAYS = 31  # Amazon's longest report: a longer period is asked for in parts
 POLL_SECONDS = 20
-POLL_LIMIT = 45  # about 15 minutes per report at most
+POLL_LIMIT = 90  # about 30 minutes for all the reports of a sync (made side by side)
 TIMEOUT = 60
 ZERO = Decimal("0")
 
@@ -273,22 +273,36 @@ def report_rows(kind: str, data: list[dict], currency: str) -> list[dict]:
     return list(rows.values())
 
 
-def fetch_report(client: Client, profile: AmazonAdsProfile, kind: str, start: date, end: date, sleep=time.sleep) -> list[dict]:
+def create_report(client: Client, profile: AmazonAdsProfile, kind: str, start: date, end: date) -> str:
+    """Ask Amazon to make one report (it's made in the background); its ID."""
     spec = REPORTS[kind]
     body = {"name": f"Homiely {kind} {start}–{end}", "startDate": start.isoformat(), "endDate": end.isoformat(),
             "configuration": {"adProduct": spec["adProduct"], "groupBy": spec["groupBy"], "columns": spec["columns"],
                               "reportTypeId": spec["reportTypeId"], "timeUnit": "DAILY", "format": "GZIP_JSON"}}
     created = client.request("POST", "/reporting/reports", profile.profile_id, json=body,
                              headers={"Content-Type": "application/vnd.createasyncreportrequest.v3+json"})
-    report_id = created.json()["reportId"]
+    return created.json()["reportId"]
+
+
+def collect_report(client: Client, profile: AmazonAdsProfile, kind: str, report_id: str) -> list[dict] | None:
+    """The report's rows once Amazon has made it; None while it's still being made."""
+    status = client.request("GET", f"/reporting/reports/{report_id}", profile.profile_id).json()
+    if status.get("status") == "COMPLETED":
+        download = client.http.get(status["url"], timeout=TIMEOUT)  # a pre-signed address: no Ads headers
+        download.raise_for_status()
+        return json.loads(gzip.decompress(download.content))
+    if status.get("status") == "FAILED":
+        raise AdsError(f"Amazon couldn't make the {AD_PRODUCT_NAMES[kind]} report: {status.get('failureReason') or 'no reason given'}")
+    return None
+
+
+def fetch_report(client: Client, profile: AmazonAdsProfile, kind: str, start: date, end: date, sleep=time.sleep) -> list[dict]:
+    """One report, waited for (sync() asks for all of them at once instead)."""
+    report_id = create_report(client, profile, kind, start, end)
     for _ in range(POLL_LIMIT):
-        status = client.request("GET", f"/reporting/reports/{report_id}", profile.profile_id).json()
-        if status.get("status") == "COMPLETED":
-            download = client.http.get(status["url"], timeout=TIMEOUT)  # a pre-signed address: no Ads headers
-            download.raise_for_status()
-            return json.loads(gzip.decompress(download.content))
-        if status.get("status") == "FAILED":
-            raise AdsError(f"Amazon couldn't make the {AD_PRODUCT_NAMES[kind]} report: {status.get('failureReason') or 'no reason given'}")
+        rows = collect_report(client, profile, kind, report_id)
+        if rows is not None:
+            return rows
         sleep(POLL_SECONDS)
     raise AdsError(f"The {AD_PRODUCT_NAMES[kind]} report wasn't ready in time: the next sync asks again.")
 
@@ -332,21 +346,55 @@ def sync(db: Session, today: date, client: Client | None = None, sleep=time.slee
         return SyncResult(0, ["Amazon Ads isn't connected."])
     client = client or Client(db, conn)
     end = today - timedelta(days=1)
-    total, problems = 0, []
-    for profile in db.scalars(select(AmazonAdsProfile).where(AmazonAdsProfile.selected.is_(True))):
-        start = end - timedelta(days=(SYNC_DAYS if profile.synced_from else first_days()) - 1)
-        loaded = True
+    total, problems, failed = 0, [], set()
+    profiles = list(db.scalars(select(AmazonAdsProfile).where(AmazonAdsProfile.selected.is_(True))))
+    starts = {p.id: end - timedelta(days=(SYNC_DAYS if p.synced_from else first_days()) - 1) for p in profiles}
+
+    def fail(profile: AmazonAdsProfile, kind: str, exc: AdsError) -> None:
+        if kind != "SP" and exc.status in (400, 401, 403, 404):
+            return  # no Sponsored Brands / Display on this profile
+        if (profile.id, kind) not in failed:
+            problems.append(f"{profile.marketplace} {AD_PRODUCT_NAMES[kind]}: {exc}")
+        failed.add((profile.id, kind))
+
+    # Every report asked for first (Amazon makes them side by side), then each collected when it's
+    # ready: the sync takes about as long as the slowest report, not all of them in turn.
+    pending: list[tuple[AmazonAdsProfile, str, date, date, str]] = []
+    for profile in profiles:
         for kind in REPORTS:
+            for first, last in windows(starts[profile.id], end):
+                try:
+                    pending.append((profile, kind, first, last, create_report(client, profile, kind, first, last)))
+                except AdsError as exc:
+                    fail(profile, kind, exc)
+                    break
+    log.info("Amazon Ads: %s report(s) asked for", len(pending))
+    for _ in range(POLL_LIMIT):
+        waiting = []
+        for task in pending:
+            profile, kind, first, last, report_id = task
+            if (profile.id, kind) in failed:
+                continue
             try:
-                for first, last in windows(start, end):
-                    rows = report_rows(kind, fetch_report(client, profile, kind, first, last, sleep), profile.currency)
-                    total += store(db, profile, kind, first, last, rows)
+                data = collect_report(client, profile, kind, report_id)
             except AdsError as exc:
-                if kind != "SP" and exc.status in (400, 401, 403, 404):
-                    continue  # no Sponsored Brands / Display on this profile
-                problems.append(f"{profile.marketplace} {AD_PRODUCT_NAMES[kind]}: {exc}")
-                loaded = loaded and kind != "SP"
-        if loaded:
+                fail(profile, kind, exc)
+                continue
+            if data is None:
+                waiting.append(task)
+                continue
+            stored = store(db, profile, kind, first, last, report_rows(kind, data, profile.currency))
+            total += stored
+            log.info("Amazon Ads: %s %s %s to %s ready, %s row(s)", profile.marketplace, kind, first, last, stored)
+        pending = waiting
+        if not pending:
+            break
+        sleep(POLL_SECONDS)
+    for profile, kind, _first, _last, _id in pending:
+        fail(profile, kind, AdsError(f"The {AD_PRODUCT_NAMES[kind]} report wasn't ready in time: the next sync asks again."))
+    for profile in profiles:
+        if (profile.id, "SP") not in failed:  # Sponsored Products loaded: the period is covered
+            start = starts[profile.id]
             profile.synced_from = min(profile.synced_from or start, start)
             profile.synced_to = max(profile.synced_to or end, end)
     conn.last_sync_at, conn.last_error = datetime.now(UTC), "; ".join(problems)[:2000] or None

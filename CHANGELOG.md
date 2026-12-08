@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Amazon Ads syncs are much quicker.** Every report is asked for at once and each is collected when
+  Amazon has made it, so a sync takes about as long as the slowest report, not all of them in turn
+  (each is logged as it arrives).
+- **Sync history.** Under Amazon Ads' sync button and Support → eBay's Check now: the recent runs,
+  scheduled or asked for (who and when), how long each took, the result, rows and any error; the page
+  refreshes itself while one is queued or running.
+
 - **A sync cut off by a deploy no longer blocks the Sync buttons for 3 hours.** When the worker
   starts, a manual sync it was running is marked "Interrupted (the worker restarted)" at once.
 

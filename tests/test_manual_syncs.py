@@ -151,3 +151,22 @@ def test_a_sync_cut_off_by_a_restart_is_failed_when_the_worker_starts(db):
         ("sync_amazon_ads", "failed"), ("sync_sales", "queued")]
     assert {r.job: r.status for r in db.scalars(select(SyncRun))} == {"sync_amazon_ads": "failed", "sync_inventory": "running"}
     assert manual_jobs.recover_interrupted() == 0
+
+
+def test_history_shows_who_asked_how_long_and_the_result(db, logged_in):
+    now = datetime.now(UTC)
+    db.add(SyncRun(job="sync_amazon_ads", status="success", rows=42, started_at=now - timedelta(hours=5),
+                   finished_at=now - timedelta(hours=5) + timedelta(minutes=7)))  # the schedule
+    db.add(ManualSync(job="sync_amazon_ads", status="failed", requested_by_name="Olivia Owner", requested_at=now - timedelta(hours=1),
+                      started_at=now - timedelta(hours=1), finished_at=now - timedelta(minutes=50), error="Amazon said 400"))
+    db.add(SyncRun(job="sync_amazon_ads", status="failed", started_at=now - timedelta(hours=1) + timedelta(seconds=1),
+                   finished_at=now - timedelta(minutes=50), error="Amazon said 400"))
+    db.add(ManualSync(job="sync_amazon_ads", status="queued", requested_by_name="Olivia Owner", requested_at=now))
+    db.commit()
+    rows = manual_sync.history(db, "sync_amazon_ads")
+    assert [(r.status, r.by) for r in rows] == [("queued", "Olivia Owner"), ("failed", "Olivia Owner"), ("success", "Schedule")]
+    assert rows[1].minutes == 9 and rows[1].error == "Amazon said 400" and rows[2].rows == 42 and rows[2].minutes == 7
+    db.add(SyncRun(job="support_ebay", status="running", started_at=now))
+    db.commit()
+    page = logged_in.get("/support/ebay").text
+    assert "data-sync-history" in page and "data-sync-pending" in page and "Schedule" in page

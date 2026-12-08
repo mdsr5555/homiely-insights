@@ -206,3 +206,54 @@ def test_dev_loads_3_weeks_the_first_time(monkeypatch):
     assert amazon_ads.first_days() == 21
     monkeypatch.setattr(get_settings(), "app_env", "prod")
     assert amazon_ads.first_days() == 90
+
+
+class SlowAmazon(FakeAmazon):
+    """Each report "IN_PROGRESS" for its first two status checks."""
+
+    def __init__(self, reports):
+        super().__init__(reports)
+        self.checks = {}
+
+    def request(self, method, url, headers=None, **kwargs):
+        path = url.replace(amazon_ads.API, "")
+        if method == "POST" and path == "/reporting/reports":
+            made = super().request(method, url, headers=headers, **kwargs)
+            if made.status_code == 200:  # an ID per report (kind and period)
+                made.data = {"reportId": f"{made.data['reportId']}~{kwargs['json']['startDate']}"}
+            return made
+        if path.startswith("/reporting/reports/"):
+            self.asked.append((method, path, headers.get("Amazon-Advertising-API-Scope")))
+            key = (path, headers.get("Amazon-Advertising-API-Scope"))
+            self.checks[key] = self.checks.get(key, 0) + 1
+            if self.checks[key] <= 2:
+                return Response({"status": "IN_PROGRESS"})
+            return Response({"status": "COMPLETED", "url": "https://download.example/" + path.rsplit("/", 1)[1]})
+        return super().request(method, url, headers=headers, **kwargs)
+
+    def get(self, url, timeout=None):
+        return super().get(url.split("~")[0], timeout)
+
+
+def test_every_report_is_asked_for_first_then_collected_when_ready(db, ads_keys, monkeypatch):
+    fake = SlowAmazon({"SP": SP, "SB": SB})
+    connect(db, monkeypatch, fake)
+    waits = []
+    result = amazon_ads.sync(db, date(2026, 10, 1), sleep=waits.append)
+    db.commit()
+    assert result.problems == [] and result.rows == 6  # 3 periods each, as one report could hold 31 days
+    posts = [i for i, a in enumerate(fake.asked) if a[:2] == ("POST", "/reporting/reports")]
+    gets = [i for i, a in enumerate(fake.asked) if a[0] == "GET" and a[1].startswith("/reporting/reports/")]
+    assert max(posts) < min(gets)  # all asked for before any is checked
+    assert len(waits) == 2  # waited for them together, not one after another
+    assert amazon_ads.profile_for(db, "UK").synced_from is not None
+
+
+def test_a_report_never_ready_is_a_problem_and_the_period_isnt_marked_loaded(db, ads_keys, monkeypatch):
+    fake = SlowAmazon({"SP": SP})
+    fake.checks = {}
+    monkeypatch.setattr(amazon_ads, "POLL_LIMIT", 2)
+    connect(db, monkeypatch, fake)
+    result = amazon_ads.sync(db, date(2026, 10, 1), sleep=lambda s: None)
+    assert any("wasn't ready in time" in p for p in result.problems)
+    assert amazon_ads.profile_for(db, "UK").synced_from is None

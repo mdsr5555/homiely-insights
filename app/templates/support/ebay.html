@@ -14,6 +14,7 @@
         {% if ai_ready %}Suggestions by {{ ai_model }}: <span class="tabular-nums" data-ai-spent>${{ '%.2f'|format(ai_spent) }}</span> of ${{ '%.2f'|format(ai_budget) }} this month ({{ ai_calls }} call{{ '' if ai_calls == 1 else 's' }}).{% else %}<span class="text-amber-700" data-ai-off>No Anthropic API key on this server: cases are listed without suggestions.</span>{% endif %}
       </p>
     </div>
+    <div class="w-full order-last">{% include "_sync_history.html" %}</div>
     {% if can(me, 'support.review') %}
     <form method="post" action="/support/ebay/check" data-check-now>
       <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-10 hover:bg-emerald-700 disabled:opacity-50" {{ 'disabled' if check_busy }} title="{{ check_busy or 'Read the open eBay cases and suggest replies for new ones' }}">Check now</button>
