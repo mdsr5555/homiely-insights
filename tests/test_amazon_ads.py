@@ -199,3 +199,10 @@ def test_a_long_period_is_asked_for_in_parts_of_31_days_at_most():
     assert amazon_ads.windows(date(2026, 8, 2), date(2026, 9, 30)) == [
         (date(2026, 8, 2), date(2026, 9, 1)), (date(2026, 9, 2), date(2026, 9, 30))]
     assert amazon_ads.windows(date(2026, 9, 17), date(2026, 9, 30)) == [(date(2026, 9, 17), date(2026, 9, 30))]
+
+
+def test_dev_loads_3_weeks_the_first_time(monkeypatch):
+    monkeypatch.setattr(get_settings(), "app_env", "dev")
+    assert amazon_ads.first_days() == 21
+    monkeypatch.setattr(get_settings(), "app_env", "prod")
+    assert amazon_ads.first_days() == 60

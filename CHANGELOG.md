@@ -4,7 +4,7 @@
 
 - **Amazon Ads: the first sync loads 60 days in parts.** Amazon allows 31 days a report at most, so
   a longer period is asked for in parts (the first sync failed with "range (59 days) must not exceed
-  maximum range (31 days)").
+  maximum range (31 days)"). On dev the first sync loads 3 weeks (its data is never released).
 
 - **Support, step 3: the eBay queue at Level 0.** Support → eBay lists every open item not received
   inquiry and escalated case with its item, SKU, order and tracking (read from eBay's Fulfillment

@@ -41,6 +41,7 @@ SCOPE = "advertising::campaign_management"
 CALLBACK_PATH = "/amazon-ads/callback"
 COUNTRY_MARKETPLACE = {"UK": "UK", "GB": "UK", "FR": "FR"}
 FIRST_DAYS = 60  # the first sync: the last 60 days (Amazon keeps 95)
+DEV_FIRST_DAYS = 21  # on dev: 3 weeks (its data is never released, and it's quicker)
 SYNC_DAYS = 14  # every sync after that: the last 14 days (attribution keeps changing them)
 MAX_REPORT_DAYS = 31  # Amazon's longest report: a longer period is asked for in parts
 POLL_SECONDS = 20
@@ -300,6 +301,11 @@ def store(db: Session, profile: AmazonAdsProfile, kind: str, start: date, end: d
     return sum(1 for row in rows if start <= row["date"] <= end)
 
 
+def first_days() -> int:
+    """How far back the first sync of a profile goes: 60 days, 21 on dev."""
+    return DEV_FIRST_DAYS if get_settings().app_env == "dev" else FIRST_DAYS
+
+
 def windows(start: date, end: date, days: int = MAX_REPORT_DAYS) -> list[tuple[date, date]]:
     """start..end in parts of at most `days` days (Amazon refuses a longer report), oldest first."""
     parts, first = [], start
@@ -317,7 +323,7 @@ class SyncResult:
 
 
 def sync(db: Session, today: date, client: Client | None = None, sleep=time.sleep) -> SyncResult:
-    """Every chosen profile, SP, SB and SD, the last SYNC_DAYS days (FIRST_DAYS the first time).
+    """Every chosen profile, SP, SB and SD, the last SYNC_DAYS days (first_days() the first time).
     A profile without Sponsored Brands or Display just has none of those (not an error)."""
     if not configured():
         return SyncResult(0, ["Amazon Ads isn't set up on this server (AMAZON_ADS_CLIENT_ID …)."])
@@ -328,7 +334,7 @@ def sync(db: Session, today: date, client: Client | None = None, sleep=time.slee
     end = today - timedelta(days=1)
     total, problems = 0, []
     for profile in db.scalars(select(AmazonAdsProfile).where(AmazonAdsProfile.selected.is_(True))):
-        start = end - timedelta(days=(SYNC_DAYS if profile.synced_from else FIRST_DAYS) - 1)
+        start = end - timedelta(days=(SYNC_DAYS if profile.synced_from else first_days()) - 1)
         loaded = True
         for kind in REPORTS:
             try:
