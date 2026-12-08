@@ -140,15 +140,16 @@ def fetch_tracking(db: Session, client=None) -> int:
         if acct is None or acct.status == "replaced":
             log.warning("Support: tracking for %s not read: its eBay account isn't connected", thread.source_ref)
             continue
-        thread.tracking_checked_at = _now()
         try:
             api = client or clients.setdefault(acct.id, ebay.Client(db, acct))
             response = api.request("GET", FULFILMENT_PATH.format(order=thread.order_ref),
                                    scope="https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly")
             payload = response.json() if response.status_code == 200 else {}
         except Exception as error:  # noqa: BLE001 - one order's tracking never stops the run
+            # Not read (e.g. the connection needs reconnecting): tried again at the next check.
             log.warning("Support: tracking for %s not read: %s %s", thread.source_ref, type(error).__name__, str(error)[:200])
             continue
+        thread.tracking_checked_at = _now()  # eBay answered: not asked again for 12 hours
         number, shipped = parse_fulfilment(payload)
         if number:
             thread.tracking_number, thread.shipped_on = number, shipped

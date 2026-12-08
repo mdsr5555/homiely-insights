@@ -275,3 +275,16 @@ def test_the_inbox_lists_and_the_open_conversation(db, keyed, account, client, l
     opened = client.get(f"/support/ebay?t={one.id}").text
     assert 'data-thread="INR-2"' in opened and "data-proposal" in opened
     assert client.get("/support/ebay?view=done").status_code == 200
+
+
+def test_a_failed_tracking_look_up_is_tried_again_at_the_next_check(db, keyed, account):
+    class Refusing(FakeEbay):
+        def request(self, method, path, **kwargs):
+            from app.services.ebay import EbayError
+            raise EbayError("Developer keyset changed. Reconnect this eBay account before syncing.")
+
+    add_case(db, account)
+    cases.check(db, TODAY, ai_client=FakeClaude(), ebay_client=Refusing())
+    assert db.scalar(select(SupportThread)).tracking_checked_at is None
+    result = cases.check(db, TODAY, ai_client=FakeClaude(), ebay_client=FakeEbay())
+    assert result["tracking"] == 1 and db.scalar(select(SupportThread)).tracking_number == "C00HHA0123456789"
