@@ -105,7 +105,7 @@ jobs:
       - name: Bandit (high-severity problems in our code)
         run: bandit -r app worker scripts -q --severity-level high --confidence-level medium
       - name: Gitleaks (secrets committed anywhere in the history)
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Build the image
