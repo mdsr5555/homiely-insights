@@ -80,7 +80,7 @@ Only the owner promotes a case type, and only when satisfied with it. Nothing mo
 
 ## Starter playbook
 
-The playbook is a plain file (see `docs/support-playbook.md`, to be moved into the support module as `playbook.md` in Phase 1), kept in git and loaded into the agent's instructions on every run. Version 1 covers seven simple case types. Anything else is labelled `other` and goes to the owner.
+The playbook is a plain file (see `app/support/playbook.md`, to be moved into the support module as `playbook.md` in Phase 1), kept in git and loaded into the agent's instructions on every run. Version 1 covers seven simple case types. Anything else is labelled `other` and goes to the owner.
 
 | Case type | How the agent recognises it | What the agent does | Reply says |
 | --- | --- | --- | --- |
@@ -194,7 +194,7 @@ Only Phase 0 has a fixed timing. Every later phase starts when the owner decides
 
 - [ ] Add the `support` module, the five tables and the `SUPPORT_ALLOW_WRITES` flag
 - [ ] Build the read tools and the worker, running every 30 minutes in production
-- [ ] Move `docs/support-playbook.md` into the module as `playbook.md`
+- [ ] Move `app/support/playbook.md` into the module as `playbook.md`
 - [ ] Build the Support queue screen, read-only
 - **Check:** the owner is satisfied with summaries, case types and drafts, however long that takes. Phase 2 starts only when the owner says so.
 

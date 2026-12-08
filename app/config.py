@@ -107,6 +107,17 @@ class Settings(BaseSettings):
     ebay_deletion_token: SecretStr = SecretStr("")
     # Support: replies and labels can only be sent where this is true (production, later).
     support_allow_writes: bool = False
+    # Support's assistant (app/support/ai.py): the Anthropic API key (never shown or logged), the
+    # model and its effort, and a hard monthly spend cap in US dollars (checked in code before
+    # every call). Blank key: no suggestions, the queue still lists the cases.
+    anthropic_api_key: SecretStr = SecretStr("")
+    support_ai_model: str = "claude-opus-5-5"
+    support_ai_effort: str = "medium"
+    support_ai_monthly_budget_usd: float = 20.0
+    # Support → eBay on a schedule (production): off until switched on; then at these hours
+    # (a cron hour field: every 2 hours from 08:00 to 20:00).
+    support_ebay_scheduled: bool = False
+    support_check_hours: str = "8-20/2"
     # Amazon Ads API (app/services/amazon_ads.py): the Login with Amazon app's keys, and the
     # Fernet key that encrypts the Ads refresh token (its own, one per environment). Blank:
     # Advertising shows "not connected" and Profit & Loss keeps estimating ad spend per SKU.

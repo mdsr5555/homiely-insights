@@ -717,6 +717,23 @@ def support_purge() -> bool:
     return _run_job("support_purge", _support_purge)
 
 
+def _support_ebay() -> int:
+    """Support → eBay at Level 0: open eBay cases into the queue, their tracking, and a suggestion
+    for each new or changed one (within the monthly budget). Nothing is sent to anyone."""
+    from app.support.ebay import cases
+
+    with session_scope() as session:
+        result = cases.check(session, _local_today())
+    log.info("Support eBay: %s", {k: v for k, v in result.items() if k != "reason"})
+    if result.get("reason"):
+        log.info("Support eBay: suggestions waiting: %s", result["reason"])
+    return result.get("suggested", 0)
+
+
+def support_ebay() -> bool:
+    return _run_job("support_ebay", _support_ebay)
+
+
 def _shipment_notifications() -> int:
     """The bell's shipment reminders (services/notifications.py): not arrived 30 days after
     dispatch; freight paid but the order still Ready for shipment. In-app only, every environment."""
@@ -754,6 +771,7 @@ def backfill_sales(years: int = BACKFILL_YEARS) -> bool:
 
 JOBS: dict[str, Callable[[], bool]] = {
     "sync_inventory": sync_inventory,
+    "support_ebay": support_ebay,  # Support's eBay queue; scheduled on production with SUPPORT_EBAY_SCHEDULED
     "sync_listings": sync_listings,
     "sync_sales": sync_sales,
     "backfill_sales": backfill_sales,  # by hand: up to 5 years, about 1-2 hours

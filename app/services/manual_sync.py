@@ -21,6 +21,10 @@ AMAZON_JOBS = {"sync_inventory": "Amazon inventory", "sync_sales": "Amazon sales
                "sync_returns": "Amazon returns", "sync_finances": "Amazon finances",
                "sync_settlements": "Amazon settlements (payouts)", "sync_amazon_shipments": "Amazon shipments (FBA inbound)",
                "sync_amazon_ads": "Amazon Ads reports"}
+# Support's Check now (app/support/ebay/cases.py): reads eBay's cases and asks Claude, so it's
+# allowed where syncs run on a schedule too.
+SUPPORT_JOBS = {"support_ebay": "Support: eBay cases"}
+JOBS = {**AMAZON_JOBS, **SUPPORT_JOBS}
 EBAY_KINDS = {"listings": "eBay listings", "sales": "eBay sales", "resync": "eBay orders re-read", "finances": "eBay fees", "ads": "eBay ad data", "returns": "eBay returns", "limits": "eBay API limits check"}
 LOCK_ID = 741036
 STALE = timedelta(hours=3)
@@ -49,14 +53,14 @@ def busy(db: Session) -> str | None:
     manual = db.scalar(select(ManualSync).where(ManualSync.status.in_(("queued", "running")),
                                                 ManualSync.requested_at >= now - STALE).limit(1))
     if manual is not None:
-        return f"{AMAZON_JOBS.get(manual.job, manual.job)} is {manual.status}"
+        return f"{JOBS.get(manual.job, manual.job)} is {manual.status}"
     run = db.scalar(select(EbaySyncRun).where(EbaySyncRun.status.in_(("queued", "running")),
                                               EbaySyncRun.started_at >= now - STALE).limit(1))
     if run is not None:
         return f"{EBAY_KINDS.get(run.kind, 'eBay ' + run.kind)} is {run.status}"
     scheduled = db.scalar(select(SyncRun).where(SyncRun.status == "running", SyncRun.started_at >= now - STALE).limit(1))
     if scheduled is not None:
-        return f"{AMAZON_JOBS.get(scheduled.job, scheduled.job)} is running"
+        return f"{JOBS.get(scheduled.job, scheduled.job)} is running"
     return None
 
 
@@ -92,13 +96,13 @@ def _check(db: Session, label: str, wait: int) -> None:
 
 
 def request(db: Session, job: str, user: User | None) -> ManualSync:
-    """Queue an Amazon sync for the worker (the caller commits)."""
-    if job not in AMAZON_JOBS:
+    """Queue an Amazon sync (or Support's check) for the worker (the caller commits)."""
+    if job not in JOBS:
         raise ManualSyncError("Unknown sync.")
-    if get_settings().syncs_scheduled:
+    if get_settings().syncs_scheduled and job not in SUPPORT_JOBS:
         raise ManualSyncError("This copy syncs Amazon on its schedule: manual Amazon syncs are for dev.")
     _lock(db)
-    _check(db, AMAZON_JOBS[job], amazon_wait(db, job))
+    _check(db, JOBS[job], amazon_wait(db, job))
     row = ManualSync(job=job, status="queued", requested_by=user.id if user else None,
                      requested_by_name=(user.name or user.email) if user else None, requested_at=_now())
     db.add(row)

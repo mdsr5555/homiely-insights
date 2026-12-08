@@ -31,6 +31,16 @@ ADS_HOUR = 9  # Amazon Ads reports: daily at 09:20 (yesterday's are final enough
 AMAZON_SHIPMENTS_HOURS = "7,19"  # Shipments → Amazon shipments: 07:50 and 19:50, and at start-up
 
 
+def support_jobs(scheduler, settings: Settings) -> list[str]:
+    """Support's eBay queue on a schedule (every 2 hours, 08:00-20:00 by default): only where
+    syncs run on a schedule (production) and SUPPORT_EBAY_SCHEDULED is on. Dev uses Check now."""
+    if not (settings.syncs_scheduled and settings.support_ebay_scheduled):
+        return []
+    scheduler.add_job(jobs.support_ebay, "cron", hour=settings.support_check_hours or "8-20/2", minute=35,
+                      id="support_ebay")
+    return ["support_ebay"]
+
+
 def add_jobs(scheduler, settings: Settings, now: datetime) -> list[str]:
     """Schedule the Amazon syncs if they're on here. Returns the job ids."""
     if not settings.syncs_scheduled:
@@ -114,6 +124,7 @@ def main(argv: list[str]) -> int:
     # Support keeps buyer data 90 days at most (app/support/privacy.py), in every environment.
     scheduler.add_job(jobs.support_purge, "cron", hour=SUPPORT_PURGE_HOUR, minute=40, id="support_purge",
                       next_run_time=datetime.now(tz))
+    support_jobs(scheduler, settings)
     if add_jobs(scheduler, settings, datetime.now(tz)):
         log.info("Worker started (%s, marketplaces: %s)", settings.app_env, ", ".join(settings.marketplaces))
     else:

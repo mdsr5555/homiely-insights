@@ -4,28 +4,89 @@
 <h1 class="text-2xl font-semibold mb-4">Support</h1>
 {% include "support/_nav.html" %}
 <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]" data-ebay-support>
-  <section class="rounded-xl bg-white border border-slate-200 p-5 text-sm text-slate-700">
-    <h2 class="text-lg font-semibold text-slate-900">eBay customer support</h2>
-    <p class="mt-1 text-slate-500">Level 0: the assistant suggests, people decide. Nothing is ever sent to a buyer from here.</p>
-    <p class="mt-4 font-medium text-slate-900">What it will do</p>
-    <ul class="mt-1 list-disc pl-5 space-y-1">
-      <li>Read new buyer messages and open eBay cases, soonest eBay deadline first (cases need an answer within 24 hours).</li>
-      <li>Sort each one into a case type: not received but shows delivered, not received and still moving, stuck with no scan for 5+ days, wrong item, delivered to the wrong address, product feedback, asking for tracking, or other.</li>
-      <li>Look up the order and its tracking, then write a suggested reply and a suggested action (for example "start a claim with Evri").</li>
-      <li>Let you copy the reply, open the order on eBay, mark it done or reject it with a reason, or start a carrier claim with one click.</li>
-    </ul>
-    <p class="mt-4 font-medium text-slate-900">Always for a person, at every level</p>
-    <p class="mt-1">Refunds (it can only recommend one), angry buyers, mentions of Trading Standards or legal action, anything it isn't sure of, and anything outside the playbook.</p>
+  <div class="space-y-4 min-w-0">
+  <section class="rounded-xl bg-white border border-slate-200 p-4 text-sm flex flex-wrap items-center gap-3" data-ebay-queue-bar>
+    <div class="min-w-0 flex-1">
+      <h2 class="text-lg font-semibold text-slate-900">eBay customer support <span class="ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">Level 0</span></h2>
+      <p class="text-slate-500">The assistant suggests, people decide. Nothing is ever sent to a buyer from here.</p>
+      <p class="mt-1 text-xs text-slate-500" data-last-check>
+        {% if last_check %}Last checked {{ last_check.started_at|localtime }}{% if last_check.status == 'failed' %} <span class="text-amber-700">(failed: see the worker's log)</span>{% endif %}.{% else %}Not checked yet.{% endif %}
+        {% if ai_ready %}Suggestions by {{ ai_model }}: <span class="tabular-nums" data-ai-spent>${{ '%.2f'|format(ai_spent) }}</span> of ${{ '%.2f'|format(ai_budget) }} this month ({{ ai_calls }} call{{ '' if ai_calls == 1 else 's' }}).{% else %}<span class="text-amber-700" data-ai-off>No Anthropic API key on this server: cases are listed without suggestions.</span>{% endif %}
+      </p>
+    </div>
+    {% if can(me, 'support.review') %}
+    <form method="post" action="/support/ebay/check" data-check-now>
+      <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-10 hover:bg-emerald-700 disabled:opacity-50" {{ 'disabled' if check_busy }} title="{{ check_busy or 'Read the open eBay cases and suggest replies for new ones' }}">Check now</button>
+    </form>
+    {% endif %}
   </section>
+
+  {% for t in queue %}{% set p = t.proposal %}
+  <article id="thread-{{ t.id }}" class="rounded-xl bg-white border {{ 'border-amber-300' if p and p.needs_human else 'border-slate-200' }} p-4 text-sm" data-thread="{{ t.source_ref }}">
+    <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+      <h3 class="font-semibold text-slate-900">{{ 'Case escalated to eBay' if t.source == 'case' else 'Item not received' }} <span class="font-mono text-xs text-slate-500">{{ t.source_ref }}</span></h3>
+      <span class="text-xs text-slate-500">{{ t.ebay_status|replace('_', ' ')|lower }}{% if t.opened_at %} · opened {{ t.opened_at|localtime }}{% endif %}</span>
+      <span class="ml-auto rounded-full px-2 py-0.5 text-xs font-medium {{ 'bg-emerald-50 text-emerald-800' if t.status == 'proposed' else 'bg-amber-50 text-amber-800' if t.status == 'waiting' else 'bg-slate-100 text-slate-600' }}" data-thread-status>{{ thread_statuses[t.status] }}</span>
+    </div>
+    <p class="mt-1 text-slate-600">{{ t.title or 'Item ' ~ (t.item_ref or '?') }}{% if t.sku %} · <span class="font-mono text-xs">{{ t.sku }}</span>{% endif %}</p>
+    <p class="mt-1 text-xs text-slate-600 flex flex-wrap gap-x-3">
+      {% if t.order_ref %}{% set ou = order_url(t.order_ref) %}<span>Order {% if ou %}<a href="{{ ou }}" target="_blank" rel="noopener" class="text-emerald-800 underline">{{ t.order_ref }}</a>{% else %}{{ t.order_ref }}{% endif %}</span>{% endif %}
+      {% if t.tracking_number %}{% set tu = tracking_url(t.carrier, t.tracking_number) %}<span data-tracking>{{ carriers.get(t.carrier, 'Tracking') if t.carrier else 'Tracking' }} {% if tu %}<a href="{{ tu }}" target="_blank" rel="noopener" class="text-emerald-800 underline font-mono">{{ t.tracking_number }}</a>{% else %}<span class="font-mono">{{ t.tracking_number }}</span>{% endif %}{% if t.shipped_on %}, shipped {{ t.shipped_on|ukdate }}{% endif %}</span>{% elif t.order_ref %}<span class="text-slate-400">No tracking found</span>{% endif %}
+    </p>
+    {% if p %}
+    <div class="mt-3 rounded-lg bg-slate-50 p-3 space-y-2" data-proposal>
+      <p><span class="font-medium text-slate-900">{{ case_types.get(p.case_type, p.case_type) }}</span> <span class="text-xs text-slate-500">· {{ p.confidence }} confidence</span></p>
+      <p class="text-slate-700">{{ p.summary }}</p>
+      <p><span class="font-medium">Suggested:</span> {{ actions.get(p.action, p.action) }}{% if p.action_detail %}: {{ p.action_detail }}{% endif %}</p>
+      {% if p.needs_human %}<p class="text-amber-800" data-needs-human>For a person to decide{% if p.human_reason %}: {{ p.human_reason }}{% endif %}</p>{% endif %}
+      {% if p.draft_reply %}
+      <div>
+        <textarea readonly rows="5" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-800" data-draft>{{ p.draft_reply }}</textarea>
+        <button type="button" class="mt-1 rounded-lg border border-slate-300 px-3 h-8 text-xs hover:bg-white" data-copy-draft
+          onclick="const i = this.previousElementSibling; navigator.clipboard ? navigator.clipboard.writeText(i.value).then(() => this.textContent = 'Copied') : (i.select(), document.execCommand('copy'), this.textContent = 'Copied');">Copy reply</button>
+        <span class="text-xs text-slate-500">Paste it on the case in eBay: nothing is sent from here.</span>
+      </div>
+      {% endif %}
+    </div>
+    {% elif t.status == 'waiting' %}
+    <p class="mt-3 text-amber-800 text-xs">No suggestion yet: it's tried again at the next check.</p>
+    {% endif %}
+    {% if can(me, 'support.review') %}
+    <form method="post" action="/support/ebay/threads/{{ t.id }}/review" class="mt-3 flex flex-wrap items-end gap-2" data-review-form>
+      <label class="flex-1 min-w-[12rem]"><span class="text-xs text-slate-500">Note (needed to reject: why)</span>
+        <input name="note" maxlength="2000" class="mt-1 w-full rounded-lg border border-slate-300 px-3 h-9"></label>
+      <button name="decision" value="done" class="rounded-lg bg-emerald-600 text-white font-medium px-3 h-9 hover:bg-emerald-700" data-mark-done>Mark done</button>
+      <button name="decision" value="rejected" class="rounded-lg border border-slate-300 px-3 h-9 hover:bg-slate-50" data-reject>Reject</button>
+      {% if can(me, 'support.claims') %}<button name="decision" value="claim" class="rounded-lg border border-slate-300 px-3 h-9 hover:bg-slate-50" data-start-claim>Start a carrier claim</button>{% endif %}
+    </form>
+    {% endif %}
+  </article>
+  {% else %}
+  <section class="rounded-xl bg-white border border-slate-200 p-5 text-sm text-slate-600" data-queue-empty>
+    No open eBay cases{% if not last_check %} yet: press Check now to read them{% endif %}. Item not received inquiries and cases escalated to eBay show here (from the eBay returns sync); buyer messages come later.
+  </section>
+  {% endfor %}
+
+  {% if recent %}
+  <section class="rounded-xl bg-white border border-slate-200 p-4 text-sm" data-recent-threads>
+    <h3 class="font-semibold mb-2">Recently done</h3>
+    <ul class="divide-y divide-slate-100">
+      {% for t in recent %}{% set r = t.reviews[0] if t.reviews else None %}
+      <li class="py-1.5 flex flex-wrap gap-x-3"><span class="font-mono text-xs">{{ t.source_ref }}</span><span>{{ thread_statuses[t.status] }}</span>{% if r and r.user %}<span class="text-slate-500">{{ r.user.name or r.user.email }}</span>{% endif %}{% if r and r.note %}<span class="text-slate-600">{{ r.note }}</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+  </div>
   <aside class="rounded-xl bg-white border border-slate-200 p-5 text-sm" data-ebay-setup>
     <h2 class="font-semibold text-slate-900">Being set up</h2>
     <ol class="mt-2 space-y-2 list-decimal pl-5 text-slate-700">
       <li>eBay's "delete this buyer's data" notifications, and messages kept {{ retention_days }} days at most:
         {% if deletion_ready %}<span class="text-emerald-700 font-medium" data-deletion-ready>ready</span>{% else %}<span class="text-amber-700 font-medium" data-deletion-not-ready>needs its verification token (EBAY_DELETION_TOKEN)</span>{% endif %}</li>
       <li>The eBay developer keyset switched to those notifications</li>
-      <li>The Anthropic API key in the server's settings</li>
+      <li>The Anthropic API key in the server's settings: {% if ai_ready %}<span class="text-emerald-700 font-medium">ready</span>{% else %}<span class="text-amber-700 font-medium">not set</span>{% endif %}</li>
       <li>eBay's higher API limits (Application Growth Check)</li>
-      <li>The queue: read, sort and suggest (Level 0)</li>
+      <li>The queue: read, sort and suggest (Level 0): <span class="text-emerald-700 font-medium">open eBay cases now</span>, buyer messages later</li>
     </ol>
     <div class="mt-4 border-t border-slate-100 pt-3" data-deletion-status>
       <p class="font-medium text-slate-900">Account deletion notifications</p>

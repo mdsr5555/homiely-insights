@@ -1326,10 +1326,26 @@ docs/support-agent-spec.md.
 
 The **Support** menu has each channel's customer support, then **Carrier claims**:
 
-- **eBay customer support**: being set up. At Level 0 an assistant will read buyer messages and
-  open cases, sort each into a case type (docs/support-playbook.md), look up the order and
-  tracking, and suggest a reply and an action. People decide everything; nothing is ever sent to a
-  buyer from here. The page lists what still has to be done before it starts.
+- **eBay customer support** (Level 0: the assistant suggests, people decide; nothing is ever sent
+  to a buyer or to eBay from here). The queue lists every open eBay **item not received** inquiry
+  and **case escalated to eBay** (from the eBay returns sync), escalated cases first, then the
+  oldest. For each: the item and SKU, the order (linked to eBay) and its tracking number (read
+  from eBay once, linked to the carrier's tracking page), and the assistant's suggestion: the case
+  type (app/support/playbook.md), a short summary, the suggested next step, a draft reply with
+  **Copy reply** (paste it on the case in eBay), and an amber border when a person must decide
+  (low confidence, angry buyer, anything outside the playbook). **Mark done**, **Reject** (with
+  why: it's how the playbook improves) or **Start a carrier claim** (opens a new claim filled in
+  with the tracking number, carrier, order and SKU). A case that changes on eBay comes back; one
+  closed on eBay leaves. Buyer messages come later.
+  **Check now** reads eBay's open cases and asks for suggestions (within 15 seconds; at most once
+  every 10 minutes). On production it also runs by itself when `SUPPORT_EBAY_SCHEDULED=true`,
+  every 2 hours from 08:00 to 20:00 (`SUPPORT_CHECK_HOURS`); dev only with the button.
+  **Cost**: only new or changed cases go to Claude, one call each (at most 15 a check), with the
+  playbook cached. `ANTHROPIC_API_KEY` (server only), `SUPPORT_AI_MODEL` (claude-opus-5-5 by
+  default), `SUPPORT_AI_EFFORT` (medium) and `SUPPORT_AI_MONTHLY_BUDGET_USD` (20) are in `.env`.
+  The budget is enforced in code: a call that could take the month over it isn't made, and the
+  cases wait for next month. The page shows this month's spend. Only references go to Claude
+  (order, item, SKU, tracking, eBay's status), never the buyer.
 - **Amazon, TikTok Shop, Website and Temu customer support**: coming later, on the same design.
 - **Carrier claims**: one tab per carrier (**Evri**, **Royal Mail**, **Yodel**, **Other**), each with
   its open claims and how many have a follow-up due. Each claim keeps the tracking number (linked to
@@ -1362,8 +1378,8 @@ Account Deletion notifications:
 - The **support_purge** job (nightly at 03:40 and at start-up, every environment) removes buyer
   data older than 90 days, and the daily counts after a year.
 
-Who: inventory managers, admins and super admins see Support and add and update claims
-(`support.view`, `support.claims`); read-only and HR users don't see it.
+Who: inventory managers, admins and super admins see Support, add and update claims and review
+suggestions (`support.view`, `support.claims`, `support.review`); read-only and HR users don't see it.
 
 ### Settings (account menu; super admins only)
 

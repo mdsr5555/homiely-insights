@@ -30,6 +30,10 @@ RELEASE = {
     "support.support_carrier_claims": "0083: new (Support → Carrier claims)",
     "support.support_carrier_claim_events": "0083: new (each carrier claim's history)",
     "support.support_ebay_deletion_days": "0084: new (eBay account deletion notifications, counts per day)",
+    "support.support_threads": "0085: new (Support → eBay queue: one per open eBay case, references only)",
+    "support.support_proposals": "0085: new (the assistant's suggestions, never sent)",
+    "support.support_reviews": "0085: new (what a person decided about each suggestion)",
+    "support.support_ai_calls": "0085: new (each Claude call's tokens and cost, for the monthly cap)",
 }
 # Written by the syncs and by people using the app: their counts only.
 IN_USE = {

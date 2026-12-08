@@ -34,7 +34,7 @@ def settings_page(request: Request, db: Session = Depends(get_db), user: User = 
         {
             "logo": logo_url(),
             "sync_runs": db.scalars(select(SyncRun).order_by(SyncRun.id.desc()).limit(10)).all(),
-            "manual_jobs": manual_sync.AMAZON_JOBS,
+            "manual_jobs": manual_sync.AMAZON_JOBS, "manual_labels": manual_sync.JOBS,
             "manual_syncs": manual_sync.recent(db),
             "manual_waits": {job: manual_sync.amazon_wait(db, job) for job in manual_sync.AMAZON_JOBS},
             "manual_busy": manual_sync.busy(db),

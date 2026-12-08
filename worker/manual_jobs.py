@@ -22,7 +22,7 @@ def _jobs() -> dict:
     return {"sync_inventory": jobs.sync_inventory, "sync_sales": jobs.sync_sales, "sync_listings": jobs.sync_listings,
             "sync_returns": jobs.sync_returns, "sync_finances": finance_jobs.sync_finances,
             "sync_settlements": finance_jobs.sync_settlements, "sync_amazon_shipments": jobs.sync_amazon_shipments,
-            "sync_amazon_ads": jobs.sync_amazon_ads}
+            "sync_amazon_ads": jobs.sync_amazon_ads, "support_ebay": jobs.support_ebay}
 
 
 def process_queue() -> int | None:

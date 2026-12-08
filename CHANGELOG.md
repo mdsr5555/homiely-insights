@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Amazon Ads: the first sync loads 60 days in parts.** Amazon allows 31 days a report at most, so
+  a longer period is asked for in parts (the first sync failed with "range (59 days) must not exceed
+  maximum range (31 days)").
+
+- **Support, step 3: the eBay queue at Level 0.** Support → eBay lists every open item not received
+  inquiry and escalated case with its item, SKU, order and tracking (read from eBay's Fulfillment
+  API once, never the address) and a suggestion from Claude: case type, summary, next step, draft
+  reply (Copy reply), flagged for a person when it should be. Mark done, Reject (with why) or Start
+  a carrier claim (filled in). **Check now** (manual queue, allowed on production too); on
+  production also every 2 hours 08:00-20:00 when `SUPPORT_EBAY_SCHEDULED=true`. Cost kept low:
+  only new or changed cases, one call each, at most 15 a check, the playbook cached, and a hard
+  monthly cap in code (`SUPPORT_AI_MONTHLY_BUDGET_USD`, 20 by default; spend shown on the page).
+  New settings `ANTHROPIC_API_KEY`, `SUPPORT_AI_MODEL`, `SUPPORT_AI_EFFORT`. The playbook moved to
+  app/support/playbook.md. Migration 0085 (support_threads, support_proposals, support_reviews,
+  support_ai_calls: no buyer data). New permission `support.review`. Requires `anthropic`.
+
 - **Support, step 2: eBay account deletion notifications and the 90-day limit.** A public endpoint,
   `/api/support/ebay-deletion`, answers eBay's challenge (with `EBAY_DELETION_TOKEN`, new in
   `.env`) and acts on Marketplace Account Deletion notifications checked with eBay's signature

@@ -1,0 +1,227 @@
+"""Support → eBay at Level 0: the queue of eBay cases to answer.
+
+check() is the whole run (the worker's support_ebay job, on a schedule on production and from
+the Check now button anywhere):
+1. sync: every open item-not-received inquiry and escalated case the eBay returns sync stored
+   (ebay_returns, references only) becomes a thread; closed ones leave the queue.
+2. tracking: for threads without it, the order's shipping fulfilment (tracking number, carrier,
+   shipped date) is read from eBay once. Never the address.
+3. suggest: threads that are new or whose facts changed get one Claude call each (app/support/
+   ai.py), within the monthly budget and at most MAX_CALLS_PER_RUN a run.
+Nothing is sent to the buyer or to eBay.
+"""
+import datetime as dt
+import hashlib
+import json
+import logging
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.config import get_settings
+from app.ebay_models import EbayAccount, EbayListing, EbayReturn, EbayVariation
+from app.support import ai
+from app.support.channels import carrier_from_tracking
+from app.models import User
+from app.support.models import DECISIONS, OPEN_THREADS, SupportReview, SupportThread
+
+log = logging.getLogger(__name__)
+
+KINDS = ("inquiry", "case")
+MAX_CALLS_PER_RUN = 15
+MAX_TRACKING_LOOKUPS = 30
+FULFILMENT_PATH = "/sell/fulfillment/v1/order/{order}/shipping_fulfillment"
+
+
+def _now() -> dt.datetime:
+    return dt.datetime.now(dt.UTC)
+
+
+def is_open(status: str | None) -> bool:
+    return "CLOSED" not in (status or "").upper()
+
+
+def account(db: Session) -> EbayAccount | None:
+    return db.scalar(select(EbayAccount).where(EbayAccount.status == "connected",
+                                               EbayAccount.environment == get_settings().ebay_environment).limit(1))
+
+
+def facts_hash(thread: SupportThread) -> str:
+    """What a suggestion depends on: a new one only when one of these changes."""
+    parts = [thread.source, thread.ebay_status, thread.order_ref, thread.sku, thread.tracking_number, thread.carrier,
+             str(thread.shipped_on or "")]
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+
+
+def _item(db: Session, row: EbayReturn) -> tuple[str | None, str | None]:
+    """The SKU and the listing's title."""
+    if row.variation_id is not None:
+        found = db.execute(select(EbayVariation.sku, EbayListing.title).join(EbayListing, EbayListing.id == EbayVariation.listing_id)
+                           .where(EbayVariation.id == row.variation_id)).first()
+        if found:
+            return found[0] or None, found[1] or None
+    if row.item_ref:
+        found = db.execute(select(EbayListing.sku, EbayListing.title).where(EbayListing.item_id == row.item_ref).limit(1)).first()
+        if found:
+            return found[0] or None, found[1] or None
+    return None, None
+
+
+def sync(db: Session, account_id: int | None = None) -> dict:
+    """Open eBay inquiries and cases → threads; returns counts."""
+    query = select(EbayReturn).where(EbayReturn.kind.in_(KINDS))
+    if account_id is not None:
+        query = query.where(EbayReturn.account_id == account_id)
+    sources = {r.return_ref: r for r in db.scalars(query)}
+    threads = {t.source_ref: t for t in db.scalars(select(SupportThread).where(SupportThread.channel == "ebay"))}
+    added = reopened = closed = 0
+    for ref, row in sources.items():
+        thread = threads.get(ref)
+        if thread is None:
+            if not is_open(row.status):
+                continue
+            thread = SupportThread(channel="ebay", source=row.kind, source_ref=ref, status="new")
+            db.add(thread)
+            threads[ref] = thread
+            added += 1
+        changed_status = thread.ebay_status != (row.status or None)
+        thread.source = row.kind
+        thread.ebay_status = row.status or None
+        thread.order_ref = row.order_ref or thread.order_ref or None
+        thread.item_ref = row.item_ref or None
+        thread.opened_at = row.opened_at
+        thread.sku, thread.title = _item(db, row)
+        if not is_open(row.status):
+            if thread.status in OPEN_THREADS:
+                thread.status = "closed"
+                closed += 1
+        elif thread.status == "closed" or (thread.status in ("done", "rejected") and changed_status):
+            thread.status = "new"  # open again on eBay, or the case moved on: back in the queue
+            reopened += 1
+    for ref, thread in threads.items():
+        if ref not in sources and thread.status in OPEN_THREADS:
+            thread.status = "closed"  # gone from eBay's lists
+            closed += 1
+    db.flush()
+    return {"added": added, "reopened": reopened, "closed": closed}
+
+
+def parse_fulfilment(payload: dict) -> tuple[str | None, dt.date | None]:
+    """The first fulfilment's tracking number and shipped date (nothing else is kept)."""
+    for fulfilment in payload.get("fulfillments") or []:
+        number = str(fulfilment.get("shipmentTrackingNumber") or "").strip()[:60]
+        shipped = str(fulfilment.get("shippedDate") or "")[:10]
+        try:
+            day = dt.date.fromisoformat(shipped) if shipped else None
+        except ValueError:
+            day = None
+        if number:
+            return number, day
+    return None, None
+
+
+def fetch_tracking(db: Session, acct: EbayAccount, client=None) -> int:
+    """Tracking for open threads that don't have it yet (one eBay call each, capped a run)."""
+    from app.services import ebay
+
+    client = client or ebay.Client(db, acct)
+    wanted = list(db.scalars(select(SupportThread).where(
+        SupportThread.channel == "ebay", SupportThread.status.in_(OPEN_THREADS), SupportThread.tracking_number.is_(None),
+        SupportThread.order_ref.is_not(None)).order_by(SupportThread.id).limit(MAX_TRACKING_LOOKUPS)))
+    found = 0
+    for thread in wanted:
+        if thread.tracking_checked_at is not None and _now() - _aware(thread.tracking_checked_at) < dt.timedelta(hours=12):
+            continue
+        thread.tracking_checked_at = _now()
+        try:
+            response = client.request("GET", FULFILMENT_PATH.format(order=thread.order_ref),
+                                      scope="https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly")
+            payload = response.json() if response.status_code == 200 else {}
+        except Exception as error:  # noqa: BLE001 - one order's tracking never stops the run
+            log.warning("Support: tracking for %s not read: %s", thread.source_ref, type(error).__name__)
+            continue
+        number, shipped = parse_fulfilment(payload)
+        if number:
+            thread.tracking_number, thread.shipped_on = number, shipped
+            thread.carrier = carrier_from_tracking(number)
+            found += 1
+    db.flush()
+    return found
+
+
+def _aware(value: dt.datetime) -> dt.datetime:
+    return value.replace(tzinfo=dt.UTC) if value.tzinfo is None else value
+
+
+def suggest_due(db: Session, today: dt.date, client=None, limit: int = MAX_CALLS_PER_RUN) -> dict:
+    """One suggestion for each open thread that's new or whose facts changed."""
+    made = waiting = 0
+    reason = None
+    for thread in db.scalars(select(SupportThread).where(SupportThread.channel == "ebay",
+                                                         SupportThread.status.in_(OPEN_THREADS)).order_by(SupportThread.id)):
+        current = facts_hash(thread)
+        if thread.status == "proposed" and thread.facts_hash == current:
+            continue
+        if made >= limit:
+            break
+        try:
+            ai.suggest(db, thread, today, client=client)
+        except ai.Unavailable as why:
+            thread.status, reason = "waiting", str(why)
+            waiting += 1
+            if "budget" in reason or "key" in reason:
+                break  # the same for every case: don't try the rest
+            continue
+        thread.status, thread.facts_hash = "proposed", current
+        made += 1
+    db.flush()
+    return {"suggested": made, "waiting": waiting, "reason": reason}
+
+
+def check(db: Session, today: dt.date, ai_client=None, ebay_client=None) -> dict:
+    """The whole run: sync, tracking, suggestions."""
+    acct = account(db)
+    result = sync(db, acct.id if acct else None)
+    result["tracking"] = fetch_tracking(db, acct, ebay_client) if acct else 0
+    result.update(suggest_due(db, today, ai_client))
+    return result
+
+
+def queue(db: Session) -> list[SupportThread]:
+    """The open threads, the soonest to answer first."""
+    rows = list(db.scalars(select(SupportThread).where(SupportThread.channel == "ebay", SupportThread.status.in_(OPEN_THREADS))))
+    return sorted(rows, key=lambda t: (t.source != "case", _aware(t.opened_at) if t.opened_at else _now()))
+
+
+def recent(db: Session, limit: int = 20) -> list[SupportThread]:
+    return list(db.scalars(select(SupportThread).where(SupportThread.channel == "ebay", SupportThread.status.not_in(OPEN_THREADS))
+                           .order_by(SupportThread.updated_at.desc(), SupportThread.id.desc()).limit(limit)))
+
+
+class ReviewError(ValueError):
+    """Shown to the person; nothing was saved."""
+
+
+def review(db: Session, thread: SupportThread, decision: str, note: str, user: User | None) -> SupportReview:
+    """A person's decision on a suggestion: done (handled on eBay), rejected (with why: the record
+    that later shows how good the suggestions are) or a carrier claim started."""
+    if decision not in DECISIONS:
+        raise ReviewError("Choose done, rejected or carrier claim.")
+    note = (note or "").strip()[:2000]
+    if decision == "rejected" and not note:
+        raise ReviewError("Say why the suggestion is rejected: it's how the playbook gets better.")
+    proposal = thread.proposal
+    row = SupportReview(thread_id=thread.id, proposal_id=proposal.id if proposal else None, decision=decision,
+                        note=note or None, user_id=user.id if user else None, at=_now())
+    db.add(row)
+    thread.status = "rejected" if decision == "rejected" else "done"
+    db.flush()
+    return row
+
+
+def claim_prefill(thread: SupportThread) -> dict:
+    """A new carrier claim's form filled in from the case."""
+    return {key: value for key, value in {
+        "carrier": thread.carrier or "other", "tracking_number": thread.tracking_number, "platform": "ebay",
+        "order_id": thread.order_ref, "sku": thread.sku,
+        "shipped_on": thread.shipped_on.isoformat() if thread.shipped_on else None}.items() if value}

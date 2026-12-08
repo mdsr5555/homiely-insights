@@ -2,6 +2,8 @@
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from urllib.parse import urlencode
+
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -11,9 +13,11 @@ from app.db import get_db
 from app.models import User
 from app.services import idempotency
 from app.services.sales import local_today
-from app.support import channels, claims, privacy
-from app.support.ebay import deletion
-from app.support.models import CARRIERS, PLATFORMS, REASONS, STATUSES, CarrierClaim, DeletionDay
+from app.services import manual_sync
+from app.support import ai, channels, claims, privacy
+from app.support.ebay import cases, deletion
+from app.support.models import (ACTIONS, CARRIERS, CASE_TYPES, DECISIONS, PLATFORMS, REASONS, STATUSES,
+                                THREAD_STATUSES, CarrierClaim, DeletionDay, SupportThread)
 from app.templating import flash, templates
 
 router = APIRouter(prefix="/support", dependencies=[Depends(require("support.view"))])
@@ -60,7 +64,12 @@ def _form_page(request: Request, claim: CarrierClaim | None, form: dict, error: 
 
 @router.get("/claims/new")
 def new_claim(request: Request, carrier: str = "evri", _user: User = Depends(require("support.claims"))):
-    return _form_page(request, None, {"carrier": _carrier(carrier), "platform": "ebay", "reason": "lost", "status": "not_started"})
+    form = {"carrier": _carrier(carrier), "platform": "ebay", "reason": "lost", "status": "not_started"}
+    # Filled in from an eBay case (Start a carrier claim on the queue).
+    for name in ("tracking_number", "order_id", "sku", "shipped_on"):
+        if value := str(request.query_params.get(name) or "").strip()[:200]:
+            form[name] = value
+    return _form_page(request, None, form)
 
 
 @router.post("/claims/new")
@@ -128,6 +137,42 @@ def claim_status(claim_id: int, request: Request, status: str = Form(""), note: 
     return RedirectResponse(f"/support/claims/{claim.id}", status_code=303)
 
 
+# ---------------------------------------------------------------- eBay's queue (before /{channel})
+
+
+@router.post("/ebay/check")
+def ebay_check(request: Request, db: Session = Depends(get_db), user: User = Depends(require("support.review"))):
+    try:
+        manual_sync.request(db, "support_ebay", user)
+    except manual_sync.ManualSyncError as exc:
+        flash(request, str(exc))
+    else:
+        flash(request, "Checking eBay: it starts within 15 seconds. Reload this page in a minute.")
+    return RedirectResponse("/support/ebay", status_code=303)
+
+
+def _thread(db: Session, thread_id: int) -> SupportThread:
+    thread = db.get(SupportThread, thread_id)
+    if thread is None or thread.channel != "ebay":
+        raise HTTPException(status_code=404)
+    return thread
+
+
+@router.post("/ebay/threads/{thread_id}/review")
+def ebay_review(thread_id: int, request: Request, decision: str = Form(""), note: str = Form(""),
+                db: Session = Depends(get_db), user: User = Depends(require("support.review"))):
+    thread = _thread(db, thread_id)
+    try:
+        cases.review(db, thread, decision, note, user)
+    except cases.ReviewError as exc:
+        flash(request, str(exc))
+        return RedirectResponse(f"/support/ebay#thread-{thread.id}", status_code=303)
+    if decision == "claim":
+        return RedirectResponse("/support/claims/new?" + urlencode(cases.claim_prefill(thread)), status_code=303)
+    flash(request, f"{thread.source_ref}: {DECISIONS[decision].lower()}.")
+    return RedirectResponse("/support/ebay", status_code=303)
+
+
 # ---------------------------------------------------------------- each channel's customer support
 
 
@@ -144,4 +189,14 @@ def channel_page(channel: str, request: Request, db: Session = Depends(get_db)):
         section="ebay", channel=found, deletion_url=deletion.endpoint_url(),
         deletion_ready=deletion.verification_token() is not None, deletion_days=days,
         deletion_week={name: sum(getattr(d, name) or 0 for d in days) for name in ("received", "verified", "refused", "failed")},
-        retention_days=privacy.RETENTION_DAYS))
+        retention_days=privacy.RETENTION_DAYS, queue=cases.queue(db), recent=cases.recent(db),
+        case_types=CASE_TYPES, actions=ACTIONS, thread_statuses=THREAD_STATUSES, decisions=DECISIONS,
+        ai_ready=ai.configured(), ai_model=ai.model(), ai_spent=ai.spent_this_month(db), ai_budget=ai.budget(),
+        ai_calls=ai.calls_this_month(db), last_check=_last_check(db), check_busy=manual_sync.busy(db),
+        order_url=lambda ref: channels.order_url("ebay", ref, None), tracking_url=channels.tracking_url))
+
+
+def _last_check(db: Session):
+    from app.models import SyncRun
+
+    return db.scalar(select(SyncRun).where(SyncRun.job == "support_ebay").order_by(SyncRun.id.desc()).limit(1))

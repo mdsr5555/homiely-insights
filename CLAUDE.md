@@ -5,7 +5,7 @@ Read README.md and PLAN.md for the overall app. Release notes live in docs/RELEA
 ## Support agent module (eBay customer support)
 
 - Full spec: docs/support-agent-spec.md. Read it before any work on the support module.
-- Playbook: docs/support-playbook.md for now. In Phase 1, move it into the support module as playbook.md and load it into the agent's instructions at runtime.
+- Playbook: app/support/playbook.md, loaded into the assistant's instructions at runtime (app/support/ai.py).
 - Read docs/EBAY.md for the existing eBay integration and reuse its API client; don't create a second one.
 - The support agent's background job belongs in the existing worker/ folder, following its current patterns. The web UI (Support tab) belongs in app/.
 - Keep it a self-contained `support` module with `support_` database tables (Alembic migrations in migrations/), removable like the other channel modules.
@@ -20,5 +20,6 @@ Read README.md and PLAN.md for the overall app. Release notes live in docs/RELEA
 - Owner's decision (2026-12-08): eBay buyer messages may be kept for at most 90 days, but only after the account-deletion endpoint and automatic purge are live and the keyset is switched to deletion notifications.
 - Done: step 2, the eBay deletion endpoint (/api/support/ebay-deletion, EBAY_DELETION_TOKEN) and the nightly 90-day purge (support_purge). Any new table holding buyer data must register a privacy.Holder (app/support/privacy.py).
 - Before storing messages: production must have the endpoint live and the keyset switched to deletion notifications; dev copies of production should leave buyer messages out (like HR).
-- Next: eBay Level 0 (read, classify, draft; never send).
+- Done: step 3a, the eBay queue at Level 0 from open eBay inquiries and cases (migration 0085; app/support/ebay/cases.py, app/support/ai.py with the monthly cap; Check now, scheduled on production only with SUPPORT_EBAY_SCHEDULED).
+- Next: step 3b, buyer messages (only after the keyset is switched to deletion notifications).
 - Current phase: 1 (eBay shadow mode), being built.

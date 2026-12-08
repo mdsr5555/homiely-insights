@@ -128,7 +128,7 @@
     <ul class="divide-y divide-slate-100 text-xs">
       {% for m in manual_syncs %}
       <li class="py-1.5 flex flex-wrap gap-x-3" data-manual-sync="{{ m.status }}">
-        <span class="font-medium">{{ manual_jobs.get(m.job, m.job) }}</span>
+        <span class="font-medium">{{ manual_labels.get(m.job, m.job) }}</span>
         <span class="{{ {'success': 'text-emerald-700', 'failed': 'text-red-700'}.get(m.status, 'text-amber-700') }}">{{ m.status }}</span>
         <span class="text-slate-500">asked {{ m.requested_at|localtime }}{{ ' by ' ~ m.requested_by_name if m.requested_by_name }}{% if m.finished_at %} · finished {{ m.finished_at|localtime }}{% endif %}</span>
         {% if m.rows is not none %}<span>{{ m.rows|num }} rows</span>{% endif %}

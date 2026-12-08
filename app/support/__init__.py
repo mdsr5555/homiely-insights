@@ -10,5 +10,5 @@ stock) and never changes it, so it can be removed without touching anything else
 - claims.py     Carrier claims: Evri, Royal Mail, Yodel and others, with each claim's history
 - routes.py     the pages under /support
 
-The spec is docs/support-agent-spec.md; the eBay agent's playbook is docs/support-playbook.md.
+The spec is docs/support-agent-spec.md; the eBay agent's playbook is app/support/playbook.md (loaded at runtime).
 """

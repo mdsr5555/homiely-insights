@@ -6,7 +6,8 @@ and dates. No buyer's name, address or message is stored here.
 import datetime as dt
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, func
+from sqlalchemy import (Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Text,
+                        UniqueConstraint, func)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models import Base, User
@@ -101,3 +102,117 @@ class DeletionDay(Base):
     failed: Mapped[int] = mapped_column(Integer, default=0)  # couldn't check (eBay unreachable): eBay sends it again
     rows_deleted: Mapped[int] = mapped_column(Integer, default=0)
     last_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# ---------------------------------------------------------------- the queue (Support → eBay)
+# Step 3a works from eBay's open cases (item not received, escalated), which the eBay sync already
+# keeps without any buyer detail (ebay_returns): references, the order, the SKU and tracking only.
+# Buyer messages come later, once eBay's account deletion notifications are switched on; any
+# table holding them must register with app/support/privacy.py.
+
+THREAD_STATUSES = {"new": "New", "proposed": "Suggestion ready", "waiting": "Waiting (budget or error)",
+                   "done": "Done", "rejected": "Rejected", "closed": "Closed on eBay"}
+OPEN_THREADS = ("new", "proposed", "waiting")
+CASE_TYPES = {"inr_delivered": "Not received, tracking shows delivered", "inr_in_transit": "Not received, still on its way",
+              "inr_stuck": "Not received, no scan for 5+ days", "inr_unknown": "Not received, tracking to check",
+              "wrong_item": "Wrong item", "delivered_wrong_address": "Delivered to the wrong address",
+              "feedback_quality": "Product feedback", "tracking_request": "Asking for tracking", "other": "Other"}
+ACTIONS = {"reply": "Reply to the buyer", "check_tracking": "Check the tracking first", "start_claim": "Start a carrier claim",
+           "offer_replacement": "Offer a replacement (owner decides)", "no_action": "No action needed",
+           "needs_human": "For a person to decide"}
+DECISIONS = {"done": "Done", "rejected": "Rejected", "claim": "Carrier claim started"}
+
+
+class SupportThread(Base):
+    """One thing to answer: an eBay case now (later a message thread). References only."""
+    __tablename__ = "support_threads"
+    __table_args__ = (
+        UniqueConstraint("channel", "source_ref", name="uq_support_thread_source"),
+        Index("ix_support_threads_status", "status"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    channel: Mapped[str] = mapped_column(String(20), default="ebay")
+    source: Mapped[str] = mapped_column(String(20))  # inquiry (item not received) or case (escalated)
+    source_ref: Mapped[str] = mapped_column(String(60))  # eBay's: INR-<id> / CASE-<id>
+    order_ref: Mapped[str | None] = mapped_column(String(100))
+    item_ref: Mapped[str | None] = mapped_column(String(40))
+    sku: Mapped[str | None] = mapped_column(String(200))
+    title: Mapped[str | None] = mapped_column(String(500))
+    ebay_status: Mapped[str | None] = mapped_column(String(60))
+    status: Mapped[str] = mapped_column(String(20), default="new")
+    opened_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    respond_by: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    tracking_number: Mapped[str | None] = mapped_column(String(60))
+    carrier: Mapped[str | None] = mapped_column(String(40))
+    shipped_on: Mapped[dt.date | None] = mapped_column(Date)
+    tracking_checked_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    facts_hash: Mapped[str | None] = mapped_column(String(64))  # a new suggestion only when the facts change
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    proposals: Mapped[list["SupportProposal"]] = relationship(
+        back_populates="thread", cascade="all, delete-orphan", order_by="SupportProposal.id.desc()")
+    reviews: Mapped[list["SupportReview"]] = relationship(
+        back_populates="thread", cascade="all, delete-orphan", order_by="SupportReview.id.desc()")
+
+    @property
+    def proposal(self) -> "SupportProposal | None":
+        return self.proposals[0] if self.proposals else None
+
+
+class SupportProposal(Base):
+    """What the assistant suggests for a thread: never sent anywhere (Level 0)."""
+    __tablename__ = "support_proposals"
+    __table_args__ = (Index("ix_support_proposals_thread", "thread_id"), {"schema": SCHEMA})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    thread_id: Mapped[int] = mapped_column(ForeignKey(f"{SCHEMA}.support_threads.id", ondelete="CASCADE"))
+    case_type: Mapped[str] = mapped_column(String(40))
+    summary: Mapped[str] = mapped_column(Text)
+    draft_reply: Mapped[str | None] = mapped_column(Text)
+    action: Mapped[str] = mapped_column(String(30))
+    action_detail: Mapped[str | None] = mapped_column(Text)
+    confidence: Mapped[str] = mapped_column(String(10))  # low, medium, high
+    needs_human: Mapped[bool] = mapped_column(Boolean, default=False)
+    human_reason: Mapped[str | None] = mapped_column(Text)
+    model: Mapped[str] = mapped_column(String(60))
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    thread: Mapped[SupportThread] = relationship(back_populates="proposals")
+
+
+class SupportReview(Base):
+    """What a person decided about a thread (and why): the record that later justifies levels."""
+    __tablename__ = "support_reviews"
+    __table_args__ = (Index("ix_support_reviews_thread", "thread_id"), {"schema": SCHEMA})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    thread_id: Mapped[int] = mapped_column(ForeignKey(f"{SCHEMA}.support_threads.id", ondelete="CASCADE"))
+    proposal_id: Mapped[int | None] = mapped_column(ForeignKey(f"{SCHEMA}.support_proposals.id", ondelete="SET NULL"))
+    decision: Mapped[str] = mapped_column(String(20))
+    note: Mapped[str | None] = mapped_column(Text)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    thread: Mapped[SupportThread] = relationship(back_populates="reviews")
+    user: Mapped[User | None] = relationship(foreign_keys=[user_id])
+
+
+class AiCall(Base):
+    """Every call to Claude: tokens and cost, for the monthly budget (app/support/ai.py)."""
+    __tablename__ = "support_ai_calls"
+    __table_args__ = (Index("ix_support_ai_calls_at", "at"), {"schema": SCHEMA})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    model: Mapped[str] = mapped_column(String(60))
+    thread_id: Mapped[int | None] = mapped_column(ForeignKey(f"{SCHEMA}.support_threads.id", ondelete="SET NULL"))
+    ok: Mapped[bool] = mapped_column(Boolean, default=True)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_read_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_write_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[Decimal] = mapped_column(Numeric(10, 5), default=0)
+    error: Mapped[str | None] = mapped_column(String(200))

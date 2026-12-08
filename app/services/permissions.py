@@ -102,6 +102,7 @@ CATALOGUE: tuple[Permission, ...] = (
     _p("hr.delete", "HR", "S", "Permanently delete a leaver after the payroll retention period"),
     _p("support.view", "Support", "MAS", "See Support: each channel's customer support and Carrier claims", changes=False),
     _p("support.claims", "Support", "MAS", "Add and edit carrier claims, change their status and add notes"),
+    _p("support.review", "Support", "MAS", "Review the assistant's suggestions (mark done or reject) and check eBay now"),
     _p("access.view", "Users & access", "RHMAS", "See Access Management → Roles & permissions", changes=False),
     _p("access.edit_roles", "Users & access", "S", "Change which permissions each role has (Roles & permissions), and reset them"),
     _p("users.manage", "Users & access", "AS", "Invite, rename, change the role of, disable and delete users (not super admins)"),
