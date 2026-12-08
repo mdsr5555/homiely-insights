@@ -248,7 +248,7 @@ docker compose exec web python -m scripts.ebay_privacy_check
 ```
 
 Expected: the checklist (ORDERS, SHIPMENTS, PRODUCT COST, each with a link); `No eBay buyer
-details stored.`; the tests end with **`0 failed`**. **STOP if** a test fails or buyer details are found.
+details stored.`; the tests run in 6 parts (each `Part N of 6: passed`) and end with **`RESULT: all 6 parts passed (0 failed).`**. **STOP if** a test fails or buyer details are found.
 
 ---
 

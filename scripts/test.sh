@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # Run the test suite in an environment's folder, with a live progress bar:
 #
-#   scripts/test.sh dev                      everything
-#   scripts/test.sh dev tests/test_orders.py anything after the environment goes to pytest
+#   scripts/test.sh dev                      everything, in 6 parts (one container each, in turn)
+#   scripts/test.sh dev tests/test_orders.py anything after the environment goes to pytest (one run)
+#
+# Everything runs in parts because dev's containers have a hard memory cap (docker-compose.dev.yml,
+# so dev can never starve production): the whole suite in one process outgrew it and the kernel
+# stopped it (exit 137). Each part is a sixth of the tests, as in GitHub's CI (TEST_SHARD).
 #   scripts/test.sh dev | tail -30           works too: the bar still shows on your screen
 #
 #   ██████████████████░░░░░░░░░░░░  57%  228/400  tests/test_orders.py   (0 failed)
@@ -59,8 +63,48 @@ show_progress() {
 log "Building $ENV's web image from $(git -C "$APP_DIR" log -1 --format='%h %s')"
 compose_in "$APP_DIR" build web
 
-log "Running the tests"
-status=0
-compose_in "$APP_DIR" run --rm --no-deps -T -e PYTHONUNBUFFERED=1 -e TEST_PROGRESS=1 -e TEST_PROGRESS_STREAM=1 web \
-	pytest -q -p no:warnings -p no:cacheprovider -o console_output_style=classic "$@" 2>&1 | show_progress || status=$?
-exit "$status"
+# One pytest run in a throwaway container: its exit code (pipefail: pytest's, not the filter's).
+# $1: the TEST_SHARD part ("" for all); the rest goes to pytest.
+run_tests() {
+	local shard=$1 status=0
+	shift
+	compose_in "$APP_DIR" run --rm --no-deps -T -e PYTHONUNBUFFERED=1 -e TEST_PROGRESS=1 -e TEST_PROGRESS_STREAM=1 \
+		-e "TEST_SHARD=$shard" web \
+		pytest -q -p no:warnings -p no:cacheprovider -o console_output_style=classic "$@" 2>&1 | show_progress || status=$?
+	return "$status"
+}
+
+why() {
+	case $1 in
+		0) echo "passed" ;;
+		1) echo "FAILED (a test failed: named above)" ;;
+		130) echo "stopped (Ctrl+C)" ;;
+		137) echo "STOPPED: out of memory (exit 137)" ;;
+		*) echo "FAILED (exit $1)" ;;
+	esac
+}
+
+if [[ $# -gt 0 ]]; then
+	log "Running the tests"
+	status=0
+	run_tests "" "$@" || status=$?
+	log "Tests: $(why "$status")"
+	exit "$status"
+fi
+
+PARTS=6
+worst=0
+for part in $(seq 1 "$PARTS"); do
+	log "Running the tests: part $part of $PARTS"
+	status=0
+	run_tests "$part/$PARTS" || status=$?
+	log "Part $part of $PARTS: $(why "$status")"
+	[[ $status == 130 ]] && exit 130
+	[[ $status == 0 ]] || worst=$status
+done
+if [[ $worst == 0 ]]; then
+	log "RESULT: all $PARTS parts passed (0 failed)."
+else
+	log "RESULT: NOT ALL PASSED (see the parts above)."
+fi
+exit "$worst"
