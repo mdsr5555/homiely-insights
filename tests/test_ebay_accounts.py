@@ -90,7 +90,8 @@ def test_combining_moves_links_and_orders_and_loses_nothing(db, configured, logg
     # The replaced connection is kept but not shown, synced or counted.
     assert db.scalar(select(func.count()).select_from(EbayListing).where(EbayListing.account_id == old.id)) == 2
     page = logged_in.get("/ebay?linked=&status=").text
-    assert page.count(f">{ITEM}<") <= 1 and "Replaced (combined into another connection" in page
+    assert page.count(f">{ITEM}<") <= 1
+    assert "Replaced (combined into another connection" in logged_in.get("/accounts/ebay").text
     assert ebay.unlinked(db, datetime.now(UTC).date())["listings"] == 0
     with pytest.raises(ebay_accounts.SameSellerError, match="already replaced"):
         ebay_accounts.merge(db, old.id, new.id)

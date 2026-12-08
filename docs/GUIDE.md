@@ -229,8 +229,9 @@ The worker runs these jobs by itself:
 | **sync_fee_estimates** | Every day at 07:40 | Product Fees API estimates for SKUs sold in the last 14 days, for orders not posted yet. |
 | **sync_usd_rates** | Every day at 16:30, and when the worker starts, in every environment | The ECB's USD → GBP rates from the first shipment's date on (only the missing ones), for Products → Product cost's "≈ £" and landed costs in Profit & Loss. |
 
-Each run is recorded and shown in **Settings → Amazon sync** (success or failure, and how
-many rows).
+Each run is recorded and shown in **Connected accounts → Amazon** (account menu): each sync's
+schedule, last run and last success, a **Sync now** button, and the history (success or failure,
+who asked, how long, how many rows).
 
 **Privacy:** the orders report from Amazon contains some buyer details (for example, the
 delivery town). The app never reads or stores those. It keeps only SKU-level numbers:
@@ -788,6 +789,27 @@ supplier in their colour; tap one, or use the **Tags** filter, to see suppliers 
 ticked tags (both types). **Sort** by name (A–Z) or most recently added. Tag changes are
 recorded in the supplier's activity, shown at the bottom of its form.
 
+### Connected accounts (account menu; super admins)
+
+Every outside account the app works with, in one place, one tab each:
+
+- **eBay:** the connection (store, marketplace, the permissions eBay granted), **Reconnect** and
+  **Disconnect**, the account label, the developer set-up, the Sync buttons (listings, sales,
+  fees, ads, returns), **Check API limits** and the history.
+- **Amazon:** **Seller Central** (set up on the server: stock, sales, listings, returns, money,
+  inbound shipments, fee estimates), each sync with its schedule, last run, last success and
+  **Sync now**, and their history; then **Amazon Ads**: Connect / Disconnect, the UK and France
+  profiles, Sync now and its history.
+- **Support AI:** the assistant's key and model, this month's spend against the cap, the eBay
+  case checks (Check now stays in Support → eBay) and the eBay deletion endpoint.
+- **Other:** what the server's settings say (never a secret: only whether it's set), the
+  background jobs every copy runs, today's exchange rate, and **Backups**.
+
+**Sync now**, in every copy: one sync at a time (Amazon or eBay, manual or scheduled), and the
+same sync at most once every 10 minutes (`MANUAL_SYNC_MIN_MINUTES`), so a sync in between can't
+push production past Amazon's or eBay's limits. Products → eBay products and Reports → Amazon →
+Advertising only say whether the account is connected, with a link here.
+
 ### Tags (account menu; inventory managers, admins and super admins)
 
 Your initials (top right) → **Tags**: every tag in one list, in its colour, with how many
@@ -969,7 +991,8 @@ reverse-charged.
   says how many are being made. A report made in the last 12 hours isn't asked for again; one not
   made within 6 hours fails and is asked for by the next sync. A period counts for Profit & Loss
   once all its Sponsored Products parts are in. Amazon restates recent days, so each day is replaced, never added twice.
-  Dev only syncs with **Sync Amazon Ads now** on the tab.
+  **Sync Amazon Ads now** (Connected accounts → Amazon) asks in between, in any copy; dev only
+  syncs that way.
 - **Who:** super admins connect, choose the profiles, sync and disconnect (permission
   `amazon_ads.manage`). Admins see the figures.
 - **Security:** the authorisation (refresh token) is kept encrypted with `AMAZON_ADS_TOKEN_KEY`.
@@ -985,12 +1008,13 @@ reverse-charged.
    `docker compose run --rm --no-deps web python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
 3. Add these lines to that environment's `.env`, then deploy (or `docker compose up -d`):
    `AMAZON_ADS_CLIENT_ID=…`, `AMAZON_ADS_CLIENT_SECRET=…` and `AMAZON_ADS_TOKEN_KEY=…`.
-4. As a super admin, open Reports → Amazon reports → Advertising and click **Connect Amazon Ads**.
-   Sign in with the Amazon account that runs the ads and allow access. You come back to the tab.
+4. As a super admin, open **Connected accounts → Amazon** (account menu) and click **Connect
+   Amazon Ads**. Sign in with the Amazon account that runs the ads and allow access. You come back
+   to Connected accounts.
 5. Check the **Profile for Amazon UK** and **Profile for Amazon France** (each country's seller
    profile is chosen automatically when there's only one), then **Save profiles**.
-6. Wait for the 09:20 sync (production), or click **Sync Amazon Ads now** (dev). Each report
-   takes Amazon a few minutes to prepare.
+6. Wait for the 09:20 sync (production), or click **Sync Amazon Ads now**. Each report takes
+   Amazon a few minutes to prepare. The figures are on Reports → Amazon reports → Advertising.
 
 **Checked against our own money** (the reconcile script on dev, 7 Dec 2026, settlements of
 October and November 2026):
@@ -1588,7 +1612,7 @@ The full list (the same as Access Management → Roles & permissions):
 | **Settings & backups** | | | | | |
 | Open Settings: logo and Amazon sync status | – | – | – | – | ✓ |
 | Edit the Company profile (the buyer on agreements, VAT for reports) | – | – | – | – | ✓ |
-| See Settings → Backups | – | – | – | – | ✓ |
+| See Connected accounts → Other → Backups | – | – | – | – | ✓ |
 
 Safety rules: nobody can change their own role (so you can't demote yourself), disable or
 delete themselves, and there is always at least one active super admin. Super admins can
@@ -1821,7 +1845,7 @@ running app isn't touched. GitHub also runs them on every push (section 8).
 | Returns (UK and FR, last 45 days) | `docker compose exec worker python -m worker.jobs sync_returns` |
 | **Once:** the last 12 months of returns (about an hour) | `docker compose exec worker python -m worker.jobs backfill_returns` |
 
-Each one prints what it did, and the result also shows in Settings → Amazon sync.
+Each one prints what it did, and the result also shows in Connected accounts → Amazon.
 
 **In dev** the timetable is off (dev has the same Amazon keys, but only syncs when asked).
 For one sync of everything (listings, stock, sales, returns), in `/opt/homiely-dev`:
@@ -1848,7 +1872,7 @@ The first line starts it in the background, so it keeps going even if you close 
 (the `5` is the number of years; `1` loads just a year). The second shows its progress; press
 **Ctrl+C** to stop watching (the backfill carries on). Near the end it prints **"Sales history
 now starts on <date>"**: that's how far back Amazon's data actually reached. The same date is
-shown in Settings → Amazon sync. It's safe to run again: it replaces the days it covers.
+shown in Connected accounts → Amazon. It's safe to run again: it replaces the days it covers.
 
 ### Load Amazon money history (Profit & Loss backfill)
 
@@ -1973,7 +1997,7 @@ replaced too: save it first if it has changes of its own (or add `--discard-dev-
 
 ### When the Amazon sync fails
 
-1. Look at **Settings → Amazon sync**. The error message is shown under the failed run.
+1. Look at **Connected accounts → Amazon**. The error message is shown under the failed run.
 2. For more detail: `docker compose logs --tail=200 worker`
 3. Common causes:
 
@@ -2006,7 +2030,7 @@ replaced too: save it first if it has changes of its own (or add `--discard-dev-
    docker compose up -d
    docker compose exec worker python -m worker.jobs sync_inventory
    ```
-5. Check Settings → Amazon sync shows **success**.
+5. Check Connected accounts → Amazon shows **Done**.
 
 ### eBay reports (Reports → eBay reports)
 
@@ -2146,7 +2170,7 @@ anything about the buyer (the eBay privacy checks cover these tables too). It ne
 it Products → eBay products says "Missing permission: sell.finances", only fees (and, without
 sell.marketing, ads) stop, sales and listings carry on, and the report uses the fee % until then.
 The connection lists the **permissions granted** (asked of eBay one by one, since eBay's token
-doesn't list them). To reconnect: Products → eBay products → **Reconnect** (the same seller), sign
+doesn't list them). To reconnect: Connected accounts → eBay → **Reconnect** (the same seller), sign
 in to eBay again and accept the permissions on eBay's consent page. Only a refresh token eBay
 refuses (expired or revoked) shows "Reconnect Required".
 
@@ -2357,7 +2381,7 @@ Each release gets a version number like **v0.4.0**, recorded as a git **tag** an
    commit itself (GitHub → **Actions**, a few minutes). The production deploy refuses until
    they're green.
 6. **Production deploy**: `/opt/homiely-insights/scripts/deploy.sh prod v0.4.0` (runbook,
-   "Deploy an update"). Afterwards Settings → Backups shows the backup it took first.
+   "Deploy an update"). Afterwards Connected accounts → Other → Backups shows the backup it took first.
 
 If the production deploy fails, the script puts the previous version back by itself and
 prints the restore command, in case the database change needs undoing too (section 10).
@@ -2437,9 +2461,9 @@ server's memory.
 | Looks | normal | an orange **DEV** banner on every page, "[DEV]" in the tab title |
 | Memory | no limit | capped (database 256 MB, website 384 MB, worker 320 MB, no swap), so dev can never starve production; if the server runs short, dev is stopped first |
 
-**Dev shares production's keysets, so it syncs only by hand.** Settings → Amazon sync has
-**Sync** buttons for Amazon inventory, sales, listings, returns and finances; Products → eBay has
-**Sync Listings** and **Sync Sales**. A sync can't start while another (manual or scheduled,
+**Dev shares production's keysets, so it syncs only by hand.** Connected accounts → Amazon has a
+**Sync now** button for each Amazon sync; Connected accounts → eBay has **Sync Listings**, **Sync
+Sales** and the rest. Production has the same buttons, for a sync in between its schedule. A sync can't start while another (manual or scheduled,
 Amazon or eBay) is queued or running, and each kind runs at most once every 10 minutes
 (`MANUAL_SYNC_MIN_MINUTES`), so a slip can't flood eBay's or Amazon's limits, which dev and
 production share. Each sync shows its progress (the page refreshes while it runs), its result,
@@ -2491,7 +2515,7 @@ anything into production.
 **How long**: the newest backup of each of the last **14 days** and of each of the last
 **8 weeks** (about 20 backups), on the server and in Google Drive alike.
 
-**Is it working?** **Settings → Backups** (super admins) shows the last backup's time and
+**Is it working?** **Connected accounts → Other → Backups** (super admins) shows the last backup's time and
 size, whether its Google Drive copy worked, and the newest backups on the server; it turns
 red if the last backup is more than a day old or the last attempt failed. If a backup or
 its upload fails, every super admin is **emailed**. The log is
@@ -2694,7 +2718,7 @@ crontab -l
 /opt/homiely-insights/scripts/backup.sh prod
 ```
 
-Then check **Settings → Backups** shows that backup and "Uploaded to Google Drive".
+Then check **Connected accounts → Other → Backups** shows that backup and "Uploaded to Google Drive".
 
 **8. Dev back on the dev branch:** `/opt/homiely-dev/scripts/deploy.sh dev`
 

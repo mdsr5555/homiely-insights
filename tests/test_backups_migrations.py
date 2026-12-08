@@ -59,14 +59,15 @@ def test_backup_status_shows_a_failed_attempt(tmp_path):
     assert result.failed and result.last["offsite"] == "failed"
 
 
-def test_settings_backups_for_super_admins_only(logged_in, as_admin):
+def test_backups_on_connected_accounts_for_super_admins_only(logged_in, as_admin):
     folder = Path(os.environ["BACKUP_DIR"])
     write_backups(folder, datetime.now(UTC) - timedelta(hours=2), offsite="failed")
     try:
-        html = logged_in.get("/settings").text
+        html = logged_in.get("/accounts/other").text
         assert 'id="backups"' in html and "Upload failed" in html and "quota exceeded" in html
         assert "3.0 KB" in html and "2026-10-07_023001" in html
-        assert 'id="backups"' not in as_admin.get("/settings").text
+        assert 'id="backups"' not in logged_in.get("/settings").text  # moved (old #backups links are sent on)
+        assert as_admin.get("/accounts/other").status_code == 403
     finally:
         for child in folder.iterdir():
             shutil.rmtree(child) if child.is_dir() else child.unlink()

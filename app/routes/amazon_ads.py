@@ -1,6 +1,6 @@
 """Amazon Ads: connect (Login with Amazon, back to /amazon-ads/callback), choose the UK and FR
-profiles, disconnect, and sync now (dev). Super admins (amazon_ads.manage); everything is shown on
-Reports → Amazon reports → Advertising."""
+profiles, disconnect, and Sync now. Super admins (amazon_ads.manage); managed on Connected
+accounts → Amazon, the figures on Reports → Amazon reports → Advertising."""
 import secrets
 from datetime import UTC, datetime, timedelta
 
@@ -16,7 +16,7 @@ from app.templating import flash
 
 router = APIRouter(prefix="/amazon-ads")
 manage = require("amazon_ads.manage")
-BACK = "/reports/amazon/advertising"
+BACK = "/accounts/amazon#ads"
 
 
 @router.post("/connect")
@@ -37,7 +37,7 @@ def callback(request: Request, code: str = "", state: str = "", error: str = "",
     expected = request.session.pop("amazon_ads_oauth", None)
     if not expected or expected["user"] != user.id or expected["expires"] < datetime.now(UTC).timestamp() \
             or not secrets.compare_digest(state, expected["state"]):
-        raise HTTPException(400, "The Amazon Ads authorisation expired or isn't this one: start again from Advertising.")
+        raise HTTPException(400, "The Amazon Ads authorisation expired or isn't this one: start again from Connected accounts.")
     if error or not code:
         flash(request, "Amazon Ads wasn't connected (cancelled on Amazon).", "error")
         return RedirectResponse(BACK, 303)
@@ -49,7 +49,7 @@ def callback(request: Request, code: str = "", state: str = "", error: str = "",
         flash(request, f"Amazon Ads wasn't connected: {exc}", "error")
         return RedirectResponse(BACK, 303)
     pnl.clear_cache()
-    flash(request, "Amazon Ads connected. Check the UK and France profiles below; the reports load on the next sync.")
+    flash(request, "Amazon Ads connected. Check the UK and France profiles; the reports load on the next sync.")
     return RedirectResponse(BACK, 303)
 
 

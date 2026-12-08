@@ -106,7 +106,7 @@ def test_changed_keyset_blocks_queue_and_api_without_erasing_history(db,configur
     a.developer_key_hash=ebay.key_hash(configured);db.commit()
     monkeypatch.setattr(configured,'ebay_client_id',SecretStr('new-client'))
     assert logged_in.post(f'/ebay/{a.id}/sync',data=dict(kind='sales')).status_code==400
-    assert 'Reconnect Required' in logged_in.get('/ebay').text
+    assert 'Reconnect Required' in logged_in.get('/accounts/ebay').text
     with pytest.raises(ebay.EbayError,match='keyset changed'):ebay.Client(db,a)
     assert v.mapping.product_id==p.id and a.tokens
 

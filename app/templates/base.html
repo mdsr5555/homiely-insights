@@ -138,6 +138,13 @@
               Settings
             </a>
             {% endif %}
+            {% if can(me, 'settings.manage') %}
+            <a href="/accounts" {{ 'aria-current=page' if path.startswith('/accounts') }}
+               class="flex items-center gap-2 px-2 py-2.5 rounded-lg hover:bg-slate-100 {{ 'bg-emerald-50 text-emerald-800 font-medium' if path.startswith('/accounts') }}" data-menu-accounts>
+              <svg viewBox="0 0 24 24" class="w-4 h-4 shrink-0 text-slate-500" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+              Connected accounts
+            </a>
+            {% endif %}
             {% if can(me, 'access.view') %}
             <a href="/access" {{ 'aria-current=page' if path.startswith('/access') }}
                class="flex items-center gap-2 px-2 py-2.5 rounded-lg hover:bg-slate-100 {{ 'bg-emerald-50 text-emerald-800 font-medium' if path.startswith('/access') }}">

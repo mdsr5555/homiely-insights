@@ -95,11 +95,11 @@ def test_sale_after_sku_correction_keeps_identity_and_metadata(db,configured):
 
 def test_buttons_label_and_review_tab(logged_in,db,configured):
     a=account(db)
-    page=logged_in.get('/ebay').text
+    page=logged_in.get('/accounts/ebay').text
     assert 'Sync Listings' in page and 'Import Full Available History' not in page
     assert 'seller identity not provided' not in page
     assert logged_in.post(f'/ebay/{a.id}/label',data={'display_name':'Homiely Store'},follow_redirects=False).status_code==303
-    assert 'Administrator label (not verified by eBay)' in logged_in.get('/ebay').text
+    assert 'Administrator label (not verified by eBay)' in logged_in.get('/accounts/ebay').text
     old=logged_in.get('/catalogue/reconcile',follow_redirects=False)
     assert old.status_code==303 and 'view=review' in old.headers['location']
     page=logged_in.get('/catalogue?view=review').text

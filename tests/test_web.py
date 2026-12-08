@@ -449,9 +449,9 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 200
 WEBP = b"RIFF\x00\x00\x00\x00WEBPVP8 " + b"\x00" * 200
 
 
-def test_settings_has_logo_and_sync_but_no_users_or_forecast_form(logged_in, db):
-    html = logged_in.get("/settings").text
-    assert "Logo" in html and "Amazon sync" in html and 'action="/access/users/invite"' not in html
+def test_settings_has_logo_but_no_sync_users_or_forecast_form(logged_in, db):
+    html = logged_in.get("/settings").text  # the syncs are on Connected accounts now
+    assert "Logo" in html and 'data-job=' not in html and 'action="/access/users/invite"' not in html
     assert 'name="lead_time_days"' not in html and "Forecast settings" not in html
 
 

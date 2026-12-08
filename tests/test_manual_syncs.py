@@ -1,6 +1,6 @@
-"""Dev syncs by hand only: no scheduled Amazon or eBay syncs on dev whatever the flags; the Sync
-buttons run one at a time (a lock), each at most once every 10 minutes, and record the result and
-the API calls used."""
+"""Dev syncs by hand only: no scheduled Amazon or eBay syncs on dev whatever the flags. The Sync now
+buttons (Connected accounts; production too since v0.10.0) run one at a time (a lock), each at most
+once every 10 minutes, and record the result and the API calls used."""
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -56,14 +56,15 @@ def test_production_keeps_its_schedules(monkeypatch):
 
 
 def test_one_sync_at_a_time_and_double_clicks_queue_once(on_dev, logged_in, db):
-    first = logged_in.post("/settings/manual-syncs/sync_sales", follow_redirects=True)
-    assert "Amazon sales sync queued" in first.text
-    again = logged_in.post("/settings/manual-syncs/sync_sales", follow_redirects=True)  # a double click
-    other = logged_in.post("/settings/manual-syncs/sync_inventory", follow_redirects=True)
+    first = logged_in.post("/accounts/sync/sync_sales", follow_redirects=True)
+    assert "Amazon sales: sync queued" in first.text
+    again = logged_in.post("/accounts/sync/sync_sales", follow_redirects=True)  # a double click
+    other = logged_in.post("/accounts/sync/sync_inventory", follow_redirects=True)
     assert "One sync at a time" in again.text and "One sync at a time" in other.text
     assert db.scalar(select(func.count()).select_from(ManualSync)) == 1
-    page = logged_in.get("/settings").text
-    assert "data-active" in page and "location.reload" in page  # progress: refreshes while it runs
+    page = logged_in.get("/accounts/amazon").text
+    assert "data-busy" in page and "location.reload" in page  # progress: refreshes while it runs
+    assert page.count("<button disabled") >= page.count("data-sync-now=") > 0  # every Sync now waits
 
 
 def test_rate_limit_each_sync_once_every_ten_minutes(on_dev, db):
@@ -106,7 +107,7 @@ def test_ebay_sync_buttons_follow_the_same_rules(on_dev, logged_in, db, configur
     db.commit()
     form = {"kind": "sales", "form_token": "t1"}
     assert "eBay sync queued" in logged_in.post(f"/ebay/{a.id}/sync", data=form, follow_redirects=True).text
-    blocked = logged_in.post("/settings/manual-syncs/sync_sales", follow_redirects=True).text
+    blocked = logged_in.post("/accounts/sync/sync_sales", follow_redirects=True).text
     assert "eBay sales is queued" in blocked  # one at a time, Amazon or eBay
     run = db.scalar(select(EbaySyncRun))
     run.status = "success"
@@ -116,24 +117,28 @@ def test_ebay_sync_buttons_follow_the_same_rules(on_dev, logged_in, db, configur
     assert db.scalar(select(func.count()).select_from(EbaySyncRun)) == 1
 
 
-def test_manual_amazon_syncs_are_for_copies_without_schedules(monkeypatch, logged_in, db):
+def test_production_has_sync_now_too_with_the_same_rules(monkeypatch, logged_in, db):
     settings = get_settings()
     monkeypatch.setattr(settings, "app_env", "prod")
     monkeypatch.setattr(settings, "sync_enabled", None)
-    response = logged_in.post("/settings/manual-syncs/sync_sales", follow_redirects=True)
-    assert "on its schedule" in response.text and db.scalar(select(func.count()).select_from(ManualSync)) == 0
-    assert 'action="/settings/manual-syncs/' not in logged_in.get("/settings").text
+    assert settings.syncs_scheduled
+    page = logged_in.get("/accounts/amazon").text
+    assert 'action="/accounts/sync/sync_sales"' in page and "Every 3 hours" in page  # the schedule, and Sync now
+    response = logged_in.post("/accounts/sync/sync_sales", follow_redirects=True)
+    assert "sync queued" in response.text and db.scalar(select(func.count()).select_from(ManualSync)) == 1
+    assert "One sync at a time" in logged_in.post("/accounts/sync/sync_inventory", follow_redirects=True).text
 
 
-def test_dev_can_sync_amazon_shipments_and_settlements_with_a_button(logged_in, db, monkeypatch):
-    from app.config import get_settings
+def test_amazon_shipments_sync_is_on_connected_accounts(logged_in, db, monkeypatch):
     from app.services import manual_sync
     from worker import manual_jobs
     assert {"sync_amazon_shipments", "sync_settlements"} <= set(manual_sync.AMAZON_JOBS) <= set(manual_jobs._jobs())
-    assert "Sync Amazon shipments now" not in logged_in.get("/shipments/amazon").text  # production: on its schedule
-    monkeypatch.setattr(get_settings(), "app_env", "dev")
     page = logged_in.get("/shipments/amazon").text
-    assert 'action="/settings/manual-syncs/sync_amazon_shipments"' in page and "only syncs when asked" in page
+    assert "manual-syncs" not in page and 'href="/accounts/amazon"' in page
+    assert 'action="/accounts/sync/sync_amazon_shipments"' in logged_in.get("/accounts/amazon").text
+    # An old form posting to Settings lands on Connected accounts, queueing nothing.
+    old = logged_in.post("/settings/manual-syncs/sync_sales", follow_redirects=False)
+    assert old.headers["location"] == "/accounts/amazon" and db.scalar(select(func.count()).select_from(ManualSync)) == 0
 
 
 def test_a_sync_cut_off_by_a_restart_is_failed_when_the_worker_starts(db):

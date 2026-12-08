@@ -100,7 +100,7 @@ def test_dev_banner_on_every_page(as_env, logged_in):
         html = logged_in.get(page).text
         assert 'id="env-banner"' in html and "DEV" in html and "tester@homiely.com" in html, page
         assert "<title>[DEV] " in html, page
-    assert "Scheduled syncs are off in this copy" in logged_in.get("/settings").text
+    assert "Scheduled syncs are off in this copy" in logged_in.get("/accounts/amazon").text
 
 
 class FakeScheduler:

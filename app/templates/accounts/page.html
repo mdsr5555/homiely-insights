@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% from "_macros.html" import info %}
+{% block title %}Connected accounts · Homiely Insights{% endblock %}
+{% block content %}
+<div class="flex items-center gap-1 mb-1"><h1 class="text-2xl font-semibold">Connected accounts</h1>{% call info("About connected accounts", align="left") %}Every outside account the app works with, how it's connected, its syncs and their history. Sync now: one sync at a time, and the same sync at most once every {{ minutes }} minutes, so the scheduled syncs keep within Amazon's and eBay's limits.{% endcall %}</div>
+<p class="text-sm text-slate-500 mb-4">Connections, syncs and their history, in one place.</p>
+<nav class="flex flex-wrap gap-1 border-b border-slate-200 mb-4" aria-label="Accounts">
+  {% for key, name in tabs.items() %}
+  <a href="/accounts/{{ key }}" {{ 'aria-current=page' if key == tab }} class="px-3 py-2 text-sm -mb-px border-b-2 {{ 'border-emerald-600 text-emerald-800 font-medium' if key == tab else 'border-transparent text-slate-600 hover:text-slate-900' }}">{{ name }}</a>
+  {% endfor %}
+</nav>
+{% if busy %}<p class="mb-4 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-900" data-busy><strong class="font-medium">Now:</strong> {{ busy }}. Sync now waits until it has finished; this page refreshes every 15 seconds.</p><script>setTimeout(() => location.reload(), 15000);</script>{% endif %}
+{% include "accounts/_" ~ tab ~ "_tab.html" %}
+{% endblock %}

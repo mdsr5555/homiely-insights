@@ -1,0 +1,24 @@
+{# Connected accounts: a table of syncs (connected.JobRow): what it is, when it runs, its last run
+   and last success, and Sync now (one at a time, each at most every few minutes). #}
+{% macro jobs_table(rows, busy, sync=True) %}
+<div class="overflow-x-auto">
+<table class="w-full text-sm" data-jobs>
+  <thead><tr class="text-left text-xs text-slate-500 border-b border-slate-100">
+    <th class="font-normal py-2 pr-3">Sync</th><th class="font-normal py-2 pr-3">Schedule</th>
+    <th class="font-normal py-2 pr-3">Last run</th><th class="font-normal py-2 pr-3">Last success</th>{% if sync %}<th class="py-2"></th>{% endif %}
+  </tr></thead>
+  <tbody class="divide-y divide-slate-100">
+  {% for r in rows %}
+  <tr data-job="{{ r.job }}">
+    <td class="py-2 pr-3 font-medium">{{ r.label }}</td>
+    <td class="py-2 pr-3 text-xs text-slate-600">{{ r.schedule }}</td>
+    <td class="py-2 pr-3 text-xs whitespace-nowrap">{% if r.last %}<span class="{{ {'success': 'text-emerald-700', 'failed': 'text-red-700'}.get(r.last.status, 'text-amber-700') }}">{{ {'success': 'Done', 'failed': 'Failed', 'running': 'Running'}.get(r.last.status, r.last.status) }}</span> · {{ r.last.started_at|localtime }}{% if r.last.status == 'failed' and r.last.error %}<span class="block text-red-700 whitespace-normal break-words max-w-xs">{{ r.last.error }}</span>{% endif %}{% else %}<span class="text-slate-400">Never</span>{% endif %}</td>
+    <td class="py-2 pr-3 text-xs whitespace-nowrap">{% if r.last_success %}{{ (r.last_success.finished_at or r.last_success.started_at)|localtime }}{% if r.last_success.rows is not none %} · {{ r.last_success.rows|num }} row{{ '' if r.last_success.rows == 1 else 's' }}{% endif %}{% else %}<span class="text-slate-400">–</span>{% endif %}</td>
+    {% if sync %}<td class="py-2 text-right">{% if r.button %}<form method="post" action="/accounts/sync/{{ r.job }}" onsubmit="this.querySelector('button').disabled = true">
+      <button {{ 'disabled' if busy or r.wait }} class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap" title="{{ ('Again in ' ~ r.wait ~ ' min') if r.wait else (busy if busy else '') }}" data-sync-now="{{ r.job }}">Sync now{% if r.wait %} <span class="text-slate-500">({{ r.wait }} min)</span>{% endif %}</button></form>{% endif %}</td>{% endif %}
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endmacro %}

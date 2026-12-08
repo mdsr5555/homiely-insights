@@ -94,11 +94,14 @@ def test_not_set_up_then_not_connected(logged_in, db, monkeypatch):
     for name in ("amazon_ads_client_id", "amazon_ads_client_secret", "amazon_ads_token_key"):  # blank even where the server's .env has keys
         monkeypatch.setattr(settings, name, SecretStr(""))
     page = logged_in.get("/reports/amazon/advertising").text
-    assert 'data-ads-state="not-configured"' in page and "Not connected" in page and "Coming soon" not in page
+    assert 'data-ads-state="not-configured"' in page and "not connected" in page and "Coming soon" not in page
+    assert 'data-ads-state="not-configured"' in logged_in.get("/accounts/amazon").text
     monkeypatch.setattr(settings, "amazon_ads_client_id", SecretStr("x"))
     monkeypatch.setattr(settings, "amazon_ads_client_secret", SecretStr("y"))
     monkeypatch.setattr(settings, "amazon_ads_token_key", SecretStr(KEY))
-    page = logged_in.get("/reports/amazon/advertising").text
+    page = logged_in.get("/reports/amazon/advertising").text  # the figures' page: no Connect button, a link
+    assert 'data-ads-state="not-connected"' in page and "Connect Amazon Ads" not in page and 'href="/accounts/amazon#ads"' in page
+    page = logged_in.get("/accounts/amazon").text
     assert 'data-ads-state="not-connected"' in page and "Connect Amazon Ads" in page
 
 
@@ -128,18 +131,18 @@ def test_connect_goes_to_amazon_and_back_to_the_exact_callback(logged_in, as_adm
                                                             "expires": 9e12})
     monkeypatch.setattr(amazon_ads.requests, "Session", lambda: fake)
     back = logged_in.get(f"/amazon-ads/callback?code=the-code&state={query['state'][0]}", follow_redirects=False)
-    assert back.status_code == 303 and back.headers["location"] == "/reports/amazon/advertising"
+    assert back.status_code == 303 and back.headers["location"] == "/accounts/amazon#ads"
     conn = db.scalar(select(AmazonAdsConnection))
     assert conn.status == "connected" and "secret-refresh" not in conn.tokens  # encrypted
     assert amazon_ads.unseal(conn.tokens)["refresh_token"] == "Atzr|secret-refresh"
     chosen = {p.marketplace: p.profile_id for p in db.scalars(select(AmazonAdsProfile)) if p.selected}
     assert chosen == {"UK": 111, "FR": 222}  # the one seller profile of each, chosen; Germany not
-    page = logged_in.get("/reports/amazon/advertising").text
+    page = logged_in.get("/accounts/amazon").text
     assert 'data-ads-state="connected"' in page and "data-ads-profiles" in page
-    assert "Sync Amazon Ads now" not in page  # production syncs daily on its own
-    monkeypatch.setattr(get_settings(), "app_env", "dev")
-    assert "Sync Amazon Ads now" in logged_in.get("/reports/amazon/advertising").text  # dev: the button only
+    assert "Sync Amazon Ads now" in page and "Daily 09:20" in page  # production: its schedule, and Sync now too
     assert "secret-refresh" not in page and "Atza|access" not in page
+    figures = logged_in.get("/reports/amazon/advertising").text
+    assert 'data-ads-state="connected"' in figures and "data-ads-profiles" not in figures and "Sync Amazon Ads now" not in figures
     # The same state can't be used twice.
     assert logged_in.get(f"/amazon-ads/callback?code=the-code&state={query['state'][0]}").status_code == 400
 

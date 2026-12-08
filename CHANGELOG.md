@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Connected accounts** (account menu, super admins): every outside account in one place, a tab
+  each. **eBay**: the connection, Reconnect / Disconnect, label, Sync buttons, API limits, history.
+  **Amazon**: Seller Central's syncs (schedule, last run, last success, **Sync now**) and their
+  history, then Amazon Ads (Connect, profiles, Sync now, history). **Support AI**: key, model, this
+  month's spend against the cap, the case checks, the eBay deletion endpoint. **Other**: the
+  server's settings (never a secret), the background jobs, today's exchange rate, and Backups.
+  Products → eBay products and Reports → Amazon → Advertising now just say whether it's connected,
+  with a link; Settings loses Backups and Amazon sync (old links go to the new place), and
+  Shipments → Amazon shipments its sync button.
+- **Sync now on production too:** the Amazon syncs can be asked for in between the schedule, with
+  the same rules as dev (one at a time, each at most every 10 minutes; the worker runs them on the
+  scheduled jobs' single thread, so they never overlap).
+
 - **The address is now insights.homiely.com** (dev: dev.insights.homiely.com), switched on the
   server on 8 December 2026 (docs/RENAME-insights.md). The old addresses were retired, not
   redirected (the owner's choice), so old links to inventory.homiely.com no longer work.
