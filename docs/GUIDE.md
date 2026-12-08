@@ -963,7 +963,7 @@ Brands and Display are account-level ads. Including VAT adds UK VAT to UK ads; F
 reverse-charged.
 
 - **Syncs:** production asks Amazon for the last 14 days every day at 09:20 (the first time,
-  the last 60 days). Amazon restates recent days, so each day is replaced, never added twice.
+  the last 90 days, asked for in parts of 31 days; on dev 21 days). Amazon restates recent days, so each day is replaced, never added twice.
   Dev only syncs with **Sync Amazon Ads now** on the tab.
 - **Who:** super admins connect, choose the profiles, sync and disconnect (permission
   `amazon_ads.manage`). Admins see the figures.
