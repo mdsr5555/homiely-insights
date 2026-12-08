@@ -749,7 +749,8 @@ def shipment_notifications() -> bool:
 
 def _sync_amazon_ads() -> int:
     """Amazon Ads reports (SP by SKU, SB and SD by campaign) for the chosen UK and FR profiles:
-    the last 14 days (60 the first time). Nothing to do while Amazon Ads isn't connected."""
+    the last 14 days (90 the first time, 21 on dev), asked for and collected when Amazon has made
+    them (collect_amazon_ads). Nothing to do while Amazon Ads isn't connected."""
     from app.services import amazon_ads
 
     with session_scope() as session:
@@ -763,6 +764,28 @@ def _sync_amazon_ads() -> int:
 
 def sync_amazon_ads() -> bool:
     return _run_job("sync_amazon_ads", _sync_amazon_ads)
+
+
+def _collect_amazon_ads() -> int:
+    from app.services import amazon_ads
+
+    with session_scope() as session:
+        result = amazon_ads.sync(session, _local_today(), asking=False, wait_rounds=0)
+        if result.problems and not result.rows:
+            raise RuntimeError("; ".join(result.problems))
+        return result.rows
+
+
+def collect_amazon_ads() -> bool:
+    """The Amazon Ads reports Amazon has finished since they were asked for (it can take hours).
+    Every environment, every 15 minutes; it only calls Amazon (and is only recorded) when some
+    are waiting."""
+    from app.services import amazon_ads
+
+    with session_scope() as session:
+        if not amazon_ads.connected(session) or not amazon_ads.pending_reports(session):
+            return True
+    return _run_job("collect_amazon_ads", _collect_amazon_ads)
 
 
 def backfill_sales(years: int = BACKFILL_YEARS) -> bool:
@@ -782,7 +805,8 @@ JOBS: dict[str, Callable[[], bool]] = {
     "backfill_returns": backfill_returns,  # by hand: the last 12 months of returns (about an hour)
     "shipment_notifications": shipment_notifications,  # daily and at start-up, every environment: the bell's shipment reminders
     "support_purge": support_purge,  # daily and at start-up, every environment: Support's buyer data kept 90 days at most
-    "sync_amazon_ads": sync_amazon_ads,  # daily at 09:20 once Amazon Ads is connected: Advertising, and ad spend per SKU
+    "sync_amazon_ads": sync_amazon_ads,
+    "collect_amazon_ads": collect_amazon_ads,  # every 15 minutes: Amazon Ads reports Amazon has finished  # daily at 09:20 once Amazon Ads is connected: Advertising, and ad spend per SKU
 }
 
 

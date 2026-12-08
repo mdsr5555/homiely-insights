@@ -145,10 +145,12 @@ class HistoryRow:
         return max(0, int((end - _aware(self.started_at)).total_seconds() // 60))
 
 
-def history(db: Session, job: str, limit: int = 10) -> list[HistoryRow]:
+def history(db: Session, job: str, limit: int = 10, also: dict[str, str] | None = None) -> list[HistoryRow]:
     """A job's recent runs, newest first: scheduled and asked-for ones (who asked, when it ran, how
-    long, the result), and one still waiting in the queue."""
-    runs = list(db.scalars(select(SyncRun).where(SyncRun.job == job).order_by(SyncRun.started_at.desc()).limit(limit)))
+    long, the result), and one still waiting in the queue. `also`: other jobs shown with it, by
+    the label shown instead of "Schedule" (e.g. collecting Amazon Ads reports)."""
+    also = also or {}
+    runs = list(db.scalars(select(SyncRun).where(SyncRun.job.in_((job, *also))).order_by(SyncRun.started_at.desc()).limit(limit)))
     asked = list(db.scalars(select(ManualSync).where(ManualSync.job == job).order_by(ManualSync.requested_at.desc())
                             .limit(limit * 2)))
     rows, used = [], set()
@@ -158,11 +160,12 @@ def history(db: Session, job: str, limit: int = 10) -> list[HistoryRow]:
             used.add(m.id)
     for run in runs:
         start = _aware(run.started_at)
-        match = next((m for m in asked if m.id not in used and m.started_at is not None
+        match = None if run.job != job else next((m for m in asked if m.id not in used and m.started_at is not None
                       and abs((_aware(m.started_at) - start).total_seconds()) < 120), None)
         if match is not None:
             used.add(match.id)
-        rows.append(HistoryRow(match.requested_at if match else None, (match.requested_by_name or "Someone") if match else "Schedule",
+        rows.append(HistoryRow(match.requested_at if match else None,
+                               (match.requested_by_name or "Someone") if match else also.get(run.job, "Schedule"),
                                run.started_at, run.finished_at, run.status, run.rows,
                                run.error or (match.error if match else None)))
     # An asked-for sync whose run wasn't recorded (e.g. interrupted before it started recording).

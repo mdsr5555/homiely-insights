@@ -68,3 +68,27 @@ class AmazonAdsDaily(Base):
     orders: Mapped[int] = mapped_column(Integer, default=0)
     units: Mapped[int] = mapped_column(Integer, default=0)
     currency: Mapped[str] = mapped_column(String(3))
+
+
+class AmazonAdsReport(Base):
+    """A report asked of Amazon (made in the background, sometimes over hours): remembered so a later
+    run collects it once it's ready, instead of waiting or asking again. `batch` groups the reports
+    of one request (a period asked for in parts): a profile's period counts as loaded once all its
+    Sponsored Products parts are in."""
+    __tablename__ = "amazon_ads_reports"
+    __table_args__ = (
+        CheckConstraint("status IN ('pending','done','failed')", name="amazon_ads_report_status_valid"),
+        Index("ix_amazon_ads_reports_status", "status"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    profile_id: Mapped[int] = mapped_column(ForeignKey("amazon_ads_profiles.id", ondelete="CASCADE"))
+    ad_product: Mapped[str] = mapped_column(String(2))
+    start: Mapped[dt.date] = mapped_column(Date)
+    end: Mapped[dt.date] = mapped_column(Date)
+    report_id: Mapped[str] = mapped_column(String(100))
+    batch: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(10), default="pending")
+    asked_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    rows: Mapped[int | None] = mapped_column(Integer)
+    error: Mapped[str | None] = mapped_column(Text)

@@ -228,7 +228,8 @@ def advertising(request: Request, db: Session, context: dict):
         "ads_profiles": amazon_ads.profiles(db), "ads": summary, "ads_names": amazon_ads.AD_PRODUCT_NAMES,
         "ads_redirect": amazon_ads.redirect_uri(), "ads_manual": not get_settings().syncs_scheduled,
         "ads_last_manual": next((m for m in manual_sync.recent(db, 20) if m.job == "sync_amazon_ads"), None),
-        "sync_history": manual_sync.history(db, "sync_amazon_ads"),
+        "sync_history": manual_sync.history(db, "sync_amazon_ads", also={"collect_amazon_ads": "Collected automatically"}),
+        "ads_pending": amazon_ads.pending_reports(db) if amazon_ads.connected(db) else [],
         "v": values, "errors": errors, "periods": pnl.PERIODS, "accounts": pnl.ACCOUNTS, "currency_symbol": pnl.SYMBOLS.get(
             summary.currency if summary else filters.currency, "£"),
     })

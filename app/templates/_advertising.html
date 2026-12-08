@@ -38,6 +38,7 @@
       {% if ads_last_manual %}<span class="self-center text-xs text-slate-500">Last asked {{ ads_last_manual.requested_at|localtime }}: {{ ads_last_manual.status }}{% if ads_last_manual.error %} ({{ ads_last_manual.error }}){% endif %}</span>{% endif %}{% endif %}
       <form method="post" action="/amazon-ads/disconnect" class="ml-auto"><button class="rounded-lg border border-red-200 text-red-700 px-4 h-10 text-sm hover:bg-red-50">Disconnect</button></form>
     </div>
+    {% if ads_pending %}<p class="mt-2 text-xs text-amber-800" data-ads-pending>{{ ads_pending|length }} report{{ '' if ads_pending|length == 1 else 's' }} being made by Amazon (asked {{ ads_pending[0].asked_at|daytime }}): collected automatically within 15 minutes of being ready. Amazon can take a few hours.</p>{% endif %}
     {% include "_sync_history.html" %}
     {% endif %}
   </div>

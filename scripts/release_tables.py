@@ -34,6 +34,7 @@ RELEASE = {
     "support.support_proposals": "0085: new (the assistant's suggestions, never sent)",
     "support.support_reviews": "0085: new (what a person decided about each suggestion)",
     "support.support_ai_calls": "0085: new (each Claude call's tokens and cost, for the monthly cap)",
+    "public.amazon_ads_reports": "0086: new (Amazon Ads reports asked for, collected when Amazon has made them)",
 }
 # Written by the syncs and by people using the app: their counts only.
 IN_USE = {

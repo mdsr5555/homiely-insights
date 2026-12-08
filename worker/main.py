@@ -122,6 +122,9 @@ def main(argv: list[str]) -> int:
     # The bell's shipment reminders (in-app only, no email), in every environment.
     scheduler.add_job(jobs.shipment_notifications, "cron", hour=NOTIFICATIONS_HOUR, minute=5, id="shipment_notifications",
                       next_run_time=datetime.now(tz))
+    # Amazon Ads reports Amazon has finished (it can take hours), every environment: only calls
+    # Amazon when some are waiting.
+    scheduler.add_job(jobs.collect_amazon_ads, "interval", minutes=15, id="collect_amazon_ads")
     # Support keeps buyer data 90 days at most (app/support/privacy.py), in every environment.
     scheduler.add_job(jobs.support_purge, "cron", hour=SUPPORT_PURGE_HOUR, minute=40, id="support_purge",
                       next_run_time=datetime.now(tz))

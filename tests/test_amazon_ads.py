@@ -3,18 +3,18 @@ callback, encrypted tokens, profiles), the daily reports (SP by SKU, SB / SD by 
 sync, and Profit & Loss using each SKU's own ad spend once it covers the period."""
 import gzip
 import json
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 from cryptography.fernet import Fernet
 from pydantic import SecretStr
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.amazon_ads_models import AmazonAdsConnection, AmazonAdsDaily, AmazonAdsProfile
 from app.config import get_settings
-from app.services import amazon_ads, pnl
+from app.services import amazon_ads, manual_sync, pnl
 
 from .test_reports import filters, shop  # noqa: F401  (shop: a fixture)
 
@@ -241,19 +241,59 @@ def test_every_report_is_asked_for_first_then_collected_when_ready(db, ads_keys,
     waits = []
     result = amazon_ads.sync(db, date(2026, 10, 1), sleep=waits.append)
     db.commit()
-    assert result.problems == [] and result.rows == 6  # 3 periods each, as one report could hold 31 days
+    assert result.problems == [] and result.rows == 6 and result.pending == 0
     posts = [i for i, a in enumerate(fake.asked) if a[:2] == ("POST", "/reporting/reports")]
     gets = [i for i, a in enumerate(fake.asked) if a[0] == "GET" and a[1].startswith("/reporting/reports/")]
     assert max(posts) < min(gets)  # all asked for before any is checked
-    assert len(waits) == 2  # waited for them together, not one after another
+    assert len(waits) == 3  # waited for them together, not one after another
     assert amazon_ads.profile_for(db, "UK").synced_from is not None
 
 
-def test_a_report_never_ready_is_a_problem_and_the_period_isnt_marked_loaded(db, ads_keys, monkeypatch):
+def test_a_slow_report_is_collected_later_never_asked_for_twice(db, ads_keys, monkeypatch):
+    from app.amazon_ads_models import AmazonAdsReport
+
     fake = SlowAmazon({"SP": SP})
-    fake.checks = {}
-    monkeypatch.setattr(amazon_ads, "POLL_LIMIT", 2)
     connect(db, monkeypatch, fake)
-    result = amazon_ads.sync(db, date(2026, 10, 1), sleep=lambda s: None)
-    assert any("wasn't ready in time" in p for p in result.problems)
-    assert amazon_ads.profile_for(db, "UK").synced_from is None
+    first = amazon_ads.sync(db, date(2026, 10, 1), sleep=lambda s: None, wait_rounds=0)
+    db.commit()
+    asked = sum(1 for a in fake.asked if a[0] == "POST")
+    assert first.problems == [] and first.rows == 0 and first.pending == 6  # UK and FR: 3 parts of 90 days each
+    assert amazon_ads.profile_for(db, "UK").synced_from is None  # not loaded yet: P&L keeps its estimate
+    # The collect job (no asking): Amazon still making them (twice), then ready.
+    for _ in range(2):
+        assert amazon_ads.sync(db, date(2026, 10, 1), asking=False, wait_rounds=0).pending == 6
+    done = amazon_ads.sync(db, date(2026, 10, 1), asking=False, wait_rounds=0)
+    db.commit()
+    assert done.pending == 0 and done.rows == 4 and sum(1 for a in fake.asked if a[0] == "POST") == asked
+    assert amazon_ads.profile_for(db, "UK").synced_from == date(2026, 7, 3)
+    # Asked again soon after: no report is asked for again (made in the last 12 hours).
+    amazon_ads.sync(db, date(2026, 10, 1), wait_rounds=0)
+    assert db.scalar(select(func.count()).select_from(AmazonAdsReport)) == 6
+    # One Amazon never makes: failed after 6 hours, and said so.
+    db.add(AmazonAdsReport(profile_id=amazon_ads.profile_for(db, "UK").id, ad_product="SP", start=date(2026, 9, 1),
+                           end=date(2026, 9, 30), report_id="never", batch="b", status="pending",
+                           asked_at=datetime.now(UTC) - timedelta(hours=7)))
+    db.commit()
+    fake.checks[("/reporting/reports/never", "111")] = -100
+    late = amazon_ads.sync(db, date(2026, 10, 1), asking=False, wait_rounds=0)
+    assert any("within 6 hours" in p for p in late.problems)
+
+
+def test_the_collect_job_is_silent_when_nothing_waits_and_collects_when_some_do(db, ads_keys, monkeypatch):
+    from app.models import SyncRun
+    from worker import jobs
+
+    assert jobs.collect_amazon_ads() is True and db.scalar(select(func.count()).select_from(SyncRun)) == 0  # not connected
+    fake = SlowAmazon({"SP": SP})
+    connect(db, monkeypatch, fake)
+    assert jobs.collect_amazon_ads() is True and db.scalar(select(func.count()).select_from(SyncRun)) == 0  # nothing waiting
+    amazon_ads.sync(db, date(2026, 10, 1), sleep=lambda s: None, wait_rounds=0)
+    db.commit()
+    for _ in range(3):
+        assert jobs.collect_amazon_ads() is True
+    db.expire_all()
+    assert not amazon_ads.pending_reports(db)
+    runs = db.scalars(select(SyncRun).where(SyncRun.job == "collect_amazon_ads")).all()
+    assert len(runs) == 3 and runs[-1].rows == 4
+    history = manual_sync.history(db, "sync_amazon_ads", also={"collect_amazon_ads": "Collected automatically"})
+    assert history[0].by == "Collected automatically"

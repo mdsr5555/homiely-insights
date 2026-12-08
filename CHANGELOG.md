@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Amazon Ads: reports are collected when Amazon has made them.** Amazon can take hours, so a sync
+  asks for the reports (remembered in amazon_ads_reports, migration 0086), waits about 3 minutes,
+  and a new **collect_amazon_ads** job (every 15 minutes, every copy; it only calls Amazon when some
+  are waiting) stores the rest once ready. Nothing is asked for twice; the card shows how many are
+  being made, and History shows the collections.
+
 - **Support: an inbox for eBay customer support, and the channel as the heading.** Three panes:
   the conversations (Action needed, Waiting for buyer, Done) on the left, the conversation (order,
   tracking, timeline, the reply box with the draft: Copy reply, Open on eBay) in the middle, the
