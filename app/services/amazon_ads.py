@@ -28,7 +28,7 @@ from urllib.parse import urlencode
 
 import requests
 from cryptography.fernet import Fernet, InvalidToken
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.amazon_ads_models import AmazonAdsConnection, AmazonAdsDaily, AmazonAdsProfile, AmazonAdsReport
@@ -46,6 +46,9 @@ FIRST_DAYS = 90  # the first sync: the last 90 days (Amazon keeps about 95), so 
 DEV_FIRST_DAYS = 21  # on dev: 3 weeks (its data is never released, and it's quicker)
 SYNC_DAYS = 14  # every sync after that: the last 14 days (attribution keeps changing them)
 MAX_REPORT_DAYS = 31  # Amazon's longest report: a longer period is asked for in parts
+# Sponsored Brands / Display: Amazon may keep only about 60 days of them (sources differ: 60 or 95),
+# so a part starting further back that it refuses doesn't stop the newer parts being asked for.
+SHORT_KEEP_DAYS = 59
 POLL_SECONDS = 20
 POLL_LIMIT = 45  # fetch_report (one report, waited for): about 15 minutes
 QUICK_ROUNDS = 9  # a sync waits about 3 minutes for quick reports; later ones are collected by collect_amazon_ads
@@ -362,27 +365,41 @@ def _problem(report: AmazonAdsReport, exc: AdsError) -> bool:
 
 def ask(db: Session, client: Client, today: date, now: datetime | None = None) -> tuple[int, list[str]]:
     """Ask Amazon for the reports each chosen profile needs (the last SYNC_DAYS days; first_days()
-    the first time), in parts of at most 31 days, unless one is already being made or was made in
-    the last ASK_AGAIN_HOURS. Remembered in amazon_ads_reports; nothing is waited for here."""
+    the first time, per ad type: one never loaded yet, or only by daily syncs, goes back that far
+    even when Sponsored Products already has), in parts of at most 31 days, unless one is already
+    being made or was made in the last ASK_AGAIN_HOURS (Brands / Display still to go back that
+    far: only while one is being made). Remembered in amazon_ads_reports; nothing is waited for here.
+
+    Sponsored Brands / Display: Amazon may keep fewer days of them, so a refused part starting
+    more than SHORT_KEEP_DAYS back is skipped and the newer parts are still asked for. A refused
+    part within those days means the profile has none (nothing more asked for, not a problem)."""
     now = now or datetime.now(UTC)
     end = today - timedelta(days=1)
+    short_keep = today - timedelta(days=SHORT_KEEP_DAYS)
     asked, problems = 0, []
+    being_made = {(r.profile_id, r.ad_product) for r in db.scalars(select(AmazonAdsReport).where(AmazonAdsReport.status == "pending"))}
     recent = {(r.profile_id, r.ad_product) for r in db.scalars(select(AmazonAdsReport).where(
-        or_(AmazonAdsReport.status == "pending",
-            (AmazonAdsReport.status == "done") & (AmazonAdsReport.asked_at >= now - timedelta(hours=ASK_AGAIN_HOURS)))))}
+        AmazonAdsReport.status == "done", AmazonAdsReport.asked_at >= now - timedelta(hours=ASK_AGAIN_HOURS)))}
+    # Loaded: a first sync's report came back (longer than SYNC_DAYS); a daily sync's alone isn't.
+    loaded = {(r.profile_id, r.ad_product) for r in db.scalars(select(AmazonAdsReport).where(AmazonAdsReport.status == "done"))
+              if (r.end - r.start).days + 1 > SYNC_DAYS}
     for profile in db.scalars(select(AmazonAdsProfile).where(AmazonAdsProfile.selected.is_(True))):
-        start = end - timedelta(days=(SYNC_DAYS if profile.synced_from else first_days()) - 1)
         batch = uuid.uuid4().hex
         for kind in REPORTS:
-            if (profile.id, kind) in recent:
+            ever = profile.synced_from if kind == "SP" else (profile.id, kind) in loaded
+            if (profile.id, kind) in being_made or ((profile.id, kind) in recent and (ever or kind == "SP")):
                 continue
+            start = end - timedelta(days=(SYNC_DAYS if ever else first_days()) - 1)
             for first, last in windows(start, end):
                 try:
                     report_id = create_report(client, profile, kind, first, last)
                 except AdsError as exc:
                     if kind == "SP" or exc.status not in (400, 401, 403, 404):
                         problems.append(f"{profile.marketplace} {AD_PRODUCT_NAMES[kind]}: {exc}")
-                    break
+                        break
+                    if first < short_keep:
+                        continue  # older than Amazon may keep: the newer parts still
+                    break  # recent days refused: this profile has none
                 db.add(AmazonAdsReport(profile_id=profile.id, ad_product=kind, start=first, end=last, report_id=str(report_id),
                                        batch=batch, status="pending", asked_at=now))
                 asked += 1
