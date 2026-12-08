@@ -42,6 +42,7 @@ CALLBACK_PATH = "/amazon-ads/callback"
 COUNTRY_MARKETPLACE = {"UK": "UK", "GB": "UK", "FR": "FR"}
 FIRST_DAYS = 60  # the first sync: the last 60 days (Amazon keeps 95)
 SYNC_DAYS = 14  # every sync after that: the last 14 days (attribution keeps changing them)
+MAX_REPORT_DAYS = 31  # Amazon's longest report: a longer period is asked for in parts
 POLL_SECONDS = 20
 POLL_LIMIT = 45  # about 15 minutes per report at most
 TIMEOUT = 60
@@ -299,6 +300,16 @@ def store(db: Session, profile: AmazonAdsProfile, kind: str, start: date, end: d
     return sum(1 for row in rows if start <= row["date"] <= end)
 
 
+def windows(start: date, end: date, days: int = MAX_REPORT_DAYS) -> list[tuple[date, date]]:
+    """start..end in parts of at most `days` days (Amazon refuses a longer report), oldest first."""
+    parts, first = [], start
+    while first <= end:
+        last = min(end, first + timedelta(days=days - 1))
+        parts.append((first, last))
+        first = last + timedelta(days=1)
+    return parts
+
+
 @dataclass
 class SyncResult:
     rows: int
@@ -321,8 +332,9 @@ def sync(db: Session, today: date, client: Client | None = None, sleep=time.slee
         loaded = True
         for kind in REPORTS:
             try:
-                rows = report_rows(kind, fetch_report(client, profile, kind, start, end, sleep), profile.currency)
-                total += store(db, profile, kind, start, end, rows)
+                for first, last in windows(start, end):
+                    rows = report_rows(kind, fetch_report(client, profile, kind, first, last, sleep), profile.currency)
+                    total += store(db, profile, kind, first, last, rows)
             except AdsError as exc:
                 if kind != "SP" and exc.status in (400, 401, 403, 404):
                     continue  # no Sponsored Brands / Display on this profile

@@ -57,6 +57,10 @@ class FakeAmazon:
                              {"profileId": 333, "countryCode": "DE", "currencyCode": "EUR", "accountInfo": {"type": "seller"}}])
         if method == "POST" and path == "/reporting/reports":
             kind = {"spAdvertisedProduct": "SP", "sbCampaigns": "SB", "sdCampaigns": "SD"}[kwargs["json"]["configuration"]["reportTypeId"]]
+            body = kwargs["json"]
+            days = (date.fromisoformat(body["endDate"]) - date.fromisoformat(body["startDate"])).days + 1
+            if days > 31:  # what Amazon says
+                return Response({"code": "400", "detail": f"startDate to endDate range ({days} days) must not exceed maximum range (31 days)"}, 400)
             if kind not in self.reports:
                 return Response({"code": "UNAUTHORIZED"}, 403)
             return Response({"reportId": kind})
@@ -189,3 +193,9 @@ def test_a_refused_refresh_asks_to_connect_again(db, ads_keys, monkeypatch):
     with pytest.raises(amazon_ads.AdsError):
         amazon_ads.Client(db).access_token()
     assert conn.status == "reconnect_required" and not amazon_ads.connected(db)
+
+
+def test_a_long_period_is_asked_for_in_parts_of_31_days_at_most():
+    assert amazon_ads.windows(date(2026, 8, 2), date(2026, 9, 30)) == [
+        (date(2026, 8, 2), date(2026, 9, 1)), (date(2026, 9, 2), date(2026, 9, 30))]
+    assert amazon_ads.windows(date(2026, 9, 17), date(2026, 9, 30)) == [(date(2026, 9, 17), date(2026, 9, 30))]
