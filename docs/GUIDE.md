@@ -1345,6 +1345,23 @@ The **Support** menu has each channel's customer support, then **Carrier claims*
   clears the follow-up. Only references are kept: never type a buyer's name, address, phone or
   email on a claim.
 
+**Buyer data and eBay's account deletion notifications.** Support may keep eBay buyer messages
+for 90 days at most (the owner's decision, 8 December 2026), so the app handles eBay's Marketplace
+Account Deletion notifications:
+
+- The endpoint is `<APP_BASE_URL>/api/support/ebay-deletion` (production:
+  `https://inventory.homiely.com/api/support/ebay-deletion`), shown on Support → eBay. It needs
+  `EBAY_DELETION_TOKEN` in `.env`: the verification token typed in eBay's developer portal (32 to
+  80 letters, digits, `_` or `-`). Without it the endpoint answers 503.
+- When eBay saves the endpoint it sends a challenge; the app answers it. Each notification is
+  checked with eBay's signature (eBay's public key, fetched once a day per key); one that isn't
+  signed by eBay changes nothing. A signed one makes Support forget that buyer at once, in every
+  table that holds buyer data (app/support/privacy.py).
+- eBay sends a notification for every eBay account that's closed, ours or not. Only the counts per
+  day are kept (Support → eBay shows the last 7 days), never who it was about.
+- The **support_purge** job (nightly at 03:40 and at start-up, every environment) removes buyer
+  data older than 90 days, and the daily counts after a year.
+
 Who: inventory managers, admins and super admins see Support and add and update claims
 (`support.view`, `support.claims`); read-only and HR users don't see it.
 

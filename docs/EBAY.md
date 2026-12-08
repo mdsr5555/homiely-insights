@@ -474,6 +474,11 @@ your existing credentials. No live API pass or connected seller is claimed local
 
 ## Buyer privacy and the deletion-notification exemption
 
+Changing (8 December 2026): Support (app/support) will keep buyer messages for at most 90 days, so
+the keyset moves from the exemption to Marketplace Account Deletion notifications, handled at
+`/api/support/ebay-deletion` (docs/GUIDE.md, Support). Until the keyset is switched the
+exemption below stands, and Support stores no buyer data. Orders stay stripped as below either way.
+
 The production keyset is exempt from Marketplace Account Deletion notifications ("I do not
 persist eBay data"), so none are handled. The app must never keep eBay buyer data (username,
 name, address, email, phone): orders are stripped to a whitelist as they arrive

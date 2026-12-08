@@ -22,6 +22,7 @@ from worker import jobs
 log = logging.getLogger("worker")
 
 
+SUPPORT_PURGE_HOUR = 3  # Support's 90-day clean-up, nightly
 SALES_HOURS = "*/3"  # Amazon sales: every 3 hours
 EBAY_HOURS = "6,14,22"  # eBay: three times a day
 USD_RATES_HOUR = 16  # USD -> GBP, daily (ECB rates)
@@ -109,6 +110,9 @@ def main(argv: list[str]) -> int:
                       next_run_time=datetime.now(tz))
     # The bell's shipment reminders (in-app only, no email), in every environment.
     scheduler.add_job(jobs.shipment_notifications, "cron", hour=NOTIFICATIONS_HOUR, minute=5, id="shipment_notifications",
+                      next_run_time=datetime.now(tz))
+    # Support keeps buyer data 90 days at most (app/support/privacy.py), in every environment.
+    scheduler.add_job(jobs.support_purge, "cron", hour=SUPPORT_PURGE_HOUR, minute=40, id="support_purge",
                       next_run_time=datetime.now(tz))
     if add_jobs(scheduler, settings, datetime.now(tz)):
         log.info("Worker started (%s, marketplaces: %s)", settings.app_env, ", ".join(settings.marketplaces))

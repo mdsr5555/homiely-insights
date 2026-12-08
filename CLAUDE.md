@@ -18,5 +18,7 @@ Read README.md and PLAN.md for the overall app. Release notes live in docs/RELEA
 - The module lives in app/support (templates in app/templates/support) with its tables in the PostgreSQL schema `support`, named support_*.
 - Done: step 1, the Support menu and Carrier claims (Evri, Royal Mail, Yodel, Other; migration 0083).
 - Owner's decision (2026-12-08): eBay buyer messages may be kept for at most 90 days, but only after the account-deletion endpoint and automatic purge are live and the keyset is switched to deletion notifications.
-- Next: the eBay deletion endpoint and the 90-day purge, then eBay Level 0 (read, classify, draft; never send).
+- Done: step 2, the eBay deletion endpoint (/api/support/ebay-deletion, EBAY_DELETION_TOKEN) and the nightly 90-day purge (support_purge). Any new table holding buyer data must register a privacy.Holder (app/support/privacy.py).
+- Before storing messages: production must have the endpoint live and the keyset switched to deletion notifications; dev copies of production should leave buyer messages out (like HR).
+- Next: eBay Level 0 (read, classify, draft; never send).
 - Current phase: 1 (eBay shadow mode), being built.

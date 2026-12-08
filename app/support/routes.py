@@ -1,6 +1,9 @@
 """The Support tab: each channel's customer support (eBay first) and Carrier claims."""
+from datetime import timedelta
+
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import require
@@ -8,8 +11,9 @@ from app.db import get_db
 from app.models import User
 from app.services import idempotency
 from app.services.sales import local_today
-from app.support import channels, claims
-from app.support.models import CARRIERS, PLATFORMS, REASONS, STATUSES, CarrierClaim
+from app.support import channels, claims, privacy
+from app.support.ebay import deletion
+from app.support.models import CARRIERS, PLATFORMS, REASONS, STATUSES, CarrierClaim, DeletionDay
 from app.templating import flash, templates
 
 router = APIRouter(prefix="/support", dependencies=[Depends(require("support.view"))])
@@ -128,9 +132,16 @@ def claim_status(claim_id: int, request: Request, status: str = Form(""), note: 
 
 
 @router.get("/{channel}")
-def channel_page(channel: str, request: Request):
+def channel_page(channel: str, request: Request, db: Session = Depends(get_db)):
     found = channels.BY_KEY.get(channel)
     if found is None:
         raise HTTPException(status_code=404)
-    template = "support/ebay.html" if found.key == "ebay" else "support/coming_later.html"
-    return templates.TemplateResponse(request, template, _context(section=found.key, channel=found))
+    if found.key != "ebay":
+        return templates.TemplateResponse(request, "support/coming_later.html", _context(section=found.key, channel=found))
+    since = local_today() - timedelta(days=6)
+    days = db.scalars(select(DeletionDay).where(DeletionDay.day >= since).order_by(DeletionDay.day.desc())).all()
+    return templates.TemplateResponse(request, "support/ebay.html", _context(
+        section="ebay", channel=found, deletion_url=deletion.endpoint_url(),
+        deletion_ready=deletion.verification_token() is not None, deletion_days=days,
+        deletion_week={name: sum(getattr(d, name) or 0 for d in days) for name in ("received", "verified", "refused", "failed")},
+        retention_days=privacy.RETENTION_DAYS))

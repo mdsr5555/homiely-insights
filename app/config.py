@@ -102,6 +102,11 @@ class Settings(BaseSettings):
     ebay_token_key: SecretStr = SecretStr("")  # dedicated Fernet encryption key
     ebay_environment: str = "sandbox"
     ebay_sync_enabled: bool = False
+    # Support: the verification token typed in eBay's developer portal for Marketplace Account
+    # Deletion notifications (32-80 letters, digits, _ or -). Blank: the endpoint answers 503.
+    ebay_deletion_token: SecretStr = SecretStr("")
+    # Support: replies and labels can only be sent where this is true (production, later).
+    support_allow_writes: bool = False
     # Amazon Ads API (app/services/amazon_ads.py): the Login with Amazon app's keys, and the
     # Fernet key that encrypts the Ads refresh token (its own, one per environment). Blank:
     # Advertising shows "not connected" and Profit & Loss keeps estimating ad spend per SKU.

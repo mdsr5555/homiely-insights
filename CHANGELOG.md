@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Support, step 2: eBay account deletion notifications and the 90-day limit.** A public endpoint,
+  `/api/support/ebay-deletion`, answers eBay's challenge (with `EBAY_DELETION_TOKEN`, new in
+  `.env`) and acts on Marketplace Account Deletion notifications checked with eBay's signature
+  (ECDSA, eBay's public key by key ID, cached; at most 30 key look-ups an hour): Support forgets
+  that buyer in every table holding buyer data (app/support/privacy.py; none yet). Only counts per
+  day are kept (migration 0084, support_ebay_deletion_days), shown on Support → eBay with the
+  endpoint's address. A nightly **support_purge** job (every environment) removes buyer data
+  older than 90 days. `SUPPORT_ALLOW_WRITES` is now a setting (false by default).
+
 - **Support tab (new), step 1: Carrier claims.** A **Support** menu with each channel's customer
   support (eBay first, being set up at Level 0: suggest only, never send; Amazon, TikTok Shop,
   Website and Temu later) and **Carrier claims**: Evri, Royal Mail, Yodel and Other tabs, each

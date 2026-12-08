@@ -17,7 +17,7 @@ same, 1 otherwise. Needs only Python (no app, no database): run it anywhere.
 """
 import sys
 
-# Changed by the next release's migrations (0077-0083): why each one differs.
+# Changed by the next release's migrations (0077-0084): why each one differs.
 RELEASE = {
     "public.alembic_version": "the database version",
     "public.notifications": "0078: new columns (message, link, key) for the shipment reminders",
@@ -29,6 +29,7 @@ RELEASE = {
     "public.amazon_ads_daily": "0080: new (Amazon Ads daily reports)",
     "support.support_carrier_claims": "0083: new (Support → Carrier claims)",
     "support.support_carrier_claim_events": "0083: new (each carrier claim's history)",
+    "support.support_ebay_deletion_days": "0084: new (eBay account deletion notifications, counts per day)",
 }
 # Written by the syncs and by people using the app: their counts only.
 IN_USE = {

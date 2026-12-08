@@ -698,6 +698,25 @@ def sync_inbound() -> bool:
     return _run_job("sync_inbound", refresh_amazon_inbound)
 
 
+def _support_purge() -> int:
+    """Support's buyer data older than 90 days (app/support/privacy.py), and the daily counts of
+    eBay's account deletion notifications after a year. Every environment: dev copies production."""
+    from app.support import privacy
+    from app.support.models import DeletionDay
+
+    with session_scope() as session:
+        removed = privacy.purge(session)
+        old_days = session.execute(delete(DeletionDay).where(
+            DeletionDay.day < datetime.now(UTC).date() - timedelta(days=365))).rowcount or 0
+    log.info("Support: %s rows of buyer data older than %s days removed, %s old deletion counts",
+             removed, privacy.RETENTION_DAYS, old_days)
+    return removed
+
+
+def support_purge() -> bool:
+    return _run_job("support_purge", _support_purge)
+
+
 def _shipment_notifications() -> int:
     """The bell's shipment reminders (services/notifications.py): not arrived 30 days after
     dispatch; freight paid but the order still Ready for shipment. In-app only, every environment."""
@@ -744,6 +763,7 @@ JOBS: dict[str, Callable[[], bool]] = {
     "sync_returns": sync_returns,  # daily: the last 45 days of returns (UK and FR)
     "backfill_returns": backfill_returns,  # by hand: the last 12 months of returns (about an hour)
     "shipment_notifications": shipment_notifications,  # daily and at start-up, every environment: the bell's shipment reminders
+    "support_purge": support_purge,  # daily and at start-up, every environment: Support's buyer data kept 90 days at most
     "sync_amazon_ads": sync_amazon_ads,  # daily at 09:20 once Amazon Ads is connected: Advertising, and ad spend per SKU
 }
 

@@ -85,3 +85,19 @@ class CarrierClaimEvent(Base):
 
     claim: Mapped[CarrierClaim] = relationship(back_populates="events")
     user: Mapped[User | None] = relationship(foreign_keys=[user_id])
+
+
+class DeletionDay(Base):
+    """eBay's Marketplace Account Deletion notifications, counted per day (app/support/ebay/
+    deletion.py). eBay sends one for every eBay account closed, ours or not, so only the counts are
+    kept: never who it was about."""
+    __tablename__ = "support_ebay_deletion_days"
+    __table_args__ = {"schema": SCHEMA}
+
+    day: Mapped[dt.date] = mapped_column(Date, primary_key=True)
+    received: Mapped[int] = mapped_column(Integer, default=0)
+    verified: Mapped[int] = mapped_column(Integer, default=0)  # eBay's signature checked and right
+    refused: Mapped[int] = mapped_column(Integer, default=0)  # no or a wrong signature: nothing done
+    failed: Mapped[int] = mapped_column(Integer, default=0)  # couldn't check (eBay unreachable): eBay sends it again
+    rows_deleted: Mapped[int] = mapped_column(Integer, default=0)
+    last_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
