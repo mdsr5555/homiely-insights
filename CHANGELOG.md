@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.9.1 (8 December 2026)
+
+- **Amazon Ads: Sponsored Brands and Sponsored Display are loaded on production too.** Amazon may
+  keep only about 60 days of them, so on production's first sync (90 days) it refused the oldest
+  part, and the sync then asked for none of them at all, silently (dev's first sync is 21 days, so
+  it never showed). Now a refused part starting more than 59 days back is skipped and the newer
+  parts are still asked for; a profile whose Brands / Display were never loaded by a first sync
+  (only by daily 14-day syncs, or not at all) goes back that far on its next sync, so production
+  fills in from about mid-October on its own. Profit & Loss then has Sponsored Display's spend.
+
 ## v0.9.0 (8 December 2026)
 
 - **Server tests run in 6 parts** (scripts/test.sh), one container each in turn: the whole suite in one

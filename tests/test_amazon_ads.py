@@ -205,6 +205,96 @@ def test_a_long_period_is_asked_for_in_parts_of_31_days_at_most():
     assert amazon_ads.windows(date(2026, 9, 17), date(2026, 9, 30)) == [(date(2026, 9, 17), date(2026, 9, 30))]
 
 
+SD = [{"date": "2026-09-15", "campaignName": "Display baskets", "impressions": 900, "clicks": 9, "cost": 5, "sales": 30,
+       "purchases": 2, "unitsSold": 2}]
+
+
+class ShortKeepAmazon(FakeAmazon):
+    """Like production on 8 December 2026: Sponsored Brands / Display refused (400) for a period
+    starting more than 60 days before 1 October 2026."""
+
+    def __init__(self, reports, keep_from=date(2026, 8, 2)):
+        super().__init__(reports)
+        self.keep_from = keep_from
+
+    def request(self, method, url, headers=None, **kwargs):
+        body = kwargs.get("json") or {}
+        kind = body.get("configuration", {}).get("reportTypeId")
+        if method == "POST" and kind in ("sbCampaigns", "sdCampaigns") and date.fromisoformat(body["startDate"]) < self.keep_from:
+            self.asked.append((method, url.replace(amazon_ads.API, ""), headers.get("Amazon-Advertising-API-Scope")))
+            return Response({"code": "400", "detail": "startDate is out of the retention period"}, 400)
+        return super().request(method, url, headers=headers, **kwargs)
+
+
+def reports_asked(db, kind):
+    from app.amazon_ads_models import AmazonAdsReport
+    return sorted((r.start, r.end) for r in db.scalars(select(AmazonAdsReport).where(
+        AmazonAdsReport.ad_product == kind, AmazonAdsReport.profile_id == amazon_ads.profile_for(db, "UK").id)))
+
+
+def test_sponsored_brands_and_display_load_the_days_amazon_keeps_on_a_90_day_first_sync(db, ads_keys, monkeypatch):
+    fake = ShortKeepAmazon({"SP": SP, "SB": SB, "SD": SD})
+    connect(db, monkeypatch, fake)
+    result = amazon_ads.sync(db, date(2026, 10, 1), sleep=lambda s: None)
+    db.commit()
+    assert result.problems == []  # the refused old part isn't a problem
+    newer = [(date(2026, 8, 3), date(2026, 9, 2)), (date(2026, 9, 3), date(2026, 9, 30))]
+    assert reports_asked(db, "SP") == [(date(2026, 7, 3), date(2026, 8, 2))] + newer
+    assert reports_asked(db, "SB") == newer and reports_asked(db, "SD") == newer  # before: none at all
+    uk = amazon_ads.profile_for(db, "UK")
+    costs = {r.ad_product: r.cost for r in db.scalars(select(AmazonAdsDaily).where(AmazonAdsDaily.profile_id == uk.id))
+             if r.ad_product != "SP"}
+    assert costs == {"SB": D("3.00"), "SD": D("5.00")}
+
+
+def a_day_later(db):
+    """The reports asked for so far, as if asked a day ago (not "made in the last 12 hours")."""
+    from app.amazon_ads_models import AmazonAdsReport
+    for report in db.scalars(select(AmazonAdsReport)):
+        report.asked_at = datetime.now(UTC) - timedelta(days=1)
+    db.commit()
+
+
+def test_sponsored_brands_and_display_never_loaded_go_back_as_far_as_the_first_sync(db, ads_keys, monkeypatch):
+    # Production after v0.9.0: Sponsored Products loaded for 90 days, Brands / Display never.
+    fake = FakeAmazon({"SP": SP})
+    connect(db, monkeypatch, fake)
+    amazon_ads.sync(db, date(2026, 10, 1), sleep=lambda s: None)
+    db.commit()
+    assert reports_asked(db, "SB") == [] and amazon_ads.profile_for(db, "UK").synced_from == date(2026, 7, 3)
+    a_day_later(db)
+    # Before v0.9.1 is deployed, that morning's daily sync loaded SB's last 14 days: that isn't
+    # "loaded", and being in the last 12 hours doesn't hold the back-fill up.
+    from app.amazon_ads_models import AmazonAdsReport
+    db.add(AmazonAdsReport(profile_id=amazon_ads.profile_for(db, "UK").id, ad_product="SB", start=date(2026, 9, 17),
+                           end=date(2026, 9, 30), report_id="daily", batch="d", status="done", rows=0,
+                           asked_at=datetime.now(UTC), finished_at=datetime.now(UTC)))
+    db.commit()
+    # The sync after v0.9.1 is deployed: SP the last 14 days; SB / SD as far back as Amazon keeps.
+    fake = ShortKeepAmazon({"SP": SP, "SB": SB, "SD": SD})
+    monkeypatch.setattr(amazon_ads.requests, "Session", lambda: fake)
+    result = amazon_ads.sync(db, date(2026, 10, 2), sleep=lambda s: None)
+    db.commit()
+    assert result.problems == []
+    assert reports_asked(db, "SP")[-1] == (date(2026, 9, 18), date(2026, 10, 1))
+    newer = [(date(2026, 8, 4), date(2026, 9, 3)), (date(2026, 9, 4), date(2026, 10, 1))]
+    assert reports_asked(db, "SB") == sorted(newer + [(date(2026, 9, 17), date(2026, 9, 30))]) and reports_asked(db, "SD") == newer
+    # Once loaded, just the last 14 days like SP.
+    a_day_later(db)
+    amazon_ads.sync(db, date(2026, 10, 3), sleep=lambda s: None)
+    db.commit()
+    assert reports_asked(db, "SD")[-1] == (date(2026, 9, 19), date(2026, 10, 2))
+
+
+def test_a_profile_without_sponsored_brands_is_asked_once_and_not_a_problem(db, ads_keys, monkeypatch):
+    fake = ShortKeepAmazon({"SP": SP})  # SB / SD: 400 for old parts, 403 for recent ones (none on the profile)
+    connect(db, monkeypatch, fake)
+    result = amazon_ads.sync(db, date(2026, 10, 1), sleep=lambda s: None)
+    assert result.problems == [] and reports_asked(db, "SB") == [] and reports_asked(db, "SD") == []
+    uk_posts = [a for a in fake.asked if a[:2] == ("POST", "/reporting/reports") and a[2] == "111"]
+    assert len(uk_posts) == 3 + 2 + 2  # SP 3 parts; SB and SD: the old part refused, then the next, then stopped
+
+
 def test_dev_loads_3_weeks_the_first_time(monkeypatch):
     monkeypatch.setattr(get_settings(), "app_env", "dev")
     assert amazon_ads.first_days() == 21
