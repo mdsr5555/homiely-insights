@@ -234,3 +234,14 @@ def test_no_call_while_ebay_waits_for_the_buyer(db, keyed, account):
     db.commit()
     cases.check(db, TODAY, ai_client=claude, ebay_client=FakeEbay())
     assert thread.status == "done" and len(claude.asked) == 2
+
+
+def test_the_account_follows_the_keyset_saved_in_the_app(db, account, monkeypatch):
+    """Dev's keyset (and so its environment) can be saved in the app, not .env."""
+    from app.services import ebay
+
+    account.environment = "production"
+    db.commit()
+    monkeypatch.setattr(get_settings(), "ebay_environment", "sandbox")
+    monkeypatch.setattr(ebay, "configuration", lambda db=None: SimpleNamespace(ebay_environment="production"))
+    assert cases.account(db).id == account.id

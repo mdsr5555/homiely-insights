@@ -18,7 +18,6 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
 from app.ebay_models import EbayAccount, EbayListing, EbayReturn, EbayVariation
 from app.support import ai
 from app.support.channels import carrier_from_tracking
@@ -47,8 +46,16 @@ def buyer_turn(status: str | None) -> bool:
 
 
 def account(db: Session) -> EbayAccount | None:
-    return db.scalar(select(EbayAccount).where(EbayAccount.status == "connected",
-                                               EbayAccount.environment == get_settings().ebay_environment).limit(1))
+    """The connected eBay account for this server's keyset (whose environment may be saved in the
+    app's eBay settings, not .env: ebay.configuration, as the eBay syncs use)."""
+    from app.services import ebay
+
+    try:
+        environment = ebay.configuration(db).ebay_environment
+    except ebay.EbayError:
+        return None
+    return db.scalar(select(EbayAccount).where(EbayAccount.status == "connected", EbayAccount.environment == environment)
+                     .order_by(EbayAccount.id).limit(1))
 
 
 def facts_hash(thread: SupportThread) -> str:
@@ -191,6 +198,8 @@ def suggest_due(db: Session, today: dt.date, client=None, limit: int = MAX_CALLS
 def check(db: Session, today: dt.date, ai_client=None, ebay_client=None) -> dict:
     """The whole run: sync, tracking, suggestions."""
     acct = account(db)
+    if acct is None:
+        log.warning("Support eBay: no connected eBay account for this keyset: no tracking look-ups")
     result = sync(db, acct.id if acct else None)
     result["tracking"] = fetch_tracking(db, acct, ebay_client) if acct else 0
     result.update(suggest_due(db, today, ai_client))
