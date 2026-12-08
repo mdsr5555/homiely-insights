@@ -18,6 +18,7 @@ from __future__ import annotations
 import gzip
 import json
 import logging
+import re
 import time
 import uuid
 from dataclasses import dataclass
@@ -49,6 +50,7 @@ POLL_SECONDS = 20
 POLL_LIMIT = 45  # fetch_report (one report, waited for): about 15 minutes
 QUICK_ROUNDS = 9  # a sync waits about 3 minutes for quick reports; later ones are collected by collect_amazon_ads
 REPORT_EXPIRY_HOURS = 6  # Amazon says up to about 3 hours
+DUPLICATE = re.compile(r"duplicate of\s*:\s*([0-9A-Za-z-]+)")
 ASK_AGAIN_HOURS = 12  # a report made in the last 12 hours isn't asked for again
 TIMEOUT = 60
 ZERO = Decimal("0")
@@ -283,8 +285,15 @@ def create_report(client: Client, profile: AmazonAdsProfile, kind: str, start: d
     body = {"name": f"Homiely {kind} {start}–{end}", "startDate": start.isoformat(), "endDate": end.isoformat(),
             "configuration": {"adProduct": spec["adProduct"], "groupBy": spec["groupBy"], "columns": spec["columns"],
                               "reportTypeId": spec["reportTypeId"], "timeUnit": "DAILY", "format": "GZIP_JSON"}}
-    created = client.request("POST", "/reporting/reports", profile.profile_id, json=body,
-                             headers={"Content-Type": "application/vnd.createasyncreportrequest.v3+json"})
+    try:
+        created = client.request("POST", "/reporting/reports", profile.profile_id, json=body,
+                                 headers={"Content-Type": "application/vnd.createasyncreportrequest.v3+json"})
+    except AdsError as exc:
+        # 425: the same report is already being made; Amazon names it, so that one is used.
+        same = DUPLICATE.search(str(exc)) if exc.status == 425 else None
+        if same:
+            return same.group(1)
+        raise
     return created.json()["reportId"]
 
 

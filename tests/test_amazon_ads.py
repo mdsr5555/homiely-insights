@@ -297,3 +297,21 @@ def test_the_collect_job_is_silent_when_nothing_waits_and_collects_when_some_do(
     assert len(runs) == 3 and runs[-1].rows == 4
     history = manual_sync.history(db, "sync_amazon_ads", also={"collect_amazon_ads": "Collected automatically"})
     assert history[0].by == "Collected automatically"
+
+
+def test_a_duplicate_request_uses_the_report_amazon_is_already_making(db, ads_keys, monkeypatch):
+    from app.amazon_ads_models import AmazonAdsReport
+
+    class Duplicate(FakeAmazon):
+        def request(self, method, url, headers=None, **kwargs):
+            if method == "POST" and url.endswith("/reporting/reports") and kwargs["json"]["configuration"]["reportTypeId"] == "sbCampaigns":
+                self.asked.append((method, "/reporting/reports", headers.get("Amazon-Advertising-API-Scope")))
+                return Response({"code": "425", "detail": "The Request is a duplicate of : SB"}, 425)
+            return super().request(method, url, headers=headers, **kwargs)
+
+    fake = Duplicate({"SP": SP, "SB": SB})
+    connect(db, monkeypatch, fake)
+    result = amazon_ads.sync(db, date(2026, 10, 1), sleep=lambda s: None)
+    db.commit()
+    assert result.problems == [] and result.rows == 6
+    assert {r.report_id for r in db.scalars(select(AmazonAdsReport).where(AmazonAdsReport.ad_product == "SB"))} == {"SB"}
