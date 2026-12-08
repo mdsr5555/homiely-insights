@@ -45,19 +45,6 @@ def buyer_turn(status: str | None) -> bool:
     return "WAITING_BUYER" in (status or "").upper()
 
 
-def account(db: Session) -> EbayAccount | None:
-    """The connected eBay account for this server's keyset (whose environment may be saved in the
-    app's eBay settings, not .env: ebay.configuration, as the eBay syncs use)."""
-    from app.services import ebay
-
-    try:
-        environment = ebay.configuration(db).ebay_environment
-    except ebay.EbayError:
-        return None
-    return db.scalar(select(EbayAccount).where(EbayAccount.status == "connected", EbayAccount.environment == environment)
-                     .order_by(EbayAccount.id).limit(1))
-
-
 def facts_hash(thread: SupportThread) -> str:
     """What a suggestion depends on: a new one only when one of these changes."""
     parts = [thread.source, thread.ebay_status, thread.order_ref, thread.sku, thread.tracking_number, thread.carrier,
@@ -133,31 +120,42 @@ def parse_fulfilment(payload: dict) -> tuple[str | None, dt.date | None]:
     return None, None
 
 
-def fetch_tracking(db: Session, acct: EbayAccount, client=None) -> int:
-    """Tracking for open threads that don't have it yet (one eBay call each, capped a run)."""
+def fetch_tracking(db: Session, client=None) -> int:
+    """Tracking for open threads that don't have it yet: one eBay call each (capped a run), through
+    the eBay account the case came from (its ebay_returns row), so no setting can point elsewhere."""
     from app.services import ebay
 
-    client = client or ebay.Client(db, acct)
     wanted = list(db.scalars(select(SupportThread).where(
         SupportThread.channel == "ebay", SupportThread.status.in_(OPEN_THREADS), SupportThread.tracking_number.is_(None),
         SupportThread.order_ref.is_not(None)).order_by(SupportThread.id).limit(MAX_TRACKING_LOOKUPS)))
+    owners = dict(db.execute(select(EbayReturn.return_ref, EbayReturn.account_id)
+                             .where(EbayReturn.return_ref.in_([t.source_ref for t in wanted]))).all()) if wanted else {}
+    clients: dict[int, object] = {}
     found = 0
     for thread in wanted:
         if thread.tracking_checked_at is not None and _now() - _aware(thread.tracking_checked_at) < dt.timedelta(hours=12):
             continue
+        account_id = owners.get(thread.source_ref)
+        acct = db.get(EbayAccount, account_id) if account_id else None
+        if acct is None or acct.status == "replaced":
+            log.warning("Support: tracking for %s not read: its eBay account isn't connected", thread.source_ref)
+            continue
         thread.tracking_checked_at = _now()
         try:
-            response = client.request("GET", FULFILMENT_PATH.format(order=thread.order_ref),
-                                      scope="https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly")
+            api = client or clients.setdefault(acct.id, ebay.Client(db, acct))
+            response = api.request("GET", FULFILMENT_PATH.format(order=thread.order_ref),
+                                   scope="https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly")
             payload = response.json() if response.status_code == 200 else {}
         except Exception as error:  # noqa: BLE001 - one order's tracking never stops the run
-            log.warning("Support: tracking for %s not read: %s", thread.source_ref, type(error).__name__)
+            log.warning("Support: tracking for %s not read: %s %s", thread.source_ref, type(error).__name__, str(error)[:200])
             continue
         number, shipped = parse_fulfilment(payload)
         if number:
             thread.tracking_number, thread.shipped_on = number, shipped
             thread.carrier = carrier_from_tracking(number)
             found += 1
+        else:
+            log.info("Support: no tracking on eBay for %s's order", thread.source_ref)
     db.flush()
     return found
 
@@ -197,11 +195,8 @@ def suggest_due(db: Session, today: dt.date, client=None, limit: int = MAX_CALLS
 
 def check(db: Session, today: dt.date, ai_client=None, ebay_client=None) -> dict:
     """The whole run: sync, tracking, suggestions."""
-    acct = account(db)
-    if acct is None:
-        log.warning("Support eBay: no connected eBay account for this keyset: no tracking look-ups")
-    result = sync(db, acct.id if acct else None)
-    result["tracking"] = fetch_tracking(db, acct, ebay_client) if acct else 0
+    result = sync(db)
+    result["tracking"] = fetch_tracking(db, ebay_client)
     result.update(suggest_due(db, today, ai_client))
     return result
 

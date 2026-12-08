@@ -236,12 +236,25 @@ def test_no_call_while_ebay_waits_for_the_buyer(db, keyed, account):
     assert thread.status == "done" and len(claude.asked) == 2
 
 
-def test_the_account_follows_the_keyset_saved_in_the_app(db, account, monkeypatch):
-    """Dev's keyset (and so its environment) can be saved in the app, not .env."""
+def test_tracking_is_read_through_the_cases_own_account(db, keyed, account, monkeypatch):
+    """Whatever the settings say (dev's keyset can be saved in the app): the account the case came from."""
     from app.services import ebay
 
-    account.environment = "production"
+    monkeypatch.setattr(get_settings(), "ebay_environment", "something-else")
+    used = []
+
+    class Client(FakeEbay):
+        def __init__(self, db, acct):
+            super().__init__()
+            used.append(acct.id)
+
+    monkeypatch.setattr(ebay, "Client", Client)
+    add_case(db, account)
+    result = cases.check(db, TODAY, ai_client=FakeClaude())
+    assert used == [account.id] and result["tracking"] == 1
+    # A connection combined into another isn't used.
+    thread = db.scalar(select(SupportThread))
+    thread.tracking_number, thread.tracking_checked_at = None, None
+    account.status = "replaced"
     db.commit()
-    monkeypatch.setattr(get_settings(), "ebay_environment", "sandbox")
-    monkeypatch.setattr(ebay, "configuration", lambda db=None: SimpleNamespace(ebay_environment="production"))
-    assert cases.account(db).id == account.id
+    assert cases.fetch_tracking(db) == 0 and used == [account.id]
