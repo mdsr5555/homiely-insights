@@ -9,7 +9,7 @@ use from them (Advertising tab; real ad spend per SKU in Profit & Loss).
 - Reports (v3, asynchronous): Sponsored Products by advertised SKU (spAdvertisedProduct),
   Sponsored Brands and Sponsored Display by campaign (sbCampaigns, sdCampaigns), daily. Each
   sync asks for the last SYNC_DAYS days (Amazon restates recent days), the first one for
-  FIRST_DAYS; rows are replaced day by day.
+  first_days() (FIRST_DAYS, 21 on dev); rows are replaced day by day.
 
 Spend is in the profile's currency, excluding VAT (Amazon's reports).
 """
@@ -40,7 +40,7 @@ API = "https://advertising-api-eu.amazon.com"
 SCOPE = "advertising::campaign_management"
 CALLBACK_PATH = "/amazon-ads/callback"
 COUNTRY_MARKETPLACE = {"UK": "UK", "GB": "UK", "FR": "FR"}
-FIRST_DAYS = 60  # the first sync: the last 60 days (Amazon keeps 95)
+FIRST_DAYS = 90  # the first sync: the last 90 days (Amazon keeps about 95), so P&L has whole months
 DEV_FIRST_DAYS = 21  # on dev: 3 weeks (its data is never released, and it's quicker)
 SYNC_DAYS = 14  # every sync after that: the last 14 days (attribution keeps changing them)
 MAX_REPORT_DAYS = 31  # Amazon's longest report: a longer period is asked for in parts
@@ -302,7 +302,7 @@ def store(db: Session, profile: AmazonAdsProfile, kind: str, start: date, end: d
 
 
 def first_days() -> int:
-    """How far back the first sync of a profile goes: 60 days, 21 on dev."""
+    """How far back the first sync of a profile goes: 90 days, 21 on dev."""
     return DEV_FIRST_DAYS if get_settings().app_env == "dev" else FIRST_DAYS
 
 

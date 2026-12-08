@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- **Amazon Ads: the first sync loads 60 days in parts.** Amazon allows 31 days a report at most, so
+- **Amazon Ads: the first sync loads 90 days (was 60), in parts.** Enough for whole months in Profit &
+  Loss (Amazon keeps about 95 days). Amazon allows 31 days a report at most, so
   a longer period is asked for in parts (the first sync failed with "range (59 days) must not exceed
   maximum range (31 days)"). On dev the first sync loads 3 weeks (its data is never released).
 
