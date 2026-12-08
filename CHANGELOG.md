@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Support tab (new), step 1: Carrier claims.** A **Support** menu with each channel's customer
+  support (eBay first, being set up at Level 0: suggest only, never send; Amazon, TikTok Shop,
+  Website and Temu later) and **Carrier claims**: Evri, Royal Mail, Yodel and Other tabs, each
+  claim with its tracking number (carrier tracking link), the order on any platform (linked),
+  SKU, reason, status, the carrier's claim number, amounts claimed and paid, dates, a follow-up
+  date (due ones first and counted per carrier) and a history of every change. Its own module
+  (app/support) and its own schema, `support` (migration 0083: support_carrier_claims and
+  support_carrier_claim_events); new permissions `support.view` and `support.claims` (inventory
+  managers, admins, super admins). References only: no buyer personal data.
+
 - **CI tests in parallel:** the suite runs in 4 parts on 4 machines at once (`TEST_SHARD`, whole
   files, about 319 tests each), each part over the machine's processors (pytest-xdist, `-n auto`).
   A final job, still named **tests**, passes only when every part did, so the production deploy's

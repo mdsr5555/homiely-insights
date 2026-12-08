@@ -1317,6 +1317,37 @@ Drive. If the passphrase file is missing, HR is left out and you're emailed.
 backup's HR part by hand:
 `openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass file:.hr-backup-passphrase -in hr.dump.enc | docker compose exec -T db pg_restore --list | head`
 
+### Support (main menu; inventory managers, admins and super admins)
+
+Customer support for every sales channel, and the claims we make with carriers. Its own module
+(app/support) with its own tables in a separate database schema, `support`: it only reads the rest
+of the app, so it can be removed without touching anything else. The plan is
+docs/support-agent-spec.md.
+
+The **Support** menu has each channel's customer support, then **Carrier claims**:
+
+- **eBay customer support**: being set up. At Level 0 an assistant will read buyer messages and
+  open cases, sort each into a case type (docs/support-playbook.md), look up the order and
+  tracking, and suggest a reply and an action. People decide everything; nothing is ever sent to a
+  buyer from here. The page lists what still has to be done before it starts.
+- **Amazon, TikTok Shop, Website and Temu customer support**: coming later, on the same design.
+- **Carrier claims**: one tab per carrier (**Evri**, **Royal Mail**, **Yodel**, **Other**), each with
+  its open claims and how many have a follow-up due. Each claim keeps the tracking number (linked to
+  the carrier's tracking page), the platform and order ID (linked to the order on eBay, Amazon or
+  TikTok Shop; for the website or Temu, paste the order's link), the SKU, the reason (lost,
+  damaged, late, wrong address), the carrier's claim number, the item value and the amounts claimed
+  and paid, and the dates (sent, claimed, follow up, settled). **Open** shows claims not yet paid or
+  rejected, follow-ups due first; **Follow up due** those whose follow-up date has come; **Paid or
+  rejected** the settled ones. Search by tracking number, order ID, claim number or SKU.
+  On a claim's page, **Update** changes the status and/or adds a note (a call, an email, the
+  carrier's answer); every change is kept in its **History** with who and when. The first status
+  after Not started fills in "Claimed on" with today; Paid or Rejected fills in "Settled on" and
+  clears the follow-up. Only references are kept: never type a buyer's name, address, phone or
+  email on a claim.
+
+Who: inventory managers, admins and super admins see Support and add and update claims
+(`support.view`, `support.claims`); read-only and HR users don't see it.
+
 ### Settings (account menu; super admins only)
 
 Open it from your initials in the top right → **Settings**.

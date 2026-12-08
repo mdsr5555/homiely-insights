@@ -13,6 +13,7 @@ from app import auth
 from app.config import get_settings
 from app.db import get_engine
 from app.hr import routes as hr_routes
+from app.support import routes as support_routes
 from app.routes import (
     amazon_ads,
     amazon_shipments,
@@ -90,6 +91,7 @@ app.include_router(doc_templates.router)
 app.include_router(reports.router)
 app.include_router(amazon_ads.router)  # Amazon Ads connection (Reports → Advertising)
 app.include_router(hr_routes.router)  # HR Management (app/hr), its own module
+app.include_router(support_routes.router)  # Support (app/support), its own module
 app.include_router(users.router)
 app.include_router(access.router)
 app.include_router(notifications.router)

@@ -1,0 +1,136 @@
+"""The Support tab: each channel's customer support (eBay first) and Carrier claims."""
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi.responses import RedirectResponse
+from sqlalchemy.orm import Session
+
+from app.auth import require
+from app.db import get_db
+from app.models import User
+from app.services import idempotency
+from app.services.sales import local_today
+from app.support import channels, claims
+from app.support.models import CARRIERS, PLATFORMS, REASONS, STATUSES, CarrierClaim
+from app.templating import flash, templates
+
+router = APIRouter(prefix="/support", dependencies=[Depends(require("support.view"))])
+
+CLAIM_FIELDS = claims.FIELDS
+
+
+def _context(**extra) -> dict:
+    return {"channels": channels.CHANNELS, "carriers": CARRIERS, "platforms": PLATFORMS, "reasons": REASONS,
+            "statuses": STATUSES, **extra}
+
+
+@router.get("")
+def support_home():
+    return RedirectResponse("/support/ebay", status_code=303)
+
+
+# ---------------------------------------------------------------- Carrier claims (before /{channel})
+
+
+def _carrier(value: str) -> str:
+    return value if value in CARRIERS else "evri"
+
+
+@router.get("/claims")
+def claims_page(request: Request, carrier: str = "evri", view: str = "open", q: str = "", db: Session = Depends(get_db)):
+    carrier = _carrier(carrier)
+    view = view if view in claims.VIEWS else "open"
+    today = local_today()
+    return templates.TemplateResponse(request, "support/claims.html", _context(
+        section="claims", carrier=carrier, view=view, views=claims.VIEWS, q=q[:100],
+        rows=claims.rows(db, carrier, view, today, q[:100]), counts=claims.counts(db, today)))
+
+
+async def _form(request: Request) -> dict:
+    data = await request.form()
+    return {name: str(data.get(name) or "") for name in (*CLAIM_FIELDS, "form_token")}
+
+
+def _form_page(request: Request, claim: CarrierClaim | None, form: dict, error: str | None = None, status_code: int = 200):
+    return templates.TemplateResponse(request, "support/claim_form.html", _context(
+        section="claims", claim=claim, form=form, error=error, carrier=form.get("carrier") or "evri"), status_code=status_code)
+
+
+@router.get("/claims/new")
+def new_claim(request: Request, carrier: str = "evri", _user: User = Depends(require("support.claims"))):
+    return _form_page(request, None, {"carrier": _carrier(carrier), "platform": "ebay", "reason": "lost", "status": "not_started"})
+
+
+@router.post("/claims/new")
+async def create_claim(request: Request, db: Session = Depends(get_db), user: User = Depends(require("support.claims"))):
+    form = await _form(request)
+    if (again := idempotency.claim(db, form["form_token"], user, "support:claim:new")) is not None:
+        flash(request, idempotency.REPEAT_MESSAGE)
+        return RedirectResponse(again, status_code=303)
+    try:
+        claim = claims.create(db, form, user)
+    except claims.ClaimError as exc:
+        db.rollback()
+        return _form_page(request, None, form, str(exc), 400)
+    url = f"/support/claims/{claim.id}"
+    idempotency.done(db, form["form_token"], url)
+    flash(request, f"Added the {CARRIERS[claim.carrier]} claim for {claim.tracking_number}.")
+    return RedirectResponse(url, status_code=303)
+
+
+def _get(db: Session, claim_id: int) -> CarrierClaim:
+    claim = db.get(CarrierClaim, claim_id)
+    if claim is None:
+        raise HTTPException(status_code=404)
+    return claim
+
+
+@router.get("/claims/{claim_id}")
+def claim_page(claim_id: int, request: Request, db: Session = Depends(get_db)):
+    claim = _get(db, claim_id)
+    return templates.TemplateResponse(request, "support/claim.html", _context(
+        section="claims", claim=claim, carrier=claim.carrier, row=claims.row(claim, local_today())))
+
+
+@router.get("/claims/{claim_id}/edit")
+def edit_claim_page(claim_id: int, request: Request, db: Session = Depends(get_db),
+                    _user: User = Depends(require("support.claims"))):
+    claim = _get(db, claim_id)
+    return _form_page(request, claim, claims.form_values(claim))
+
+
+@router.post("/claims/{claim_id}/edit")
+async def edit_claim(claim_id: int, request: Request, db: Session = Depends(get_db),
+                     user: User = Depends(require("support.claims"))):
+    claim = _get(db, claim_id)
+    form = await _form(request)
+    try:
+        claims.update(db, claim, form, user)
+    except claims.ClaimError as exc:
+        db.rollback()
+        return _form_page(request, db.get(CarrierClaim, claim_id), form, str(exc), 400)
+    flash(request, "Saved the claim.")
+    return RedirectResponse(f"/support/claims/{claim.id}", status_code=303)
+
+
+@router.post("/claims/{claim_id}/status")
+def claim_status(claim_id: int, request: Request, status: str = Form(""), note: str = Form(""),
+                 db: Session = Depends(get_db), user: User = Depends(require("support.claims"))):
+    claim = _get(db, claim_id)
+    try:
+        claims.change_status(db, claim, status or claim.status, note, user)
+    except claims.ClaimError as exc:
+        flash(request, str(exc))
+        return RedirectResponse(f"/support/claims/{claim.id}", status_code=303)
+    flash(request, f"Saved. The claim is {STATUSES[claim.status].lower()}.")
+    return RedirectResponse(f"/support/claims/{claim.id}", status_code=303)
+
+
+# ---------------------------------------------------------------- each channel's customer support
+
+
+@router.get("/{channel}")
+def channel_page(channel: str, request: Request):
+    found = channels.BY_KEY.get(channel)
+    if found is None:
+        raise HTTPException(status_code=404)
+    template = "support/ebay.html" if found.key == "ebay" else "support/coming_later.html"
+    return templates.TemplateResponse(request, template, _context(section=found.key, channel=found))

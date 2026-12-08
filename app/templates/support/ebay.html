@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}eBay customer support · Homiely Insights{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold mb-4">Support</h1>
+{% include "support/_nav.html" %}
+<div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]" data-ebay-support>
+  <section class="rounded-xl bg-white border border-slate-200 p-5 text-sm text-slate-700">
+    <h2 class="text-lg font-semibold text-slate-900">eBay customer support</h2>
+    <p class="mt-1 text-slate-500">Level 0: the assistant suggests, people decide. Nothing is ever sent to a buyer from here.</p>
+    <p class="mt-4 font-medium text-slate-900">What it will do</p>
+    <ul class="mt-1 list-disc pl-5 space-y-1">
+      <li>Read new buyer messages and open eBay cases, soonest eBay deadline first (cases need an answer within 24 hours).</li>
+      <li>Sort each one into a case type: not received but shows delivered, not received and still moving, stuck with no scan for 5+ days, wrong item, delivered to the wrong address, product feedback, asking for tracking, or other.</li>
+      <li>Look up the order and its tracking, then write a suggested reply and a suggested action (for example "start a claim with Evri").</li>
+      <li>Let you copy the reply, open the order on eBay, mark it done or reject it with a reason, or start a carrier claim with one click.</li>
+    </ul>
+    <p class="mt-4 font-medium text-slate-900">Always for a person, at every level</p>
+    <p class="mt-1">Refunds (it can only recommend one), angry buyers, mentions of Trading Standards or legal action, anything it isn't sure of, and anything outside the playbook.</p>
+  </section>
+  <aside class="rounded-xl bg-white border border-slate-200 p-5 text-sm" data-ebay-setup>
+    <h2 class="font-semibold text-slate-900">Being set up</h2>
+    <ol class="mt-2 space-y-2 list-decimal pl-5 text-slate-700">
+      <li>eBay's "delete this buyer's data" notifications, and messages kept 90 days at most</li>
+      <li>The eBay developer keyset switched to those notifications</li>
+      <li>The Anthropic API key in the server's settings</li>
+      <li>eBay's higher API limits (Application Growth Check)</li>
+      <li>The queue: read, sort and suggest (Level 0)</li>
+    </ol>
+    <p class="mt-3 text-slate-500">Until then, lost or damaged parcels go under <a href="/support/claims" class="text-emerald-800 underline">Carrier claims</a>.</p>
+  </aside>
+</div>
+{% endblock %}

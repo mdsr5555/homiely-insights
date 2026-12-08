@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% from "_dates.html" import date_input %}
+{% block title %}{{ 'Edit claim' if claim else 'New carrier claim' }} · Homiely Insights{% endblock %}
+{% set field = "mt-1 w-full rounded-lg border border-slate-300 px-3 text-base sm:text-sm bg-white" %}
+{% block content %}
+<h1 class="text-2xl font-semibold mb-4">Support</h1>
+{% include "support/_nav.html" %}
+<form method="post" action="{{ '/support/claims/' ~ claim.id ~ '/edit' if claim else '/support/claims/new' }}"
+      class="rounded-xl bg-white border border-slate-200 p-4 sm:p-5 max-w-3xl" data-claim-form>
+  <input type="hidden" name="form_token" value="{{ form_token() }}">
+  <h2 class="text-lg font-semibold">{{ 'Edit the claim for ' ~ claim.tracking_number if claim else 'New carrier claim' }}</h2>
+  <p class="text-sm text-slate-500 mt-1">References only: never type a buyer's name, address, phone or email here.</p>
+  {% if error %}<p class="mt-3 rounded-lg bg-red-50 border border-red-200 text-red-800 px-3 py-2 text-sm" role="alert" data-error>{{ error }}</p>{% endif %}
+
+  <fieldset class="mt-4 grid gap-3 sm:grid-cols-3">
+    <legend class="text-sm font-medium text-slate-900 mb-1 sm:col-span-3">The parcel</legend>
+    <label class="block"><span class="text-sm text-slate-600">Carrier</span>
+      <select name="carrier" class="{{ field }}" data-claim-carrier>
+        {% for key, label in carriers.items() %}<option value="{{ key }}" {{ 'selected' if form.carrier == key }}>{{ label }}</option>{% endfor %}
+      </select></label>
+    <label class="block"><span class="text-sm text-slate-600">Carrier's name <span class="text-slate-400">(for Other)</span></span>
+      <input name="carrier_name" value="{{ form.carrier_name or '' }}" maxlength="100" placeholder="e.g. DPD" class="{{ field }}"></label>
+    <label class="block"><span class="text-sm text-slate-600">Tracking number</span>
+      <input name="tracking_number" value="{{ form.tracking_number or '' }}" required maxlength="60" class="{{ field }} font-mono"></label>
+    <label class="block"><span class="text-sm text-slate-600">Reason</span>
+      <select name="reason" class="{{ field }}">
+        {% for key, label in reasons.items() %}<option value="{{ key }}" {{ 'selected' if form.reason == key }}>{{ label }}</option>{% endfor %}
+      </select></label>
+    <label class="block"><span class="text-sm text-slate-600">Date sent</span>{{ date_input('shipped_on', form.shipped_on, field) }}</label>
+    <label class="block"><span class="text-sm text-slate-600">SKU <span class="text-slate-400">(optional)</span></span>
+      <input name="sku" value="{{ form.sku or '' }}" maxlength="100" class="{{ field }}"></label>
+  </fieldset>
+
+  <fieldset class="mt-5 grid gap-3 sm:grid-cols-3">
+    <legend class="text-sm font-medium text-slate-900 mb-1 sm:col-span-3">The order</legend>
+    <label class="block"><span class="text-sm text-slate-600">Platform</span>
+      <select name="platform" class="{{ field }}">
+        {% for key, label in platforms.items() %}<option value="{{ key }}" {{ 'selected' if form.platform == key }}>{{ label }}</option>{% endfor %}
+      </select></label>
+    <label class="block"><span class="text-sm text-slate-600">Order ID</span>
+      <input name="order_id" value="{{ form.order_id or '' }}" maxlength="100" placeholder="e.g. 12-34567-89012" class="{{ field }} font-mono"></label>
+    <label class="block"><span class="text-sm text-slate-600">Order link <span class="text-slate-400">(Website, Temu)</span></span>
+      <input name="order_url" value="{{ form.order_url or '' }}" maxlength="500" placeholder="https://…" class="{{ field }}"></label>
+    <p class="sm:col-span-3 text-xs text-slate-500">eBay, Amazon and TikTok Shop orders link to the order by their ID. For the website or Temu, paste the order's link.</p>
+  </fieldset>
+
+  <fieldset class="mt-5 grid gap-3 sm:grid-cols-3">
+    <legend class="text-sm font-medium text-slate-900 mb-1 sm:col-span-3">The claim</legend>
+    <label class="block"><span class="text-sm text-slate-600">Status</span>
+      <select name="status" class="{{ field }}">
+        {% for key, label in statuses.items() %}<option value="{{ key }}" {{ 'selected' if form.status == key }}>{{ label }}</option>{% endfor %}
+      </select></label>
+    <label class="block"><span class="text-sm text-slate-600">Carrier's claim number</span>
+      <input name="claim_reference" value="{{ form.claim_reference or '' }}" maxlength="100" class="{{ field }} font-mono"></label>
+    <label class="block"><span class="text-sm text-slate-600">Claimed on</span>{{ date_input('submitted_on', form.submitted_on, field) }}</label>
+    <label class="block"><span class="text-sm text-slate-600">Item value (£)</span>
+      <input name="item_value" value="{{ form.item_value or '' }}" inputmode="decimal" class="{{ field }} tabular-nums"></label>
+    <label class="block"><span class="text-sm text-slate-600">Amount claimed (£)</span>
+      <input name="amount_claimed" value="{{ form.amount_claimed or '' }}" inputmode="decimal" class="{{ field }} tabular-nums"></label>
+    <label class="block"><span class="text-sm text-slate-600">Amount paid (£)</span>
+      <input name="amount_paid" value="{{ form.amount_paid or '' }}" inputmode="decimal" class="{{ field }} tabular-nums"></label>
+    <label class="block"><span class="text-sm text-slate-600">Follow up on</span>{{ date_input('follow_up_on', form.follow_up_on, field) }}</label>
+    <label class="block"><span class="text-sm text-slate-600">Settled on</span>{{ date_input('resolved_on', form.resolved_on, field) }}</label>
+    <label class="block sm:col-span-3"><span class="text-sm text-slate-600">Notes</span>
+      <textarea name="notes" rows="3" maxlength="4000" class="{{ field }} py-2">{{ form.notes or '' }}</textarea></label>
+  </fieldset>
+
+  <div class="mt-5 flex flex-wrap gap-2">
+    <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-10 text-sm hover:bg-emerald-700">{{ 'Save' if claim else 'Add claim' }}</button>
+    <a href="{{ '/support/claims/' ~ claim.id if claim else '/support/claims?carrier=' ~ carrier }}" class="rounded-lg border border-slate-300 bg-white px-4 h-10 inline-flex items-center text-sm hover:bg-slate-50">Cancel</a>
+  </div>
+</form>
+{% endblock %}

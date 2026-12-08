@@ -100,6 +100,8 @@ CATALOGUE: tuple[Permission, ...] = (
     _p("payroll.manage", "HR", "HS", "Create pay runs, edit payslips, adjustments, payslip PDFs and emails, exports"),
     _p("payroll.approve", "HR", "HS", "Approve and lock pay runs and adjustments"),
     _p("hr.delete", "HR", "S", "Permanently delete a leaver after the payroll retention period"),
+    _p("support.view", "Support", "MAS", "See Support: each channel's customer support and Carrier claims", changes=False),
+    _p("support.claims", "Support", "MAS", "Add and edit carrier claims, change their status and add notes"),
     _p("access.view", "Users & access", "RHMAS", "See Access Management → Roles & permissions", changes=False),
     _p("access.edit_roles", "Users & access", "S", "Change which permissions each role has (Roles & permissions), and reset them"),
     _p("users.manage", "Users & access", "AS", "Invite, rename, change the role of, disable and delete users (not super admins)"),
@@ -111,7 +113,7 @@ CATALOGUE: tuple[Permission, ...] = (
 )
 
 AREAS = ("Overview", "Stock", "Products", "Orders", "Shipments", "Returns", "Reports", "Suppliers & Tags",
-         "Templates", "HR", "Users & access", "Settings & backups")
+         "Templates", "HR", "Support", "Users & access", "Settings & backups")
 PERMISSIONS: dict[str, Permission] = {p.name: p for p in CATALOGUE}
 assert len(PERMISSIONS) == len(CATALOGUE) and all(p.area in AREAS for p in CATALOGUE)
 
