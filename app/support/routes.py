@@ -192,7 +192,9 @@ def _inbox(db: Session, view: str, thread_id: int | None) -> dict:
         view = view or ("action" if lists["action"] or not lists["buyer"] else "buyer")
     if selected is None and lists[view]:
         selected = lists[view][0]
-    return {"views": INBOX_VIEWS, "lists": lists, "view": view, "selected": selected}
+    # A suggestion made before the facts changed (e.g. the tracking found since): shown as out of date.
+    stale = bool(selected and selected.proposal and selected.facts_hash and selected.facts_hash != cases.facts_hash(selected))
+    return {"views": INBOX_VIEWS, "lists": lists, "view": view, "selected": selected, "stale": stale}
 
 
 @router.get("/{channel}")

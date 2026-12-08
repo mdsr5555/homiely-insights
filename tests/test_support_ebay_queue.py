@@ -288,3 +288,19 @@ def test_a_failed_tracking_look_up_is_tried_again_at_the_next_check(db, keyed, a
     assert db.scalar(select(SupportThread)).tracking_checked_at is None
     result = cases.check(db, TODAY, ai_client=FakeClaude(), ebay_client=FakeEbay())
     assert result["tracking"] == 1 and db.scalar(select(SupportThread)).tracking_number == "C00HHA0123456789"
+
+
+def test_a_suggestion_made_before_the_tracking_was_found_is_shown_out_of_date(db, keyed, account, client, logged_in):
+    add_case(db, account)
+    cases.check(db, TODAY, ai_client=FakeClaude(), ebay_client=FakeEbay(tracking=""))  # no tracking yet
+    db.commit()
+    thread = db.scalar(select(SupportThread))
+    assert "data-stale-proposal" not in client.get(f"/support/ebay?t={thread.id}").text
+    row = db.scalar(select(EbayReturn))
+    row.status = "WAITING_BUYER_RESPONSE"
+    thread.tracking_number, thread.carrier = "C00HHA0651537188", "evri"
+    db.commit()
+    cases.check(db, TODAY, ai_client=FakeClaude(), ebay_client=FakeEbay())
+    db.commit()
+    page = client.get(f"/support/ebay?t={thread.id}").text
+    assert "data-stale-proposal" in page and "the tracking was found" in page and "hands the case back" in page

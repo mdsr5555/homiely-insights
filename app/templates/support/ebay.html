@@ -95,11 +95,14 @@
     <section class="rounded-xl bg-white border {{ 'border-amber-300' if p and p.needs_human else 'border-slate-200' }} p-4 text-sm" data-proposal>
       <h3 class="font-semibold text-slate-900">Assistant</h3>
       {% if p %}
+      {% if ib.stale %}<p class="mt-2 rounded-lg bg-slate-100 text-slate-700 px-2 py-1.5 text-xs" data-stale-proposal>Out of date: made before {{ 'the tracking was found' if t.tracking_number else 'the case changed' }}. {{ 'A new one is made when eBay hands the case back to us.' if t.status == 'with_buyer' else 'A new one is made at the next check.' }}</p>{% endif %}
+      <div class="{{ 'opacity-60' if ib.stale }}">
       <p class="mt-2"><span class="font-medium">{{ case_types.get(p.case_type, p.case_type) }}</span> <span class="text-xs text-slate-500">· {{ p.confidence }} confidence</span></p>
       <p class="mt-1 text-slate-700">{{ p.summary }}</p>
       <p class="mt-2"><span class="text-xs uppercase tracking-wide text-slate-400">Next step</span><br>{{ actions.get(p.action, p.action) }}{% if p.action_detail %}: {{ p.action_detail }}{% endif %}</p>
       {% if p.needs_human %}<p class="mt-2 rounded-lg bg-amber-50 text-amber-900 px-2 py-1.5 text-xs" data-needs-human>For a person to decide{% if p.human_reason %}: {{ p.human_reason }}{% endif %}</p>{% endif %}
       <p class="mt-2 text-[11px] text-slate-400">{{ p.model }} · {{ p.created_at|localtime }}</p>
+      </div>
       {% elif t.status == 'with_buyer' %}<p class="mt-2 text-slate-500">No suggestion needed while eBay waits for the buyer.</p>
       {% elif t.status == 'waiting' %}<p class="mt-2 text-amber-800">No suggestion yet: it's tried again at the next check.</p>
       {% else %}<p class="mt-2 text-slate-500">No suggestion yet.</p>{% endif %}
