@@ -8,7 +8,7 @@ they always agree. From the money lines Amazon posted (amazon_financial_events, 
                    inventory, inbound placement, low-inventory, removal, subscription and
                    other fees, net of reimbursements (which are income)
     refunds      = money returned to customers (net of fees Amazon gives back, which sit in fees)
-    ads          = Sponsored Products charges (excluding the VAT on them)
+    ads          = advertising: Sponsored Products, Brands and Display (excluding the VAT on them)
     storage      = Amazon's storage and aged-inventory fees, plus the storage costs entered by
                    hand per month (Reports → Storage costs), spread over the month's days
     COGS         = units sold × the product's landed cost valid on the sale day. Returned units
@@ -161,6 +161,11 @@ class Row:
         return (self.net / self.invested * 100) if self.invested else None
 
     @property
+    def tacos(self) -> Decimal | None:
+        """Total advertising cost of sale: ad spend ÷ revenue (all sales, organic ones too), in %."""
+        return (-self.ads / self.revenue * 100) if self.revenue > 0 else None
+
+    @property
     def unit_cost(self) -> Decimal | None:
         """The average product cost per unit sold (of the units that have one)."""
         costed = self.units - self.missing_cost_units
@@ -249,7 +254,7 @@ def vat_rules(company: CompanyProfile | None, marketplace: str) -> VatRules:
                       f"with UK VAT ({uk:g}%), reclaimed in our VAT return. The fees are posted including it (the payout only "
                       f"adds up that way). Excluding VAT: ÷ {1 + uk / 100:g}.") if registered else
              "Not VAT-registered: the VAT on fees is a cost, kept in."),
-            ("ads", "Sponsored Products ads for Amazon France are invoiced under the reverse charge (no VAT on them): the same "
+            ("ads", "Amazon ads for Amazon France are invoiced under the reverse charge (no VAT on them): the same "
                     "in both modes; any VAT Amazon does post on them is added back including VAT."),
             ("reimbursement", "Reimbursements (lost or damaged stock): compensation, no VAT."),
             ("tax", "Other taxes Amazon posts: passed to the tax offices, never in profit."),
@@ -263,7 +268,7 @@ def vat_rules(company: CompanyProfile | None, marketplace: str) -> VatRules:
         ("fees", (f"Amazon charges UK VAT ({uk:g}%) on its fees (referral, FBA, storage and the rest), reclaimed in our VAT return. "
                   f"The fees are posted including it (the payout only adds up that way). Excluding VAT: ÷ {1 + uk / 100:g}.")
          if registered else "Not VAT-registered: the VAT on fees is a cost, kept in."),
-        ("ads", "Sponsored Products ads are posted excluding VAT, with the UK VAT on them as its own line: including VAT adds it back."),
+        ("ads", "Amazon ads are posted excluding VAT, with the UK VAT on them as its own line: including VAT adds it back."),
         ("reimbursement", "Reimbursements (lost or damaged stock): compensation, no VAT."),
         ("tax", "Other taxes Amazon posts: passed to HMRC or reclaimed, never in profit."),
     ))
@@ -519,14 +524,14 @@ def build_both(db: Session, filters: Filters, detail: bool = True) -> dict[str, 
         # Ads reports are excluding VAT; including VAT adds the UK VAT Amazon charges on them
         # (France: reverse charge, none).
         ads_vat = rules.fee_factor if rules.marketplace == "UK" and rules.fees else Decimal("1")
-        for day, seller_sku, cost in ads_api:
+        for day, seller_sku, cost, ad_product in ads_api:
             for m in modes.values():
                 value = -_cents(cost * (ads_vat if m.mode == "incl" else 1))
                 row = row_for(m, sku_ids.get(seller_sku), seller_sku or None) if seller_sku else row_for(m, None, None)
                 row.ads += value
                 row.categories["advertising"] += value
                 if detail:
-                    m.charge_types["advertising"]["Amazon Ads: " + ("Sponsored Products" if seller_sku else "Sponsored Brands / Display")] += value
+                    m.charge_types["advertising"]["Amazon Ads: " + amazon_ads.AD_PRODUCT_NAMES.get(ad_product, ad_product)] += value
                     bucket(m, day)[2] += value
 
     reports = {}
@@ -727,6 +732,7 @@ def kpis(report: Report, comparison: Report | None) -> list[dict]:
              ("Amazon fees", t.fees, c.fees if c else None, "money"),
              ("Refunds", t.refunds, c.refunds if c else None, "money"),
              ("Ad spend", t.ads, c.ads if c else None, "money"),
+             ("TACoS %", t.tacos, c.tacos if c else None, "percent"),
              ("COGS", t.cogs, c.cogs if c else None, "money"),
              ("Net profit", t.net, c.net if c else None, "money"),
              ("Margin %", t.margin, c.margin if c else None, "percent"),

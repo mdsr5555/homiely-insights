@@ -46,7 +46,7 @@ CATEGORIES = {
     "low_inventory_fee": "Low-inventory-level fees",
     "removal_fee": "Removal and disposal fees",
     "subscription_fee": "Subscription",
-    "advertising": "Sponsored Products ads",
+    "advertising": "Advertising (Sponsored Products, Brands, Display)",
     "reimbursement": "Reimbursements",
     "other_fee": "Other fees and charges",
     "tax": "VAT and taxes (not in the P&L)",

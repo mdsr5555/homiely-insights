@@ -481,8 +481,8 @@ def sync(db: Session, today: date, client: Client | None = None, sleep=time.slee
 # ---------------------------------------------------------------- what Reports use
 
 
-def spend_by_sku(db: Session, marketplace: str, start: date, end: date) -> list[tuple[date, str, Decimal]] | None:
-    """For Profit & Loss: (day, seller SKU or "" for SB / SD, cost) for the period, in the
+def spend_by_sku(db: Session, marketplace: str, start: date, end: date) -> list[tuple[date, str, Decimal, str]] | None:
+    """For Profit & Loss: (day, seller SKU or "" for SB / SD, cost, ad type SP / SB / SD) for the period, in the
     marketplace's currency excluding VAT; None when Amazon Ads doesn't cover the whole period
     (not connected, no profile chosen, or not loaded back that far): ads stay estimated."""
     if not connected(db):
@@ -490,10 +490,10 @@ def spend_by_sku(db: Session, marketplace: str, start: date, end: date) -> list[
     profile = profile_for(db, marketplace)
     if profile is None or profile.synced_from is None or profile.synced_from > start:
         return None
-    q = (select(AmazonAdsDaily.date, AmazonAdsDaily.seller_sku, func.sum(AmazonAdsDaily.cost))
+    q = (select(AmazonAdsDaily.date, AmazonAdsDaily.seller_sku, func.sum(AmazonAdsDaily.cost), AmazonAdsDaily.ad_product)
          .where(AmazonAdsDaily.profile_id == profile.id, AmazonAdsDaily.date >= start, AmazonAdsDaily.date <= end)
-         .group_by(AmazonAdsDaily.date, AmazonAdsDaily.seller_sku))
-    return [(day, sku or "", Decimal(cost or 0)) for day, sku, cost in db.execute(q)]
+         .group_by(AmazonAdsDaily.date, AmazonAdsDaily.seller_sku, AmazonAdsDaily.ad_product))
+    return [(day, sku or "", Decimal(cost or 0), kind) for day, sku, cost, kind in db.execute(q)]
 
 
 @dataclass

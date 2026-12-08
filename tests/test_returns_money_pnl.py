@@ -259,7 +259,7 @@ def test_pnl_filter_defaults(logged_in, db):
         select_html = page.split(f'name="{name}"')[1].split("</select>")[0]
         assert f'value="{value}" selected' in select_html, name
     # VAT: a switch (radio buttons), Including VAT by default, kept in the filters form too.
-    assert 'name="vat-mode" value="incl" class="peer sr-only" checked' in page and 'name="vat" value="incl" data-vat-field' in page
+    assert 'name="vat-mode" form="pnl-vat-switch" value="incl" class="peer sr-only" checked' in page and 'name="vat" value="incl" data-vat-field' in page
     assert 'name="group"' not in page and 'name="fee_vat"' not in page and 'name="allocate"' not in page
     assert "Amazon UK" in page and "Amazon France" in page and "All SKUs" in page
 
@@ -282,7 +282,7 @@ def test_uk_and_france_are_kept_apart_each_in_its_own_currency(db, shop, logged_
 
 def test_compare_off_and_same_length_comparison(logged_in, db, shop):
     page = logged_in.get("/reports/amazon/profit-loss?period=custom&start=01/09/2026&end=30/09/2026").text
-    assert "compared with 02/08/2026 to 31/08/2026 (the 30 days before)" in page
+    assert "compare with the previous 30 days (02/08/2026 to 31/08/2026)" in page
     off = logged_in.get("/reports/amazon/profit-loss?period=custom&start=01/09/2026&end=30/09/2026&compare=off").text
     assert "compared with" not in off and "no comparison" not in off
 

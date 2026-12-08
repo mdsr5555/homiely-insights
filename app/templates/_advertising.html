@@ -2,6 +2,7 @@
    (managed on Connected accounts → Amazon), and its figures. #}
 {% from "_reports.html" import gbp, pct with context %}
 {% from "_macros.html" import info %}
+{% from "_dates.html" import date_input %}
 {% set input = "block w-full min-w-0 h-10 rounded-lg border border-slate-300 bg-white px-3 text-base sm:text-sm" %}
 {% set label = "block text-xs font-medium text-slate-600 mb-1" %}
 
@@ -13,22 +14,33 @@
 </section>
 
 {% if ads_connected %}
-<form method="get" class="rounded-xl bg-white border border-slate-200 p-4 grid gap-3 sm:grid-cols-3 mb-4" data-ads-filters>
-  <label class="block min-w-0"><span class="{{ label }}">Account</span>
+{# Filters on one line (phones: two a row). #}
+{% set field = "block min-w-0 w-[calc(50%-0.25rem)] sm:w-auto" %}
+<form method="get" class="rounded-xl bg-white border border-slate-200 p-3 flex flex-wrap items-end gap-x-2 gap-y-3 mb-2" data-ads-filters>
+  <label class="{{ field }} sm:w-40"><span class="{{ label }}">Account</span>
     <select name="marketplace" class="{{ input }}">{% for value, text in accounts.items() %}<option value="{{ value }}" {{ 'selected' if value == v.marketplace }}>{{ text }}</option>{% endfor %}</select></label>
-  <label class="block min-w-0"><span class="{{ label }}">Period</span>
-    <select name="period" class="{{ input }}">{% for value, text in periods.items() if value != 'custom' %}<option value="{{ value }}" {{ 'selected' if value == v.period }}>{{ text }}</option>{% endfor %}</select></label>
-  <div class="flex items-end"><button class="rounded-lg bg-emerald-600 text-white font-medium px-5 h-10 hover:bg-emerald-700">Apply</button></div>
+  <label class="{{ field }} sm:w-44"><span class="{{ label }}">Period</span>
+    <select name="period" class="{{ input }}" data-ads-period>{% for value, text in periods.items() %}<option value="{{ value }}" {{ 'selected' if value == v.period }}>{{ text }}</option>{% endfor %}</select></label>
+  <div class="flex gap-2 min-w-0 w-full sm:w-auto" data-ads-custom {{ 'hidden' if v.period != 'custom' }}>
+    <label class="block min-w-0 flex-1 sm:w-36"><span class="{{ label }}">From</span>{{ date_input("start", v.start, input) }}</label>
+    <label class="block min-w-0 flex-1 sm:w-36"><span class="{{ label }}">To</span>{{ date_input("end", v.end, input) }}</label>
+  </div>
+  <div class="flex gap-2 ml-auto sm:ml-0">
+    <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 sm:px-5 h-10 hover:bg-emerald-700">Apply</button>
+    <a href="/reports/amazon/advertising" class="inline-flex items-center h-10 rounded-lg border border-slate-300 px-3 sm:px-4 text-sm hover:bg-slate-50">Reset</a>
+  </div>
 </form>
+<script>document.querySelector('[data-ads-period]').addEventListener('change', e => { document.querySelector('[data-ads-custom]').hidden = e.target.value !== 'custom'; });</script>
 {% if not ads %}
 <p class="rounded-xl bg-white border border-slate-200 p-4 text-sm text-slate-600" data-ads-empty>No profile is chosen for {{ accounts[v.marketplace] }}: choose one above.</p>
 {% else %}{% set t = ads.total %}
 <p class="text-xs text-slate-500 mb-3">{{ accounts[v.marketplace] }} · {{ v.start }} to {{ v.end }} · {{ ads.currency }}, excluding VAT · sales and orders within 7 days of a click (Sponsored Products), as Amazon attributes them</p>
-<section class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-4" data-ads-kpis>
+<section class="grid grid-cols-3 sm:grid-cols-6 2xl:grid-cols-11 gap-1.5 sm:gap-2 mb-4" data-ads-kpis>
   {% for text, value, help in [
       ('Spend', gbp(t.cost), 'What the ads cost (excluding VAT).'),
       ('Ad sales', gbp(t.sales), 'Sales Amazon attributes to the ads.'),
       ('ACoS', pct(t.acos), 'Advertising cost of sales: spend ÷ ad sales.'),
+      ('TACoS', pct(ads_tacos), 'Total advertising cost of sale: spend ÷ all sales of the period (' ~ (gbp(ads_revenue) if ads_revenue is not none else 'none yet') ~ ', organic ones too, excluding VAT, from Profit & Loss). Lower is better.'),
       ('ROAS', '–' if t.roas is none else '{:,.2f}'.format(t.roas), 'Return on ad spend: ad sales ÷ spend.'),
       ('Orders', t.orders|num, 'Orders attributed to the ads.'),
       ('Units', t.units|num, 'Units in those orders.'),
@@ -36,9 +48,9 @@
       ('Clicks', t.clicks|num, 'Clicks on the ads.'),
       ('CTR', pct(t.ctr), 'Click-through rate: clicks ÷ impressions.'),
       ('CPC', gbp(t.cpc), 'Cost per click: spend ÷ clicks.')] %}
-  <div class="rounded-xl bg-white border border-slate-200 p-4 min-w-0" data-ads-kpi="{{ text }}">
-    <p class="flex items-center justify-between gap-1 text-sm text-slate-500">{{ text }}{% call info("About " ~ text, "right" if loop.index % 2 == 0 else "left") %}{{ help }}{% endcall %}</p>
-    <p class="text-2xl font-semibold tabular-nums mt-1">{{ value }}</p>
+  <div class="rounded-xl bg-white border border-slate-200 px-2 sm:px-3 py-2 min-w-0" data-ads-kpi="{{ text }}">
+    <p class="flex items-center justify-between gap-1 text-xs text-slate-500 whitespace-nowrap">{{ text }}{% call info("About " ~ text, "right" if loop.index % 2 == 0 else "left") %}{{ help }}{% endcall %}</p>
+    <p class="text-base sm:text-lg font-semibold tabular-nums leading-tight mt-0.5 truncate">{{ value }}</p>
   </div>
   {% endfor %}
 </section>

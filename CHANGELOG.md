@@ -15,6 +15,24 @@
   the same rules as dev (one at a time, each at most every 10 minutes; the worker runs them on the
   scheduled jobs' single thread, so they never overlap).
 
+- **Profit & Loss tidied:** the filters and the VAT switch on one line (two a row on a phone);
+  ten compact cards with the comparison arrows explained (green better, red worse, against the
+  previous period of the same length); every figure from the chosen period only; the revenue and
+  net profit chart removed; the summary above the table now equals the cards (account-level costs
+  included, with a note); the Breakdown shows its dates; exports sit by the table.
+- **TACoS** (ad spend ÷ all sales, organic too): a card and a column on Profit & Loss, and a card
+  next to ACoS on Advertising.
+- **Amazon payouts reconciliation** is its own section at the bottom ("by payout period, not the
+  period above"); a payout that doesn't match explains why (ⓘ) and where: by kind, and the orders
+  paid in another period.
+- **Ads in Profit & Loss:** Sponsored Display was already counted; the Breakdown now names
+  Sponsored Products, Brands and Display apart, and the labels no longer say "Sponsored Products"
+  for all ads.
+- **Advertising** uses the whole screen width, with its filters (custom dates too) on one line.
+- **Phones:** the seven main tabs no longer overlap: below large screens they fold into the menu.
+  The eBay support inbox works like a chat app: the list of cases fills the screen (two short
+  lines each), and a case opens on its own with "← All cases".
+
 - **The address is now insights.homiely.com** (dev: dev.insights.homiely.com), switched on the
   server on 8 December 2026 (docs/RENAME-insights.md). The old addresses were retired, not
   redirected (the owner's choice), so old links to inventory.homiely.com no longer work.

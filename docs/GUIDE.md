@@ -250,7 +250,7 @@ The top bar has:
 Menus, dropdowns, pickers and calendars: only **one is open at a time** (opening one closes the
 others), and a click or tap anywhere else, or the **Escape** key, closes it.
 
-On a narrow phone the tabs sit on their own row, or fold into a small menu.
+On a phone the tabs sit on their own row, or fold into a small menu (≡) next to the bell when there are too many to fit: with all seven (Support included), they fold on phones and tablets and show in a row on large screens.
 
 **Dates** are shown and typed as **DD/MM/YYYY** everywhere (25/12/2026; the empty box says so). Or press the small **calendar** button at the right of any date box to pick a day (weeks start on Monday; it works on phones too).
 
@@ -858,17 +858,19 @@ of that day.
   revenue), **ROI % = net profit ÷ (COGS + ad spend)** ("–" only when there's no cost at all) and
   profit per unit.
 
-Filters are kept in the address, so a view can be bookmarked:
+Filters are on one line above the figures (on a phone, two a row) and kept in the address, so a
+view can be bookmarked:
 
 | Filter | Choices | Default |
 |---|---|---|
 | **Account** | Amazon UK or Amazon France | Amazon UK |
 | **Period** | last 7/30 days, this or last month, last 3/6/12 months, year to date, or custom DD/MM/YYYY | last 30 days |
 | **SKUs** | all, or chosen from a searchable list with pictures | all |
-| **Compare with previous period** | on or off; always the same number of days, immediately before | on |
+| **Compare** | with the previous period: on or off; always the same number of days, immediately before | on |
+| **VAT** | Including VAT or Excluding VAT (on a phone: Incl. / Excl. VAT) | Including VAT |
 
-**Including VAT / Excluding VAT** is a switch above the KPI cards: it changes every figure on
-the page at once (cards, table, summary, charts, breakdown, reconciliation) without reloading,
+**Including VAT / Excluding VAT** is a switch on the same line as the filters: it changes every figure on
+the page at once (cards, table, summary, breakdown, reconciliation) without reloading,
 and the address remembers it (exports follow it). How each kind of money is treated is below,
 in "VAT in Amazon Profit & Loss".
 
@@ -877,28 +879,44 @@ hand, other costs not tied to a SKU) are one line in the table and the totals.
 They're never shared out across SKUs.
 
 The page shows:
-- nine large KPI cards (revenue, units, Amazon fees, refunds, ad spend, COGS, net profit, margin,
-  ROI), each with an ⓘ and the change;
-- a revenue and profit trend across the page's width, loaded just after the page (so the page
-  never waits for it), axes from 0, redrawn when the VAT switch changes (the revenue → net profit
-  waterfall was removed);
+- ten compact KPI cards in one row on a wide screen (revenue, units, Amazon fees, refunds, ad
+  spend, **TACoS**, COGS, net profit, margin, ROI), each with an ⓘ. The arrow under each is the
+  change against the previous period of the same length (the line under the filters gives its
+  dates): ▲ up, ▼ down, **green when it's better, red when it's worse** (for fees, refunds, ads,
+  TACoS and COGS, down is better). Percentages change in points (pts). Every figure is for the
+  period chosen only;
+- **TACoS** (total advertising cost of sale) = ad spend ÷ revenue, all sales, organic ones too.
+  Lower is better. It's also a column for each product and on the Advertising tab, next to ACoS
+  (which counts only the sales Amazon gives to the ads, so TACoS is always the lower one);
 - the table by master product: the page uses the whole screen width on this tab; the table and scrolls inside its own box, its header
   row and product column stay put, every heading has an ⓘ. **Live search** (SKU, name or
   product group), **sorting** by product group, name, revenue, units, profit or ROI both ways
-  (click a heading, or the Sort list), 50 products a page, and slim summary boxes above it for
-  the products matching the search (all pages): products, units, revenue, net profit, margin, ROI.
-  Account-level costs and the total are at the bottom;
+  (click a heading, or the Sort list), 50 products a page, and slim summary boxes above it:
+  products, units, revenue, net profit, margin, ROI, TACoS. Without a search they include the
+  account-level costs, so they equal the cards (a note gives "products £X, account-level costs
+  −£Y"); with a search, the matching products only (all pages). Account-level costs and the total
+  are at the bottom. Product costs and the CSV / Excel exports are next to the table's search;
 - **Unit cost**: click it for the product's last 5 landed costs (Products → Product cost), in
   the VAT mode shown, newest first, each with a small tag for where that stock went. Amazon UK
   shows stock sent to **Private UK** or **Amazon UK**; Amazon France shows **Amazon FR** only. Super admins can choose one or type one: it's saved in Reports → Product
   costs from the period's first day (a typed amount including VAT is stored without the VAT
   of the product's latest order);
-- a breakdown by type: open a line for how its VAT is treated and its charge types;
-- the settlement reconciliation, and **One payout**: choose any of the last 26 settlements of the
+- a breakdown by type for the period (its dates in the heading): open a line for how its VAT is
+  treated and its charge types. **Advertising** lists Sponsored Products, Sponsored Brands and
+  Sponsored Display separately once Amazon Ads is connected (Brands and Display are account-level
+  ads);
+- the storage costs entered by hand;
+- at the bottom, **Amazon payouts reconciliation**, by payout period, not the period chosen
+  above: the payouts that overlap it, each for its own dates. A payout that doesn't match has an
+  ⓘ (why: almost always timing) and **Where the difference is**: Amazon's payout and our money
+  lines by kind (sales, refunds, fees, advertising, VAT, reserve) with the difference of each, and
+  the orders paid in another period. Then **One payout**: choose any of the last 26 settlements of the
   account (dates, amount paid) or the **current period** (from the last settlement's end until
   now, "Not paid out yet"), shown in both VAT modes. When we hold no money lines for those dates
   (dev before its finances are synced, for example) it says so instead of showing only 0.00;
 - CSV or Excel exports of what's on screen.
+
+The revenue and net profit chart was removed in v0.10.0.
 
 The figures for each filter combination are kept for 10 minutes, or until the data changes (new
 money, a cost saved, a shipment arriving…), so moving around the page and back is instant; a
@@ -971,7 +989,10 @@ Sources:
 
 The Advertising tab connects the **Amazon Ads API** (Europe) and shows, for Amazon UK or Amazon
 France and a period:
-- spend, ad sales, ACoS, ROAS, orders, units, impressions, clicks, CTR and CPC (each with an ⓘ);
+- spend, ad sales, ACoS, **TACoS** (spend ÷ every sale of the period, from Profit & Loss,
+  excluding VAT), ROAS, orders, units, impressions, clicks, CTR and CPC (each with an ⓘ), as
+  compact cards across the whole screen width; Account, Period (custom dates too), Apply and
+  Reset on one line;
 - tables by ad type (Sponsored Products, Brands, Display), Sponsored Products by SKU, and
   Sponsored Brands / Display by campaign.
 
@@ -1888,7 +1909,7 @@ docker compose exec worker python -m worker.jobs sync_fee_estimates
 ```
 
 Then open Reports → Amazon reports → Profit & Loss, choose **Last 3 months**, and check the
-**Reconciliation with Amazon payouts** panel: each settlement should say **✓ Matched**. A
+**Amazon payouts reconciliation** section at the bottom: each settlement should say **✓ Matched**. A
 difference usually means an event type we don't map yet (the worker log names it: "Financial
 events of an unmapped kind skipped") or money posted right on a settlement's boundary.
 

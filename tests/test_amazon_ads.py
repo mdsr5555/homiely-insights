@@ -167,6 +167,9 @@ def test_reports_sync_and_the_advertising_tab(logged_in, db, ads_keys, monkeypat
     assert summary.total.cost == D("19.75") and summary.total.sales == D("132") and round(summary.total.acos, 2) == D("14.96")
     page = logged_in.get("/reports/amazon/advertising?period=custom&start=01/09/2026&end=30/09/2026").text
     assert "data-ads-kpis" in page and "£19.75" in page and "AMZ-OVAL" in page and "Brand baskets (SB)" in page
+    # TACoS next to ACoS: the spend over every sale of the period (Profit & Loss, excluding VAT).
+    assert 'data-ads-kpi="TACoS"' in page and page.index('data-ads-kpi="ACoS"') < page.index('data-ads-kpi="TACoS"')
+    assert "max-w-none" in page and "data-ads-custom" in page  # full width; custom dates too
 
 
 def test_profit_and_loss_uses_each_skus_own_ad_spend(db, ads_keys, monkeypatch, shop):  # noqa: F811
@@ -184,6 +187,8 @@ def test_profit_and_loss_uses_each_skus_own_ad_spend(db, ads_keys, monkeypatch, 
         assert rows[f"m{shop['round'].id}"].ads == -(D("4.25") * factor).quantize(D("0.01"))
         assert rows["unallocated"].ads == -(D("3") * factor).quantize(D("0.01"))  # Sponsored Brands: account-level
         assert report.total.ads == -(D("19.75") * factor).quantize(D("0.01"))  # Amazon's £36 charge replaced, not added
+        # The Breakdown names each ad type (Sponsored Brands and Display apart, not lumped together).
+        assert {name for name, _ in report.charge_types["advertising"]} == {"Amazon Ads: Sponsored Products", "Amazon Ads: Sponsored Brands"}
     # A period before the reports were loaded: still estimated.
     early = pnl.build(db, filters(start=date(2026, 7, 1), end=date(2026, 9, 30)))
     assert early.ads_estimated and not early.ads_from_api
