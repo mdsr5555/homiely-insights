@@ -109,7 +109,7 @@ def test_no_new_call_until_the_facts_change(db, keyed, account):
     cases.check(db, TODAY, ai_client=claude, ebay_client=FakeEbay())
     assert len(claude.asked) == 1
     row = db.scalar(select(EbayReturn).where(EbayReturn.return_ref == "INR-5001"))
-    row.status = "WAITING_BUYER_RESPONSE"
+    row.status = "OPEN"
     db.commit()
     cases.check(db, TODAY, ai_client=claude, ebay_client=FakeEbay())
     assert len(claude.asked) == 2
@@ -213,3 +213,24 @@ def test_costs_per_model():
     assert ai.cost("claude-opus-5-5", 1_000_000, 0) == Decimal("4.0")
     assert ai.cost("claude-haiku-5-5", 1_000_000, 1_000_000) == Decimal("0.6")
     assert ai.cost("unknown-model", 0, 1_000_000) == Decimal("20.0")  # costed as the dearest
+
+
+def test_no_call_while_ebay_waits_for_the_buyer(db, keyed, account):
+    add_case(db, account, status="WAITING_BUYER_RESPONSE")
+    add_case(db, account, ref="INR-6000")
+    claude = FakeClaude()
+    cases.check(db, TODAY, ai_client=claude, ebay_client=FakeEbay())
+    assert len(claude.asked) == 1  # only INR-6000, our turn
+    assert [(t.source_ref, t.status) for t in cases.queue(db)] == [("INR-6000", "proposed"), ("INR-5001", "with_buyer")]
+    row = db.scalar(select(EbayReturn).where(EbayReturn.return_ref == "INR-5001"))
+    row.status = "WAITING_SELLER_RESPONSE"  # the buyer answered
+    db.commit()
+    cases.check(db, TODAY, ai_client=claude, ebay_client=FakeEbay())
+    assert len(claude.asked) == 2 and db.scalar(select(SupportThread).where(SupportThread.source_ref == "INR-5001")).status == "proposed"
+    # Marked done, then eBay waits for the buyer: it doesn't come back.
+    thread = db.scalar(select(SupportThread).where(SupportThread.source_ref == "INR-5001"))
+    cases.review(db, thread, "done", "", None)
+    row.status = "WAITING_BUYER_RESPONSE"
+    db.commit()
+    cases.check(db, TODAY, ai_client=claude, ebay_client=FakeEbay())
+    assert thread.status == "done" and len(claude.asked) == 2

@@ -41,6 +41,11 @@ def is_open(status: str | None) -> bool:
     return "CLOSED" not in (status or "").upper()
 
 
+def buyer_turn(status: str | None) -> bool:
+    """eBay is waiting for the buyer (e.g. WAITING_BUYER_RESPONSE): nothing for us to do, no call."""
+    return "WAITING_BUYER" in (status or "").upper()
+
+
 def account(db: Session) -> EbayAccount | None:
     return db.scalar(select(EbayAccount).where(EbayAccount.status == "connected",
                                                EbayAccount.environment == get_settings().ebay_environment).limit(1))
@@ -95,7 +100,8 @@ def sync(db: Session, account_id: int | None = None) -> dict:
             if thread.status in OPEN_THREADS:
                 thread.status = "closed"
                 closed += 1
-        elif thread.status == "closed" or (thread.status in ("done", "rejected") and changed_status):
+        elif thread.status == "closed" or (thread.status in ("done", "rejected") and changed_status
+                                           and not buyer_turn(row.status)):
             thread.status = "new"  # open again on eBay, or the case moved on: back in the queue
             reopened += 1
     for ref, thread in threads.items():
@@ -160,7 +166,11 @@ def suggest_due(db: Session, today: dt.date, client=None, limit: int = MAX_CALLS
     for thread in db.scalars(select(SupportThread).where(SupportThread.channel == "ebay",
                                                          SupportThread.status.in_(OPEN_THREADS)).order_by(SupportThread.id)):
         current = facts_hash(thread)
-        if thread.status == "proposed" and thread.facts_hash == current:
+        if buyer_turn(thread.ebay_status):
+            thread.status = "with_buyer"  # our turn again when eBay's status changes
+            continue
+        if thread.status in ("proposed", "with_buyer") and thread.facts_hash == current and thread.proposal:
+            thread.status = "proposed"
             continue
         if made >= limit:
             break
@@ -190,7 +200,8 @@ def check(db: Session, today: dt.date, ai_client=None, ebay_client=None) -> dict
 def queue(db: Session) -> list[SupportThread]:
     """The open threads, the soonest to answer first."""
     rows = list(db.scalars(select(SupportThread).where(SupportThread.channel == "ebay", SupportThread.status.in_(OPEN_THREADS))))
-    return sorted(rows, key=lambda t: (t.source != "case", _aware(t.opened_at) if t.opened_at else _now()))
+    return sorted(rows, key=lambda t: (t.status == "with_buyer", t.source != "case",
+                                       _aware(t.opened_at) if t.opened_at else _now()))
 
 
 def recent(db: Session, limit: int = 20) -> list[SupportThread]:

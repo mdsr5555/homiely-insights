@@ -48,6 +48,8 @@
       </div>
       {% endif %}
     </div>
+    {% elif t.status == 'with_buyer' %}
+    <p class="mt-3 text-slate-500 text-xs" data-with-buyer>eBay is waiting for the buyer: nothing to do now. It's looked at again when the buyer answers.</p>
     {% elif t.status == 'waiting' %}
     <p class="mt-3 text-amber-800 text-xs">No suggestion yet: it's tried again at the next check.</p>
     {% endif %}

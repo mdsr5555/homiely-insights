@@ -17,6 +17,21 @@ Classify every thread as exactly one of these. If none fits, or you are unsure, 
 | `tracking_request` | Buyer asks where the order is or for tracking | Look up order and tracking | Give the tracking number, carrier and current status |
 | `other` | Anything else | Summarise and flag for a human | No draft needed |
 
+## eBay's status
+
+- `WAITING_SELLER_RESPONSE` or `OPEN`: it is our turn; answer within 24 hours.
+- `WAITING_BUYER_RESPONSE`: we have answered and eBay is waiting for the buyer; nothing to do.
+- A case escalated to eBay (`CASE-…`) is decided by eBay: reply on the case with the facts (tracking, delivery).
+
+## When facts are missing
+
+You get the facts from our systems: the order, SKU, tracking number, carrier and shipped date. You do not get tracking scans or buyer messages. If there is a tracking number, still classify the case: use `inr_unknown` with the action `check_tracking`, and draft the reply the owner will most likely send. If there is no tracking number, say so in one sentence and suggest `check_tracking` (find the tracking on the order in eBay). Low confidence only when the facts conflict, not just because scans are missing.
+
+## How to write the suggestion
+
+- Summary: at most two short sentences, for the owner.
+- Action detail: one short sentence. No numbered lists, no repeating the playbook.
+
 ## Rules for every reply
 
 - Sign off: "Kind regards, Homiely".

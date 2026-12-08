@@ -111,8 +111,9 @@ class DeletionDay(Base):
 # table holding them must register with app/support/privacy.py.
 
 THREAD_STATUSES = {"new": "New", "proposed": "Suggestion ready", "waiting": "Waiting (budget or error)",
+                   "with_buyer": "Waiting for the buyer",
                    "done": "Done", "rejected": "Rejected", "closed": "Closed on eBay"}
-OPEN_THREADS = ("new", "proposed", "waiting")
+OPEN_THREADS = ("new", "proposed", "waiting", "with_buyer")
 CASE_TYPES = {"inr_delivered": "Not received, tracking shows delivered", "inr_in_transit": "Not received, still on its way",
               "inr_stuck": "Not received, no scan for 5+ days", "inr_unknown": "Not received, tracking to check",
               "wrong_item": "Wrong item", "delivered_wrong_address": "Delivered to the wrong address",
