@@ -35,6 +35,17 @@ os.environ["MAIL_REDIRECT_TO"] = ""
 os.environ["ALERT_EMAILS"] = ""
 os.environ["SYNC_ENABLED"] = ""
 os.environ["ASANA_ENABLED"] = ""
+# Never the server's own keys and switches (the tests also run inside dev's containers, whose .env
+# has real ones): each test that needs one sets it.
+for _name in ("EBAY_DELETION_TOKEN", "ANTHROPIC_API_KEY", "AMAZON_ADS_CLIENT_ID", "AMAZON_ADS_CLIENT_SECRET",
+              "AMAZON_ADS_TOKEN_KEY", "APP_DOMAIN"):
+    os.environ.pop(_name, None)
+os.environ["SUPPORT_ALLOW_WRITES"] = "false"
+os.environ["SUPPORT_EBAY_SCHEDULED"] = "false"
+os.environ["SUPPORT_AI_MODEL"] = "claude-opus-5-5"
+os.environ["SUPPORT_AI_EFFORT"] = "medium"
+os.environ["SUPPORT_AI_MONTHLY_BUDGET_USD"] = "20"
+os.environ["SUPPORT_CHECK_HOURS"] = "8-20/2"
 # HR Management: a test-only encryption key and a throwaway folder for HR files.
 os.environ["HR_ENCRYPTION_KEY"] = "q8cR2N3ZJkzYb7t4fJ0P1x0xG4uVb6S5r2cE1rT0yHs="
 os.environ["HR_ENCRYPTION_OLD_KEYS"] = ""
