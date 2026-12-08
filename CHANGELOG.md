@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## v0.9.0 (8 December 2026)
+
+- **Server tests run in 6 parts** (scripts/test.sh), one container each in turn: the whole suite in one
+  process outgrew dev's memory cap. The tests never use the server's own keys and switches.
 
 - **Amazon Ads: reports are collected when Amazon has made them.** Amazon can take hours, so a sync
   asks for the reports (remembered in amazon_ads_reports, migration 0086), waits about 3 minutes,
