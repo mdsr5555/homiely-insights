@@ -3,8 +3,7 @@
 {% block title %}{{ 'Edit claim' if claim else 'New carrier claim' }} · Homiely Insights{% endblock %}
 {% set field = "mt-1 w-full rounded-lg border border-slate-300 px-3 text-base sm:text-sm bg-white" %}
 {% block content %}
-<h1 class="text-2xl font-semibold mb-4">Support</h1>
-{% include "support/_nav.html" %}
+<h1 class="text-2xl font-semibold mb-4">Carrier claims</h1>
 <form method="post" action="{{ '/support/claims/' ~ claim.id ~ '/edit' if claim else '/support/claims/new' }}"
       class="rounded-xl bg-white border border-slate-200 p-4 sm:p-5 max-w-3xl" data-claim-form>
   <input type="hidden" name="form_token" value="{{ form_token() }}">

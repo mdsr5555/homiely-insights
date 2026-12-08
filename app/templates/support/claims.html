@@ -7,10 +7,9 @@
                         'paid': 'bg-emerald-100 text-emerald-900', 'rejected': 'bg-red-50 text-red-800'} %}
 {% block content %}
 <div class="flex items-center justify-between gap-2 mb-4">
-  <h1 class="text-2xl font-semibold">Support</h1>
+  <h1 class="text-2xl font-semibold">Carrier claims</h1>
   {% call info("About Carrier claims") %}Every claim we make with a carrier for a lost, damaged or late parcel, from any platform: its tracking number, the order it belongs to, the carrier's claim number, the money claimed and paid, and a history of each change. Set a follow-up date and the claim moves to the top (and shows in "Follow up due") when that day comes. Only references are kept here: never a buyer's name, address or message.{% endcall %}
 </div>
-{% include "support/_nav.html" %}
 
 <nav aria-label="Carriers" class="flex flex-wrap gap-1.5 mb-3" data-carrier-tabs>
   {% for key, label in carriers.items() %}

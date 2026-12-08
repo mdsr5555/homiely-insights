@@ -1,7 +1,0 @@
-{# Support's own row of links (each channel, then Carrier claims). `section` is the current one. #}
-<nav aria-label="Support" data-support-nav class="flex flex-wrap items-center gap-1 border-b border-slate-200 mb-4 text-sm">
-  {% for c in channels %}
-  <a href="/support/{{ c.key }}" class="px-3 py-2 border-b-2 {{ 'border-emerald-600 text-emerald-800 font-medium' if section == c.key else 'border-transparent text-slate-500 hover:text-slate-800' }}">{{ c.label|replace(' customer support', '') }}{% if not c.live %} <span class="text-xs text-slate-400">later</span>{% endif %}</a>
-  {% endfor %}
-  <a href="/support/claims" class="ml-auto px-3 py-2 border-b-2 {{ 'border-emerald-600 text-emerald-800 font-medium' if section == 'claims' else 'border-transparent text-slate-500 hover:text-slate-800' }}">Carrier claims</a>
-</nav>

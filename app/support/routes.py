@@ -166,7 +166,7 @@ def ebay_review(thread_id: int, request: Request, decision: str = Form(""), note
         cases.review(db, thread, decision, note, user)
     except cases.ReviewError as exc:
         flash(request, str(exc))
-        return RedirectResponse(f"/support/ebay#thread-{thread.id}", status_code=303)
+        return RedirectResponse(f"/support/ebay?t={thread.id}", status_code=303)
     if decision == "claim":
         return RedirectResponse("/support/claims/new?" + urlencode(cases.claim_prefill(thread)), status_code=303)
     flash(request, f"{thread.source_ref}: {DECISIONS[decision].lower()}.")
@@ -176,8 +176,27 @@ def ebay_review(thread_id: int, request: Request, decision: str = Form(""), note
 # ---------------------------------------------------------------- each channel's customer support
 
 
+INBOX_VIEWS = {"action": "Action needed", "buyer": "Waiting for buyer", "done": "Done"}
+
+
+def _inbox(db: Session, view: str, thread_id: int | None) -> dict:
+    """The eBay inbox: its three lists, the list shown and the conversation open in the middle."""
+    open_threads = cases.queue(db)
+    lists = {"action": [t for t in open_threads if t.status != "with_buyer"],
+             "buyer": [t for t in open_threads if t.status == "with_buyer"], "done": cases.recent(db)}
+    selected = db.get(SupportThread, thread_id) if thread_id else None
+    if selected is not None and selected.channel != "ebay":
+        selected = None
+    if view not in INBOX_VIEWS:
+        view = next((key for key, rows in lists.items() if selected in rows), None) if selected else None
+        view = view or ("action" if lists["action"] or not lists["buyer"] else "buyer")
+    if selected is None and lists[view]:
+        selected = lists[view][0]
+    return {"views": INBOX_VIEWS, "lists": lists, "view": view, "selected": selected}
+
+
 @router.get("/{channel}")
-def channel_page(channel: str, request: Request, db: Session = Depends(get_db)):
+def channel_page(channel: str, request: Request, view: str = "", t: int | None = None, db: Session = Depends(get_db)):
     found = channels.BY_KEY.get(channel)
     if found is None:
         raise HTTPException(status_code=404)
@@ -189,7 +208,7 @@ def channel_page(channel: str, request: Request, db: Session = Depends(get_db)):
         section="ebay", channel=found, deletion_url=deletion.endpoint_url(),
         deletion_ready=deletion.verification_token() is not None, deletion_days=days,
         deletion_week={name: sum(getattr(d, name) or 0 for d in days) for name in ("received", "verified", "refused", "failed")},
-        retention_days=privacy.RETENTION_DAYS, queue=cases.queue(db), recent=cases.recent(db),
+        retention_days=privacy.RETENTION_DAYS, inbox=_inbox(db, view, t),
         case_types=CASE_TYPES, actions=ACTIONS, thread_statuses=THREAD_STATUSES, decisions=DECISIONS,
         ai_ready=ai.configured(), ai_model=ai.model(), ai_spent=ai.spent_this_month(db), ai_budget=ai.budget(),
         ai_calls=ai.calls_this_month(db), last_check=_last_check(db), check_busy=manual_sync.busy(db),

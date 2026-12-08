@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Support: an inbox for eBay customer support, and the channel as the heading.** Three panes:
+  the conversations (Action needed, Waiting for buyer, Done) on the left, the conversation (order,
+  tracking, timeline, the reply box with the draft: Copy reply, Open on eBay) in the middle, the
+  assistant's suggestion and Decide on the right; checks and set-up fold away below. Each Support
+  page is headed by what was chosen in the Support menu (e.g. "eBay customer support", "Carrier
+  claims") and the row of channel tabs is gone. Tracking is read through the eBay account each case
+  came from.
+
 - **Amazon Ads syncs are much quicker.** Every report is asked for at once and each is collected when
   Amazon has made it, so a sync takes about as long as the slowest report, not all of them in turn
   (each is logged as it arrives).

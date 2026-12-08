@@ -258,3 +258,20 @@ def test_tracking_is_read_through_the_cases_own_account(db, keyed, account, monk
     account.status = "replaced"
     db.commit()
     assert cases.fetch_tracking(db) == 0 and used == [account.id]
+
+
+def test_the_inbox_lists_and_the_open_conversation(db, keyed, account, client, logged_in):
+    add_case(db, account, ref="INR-1", status="WAITING_BUYER_RESPONSE")
+    add_case(db, account, ref="INR-2")
+    cases.check(db, TODAY, ai_client=FakeClaude(), ebay_client=FakeEbay())
+    db.commit()
+    page = client.get("/support/ebay").text
+    assert "<h1" in page and "eBay customer support" in page and "data-support-nav" not in page
+    assert 'data-inbox-view="action"' in page and 'data-thread="INR-2"' in page and 'data-thread="INR-1"' not in page
+    assert "data-conversation" in page and "data-composer" in page and "Kind regards, Homiely" in page
+    waiting = client.get("/support/ebay?view=buyer").text
+    assert 'data-thread="INR-1"' in waiting and "data-with-buyer" in waiting and "data-review-form" in waiting
+    one = db.scalar(select(SupportThread).where(SupportThread.source_ref == "INR-2"))
+    opened = client.get(f"/support/ebay?t={one.id}").text
+    assert 'data-thread="INR-2"' in opened and "data-proposal" in opened
+    assert client.get("/support/ebay?view=done").status_code == 200

@@ -1324,19 +1324,24 @@ Customer support for every sales channel, and the claims we make with carriers. 
 of the app, so it can be removed without touching anything else. The plan is
 docs/support-agent-spec.md.
 
-The **Support** menu has each channel's customer support, then **Carrier claims**:
+The **Support** menu has each channel's customer support, then **Carrier claims**; the page's
+heading is the one chosen (e.g. "eBay customer support"):
 
 - **eBay customer support** (Level 0: the assistant suggests, people decide; nothing is ever sent
-  to a buyer or to eBay from here). The queue lists every open eBay **item not received** inquiry
-  and **case escalated to eBay** (from the eBay returns sync), escalated cases first, then the
-  oldest. For each: the item and SKU, the order (linked to eBay) and its tracking number (read
-  from eBay once, linked to the carrier's tracking page), and the assistant's suggestion: the case
-  type (app/support/playbook.md), a short summary, the suggested next step, a draft reply with
-  **Copy reply** (paste it on the case in eBay), and an amber border when a person must decide
-  (low confidence, angry buyer, anything outside the playbook). **Mark done**, **Reject** (with
-  why: it's how the playbook improves) or **Start a carrier claim** (opens a new claim filled in
-  with the tracking number, carrier, order and SKU). A case that changes on eBay comes back; one
-  closed on eBay leaves. Buyer messages come later.
+  to a buyer or to eBay from here). An inbox in three panes. **Left**: the conversations, in
+  **Action needed** (our turn), **Waiting for buyer** (eBay waits for the buyer: no suggestion is
+  asked for) and **Done**, escalated cases first, then the oldest: every open eBay **item not
+  received** inquiry and **case escalated to eBay** (from the eBay returns sync). **Middle**: the
+  conversation: the item and SKU, the order (linked to eBay), its tracking number (read from eBay
+  once, linked to the carrier's tracking page), a timeline (opened, dispatched, eBay's status, the
+  decisions made) and, at the bottom, the reply box with the assistant's draft: **Copy reply** and
+  **Open on eBay** (paste it there). **Right**: the assistant's suggestion (case type from
+  app/support/playbook.md, a short summary, the next step; amber when a person must decide: low
+  confidence, angry buyer, anything outside the playbook) and **Decide**: **Mark done**, **Reject**
+  (with why: it's how the playbook improves) or **Start a carrier claim** (a new claim filled in
+  with the tracking number, carrier, order and SKU). Below them, **Checks** (the history) and
+  **Set-up and privacy**. A case that changes on eBay comes back; one closed on eBay leaves. Buyer
+  messages come later.
   **Check now** reads eBay's open cases and asks for suggestions (within 15 seconds; at most once
   every 10 minutes). On production it also runs by itself when `SUPPORT_EBAY_SCHEDULED=true`,
   every 2 hours from 08:00 to 20:00 (`SUPPORT_CHECK_HOURS`); dev only with the button.

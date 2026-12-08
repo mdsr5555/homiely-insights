@@ -3,8 +3,7 @@
 {% block title %}{{ carriers[claim.carrier] }} claim {{ claim.tracking_number }} · Homiely Insights{% endblock %}
 {% set c = claim %}
 {% block content %}
-<h1 class="text-2xl font-semibold mb-4">Support</h1>
-{% include "support/_nav.html" %}
+<h1 class="text-2xl font-semibold mb-4">Carrier claims</h1>
 <p class="mb-3 text-sm"><a href="/support/claims?carrier={{ c.carrier }}" class="text-emerald-800 underline">← {{ carriers[c.carrier] }} claims</a></p>
 
 <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_24rem]" data-claim-page="{{ c.id }}">
