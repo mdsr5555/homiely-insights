@@ -3,42 +3,44 @@
 {% set ib = inbox %}{% set t = ib.selected %}{% set p = t.proposal if t else None %}
 {% set dot = {'proposed': 'bg-emerald-500', 'new': 'bg-sky-500', 'waiting': 'bg-amber-500', 'with_buyer': 'bg-slate-300',
               'done': 'bg-slate-300', 'rejected': 'bg-red-400', 'closed': 'bg-slate-200'} %}
+{# Phones: the list, or one case (chosen with ?t=) with a way back, like a chat app. Wide screens: all three columns. #}
+{% set picked = request.query_params.get('t') %}
 {% block main_width %}max-w-7xl{% endblock %}
 {% block content %}
-<div class="flex flex-wrap items-start gap-3 mb-3" data-ebay-support>
+<div class="flex items-start gap-3 mb-3" data-ebay-support>
   <div class="min-w-0 flex-1">
-    <h1 class="text-2xl font-semibold">eBay customer support <span class="align-middle ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">Level 0</span></h1>
+    <h1 class="text-xl sm:text-2xl font-semibold">eBay <span class="hidden sm:inline">customer </span>support <span class="align-middle ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">Level 0</span></h1>
     <p class="text-xs text-slate-500 mt-1" data-last-check>
-      The assistant suggests, people decide. Nothing is ever sent to a buyer from here.
+      <span class="hidden sm:inline">The assistant suggests, people decide. Nothing is ever sent to a buyer from here.</span>
       {% if last_check %}Last checked {{ last_check.started_at|localtime }}{% if last_check.status == 'failed' %} <span class="text-amber-700">(failed)</span>{% endif %}.{% else %}Not checked yet.{% endif %}
-      {% if ai_ready %}{{ ai_model }}: <span class="tabular-nums" data-ai-spent>${{ '%.2f'|format(ai_spent) }}</span> of ${{ '%.2f'|format(ai_budget) }} this month ({{ ai_calls }} call{{ '' if ai_calls == 1 else 's' }}).{% else %}<span class="text-amber-700" data-ai-off>No Anthropic API key on this server: cases are listed without suggestions.</span>{% endif %}
+      {% if ai_ready %}<span class="hidden sm:inline">{{ ai_model }}:</span> AI <span class="tabular-nums" data-ai-spent>${{ '%.2f'|format(ai_spent) }}</span> of ${{ '%.2f'|format(ai_budget) }} this month ({{ ai_calls }} call{{ '' if ai_calls == 1 else 's' }}).{% else %}<span class="text-amber-700" data-ai-off>No Anthropic API key on this server: cases are listed without suggestions.</span>{% endif %}
     </p>
   </div>
   {% if can(me, 'support.review') %}
   <form method="post" action="/support/ebay/check" data-check-now>
-    <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-10 hover:bg-emerald-700 disabled:opacity-50" {{ 'disabled' if check_busy }} title="{{ check_busy or 'Read the open eBay cases and suggest replies for new ones' }}">Check now</button>
+    <button class="rounded-lg bg-emerald-600 text-white font-medium px-3 sm:px-4 h-9 sm:h-10 text-sm sm:text-base whitespace-nowrap hover:bg-emerald-700 disabled:opacity-50" {{ 'disabled' if check_busy }} title="{{ check_busy or 'Read the open eBay cases and suggest replies for new ones' }}">Check now</button>
   </form>
   {% endif %}
 </div>
 
 <div class="grid grid-cols-1 gap-3 lg:grid-cols-[20rem_minmax(0,1fr)_20rem] lg:h-[calc(100vh-13rem)] lg:min-h-[34rem]" data-inbox>
   {# ------------------------------------------------ left: the conversations #}
-  <aside class="rounded-xl bg-white border border-slate-200 flex flex-col min-h-0 min-w-0" data-inbox-list>
+  <aside class="rounded-xl bg-white border border-slate-200 {{ 'hidden lg:flex' if picked else 'flex' }} flex-col min-h-0 min-w-0" data-inbox-list>
     <nav class="flex border-b border-slate-200 text-xs" aria-label="Lists">
       {% for key, label in ib.views.items() %}
       <a href="/support/ebay?view={{ key }}" class="flex-auto whitespace-nowrap text-center px-2 py-2.5 border-b-2 {{ 'border-emerald-600 text-emerald-800 font-medium' if ib.view == key else 'border-transparent text-slate-500 hover:text-slate-800' }}" data-inbox-view="{{ key }}">{{ label }} <span class="tabular-nums {{ 'text-emerald-700' if key == 'action' and ib.lists.action }}">{{ ib.lists[key]|length }}</span></a>
       {% endfor %}
     </nav>
-    <ul class="overflow-y-auto flex-1 divide-y divide-slate-100 max-h-80 lg:max-h-none">
+    <ul class="overflow-y-auto flex-1 divide-y divide-slate-100">
       {% for row in ib.lists[ib.view] %}
-      <li><a href="/support/ebay?view={{ ib.view }}&t={{ row.id }}" class="block px-3 py-2.5 text-sm {{ 'bg-emerald-50' if t and row.id == t.id else 'hover:bg-slate-50' }}" data-thread="{{ row.source_ref }}">
+      {# Two short lines a case: the product and date; then the kind and where it stands. #}
+      <li><a href="/support/ebay?view={{ ib.view }}&t={{ row.id }}" class="block px-3 py-2 text-sm {{ 'lg:bg-emerald-50' if t and row.id == t.id else '' }} hover:bg-slate-50" data-thread="{{ row.source_ref }}">
         <span class="flex items-center gap-2">
           <span class="w-2 h-2 rounded-full shrink-0 {{ dot.get(row.status, 'bg-slate-300') }}" aria-hidden="true"></span>
-          <span class="font-medium text-slate-900 truncate">{{ 'Escalated case' if row.source == 'case' else 'Not received' }}</span>
-          <span class="ml-auto text-[11px] text-slate-400 shrink-0">{{ row.opened_at|shortdate if row.opened_at else '' }}</span>
+          <span class="font-medium text-slate-900 truncate">{{ row.title or row.sku or row.source_ref }}</span>
+          <span class="ml-auto text-[11px] text-slate-400 shrink-0 tabular-nums">{{ row.opened_at|shortdate if row.opened_at else '' }}</span>
         </span>
-        <span class="block text-xs text-slate-600 truncate mt-0.5">{{ row.title or row.sku or row.source_ref }}</span>
-        <span class="block text-[11px] text-slate-400 truncate">{% if row.proposal %}{{ case_types.get(row.proposal.case_type, row.proposal.case_type) }}{% else %}{{ thread_statuses[row.status] }}{% endif %}</span>
+        <span class="block pl-4 text-xs text-slate-500 truncate">{{ 'Escalated case' if row.source == 'case' else 'Not received' }} · {% if row.proposal %}{{ case_types.get(row.proposal.case_type, row.proposal.case_type) }}{% else %}{{ thread_statuses[row.status] }}{% endif %}</span>
       </a></li>
       {% else %}
       <li class="px-3 py-6 text-sm text-slate-500 text-center" data-queue-empty>
@@ -46,12 +48,13 @@
       </li>
       {% endfor %}
     </ul>
-    <p class="border-t border-slate-100 px-3 py-2 text-[11px] text-slate-400">Item not received inquiries and cases escalated to eBay. Buyer messages come later.</p>
+    <p class="hidden lg:block border-t border-slate-100 px-3 py-2 text-[11px] text-slate-400">Item not received inquiries and cases escalated to eBay. Buyer messages come later.</p>
   </aside>
 
   {# ------------------------------------------------ middle: the conversation #}
-  <section class="rounded-xl bg-white border border-slate-200 flex flex-col min-h-0" data-conversation>
+  <section class="rounded-xl bg-white border border-slate-200 {{ 'flex' if picked else 'hidden lg:flex' }} flex-col min-h-0" data-conversation>
     {% if t %}
+    <a href="/support/ebay?view={{ ib.view }}" class="lg:hidden flex items-center gap-1 px-4 pt-3 text-sm text-emerald-800" data-back-to-list>← All cases</a>
     {% set ou = order_url(t.order_ref) if t.order_ref else None %}
     <header class="border-b border-slate-200 px-4 py-3">
       <div class="flex flex-wrap items-baseline gap-x-2">
@@ -90,7 +93,7 @@
   </section>
 
   {# ------------------------------------------------ right: the assistant #}
-  <aside class="space-y-3 lg:overflow-y-auto min-h-0" data-assistant>
+  <aside class="{{ '' if picked else 'hidden lg:block' }} space-y-3 lg:overflow-y-auto min-h-0" data-assistant>
     {% if t %}
     <section class="rounded-xl bg-white border {{ 'border-amber-300' if p and p.needs_human else 'border-slate-200' }} p-4 text-sm" data-proposal>
       <h3 class="font-semibold text-slate-900">Assistant</h3>

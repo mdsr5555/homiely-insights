@@ -276,6 +276,21 @@ def test_the_inbox_lists_and_the_open_conversation(db, keyed, account, client, l
     assert 'data-thread="INR-2"' in opened and "data-proposal" in opened
     assert client.get("/support/ebay?view=done").status_code == 200
 
+def test_on_a_phone_the_inbox_is_the_list_or_one_case_like_a_chat_app(db, keyed, account, client, logged_in):
+    add_case(db, account, ref="INR-2")
+    cases.check(db, TODAY, ai_client=FakeClaude(), ebay_client=FakeEbay())
+    db.commit()
+    page = client.get("/support/ebay").text
+    # No case chosen: the list fills the phone; the case and the assistant only on wide screens.
+    assert 'class="rounded-xl bg-white border border-slate-200 flex flex-col min-h-0 min-w-0" data-inbox-list' in page
+    assert 'hidden lg:flex flex-col min-h-0" data-conversation' in page and 'hidden lg:block space-y-3' in page
+    assert "max-h-80" not in page  # the list isn't squeezed into a small box
+    one = db.scalar(select(SupportThread))
+    opened = client.get(f"/support/ebay?t={one.id}").text
+    # A case chosen: the case on its own, with the way back to the list.
+    assert 'hidden lg:flex flex-col min-h-0 min-w-0" data-inbox-list' in opened and "data-back-to-list" in opened
+    assert 'flex flex-col min-h-0" data-conversation' in opened and 'hidden lg:flex flex-col min-h-0" data-conversation' not in opened
+
 
 def test_a_failed_tracking_look_up_is_tried_again_at_the_next_check(db, keyed, account):
     class Refusing(FakeEbay):
