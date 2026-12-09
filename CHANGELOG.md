@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fix: Reset on Notifications** (password reset requests) opened "Page not found": the button
+  still pointed at the old Settings address; it now goes to Access, where users are managed.
 - **Connected accounts** (account menu, super admins): every outside account in one place, a tab
   each. **eBay**: the connection, Reconnect / Disconnect, label, Sync buttons, API limits, history.
   **Amazon**: Seller Central's syncs (schedule, last run, last success, **Sync now**) and their
