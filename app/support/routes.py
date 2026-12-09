@@ -176,29 +176,44 @@ def ebay_review(thread_id: int, request: Request, decision: str = Form(""), note
 # ---------------------------------------------------------------- each channel's customer support
 
 
-INBOX_VIEWS = {"action": "Action needed", "buyer": "Waiting for buyer", "done": "Done"}
+# The inbox's tabs are kinds of conversation; where each one stands is a status, filtered inside a tab.
+INBOX_TABS = {"cases": "Cases", "messages": "Customer messages", "notices": "eBay notifications"}
+INBOX_STATUSES = {"all": "All", "action": "Action needed", "buyer": "Waiting for buyer", "done": "Done"}
 
 
-def _inbox(db: Session, view: str, thread_id: int | None) -> dict:
-    """The eBay inbox: its three lists, the list shown and the conversation open in the middle."""
+def status_group(thread: SupportThread) -> str:
+    """Which status filter a case falls under: action, buyer or done."""
+    if thread.status == "with_buyer":
+        return "buyer"
+    return "action" if thread.status in cases.OPEN_THREADS else "done"
+
+
+def _inbox(db: Session, tab: str, status: str, thread_id: int | None) -> dict:
+    """The eBay inbox: the tab and status filter shown, its list and the conversation open in the middle.
+    Customer messages and eBay notifications stay empty until buyer messages are switched on (step 3b)."""
+    tab = tab if tab in INBOX_TABS else "cases"
     open_threads = cases.queue(db)
-    lists = {"action": [t for t in open_threads if t.status != "with_buyer"],
-             "buyer": [t for t in open_threads if t.status == "with_buyer"], "done": cases.recent(db)}
-    selected = db.get(SupportThread, thread_id) if thread_id else None
+    groups = {"action": [t for t in open_threads if t.status != "with_buyer"],
+              "buyer": [t for t in open_threads if t.status == "with_buyer"], "done": cases.recent(db)}
+    groups["all"] = groups["action"] + groups["buyer"] + groups["done"]
+    counts = {"cases": len(open_threads), "messages": 0, "notices": 0}
+    selected = db.get(SupportThread, thread_id) if thread_id and tab == "cases" else None
     if selected is not None and selected.channel != "ebay":
         selected = None
-    if view not in INBOX_VIEWS:
-        view = next((key for key, rows in lists.items() if selected in rows), None) if selected else None
-        view = view or ("action" if lists["action"] or not lists["buyer"] else "buyer")
-    if selected is None and lists[view]:
-        selected = lists[view][0]
+    if status not in INBOX_STATUSES:
+        status = "all"
+    rows = groups[status] if tab == "cases" else []
+    if selected is None and rows:
+        selected = rows[0]
     # A suggestion made before the facts changed (e.g. the tracking found since): shown as out of date.
     stale = bool(selected and selected.proposal and selected.facts_hash and selected.facts_hash != cases.facts_hash(selected))
-    return {"views": INBOX_VIEWS, "lists": lists, "view": view, "selected": selected, "stale": stale}
+    return {"tabs": INBOX_TABS, "tab": tab, "counts": counts, "statuses": INBOX_STATUSES, "status": status,
+            "groups": groups, "rows": rows, "selected": selected, "stale": stale, "group_of": status_group}
 
 
 @router.get("/{channel}")
-def channel_page(channel: str, request: Request, view: str = "", t: int | None = None, db: Session = Depends(get_db)):
+def channel_page(channel: str, request: Request, tab: str = "", status: str = "", view: str = "",
+                 t: int | None = None, db: Session = Depends(get_db)):
     found = channels.BY_KEY.get(channel)
     if found is None:
         raise HTTPException(status_code=404)
@@ -210,7 +225,7 @@ def channel_page(channel: str, request: Request, view: str = "", t: int | None =
         section="ebay", channel=found, deletion_url=deletion.endpoint_url(),
         deletion_ready=deletion.verification_token() is not None, deletion_days=days,
         deletion_week={name: sum(getattr(d, name) or 0 for d in days) for name in ("received", "verified", "refused", "failed")},
-        retention_days=privacy.RETENTION_DAYS, inbox=_inbox(db, view, t),
+        retention_days=privacy.RETENTION_DAYS, inbox=_inbox(db, tab, status or view, t),  # view: the old name of the status filter
         case_types=CASE_TYPES, actions=ACTIONS, thread_statuses=THREAD_STATUSES, decisions=DECISIONS,
         ai_ready=ai.configured(), ai_model=ai.model(), ai_spent=ai.spent_this_month(db), ai_budget=ai.budget(),
         ai_calls=ai.calls_this_month(db), last_check=_last_check(db), check_busy=manual_sync.busy(db),

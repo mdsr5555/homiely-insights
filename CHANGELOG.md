@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **eBay customer support, message style**: full width; the tabs are kinds of conversation
+  (**Cases**, **Customer messages**, **eBay notifications**) and Action needed / Waiting for buyer
+  / Done are status filters inside them, shown on each row as a badge. The case reads like a chat,
+  oldest first: eBay's events centred in grey, the team's decisions as yellow "only our team sees
+  this" notes; buyers' messages will be on the left and ours on the right. Customer messages and
+  eBay notifications fill once message reading is switched on (after the eBay keyset switch).
 - **Fix: Reset on Notifications** (password reset requests) opened "Page not found": the button
   still pointed at the old Settings address; it now goes to Access, where users are managed.
 - **Connected accounts** (account menu, super admins): every outside account in one place, a tab

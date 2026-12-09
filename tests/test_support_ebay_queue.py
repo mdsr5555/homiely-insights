@@ -267,14 +267,44 @@ def test_the_inbox_lists_and_the_open_conversation(db, keyed, account, client, l
     db.commit()
     page = client.get("/support/ebay").text
     assert "<h1" in page and "eBay customer support" in page and "data-support-nav" not in page
-    assert 'data-inbox-view="action"' in page and 'data-thread="INR-2"' in page and 'data-thread="INR-1"' not in page
+    # Cases tab, All: both cases, the one needing an answer first and open.
+    assert 'data-inbox-tab="cases"' in page and 'data-inbox-status="all"' in page
+    assert page.index('data-thread="INR-2"') < page.index('data-thread="INR-1"')
     assert "data-conversation" in page and "data-composer" in page and "Kind regards, Homiely" in page
-    waiting = client.get("/support/ebay?view=buyer").text
-    assert 'data-thread="INR-1"' in waiting and "data-with-buyer" in waiting and "data-review-form" in waiting
+    action = client.get("/support/ebay?tab=cases&status=action").text
+    assert 'data-thread="INR-2"' in action and 'data-thread="INR-1"' not in action
+    waiting = client.get("/support/ebay?status=buyer").text
+    assert 'data-thread="INR-1"' in waiting and 'data-thread="INR-2"' not in waiting
+    assert "data-with-buyer" in waiting and "data-review-form" in waiting
+    assert 'data-thread="INR-1"' in client.get("/support/ebay?view=buyer").text  # the old address still works
     one = db.scalar(select(SupportThread).where(SupportThread.source_ref == "INR-2"))
     opened = client.get(f"/support/ebay?t={one.id}").text
     assert 'data-thread="INR-2"' in opened and "data-proposal" in opened
-    assert client.get("/support/ebay?view=done").status_code == 200
+    assert client.get("/support/ebay?status=done").status_code == 200
+
+
+def test_tabs_are_kinds_statuses_are_filters_and_the_case_reads_like_a_chat(db, keyed, account, client, logged_in):
+    add_case(db, account, ref="INR-1", status="WAITING_BUYER_RESPONSE")
+    add_case(db, account, ref="INR-2")
+    cases.check(db, TODAY, ai_client=FakeClaude(), ebay_client=FakeEbay())
+    db.commit()
+    page = client.get("/support/ebay").text
+    assert [m for m in ("Cases", "Customer messages", "eBay notifications") if m in page] == ["Cases", "Customer messages", "eBay notifications"]
+    assert 'data-status-badge="action"' in page and 'data-status-badge="buyer"' in page
+    assert "max-w-none" in page  # full width, like Profit & Loss
+    # eBay's events sit centred, oldest first, ending with where eBay says it stands now.
+    timeline = page[page.index("data-timeline"):page.index("data-composer")]
+    assert 'data-event="status"' in timeline and "self-center" in timeline
+    # Customer messages and eBay notifications wait for message reading (no buyer data kept before).
+    for tab, marker in (("messages", "data-messages-later"), ("notices", "data-notices-later")):
+        other = client.get(f"/support/ebay?tab={tab}").text
+        assert marker in other and 'data-thread="' not in other and "data-no-conversation" in other
+    # A team decision shows as a note only the team sees, not as a message to the buyer.
+    one = db.scalar(select(SupportThread).where(SupportThread.source_ref == "INR-1"))
+    cases.review(db, one, "done", "Handled on eBay", None)
+    db.commit()
+    done = client.get(f"/support/ebay?status=done&t={one.id}").text
+    assert "data-team-note" in done and "only our team sees this" in done and 'data-status-badge="done"' in done
 
 def test_on_a_phone_the_inbox_is_the_list_or_one_case_like_a_chat_app(db, keyed, account, client, logged_in):
     add_case(db, account, ref="INR-2")

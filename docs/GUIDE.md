@@ -916,7 +916,7 @@ The page shows:
   (dev before its finances are synced, for example) it says so instead of showing only 0.00;
 - CSV or Excel exports of what's on screen.
 
-The revenue and net profit chart was removed in v0.10.0.
+The revenue and net profit chart was removed in v0.9.2.
 
 The figures for each filter combination are kept for 10 minutes, or until the data changes (new
 money, a cost saved, a shipment arriving…), so moving around the page and back is instant; a
@@ -1378,20 +1378,25 @@ The **Support** menu has each channel's customer support, then **Carrier claims*
 heading is the one chosen (e.g. "eBay customer support"):
 
 - **eBay customer support** (Level 0: the assistant suggests, people decide; nothing is ever sent
-  to a buyer or to eBay from here). An inbox in three panes. **Left**: the conversations, in
+  to a buyer or to eBay from here). A full-width inbox in three panes, like a chat app.
+  **Left**: three tabs, one for each kind of conversation: **Cases** (every open eBay **item not
+  received** inquiry and **case escalated to eBay**, from the eBay returns sync), **Customer
+  messages** and **eBay notifications** (both empty until message reading is switched on, after
+  the keyset switch in Set-up and privacy). Inside a tab, status filters with counts: **All**,
   **Action needed** (our turn), **Waiting for buyer** (eBay waits for the buyer: no suggestion is
-  asked for) and **Done**, escalated cases first, then the oldest: every open eBay **item not
-  received** inquiry and **case escalated to eBay** (from the eBay returns sync). **Middle**: the
-  conversation: the item and SKU, the order (linked to eBay), its tracking number (read from eBay
-  once, linked to the carrier's tracking page), a timeline (opened, dispatched, eBay's status, the
-  decisions made) and, at the bottom, the reply box with the assistant's draft: **Copy reply** and
-  **Open on eBay** (paste it there). **Right**: the assistant's suggestion (case type from
-  app/support/playbook.md, a short summary, the next step; amber when a person must decide: low
-  confidence, angry buyer, anything outside the playbook) and **Decide**: **Mark done**, **Reject**
-  (with why: it's how the playbook improves) or **Start a carrier claim** (a new claim filled in
-  with the tracking number, carrier, order and SKU). Below them, **Checks** (the history) and
-  **Set-up and privacy**. A case that changes on eBay comes back; one closed on eBay leaves. Buyer
-  messages come later.
+  asked for) and **Done**; each row shows its status as a coloured badge. Escalated cases first,
+  then the oldest. **Middle**: the conversation, oldest first: the item and SKU, the order (linked
+  to eBay), its tracking number (read from eBay once, linked to the carrier's tracking page).
+  eBay's events (dispatched, opened, eBay's status now) are small grey lines in the middle; the
+  team's decisions are yellow notes marked "only our team sees this"; buyers' messages will sit on
+  the left and ours on the right. At the bottom, the reply box with the assistant's draft: **Copy
+  reply** and **Open on eBay** (paste it there). **Right**: the assistant's suggestion (case type
+  from app/support/playbook.md, a short summary, the next step; amber when a person must decide:
+  low confidence, angry buyer, anything outside the playbook) and **Decide**: **Mark done**,
+  **Reject** (with why: it's how the playbook improves) or **Start a carrier claim** (a new claim
+  filled in with the tracking number, carrier, order and SKU). Below them, **Checks** (the
+  history) and **Set-up and privacy**. A case that changes on eBay comes back; one closed on eBay
+  leaves. On a phone: the list, then one conversation on its own with ← to go back.
   **Check now** reads eBay's open cases and asks for suggestions (within 15 seconds; at most once
   every 10 minutes). On production it also runs by itself when `SUPPORT_EBAY_SCHEDULED=true`,
   every 2 hours from 08:00 to 20:00 (`SUPPORT_CHECK_HOURS`); dev only with the button.
