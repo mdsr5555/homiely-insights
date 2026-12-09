@@ -12,8 +12,8 @@
   </dl>
 </section>
 <section class="rounded-xl bg-white border border-slate-200 p-4 mb-4" data-support-checks>
-  <h2 class="font-semibold mb-1">eBay case checks</h2>
-  <p class="text-sm text-slate-600 mb-3">{{ 'On a schedule' if support_scheduled else 'Not scheduled in this copy' }}. <strong class="font-medium">Check now</strong> is on <a class="underline" href="/support/ebay">Support → eBay</a>.</p>
+  <h2 class="font-semibold mb-1">eBay customer support checks</h2>
+  <p class="text-sm text-slate-600 mb-3" data-support-schedule><strong class="font-medium">Schedule:</strong> {{ support_schedule }}. Each check reads eBay's open cases, your messages and eBay's notifications, and suggests replies. Production checks every 30 minutes; dev only with <strong class="font-medium">Check now</strong>, on <a class="underline" href="/support/ebay">Support → eBay</a>.</p>
   {{ jobs_table([support_job], busy, sync=False) }}
   {% with sync_history = support_history %}{% include "_sync_history.html" %}{% endwith %}
 </section>

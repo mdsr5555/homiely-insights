@@ -1443,7 +1443,8 @@ heading is the one chosen (e.g. "eBay customer support"):
   that buyer. Dev reads its own; a copy of production made for dev leaves them out.
   **Check now** reads eBay's open cases and your messages and asks for suggestions (within 15 seconds; at most once
   every 10 minutes). On production it also runs by itself when `SUPPORT_EBAY_SCHEDULED=true`,
-  every 2 hours from 08:00 to 20:00 (`SUPPORT_CHECK_HOURS`); dev only with the button.
+  every 30 minutes, day and night (at :05 and :35); dev only with the button. The schedule in
+  force is written under the heading and in Connected accounts → Support AI.
   **Cost**: only new or changed cases go to Claude, one call each (at most 15 a check), with the
   playbook cached. `ANTHROPIC_API_KEY` (server only), `SUPPORT_AI_MODEL` (claude-opus-5-5 by
   default), `SUPPORT_AI_EFFORT` (medium) and `SUPPORT_AI_MONTHLY_BUDGET_USD` (20) are in `.env`.

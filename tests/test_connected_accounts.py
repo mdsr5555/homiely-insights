@@ -56,6 +56,21 @@ def test_support_tab_shows_the_assistant_spend_and_the_deletion_endpoint(logged_
     assert 'href="/support/ebay"' in page and "Check now" in page  # Check now stays in the inbox
 
 
+def test_support_says_when_the_ebay_check_runs(logged_in, monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "sync_enabled", None)
+    monkeypatch.setattr(settings, "app_env", "dev")
+    assert "Only when you press Check now" in logged_in.get("/accounts/support").text  # dev: by hand only
+    assert "Only when you press Check now" in logged_in.get("/support/ebay").text
+    monkeypatch.setattr(settings, "app_env", "prod")
+    monkeypatch.setattr(settings, "support_ebay_scheduled", True)
+    page = logged_in.get("/accounts/support").text
+    assert "every 30 minutes, day and night" in page and "Every 30 minutes, day and night" in page
+    assert "every 30 minutes, day and night" in logged_in.get("/support/ebay").text
+    monkeypatch.setattr(settings, "support_ebay_scheduled", False)
+    assert "SUPPORT_EBAY_SCHEDULED is off on this server" in logged_in.get("/accounts/support").text
+
+
 def test_other_tab_shows_server_settings_but_never_a_secret(logged_in, monkeypatch):
     settings = get_settings()
     monkeypatch.setattr(settings, "sp_refresh_token", SecretStr("Atzr|very-secret-refresh"))

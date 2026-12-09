@@ -114,8 +114,9 @@ class Settings(BaseSettings):
     support_ai_model: str = "claude-opus-5-5"
     support_ai_effort: str = "medium"
     support_ai_monthly_budget_usd: float = 20.0
-    # Support → eBay on a schedule (production): off until switched on; then at these hours
-    # (a cron hour field: every 2 hours from 08:00 to 20:00).
+    # Support → eBay on a schedule (production): off until switched on; then every 30 minutes, day
+    # and night. support_check_hours (a cron hour field: every 2 hours from 08:00 to 20:00) is for
+    # the carriers' claim emails.
     support_ebay_scheduled: bool = False
     support_check_hours: str = "8-20/2"
     # Support → Carrier claims: the carriers' emails read from this mailbox (read-only, IMAP), on

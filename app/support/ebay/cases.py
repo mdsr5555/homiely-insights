@@ -35,6 +35,19 @@ MAX_CALLS_PER_RUN = 15
 MESSAGE_PLAYBOOK = "v3"
 QUIET_DAYS = 7  # a conversation with nothing to do moves to Done after this many days without a message
 MAX_TRACKING_LOOKUPS = 60
+EVERY_MINUTES = 30  # on production (SUPPORT_EBAY_SCHEDULED): a check every 30 minutes, day and night
+
+
+def schedule() -> str:
+    """When the check runs in this copy, in words (Support → eBay and Connected accounts)."""
+    from app.config import get_settings
+
+    s = get_settings()
+    if s.syncs_scheduled and s.support_ebay_scheduled:
+        return f"Checks by itself every {EVERY_MINUTES} minutes, day and night; Check now any time"
+    if s.syncs_scheduled:
+        return "Not on a schedule: SUPPORT_EBAY_SCHEDULED is off on this server, so only when you press Check now"
+    return "Only when you press Check now (this copy isn't production, so nothing runs by itself)"
 FULFILMENT_PATH = "/sell/fulfillment/v1/order/{order}/shipping_fulfillment"
 
 

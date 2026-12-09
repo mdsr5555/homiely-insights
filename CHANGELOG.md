@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **eBay support checks every 30 minutes on production**, day and night (at :05 and :35, with
+  `SUPPORT_EBAY_SCHEDULED=true`; it was every 2 hours, 08:00-20:00). Dev only when Check now is
+  pressed. The schedule in force is written under the Support → eBay heading and in Connected
+  accounts → Support AI. The carriers' claim emails stay every 2 hours (`SUPPORT_CHECK_HOURS`).
 - **eBay support: tracking for message conversations.** A conversation about a listing finds its
   order (the listing's recent orders asked from eBay in one call; the buyer's username only
   compared, never kept) and the order's tracking. A **Tracking** box on the right shows the courier,
