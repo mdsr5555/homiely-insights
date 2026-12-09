@@ -220,11 +220,22 @@ def amazon_tab(tab: str, request: Request, db: Session = Depends(get_db)):
         "last_synced": pnl.last_synced(db), "v": values, "errors": errors, "periods": pnl.PERIODS,
         "options": [r for r in options if r.key != pnl.UNALLOCATED], "query": query_string(values),
         "query_string": query_string, "vat_registered": company.vat_registered if company else True,
+        "ads_loaded_from": _ads_loaded_from(db, filters, report),
         "storage_months": storage_months(db, filters.start, filters.end),
         "column_info": COLUMN_INFO, "kpi_info": KPI_INFO, "sorts": SORTS, "sort": sort, "page_size": PAGE_SIZE,
         "prices": cost_prices(db, variant_ids, filters.marketplace),
     })
     return templates.TemplateResponse(request, "reports_amazon.html", context)
+
+
+def _ads_loaded_from(db: Session, filters, report):
+    """When Amazon Ads is connected but not loaded back to the period's start: the first day it has
+    (Profit & Loss then takes the ad charges in Amazon's payouts, which may be none), else None."""
+    from app.services import amazon_ads
+    if report.ads_from_api or not amazon_ads.connected(db):
+        return None
+    profile = amazon_ads.profile_for(db, filters.marketplace)
+    return profile.synced_from if profile is not None and profile.synced_from else None
 
 
 def advertising(request: Request, db: Session, context: dict):

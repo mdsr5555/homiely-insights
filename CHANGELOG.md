@@ -5,6 +5,11 @@
 - **Advertising says which figures include VAT**, in each card's ⓘ and the ⓘ by the heading:
   spend and CPC excluding VAT, ad sales including VAT, as Amazon reports them (no switch, so ACoS
   and ROAS match Seller Central). TACoS is now measured against sales including VAT, like ad sales.
+- **Advertising tables line up**: the same column widths in every table (SKU names cut short, in
+  full on hover).
+- **Profit & Loss says when Amazon Ads doesn't reach back to the period**: ad spend then comes from
+  the ad charges in Amazon's payouts (which may be none, showing 0); the note gives the first day
+  Amazon Ads has and points to Sync now.
 - **Advertising: TACoS in every table.** By ad type and by campaign: spend ÷ all the account's
   sales (the ad types add up to the TACoS card); by SKU: the SKU's spend ÷ its own sales, organic
   ones too.

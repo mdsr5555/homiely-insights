@@ -125,7 +125,11 @@
   <strong class="font-medium">Includes estimates.</strong> Orders Amazon hasn't posted fees for yet ({{ ti.estimated_units|num }} units, {{ dual(ti.estimated_revenue, te.estimated_revenue) }} revenue) use the order price and the Product Fees API estimate. They're marked <span class="rounded bg-sky-100 px-1 text-[11px]">est.</span> below and are replaced by the real figures once Amazon posts them.
 </div>
 {% endif %}
-{% if report.ads_estimated %}
+{% if ads_loaded_from %}
+<div class="mb-3 rounded-lg px-4 py-3 text-sm bg-amber-50 text-amber-900 border border-amber-200" data-ads-not-loaded>
+  <strong class="font-medium">Ad spend isn't from Amazon Ads for this period.</strong> Amazon Ads is loaded from {{ ads_loaded_from|ukdate }} only, and this period starts earlier, so ad spend comes from the ad charges in Amazon's payouts{% if not report.total.ads %} (none here, so it shows 0){% endif %}. Choose a period from {{ ads_loaded_from|ukdate }}, or load more: Connected accounts → Amazon → Sync now.
+</div>
+{% elif report.ads_estimated %}
 <div class="mb-3 rounded-lg px-4 py-3 text-sm bg-sky-50 text-sky-900 border border-sky-200" data-ads-estimated>
   <strong class="font-medium">Ad spend per SKU is estimated.</strong> Amazon posts Sponsored Products charges for the whole account, so they're shared over the SKUs by their revenue. Once Amazon Ads is connected (Amazon reports → Advertising), each SKU gets its own spend.
 </div>

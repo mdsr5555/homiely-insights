@@ -59,13 +59,15 @@
 <section class="mb-4 min-w-0" data-ads-table="{{ key }}">
   <h2 class="text-sm font-semibold mb-2">{{ title }}</h2>
   <div class="rounded-xl bg-white border border-slate-200 overflow-auto max-h-[70dvh]">
-    <table class="w-full text-sm tabular-nums min-w-[56rem]">
+    <table class="w-full table-fixed text-sm tabular-nums min-w-[64rem]">
+      {# The same column widths in every table, so the columns line up from one table to the next. #}
+      <colgroup><col class="w-[16rem]">{% for _ in range(12) %}<col>{% endfor %}</colgroup>
       <thead class="text-xs text-slate-600"><tr class="[&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-slate-50 [&>th]:border-b [&>th]:border-slate-200 [&>th]:px-3 [&>th]:py-2 [&>th]:font-medium [&>th]:text-right">
-        <th class="!text-left left-0 !z-20">{{ first }}</th><th>Spend</th><th>Ad sales</th><th>ACoS</th><th><span class="inline-flex items-center gap-1">TACoS{% call info("About TACoS", "left") %}{{ tacos_help }}{% endcall %}</span></th><th>ROAS</th><th>Orders</th><th>Units</th><th>Impressions</th><th>Clicks</th><th>CTR</th><th>CPC</th><th>Conversion</th></tr></thead>
+        <th class="!text-left left-0 !z-20">{{ first }}</th><th>Spend</th><th>Ad sales</th><th>ACoS</th><th><span class="inline-flex items-center gap-1">{% call info("About TACoS", "left") %}{{ tacos_help }}{% endcall %}TACoS</span></th><th>ROAS</th><th>Orders</th><th>Units</th><th>Impressions</th><th>Clicks</th><th>CTR</th><th>CPC</th><th>Conversion</th></tr></thead>
       <tbody class="divide-y divide-slate-100">
         {% for m in items %}
         <tr class="[&>td]:px-3 [&>td]:py-2 [&>td]:text-right [&>td]:whitespace-nowrap">
-          <td class="!text-left sticky left-0 bg-white font-mono text-xs max-w-[18rem] truncate">{{ m.label }}</td>
+          <td class="!text-left sticky left-0 bg-white font-mono text-xs truncate" title="{{ m.label }}">{{ m.label }}</td>
           <td>{{ gbp(m.cost) }}</td><td>{{ gbp(m.sales) }}</td><td>{{ pct(m.acos) }}</td><td data-tacos>{{ pct(m.tacos) }}</td><td>{{ '–' if m.roas is none else '{:,.2f}'.format(m.roas) }}</td>
           <td>{{ m.orders|num }}</td><td>{{ m.units|num }}</td><td>{{ m.impressions|num }}</td><td>{{ m.clicks|num }}</td><td>{{ pct(m.ctr) }}</td><td>{{ gbp(m.cpc) }}</td><td>{{ pct(m.conversion) }}</td>
         </tr>

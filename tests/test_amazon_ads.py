@@ -191,6 +191,16 @@ def test_advertising_says_what_includes_vat_and_has_tacos_in_every_table(logged_
     cells = re.findall(r"data-tacos>([^<]*)<", tables)
     assert len(cells) == 5 and cells[0] != "–"
 
+
+def test_profit_and_loss_says_when_amazon_ads_doesnt_reach_back_to_the_period(logged_in, db, ads_keys, monkeypatch, shop):  # noqa: F811
+    connect(db, monkeypatch, FakeAmazon({"SP": SP, "SB": SB}))
+    amazon_ads.sync(db, date(2026, 10, 1), sleep=lambda s: None)  # loaded from 3 July
+    db.commit()
+    page = logged_in.get("/reports/amazon/profit-loss?period=custom&start=01/06/2026&end=30/09/2026").text
+    assert "data-ads-not-loaded" in page and "loaded from 03/07/2026 only" in page and "Sync now" in page
+    page = logged_in.get("/reports/amazon/profit-loss?period=custom&start=01/09/2026&end=30/09/2026").text
+    assert "data-ads-not-loaded" not in page  # covered: each SKU's own spend from Amazon Ads
+
 def test_profit_and_loss_uses_each_skus_own_ad_spend(db, ads_keys, monkeypatch, shop):  # noqa: F811
     before = pnl.build(db, filters())
     assert before.ads_estimated and before.total.ads == D("-36.00")
