@@ -373,3 +373,55 @@ class SupportSend(Base):
 
     thread: Mapped[SupportThread] = relationship(back_populates="sends")
     user: Mapped[User | None] = relationship(foreign_keys=[user_id])
+
+
+# ---------------------------------------------------------------- the Claude connector (app/support/connector)
+# OAuth for Claude's Carrier claims connector: the apps that registered (Claude), sign-in requests
+# and codes for a few minutes, and the tokens. Only hashes of codes and tokens are kept. Nothing
+# about buyers.
+
+
+class OAuthClient(Base):
+    """An app that registered itself to connect (Claude's connector), by its redirect address."""
+    __tablename__ = "support_oauth_clients"
+    __table_args__ = {"schema": SCHEMA}
+
+    client_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    client_name: Mapped[str | None] = mapped_column(String(200))
+    info: Mapped[str] = mapped_column(Text)  # what it registered (JSON)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class OAuthCode(Base):
+    """A sign-in waiting for a super admin to approve ("request"), or an approved one's one-time
+    code ("code"), for a few minutes. Only a hash of the request id or code."""
+    __tablename__ = "support_oauth_codes"
+    __table_args__ = {"schema": SCHEMA}
+
+    code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10))  # request or code
+    client_id: Mapped[str] = mapped_column(ForeignKey(f"{SCHEMA}.support_oauth_clients.client_id", ondelete="CASCADE"))
+    data: Mapped[str] = mapped_column(Text)  # JSON: redirect, PKCE challenge, state, scopes, resource
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    expires_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
+
+
+class OAuthToken(Base):
+    """An access token (an hour) or refresh token (30 days, replaced at each use) of one approval
+    (grant_id): revoking the approval removes them all. Only a hash of the token."""
+    __tablename__ = "support_oauth_tokens"
+    __table_args__ = (Index("ix_support_oauth_tokens_grant", "grant_id"), {"schema": SCHEMA})
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10))  # access or refresh
+    grant_id: Mapped[str] = mapped_column(String(40))
+    client_id: Mapped[str] = mapped_column(ForeignKey(f"{SCHEMA}.support_oauth_clients.client_id", ondelete="CASCADE"))
+    scopes: Mapped[str] = mapped_column(String(200))
+    resource: Mapped[str | None] = mapped_column(String(300))
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))  # who approved
+    approved_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    client: Mapped[OAuthClient] = relationship()
+    user: Mapped[User | None] = relationship(foreign_keys=[user_id])

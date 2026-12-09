@@ -28,6 +28,29 @@ class ClaimError(ValueError):
     """A problem with what was entered; the message is shown to the user."""
 
 
+# Claims keep references only. Free text (notes, the carrier's name, a status note) is refused when
+# it holds what looks like an email address, a UK phone number or a UK postcode, from the form and
+# from the Claude connector alike.
+EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+UK_PHONE = re.compile(r"(?<![\w-])(?:\+44\s?(?:\(0\)\s?)?|0)\d(?:[\s-]?\d){8,9}(?![\w-])")
+UK_POSTCODE = re.compile(r"\b(?:GIR\s?0AA|[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2})\b")  # capitals only: "x2 3ft" isn't one
+PRIVATE = (("an email address", EMAIL), ("a phone number", UK_PHONE), ("a postcode", UK_POSTCODE))
+
+
+def private_detail(text: str | None) -> str | None:
+    """What personal detail `text` seems to hold ("an email address"...), or None."""
+    for what, pattern in PRIVATE:
+        if text and pattern.search(text):
+            return what
+    return None
+
+
+def check_private(text: str | None, label: str) -> None:
+    if what := private_detail(text):
+        raise ClaimError(f"The {label} seems to hold {what}. Carrier claims keep references only: "
+                         "please leave out buyers' names, addresses, emails and phone numbers.")
+
+
 def _text(form: dict, name: str, limit: int) -> str | None:
     value = (form.get(name) or "").strip()
     if len(value) > limit:
@@ -77,6 +100,8 @@ def apply(claim: CarrierClaim, form: dict) -> None:
     claim.reason = _choice(form, "reason", REASONS, "lost")
     claim.claim_reference = _text(form, "claim_reference", 100)
     claim.notes = _text(form, "notes", 4000)
+    check_private(claim.notes, "notes")
+    check_private(carrier_name, "carrier's name")
     for name, value in values.items():
         setattr(claim, name, value)
 
@@ -91,14 +116,14 @@ def create(db: Session, form: dict, user: User | None) -> CarrierClaim:
     return claim
 
 
-def update(db: Session, claim: CarrierClaim, form: dict, user: User | None) -> None:
+def update(db: Session, claim: CarrierClaim, form: dict, user: User | None, note: str = "Details edited") -> None:
     before = claim.status
     apply(claim, form)
     claim.status = _choice(form, "status", STATUSES, before)
     _settle(claim, before, local_today())
     db.add(CarrierClaimEvent(claim_id=claim.id, user_id=user.id if user else None,
                              from_status=before if claim.status != before else None,
-                             to_status=claim.status if claim.status != before else None, note="Details edited"))
+                             to_status=claim.status if claim.status != before else None, note=note))
 
 
 def change_status(db: Session, claim: CarrierClaim, status: str, note: str, user: User | None) -> None:
@@ -109,6 +134,7 @@ def change_status(db: Session, claim: CarrierClaim, status: str, note: str, user
         raise ClaimError("The note is too long (at most 2000 characters).")
     if status == claim.status and not note:
         raise ClaimError("Choose a new status or write a note.")
+    check_private(note, "note")
     before = claim.status
     claim.status = status
     _settle(claim, before, local_today())

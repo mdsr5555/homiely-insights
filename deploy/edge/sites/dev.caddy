@@ -3,6 +3,15 @@
 # file Caddy refuses to start rather than open dev to everyone.
 {$DEV_DOMAIN} {
 	import common
-	import /etc/caddy/auth/dev.caddy
-	reverse_proxy homiely-dev-web:8000
+	# The Claude connector's machine-to-machine paths: Claude's servers can't type the browser
+	# password. They're protected by the connector's own OAuth tokens. (/authorize and the
+	# approval page stay behind the password: they open in your own browser.)
+	@connector path /mcp /token /register /revoke /.well-known/oauth-authorization-server /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/mcp
+	handle @connector {
+		reverse_proxy homiely-dev-web:8000
+	}
+	handle {
+		import /etc/caddy/auth/dev.caddy
+		reverse_proxy homiely-dev-web:8000
+	}
 }

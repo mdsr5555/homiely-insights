@@ -28,6 +28,10 @@ def settings_page(request: Request, db: Session = Depends(get_db), user: User = 
         from app.support.routes import autonomy_context
 
         extra = autonomy_context(db)
+    if can(user, "support.connector"):  # Claude connector: its approvals, with Revoke (app/support/connector)
+        from app.support.connector.routes import connector_context
+
+        extra |= connector_context(db)
     return templates.TemplateResponse(
         request,
         "settings.html",

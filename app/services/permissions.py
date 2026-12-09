@@ -105,6 +105,7 @@ CATALOGUE: tuple[Permission, ...] = (
     _p("support.review", "Support", "MAS", "Review the assistant's suggestions (mark done or reject) and check eBay now"),
     _p("support.send", "Support", "S", "Approve and send the assistant's replies to buyers on eBay (Level 1 case types)"),
     _p("support.autonomy", "Support", "S", "Set each case type's autonomy level (Settings → Support autonomy)"),
+    _p("support.connector", "Support", "S", "Allow Claude's Carrier claims connector, and revoke it (Settings → Claude connector)"),
     _p("access.view", "Users & access", "RHMAS", "See Access Management → Roles & permissions", changes=False),
     _p("access.edit_roles", "Users & access", "S", "Change which permissions each role has (Roles & permissions), and reset them"),
     _p("users.manage", "Users & access", "AS", "Invite, rename, change the role of, disable and delete users (not super admins)"),

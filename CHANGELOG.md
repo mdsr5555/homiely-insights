@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **The Claude connector for Carrier claims:** Claude (claude.ai → Connectors → Add custom
+  connector, address `https://insights.homiely.com/mcp`) can list, read, add and update carrier
+  claims, never delete them. A super admin allows it on a page in the app; **Settings → Claude
+  connector** shows it with **Revoke**. A second claim for the same tracking number and carrier
+  returns the existing one; every change is in the claim's history as "Claude connector". Notes
+  with an email address, a UK phone number or a UK postcode are now refused, on the claim form
+  too. Migration 0091.
 - **Support → eBay: tracking status and sending replies.** The Tracking box has a **Tracking
   status** (Delivered, In transit…) from eBay's own tracking of the parcel on each item not
   received inquiry and case, read at every check (free, through the eBay connection; a message

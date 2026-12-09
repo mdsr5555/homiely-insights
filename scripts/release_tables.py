@@ -17,7 +17,7 @@ same, 1 otherwise. Needs only Python (no app, no database): run it anywhere.
 """
 import sys
 
-# Changed by the releases' migrations (v0.9.0: 0077-0086; v0.9.2: 0087-0089; v0.9.3: 0090): why each one differs.
+# Changed by the releases' migrations (v0.9.0: 0077-0086; v0.9.2: 0087-0089; v0.9.3: 0090-0091): why each one differs.
 RELEASE = {
     "public.alembic_version": "the database version",
     "public.notifications": "0078: new columns (message, link, key) for the shipment reminders",
@@ -39,6 +39,9 @@ RELEASE = {
     "support.support_claim_mails": "0089: new (carriers' claim emails: a Message-ID hash only; empty at the upgrade)",
     "support.support_autonomy": "0090: new (each case type's autonomy level, set by the owner; empty at the upgrade)",
     "support.support_sends": "0090: new (replies sent to eBay; empty at the upgrade)",
+    "support.support_oauth_clients": "0091: new (the Claude connector's registered apps; empty at the upgrade)",
+    "support.support_oauth_codes": "0091: new (the Claude connector's sign-ins waiting for approval; empty at the upgrade)",
+    "support.support_oauth_tokens": "0091: new (the Claude connector's token hashes; empty at the upgrade)",
 }
 # Written by the syncs and by people using the app: their counts only.
 IN_USE = {

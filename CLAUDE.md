@@ -25,3 +25,4 @@ Read README.md and PLAN.md for the overall app. Release notes live in docs/RELEA
 - Done (v0.9.2): step 3b, buyer messages and eBay notifications in the inbox.
 - Done (dev, 2026-12-09, owner's request): tracking status from eBay (Post-Order GET inquiry/case), Approve and send (Level 1) and Level 2 for `inr_delivered` only (app/support/sending.py, migration 0090; Settings → Support autonomy, `support.send` and `support.autonomy` for super admins). Escalated cases can't be sent to (no eBay API). The owner sets every level; all types start at 0.
 - Current phase: 2 (approve to send), with one Level 2 type the owner chose.
+- Done (dev, 2026-12-09, owner's request): the Claude connector for Carrier claims (app/support/connector: MCP server at /mcp with its own OAuth, approved by a super admin; 5 tools, no delete; privacy guard on claim notes, form too; migration 0091). Production only after the owner confirms.

@@ -1527,8 +1527,33 @@ Account Deletion notifications:
 - The **support_purge** job (nightly at 03:40 and at start-up, every environment) removes buyer
   data older than 90 days, and the daily counts after a year.
 
+**The Claude connector for Carrier claims** (v0.9.3). Claude (claude.ai) can list, read, add and
+update carrier claims in a chat, never delete them, through an MCP server in the app at
+`https://insights.homiely.com/mcp` (dev: `https://dev.insights.homiely.com/mcp`):
+- **Connect it**: in Claude, **Customize → Connectors → + → Add custom connector** (Pro or Max;
+  Team or Enterprise: Organization settings → Connectors), name it "Homiely Carrier claims", paste
+  the address, **Add**, then **Connect**. Claude opens the app's **Connect Claude to Carrier claims?**
+  page (log in first if asked): a super admin presses **Allow**. That's all; there's no key to copy.
+- **Its tools**: `list_claims` (by carrier, status, view or search), `get_claim` (details, links and
+  history), `create_claim` (a second claim for the same tracking number and carrier is refused and
+  the existing one returned), `add_claim_update` (a status and/or a note, with the date it happened),
+  `edit_claim` (correct details; status goes through add_claim_update). No delete.
+- **Safety**: every change is checked like the form and kept in the claim's history as "Claude
+  connector" (a disabled user with no password that never logs in). Notes with an email address, a
+  UK phone number or a UK postcode are refused, on the form too. Sign-in is OAuth 2.1 with PKCE;
+  only Claude's own callback address may register (outside production also localhost, for the MCP
+  Inspector); access tokens last an hour, refresh tokens 30 days and are replaced at each use; only
+  their hashes are stored. Limits: 60 tool calls a minute per connection, 20 sign-in requests a
+  minute per address, HTTPS only.
+- **Revoke**: **Settings → Claude connector** lists each approval (who allowed it, when) with
+  **Revoke**, which stops it at once. It also stops if the super admin who allowed it is disabled.
+- **Dev**: dev's browser password doesn't cover `/mcp`, `/token`, `/register`, `/revoke` and the
+  `/.well-known` addresses (Claude's servers can't type it; the connector's tokens protect them):
+  see `deploy/edge/sites/dev.caddy`.
+
 Who: inventory managers, admins and super admins see Support, add and update claims and review
 suggestions (`support.view`, `support.claims`, `support.review`); read-only and HR users don't see it.
+Only super admins allow or revoke the Claude connector (`support.connector`).
 
 ### Settings (account menu; super admins only)
 

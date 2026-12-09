@@ -21,3 +21,4 @@ cryptography>=50,<51
 openpyxl>=3.1,<4
 pypdf>=5,<7
 anthropic>=1,<2
+mcp>=2.3,<3

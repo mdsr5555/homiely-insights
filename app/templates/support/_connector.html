@@ -1,0 +1,19 @@
+{# Settings → Claude connector (included by settings.html for support.connector): the approvals in
+   use, each with Revoke. #}
+<section id="claude-connector" class="mb-10 scroll-mt-20" data-claude-connector>
+  <div class="flex items-center gap-1 mb-1"><h2 class="text-lg font-semibold">Claude connector</h2>{% call info("About the Claude connector", align="left") %}Lets Claude (claude.ai) list, read, add and update Carrier claims, never delete them. Add it in Claude: Settings → Connectors → Add custom connector, with the address below. Claude then opens a page here where a super admin allows it. Its changes show in each claim's history as "Claude connector". Notes with an email address, phone number or postcode are refused, as on the form.{% endcall %}</div>
+  <p class="text-sm text-slate-600 mb-3">Connector address: <code class="rounded bg-slate-100 px-1.5 py-0.5" data-connector-url>{{ connector_url }}</code></p>
+  {% if connector_grants %}
+  <ul class="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white mb-3">
+    {% for g in connector_grants %}
+    <li class="flex flex-wrap items-center justify-between gap-3 p-3 text-sm" data-connector-grant>
+      <span><strong>{{ g.app }}</strong>, allowed by {{ g.approved_by }} on {{ g.approved_at|localtime if g.approved_at else '' }}{% if g.renewed_at %}; last renewed {{ g.renewed_at|localtime }}{% endif %}</span>
+      <form method="post" action="/support/connector/revoke"><input type="hidden" name="grant_id" value="{{ g.grant_id }}">
+        <button class="rounded-lg border border-red-300 text-red-700 px-3 py-1.5 hover:bg-red-50" data-connector-revoke>Revoke</button></form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="text-sm text-slate-500" data-connector-none>Not connected.</p>
+  {% endif %}
+</section>
