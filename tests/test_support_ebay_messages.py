@@ -236,3 +236,58 @@ def test_an_ebay_email_loses_scripts_frames_and_forms():
     html = SupportMessage(body='<p>Hi</p><script>alert(1)</script><SCRIPT src=x></SCRIPT><iframe src=y></iframe>'
                                '<form action=z><input></form><meta http-equiv="refresh" content="0;url=x"><b>ok</b>').email_html
     assert html == '<base target="_blank"><p>Hi</p><b>ok</b>'
+
+
+def _thanks():
+    return ai.Suggestion(case_type="thanks_or_closing", summary="The buyer says thank you.", draft_reply=None,
+                         action="no_action", action_detail=None, confidence="high", needs_human=False, human_reason=None,
+                         priority="none")
+
+
+def test_nothing_to_do_is_its_own_filter_and_moves_to_done_after_7_quiet_days(db, seller, keyed, client, logged_in):
+    messages.sync(db, FakeMessages())
+    db.commit()
+    cases.suggest_due(db, TODAY, FakeClaude(_thanks()))
+    db.commit()
+    quiet = thread(db, "MSG-c2")
+    assert quiet.status == "proposed" and quiet.proposal.priority == "none"
+    page = client.get("/support/ebay?tab=messages").text
+    assert 'data-status-badge="fyi"' in page and 'data-inbox-filter="fyi"' in page
+    assert 'bg-slate-100 text-slate-500" data-tab-count>0<' in page  # nothing needs a reply
+    assert 'data-thread="MSG-c2"' in client.get("/support/ebay?tab=messages&show=fyi").text
+    assert 'data-thread="MSG-c2"' not in client.get("/support/ebay?tab=messages&show=action").text
+    # Not yet after 2 hours; after 7 days without a new message, Done with a note.
+    assert cases.close_quiet(db) == 0
+    assert cases.close_quiet(db, NOW + timedelta(days=8)) == 1
+    db.commit()
+    assert quiet.status == "done" and quiet.reviews[0].note.startswith("Automatically") and quiet.reviews[0].user_id is None
+
+
+def test_search_sort_and_notices_never_need_a_reply(db, seller, client, logged_in):
+    messages.sync(db, FakeMessages())
+    db.commit()
+    found = client.get("/support/ebay?tab=messages&q=waterproof").text  # the text of a message
+    assert 'data-thread="MSG-c1"' in found and 'data-thread="MSG-c2"' not in found
+    assert 'data-thread="MSG-c2"' in client.get("/support/ebay?tab=messages&q=sam_b").text  # the username
+    assert "data-nothing-matches" in client.get("/support/ebay?tab=messages&q=zzz").text
+    oldest = client.get("/support/ebay?tab=messages&sort=oldest").text
+    assert oldest.index('data-thread="MSG-c1"') < oldest.index('data-thread="MSG-c2"')
+    notices = client.get("/support/ebay?tab=notices").text
+    assert 'data-status-badge="unread"' in notices and 'data-status-badge="action"' not in notices
+    assert 'data-inbox-tab="notices"' in notices and ">1</span>" in notices.split('data-inbox-tab="notices"')[1][:600]
+
+
+def test_the_assistant_is_asked_about_a_follow_up_only_on_request(db, seller, keyed, client, logged_in, monkeypatch):
+    messages.sync(db, FakeMessages())
+    db.commit()
+    waiting = thread(db, "MSG-c1")
+    page = client.get(f"/support/ebay?tab=messages&t={waiting.id}").text
+    assert "data-ask-follow-up" in page and "data-nothing-to-do" in page
+    assert 'data-copy-draft\n          disabled' in page or "disabled title=\"Copies" in page  # no reply to copy
+    claude = FakeClaude()
+    monkeypatch.setattr(ai, "_client", lambda: claude)
+    client.post(f"/support/ebay/threads/{waiting.id}/follow-up")
+    db.expire_all()
+    waiting = thread(db, "MSG-c1")
+    assert len(claude.asked) == 1 and "We wrote last" in claude.asked[0]["messages"][0]["content"]
+    assert waiting.status == "with_buyer" and waiting.proposal is not None

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import info %}
 {% block title %}eBay customer support · Homiely Insights{% endblock %}
 {% set ib = inbox %}{% set t = ib.selected %}{% set p = t.proposal if t else None %}
 {# Phones: the list, or one case (chosen with ?t=) with a way back, like a chat app. Wide screens: all three columns. #}
@@ -22,9 +23,12 @@
 </div>
 
 {# Badges for where a case stands. #}
-{% set badge = {'action': 'bg-emerald-50 text-emerald-800 ring-emerald-200', 'buyer': 'bg-slate-100 text-slate-600 ring-slate-200',
+{% set badge = {'action': 'bg-emerald-50 text-emerald-800 ring-emerald-200', 'fyi': 'bg-sky-50 text-sky-800 ring-sky-200',
+                'buyer': 'bg-slate-100 text-slate-600 ring-slate-200', 'unread': 'bg-emerald-50 text-emerald-800 ring-emerald-200',
                 'done': 'bg-white text-slate-400 ring-slate-200'} %}
-{% set q = 'tab=' ~ ib.tab %}
+{% set urgent_badge = 'bg-red-50 text-red-700 ring-red-200' %}
+{# The list's own settings, kept when a conversation is opened. #}
+{% set q = 'tab=' ~ ib.tab ~ ('&show=' ~ ib.show if ib.show else '') ~ ('&q=' ~ ib.search|urlencode if ib.search else '') ~ ('&sort=' ~ ib.sort if ib.sort != 'urgent' else '') %}
 <div class="grid grid-cols-1 gap-3 lg:grid-cols-[22rem_minmax(0,1fr)_21rem] lg:h-[calc(100vh-12rem)] lg:min-h-[34rem]" data-inbox>
   {# ------------------------------------------------ left: the conversations #}
   <aside class="rounded-xl bg-white border border-slate-200 {{ 'hidden lg:flex' if picked else 'flex' }} flex-col min-h-0 min-w-0" data-inbox-list>
@@ -36,6 +40,24 @@
         <span>{{ label }}</span>
         <span class="shrink-0 inline-grid place-items-center min-w-[1.25rem] h-5 px-1 rounded-full text-[11px] font-semibold tabular-nums {{ 'bg-emerald-600 text-white' if n else 'bg-slate-100 text-slate-500' }}" data-tab-count>{{ n }}</span>
       </a>
+      {% endfor %}
+    </nav>
+    {# Search, sort and a filter for where each one stands. #}
+    <form method="get" action="/support/ebay" class="px-3 pt-2 flex gap-2" role="search" data-inbox-search>
+      <input type="hidden" name="tab" value="{{ ib.tab }}">{% if ib.show %}<input type="hidden" name="show" value="{{ ib.show }}">{% endif %}
+      <label class="sr-only" for="inbox-q">Search</label>
+      <input id="inbox-q" type="search" name="q" value="{{ ib.search }}" maxlength="100" placeholder="{{ 'Search username, item or text' if ib.tab == 'messages' else 'Search' }}"
+        class="min-w-0 flex-1 h-8 rounded-lg border border-slate-300 px-2 text-sm">
+      <label class="sr-only" for="inbox-sort">Sort</label>
+      <select id="inbox-sort" name="sort" class="h-8 rounded-lg border border-slate-300 px-1 text-xs bg-white" onchange="this.form.requestSubmit()" data-inbox-sort>
+        {% for key, label in ib.sorts.items() %}<option value="{{ key }}" {{ 'selected' if ib.sort == key }}>{{ label }}</option>{% endfor %}
+      </select>
+    </form>
+    {% set keep = ('&q=' ~ ib.search|urlencode if ib.search else '') ~ ('&sort=' ~ ib.sort if ib.sort != 'urgent' else '') %}
+    <nav class="px-3 py-2 flex flex-wrap gap-1.5 text-xs border-b border-slate-100" aria-label="Show" data-inbox-filters>
+      <a href="/support/ebay?tab={{ ib.tab }}{{ keep }}" class="rounded-full px-2 py-0.5 ring-1 {{ 'bg-emerald-600 text-white ring-emerald-600' if not ib.show else 'ring-slate-200 text-slate-600 hover:bg-slate-50' }}" data-inbox-filter="">All</a>
+      {% for key, label in ib.statuses.items() %}
+      <a href="/support/ebay?tab={{ ib.tab }}&show={{ key }}{{ keep }}" class="rounded-full px-2 py-0.5 ring-1 {{ 'bg-emerald-600 text-white ring-emerald-600' if ib.show == key else 'ring-slate-200 text-slate-600 hover:bg-slate-50' }}" data-inbox-filter="{{ key }}">{{ label }} <span class="tabular-nums opacity-80">{{ ib.by_status[key] }}</span></a>
       {% endfor %}
     </nav>
     <ul class="overflow-y-auto flex-1 divide-y divide-slate-100">
@@ -51,13 +73,15 @@
           <span class="ml-auto text-[11px] text-slate-400 shrink-0 tabular-nums">{{ when|shortdate if when else '' }}</span>
         </span>
         <span class="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500 min-w-0">
-          <span class="shrink-0 rounded-full px-1.5 py-px text-[11px] font-medium ring-1 {{ badge[g] }}" data-status-badge="{{ g }}">{{ ib.statuses[g] }}</span>
+          {% if ib.urgent(row) %}<span class="shrink-0 rounded-full px-1.5 py-px text-[11px] font-medium ring-1 {{ urgent_badge }}" data-status-badge="urgent">Urgent</span>
+          {% else %}<span class="shrink-0 rounded-full px-1.5 py-px text-[11px] font-medium ring-1 {{ badge[g] }}" data-status-badge="{{ g }}">{{ ib.statuses[g] }}</span>{% endif %}
           <span class="truncate">{% if row.source == 'message' %}{{ row.title or row.sku or 'Message' }}{% elif row.source == 'notice' %}From eBay{% else %}{{ 'Escalated case' if row.source == 'case' else 'Not received' }}{% endif %}{% if row.proposal %} · {{ case_types.get(row.proposal.case_type, row.proposal.case_type) }}{% endif %}</span>
         </span>
       </a></li>
       {% else %}
       <li class="px-4 py-8 text-sm text-slate-500 text-center" data-queue-empty>
-        {% if ib.tab != 'cases' and messages_missing %}<span data-messages-permission>eBay hasn't given this app permission to read messages yet. A super admin reconnects eBay (Connected accounts → eBay → Reconnect) and accepts it on eBay's page.</span>
+        {% if ib.search or ib.show %}<span data-nothing-matches>Nothing matches{% if ib.search %} "{{ ib.search }}"{% endif %}{% if ib.show %} in {{ ib.statuses[ib.show] }}{% endif %}. <a href="/support/ebay?tab={{ ib.tab }}" class="text-emerald-800 underline">Show all</a></span>
+        {% elif ib.tab != 'cases' and messages_missing %}<span data-messages-permission>eBay hasn't given this app permission to read messages yet. A super admin reconnects eBay (Connected accounts → eBay → Reconnect) and accepts it on eBay's page.</span>
         {% elif ib.tab != 'cases' and not messages_read %}<span data-messages-not-read>Not read yet: press Check now to read your eBay {{ 'messages' if ib.tab == 'messages' else 'notifications' }}.</span>
         {% elif ib.tab == 'messages' %}<span data-messages-none>No buyer messages in the last {{ ib.days }} days.</span>
         {% elif ib.tab == 'notices' %}<span data-notices-none>No messages from eBay in the last {{ ib.days }} days.</span>
@@ -83,7 +107,7 @@
         {% elif t.source == 'notice' %}<h2 class="font-semibold text-slate-900">eBay</h2>
         {% else %}<h2 class="font-semibold text-slate-900">{{ 'Case escalated to eBay' if t.source == 'case' else 'Item not received' }}</h2>
         <span class="font-mono text-xs text-slate-500">{{ t.source_ref }}</span>{% endif %}
-        <span class="ml-auto rounded-full px-2 py-0.5 text-xs font-medium ring-1 {{ badge[g] }}" data-thread-status title="{{ thread_statuses[t.status] }}">{{ ib.statuses[g] }}</span>
+        <span class="ml-auto rounded-full px-2 py-0.5 text-xs font-medium ring-1 {{ urgent_badge if ib.urgent(t) else badge[g] }}" data-thread-status title="{{ thread_statuses[t.status] }}">{{ 'Urgent' if ib.urgent(t) else ib.statuses[g] }}</span>
       </div>
       <p class="text-sm text-slate-600 truncate">{{ t.title or ('Item ' ~ t.item_ref if t.item_ref else 'No subject') }}{% if t.sku %} · <span class="font-mono text-xs">{{ t.sku }}</span>{% endif %}{% if chat and t.item_ref %} · <a href="https://www.ebay.co.uk/itm/{{ t.item_ref }}" target="_blank" rel="noopener" class="text-emerald-800 underline text-xs" data-listing>listing {{ t.item_ref }}</a>{% endif %}</p>
       <p class="mt-0.5 text-xs text-slate-600 flex flex-wrap gap-x-3">
@@ -118,7 +142,7 @@
       {% endfor %}
       {% for r in t.reviews|reverse %}
       <li class="self-center max-w-[90%] rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-center" data-team-note>
-        <p class="text-[11px] text-amber-800">{{ r.at|localtime }} · {{ (r.user.name or r.user.email) if r.user else 'Someone' }} · only our team sees this</p>
+        <p class="text-[11px] text-amber-800">{{ r.at|localtime }} · {{ (r.user.name or r.user.email) if r.user else 'Automatic' }} · only our team sees this</p>
         <p class="text-slate-800">{{ decisions[r.decision] }}{% if r.note %}: {{ r.note }}{% endif %}</p></li>
       {% endfor %}
       {% if t.status == 'with_buyer' %}<li class="self-center text-center text-xs text-slate-500 rounded-full bg-slate-100 px-3 py-1" data-with-buyer>We replied last: nothing to do until the buyer answers</li>{% endif %}
@@ -127,7 +151,7 @@
       {% if t.opened_at %}<li class="self-center max-w-[90%] text-center text-xs text-slate-500 rounded-full bg-slate-100 px-3 py-1" data-event="opened">{{ t.opened_at|localtime }} · The buyer opened {{ 'a case with eBay' if t.source == 'case' else 'an item not received inquiry' }}</li>{% endif %}
       {% for r in t.reviews|reverse %}
       <li class="self-center max-w-[90%] rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-center" data-team-note>
-        <p class="text-[11px] text-amber-800">{{ r.at|localtime }} · {{ (r.user.name or r.user.email) if r.user else 'Someone' }} · only our team sees this</p>
+        <p class="text-[11px] text-amber-800">{{ r.at|localtime }} · {{ (r.user.name or r.user.email) if r.user else 'Automatic' }} · only our team sees this</p>
         <p class="text-slate-800">{{ decisions[r.decision] }}{% if r.note %}: {{ r.note }}{% endif %}</p></li>
       {% endfor %}
       <li class="self-center max-w-[90%] text-center text-xs text-slate-500 rounded-full bg-slate-100 px-3 py-1" data-event="status">Now · eBay: {{ (t.ebay_status or 'unknown')|replace('_', ' ')|lower }}{% if t.status == 'with_buyer' %} · <span data-with-buyer>nothing to do until the buyer answers</span>{% endif %}</li>
@@ -136,10 +160,13 @@
     {% if t.source != 'notice' %}
     <footer class="border-t border-slate-200 p-3" data-composer>
       <label class="sr-only" for="reply">Reply</label>
-      <textarea id="reply" rows="4" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="{{ 'No draft: no reply is needed, or the assistant left it to you.' if p else 'Write a reply to paste on eBay.' }}" data-draft>{{ p.draft_reply if p and p.draft_reply else '' }}</textarea>
+      <label for="reply" class="flex items-center gap-1 text-xs text-slate-500 mb-1">Suggested reply{% call info("About the suggested reply", "right") %}The assistant's reply for this conversation. Edit it here if you like, press Copy suggested reply, then paste it into eBay {{ 'Messages' if t.source == 'message' else 'on the case' }} and send it there. Nothing is sent from this app.{% endcall %}</label>
+      <textarea id="reply" rows="4" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="{{ 'No reply suggested: nothing is needed. You can still write one here.' if p else 'No suggestion yet. You can write a reply here to copy.' }}" data-draft
+        oninput="const b = document.querySelector('[data-copy-draft]'); b.disabled = !this.value.trim(); b.textContent = 'Copy suggested reply';">{{ p.draft_reply if p and p.draft_reply else '' }}</textarea>
       <div class="mt-2 flex flex-wrap items-center gap-2">
-        <button type="button" class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-9 text-sm hover:bg-emerald-700" data-copy-draft
-          onclick="const i = document.getElementById('reply'); navigator.clipboard ? navigator.clipboard.writeText(i.value).then(() => this.textContent = 'Copied') : (i.select(), document.execCommand('copy'), this.textContent = 'Copied');">Copy reply</button>
+        <button type="button" class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-9 text-sm hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-500" data-copy-draft
+          {{ 'disabled' if not (p and p.draft_reply) }} title="Copies the text above, to paste into eBay"
+          onclick="const i = document.getElementById('reply'); navigator.clipboard ? navigator.clipboard.writeText(i.value).then(() => this.textContent = 'Copied ✓') : (i.select(), document.execCommand('copy'), this.textContent = 'Copied ✓');">Copy suggested reply</button>
         {% if ou %}<a href="{{ ou }}" target="_blank" rel="noopener" class="rounded-lg border border-slate-300 px-4 h-9 text-sm inline-flex items-center hover:bg-slate-50" data-open-ebay>Open on eBay</a>
         {% elif t.source == 'message' %}<a href="https://mesg.ebay.co.uk/mesgweb/ViewMessages/0" target="_blank" rel="noopener" class="rounded-lg border border-slate-300 px-4 h-9 text-sm inline-flex items-center hover:bg-slate-50" data-open-ebay>Open eBay messages</a>{% endif %}
         <span class="text-xs text-slate-500">Level 0: paste it {{ 'in eBay Messages' if t.source == 'message' else 'on the case in eBay' }}. Nothing is sent from here.</span>
@@ -159,26 +186,34 @@
       {% if p %}
       {% if ib.stale %}<p class="mt-2 rounded-lg bg-slate-100 text-slate-700 px-2 py-1.5 text-xs" data-stale-proposal>Out of date: made before {{ 'the tracking was found' if t.tracking_number else 'the case changed' }}. {{ 'A new one is made when eBay hands the case back to us.' if t.status == 'with_buyer' else 'A new one is made at the next check.' }}</p>{% endif %}
       <div class="{{ 'opacity-60' if ib.stale }}">
-      <p class="mt-2"><span class="font-medium">{{ case_types.get(p.case_type, p.case_type) }}</span> <span class="text-xs text-slate-500">· {{ p.confidence }} confidence</span></p>
+      <p class="mt-2"><span class="font-medium">{{ case_types.get(p.case_type, p.case_type) }}</span> <span class="text-xs text-slate-500">· {{ p.confidence }} confidence</span>
+        {% if p.priority %}<span class="ml-1 rounded-full px-1.5 py-px text-[11px] font-medium ring-1 {{ urgent_badge if p.priority == 'urgent' else (badge.fyi if p.priority == 'none' else badge.action) }}" data-priority="{{ p.priority }}">{{ priorities[p.priority] }}</span>{% endif %}</p>
       <p class="mt-1 text-slate-700">{{ p.summary }}</p>
       <p class="mt-2"><span class="text-xs uppercase tracking-wide text-slate-400">Next step</span><br>{{ actions.get(p.action, p.action) }}{% if p.action_detail %}: {{ p.action_detail }}{% endif %}</p>
       {% if p.needs_human %}<p class="mt-2 rounded-lg bg-amber-50 text-amber-900 px-2 py-1.5 text-xs" data-needs-human>For a person to decide{% if p.human_reason %}: {{ p.human_reason }}{% endif %}</p>{% endif %}
       <p class="mt-2 text-[11px] text-slate-400">{{ p.model }} · {{ p.created_at|localtime }}</p>
       </div>
-      {% elif t.status == 'with_buyer' %}<p class="mt-2 text-slate-500">No suggestion needed while eBay waits for the buyer.</p>
+      {% elif t.status == 'with_buyer' %}<p class="mt-2 text-slate-500" data-nothing-to-do>Nothing to do until the buyer replies.</p>
       {% elif t.status == 'waiting' %}<p class="mt-2 text-amber-800">No suggestion yet: it's tried again at the next check.</p>
       {% else %}<p class="mt-2 text-slate-500">No suggestion yet.</p>{% endif %}
+      {% if t.source == 'message' and t.status == 'with_buyer' and ai_ready and can(me, 'support.review') %}
+      {# We wrote last: the assistant is asked only when someone wants to know whether to follow up. #}
+      <form method="post" action="/support/ebay/threads/{{ t.id }}/follow-up" class="mt-3 border-t border-slate-100 pt-3" data-ask-follow-up>
+        <p class="flex items-center gap-1 text-xs text-slate-500">We wrote last.{% call info("About asking the assistant", "left") %}The assistant isn't asked automatically while we wait for the buyer. Press this to ask whether a follow-up message is useful now, and get one drafted. One call, about 1p, counted in this month's AI budget.{% endcall %}</p>
+        <button class="mt-2 w-full rounded-lg border border-emerald-600 text-emerald-800 font-medium px-3 h-9 hover:bg-emerald-50">Ask the assistant about a follow-up</button>
+      </form>
+      {% endif %}
     </section>
     {% if can(me, 'support.review') and t.status in ('new', 'proposed', 'waiting', 'with_buyer') %}
     <form method="post" action="/support/ebay/threads/{{ t.id }}/review" class="rounded-xl bg-white border border-slate-200 p-4 text-sm space-y-2" data-review-form>
-      <h3 class="font-semibold text-slate-900">Decide</h3>
-      <label class="block"><span class="text-xs text-slate-500">Note (needed to reject: why)</span>
+      <h3 class="flex items-center gap-1 font-semibold text-slate-900">Decide <span class="font-normal text-xs text-slate-500">(optional)</span>{% call info("About Decide", "left") %}You don't have to decide on every conversation. Use these only when they help: Done files it away; Suggestion is wrong records why, which is how the playbook gets better. A conversation the assistant says needs nothing moves to Done by itself after 7 days without a new message. A new message from the buyer always brings it back. Nothing is sent to the buyer.{% endcall %}</h3>
+      <label class="block"><span class="text-xs text-slate-500">Note for the team (needed for Suggestion is wrong: why)</span>
         <textarea name="note" rows="2" maxlength="2000" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"></textarea></label>
       <div class="flex flex-wrap gap-2">
-        <button name="decision" value="done" class="rounded-lg bg-emerald-600 text-white font-medium px-3 h-9 hover:bg-emerald-700" data-mark-done>Mark done</button>
-        <button name="decision" value="rejected" class="rounded-lg border border-slate-300 px-3 h-9 hover:bg-slate-50" data-reject>Reject</button>
+        <button name="decision" value="done" class="rounded-lg bg-emerald-600 text-white font-medium px-3 h-9 hover:bg-emerald-700" data-mark-done title="Nothing more to do: moves it to Done (it comes back if the buyer writes again)">Done</button>
+        <button name="decision" value="rejected" class="rounded-lg border border-slate-300 px-3 h-9 hover:bg-slate-50" data-reject title="The assistant got it wrong: say why in the note">Suggestion is wrong</button>
       </div>
-      {% if can(me, 'support.claims') %}<button name="decision" value="claim" class="w-full rounded-lg border border-slate-300 px-3 h-9 hover:bg-slate-50" data-start-claim>Start a carrier claim</button>{% endif %}
+      {% if can(me, 'support.claims') %}<button name="decision" value="claim" class="w-full rounded-lg border border-slate-300 px-3 h-9 hover:bg-slate-50" data-start-claim title="Opens a new carrier claim, filled in from this case">Start a carrier claim</button>{% endif %}
     </form>
     {% endif %}
     {% endif %}

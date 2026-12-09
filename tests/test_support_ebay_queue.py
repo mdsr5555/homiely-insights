@@ -29,7 +29,7 @@ class FakeClaude:
         self.suggestion = suggestion or ai.Suggestion(
             case_type="inr_unknown", summary="Not received after 6 days; Evri tracking to check.",
             draft_reply="Hello, sorry your parcel hasn't arrived. Kind regards, Homiely", action="check_tracking",
-            action_detail="Check the Evri link", confidence="high", needs_human=False, human_reason=None)
+            action_detail="Check the Evri link", confidence="high", needs_human=False, human_reason=None, priority="normal")
         self.stop_reason = stop_reason
         self.usage = usage or SimpleNamespace(input_tokens=1200, output_tokens=800, cache_read_input_tokens=0,
                                               cache_creation_input_tokens=1000)
@@ -173,7 +173,7 @@ def test_reviews_need_a_reason_to_reject_and_a_claim_is_filled_in(db, keyed, acc
     db.commit()
     thread = db.scalar(select(SupportThread))
     page = client.get("/support/ebay")
-    assert page.status_code == 200 and "INR-5001" in page.text and "Copy reply" in page.text and "Check now" in page.text
+    assert page.status_code == 200 and "INR-5001" in page.text and "Copy suggested reply" in page.text and "Check now" in page.text
     bad = client.post(f"/support/ebay/threads/{thread.id}/review", data={"decision": "rejected", "note": ""},
                       follow_redirects=False)
     assert bad.status_code == 303 and db.scalar(select(SupportReview)) is None

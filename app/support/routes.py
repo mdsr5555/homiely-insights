@@ -16,7 +16,7 @@ from app.services.sales import local_today
 from app.services import manual_sync
 from app.support import ai, channels, claims, privacy
 from app.support.ebay import cases, deletion, messages
-from app.support.models import (ACTIONS, CARRIERS, CASE_TYPES, DECISIONS, PLATFORMS, REASONS, STATUSES,
+from app.support.models import (ACTIONS, CARRIERS, CASE_TYPES, DECISIONS, PLATFORMS, PRIORITIES, REASONS, STATUSES,
                                 THREAD_STATUSES, CarrierClaim, DeletionDay, SupportThread)
 from app.templating import flash, templates
 
@@ -181,17 +181,36 @@ def _tab_of(thread: SupportThread) -> str:
 
 
 # The inbox's tabs are kinds of conversation, each listing the last 90 days; where each one stands
-# (action needed, waiting for buyer, done) is a badge on the row.
+# is a badge on the row and a filter above the list.
 INBOX_TABS = {"cases": "Cases", "messages": "Customer messages", "notices": "eBay notifications"}
-INBOX_STATUSES = {"action": "Action needed", "buyer": "Waiting for buyer", "done": "Done"}
+INBOX_STATUSES = {
+    "cases": {"action": "Action needed", "buyer": "Waiting for buyer", "done": "Done"},
+    # Messages: the assistant's priority splits what needs a reply from what needs nothing.
+    "messages": {"action": "Needs reply", "fyi": "No action needed", "buyer": "Waiting for buyer", "done": "Done"},
+    # eBay's notifications never need a reply: unread or read.
+    "notices": {"unread": "Unread", "done": "Read"},
+}
+INBOX_SORTS = {"urgent": "Most urgent first", "newest": "Newest first", "oldest": "Oldest first"}
 INBOX_DAYS = 90
 
 
 def status_group(thread: SupportThread) -> str:
-    """Where a case stands: action, buyer or done."""
+    """Where a thread stands (a key of its tab's INBOX_STATUSES)."""
+    if thread.source == "notice":
+        return "unread" if thread.unread and thread.status not in ("done", "rejected") else "done"
     if thread.status == "with_buyer":
         return "buyer"
-    return "action" if thread.status in cases.OPEN_THREADS else "done"
+    if thread.status not in cases.OPEN_THREADS:
+        return "done"
+    p = thread.proposal
+    if thread.source == "message" and p is not None and p.priority == "none" and thread.status == "proposed":
+        return "fyi"
+    return "action"
+
+
+def urgent(thread: SupportThread) -> bool:
+    p = thread.proposal
+    return status_group(thread) == "action" and p is not None and p.priority == "urgent"
 
 
 TAB_SOURCES = {"cases": cases.KINDS, "messages": ("message",), "notices": ("notice",)}
@@ -202,34 +221,56 @@ def _stamp(thread: SupportThread) -> float:
     return cases._aware(when).timestamp() if when else 0.0
 
 
-def recent_threads(db: Session, tab: str = "cases", days: int = INBOX_DAYS) -> list[SupportThread]:
-    """A tab's threads of the last `days` days (opened, a message, or changed since): those needing
-    an answer first, then those waiting for the buyer, then the done. Cases: the soonest to answer
-    first, the done newest first. Messages and notices: the newest first in each group."""
+def recent_threads(db: Session, tab: str = "cases", days: int = INBOX_DAYS, sort: str = "urgent") -> list[SupportThread]:
+    """A tab's threads of the last `days` days (opened, a message, or changed since). Most urgent
+    first: those needing an answer (urgent ones first), then nothing to do, waiting for the buyer,
+    done; cases the soonest to answer first, the rest newest first. Or simply newest or oldest first."""
     since = datetime.now(UTC) - timedelta(days=days)
     sources = TAB_SOURCES[tab]
     rows = list(db.scalars(select(SupportThread).where(
         SupportThread.channel == "ebay", SupportThread.source.in_(sources),
         or_(SupportThread.opened_at >= since, SupportThread.last_message_at >= since, SupportThread.updated_at >= since,
             SupportThread.status.in_(cases.OPEN_THREADS)))))
-    order = {key: i for i, key in enumerate(INBOX_STATUSES)}
+    if sort == "newest":
+        return sorted(rows, key=lambda t: -_stamp(t))
+    if sort == "oldest":
+        return sorted(rows, key=_stamp)
+    order = {key: i for i, key in enumerate(INBOX_STATUSES[tab])}
     if tab == "cases":
         open_ids = {t.id: i for i, t in enumerate(cases.queue(db))}
         rank = lambda t: (order[status_group(t)], open_ids.get(t.id, 0) if status_group(t) != "done" else -_stamp(t))  # noqa: E731
     else:
-        rank = lambda t: (order[status_group(t)], -_stamp(t))  # noqa: E731
+        rank = lambda t: (order[status_group(t)], not urgent(t), -_stamp(t))  # noqa: E731
     return sorted(rows, key=rank)
 
 
-def _inbox(db: Session, tab: str, thread_id: int | None) -> dict:
-    """The eBay inbox: the tab shown, its list (last 90 days) and the conversation open in the middle."""
+def _matches(thread: SupportThread, words: list[str]) -> bool:
+    """Search: every word in the username, subject, SKU, item, reference or (messages) the text."""
+    text = " ".join(filter(None, [thread.buyer, thread.title, thread.sku, thread.item_ref, thread.order_ref,
+                                  thread.source_ref, *(m.body for m in thread.messages if thread.source == "message")]))
+    text = text.lower()
+    return all(w in text for w in words)
+
+
+def _inbox(db: Session, tab: str, thread_id: int | None, show: str = "", search: str = "", sort: str = "urgent") -> dict:
+    """The eBay inbox: the tab shown, its list (last 90 days, filtered, searched and sorted) and the
+    conversation open in the middle."""
     tab = tab if tab in INBOX_TABS else "cases"
-    lists = {key: recent_threads(db, key) for key in INBOX_TABS}
-    # The counts: what needs a look (all of a tab's cases; unanswered messages; unread notices).
+    sort = sort if sort in INBOX_SORTS else "urgent"
+    statuses = INBOX_STATUSES[tab]
+    show = show if show in statuses else ""
+    lists = {key: recent_threads(db, key, sort=sort if key == tab else "urgent") for key in INBOX_TABS}
+    # The counts: what needs a look (a tab's cases; messages needing a reply; unread notifications).
     counts = {"cases": len(lists["cases"]),
               "messages": sum(status_group(t) == "action" for t in lists["messages"]),
-              "notices": sum(status_group(t) == "action" for t in lists["notices"])}
+              "notices": sum(status_group(t) == "unread" for t in lists["notices"])}
     rows = lists[tab]
+    by_status = {key: sum(status_group(t) == key for t in rows) for key in statuses}
+    words = search.lower().split()
+    if words:
+        rows = [t for t in rows if _matches(t, words)]
+    if show:
+        rows = [t for t in rows if status_group(t) == show]
     selected = db.get(SupportThread, thread_id) if thread_id else None
     if selected is not None and (selected.channel != "ebay" or selected.source not in TAB_SOURCES[tab]):
         selected = None
@@ -237,12 +278,29 @@ def _inbox(db: Session, tab: str, thread_id: int | None) -> dict:
         selected = rows[0]
     # A suggestion made before the facts changed (e.g. the tracking found since): shown as out of date.
     stale = bool(selected and selected.proposal and selected.facts_hash and selected.facts_hash != cases.facts_hash(selected))
-    return {"tabs": INBOX_TABS, "tab": tab, "counts": counts, "statuses": INBOX_STATUSES, "days": INBOX_DAYS,
-            "rows": rows, "selected": selected, "stale": stale, "group_of": status_group}
+    return {"tabs": INBOX_TABS, "tab": tab, "counts": counts, "statuses": statuses, "by_status": by_status, "days": INBOX_DAYS,
+            "show": show, "search": search, "sort": sort, "sorts": INBOX_SORTS,
+            "rows": rows, "selected": selected, "stale": stale, "group_of": status_group, "urgent": urgent}
+
+
+@router.post("/ebay/threads/{thread_id}/follow-up")
+def ebay_follow_up(thread_id: int, request: Request, db: Session = Depends(get_db),
+                   user: User = Depends(require("support.review"))):
+    """Ask the assistant whether to follow up where we wrote last (one call, in the monthly cap)."""
+    thread = _thread(db, thread_id)
+    try:
+        cases.follow_up(db, thread, local_today())
+        db.commit()
+        flash(request, "The assistant's suggestion is on the right.")
+    except (ai.Unavailable, cases.ReviewError) as exc:
+        db.commit()  # the failed call is still recorded (cost)
+        flash(request, str(exc))
+    return RedirectResponse(f"/support/ebay?tab={_tab_of(thread)}&t={thread.id}", status_code=303)
 
 
 @router.get("/{channel}")
-def channel_page(channel: str, request: Request, tab: str = "", t: int | None = None, db: Session = Depends(get_db)):
+def channel_page(channel: str, request: Request, tab: str = "", t: int | None = None, show: str = "", q: str = "",
+                 sort: str = "urgent", db: Session = Depends(get_db)):
     found = channels.BY_KEY.get(channel)
     if found is None:
         raise HTTPException(status_code=404)
@@ -254,9 +312,9 @@ def channel_page(channel: str, request: Request, tab: str = "", t: int | None = 
         section="ebay", channel=found, deletion_url=deletion.endpoint_url(),
         deletion_ready=deletion.verification_token() is not None, deletion_days=days,
         deletion_week={name: sum(getattr(d, name) or 0 for d in days) for name in ("received", "verified", "refused", "failed")},
-        retention_days=privacy.RETENTION_DAYS, inbox=_inbox(db, tab, t),
+        retention_days=privacy.RETENTION_DAYS, inbox=_inbox(db, tab, t, show, q[:100], sort),
         messages_missing=messages.permission_missing(db), messages_read=_last_check(db, "support_messages"),
-        case_types=CASE_TYPES, actions=ACTIONS, thread_statuses=THREAD_STATUSES, decisions=DECISIONS,
+        case_types=CASE_TYPES, actions=ACTIONS, thread_statuses=THREAD_STATUSES, decisions=DECISIONS, priorities=PRIORITIES,
         ai_ready=ai.configured(), ai_model=ai.model(), ai_spent=ai.spent_this_month(db), ai_budget=ai.budget(),
         ai_calls=ai.calls_this_month(db), last_check=_last_check(db), check_busy=manual_sync.busy(db),
         sync_history=manual_sync.history(db, "support_ebay"),

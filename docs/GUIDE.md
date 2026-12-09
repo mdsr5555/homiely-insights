@@ -1396,21 +1396,27 @@ heading is the one chosen (e.g. "eBay customer support"):
   escalated to eBay**, from the eBay returns sync), **Customer messages** (your eBay messages
   with buyers and other members, one conversation each, the buyer's eBay name first; the count is
   those needing an answer) and **eBay notifications** (eBay's own messages; the count is those
-  unread on eBay). Each row shows where it stands as a badge: **Action needed** (our turn: the
-  buyer wrote last, or an eBay notice is unread), **Waiting for buyer** (eBay, or the buyer, has
-  our answer: no suggestion is asked for) or **Done**. Action needed first, then waiting for the
-  buyer (cases: escalated first, then the oldest; messages: newest first), then done. **Middle**: the conversation, oldest first: the item and SKU, the order (linked
+  unread on eBay). Under the tabs: a **search** box (username, item, SKU, order, or a message's
+  text), a **sort** (most urgent first, newest first, oldest first) and filters with their counts.
+  Each row shows where it stands as a badge. Cases: **Action needed**, **Waiting for buyer**,
+  **Done**. Customer messages: **Needs reply** (the buyer wrote last; **Urgent** in red when the
+  assistant says it's a problem to sort soon), **No action needed** (a thank-you or an FYI: moves to
+  Done by itself after 7 days without a new message, with an "Automatically" note), **Waiting for
+  buyer** (we wrote last: no suggestion is asked for, but **Ask the assistant about a follow-up**
+  asks once, about 1p, in the monthly budget) and **Done**. eBay notifications never need a reply:
+  **Unread** or **Read**. **Middle**: the conversation, oldest first: the item and SKU, the order (linked
   to eBay), its tracking number (read from eBay once, linked to the carrier's tracking page).
   eBay's events (dispatched, opened, eBay's status now) are small grey lines in the middle; the
   team's decisions are yellow notes marked "only our team sees this". In a message conversation
   the buyer's messages are on the left in white and ours on the right in green; photos show in
   the message (tap one for full size), other attachments as links. eBay's notices show as eBay
   designed them, in a sandboxed frame (no scripts; links open in a new tab), with no reply box. At the
-  bottom, the reply box with the assistant's draft: **Copy reply** and **Open on eBay** / **Open
-  eBay messages** (paste it there). **Right**: the assistant's suggestion (case type
+  bottom, the **suggested reply** (every conversation where the buyer wrote last gets one, a
+  one-liner when nothing is needed): **Copy suggested reply** (greyed out when there's no text) and
+  **Open on eBay** / **Open eBay messages** (paste it there). **Right**: the assistant's suggestion (case type
   from app/support/playbook.md, a short summary, the next step; amber when a person must decide:
-  low confidence, angry buyer, anything outside the playbook) and **Decide**: **Mark done**,
-  **Reject** (with why: it's how the playbook improves) or **Start a carrier claim** (a new claim
+  low confidence, angry buyer, anything outside the playbook; its priority) and **Decide**, optional
+  (each with an ⓘ): **Done**, **Suggestion is wrong** (with why: it's how the playbook improves) or **Start a carrier claim** (a new claim
   filled in with the tracking number, carrier, order and SKU). Below them, **Checks** (the
   history) and **Set-up and privacy**. A case that changes on eBay comes back; one closed on eBay
   leaves. On a phone: the list, then one conversation on its own with ← to go back.

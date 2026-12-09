@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **eBay customer messages sorted by what they need** (migration 0088): the assistant gives each a
+  priority, so the list shows **Needs reply** (**Urgent** in red for problems), **No action needed**
+  (thank-yous, FYIs: Done by themselves after 7 days without a new message) and **Waiting for
+  buyer**; filters with counts, a search box (username, item, message text) and a sort (most
+  urgent, newest, oldest first). The tab count is only what needs a reply; eBay notifications
+  never need one (Unread / Read). Every conversation where the buyer wrote last gets a suggested
+  reply (the playbook now drafts one for delivered-to-the-wrong-address, listing complaints and
+  other; a thank-you gets an optional one-liner); open conversations get one new suggestion under
+  the new playbook. **Ask the assistant about a follow-up** where we wrote last (on request only).
+  Clearer buttons with ⓘ: **Copy suggested reply** (greyed out when empty), **Done**,
+  **Suggestion is wrong**; Decide is optional.
 - **Advertising says which figures include VAT**, in each card's ⓘ and the ⓘ by the heading:
   spend and CPC excluding VAT, ad sales including VAT, as Amazon reports them (no switch, so ACoS
   and ROAS match Seller Central). TACoS is now measured against sales including VAT, like ad sales.

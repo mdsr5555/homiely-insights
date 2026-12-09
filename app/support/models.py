@@ -121,7 +121,10 @@ CASE_TYPES = {"inr_delivered": "Not received, tracking shows delivered", "inr_in
               "inr_stuck": "Not received, no scan for 5+ days", "inr_unknown": "Not received, tracking to check",
               "wrong_item": "Wrong item", "delivered_wrong_address": "Delivered to the wrong address",
               "feedback_quality": "Product feedback", "tracking_request": "Asking for tracking",
-              "pre_sale_question": "Question before buying", "return_or_cancel": "Return or cancellation", "other": "Other"}
+              "pre_sale_question": "Question before buying", "return_or_cancel": "Return or cancellation",
+              "listing_complaint": "Complaint about a listing (e.g. its photos)", "thanks_or_closing": "Thanks, nothing more needed",
+              "follow_up": "Follow-up after our reply", "other": "Other"}
+PRIORITIES = {"urgent": "Urgent", "normal": "Needs reply", "none": "No action needed"}
 ACTIONS = {"reply": "Reply to the buyer", "check_tracking": "Check the tracking first", "start_claim": "Start a carrier claim",
            "offer_replacement": "Offer a replacement (owner decides)", "no_action": "No action needed",
            "needs_human": "For a person to decide"}
@@ -233,6 +236,7 @@ class SupportProposal(Base):
     action: Mapped[str] = mapped_column(String(30))
     action_detail: Mapped[str | None] = mapped_column(Text)
     confidence: Mapped[str] = mapped_column(String(10))  # low, medium, high
+    priority: Mapped[str | None] = mapped_column(String(10))  # urgent, normal or none (nothing to do); NULL: older
     needs_human: Mapped[bool] = mapped_column(Boolean, default=False)
     human_reason: Mapped[str | None] = mapped_column(Text)
     model: Mapped[str] = mapped_column(String(60))

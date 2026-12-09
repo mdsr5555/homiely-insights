@@ -30,6 +30,10 @@ log = logging.getLogger(__name__)
 
 KINDS = ("inquiry", "case")  # the cases; "message" and "notice" threads are app/support/ebay/messages.py's
 MAX_CALLS_PER_RUN = 15
+# Bumped when the playbook changes how conversations are answered: each open conversation then
+# gets one new suggestion (v2, 9 December 2026: a reply for every type, priorities).
+MESSAGE_PLAYBOOK = "v2"
+QUIET_DAYS = 7  # a conversation with nothing to do moves to Done after this many days without a message
 MAX_TRACKING_LOOKUPS = 30
 FULFILMENT_PATH = "/sell/fulfillment/v1/order/{order}/shipping_fulfillment"
 
@@ -50,7 +54,7 @@ def buyer_turn(status: str | None) -> bool:
 def facts_hash(thread: SupportThread) -> str:
     """What a suggestion depends on: a new one only when one of these changes."""
     if thread.source == "message":
-        return hashlib.sha256(json.dumps(["message", thread.last_message_id, thread.sku]).encode()).hexdigest()
+        return hashlib.sha256(json.dumps(["message", thread.last_message_id, thread.sku, MESSAGE_PLAYBOOK]).encode()).hexdigest()
     parts = [thread.source, thread.ebay_status, thread.order_ref, thread.sku, thread.tracking_number, thread.carrier,
              str(thread.shipped_on or "")]
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
@@ -211,7 +215,37 @@ def check(db: Session, today: dt.date, ai_client=None, ebay_client=None, message
     result["tracking"] = fetch_tracking(db, ebay_client)
     result.update(messages.sync(db, message_client))
     result.update(suggest_due(db, today, ai_client))
+    result["quiet_done"] = close_quiet(db)
     return result
+
+
+def close_quiet(db: Session, now: dt.datetime | None = None) -> int:
+    """Conversations the assistant says need nothing (priority none) and with no message for
+    QUIET_DAYS days move to Done, with a note. A new message from the buyer opens them again."""
+    cutoff = (now or _now()) - dt.timedelta(days=QUIET_DAYS)
+    closed = 0
+    for thread in db.scalars(select(SupportThread).where(SupportThread.channel == "ebay", SupportThread.source == "message",
+                                                         SupportThread.status == "proposed")):
+        p = thread.proposal
+        when = thread.last_message_at
+        if p is None or p.priority != "none" or when is None or _aware(when) > cutoff:
+            continue
+        db.add(SupportReview(thread_id=thread.id, proposal_id=p.id, decision="done", user_id=None, at=_now(),
+                             note=f"Automatically: nothing to do and no new message for {QUIET_DAYS} days."))
+        thread.status = "done"
+        closed += 1
+    db.flush()
+    return closed
+
+
+def follow_up(db: Session, thread: SupportThread, today: dt.date, client=None):
+    """A person asks the assistant whether to follow up on a conversation where we wrote last
+    (one call, counted in the monthly cap). The conversation stays waiting for the buyer."""
+    if thread.source != "message":
+        raise ReviewError("Only for message conversations.")
+    proposal = ai.suggest(db, thread, today, client=client, follow_up=True)
+    thread.facts_hash = facts_hash(thread)
+    return proposal
 
 
 def queue(db: Session, sources: tuple[str, ...] = KINDS) -> list[SupportThread]:
