@@ -1,5 +1,5 @@
-"""Optional real-browser check (BROWSER_TESTS=1): Amazon Profit & Loss. The VAT switch changes
-every figure without reloading, the table sorts by its headings, searches live, shows 50
+"""Optional real-browser check (BROWSER_TESTS=1): Amazon Profit & Loss, always excluding VAT. The
+table sorts by its headings, searches live, shows 50
 products a page with a summary of the matching ones, and its header row and product column stay
 put while it scrolls inside its own box; the cost pop-up lists the product's costs."""
 import os
@@ -17,7 +17,7 @@ pytestmark = pytest.mark.skipif(os.environ.get("BROWSER_TESTS") != "1", reason="
 SHOTS = os.environ.get("HOMIELY_SCREENSHOTS")
 
 
-def test_vat_switch_sort_search_pages_and_sticky_table(browser_page, logged_in, db):
+def test_excluding_vat_sort_search_pages_and_sticky_table(browser_page, logged_in, db):
     year_of_data(db, local_today(), skus=70, orders_per_day=40, days=40)
     pnl.clear_cache()
     page = browser_page
@@ -26,16 +26,9 @@ def test_vat_switch_sort_search_pages_and_sticky_table(browser_page, logged_in, 
     rows = page.locator("[data-rows] tr[data-row]:visible")
     assert rows.count() == 50  # a page
     assert "of 70" in page.locator("[data-pager-text]").inner_text()
-    revenue = page.locator('[data-sum="revenue"]').inner_text()
-    kpi = page.locator('[data-kpis][data-only="incl"] [data-kpi="Revenue"]').inner_text()
-    url = page.url
-    # Excluding VAT: no reload, every figure changes, the address remembers it.
-    page.evaluate("window.notReloaded = true")
-    page.locator('[data-vat-toggle] label', has_text="Excluding VAT").click()
-    assert page.evaluate("window.notReloaded") is True
-    assert page.locator('[data-kpis][data-only="excl"]').is_visible() and not page.locator('[data-kpis][data-only="incl"]').is_visible()
-    assert page.locator('[data-sum="revenue"]').inner_text() != revenue and "vat=excl" in page.url and page.url != url
-    assert page.locator('[data-kpis][data-only="excl"] [data-kpi="Revenue"]').inner_text() != kpi
+    # Always excluding VAT: no switch, the summary's revenue is the KPI card's.
+    assert page.locator("[data-vat-toggle]").count() == 0 and page.locator("[data-excl-vat]").is_visible()
+    assert page.locator('[data-kpis] [data-kpi="Revenue"]').inner_text().find(page.locator('[data-sum="revenue"]').inner_text()) >= 0
     if SHOTS:
         page.screenshot(path=os.path.join(SHOTS, "pnl-excl.png"), full_page=True)
     # Sort by name, both ways, from the heading.

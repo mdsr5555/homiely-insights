@@ -435,8 +435,9 @@ def test_dashboard_filters_table_and_banners(logged_in, db, shop):
     assert "data-kpis" in page and "data-pnl-table" in page and "data-fee-breakdown" in page and "data-reconciliation" in page
     assert "AMZ-LOOSE" in page and "data-no-cost" in page and "data-missing-costs" in page
     assert "OVAL" in page and "data-account-level" in page and "£252.00" in page
-    # The account-level costs (the ads are shared out over the SKUs by revenue): −£30 as posted, −£25 without UK VAT.
-    assert 'Account-level costs: <span data-i="−£30.00" data-e="−£25.00">−£30.00</span>' in page
+    # The account-level costs (the ads are shared out over the SKUs by revenue): −£30 as posted, −£25 without UK VAT,
+    # shown excluding VAT however old the bookmark (vat=incl is ignored: Profit & Loss is always excluding VAT).
+    assert 'Account-level costs: <span data-i="−£30.00" data-e="−£25.00">−£25.00</span>' in page
     assert "pnl-trend" not in page and "data-how" in page and "pnl-waterfall" not in page  # no charts any more (v0.9.2)
     # One SKU chosen.
     one = logged_in.get(f"/reports/amazon/profit-loss?{q}&sku=m{shop['round'].id}").text
@@ -453,6 +454,7 @@ def test_exports_csv_and_excel(logged_in, db, shop):
     q = "period=custom&start=01/09/2026&end=30/09/2026&vat=incl"
     csv_text = logged_in.get(f"/reports/amazon/profit-loss/export.csv?{q}").text
     lines = csv_text.strip().splitlines()
+    assert "excluding VAT (every figure" in lines[0]  # always excluding VAT, said in the header line
     assert lines[1].startswith("SKU,Product,Units,Revenue") and lines[-1].startswith("Total,")
     assert any(line.startswith("OVAL,") for line in lines)
     response = logged_in.get(f"/reports/amazon/profit-loss/export.xlsx?{q}")
@@ -461,7 +463,7 @@ def test_exports_csv_and_excel(logged_in, db, shop):
     sheet = book["P&L by SKU"]
     assert sheet.cell(2, 1).value == "SKU" and sheet.cell(sheet.max_row, 1).value == "Total"
     assert sheet.cell(sheet.max_row, 4).value == 252.0
-    assert "Fee breakdown" in book.sheetnames
+    assert "Fee breakdown" in book.sheetnames and "excluding VAT" in sheet.cell(1, 1).value
 
 
 def test_only_super_admins_and_admins(logged_in, as_admin, as_manager, db):
@@ -618,15 +620,20 @@ def test_only_super_admins_enter_storage_costs(logged_in, as_manager, as_admin, 
 # ---------------------------------------------------------------- the page: VAT switch, table, charts, cost pop-up
 
 
-def test_pnl_page_has_the_vat_switch_both_modes_and_column_help(logged_in, db, shop):
+def test_pnl_is_always_excluding_vat_with_vat_in_every_column_help(logged_in, db, shop):
     q = "period=custom&start=01/09/2026&end=30/09/2026"
-    page = logged_in.get(f"/reports/amazon/profit-loss?{q}&vat=excl").text
-    assert "data-vat-toggle" in page and 'value="excl" class="peer sr-only" checked' in page
-    # Both modes are on the page, the one asked for shown: the switch needs no reload.
-    assert 'data-kpis data-only="incl" hidden' in page and 'data-kpis data-only="excl" >' in page.replace('data-only="excl"  >', 'data-only="excl" >')
-    assert page.count('data-fee-breakdown data-only=') == 2 and "data-i=" in page and "data-e=" in page
-    # The 10 KPI cards (TACoS too), each with an ⓘ; every column heading with an ⓘ.
-    kpis = page.split('data-only="excl"')[1].split("</section>")[0]
+    page = logged_in.get(f"/reports/amazon/profit-loss?{q}&vat=incl").text
+    # No VAT switch any more: one set of KPI cards and one breakdown, excluding VAT, whatever the address says.
+    assert "data-vat-toggle" not in page and "data-vat-field" not in page and "data-only=" not in page and "data-excl-vat" in page
+    assert page.count("<section class=\"grid grid-cols-3") == 1 and page.count("data-fee-breakdown") == 1
+    assert 'Account-level costs: <span data-i="−£30.00" data-e="−£25.00">−£25.00</span>' in page
+    # Revenue's ⓘ also gives what buyers paid including VAT; the payouts stay including VAT, and say why.
+    assert "data-revenue-incl" in page and "Including VAT (what buyers paid)" in page
+    assert "only including VAT can match the payout" in page
+    # The 10 KPI cards (TACoS too), each with an ⓘ that says how VAT is treated; every column heading with an ⓘ.
+    kpis = page.split("data-kpis")[1].split("</section>")[0]
+    for label in ("Revenue", "Amazon fees", "Refunds", "Ad spend", "COGS", "Net profit"):
+        assert "Excluding VAT" in kpis.split(f'data-kpi="{label}"')[1].split("data-kpi=")[0], label
     for label in ("Revenue", "Units sold", "Amazon fees", "Refunds", "Ad spend", "TACoS %", "COGS", "Net profit", "Margin %", "ROI %"):
         assert f'data-kpi="{label}"' in kpis and f'aria-label="About {label}"' in kpis, label
     head = page.split("data-pnl-table")[1].split("</thead>")[0]
@@ -765,6 +772,7 @@ def test_payouts_panel_any_settlement_or_the_current_period(logged_in, db, shop)
     db.commit()
     page = logged_in.get(f"/reports/amazon/profit-loss?{q}").text
     panel = page.split("data-settlement-modes")[1].split("</section>")[0]
+    assert "One payout, including VAT" in panel and panel.count("data-settlement-mode=") == 1  # including VAT only
     assert '<option value="current"' in panel and '<option value="802" selected' in panel and '<option value="801"' in panel
     older = logged_in.get(f"/reports/amazon/profit-loss?{q}&settlement=801").text.split("data-settlement-modes")[1]
     assert '<option value="801" selected' in older and "95.00" in older

@@ -843,7 +843,7 @@ of that day.
   inventory, inbound placement, low-inventory, removal/disposal, subscription and other fees,
   with **reimbursements** counted as income.
 - **Refunds** = money returned to customers (the referral fee Amazon gives back is in fees).
-- **Ads** = Sponsored Products charges (with their VAT when including VAT and VAT was charged).
+- **Ads** = Sponsored Products charges, excluding VAT.
   Amazon posts them for the whole account, so until Amazon Ads is connected they're **shared
   over the SKUs by revenue** and marked **est.** (estimated); once connected, each SKU's own spend.
 - **Storage** = Amazon's storage and aged-inventory fees **plus the storage costs you enter
@@ -871,12 +871,12 @@ view can be bookmarked:
 | **Period** | last 7/30 days, this or last month, last 3/6/12 months, year to date, or custom DD/MM/YYYY | last 30 days |
 | **SKUs** | all, or chosen from a searchable list with pictures | all |
 | **Compare** | with the previous period: on or off; always the same number of days, immediately before | on |
-| **VAT** | Including VAT or Excluding VAT (on a phone: Incl. / Excl. VAT) | Including VAT |
-
-**Including VAT / Excluding VAT** is a switch on the same line as the filters: it changes every figure on
-the page at once (cards, table, summary, breakdown, reconciliation) without reloading,
-and the address remembers it (exports follow it). How each kind of money is treated is below,
-in "VAT in Amazon Profit & Loss".
+**Every figure is excluding VAT** (there is no VAT switch since v0.9.3; "All figures excluding
+VAT" is said next to the filters, an old bookmark's `vat=incl` is ignored, and the CSV / Excel
+exports say so in their first line). Only the payouts reconciliation at the bottom is including
+VAT, because Amazon's payout is. Every ⓘ says how its VAT is treated, and Revenue's ⓘ also gives
+what buyers paid including VAT. How each kind of money is treated is below, in "VAT in Amazon
+Profit & Loss".
 
 **Account-level costs** (subscription, storage without SKU detail, the storage costs entered by
 hand, other costs not tied to a SKU) are one line in the table and the totals.
@@ -900,11 +900,10 @@ The page shows:
   account-level costs, so they equal the cards (a note gives "products £X, account-level costs
   −£Y"); with a search, the matching products only (all pages). Account-level costs and the total
   are at the bottom. Product costs and the CSV / Excel exports are next to the table's search;
-- **Unit cost**: click it for the product's last 5 landed costs (Products → Product cost), in
-  the VAT mode shown, newest first, each with a small tag for where that stock went. Amazon UK
+- **Unit cost**: click it for the product's last 5 landed costs (Products → Product cost),
+  excluding VAT, newest first, each with a small tag for where that stock went. Amazon UK
   shows stock sent to **Private UK** or **Amazon UK**; Amazon France shows **Amazon FR** only. Super admins can choose one or type one: it's saved in Reports → Product
-  costs from the period's first day (a typed amount including VAT is stored without the VAT
-  of the product's latest order);
+  costs from the period's first day (typed excluding VAT);
 - a breakdown by type for the period (its dates in the heading): open a line for how its VAT is
   treated and its charge types. **Advertising** lists Sponsored Products, Sponsored Brands and
   Sponsored Display separately once Amazon Ads is connected (Brands and Display are account-level
@@ -932,7 +931,8 @@ Click a SKU for its own breakdown, trend and the costs used.
   profit leave it out (it's never counted as £0 silently).
 - Orders Amazon hasn't posted fees for yet (the last day or two) are **estimated** from the order
   price and the Product Fees API, and marked **est.** until the real figures arrive.
-- **Reconciliation**: for each settlement (Amazon's payout), the payout against every money
+- **Reconciliation** (including VAT, unlike the rest of the page: the payout is the money as it
+  flows): for each settlement (Amazon's payout), the payout against every money
   line we hold for the same dates and currency (including VAT and taxes) plus reserve movements.
   **✓ Matched** means within 5p/5c; otherwise the difference is shown. A settlement belongs to the
   account its lines name (Amazon.co.uk, Amazon.fr; a euro settlement for Amazon.de is not France's),
@@ -955,8 +955,13 @@ Company profile**.
 
 #### VAT in Amazon Profit & Loss
 
-**Including VAT** shows the money as it flows (what buyers paid, the fees and ads as charged).
-**Excluding VAT** takes out the VAT that is paid over or reclaimed, by each marketplace's rules.
+Profit & Loss is always **excluding VAT**: for a VAT-registered business VAT is neither profit
+nor cost (the VAT buyers pay is paid over to HMRC; the VAT Amazon and suppliers charge is
+reclaimed). Where Amazon charges VAT, in short: 20% UK VAT on **every fee** (referral, FBA,
+storage, subscription and the rest) for both accounts; on **Amazon UK ads** (Amazon Ads invoices
+1.2 × the spend; France's are reverse-charged); **refunds** carry the VAT of the sale, which Amazon
+takes back; **product costs (COGS)** leave out the import VAT, which is reclaimed. The table below
+says how "including VAT" (the money as it flows, used only by the payouts reconciliation) differs.
 Each line of the page's Breakdown repeats the rule for its kind of money.
 
 | Money | Amazon UK (UK-established seller) | Amazon France |
@@ -994,7 +999,7 @@ Sources:
 The Advertising tab connects the **Amazon Ads API** (Europe) and shows, for Amazon UK or Amazon
 France and a period:
 - spend, ad sales, ACoS, **TACoS** (spend ÷ every sale of the period, from Profit & Loss,
-  including VAT), ROAS, orders, units, impressions, clicks, CTR and CPC (each with an ⓘ), as
+  both excluding VAT, so it matches Profit & Loss's TACoS), ROAS, orders, units, impressions, clicks, CTR and CPC (each with an ⓘ), as
   compact cards across the whole screen width; Account, Period (custom dates too), Apply and
   Reset on one line;
 - tables by ad type (Sponsored Products, Brands, Display), Sponsored Products by SKU, and
@@ -1006,15 +1011,16 @@ The figures are in the profile's currency, with sales within 7 days of a click a
 attributes them. There is no VAT switch: the figures are as Amazon reports them, the same as
 Seller Central, and each card's ⓘ (and the ⓘ by the heading) says which way:
 - **Excluding VAT:** spend and CPC (Amazon invoices the VAT on ads separately).
-- **Including VAT:** ad sales (the price the customer paid) and the sales TACoS is measured against.
+- **Including VAT:** ad sales (the price the customer paid), as Seller Central reports them.
+- **TACoS:** spend ÷ all sales, both excluding VAT, the same as Profit & Loss.
 - ACoS and ROAS mix the two exactly as Seller Central does, so they match it for the same dates.
   Orders, units, impressions, clicks, CTR and conversion are counts: no VAT.
 
 Until it's connected the tab says **Not connected**, and Profit & Loss shares the account's ad
 charges over the SKUs by revenue (marked *estimated*). Once connected, and loaded back to the
 start of the period shown, Profit & Loss uses each SKU's own Sponsored Products spend. Sponsored
-Brands and Display are account-level ads. Including VAT adds UK VAT to UK ads; France's are
-reverse-charged.
+Brands and Display are account-level ads, excluding VAT there too (UK ads carry 20% VAT, which is
+reclaimed; France's are reverse-charged).
 
 - **Syncs:** production asks Amazon for the last 14 days every day at 09:20 (the first time,
   the last 90 days, asked for in parts of 31 days; on dev 35 days, and a dev copy loaded with
@@ -2874,7 +2880,7 @@ For one SKU at one destination of a shipment:
   tag marks the order's own currency, the other is at today's ECB rate.
 - **VAT** (UK suppliers charge it; the order's VAT field) is kept apart: the cost shown excludes
   it; the Breakdown shows the VAT per unit and the cost including it. The eBay Monthly report and
-  Amazon Profit & Loss use the cost including VAT when "Including VAT" is chosen. Costs typed in
+  Amazon Profit & Loss always uses the cost excluding VAT; the eBay Monthly report uses the cost including VAT when "Including VAT" is chosen. Costs typed in
   the reports are excluding VAT, with the product's latest order's VAT added when VAT is included.
 - **DDP orders** show from In production on, one row per SKU and delivery destination (or one
   per SKU, "Incomplete: missing delivery destinations", until they have one). To see where an

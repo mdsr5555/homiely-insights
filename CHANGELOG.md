@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Amazon Profit & Loss is always excluding VAT:** the VAT switch is gone. VAT is neither profit
+  nor cost (the VAT buyers pay is paid over, the VAT on Amazon's fees, UK ads and product imports
+  is reclaimed), so every card, column, the Breakdown and the CSV / Excel exports are excluding VAT,
+  and say so. Every ⓘ says how its VAT is treated and where Amazon charges it; Revenue's ⓘ also
+  gives what buyers paid including VAT. The payouts reconciliation stays including VAT (Amazon's
+  payout is), and its ⓘ says why. Advertising's TACoS now uses sales excluding VAT too, so it
+  matches Profit & Loss's.
 - **Sync now is never stuck after a restart:** when the worker starts, every sync still marked
   running (scheduled ones too, not only Sync now) was cut off by the restart, so it's marked
   "Interrupted (the worker restarted)" at once. Before, a scheduled sync cut off by a deploy kept

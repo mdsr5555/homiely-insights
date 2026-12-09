@@ -40,7 +40,7 @@
       ('Spend', gbp(t.cost), 'Excluding VAT. What the ads cost, as Amazon reports it (Amazon invoices the VAT on ads separately, reclaimed in the VAT return).'),
       ('Ad sales', gbp(t.sales), 'Including VAT. Sales Amazon attributes to the ads, at the price the customer paid, the same as Seller Central.'),
       ('ACoS', pct(t.acos), 'Advertising cost of sales: spend (excluding VAT) ÷ ad sales (including VAT), worked out the same way as Seller Central. Lower is better.'),
-      ('TACoS', pct(ads_tacos), 'Total advertising cost of sale: spend (excluding VAT) ÷ all sales of the period (' ~ (gbp(ads_revenue) if ads_revenue is not none else 'none yet') ~ ', organic ones too, including VAT, from Profit & Loss). Lower is better.'),
+      ('TACoS', pct(ads_tacos), 'Total advertising cost of sale: spend (excluding VAT) ÷ all sales of the period (' ~ (gbp(ads_revenue) if ads_revenue is not none else 'none yet') ~ ', organic ones too, excluding VAT like the spend, from Profit & Loss). Lower is better.'),
       ('ROAS', '–' if t.roas is none else '{:,.2f}'.format(t.roas), 'Return on ad spend: ad sales (including VAT) ÷ spend (excluding VAT), the same as Seller Central. Higher is better.'),
       ('Orders', t.orders|num, 'Orders attributed to the ads (no VAT: a count).'),
       ('Units', t.units|num, 'Units in those orders.'),
@@ -77,8 +77,8 @@
   </div>
 </section>
 {% endmacro %}
-{{ metrics_table("By ad type", ads.by_product, "Ad type", "product", "This ad type's spend ÷ all sales of the account in the period (" ~ gbp(ads_revenue) ~ ", organic ones too, " ~ "including VAT, from Profit & Loss). The ad types add up to the total TACoS.") }}
-{{ metrics_table("Sponsored Products by SKU", ads.by_sku, "SKU", "sku", "This SKU's ad spend ÷ all of its own sales in the period (organic ones too, " ~ "including VAT, from Profit & Loss, by Amazon SKU). – when it had no sales.") }}
-{% if ads.by_campaign %}{{ metrics_table("Sponsored Brands and Display by campaign", ads.by_campaign, "Campaign", "campaign", "This campaign's spend ÷ all sales of the account in the period (" ~ gbp(ads_revenue) ~ ", " ~ "including VAT, from Profit & Loss): these ads promote the brand, not one SKU.") }}{% endif %}
+{{ metrics_table("By ad type", ads.by_product, "Ad type", "product", "This ad type's spend ÷ all sales of the account in the period (" ~ gbp(ads_revenue) ~ ", organic ones too, " ~ "excluding VAT like the spend, from Profit & Loss). The ad types add up to the total TACoS.") }}
+{{ metrics_table("Sponsored Products by SKU", ads.by_sku, "SKU", "sku", "This SKU's ad spend ÷ all of its own sales in the period (organic ones too, " ~ "excluding VAT like the spend, from Profit & Loss, by Amazon SKU). – when it had no sales.") }}
+{% if ads.by_campaign %}{{ metrics_table("Sponsored Brands and Display by campaign", ads.by_campaign, "Campaign", "campaign", "This campaign's spend ÷ all sales of the account in the period (" ~ gbp(ads_revenue) ~ ", " ~ "excluding VAT like the spend, from Profit & Loss): these ads promote the brand, not one SKU.") }}{% endif %}
 {% endif %}
 {% endif %}
