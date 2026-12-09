@@ -193,6 +193,7 @@ def test_a_customer_message_is_sent_with_the_message_api_and_shown_at_once(db, a
 def test_only_the_owner_sets_levels_and_only_delivered_can_send_by_itself(db, logged_in, as_admin):
     page = logged_in.get("/settings").text
     assert "data-support-autonomy" in page and 'name="level_inr_delivered"' in page and "data-writes-off" in page
+    assert "data-level-compare-open" in page and all(f"data-level=\"{n}\"" in page for n in range(4))
     one = page.split('data-autonomy="wrong_item"')[1].split("</select>")[0]
     assert 'value="1"' in one and 'value="2"' not in one  # Level 2 for "not received, delivered" only
     assert as_admin.post("/support/autonomy", data={"level_inr_delivered": "2"}).status_code == 403

@@ -3,6 +3,45 @@
 <section id="support-autonomy" class="mb-10 scroll-mt-20" data-support-autonomy>
   <div class="flex items-center gap-1 mb-1"><h2 class="text-lg font-semibold">Support autonomy</h2>{% call info("About Support autonomy", align="left") %}How far the eBay assistant may go, for each kind of conversation. Level 0: it only suggests a reply; you copy it into eBay. Level 1: Approve and send on Support → eBay sends it to the buyer on eBay, after you read (and maybe edit) it. Level 2: it sends the reply by itself, only for "Not received, tracking shows delivered", and only when eBay's tracking says delivered, the assistant is sure, the buyer mentions nothing risky (legal action, a chargeback…), it's the conversation's first automatic reply and fewer than 10 went today; anything else waits for you. Only you change these; nothing moves up by itself. Before moving a type up, the bar is the last 25 replies of that type sent without changes. Escalated cases can't be answered by apps (eBay has no way): those always stay on eBay's case page.{% endcall %}</div>
   <p class="text-sm text-slate-600 mb-3">{% if support_writes %}<span class="text-emerald-700 font-medium" data-writes-on>Sending is on for this server.</span>{% else %}<span class="text-amber-800 font-medium" data-writes-off>Sending is off on this server (SUPPORT_ALLOW_WRITES is false): levels are saved but nothing is sent.</span> Only production sends.{% endif %}</p>
+  <button type="button" class="!min-h-0 mb-3 text-xs text-emerald-800 underline" data-level-compare-open
+    onclick="document.getElementById('level-compare').showModal()">See the level comparison</button>
+  <dialog id="level-compare" class="rounded-xl border border-slate-200 p-0 w-[min(56rem,calc(100vw-2rem))] backdrop:bg-slate-900/40" data-level-compare>
+    <div class="p-4">
+      <div class="flex items-start justify-between gap-3 mb-3">
+        <h3 class="font-semibold">Support autonomy: the levels compared</h3>
+        <form method="dialog"><button class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" aria-label="Close">✕</button></form>
+      </div>
+      <div class="overflow-x-auto">
+      <table class="w-full text-sm align-top">
+        <thead class="text-xs text-slate-500 text-left"><tr class="[&>th]:px-2 [&>th]:py-1.5 [&>th]:font-medium border-b border-slate-200">
+          <th>Level</th><th>The assistant may</th><th>Still needs you</th><th>Suits</th><th>In this app</th></tr></thead>
+        <tbody class="divide-y divide-slate-100 [&_td]:px-2 [&_td]:py-2 [&_td]:align-top">
+          <tr data-level="0"><td class="font-medium whitespace-nowrap">0 · Suggest only</td>
+            <td>Read the case or message, classify it, check the tracking, summarise it and draft a reply.</td>
+            <td>Everything: nothing leaves the app. You copy the reply into eBay yourself.</td>
+            <td>Every type, for as long as you like (no time limit).</td>
+            <td>Every type starts here.</td></tr>
+          <tr data-level="1"><td class="font-medium whitespace-nowrap">1 · Send when approved</td>
+            <td>Everything in Level 0, and put a reply ready to send on the conversation.</td>
+            <td>One click per reply: <strong>Approve and send</strong>. You can edit it first (a changed reply asks for one line on why).</td>
+            <td>Every type once its Level 0 drafts look right to you.</td>
+            <td>Any type. Sends on an item not received inquiry or in eBay Messages.</td></tr>
+          <tr data-level="2"><td class="font-medium whitespace-nowrap">2 · Send by itself</td>
+            <td>Everything in Level 1, and send the reply itself at the next check, then log it.</td>
+            <td>Anything outside the playbook, a low or medium confidence, an angry buyer or anything risky (legal action, Trading Standards, a chargeback, the police…), a second automatic reply on the same conversation, more than 10 a day, any refund or label.</td>
+            <td>Low-risk types: delivered proof, a tracking update, a thank-you.</td>
+            <td>Only "Not received, tracking shows delivered", and only when eBay's tracking (read in the last 2 hours) says delivered.</td></tr>
+          <tr data-level="3" class="text-slate-500"><td class="font-medium whitespace-nowrap">3 · Act by itself</td>
+            <td>Book a replacement label and send the buyer the new tracking number.</td>
+            <td>Anything over the spend limits (£15 a replacement, £40 a day, enforced in code).</td>
+            <td>Replacements when the courier lost the parcel.</td>
+            <td>Not built yet.</td></tr>
+        </tbody>
+      </table>
+      </div>
+      <p class="mt-3 text-xs text-slate-600">At every level: never more than one reply to the same buyer in 2 hours; no refunds (the assistant can only recommend one); cases escalated to eBay are always answered on eBay's case page (eBay has no way for apps to reply on them); nothing is sent where SUPPORT_ALLOW_WRITES is off (dev and staging). Only you change a level, and nothing moves up by itself; move a type back down after any reply that was wrong on the facts.</p>
+    </div>
+  </dialog>
   <form method="post" action="/support/autonomy" class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100 text-sm">
     {% for key, label in support_case_types.items() %}{% set row = support_levels[key] %}{% set sent = support_sent[key] %}
     <div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2" data-autonomy="{{ key }}">
