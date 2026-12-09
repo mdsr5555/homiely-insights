@@ -293,3 +293,48 @@ def test_the_assistant_is_asked_about_a_follow_up_only_on_request(db, seller, ke
     waiting = thread(db, "MSG-c1")
     assert len(claude.asked) == 1 and "We wrote last" in claude.asked[0]["messages"][0]["content"]
     assert waiting.status == "with_buyer" and waiting.proposal is not None
+
+
+class FakeOrders:
+    """eBay's Fulfillment API: orders by ID (with the buyer, only compared) and their shipping."""
+
+    def __init__(self):
+        self.calls = []
+
+    def request(self, method, path, params=None, **kwargs):
+        self.calls.append((method, path, dict(params or {})))
+        if path == cases.ORDERS_PATH:
+            asked = params["orderIds"].split(",")
+            orders = [{"orderId": "11-111-OTHER", "buyer": {"username": "someone_else"}},
+                      {"orderId": "11-222-SAM", "buyer": {"username": "Sam_B"}}]
+            return SimpleNamespace(status_code=200, json=lambda: {"orders": [o for o in orders if o["orderId"] in asked]})
+        assert path == cases.FULFILMENT_PATH.format(order="11-222-SAM")
+        return SimpleNamespace(status_code=200, json=lambda: {"fulfillments": [
+            {"shipmentTrackingNumber": "C00HHA0651537188", "shippedDate": "2026-12-01T10:00:00.000Z"}]})
+
+
+def test_a_conversation_finds_its_order_and_tracking_and_the_reply_names_the_carrier(db, seller, keyed, client, logged_in):
+    from app.ebay_models import EbayListing, EbayOrder, EbayOrderLine, EbayVariation
+    messages.sync(db, FakeMessages({"c2": ({"conversationTitle": "Where is my order", "referenceId": "2266",
+                                            "referenceType": "LISTING", "unreadCount": 1},
+                                           [msg("m3", "sam_b", "homiely", "Where is my parcel?", 2)])}, {}))
+    listing = db.scalar(select(EbayListing).where(EbayListing.item_id == "2266"))
+    variation = EbayVariation(listing_id=listing.id, identity="x", sku="BPB-15P-RO")
+    db.add(variation)
+    db.flush()
+    for ref, days in (("11-111-OTHER", 3), ("11-222-SAM", 9)):
+        order = EbayOrder(account_id=seller.id, order_id=ref, order_date=NOW - timedelta(days=days), status="FULFILLED")
+        db.add(order)
+        db.flush()
+        db.add(EbayOrderLine(order_id=order.id, line_id=ref, variation_id=variation.id, quantity=1, net=1))
+    db.commit()
+    fake = FakeOrders()
+    assert cases.link_orders(db, fake) == 1 and cases.fetch_tracking(db, fake) == 1
+    db.commit()
+    t = thread(db, "MSG-c2")
+    assert (t.order_ref, t.tracking_number, t.carrier) == ("11-222-SAM", "C00HHA0651537188", "evri")
+    assert fake.calls[0][2] == {"orderIds": "11-111-OTHER,11-222-SAM"}  # the listing's orders, newest first, one call
+    facts = ai.facts(t, TODAY)
+    assert facts["carrier"] == "Evri" and facts["tracking_number"] == "C00HHA0651537188" and "sam_b" not in str(facts).lower()
+    page = client.get(f"/support/ebay?tab=messages&t={t.id}").text
+    assert "data-tracking-box" in page and 'data-courier>Evri<' in page and "Track on Evri" in page and "Fulfilled" in page

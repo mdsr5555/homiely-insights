@@ -30,7 +30,7 @@ Classify every thread as exactly one of these. If none fits, or you are unsure, 
 
 ## Message conversations
 
-For an eBay message conversation you get the messages, oldest first, each marked `buyer` or `us`, plus the item and SKU when the conversation is about a listing. You do not get the order or tracking: if the buyer asks about delivery, use `tracking_request` with the action `check_tracking` and draft the reply with a placeholder like "[tracking number]" for the owner to fill in. Answer the buyer's latest message; don't repeat what we already said.
+For an eBay message conversation you get the messages, oldest first, each marked `buyer` or `us`, plus the item and SKU when the conversation is about a listing, and, when we found it, the order with its tracking number, carrier and how many days ago it was sent. When you're given the carrier and tracking number, use them in the reply: name the carrier (Evri, Royal Mail, Yodel) and give the tracking number; never write a placeholder like "[courier]" or "[tracking number]" for something you were given. Only when they're missing, use `check_tracking` and a placeholder for the owner to fill in. Answer the buyer's latest message; don't repeat what we already said.
 
 ## Priority
 

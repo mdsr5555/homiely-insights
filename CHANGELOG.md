@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **eBay support: tracking for message conversations.** A conversation about a listing finds its
+  order (the listing's recent orders asked from eBay in one call; the buyer's username only
+  compared, never kept) and the order's tracking. A **Tracking** box on the right shows the courier,
+  tracking number, sent date, order and status, with **Track on …**; the assistant names the courier
+  and tracking number in its reply instead of "[courier]".
 - **Carrier claims keep up by themselves** (migration 0089): the carriers' emails (Evri, Royal Mail,
   Yodel) are read from the claims mailbox, read-only (production, every 2 hours, once
   SUPPORT_CLAIMS_MAIL_* are set; or Check carrier emails). Only emails naming one of our open claims

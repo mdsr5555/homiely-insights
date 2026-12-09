@@ -1417,7 +1417,13 @@ heading is the one chosen (e.g. "eBay customer support"):
   from app/support/playbook.md, a short summary, the next step; amber when a person must decide:
   low confidence, angry buyer, anything outside the playbook; its priority) and **Decide**, optional
   (each with an ⓘ): **Done**, **Suggestion is wrong** (with why: it's how the playbook improves) or **Start a carrier claim** (a new claim
-  filled in with the tracking number, carrier, order and SKU). Below them, **Checks** (the
+  filled in with the tracking number, carrier, order and SKU). Then **Tracking**: the courier (told
+  from the tracking number), tracking number, the day it was sent, the order and its status, and
+  **Track on Evri / Royal Mail / Yodel** for the live scans. A message conversation about a listing
+  finds its order at each check (the listing's recent orders are asked from eBay in one call and
+  the buyer's is picked; the username is only compared), then its tracking; the assistant then
+  names the courier and the tracking number in its reply instead of a placeholder. Below them,
+  **Checks** (the
   history) and **Set-up and privacy**. A case that changes on eBay comes back; one closed on eBay
   leaves. On a phone: the list, then one conversation on its own with ← to go back.
   **Messages** are read with eBay's Message API, read-only (the app has no call that sends,

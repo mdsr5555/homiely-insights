@@ -316,11 +316,16 @@ def _inbox(db: Session, tab: str, thread_id: int | None, show: str = "", search:
         selected = None
     if selected is None and rows:
         selected = rows[0]
+    # The order's state from the eBay sync (e.g. sent), for the Tracking box.
+    order_status = None
+    if selected is not None and selected.order_ref:
+        from app.ebay_models import EbayOrder
+        order_status = db.scalar(select(EbayOrder.status).where(EbayOrder.order_id == selected.order_ref).limit(1))
     # A suggestion made before the facts changed (e.g. the tracking found since): shown as out of date.
     stale = bool(selected and selected.proposal and selected.facts_hash and selected.facts_hash != cases.facts_hash(selected))
     return {"tabs": INBOX_TABS, "tab": tab, "counts": counts, "statuses": statuses, "by_status": by_status, "days": INBOX_DAYS,
             "show": show, "search": search, "sort": sort, "sorts": INBOX_SORTS,
-            "rows": rows, "selected": selected, "stale": stale, "group_of": status_group, "urgent": urgent}
+            "rows": rows, "selected": selected, "stale": stale, "order_status": order_status, "group_of": status_group, "urgent": urgent}
 
 
 @router.post("/ebay/threads/{thread_id}/follow-up")

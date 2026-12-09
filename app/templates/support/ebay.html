@@ -221,6 +221,26 @@
     {% endif %}
     {% endif %}
 
+    {% if t and t.source != 'notice' %}
+    {# Tracking: the order's parcel, read from eBay (the courier from the tracking number). #}
+    {% set tu = tracking_url(t.carrier, t.tracking_number) if t.tracking_number else None %}
+    <section class="rounded-xl bg-white border border-slate-200 p-4 text-sm" data-tracking-box>
+      <h3 class="flex items-center gap-1 font-semibold text-slate-900">Tracking{% call info("About tracking", "left") %}The order's parcel as eBay has it: the courier (told from the tracking number), the tracking number and the day it was sent. {% if t.source == 'message' %}For a message, the order is found from the buyer and the listing at each check.{% endif %} The parcel's live scans are on the courier's site: press Track. The assistant uses these in its reply.{% endcall %}</h3>
+      {% if t.tracking_number %}
+      <dl class="mt-2 grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-2 gap-y-1">
+        <dt class="text-slate-500">Courier</dt><dd class="font-medium" data-courier>{{ carriers.get(t.carrier, 'Not recognised') if t.carrier else 'Not recognised' }}</dd>
+        <dt class="text-slate-500">Tracking no.</dt><dd class="font-mono text-xs break-all">{% if tu %}<a href="{{ tu }}" target="_blank" rel="noopener" class="text-emerald-800 underline">{{ t.tracking_number }}</a>{% else %}{{ t.tracking_number }}{% endif %}</dd>
+        <dt class="text-slate-500">Sent on</dt><dd>{{ t.shipped_on|ukdate if t.shipped_on else '–' }}</dd>
+        <dt class="text-slate-500">Order</dt><dd class="font-mono text-xs">{% set ou = order_url(t.order_ref) if t.order_ref else None %}{% if ou %}<a href="{{ ou }}" target="_blank" rel="noopener" class="text-emerald-800 underline">{{ t.order_ref }}</a>{% else %}{{ t.order_ref or '–' }}{% endif %}</dd>
+        <dt class="text-slate-500">Status</dt><dd data-order-status>{{ (ib.order_status or 'Sent')|replace('_', ' ')|capitalize }}{% if t.source != 'message' and t.ebay_status %} · eBay: {{ t.ebay_status|replace('_', ' ')|lower }}{% endif %}</dd>
+      </dl>
+      {% if tu %}<a href="{{ tu }}" target="_blank" rel="noopener" class="mt-3 inline-flex items-center rounded-lg border border-slate-300 px-3 h-9 hover:bg-slate-50" data-track>Track on {{ carriers.get(t.carrier, 'the courier') }} →</a>{% endif %}
+      {% elif t.order_ref %}<p class="mt-2 text-slate-500" data-no-tracking>Order {{ t.order_ref }}: no tracking on eBay {{ 'yet (read at each check)' if not t.tracking_checked_at else 'for it' }}.</p>
+      {% elif t.source == 'message' %}<p class="mt-2 text-slate-500" data-no-order>{{ 'No order found for this buyer and listing yet: looked for at each check.' if t.item_ref else 'Not about a listing, so no order to look up.' }}</p>
+      {% else %}<p class="mt-2 text-slate-500">No order on this case.</p>{% endif %}
+    </section>
+    {% endif %}
+
     <details class="rounded-xl bg-white border border-slate-200 p-4 text-sm" data-checks>
       <summary class="cursor-pointer font-semibold text-slate-900">Checks</summary>
       {% include "_sync_history.html" %}

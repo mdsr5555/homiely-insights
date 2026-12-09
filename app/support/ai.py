@@ -38,6 +38,7 @@ FALLBACK_PRICE = PRICES["claude-opus-5-5"]  # an unknown model is costed as the 
 CaseType = Literal["inr_delivered", "inr_in_transit", "inr_stuck", "inr_unknown", "wrong_item",
                    "delivered_wrong_address", "feedback_quality", "tracking_request", "pre_sale_question",
                    "return_or_cancel", "listing_complaint", "thanks_or_closing", "follow_up", "other"]
+CARRIER_NAMES = {"evri": "Evri", "royal_mail": "Royal Mail", "yodel": "Yodel"}
 MAX_MESSAGES = 15  # the latest messages of a conversation sent to Claude
 MAX_MESSAGE_CHARS = 2000
 Action = Literal["reply", "check_tracking", "start_claim", "offer_replacement", "no_action", "needs_human"]
@@ -115,7 +116,13 @@ def facts(thread: SupportThread, today: dt.date) -> dict:
             "sku": thread.sku,
             "messages": [{"from": "us" if m.from_us else "buyer", "days_ago": days(m.sent_at),
                           "text": (m.body or "")[:MAX_MESSAGE_CHARS]} for m in thread.messages[-MAX_MESSAGES:]],
-            "order_and_tracking": "not linked to this conversation: the owner looks them up if needed",
+            **({"order": thread.order_ref, "tracking_number": thread.tracking_number,
+                "carrier": CARRIER_NAMES.get(thread.carrier or "", "unknown (tell from the tracking number)"),
+                "shipped_days_ago": days(thread.shipped_on),
+                "tracking_scans": "not available to you: the owner checks the carrier's tracking link"}
+               if thread.tracking_number else
+               {"order": thread.order_ref, "tracking": "not found on eBay for this order"} if thread.order_ref else
+               {"order_and_tracking": "not found for this conversation: the owner looks them up if needed"}),
         }
     return {
         "channel": thread.channel,

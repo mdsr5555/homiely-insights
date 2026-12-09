@@ -54,7 +54,10 @@ def buyer_turn(status: str | None) -> bool:
 def facts_hash(thread: SupportThread) -> str:
     """What a suggestion depends on: a new one only when one of these changes."""
     if thread.source == "message":
-        return hashlib.sha256(json.dumps(["message", thread.last_message_id, thread.sku, MESSAGE_PLAYBOOK]).encode()).hexdigest()
+        parts = ["message", thread.last_message_id, thread.sku, MESSAGE_PLAYBOOK]
+        if thread.tracking_number:  # found since: a new suggestion that names the carrier
+            parts += [thread.tracking_number, str(thread.shipped_on or "")]
+        return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
     parts = [thread.source, thread.ebay_status, thread.order_ref, thread.sku, thread.tracking_number, thread.carrier,
              str(thread.shipped_on or "")]
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
@@ -134,12 +137,19 @@ def fetch_tracking(db: Session, client=None) -> int:
     the eBay account the case came from (its ebay_returns row), so no setting can point elsewhere."""
     from app.services import ebay
 
+    from app.support.ebay import messages
+
     wanted = list(db.scalars(select(SupportThread).where(
-        SupportThread.channel == "ebay", SupportThread.source.in_(KINDS), SupportThread.status.in_(OPEN_THREADS),
+        SupportThread.channel == "ebay", SupportThread.source.in_((*KINDS, "message")), SupportThread.status.in_(OPEN_THREADS),
         SupportThread.tracking_number.is_(None),
         SupportThread.order_ref.is_not(None)).order_by(SupportThread.id).limit(MAX_TRACKING_LOOKUPS)))
     owners = dict(db.execute(select(EbayReturn.return_ref, EbayReturn.account_id)
                              .where(EbayReturn.return_ref.in_([t.source_ref for t in wanted]))).all()) if wanted else {}
+    # A message conversation's order was found through the account that reads the messages.
+    readers = messages._accounts(db)
+    for t in wanted:
+        if t.source == "message" and readers:
+            owners[t.source_ref] = readers[0].id
     clients: dict[int, object] = {}
     found = 0
     for thread in wanted:
@@ -208,12 +218,13 @@ def suggest_due(db: Session, today: dt.date, client=None, limit: int = MAX_CALLS
 
 
 def check(db: Session, today: dt.date, ai_client=None, ebay_client=None, message_client=None) -> dict:
-    """The whole run: cases, tracking, messages, suggestions."""
+    """The whole run: cases, messages, their orders and tracking, suggestions."""
     from app.support.ebay import messages
 
     result = sync(db)
-    result["tracking"] = fetch_tracking(db, ebay_client)
     result.update(messages.sync(db, message_client))
+    result["orders_linked"] = link_orders(db, ebay_client)
+    result["tracking"] = fetch_tracking(db, ebay_client)
     result.update(suggest_due(db, today, ai_client))
     result["quiet_done"] = close_quiet(db)
     return result
@@ -289,3 +300,62 @@ def claim_prefill(thread: SupportThread) -> dict:
         "carrier": thread.carrier or "other", "tracking_number": thread.tracking_number, "platform": "ebay",
         "order_id": thread.order_ref, "sku": thread.sku,
         "shipped_on": thread.shipped_on.isoformat() if thread.shipped_on else None}.items() if value}
+
+
+ORDERS_PATH = "/sell/fulfillment/v1/order"
+MAX_CANDIDATES = 20  # recent orders of the listing asked about in one call
+MAX_LINKS = 15
+
+
+def link_orders(db: Session, client=None) -> int:
+    """A message conversation about a listing gets its order: the listing's recent orders (from the
+    eBay sync) are asked from eBay in one call, and the one whose buyer is this conversation's
+    buyer is it. The buyer's username is only compared, never kept from eBay's answer; the order
+    ID is kept. Not found: tried again in 12 hours."""
+    from app.ebay_models import EbayOrder, EbayOrderLine
+    from app.services import ebay
+    from app.support.ebay import messages
+
+    readers = messages._accounts(db)
+    if not readers:
+        return 0
+    acct = readers[0]
+    wanted = list(db.scalars(select(SupportThread).where(
+        SupportThread.channel == "ebay", SupportThread.source == "message", SupportThread.status.in_(OPEN_THREADS),
+        SupportThread.order_ref.is_(None), SupportThread.item_ref.is_not(None), SupportThread.buyer.is_not(None))
+        .order_by(SupportThread.id).limit(MAX_LINKS)))
+    linked = 0
+    api = None
+    for thread in wanted:
+        if thread.tracking_checked_at is not None and _now() - _aware(thread.tracking_checked_at) < dt.timedelta(hours=12):
+            continue
+        latest = _aware(thread.last_message_at) if thread.last_message_at else _now()
+        orders = list(db.scalars(
+            select(EbayOrder.order_id).join(EbayOrderLine, EbayOrderLine.order_id == EbayOrder.id)
+            .join(EbayVariation, EbayVariation.id == EbayOrderLine.variation_id)
+            .join(EbayListing, EbayListing.id == EbayVariation.listing_id)
+            .where(EbayListing.item_id == thread.item_ref, EbayOrder.order_date <= latest,
+                   EbayOrder.order_date >= latest - dt.timedelta(days=120))
+            .order_by(EbayOrder.order_date.desc()).limit(MAX_CANDIDATES)).unique())
+        thread.tracking_checked_at = _now()
+        if not orders:
+            continue
+        try:
+            api = client or api or ebay.Client(db, acct)
+            response = api.request("GET", ORDERS_PATH, params={"orderIds": ",".join(orders)},
+                                   scope="https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly")
+            payload = response.json() if response.status_code == 200 else {}
+        except Exception as error:  # noqa: BLE001 - one conversation never stops the run
+            log.warning("Support: order for %s not found: %s %s", thread.source_ref, type(error).__name__, str(error)[:200])
+            thread.tracking_checked_at = None
+            continue
+        who = (thread.buyer or "").strip().lower()
+        for order in payload.get("orders") or []:  # newest first, as asked
+            if str((order.get("buyer") or {}).get("username") or "").strip().lower() == who:
+                thread.order_ref = str(order.get("orderId") or "")[:100] or None
+                break
+        if thread.order_ref:
+            thread.tracking_checked_at = None  # tracking next, in the same run
+            linked += 1
+    db.flush()
+    return linked
