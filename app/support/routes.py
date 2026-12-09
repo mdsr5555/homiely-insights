@@ -284,11 +284,20 @@ def recent_threads(db: Session, tab: str = "cases", days: int = INBOX_DAYS, sort
     return sorted(rows, key=rank)
 
 
-def _matches(thread: SupportThread, words: list[str]) -> bool:
-    """Search: every word in the username, subject, SKU, item, reference or (messages) the text."""
+SEARCH_CHARS = 20_000  # the most text a conversation is searched in (in the page, for the search as you type)
+
+
+def search_text(thread: SupportThread) -> str:
+    """What the search looks in: the username, subject, SKU, item, references and (messages) the
+    text, in lower case and on one line. It's in the page, so the list filters as you type."""
     text = " ".join(filter(None, [thread.buyer, thread.title, thread.sku, thread.item_ref, thread.order_ref,
                                   thread.source_ref, *(m.body for m in thread.messages if thread.source == "message")]))
-    text = text.lower()
+    return " ".join(text.lower().split())[:SEARCH_CHARS]
+
+
+def _matches(thread: SupportThread, words: list[str]) -> bool:
+    """Search: every word somewhere in search_text (the same test as the page's, as you type)."""
+    text = search_text(thread)
     return all(w in text for w in words)
 
 
@@ -306,16 +315,16 @@ def _inbox(db: Session, tab: str, thread_id: int | None, show: str = "", search:
               "notices": sum(status_group(t) == "unread" for t in lists["notices"])}
     rows = lists[tab]
     by_status = {key: sum(status_group(t) == key for t in rows) for key in statuses}
-    words = search.lower().split()
-    if words:
-        rows = [t for t in rows if _matches(t, words)]
     if show:
         rows = [t for t in rows if status_group(t) == show]
+    # The search hides rows rather than leaving them out, so typing in the page brings them back.
+    words = search.lower().split()
+    hits = {t.id for t in rows if _matches(t, words)} if words else None
     selected = db.get(SupportThread, thread_id) if thread_id else None
     if selected is not None and (selected.channel != "ebay" or selected.source not in TAB_SOURCES[tab]):
         selected = None
     if selected is None and rows:
-        selected = rows[0]
+        selected = next((t for t in rows if hits is None or t.id in hits), None)
     # The order's state from the eBay sync (e.g. sent), for the Tracking box.
     order_status = None
     if selected is not None and selected.order_ref:
@@ -325,7 +334,7 @@ def _inbox(db: Session, tab: str, thread_id: int | None, show: str = "", search:
     stale = bool(selected and selected.proposal and selected.facts_hash and selected.facts_hash != cases.facts_hash(selected))
     return {"tabs": INBOX_TABS, "tab": tab, "counts": counts, "statuses": statuses, "by_status": by_status, "days": INBOX_DAYS,
             "show": show, "search": search, "sort": sort, "sorts": INBOX_SORTS,
-            "rows": rows, "selected": selected, "stale": stale, "order_status": order_status, "group_of": status_group, "urgent": urgent}
+            "rows": rows, "hits": hits, "search_text": search_text, "selected": selected, "stale": stale, "order_status": order_status, "group_of": status_group, "urgent": urgent}
 
 
 @router.post("/ebay/threads/{thread_id}/follow-up")

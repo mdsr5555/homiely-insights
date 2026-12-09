@@ -65,7 +65,7 @@
       {% set g = ib.group_of(row) %}
       {# Two short lines each: who or what, and the date; then where it stands and what it's about. #}
       {% set chat = row.source in ('message', 'notice') %}
-      <li><a href="/support/ebay?{{ q }}&t={{ row.id }}" class="block px-3 py-2 text-sm {{ 'lg:bg-emerald-50/70' if t and row.id == t.id else '' }} hover:bg-slate-50 {{ 'opacity-70' if g == 'done' }}" data-thread="{{ row.source_ref }}">
+      <li data-search="{{ ib.search_text(row) }}"{{ ' hidden' if ib.hits is not none and row.id not in ib.hits }}><a href="/support/ebay?{{ q }}&t={{ row.id }}" class="block px-3 py-2 text-sm {{ 'lg:bg-emerald-50/70' if t and row.id == t.id else '' }} hover:bg-slate-50 {{ 'opacity-70' if g == 'done' }}" data-thread="{{ row.source_ref }}">
         <span class="flex items-center gap-2">
           {% if chat and row.unread %}<span class="w-2 h-2 rounded-full bg-emerald-600 shrink-0" aria-label="Unread on eBay"></span>{% endif %}
           <span class="font-medium text-slate-900 truncate">{% if row.source == 'message' %}{{ row.buyer or 'Buyer' }}{% elif row.source == 'notice' %}{{ row.title or 'eBay' }}{% else %}{{ row.title or row.sku or row.source_ref }}{% endif %}</span>
@@ -89,6 +89,7 @@
         {% if ib.tab != 'cases' and can(me, 'settings.manage') %}<a href="/accounts/ebay#ebay-syncs" class="mt-2 block text-emerald-800 underline" data-see-syncs>See every eBay sync in Connected accounts</a>{% endif %}
       </li>
       {% endfor %}
+      {% if ib.rows %}<li class="px-4 py-8 text-sm text-slate-500 text-center" data-no-match{{ '' if ib.hits is not none and not ib.hits else ' hidden' }}><span data-nothing-matches>Nothing matches "<span data-no-match-q>{{ ib.search }}</span>"{% if ib.show %} in {{ ib.statuses[ib.show] }}{% endif %}.</span></li>{% endif %}
     </ul>
     <p class="hidden lg:block border-t border-slate-100 px-3 py-2 text-[11px] text-slate-400">Last {{ ib.days }} days{% if ib.tab == 'cases' %}: item not received inquiries and cases escalated to eBay{% elif ib.tab == 'messages' %}: one conversation per buyer and item; messages are deleted after {{ retention_days }} days{% else %}: messages from eBay; deleted after {{ retention_days }} days{% endif %}.</p>
   </aside>
@@ -278,4 +279,38 @@
     </details>
   </aside>
 </div>
+{# The search filters the list as you type: in the page, no reload (the rows carry what's searched). #}
+<script>
+(() => {
+  const input = document.querySelector('[data-inbox-q]');
+  const list = document.querySelector('[data-inbox-list] ul');
+  if (!input || !list) return;
+  const rows = [...list.querySelectorAll('li[data-search]')];
+  const none = list.querySelector('[data-no-match]');
+  const noneQ = none && none.querySelector('[data-no-match-q]');
+  let timer;
+  const apply = () => {
+    const q = input.value.trim();
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    let shown = 0;
+    for (const li of rows) {
+      const ok = words.every(w => li.dataset.search.includes(w));
+      if (li.hidden === ok) li.hidden = !ok;
+      if (ok) shown++;
+    }
+    if (none) { none.hidden = !(words.length && rows.length && !shown); if (noneQ) noneQ.textContent = q; }
+    // Keep the search when a conversation, a filter or the sort is opened, and in the address.
+    for (const a of document.querySelectorAll('[data-inbox-list] a[href^="/support/ebay?"]:not([data-inbox-tab]), [data-back-to-list]')) {
+      const u = new URL(a.href, location.origin);
+      if (q) u.searchParams.set('q', q); else u.searchParams.delete('q');
+      a.href = u.pathname + u.search;
+    }
+    const here = new URL(location.href);
+    if (q) here.searchParams.set('q', q); else here.searchParams.delete('q');
+    history.replaceState(history.state, '', here);
+  };
+  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(apply, 50); });
+  input.form.addEventListener('submit', e => { if (document.activeElement === input) { e.preventDefault(); clearTimeout(timer); apply(); } });
+})();
+</script>
 {% endblock %}

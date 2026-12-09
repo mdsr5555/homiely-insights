@@ -1397,7 +1397,7 @@ heading is the one chosen (e.g. "eBay customer support"):
   with buyers and other members, one conversation each, the buyer's eBay name first; the count is
   those needing an answer) and **eBay notifications** (eBay's own messages; the count is those
   unread on eBay). Under the tabs: a **search** box (username, item, SKU, order, or a message's
-  text), a **sort** (most urgent first, newest first, oldest first) and filters with their counts.
+  text; it filters the list as you type, in the page, no Enter needed), a **sort** (most urgent first, newest first, oldest first) and filters with their counts.
   Each row shows where it stands as a badge. Cases: **Action needed**, **Waiting for buyer**,
   **Done**. Customer messages: **Needs reply** (the buyer wrote last; **Urgent** in red when the
   assistant says it's a problem to sort soon), **No action needed** (a thank-you or an FYI: moves to

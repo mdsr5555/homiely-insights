@@ -269,8 +269,11 @@ def test_search_sort_and_notices_never_need_a_reply(db, seller, client, logged_i
     messages.sync(db, FakeMessages())
     db.commit()
     found = client.get("/support/ebay?tab=messages&q=waterproof").text  # the text of a message
-    assert 'data-thread="MSG-c1"' in found and 'data-thread="MSG-c2"' not in found
-    assert 'data-thread="MSG-c2"' in client.get("/support/ebay?tab=messages&q=sam_b").text  # the username
+    def hidden(page, ref):  # rows that don't match are in the page, hidden, so typing brings them back
+        return " hidden" in page.split(f'data-thread="{ref}"')[0].rsplit("<li", 1)[1]
+    assert not hidden(found, "MSG-c1") and hidden(found, "MSG-c2") and "data-inbox-q" in found
+    assert 'data-search="' in found and "waterproof" in found.split('data-thread="MSG-c1"')[0].rsplit("<li", 1)[1]
+    assert not hidden(client.get("/support/ebay?tab=messages&q=sam_b").text, "MSG-c2")  # the username
     assert "data-nothing-matches" in client.get("/support/ebay?tab=messages&q=zzz").text
     oldest = client.get("/support/ebay?tab=messages&sort=oldest").text
     assert oldest.index('data-thread="MSG-c1"') < oldest.index('data-thread="MSG-c2"')
