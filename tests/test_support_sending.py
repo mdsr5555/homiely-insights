@@ -108,6 +108,9 @@ def test_the_tracking_box_shows_the_tracking_status_and_the_payment_status(db, a
     assert box.index("Sent on") < box.index("Tracking status") < box.index("Order")
     assert 'data-tracking-status="DELIVERED"' in box and ">Delivered<" in box and "Payment status" in box
     assert ">Status<" not in box
+    # eBay's own state of the inquiry is its own row, not part of the payment status.
+    assert ">Inquiry on eBay<" in box and 'data-case-status>Waiting seller response<' in box
+    assert "eBay:" not in box.split("data-order-status")[1].split("</dd>")[0]
 
 
 def test_a_message_about_the_same_order_shows_the_cases_status(db, account):

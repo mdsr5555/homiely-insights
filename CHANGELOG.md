@@ -12,7 +12,8 @@
 - **Support → eBay: tracking status and sending replies.** The Tracking box has a **Tracking
   status** (Delivered, In transit…) from eBay's own tracking of the parcel on each item not
   received inquiry and case, read at every check (free, through the eBay connection; a message
-  about the same order shows it too), and **Payment status** (was "Status"). **Settings → Support
+  about the same order shows it too), and **Payment status** (was "Status"); eBay's own state of the case or inquiry (Open, Waiting
+  seller response…) is its own row, **Case on eBay** / **Inquiry on eBay**, no longer after the payment. **Settings → Support
   autonomy** (the owner only) sets each case type's level: 0 suggest only, 1 **Approve and send**
   (sends the reply on the inquiry or in eBay Messages, edits with a reason), 2 sends by itself, for
   "not received, tracking shows delivered" only and only when every safety check passes. Never
