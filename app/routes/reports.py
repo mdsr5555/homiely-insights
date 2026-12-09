@@ -239,9 +239,18 @@ def advertising(request: Request, db: Session, context: dict):
     vat_rate = rules.rate if rules.revenue else Decimal(0)
     if summary and filters.vat == "excl":
         summary = summary.without_vat(1 + vat_rate / 100)
-    # TACoS: ad spend ÷ every sale of the period (organic too) from Profit & Loss, in the same VAT mode.
-    revenue = pnl.cached(db, replace(filters, skus=(), compare=False), detail=False)[filters.vat].total.revenue if summary else None
-    tacos = (summary.total.cost / revenue * 100) if summary and revenue and revenue > 0 else None
+    # TACoS: ad spend ÷ every sale (organic too) from Profit & Loss, in the same VAT mode: the account's
+    # sales for the total, each ad type and campaign; the SKU's own sales for a SKU (rows by Amazon SKU).
+    revenue = tacos = None
+    if summary:
+        report = pnl.cached(db, replace(filters, skus=(), compare=False, group="sku"), detail=False)[filters.vat]
+        revenue = report.total.revenue
+        by_sku = {r.label: r.revenue for r in report.rows}
+        for m in (summary.total, *summary.by_product, *summary.by_campaign):
+            m.revenue = revenue
+        for m in summary.by_sku:
+            m.revenue = by_sku.get(m.label, Decimal(0))
+        tacos = summary.total.tacos
     context.update({
         "ads_configured": amazon_ads.configured(), "ads_connection": amazon_ads.connection(db), "ads_connected": amazon_ads.connected(db),
         "ads_profiles": amazon_ads.profiles(db), "ads": summary, "ads_names": amazon_ads.AD_PRODUCT_NAMES,

@@ -998,7 +998,9 @@ France and a period:
   compact cards across the whole screen width; Account, Period (custom dates too), **VAT**, Apply
   and Reset on one line;
 - tables by ad type (Sponsored Products, Brands, Display), Sponsored Products by SKU, and
-  Sponsored Brands / Display by campaign.
+  Sponsored Brands / Display by campaign, each with a **TACoS** column: an ad type's or campaign's
+  spend ÷ all the account's sales (the ad types add up to the TACoS card), a SKU's spend ÷ that
+  SKU's own sales, organic ones too (by Amazon SKU, from Profit & Loss).
 
 The figures are in the profile's currency, with sales within 7 days of a click as Amazon
 attributes them. **VAT**, like Profit & Loss (a line under the filters and the ⓘ by the heading say

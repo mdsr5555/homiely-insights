@@ -6,6 +6,9 @@
   Amazon reports them, so ad sales, ACoS and ROAS match Seller Central; Excluding VAT takes the VAT
   out of ad sales (ACoS higher). Spend and CPC are always excluding VAT. A line under the filters and
   the ⓘ by the heading say which figures include VAT; TACoS follows the mode.
+- **Advertising: TACoS in every table.** By ad type and by campaign: spend ÷ all the account's
+  sales (the ad types add up to the TACoS card); by SKU: the SKU's spend ÷ its own sales, organic
+  ones too.
 - **Amazon Ads on dev loads 35 days** (was 21), and a dev copy with fewer is filled back once at the
   next sync, so "last 30 days" can be compared with Seller Central. Production is unchanged.
 - **eBay messages in Support** (step 3b; migration 0087): **Customer messages** and **eBay

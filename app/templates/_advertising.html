@@ -69,28 +69,28 @@
   {% endfor %}
 </section>
 
-{% macro metrics_table(title, items, first, key) %}
+{% macro metrics_table(title, items, first, key, tacos_help) %}
 <section class="mb-4 min-w-0" data-ads-table="{{ key }}">
   <h2 class="text-sm font-semibold mb-2">{{ title }}</h2>
   <div class="rounded-xl bg-white border border-slate-200 overflow-auto max-h-[70dvh]">
-    <table class="w-full text-sm tabular-nums min-w-[52rem]">
+    <table class="w-full text-sm tabular-nums min-w-[56rem]">
       <thead class="text-xs text-slate-600"><tr class="[&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-slate-50 [&>th]:border-b [&>th]:border-slate-200 [&>th]:px-3 [&>th]:py-2 [&>th]:font-medium [&>th]:text-right">
-        <th class="!text-left left-0 !z-20">{{ first }}</th><th>Spend</th><th>Ad sales</th><th>ACoS</th><th>ROAS</th><th>Orders</th><th>Units</th><th>Impressions</th><th>Clicks</th><th>CTR</th><th>CPC</th><th>Conversion</th></tr></thead>
+        <th class="!text-left left-0 !z-20">{{ first }}</th><th>Spend</th><th>Ad sales</th><th>ACoS</th><th><span class="inline-flex items-center gap-1">TACoS{% call info("About TACoS", "left") %}{{ tacos_help }}{% endcall %}</span></th><th>ROAS</th><th>Orders</th><th>Units</th><th>Impressions</th><th>Clicks</th><th>CTR</th><th>CPC</th><th>Conversion</th></tr></thead>
       <tbody class="divide-y divide-slate-100">
         {% for m in items %}
         <tr class="[&>td]:px-3 [&>td]:py-2 [&>td]:text-right [&>td]:whitespace-nowrap">
           <td class="!text-left sticky left-0 bg-white font-mono text-xs max-w-[18rem] truncate">{{ m.label }}</td>
-          <td>{{ gbp(m.cost) }}</td><td>{{ gbp(m.sales) }}</td><td>{{ pct(m.acos) }}</td><td>{{ '–' if m.roas is none else '{:,.2f}'.format(m.roas) }}</td>
+          <td>{{ gbp(m.cost) }}</td><td>{{ gbp(m.sales) }}</td><td>{{ pct(m.acos) }}</td><td data-tacos>{{ pct(m.tacos) }}</td><td>{{ '–' if m.roas is none else '{:,.2f}'.format(m.roas) }}</td>
           <td>{{ m.orders|num }}</td><td>{{ m.units|num }}</td><td>{{ m.impressions|num }}</td><td>{{ m.clicks|num }}</td><td>{{ pct(m.ctr) }}</td><td>{{ gbp(m.cpc) }}</td><td>{{ pct(m.conversion) }}</td>
         </tr>
-        {% else %}<tr><td colspan="12" class="px-3 py-4 text-slate-500">Nothing in this period.</td></tr>{% endfor %}
+        {% else %}<tr><td colspan="13" class="px-3 py-4 text-slate-500">Nothing in this period.</td></tr>{% endfor %}
       </tbody>
     </table>
   </div>
 </section>
 {% endmacro %}
-{{ metrics_table("By ad type", ads.by_product, "Ad type", "product") }}
-{{ metrics_table("Sponsored Products by SKU", ads.by_sku, "SKU", "sku") }}
-{% if ads.by_campaign %}{{ metrics_table("Sponsored Brands and Display by campaign", ads.by_campaign, "Campaign", "campaign") }}{% endif %}
+{{ metrics_table("By ad type", ads.by_product, "Ad type", "product", "This ad type's spend ÷ all sales of the account in the period (" ~ gbp(ads_revenue) ~ ", organic ones too, " ~ ("including" if incl else "excluding") ~ " VAT, from Profit & Loss). The ad types add up to the total TACoS.") }}
+{{ metrics_table("Sponsored Products by SKU", ads.by_sku, "SKU", "sku", "This SKU's ad spend ÷ all of its own sales in the period (organic ones too, " ~ ("including" if incl else "excluding") ~ " VAT, from Profit & Loss, by Amazon SKU). – when it had no sales.") }}
+{% if ads.by_campaign %}{{ metrics_table("Sponsored Brands and Display by campaign", ads.by_campaign, "Campaign", "campaign", "This campaign's spend ÷ all sales of the account in the period (" ~ gbp(ads_revenue) ~ ", " ~ ("including" if incl else "excluding") ~ " VAT, from Profit & Loss): these ads promote the brand, not one SKU.") }}{% endif %}
 {% endif %}
 {% endif %}

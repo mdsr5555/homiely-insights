@@ -3,6 +3,7 @@ callback, encrypted tokens, profiles), the daily reports (SP by SKU, SB / SD by 
 sync, and Profit & Loss using each SKU's own ad spend once it covers the period."""
 import gzip
 import json
+import re
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
 from urllib.parse import parse_qs, urlparse
@@ -186,6 +187,11 @@ def test_the_advertising_vat_switch(logged_in, db, ads_keys, monkeypatch, shop):
     page = logged_in.get(url + "&vat=excl").text
     assert 'data-ads-vat-note="excl"' in page and "£110.00" in page and "£19.75" in page and "18.0%</p>" in page
     assert "(20% VAT taken out)" in page
+    # TACoS in every table: an ad type or campaign over the account's sales, a SKU over its own.
+    tables = page.split('data-ads-table="product"')[1]
+    assert "About TACoS" in tables
+    cells = re.findall(r"data-tacos>([^<]*)<", tables)
+    assert cells == ["6.6%", "1.2%", "10.4%", "8.9%", "1.2%"]  # SP + SB = 7.8%, the total TACoS card
     summary = amazon_ads.summary(db, "UK", date(2026, 9, 1), date(2026, 9, 30)).without_vat(D("1.2"))
     assert summary.total.sales == D("110") and summary.total.cost == D("19.75") and round(summary.total.roas, 2) == D("5.57")
     assert sum(s for _, _, s in summary.by_day) == D("110")

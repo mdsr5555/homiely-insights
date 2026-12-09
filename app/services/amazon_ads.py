@@ -518,6 +518,7 @@ class Metrics:
     sales: Decimal = ZERO
     orders: int = 0
     units: int = 0
+    revenue: Decimal | None = None  # every sale it's measured against for TACoS (Profit & Loss), set by the page
 
     def add(self, r) -> None:
         self.impressions += r.impressions
@@ -530,6 +531,10 @@ class Metrics:
     @property
     def acos(self) -> Decimal | None:
         return self.cost / self.sales * 100 if self.sales else None
+
+    @property
+    def tacos(self) -> Decimal | None:
+        return self.cost / self.revenue * 100 if self.revenue and self.revenue > 0 else None
 
     @property
     def roas(self) -> Decimal | None:
