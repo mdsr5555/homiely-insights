@@ -148,13 +148,16 @@ def test_a_sync_cut_off_by_a_restart_is_failed_when_the_worker_starts(db):
     db.add(ManualSync(job="sync_amazon_ads", status="running", requested_at=now, started_at=now))
     db.add(ManualSync(job="sync_sales", status="queued", requested_at=now))
     db.add(SyncRun(job="sync_amazon_ads", status="running", started_at=now))
-    db.add(SyncRun(job="sync_inventory", status="running", started_at=now))  # not a manual one: left alone
+    db.add(SyncRun(job="sync_listings", status="running", started_at=now))  # a scheduled one, cut off too
+    db.add(SyncRun(job="sync_inventory", status="success", started_at=now, finished_at=now))
     db.commit()
-    assert manual_jobs.recover_interrupted() == 1
+    assert manual_jobs.recover_interrupted() == 3  # the manual sync, its run and the scheduled run
     db.expire_all()
     assert [(m.job, m.status) for m in db.scalars(select(ManualSync).order_by(ManualSync.id))] == [
         ("sync_amazon_ads", "failed"), ("sync_sales", "queued")]
-    assert {r.job: r.status for r in db.scalars(select(SyncRun))} == {"sync_amazon_ads": "failed", "sync_inventory": "running"}
+    assert {r.job: (r.status, r.error) for r in db.scalars(select(SyncRun))} == {
+        "sync_amazon_ads": ("failed", manual_jobs.INTERRUPTED), "sync_listings": ("failed", manual_jobs.INTERRUPTED),
+        "sync_inventory": ("success", None)}
     assert manual_jobs.recover_interrupted() == 0
 
 
@@ -175,3 +178,15 @@ def test_history_shows_who_asked_how_long_and_the_result(db, logged_in):
     db.commit()
     page = logged_in.get("/support/ebay").text
     assert "data-sync-history" in page and "data-sync-pending" in page and "Schedule" in page
+
+
+def test_a_scheduled_run_cut_off_by_a_restart_no_longer_greys_out_sync_now(db):
+    from app.services import manual_sync
+    from worker import manual_jobs
+
+    db.add(SyncRun(job="sync_listings", status="running", started_at=datetime.now(UTC) - timedelta(minutes=5)))
+    db.commit()
+    assert manual_sync.busy(db)  # before: Sync now waits, up to 3 hours
+    manual_jobs.recover_interrupted()
+    db.expire_all()
+    assert manual_sync.busy(db) is None

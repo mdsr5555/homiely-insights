@@ -30,19 +30,21 @@ INTERRUPTED = "Interrupted (the worker restarted)."
 
 
 def recover_interrupted() -> int:
-    """At the worker's start: a manual sync still "running" was cut off by the restart (only this
-    worker runs them), so it and its job's run are failed now, and the buttons work again at once
-    instead of after STALE."""
+    """At the worker's start: every sync still "running" was cut off by the restart (only this
+    worker runs them: Sync now and the schedule alike), so it's failed now, and the Sync now buttons
+    work again at once instead of after STALE. A job started by hand in another container that is
+    in fact still going writes its own result over this when it ends. Returns the runs marked."""
     now = datetime.now(UTC)
     with session_scope() as db:
         jobs = set(db.scalars(select(ManualSync.job).where(ManualSync.status == "running")))
+        jobs |= set(db.scalars(select(SyncRun.job).where(SyncRun.status == "running")))
         if not jobs:
             return 0
         count = db.execute(update(ManualSync).where(ManualSync.status == "running")
                            .values(status="failed", finished_at=now, error=INTERRUPTED)).rowcount
-        db.execute(update(SyncRun).where(SyncRun.status == "running", SyncRun.job.in_(jobs), SyncRun.started_at >= now - STALE)
-                   .values(status="failed", finished_at=now, error=INTERRUPTED))
-    log.info("Marked %s manual sync(s) interrupted by the restart: %s", count, ", ".join(sorted(jobs)))
+        count += db.execute(update(SyncRun).where(SyncRun.status == "running")
+                            .values(status="failed", finished_at=now, error=INTERRUPTED)).rowcount
+    log.info("Marked %s run(s) interrupted by the restart: %s", count, ", ".join(sorted(jobs)))
     return count
 
 
