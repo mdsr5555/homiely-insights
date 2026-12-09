@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased (v0.9.4)
+
+- **Support → eBay: after Approve and send, the suggested reply box goes.** The reply sent is in the
+  conversation (green), and the box says when it went; a new suggestion comes when the buyer
+  answers.
+- **Support → eBay Tracking box: Tracking status is just the status** (for example "Delivered"). The
+  small date next to it was when the app last read it, not when the parcel was delivered (eBay
+  doesn't give a delivery date; Track on Evri shows it).
+
 ## v0.9.3 (9 December 2026)
 
 - **The Claude connector for Carrier claims:** Claude (claude.ai → Connectors → Add custom

@@ -163,7 +163,12 @@
     </ol>
     {% if t.source != 'notice' %}
     {% set can_send = sendable and can(me, 'support.send') %}
+    {# A reply already sent for this suggestion: no draft left to send; a new one comes when the buyer answers. #}
+    {% set sent_now = (t.sends|selectattr('outcome', 'equalto', 'sent')|selectattr('proposal_id', 'equalto', p.id)|sort(attribute='id')|list|last) if p else none %}
     <footer class="border-t border-slate-200 p-3" data-composer>
+    {% if sent_now %}
+    <p class="text-sm text-slate-600" data-reply-sent>Reply sent {{ sent_now.at|localtime }} ({{ send_modes[sent_now.mode] }}). A new suggestion comes when the buyer answers.</p>
+    {% else %}
     <form method="post" action="/support/ebay/threads/{{ t.id }}/send" data-send-form
       onsubmit="const b = this.querySelector('[data-send]'); if (b.dataset.sending) return false; b.dataset.sending = 1; b.textContent = 'Sending…'; return true;">
       <label class="sr-only" for="reply">Reply</label>
@@ -188,6 +193,7 @@
         {% else %}<span class="text-xs text-slate-500">{{ "Paste it on the case in eBay: apps can't reply on an escalated case." if t.source == 'case' else ('Paste it in eBay Messages.' if t.source == 'message' else 'Paste it on the inquiry in eBay.') }}{% if sendable and not can(me, 'support.send') %} Only the owner can send from here.{% endif %}</span>{% endif %}
       </div>
     </form>
+    {% endif %}
     </footer>
     {% endif %}
     {% else %}
@@ -233,7 +239,7 @@
         <dt class="text-slate-500">Courier</dt><dd class="font-medium" data-courier>{{ carriers.get(t.carrier, 'Not recognised') if t.carrier else 'Not recognised' }}</dd>
         <dt class="text-slate-500">Tracking no.</dt><dd class="font-mono text-xs break-all">{% if tu %}<a href="{{ tu }}" target="_blank" rel="noopener" class="text-emerald-800 underline">{{ t.tracking_number }}</a>{% else %}{{ t.tracking_number }}{% endif %}</dd>
         <dt class="text-slate-500">Sent on</dt><dd>{{ t.shipped_on|ukdate if t.shipped_on else '–' }}</dd>
-        <dt class="text-slate-500">Tracking status</dt><dd data-tracking-status="{{ t.tracking_status or '' }}">{% if t.tracking_status %}<span class="font-medium {{ 'text-emerald-700' if tracking_delivered(t.tracking_status) }}">{{ tracking_label(t.tracking_status) }}</span>{% if t.tracking_status_at %} <span class="text-[11px] text-slate-400">· eBay, {{ t.tracking_status_at|localtime }}</span>{% endif %}{% else %}<span class="text-slate-500">{{ 'Not available (eBay gives it on inquiries and cases only)' if t.source == 'message' else ('Not given by eBay' if t.tracking_status_at else 'Read at the next check') }}</span>{% endif %}</dd>
+        <dt class="text-slate-500">Tracking status</dt><dd data-tracking-status="{{ t.tracking_status or '' }}">{% if t.tracking_status %}<span class="font-medium {{ 'text-emerald-700' if tracking_delivered(t.tracking_status) }}">{{ tracking_label(t.tracking_status) }}</span>{% else %}<span class="text-slate-500">{{ 'Not available (eBay gives it on inquiries and cases only)' if t.source == 'message' else ('Not given by eBay' if t.tracking_status_at else 'Read at the next check') }}</span>{% endif %}</dd>
         <dt class="text-slate-500">Order</dt><dd class="font-mono text-xs">{% set ou = order_url(t.order_ref) if t.order_ref else None %}{% if ou %}<a href="{{ ou }}" target="_blank" rel="noopener" class="text-emerald-800 underline">{{ t.order_ref }}</a>{% else %}{{ t.order_ref or '–' }}{% endif %}</dd>
         {% if t.item_ref %}<dt class="text-slate-500">Listing</dt><dd class="font-mono text-xs"><a href="https://www.ebay.co.uk/itm/{{ t.item_ref }}" target="_blank" rel="noopener" class="text-emerald-800 underline" data-listing>{{ t.item_ref }}</a></dd>{% endif %}
         <dt class="text-slate-500">Payment status</dt><dd data-order-status>{{ (ib.order_status or 'Not known')|replace('_', ' ')|capitalize }}</dd>

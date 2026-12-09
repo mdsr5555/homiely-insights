@@ -108,6 +108,7 @@ def test_the_tracking_box_shows_the_tracking_status_and_the_payment_status(db, a
     assert box.index("Sent on") < box.index("Tracking status") < box.index("Order")
     assert 'data-tracking-status="DELIVERED"' in box and ">Delivered<" in box and "Payment status" in box
     assert ">Status<" not in box
+    assert "· eBay," not in box  # when it was read isn't when it was delivered: just the status
     # eBay's own state of the inquiry is its own row, not part of the payment status.
     assert ">Inquiry on eBay<" in box and 'data-case-status>Waiting seller response<' in box
     assert "eBay:" not in box.split("data-order-status")[1].split("</dd>")[0]
@@ -161,6 +162,8 @@ def test_approve_and_send_on_an_inquiry(db, account, writes, logged_in, monkeypa
     # Sent: the page shows it, and a second send is refused (we wrote last; one reply in 2 hours).
     page = logged_in.get(f"/support/ebay?tab=cases&t={t.id}").text
     assert "data-sent-reply" in page
+    # The draft box goes: the reply is in the conversation; a new suggestion comes when the buyer answers.
+    assert "data-reply-sent" in page and "data-send-form" not in page and "Approved and sent" in page
     assert sending.refusal(db, t) is not None
     # The next check keeps it waiting for the buyer (the same suggestion was sent).
     cases.suggest_due(db, TODAY, client=FakeClaude())
