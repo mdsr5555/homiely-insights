@@ -1,6 +1,6 @@
 """Manual syncs: the Sync now buttons (Connected accounts), the only way dev syncs (it shares
 production's eBay and Amazon keysets and so their quotas). Production keeps its schedules and has
-the buttons too, for a sync in between (since v0.10.0); the same rules hold everywhere.
+the buttons too, for a sync in between (since v0.9.2); the same rules hold everywhere.
 
 - One at a time: a sync can't be asked for while another (manual or scheduled, Amazon or eBay)
   is queued or running; asking takes a database lock, so a double click can't sneak in twice.

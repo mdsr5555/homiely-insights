@@ -1,5 +1,5 @@
 """Dev syncs by hand only: no scheduled Amazon or eBay syncs on dev whatever the flags. The Sync now
-buttons (Connected accounts; production too since v0.10.0) run one at a time (a lock), each at most
+buttons (Connected accounts; production too since v0.9.2) run one at a time (a lock), each at most
 once every 10 minutes, and record the result and the API calls used."""
 from datetime import UTC, datetime, timedelta
 

@@ -1,4 +1,4 @@
-"""Connected accounts (account menu, v0.10.0): eBay, Amazon (Seller Central, Amazon Ads), Support AI
+"""Connected accounts (account menu, v0.9.2): eBay, Amazon (Seller Central, Amazon Ads), Support AI
 and Other in one place for super admins; the data pages only say whether each is connected, and
 the server's settings are shown without any secret."""
 from pydantic import SecretStr

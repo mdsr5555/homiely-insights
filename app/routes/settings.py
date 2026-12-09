@@ -92,7 +92,7 @@ def upload_logo(request: Request, logo: UploadFile = File(...)):
 
 @router.post("/manual-syncs/{job}", dependencies=MANAGE)
 def manual_sync_moved():
-    """The Sync buttons moved to Connected accounts (v0.10.0): an old form there."""
+    """The Sync buttons moved to Connected accounts (v0.9.2): an old form there."""
     return RedirectResponse("/accounts/amazon", status_code=303)
 
 

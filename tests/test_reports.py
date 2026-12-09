@@ -437,7 +437,7 @@ def test_dashboard_filters_table_and_banners(logged_in, db, shop):
     assert "OVAL" in page and "data-account-level" in page and "£252.00" in page
     # The account-level costs (the ads are shared out over the SKUs by revenue): −£30 as posted, −£25 without UK VAT.
     assert 'Account-level costs: <span data-i="−£30.00" data-e="−£25.00">−£30.00</span>' in page
-    assert "pnl-trend" not in page and "data-how" in page and "pnl-waterfall" not in page  # no charts any more (v0.10.0)
+    assert "pnl-trend" not in page and "data-how" in page and "pnl-waterfall" not in page  # no charts any more (v0.9.2)
     # One SKU chosen.
     one = logged_in.get(f"/reports/amazon/profit-loss?{q}&sku=m{shop['round'].id}").text
     table = one.split("data-pnl-table")[1].split("</tbody>")[0]
