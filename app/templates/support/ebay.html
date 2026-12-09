@@ -8,9 +8,9 @@
 {% block content %}
 <div class="flex items-start gap-3 mb-3" data-ebay-support>
   <div class="min-w-0 flex-1">
-    <h1 class="text-xl sm:text-2xl font-semibold">eBay <span class="hidden sm:inline">customer </span>support <span class="align-middle ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">Level 0</span></h1>
+    <h1 class="text-xl sm:text-2xl font-semibold">eBay <span class="hidden sm:inline">customer </span>support {% if send_writes %}<span class="align-middle ml-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-800 ring-1 ring-emerald-200" data-sending-on>Sending on</span>{% else %}<span class="align-middle ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600" data-sending-off>Suggest only</span>{% endif %}</h1>
     <p class="text-xs text-slate-500 mt-1" data-last-check>
-      <span class="hidden sm:inline">The assistant suggests, people decide. Nothing is ever sent to a buyer from here.</span>
+      <span class="hidden sm:inline">{% if send_writes %}The assistant suggests; a reply goes to a buyer only at the level the owner set for its kind (Settings → Support autonomy).{% else %}The assistant suggests, people decide. Sending is off on this server: nothing is ever sent to a buyer from here.{% endif %}</span>
       {% if last_check %}Last checked {{ last_check.started_at|localtime }}{% if last_check.status == 'failed' %} <span class="text-amber-700">(failed)</span>{% endif %}.{% else %}Not checked yet.{% endif %} <span data-check-schedule>{{ check_schedule }}.</span>
       {% if ai_ready %}<span class="hidden sm:inline">{{ ai_model }}:</span> AI <span class="tabular-nums" data-ai-spent>${{ '%.2f'|format(ai_spent) }}</span> of ${{ '%.2f'|format(ai_budget) }} this month ({{ ai_calls }} call{{ '' if ai_calls == 1 else 's' }}).{% if ai_refused %} <span class="block text-red-700 font-medium" data-ai-key-refused>The Anthropic key was refused at the last check: suggestions are paused. Replace ANTHROPIC_API_KEY in the server's settings (the next check tries once more).</span>{% endif %}{% else %}<span class="text-amber-700" data-ai-off>No Anthropic API key on this server: cases are listed without suggestions.</span>{% endif %}
     </p>

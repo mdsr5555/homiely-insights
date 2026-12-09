@@ -144,6 +144,7 @@ def test_approve_and_send_on_an_inquiry(db, account, writes, logged_in, monkeypa
     fake = Sender()
     monkeypatch.setattr(ebay, "Client", lambda db, acct: fake)
     page = logged_in.get(f"/support/ebay?tab=cases&t={t.id}").text
+    assert "data-sending-on" in page and "Settings → Support autonomy" in page
     composer = page.split("data-send-form")[1].split("</form>")[0]
     assert "Approve and send" in composer and "data-send-disabled" not in composer and 'name="reply"' in composer
     response = logged_in.post(f"/support/ebay/threads/{t.id}/send", data={"reply": REPLY}, follow_redirects=False)
