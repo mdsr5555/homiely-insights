@@ -212,7 +212,6 @@
         <button name="decision" value="done" class="rounded-lg bg-emerald-600 text-white font-medium px-3 h-9 hover:bg-emerald-700" data-mark-done title="Nothing more to do: moves it to Done (it comes back if the buyer writes again)">Done</button>
         <button name="decision" value="rejected" class="rounded-lg border border-slate-300 px-3 h-9 hover:bg-slate-50" data-reject title="The assistant got it wrong: say why in the note">Suggestion is wrong</button>
       </div>
-      {% if can(me, 'support.claims') %}<button name="decision" value="claim" class="w-full rounded-lg border border-slate-300 px-3 h-9 hover:bg-slate-50" data-start-claim title="Opens a new carrier claim, filled in from this case">Start a carrier claim</button>{% endif %}
     </form>
     {% endif %}
     {% endif %}

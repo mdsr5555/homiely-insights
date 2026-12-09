@@ -1418,12 +1418,12 @@ heading is the one chosen (e.g. "eBay customer support"):
   **Open on eBay** / **Open eBay messages** (paste it there). **Right**: the assistant's suggestion (case type
   from app/support/playbook.md, a short summary, the next step; amber when a person must decide:
   low confidence, angry buyer, anything outside the playbook; its priority) and **Decide**, optional
-  (each with an ⓘ): **Done**, **Suggestion is wrong** (with why: it's how the playbook improves) or **Start a carrier claim** (a new claim
-  filled in with the tracking number, carrier, order and SKU). Then **Tracking**: the courier (told
+  (each with an ⓘ): **Done**, **Suggestion is wrong** (with why: it's how the playbook improves). Then **Tracking**: the courier (told
   from the tracking number), tracking number, the day it was sent, the listing, the order (linked to eBay) and its status, and
   **Track on Evri / Royal Mail / Yodel** for the live scans, and our **carrier claim** for that
   parcel when there is one (same order or tracking number: its status and **See the claim**; else
-  **Start a carrier claim**). A message conversation finds its order at each check: eBay's orders
+  **Start a carrier claim**, a new claim filled in with the tracking number, carrier, order and
+  SKU). A message conversation finds its order at each check: eBay's orders
   of the last 120 days are read in one go (a few pages) and the buyer's order of that listing is
   picked (or the buyer's only order); the username is only compared, never kept. Then its tracking.
   The assistant names the courier and tracking number in its reply instead of a placeholder, and
