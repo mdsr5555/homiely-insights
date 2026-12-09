@@ -267,3 +267,9 @@ def test_sent_replies_are_kept_90_days_at_most(db, account, writes):
     assert any(h.name == "support_sends" for h in (privacy._load(), privacy.HOLDERS)[1])
     privacy.purge(db)
     assert list(db.scalars(select(SupportSend.body))) == ["new"]
+
+
+def test_the_right_column_is_assistant_then_tracking_then_decide(db, account, logged_in):
+    t = thread_with(db, account)
+    page = logged_in.get(f"/support/ebay?tab=cases&t={t.id}").text
+    assert page.index("data-proposal") < page.index("data-tracking-box") < page.index("data-review-form") < page.index("data-checks")

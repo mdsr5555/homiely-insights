@@ -221,17 +221,6 @@
       </form>
       {% endif %}
     </section>
-    {% if can(me, 'support.review') and t.status in ('new', 'proposed', 'waiting', 'with_buyer') %}
-    <form method="post" action="/support/ebay/threads/{{ t.id }}/review" class="rounded-xl bg-white border border-slate-200 p-4 text-sm space-y-2" data-review-form>
-      <h3 class="flex items-center gap-1 font-semibold text-slate-900">Decide <span class="font-normal text-xs text-slate-500">(optional)</span>{% call info("About Decide", "left") %}You don't have to decide on every conversation. Use these only when they help: Done files it away; Suggestion is wrong records why, which is how the playbook gets better. A conversation the assistant says needs nothing moves to Done by itself after 7 days without a new message. A new message from the buyer always brings it back. Nothing is sent to the buyer.{% endcall %}</h3>
-      <label class="block"><span class="text-xs text-slate-500">Note for the team (needed for Suggestion is wrong: why)</span>
-        <textarea name="note" rows="2" maxlength="2000" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"></textarea></label>
-      <div class="flex flex-wrap gap-2">
-        <button name="decision" value="done" class="rounded-lg bg-emerald-600 text-white font-medium px-3 h-9 hover:bg-emerald-700" data-mark-done title="Nothing more to do: moves it to Done (it comes back if the buyer writes again)">Done</button>
-        <button name="decision" value="rejected" class="rounded-lg border border-slate-300 px-3 h-9 hover:bg-slate-50" data-reject title="The assistant got it wrong: say why in the note">Suggestion is wrong</button>
-      </div>
-    </form>
-    {% endif %}
     {% endif %}
 
     {% if t and t.source != 'notice' %}
@@ -265,6 +254,18 @@
         <button name="decision" value="claim" class="mt-1 text-xs text-emerald-800 underline !min-h-0">Start a carrier claim</button></form>
       {% endif %}
     </section>
+    {% endif %}
+    {# Decide, after the Tracking box (the owner's order: Assistant, Tracking, Decide). #}
+    {% if t and can(me, 'support.review') and t.status in ('new', 'proposed', 'waiting', 'with_buyer') %}
+    <form method="post" action="/support/ebay/threads/{{ t.id }}/review" class="rounded-xl bg-white border border-slate-200 p-4 text-sm space-y-2" data-review-form>
+      <h3 class="flex items-center gap-1 font-semibold text-slate-900">Decide <span class="font-normal text-xs text-slate-500">(optional)</span>{% call info("About Decide", "left") %}You don't have to decide on every conversation. Use these only when they help: Done files it away; Suggestion is wrong records why, which is how the playbook gets better. A conversation the assistant says needs nothing moves to Done by itself after 7 days without a new message. A new message from the buyer always brings it back. Nothing is sent to the buyer.{% endcall %}</h3>
+      <label class="block"><span class="text-xs text-slate-500">Note for the team (needed for Suggestion is wrong: why)</span>
+        <textarea name="note" rows="2" maxlength="2000" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"></textarea></label>
+      <div class="flex flex-wrap gap-2">
+        <button name="decision" value="done" class="rounded-lg bg-emerald-600 text-white font-medium px-3 h-9 hover:bg-emerald-700" data-mark-done title="Nothing more to do: moves it to Done (it comes back if the buyer writes again)">Done</button>
+        <button name="decision" value="rejected" class="rounded-lg border border-slate-300 px-3 h-9 hover:bg-slate-50" data-reject title="The assistant got it wrong: say why in the note">Suggestion is wrong</button>
+      </div>
+    </form>
     {% endif %}
 
     <details class="rounded-xl bg-white border border-slate-200 p-4 text-sm" data-checks>
