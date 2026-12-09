@@ -65,8 +65,8 @@ def test_support_says_when_the_ebay_check_runs(logged_in, monkeypatch):
     monkeypatch.setattr(settings, "app_env", "prod")
     monkeypatch.setattr(settings, "support_ebay_scheduled", True)
     page = logged_in.get("/accounts/support").text
-    assert "every 30 minutes, day and night" in page and "Every 30 minutes, day and night" in page
-    assert "every 30 minutes, day and night" in logged_in.get("/support/ebay").text
+    assert "every 30 minutes from 07:00 to 21:00" in page and "Every 30 minutes, 07:00 to 21:00" in page
+    assert "every 30 minutes from 07:00 to 21:00" in logged_in.get("/support/ebay").text
     monkeypatch.setattr(settings, "support_ebay_scheduled", False)
     assert "SUPPORT_EBAY_SCHEDULED is off on this server" in logged_in.get("/accounts/support").text
 

@@ -23,7 +23,7 @@ log = logging.getLogger("worker")
 
 
 SUPPORT_PURGE_HOUR = 3  # Support's 90-day clean-up, nightly
-SUPPORT_EBAY_MINUTES = "5,35"  # Support → eBay: every 30 minutes (production, SUPPORT_EBAY_SCHEDULED)
+SUPPORT_EBAY_HOURS, SUPPORT_EBAY_MINUTES = "7-20", "5,35"  # Support → eBay: every 30 minutes, 07:05-20:35 (production, SUPPORT_EBAY_SCHEDULED)
 SALES_HOURS = "*/3"  # Amazon sales: every 3 hours
 EBAY_HOURS = "6,14,22"  # eBay: three times a day
 USD_RATES_HOUR = 16  # USD -> GBP, daily (ECB rates)
@@ -33,11 +33,12 @@ AMAZON_SHIPMENTS_HOURS = "7,19"  # Shipments → Amazon shipments: 07:50 and 19:
 
 
 def support_jobs(scheduler, settings: Settings) -> list[str]:
-    """Support's eBay queue on a schedule (every 30 minutes, day and night: at :05 and :35): only
+    """Support's eBay queue on a schedule (every 30 minutes from 07:00 to 21:00: 07:05 to 20:35): only
     where syncs run on a schedule (production) and SUPPORT_EBAY_SCHEDULED is on. Dev uses Check now."""
     ids = []
     if settings.syncs_scheduled and settings.support_ebay_scheduled:
-        scheduler.add_job(jobs.support_ebay, "cron", minute=SUPPORT_EBAY_MINUTES, id="support_ebay")
+        scheduler.add_job(jobs.support_ebay, "cron", hour=SUPPORT_EBAY_HOURS, minute=SUPPORT_EBAY_MINUTES,
+                          id="support_ebay")
         ids.append("support_ebay")
     # The carriers' claim emails: every 2 hours, 08:00-20:00 (SUPPORT_CHECK_HOURS), on production
     # with SUPPORT_CLAIMS_MAIL_SCHEDULED.

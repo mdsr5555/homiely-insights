@@ -6,7 +6,7 @@
   in the page with no reload, so it never waits on the server. It searches the same things as
   before (username, item, SKU, references, the messages' text); Enter doesn't reload; the search is
   kept when a conversation is opened.
-- **eBay support checks every 30 minutes on production**, day and night (at :05 and :35, with
+- **eBay support checks every 30 minutes on production**, 07:00 to 21:00 (07:05, 07:35 … 20:35, with
   `SUPPORT_EBAY_SCHEDULED=true`; it was every 2 hours, 08:00-20:00). Dev only when Check now is
   pressed. The schedule in force is written under the Support → eBay heading and in Connected
   accounts → Support AI. The carriers' claim emails stay every 2 hours (`SUPPORT_CHECK_HOURS`).

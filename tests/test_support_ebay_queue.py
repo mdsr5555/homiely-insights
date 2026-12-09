@@ -206,7 +206,7 @@ def test_scheduled_only_on_production_when_switched_on(monkeypatch):
         monkeypatch.setattr(s, "sync_enabled", None)
         monkeypatch.setattr(s, "support_ebay_scheduled", switched)
         assert worker_main.support_jobs(scheduler, s) == expected
-    assert added == [("cron", {"minute": "5,35", "id": "support_ebay"})]  # every 30 minutes, day and night
+    assert added == [("cron", {"hour": "7-20", "minute": "5,35", "id": "support_ebay"})]  # every 30 minutes, 07:05-20:35
 
 
 def test_costs_per_model():

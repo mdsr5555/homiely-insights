@@ -71,7 +71,7 @@ def _support(db: Session) -> dict:
     return {
         "ai_ready": ai.configured(), "ai_model": ai.model(), "ai_effort": s.support_ai_effort,
         "ai_spent": ai.spent_this_month(db), "ai_budget": ai.budget(), "ai_calls": ai.calls_this_month(db),
-        "support_job": connected.job_rows(db, ["support_ebay"], {"support_ebay": "Every 30 minutes, day and night" if s.support_ebay_scheduled
+        "support_job": connected.job_rows(db, ["support_ebay"], {"support_ebay": "Every 30 minutes, 07:00 to 21:00" if s.support_ebay_scheduled
                                                               else "Off (SUPPORT_EBAY_SCHEDULED): Check now only"})[0],
         "support_scheduled": s.syncs_scheduled and s.support_ebay_scheduled, "support_schedule": cases.schedule(),
         "support_writes": s.support_allow_writes,
