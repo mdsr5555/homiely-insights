@@ -119,7 +119,11 @@ def test_follow_up_due_claims_come_first_and_are_counted(logged_in, db):
     assert rows[0].follow_up_due and not rows[1].follow_up_due
     assert claims.counts(db, today)["evri"] == {"open": 2, "follow_up": 1}
     assert [r.claim.tracking_number for r in claims.rows(db, "evri", "follow_up", today)] == ["C00HHA0000000002"]
-    assert "1 due" in logged_in.get("/support/claims").text
+    page = logged_in.get("/support/claims").text
+    assert "1 due" in page and 'data-overdue="1"' in page and "1 day overdue" in page
+    # Full width, the columns fixed, and the link to a claim's page says what it is.
+    assert "max-w-none" in page and "table-fixed" in page and "data-see-details" in page and "See details" in page
+    assert "About follow up" in page and "late delivery by the carrier" in page  # the reason's ⓘ
 
 
 def test_order_and_tracking_links_for_every_platform_and_carrier():

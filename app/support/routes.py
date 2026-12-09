@@ -48,7 +48,7 @@ def claims_page(request: Request, carrier: str = "evri", view: str = "open", q: 
     view = view if view in claims.VIEWS else "open"
     today = local_today()
     return templates.TemplateResponse(request, "support/claims.html", _context(
-        section="claims", carrier=carrier, view=view, views=claims.VIEWS, q=q[:100],
+        section="claims", carrier=carrier, view=view, views=claims.VIEWS, q=q[:100], today=today,
         rows=claims.rows(db, carrier, view, today, q[:100]), counts=claims.counts(db, today)))
 
 

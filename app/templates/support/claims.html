@@ -2,6 +2,7 @@
 {% from "_icons.html" import icon %}
 {% from "_macros.html" import info %}
 {% block title %}Carrier claims · Homiely Insights{% endblock %}
+{% block main_width %}max-w-none{% endblock %}
 {% set status_class = {'not_started': 'bg-slate-100 text-slate-700', 'submitted': 'bg-sky-50 text-sky-800', 'waiting': 'bg-amber-50 text-amber-800',
                         'info_requested': 'bg-orange-50 text-orange-800', 'approved': 'bg-emerald-50 text-emerald-800',
                         'paid': 'bg-emerald-100 text-emerald-900', 'rejected': 'bg-red-50 text-red-800'} %}
@@ -41,11 +42,18 @@
 
 {% if rows %}
 <div class="rounded-xl bg-white border border-slate-200 overflow-x-auto">
-<table class="w-full text-sm" data-claims>
-  <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
-    <tr><th class="px-3 py-2">Tracking</th><th class="px-3 py-2">Order</th><th class="px-3 py-2">Reason</th><th class="px-3 py-2">Status</th>
+<table class="w-full table-fixed min-w-[64rem] text-sm" data-claims>
+  {# Fixed widths: the columns line up whatever is in them. #}
+  <colgroup><col class="w-[11%]"><col class="w-[12%]"><col class="w-[12%]"><col class="w-[13%]"><col class="w-[10%]">
+    <col class="w-[7%]"><col class="w-[7%]"><col class="w-[9%]"><col class="w-[11%]"><col class="w-[8%]"></colgroup>
+  <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500 [&_th]:align-middle">
+    <tr><th class="px-3 py-2">Tracking</th><th class="px-3 py-2">Order</th>
+        <th class="px-3 py-2"><span class="inline-flex items-center gap-1">Reason{% call info("About the reason") %}Why we claim: lost, damaged, late delivery by the carrier (the carrier took too long; a late dispatch by us can't be claimed), delivered to the wrong address, or other.{% endcall %}</span></th>
+        <th class="px-3 py-2">Status</th>
         <th class="px-3 py-2">Claim no.</th><th class="px-3 py-2 text-right">Claimed</th><th class="px-3 py-2 text-right">Paid</th>
-        <th class="px-3 py-2">Claimed on</th><th class="px-3 py-2">Follow up</th><th class="px-3 py-2"></th></tr>
+        <th class="px-3 py-2">Claimed on</th>
+        <th class="px-3 py-2"><span class="inline-flex items-center gap-1">Follow up{% call info("About follow up", "left") %}The day to chase the carrier about this claim. Red: that day has come (due today, or overdue by the days shown): open the claim's details for a follow-up email ready to copy. A paid or rejected claim needs no follow-up.{% endcall %}</span></th>
+        <th class="px-3 py-2"></th></tr>
   </thead>
   <tbody class="divide-y divide-slate-100">
   {% for r in rows %}{% set c = r.claim %}
@@ -60,8 +68,9 @@
     <td class="px-3 py-2 text-right tabular-nums">{{ '£%.2f'|format(c.amount_claimed) if c.amount_claimed is not none else '–' }}</td>
     <td class="px-3 py-2 text-right tabular-nums">{{ '£%.2f'|format(c.amount_paid) if c.amount_paid is not none else '–' }}</td>
     <td class="px-3 py-2 whitespace-nowrap">{{ c.submitted_on|ukdate if c.submitted_on else '–' }}</td>
-    <td class="px-3 py-2 whitespace-nowrap {{ 'text-red-700 font-medium' if r.follow_up_due }}" {{ 'data-follow-up-due' if r.follow_up_due }}>{{ c.follow_up_on|ukdate if c.follow_up_on else '–' }}</td>
-    <td class="px-3 py-2 text-right"><a href="/support/claims/{{ c.id }}" class="text-emerald-800 underline whitespace-nowrap">Open</a></td>
+    <td class="px-3 py-2 whitespace-nowrap {{ 'text-red-700 font-medium' if r.follow_up_due }}" {{ 'data-follow-up-due' if r.follow_up_due }}>{{ c.follow_up_on|ukdate if c.follow_up_on else '–' }}
+      {% if r.follow_up_due %}{% set late = (today - c.follow_up_on).days %}<span class="block text-[11px] font-normal" data-overdue="{{ late }}">{{ 'Due today' if late == 0 else (late ~ ' day' ~ ('' if late == 1 else 's') ~ ' overdue') }}</span>{% endif %}</td>
+    <td class="px-3 py-2 text-right"><a href="/support/claims/{{ c.id }}" class="text-xs italic text-slate-500 hover:text-emerald-800 hover:underline whitespace-nowrap" data-see-details>See details</a></td>
   </tr>
   {% endfor %}
   </tbody>

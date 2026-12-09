@@ -17,7 +17,7 @@ SCHEMA = "support"
 CARRIERS = {"evri": "Evri", "royal_mail": "Royal Mail", "yodel": "Yodel", "other": "Other"}
 PLATFORMS = {"ebay": "eBay", "amazon": "Amazon", "tiktok": "TikTok Shop", "website": "Website", "temu": "Temu",
              "other": "Other"}
-REASONS = {"lost": "Lost", "damaged": "Damaged", "late": "Late delivery", "wrong_address": "Delivered to the wrong address",
+REASONS = {"lost": "Lost", "damaged": "Damaged", "late": "Late delivery by the carrier", "wrong_address": "Delivered to the wrong address",
            "other": "Other"}
 # In the order a claim usually goes through them.
 STATUSES = {"not_started": "Not started", "submitted": "Claim submitted", "waiting": "Waiting on the carrier",

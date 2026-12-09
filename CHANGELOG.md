@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Carrier claims easier to read:** full width with the columns lined up; the follow-up date says
+  **Due today** or **N days overdue** under it (red means it's time to chase the carrier, with an
+  ⓘ); **Late delivery by the carrier** (a late dispatch by us can't be claimed); each row's link
+  is a small **See details**, so it isn't read as the claim being open.
 - **eBay customer messages sorted by what they need** (migration 0088): the assistant gives each a
   priority, so the list shows **Needs reply** (**Urgent** in red for problems), **No action needed**
   (thank-yous, FYIs: Done by themselves after 7 days without a new message) and **Waiting for
