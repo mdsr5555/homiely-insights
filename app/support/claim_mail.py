@@ -177,7 +177,7 @@ def match(db: Session, mail: Mail) -> CarrierClaim | None:
 def ask(db: Session, claim: CarrierClaim, mail: Mail, client=None) -> ClaimUpdate:
     """What the email means for the claim (one call, within the monthly budget)."""
     if not ai.configured() and client is None:
-        raise ai.Unavailable("No Anthropic API key on this server.")
+        raise ai.Unavailable("No Anthropic API key on this server.", stop=True)
     facts = {"carrier": mail.carrier, "claim_number": claim.claim_reference, "tracking_number": claim.tracking_number,
              "reason": claim.reason, "status_now": STATUSES[claim.status],
              "claimed_on": str(claim.submitted_on or ""), "amount_claimed": str(claim.amount_claimed or "")}
@@ -186,7 +186,7 @@ def ask(db: Session, claim: CarrierClaim, mail: Mail, client=None) -> ClaimUpdat
     name = ai.model()
     spent, cap = ai.spent_this_month(db), ai.budget()
     if spent + ai._worst_case(name, len(INSTRUCTIONS) + len(message)) > cap:
-        raise ai.Unavailable(f"This month's Support budget (${cap:.2f}) is used up.")
+        raise ai.Unavailable(f"This month's Support budget (${cap:.2f}) is used up.", stop=True)
     import anthropic
 
     client = client or ai._client()
@@ -194,7 +194,14 @@ def ask(db: Session, claim: CarrierClaim, mail: Mail, client=None) -> ClaimUpdat
         response = client.messages.parse(model=name, max_tokens=ai.MAX_TOKENS, system=INSTRUCTIONS,
                                          messages=[{"role": "user", "content": message}],
                                          output_config={"effort": "low"}, output_format=ClaimUpdate)
-    except (anthropic.APIStatusError, anthropic.APIConnectionError):
+    except anthropic.APIStatusError as error:
+        if error.status_code in ai.KEY_REFUSED:
+            ai._record(db, name, None, None, False, f"Claude API error {error.status_code}")
+            raise ai.Unavailable(f"The Anthropic key was refused (error {error.status_code}): replace "
+                                 "ANTHROPIC_API_KEY on the server.", stop=True) from None
+        ai._record(db, name, None, None, False, "Claude API error (claim email)")
+        raise ai.Unavailable("Claude couldn't be reached; the email is read again next time.") from None
+    except anthropic.APIConnectionError:
         ai._record(db, name, None, None, False, "Claude API error (claim email)")
         raise ai.Unavailable("Claude couldn't be reached; the email is read again next time.") from None
     if response.stop_reason == "refusal" or response.parsed_output is None:
@@ -256,6 +263,8 @@ def check(db: Session, today: dt.date, client=None, connect=None) -> dict:
                 outcome = apply(db, claim, mail, ask(db, claim, mail, client), today)
             except ai.Unavailable as why:
                 result["reason"] = str(why)
+                if why.stop:
+                    break  # the same for every email (no key, the key refused, the budget used up)
                 continue  # not remembered: read again next time
         db.add(ClaimMail(message_hash=key, carrier=mail.carrier, claim_id=claim.id if claim else None,
                          received_on=mail.received, outcome=outcome))

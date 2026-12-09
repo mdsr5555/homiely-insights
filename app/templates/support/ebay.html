@@ -12,7 +12,7 @@
     <p class="text-xs text-slate-500 mt-1" data-last-check>
       <span class="hidden sm:inline">The assistant suggests, people decide. Nothing is ever sent to a buyer from here.</span>
       {% if last_check %}Last checked {{ last_check.started_at|localtime }}{% if last_check.status == 'failed' %} <span class="text-amber-700">(failed)</span>{% endif %}.{% else %}Not checked yet.{% endif %} <span data-check-schedule>{{ check_schedule }}.</span>
-      {% if ai_ready %}<span class="hidden sm:inline">{{ ai_model }}:</span> AI <span class="tabular-nums" data-ai-spent>${{ '%.2f'|format(ai_spent) }}</span> of ${{ '%.2f'|format(ai_budget) }} this month ({{ ai_calls }} call{{ '' if ai_calls == 1 else 's' }}).{% else %}<span class="text-amber-700" data-ai-off>No Anthropic API key on this server: cases are listed without suggestions.</span>{% endif %}
+      {% if ai_ready %}<span class="hidden sm:inline">{{ ai_model }}:</span> AI <span class="tabular-nums" data-ai-spent>${{ '%.2f'|format(ai_spent) }}</span> of ${{ '%.2f'|format(ai_budget) }} this month ({{ ai_calls }} call{{ '' if ai_calls == 1 else 's' }}).{% if ai_refused %} <span class="block text-red-700 font-medium" data-ai-key-refused>The Anthropic key was refused at the last check: suggestions are paused. Replace ANTHROPIC_API_KEY in the server's settings (the next check tries once more).</span>{% endif %}{% else %}<span class="text-amber-700" data-ai-off>No Anthropic API key on this server: cases are listed without suggestions.</span>{% endif %}
     </p>
   </div>
   {% if can(me, 'support.review') %}

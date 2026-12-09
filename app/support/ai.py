@@ -45,7 +45,25 @@ Action = Literal["reply", "check_tracking", "start_claim", "offer_replacement", 
 
 
 class Unavailable(Exception):
-    """No suggestion now (no key, over the budget, Claude refused or failed): the case waits."""
+    """No suggestion now (no key, over the budget, Claude refused or failed): the case waits.
+    `stop`: the same would happen for every case (no key, the key refused, the budget used up), so
+    the check asks for no more this time."""
+
+    def __init__(self, message: str, stop: bool = False):
+        super().__init__(message)
+        self.stop = stop
+
+
+# Anthropic's answer when the key itself is wrong, revoked or not allowed.
+KEY_REFUSED = (401, 403)
+KEY_REFUSED_ERRORS = tuple(f"Claude API error {code}" for code in KEY_REFUSED)
+
+
+def key_refused(db: Session) -> bool:
+    """The last call to Claude was refused because of the key: suggestions are paused until the
+    key on the server is replaced (the next check tries once more)."""
+    last = db.scalar(select(AiCall.error).order_by(AiCall.id.desc()).limit(1))
+    return bool(last) and last in KEY_REFUSED_ERRORS
 
 
 class Suggestion(BaseModel):
@@ -210,7 +228,7 @@ def suggest(db: Session, thread: SupportThread, today: dt.date, client=None, fol
     when there's no key or the call could take this month over the budget. `follow_up`: asked by a
     person for a conversation where we wrote last (is a follow-up useful now, and what)."""
     if not configured() and client is None:
-        raise Unavailable("No Anthropic API key on this server: suggestions are off.")
+        raise Unavailable("No Anthropic API key on this server: suggestions are off.", stop=True)
     name = model()
     system = playbook()
     task = ("We wrote last and the buyer hasn't answered. Following the playbook's \"Follow-ups\" section, say "
@@ -222,7 +240,7 @@ def suggest(db: Session, thread: SupportThread, today: dt.date, client=None, fol
     spent, cap = spent_this_month(db), budget()
     if spent + _worst_case(name, len(system) + len(message)) > cap:
         raise Unavailable(f"This month's Support budget (${cap:.2f}) is used up (${spent:.2f} spent): "
-                          "suggestions resume next month, or the owner can raise SUPPORT_AI_MONTHLY_BUDGET_USD.")
+                          "suggestions resume next month, or the owner can raise SUPPORT_AI_MONTHLY_BUDGET_USD.", stop=True)
     import anthropic
 
     client = client or _client()
@@ -235,6 +253,9 @@ def suggest(db: Session, thread: SupportThread, today: dt.date, client=None, fol
             output_format=Suggestion)
     except anthropic.APIStatusError as error:
         _record(db, name, thread, None, False, f"Claude API error {error.status_code}")
+        if error.status_code in KEY_REFUSED:
+            raise Unavailable(f"The Anthropic key was refused (error {error.status_code}): replace ANTHROPIC_API_KEY "
+                              "on the server. Suggestions are paused until then.", stop=True) from None
         raise Unavailable(f"Claude couldn't be reached (error {error.status_code}); the case is tried again later.") from None
     except anthropic.APIConnectionError:
         _record(db, name, thread, None, False, "Connection failed")

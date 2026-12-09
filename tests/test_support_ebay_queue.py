@@ -159,6 +159,37 @@ def test_no_key_means_no_calls_and_the_queue_still_lists(db, account, monkeypatc
     assert db.scalar(select(AiCall)) is None
 
 
+class RefusedKeyClaude(FakeClaude):
+    """Anthropic refusing the key itself (401), as production did with a mistyped key."""
+
+    def _parse(self, **kwargs):
+        import anthropic
+        import httpx
+
+        self.asked.append(kwargs)
+        request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+        raise anthropic.AuthenticationError("invalid x-api-key", response=httpx.Response(401, request=request), body=None)
+
+
+def test_a_refused_key_stops_the_check_at_the_first_call_and_says_so(db, keyed, account, logged_in):
+    for n in range(3):
+        add_case(db, account, ref=f"INR-70{n}", order=f"12-00000-0000{n}")
+    refused = RefusedKeyClaude()
+    result = cases.check(db, TODAY, ai_client=refused, ebay_client=FakeEbay())
+    assert len(refused.asked) == 1  # not once per case: the key is the same for all of them
+    assert result["suggested"] == 0 and "key was refused" in result["reason"]
+    assert sorted(t.status for t in cases.queue(db)) == ["new", "new", "waiting"]  # the rest not even tried
+    assert ai.key_refused(db)
+    db.commit()
+    assert "data-ai-key-refused" in logged_in.get("/support/ebay").text
+    assert "data-ai-key-refused" in logged_in.get("/accounts/support").text
+    # The key replaced: the next check suggests again and the warning goes.
+    cases.check(db, TODAY, ai_client=FakeClaude(), ebay_client=FakeEbay())
+    db.commit()
+    assert not ai.key_refused(db) and [t.status for t in cases.queue(db)] == ["proposed"] * 3
+    assert "data-ai-key-refused" not in logged_in.get("/support/ebay").text
+
+
 def test_a_refusal_or_low_confidence_goes_to_a_person(db, keyed, account):
     add_case(db, account)
     cases.check(db, TODAY, ai_client=FakeClaude(stop_reason="refusal"), ebay_client=FakeEbay())

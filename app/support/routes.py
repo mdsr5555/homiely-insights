@@ -370,7 +370,7 @@ def channel_page(channel: str, request: Request, tab: str = "", t: int | None = 
         messages_missing=messages.permission_missing(db), messages_read=_last_check(db, "support_messages"),
         case_types=CASE_TYPES, actions=ACTIONS, thread_statuses=THREAD_STATUSES, decisions=DECISIONS, priorities=PRIORITIES, claim_statuses=STATUSES,
         ai_ready=ai.configured(), ai_model=ai.model(), ai_spent=ai.spent_this_month(db), ai_budget=ai.budget(),
-        ai_calls=ai.calls_this_month(db), last_check=_last_check(db), check_busy=manual_sync.busy(db),
+        ai_calls=ai.calls_this_month(db), ai_refused=ai.key_refused(db), last_check=_last_check(db), check_busy=manual_sync.busy(db),
         check_schedule=cases.schedule(), sync_history=manual_sync.history(db, "support_ebay"),
         order_url=lambda ref: channels.order_url("ebay", ref, None), tracking_url=channels.tracking_url))
 

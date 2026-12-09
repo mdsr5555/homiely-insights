@@ -229,8 +229,8 @@ def suggest_due(db: Session, today: dt.date, client=None, limit: int = MAX_CALLS
         except ai.Unavailable as why:
             thread.status, reason = "waiting", str(why)
             waiting += 1
-            if "budget" in reason or "key" in reason:
-                break  # the same for every case: don't try the rest
+            if why.stop:
+                break  # the same for every case (no key, the key refused, the budget used up): don't try the rest
             continue
         thread.status, thread.facts_hash = "proposed", current
         made += 1

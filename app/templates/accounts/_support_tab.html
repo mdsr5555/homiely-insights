@@ -5,7 +5,7 @@
 <section class="rounded-xl bg-white border border-slate-200 p-4 mb-4" data-support-ai>
   <h2 class="flex items-center justify-between gap-2 font-semibold mb-2">Support assistant (Claude){% call info("About the support assistant") %}Suggests what to do on eBay customer support cases; people decide. Its key is in the server's settings. The monthly cap is enforced in code: once it's reached, no more suggestions until next month.{% endcall %}</h2>
   <dl class="grid sm:grid-cols-2 gap-x-6 gap-y-2 text-sm">
-    <div><dt class="text-xs text-slate-500">Anthropic key</dt><dd>{% if ai_ready %}<span class="text-emerald-700 font-medium">✓ Set on the server</span>{% else %}<span class="text-red-700">Not set: no suggestions</span>{% endif %}</dd></div>
+    <div><dt class="text-xs text-slate-500">Anthropic key</dt><dd>{% if ai_ready and ai_refused %}<span class="text-red-700 font-medium" data-ai-key-refused>Refused by Anthropic at the last call: replace ANTHROPIC_API_KEY on the server</span>{% elif ai_ready %}<span class="text-emerald-700 font-medium">✓ Set on the server</span>{% else %}<span class="text-red-700">Not set: no suggestions</span>{% endif %}</dd></div>
     <div><dt class="text-xs text-slate-500">Model</dt><dd>{{ ai_model }} · effort {{ ai_effort }}</dd></div>
     <div><dt class="text-xs text-slate-500">This month</dt><dd data-ai-spend><span class="{{ 'text-red-700' if ai_spent >= ai_budget else '' }}">${{ '%.2f'|format(ai_spent) }} of ${{ '%.2f'|format(ai_budget) }}</span> · {{ ai_calls }} call{{ '' if ai_calls == 1 else 's' }}</dd></div>
     <div><dt class="text-xs text-slate-500">Sends to buyers</dt><dd>{{ 'Allowed (SUPPORT_ALLOW_WRITES)' if support_writes else 'Off: suggestions only' }}</dd></div>
