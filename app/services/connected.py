@@ -104,8 +104,8 @@ def server_settings() -> list[Setting]:
     ]
 
 
-# Connected accounts → eBay: every eBay sync in one table. The seller's syncs (ebay_sync_runs), the
-# support case checks (sync_runs) and the message reading still to come (step 3b, after the keyset switch).
+# Connected accounts → eBay: every eBay sync in one table. The seller's syncs (ebay_sync_runs) and
+# Support's checks: cases, customer messages and eBay's notices (sync_runs; all three run in Check now).
 EBAY_KINDS = {"sales": "Sales (orders)", "listings": "Listings", "finances": "Fees and ad charges",
               "ads": "Promoted Listings reports", "returns": "Returns and cases", "limits": "API limits check"}
 
@@ -144,14 +144,17 @@ def ebay_syncs(db: Session) -> list[EbaySync]:
         rows.append(EbaySync(kind, label, last.status if last else None, last.started_at if last else None,
                              took(last.started_at, last.finished_at) if last else "", last.records if last else None,
                              (last.error or "") if last else "", (ok.finished_at or ok.started_at) if ok else None))
-    last, ok = _latest(db, "support_ebay"), _latest(db, "support_ebay", success=True)
-    rows.append(EbaySync("support_ebay", "Support: case checks", last.status if last else None,
-                         last.started_at if last else None, took(last.started_at, last.finished_at) if last else "",
-                         last.rows if last else None, (last.error or "") if last else "",
-                         (ok.finished_at or ok.started_at) if ok else None))
-    waiting = "Not switched on yet: needs the eBay keyset switched to account-deletion notifications"
-    rows.append(EbaySync("support_messages", "Support: customer messages", None, None, "", None, "", None, off=waiting))
-    rows.append(EbaySync("support_notices", "Support: eBay notifications", None, None, "", None, "", None, off=waiting))
+    from app.support.ebay import messages
+
+    missing = messages.permission_missing(db)
+    for job, label in (("support_ebay", "Support: case checks"), ("support_messages", "Support: customer messages"),
+                       ("support_notices", "Support: eBay notifications")):
+        last, ok = _latest(db, job), _latest(db, job, success=True)
+        off = ("Needs eBay's permission to read messages: Reconnect above and accept it on eBay's page"
+               if job != "support_ebay" and missing and last is None else "")
+        rows.append(EbaySync(job, label, last.status if last else None, last.started_at if last else None,
+                             took(last.started_at, last.finished_at) if last else "", last.rows if last else None,
+                             (last.error or "") if last else "", (ok.finished_at or ok.started_at) if ok else None, off=off))
     return rows
 
 

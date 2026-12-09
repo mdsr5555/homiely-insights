@@ -474,13 +474,14 @@ your existing credentials. No live API pass or connected seller is claimed local
 
 ## Buyer privacy and the deletion-notification exemption
 
-Changing (8 December 2026): Support (app/support) will keep buyer messages for at most 90 days, so
-the keyset moves from the exemption to Marketplace Account Deletion notifications, handled at
-`/api/support/ebay-deletion` (docs/GUIDE.md, Support). Until the keyset is switched the
-exemption below stands, and Support stores no buyer data. Orders stay stripped as below either way.
+Changed (9 December 2026): the production keyset is no longer exempt. It sends Marketplace
+Account Deletion notifications to `https://insights.homiely.com/api/support/ebay-deletion`
+(docs/GUIDE.md, Support; contact@homiely.com is told if the endpoint is down). Support
+(app/support) keeps the seller's eBay messages and the buyer's eBay name for at most 90 days, and
+forgets a buyer at once when eBay's notification names them (app/support/privacy.py). That is the
+only buyer data the app keeps; orders stay stripped as below.
 
-The production keyset is exempt from Marketplace Account Deletion notifications ("I do not
-persist eBay data"), so none are handled. The app must never keep eBay buyer data (username,
+Before 9 December the keyset was exempt ("I do not persist eBay data") and none were handled. The app must never keep eBay buyer data (username,
 name, address, email, phone): orders are stripped to a whitelist as they arrive
 (app/services/ebay_privacy.py), and tests/test_ebay_privacy.py fails if anything else is ever
 stored or logged. Check a copy with `python -m scripts.ebay_privacy_check` (`--fix` removes).

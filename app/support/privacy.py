@@ -38,6 +38,15 @@ class Holder:
 HOLDERS: list[Holder] = []
 
 
+def _load() -> None:
+    """Support's own holders, added if missing (whoever calls first, whatever list is current)."""
+    from app.support.ebay.messages import HOLDER as messages
+
+    for holder in (messages,):
+        if not any(h.name == holder.name for h in HOLDERS):
+            HOLDERS.append(holder)
+
+
 def register(holder: Holder) -> Holder:
     if any(h.name == holder.name for h in HOLDERS):
         raise ValueError(f"{holder.name} is already registered")
@@ -49,6 +58,7 @@ def forget(db: Session, buyer: Buyer) -> int:
     """Remove everything Support holds about this buyer; how many rows went."""
     if not (buyer.username or buyer.user_id or buyer.eias_token):
         return 0
+    _load()
     return sum(holder.delete_buyer(db, buyer) for holder in HOLDERS)
 
 
@@ -59,4 +69,5 @@ def cutoff(now: datetime | None = None) -> datetime:
 def purge(db: Session, now: datetime | None = None) -> int:
     """Remove the buyer data older than RETENTION_DAYS; how many rows went."""
     before = cutoff(now)
+    _load()
     return sum(holder.purge(db, before) for holder in HOLDERS)

@@ -1385,24 +1385,37 @@ heading is the one chosen (e.g. "eBay customer support"):
   to a buyer or to eBay from here). A full-width inbox in three panes, like a chat app.
   **Left**: three tabs, one for each kind of conversation, each listing the **last 90 days**, with
   its count in a green circle: **Cases** (every eBay **item not received** inquiry and **case
-  escalated to eBay**, from the eBay returns sync), **Customer messages** and **eBay
-  notifications** (both empty until message reading is switched on, after the keyset switch; the
-  syncs are in Connected accounts → eBay). Each row shows where it stands as a badge: **Action
-  needed** (our turn), **Waiting for buyer** (eBay waits for the buyer: no suggestion is asked for)
-  or **Done**. Action needed first, then waiting for the buyer (escalated cases first, then the
-  oldest), then done (newest first). **Middle**: the conversation, oldest first: the item and SKU, the order (linked
+  escalated to eBay**, from the eBay returns sync), **Customer messages** (your eBay messages
+  with buyers and other members, one conversation each, the buyer's eBay name first; the count is
+  those needing an answer) and **eBay notifications** (eBay's own messages; the count is those
+  unread on eBay). Each row shows where it stands as a badge: **Action needed** (our turn: the
+  buyer wrote last, or an eBay notice is unread), **Waiting for buyer** (eBay, or the buyer, has
+  our answer: no suggestion is asked for) or **Done**. Action needed first, then waiting for the
+  buyer (cases: escalated first, then the oldest; messages: newest first), then done. **Middle**: the conversation, oldest first: the item and SKU, the order (linked
   to eBay), its tracking number (read from eBay once, linked to the carrier's tracking page).
   eBay's events (dispatched, opened, eBay's status now) are small grey lines in the middle; the
-  team's decisions are yellow notes marked "only our team sees this"; buyers' messages will sit on
-  the left and ours on the right. At the bottom, the reply box with the assistant's draft: **Copy
-  reply** and **Open on eBay** (paste it there). **Right**: the assistant's suggestion (case type
+  team's decisions are yellow notes marked "only our team sees this". In a message conversation
+  the buyer's messages are on the left in white and ours on the right in green, with their
+  attachments (photos) as links; eBay's notices show as eBay's messages, with no reply box. At the
+  bottom, the reply box with the assistant's draft: **Copy reply** and **Open on eBay** / **Open
+  eBay messages** (paste it there). **Right**: the assistant's suggestion (case type
   from app/support/playbook.md, a short summary, the next step; amber when a person must decide:
   low confidence, angry buyer, anything outside the playbook) and **Decide**: **Mark done**,
   **Reject** (with why: it's how the playbook improves) or **Start a carrier claim** (a new claim
   filled in with the tracking number, carrier, order and SKU). Below them, **Checks** (the
   history) and **Set-up and privacy**. A case that changes on eBay comes back; one closed on eBay
   leaves. On a phone: the list, then one conversation on its own with ← to go back.
-  **Check now** reads eBay's open cases and asks for suggestions (within 15 seconds; at most once
+  **Messages** are read with eBay's Message API, read-only (the app has no call that sends,
+  archives or marks one read), through the connected seller's sign-in: it needs eBay's
+  `commerce.message` permission, granted by reconnecting eBay (Connected accounts → eBay; it says
+  when it's missing). Only the last 90 days are read; a conversation is read again only when its
+  latest message changed. A new buyer message gets a suggestion (the messages go to Claude marked
+  "buyer" or "us", never with anyone's name). Done holds until a new message arrives. Each run is
+  in Connected accounts → eBay → eBay syncs (customer messages, eBay notifications).
+  **Buyer data**: the messages and the buyer's eBay name are kept **90 days at most** (deleted
+  nightly by support_purge) and deleted at once when eBay's account deletion notification names
+  that buyer. Dev reads its own; a copy of production made for dev leaves them out.
+  **Check now** reads eBay's open cases and your messages and asks for suggestions (within 15 seconds; at most once
   every 10 minutes). On production it also runs by itself when `SUPPORT_EBAY_SCHEDULED=true`,
   every 2 hours from 08:00 to 20:00 (`SUPPORT_CHECK_HOURS`); dev only with the button.
   **Cost**: only new or changed cases go to Claude, one call each (at most 15 a check), with the

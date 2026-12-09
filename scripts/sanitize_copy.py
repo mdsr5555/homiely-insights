@@ -8,6 +8,8 @@ Usage: python -m scripts.sanitize_copy
   comment on, move or tick them off. Retry Asana makes new ones in the sandbox project.
 - HR data is removed: a copy of production never keeps employees, payslips or letters (the
   refresh already leaves HR out; this makes sure).
+- eBay buyer messages are removed (Support's message conversations and eBay's notices): a copy
+  of production never keeps production's buyer messages. The copy reads its own with Check now.
 
 Refuses to run in production (APP_ENV=prod).
 """
@@ -42,8 +44,14 @@ def sanitize() -> str:
         hr_rows = session.query(Employee).count()
         for model in (AccessLog, PayRun, Employee, LetterTemplate, CountrySetting):
             session.query(model).delete()
+        # eBay buyer messages: never production's in a copy (their suggestions and decisions go too).
+        from app.support.models import SupportThread
+
+        chats = session.query(SupportThread).filter(SupportThread.source.in_(("message", "notice"))).all()
+        for thread in chats:
+            session.delete(thread)
     return (f"{settings.app_env}: {users} account(s) mail-blocked; {linked} order(s) unlinked from Asana; "
-            f"{hr_rows} HR employee record(s) removed.")
+            f"{hr_rows} HR employee record(s) removed; {len(chats)} eBay message conversation(s) removed.")
 
 
 def main() -> None:

@@ -1,0 +1,225 @@
+"""Support, step 3b: eBay messages in the inbox (app/support/ebay/messages.py). eBay's Message API
+and Claude are stubbed: no network, no spend. Read-only: only GETs; buyer data kept 90 days at most
+and forgotten when eBay says so."""
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import select
+
+from app.config import get_settings
+from app.ebay_models import EbayAccount, EbayListing
+from app.models import SyncRun
+from app.services import ebay
+from app.support import ai, privacy
+from app.support.ebay import cases, messages
+from app.support.models import SupportMessage, SupportThread
+
+from .test_support_ebay_queue import TODAY, FakeClaude, keyed  # noqa: F401
+
+NOW = datetime.now(UTC).replace(microsecond=0)
+
+
+def iso(when: datetime) -> str:
+    return when.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def msg(mid, sender, recipient, body, ago_hours, subject=None, media=None):
+    return {"messageId": mid, "senderUsername": sender, "recipientUsername": recipient, "messageBody": body,
+            "subject": subject, "createdDate": iso(NOW - timedelta(hours=ago_hours)), "readStatus": True,
+            "messageMedia": media or []}
+
+
+class FakeMessages:
+    """eBay's Message API: conversations by type, and each conversation's messages."""
+
+    def __init__(self, members=None, notices=None):
+        self.calls = []
+        self.members = members if members is not None else {
+            # The buyer asked, we answered: waiting for the buyer.
+            "c1": ({"conversationTitle": "Pink storage box question", "referenceId": "2266", "referenceType": "LISTING",
+                    "unreadCount": 0},
+                   [msg("m1", "jo_buyer", "homiely", "Is it waterproof?", 30, subject="About your item",
+                        media=[{"mediaName": "photo.jpg", "mediaType": "IMAGE", "mediaUrl": "https://i.ebayimg.com/p.jpg"},
+                               {"mediaName": "bad", "mediaType": "IMAGE", "mediaUrl": "http://insecure"}]),
+                    msg("m2", "homiely", "jo_buyer", "Yes it is. Kind regards, Homiely", 20)]),
+            # The buyer wrote last: action needed. One message is older than 90 days: not kept.
+            "c2": ({"conversationTitle": "Where is my order", "unreadCount": 1},
+                   [msg("old", "sam_b", "homiely", "An old one", 24 * 100),
+                    msg("m3", "sam_b", "homiely", "Where is my parcel?", 2)]),
+        }
+        self.notices = notices if notices is not None else {
+            "e1": ({"conversationTitle": "Your invoice is ready", "unreadCount": 1},
+                   [msg("n1", "eBay", "homiely", "<p>Your <b>invoice</b> is ready</p>", 5, subject="Invoice")]),
+            "e2": ({"conversationTitle": "Policy update", "unreadCount": 0},
+                   [msg("n2", "eBay", "homiely", "Read me", 50)]),
+        }
+
+    def request(self, method, path, params=None, **kwargs):
+        self.calls.append((method, path, dict(params or {})))
+        source = self.members if params["conversation_type"] == "FROM_MEMBERS" else self.notices
+        if path == messages.PATH:
+            return SimpleNamespace(status_code=200, json=lambda: {"conversations": [
+                {"conversationId": cid, **meta, "latestMessage": rows[-1], "createdDate": rows[0]["createdDate"]}
+                for cid, (meta, rows) in source.items()], "total": len(source)})
+        cid = path.rsplit("/", 1)[-1]
+        return SimpleNamespace(status_code=200, json=lambda: {"messages": source[cid][1]})
+
+
+@pytest.fixture
+def seller(db):
+    acct = EbayAccount(seller_id="homiely", seller_name="homiely", tokens="", token_expires=datetime(2030, 1, 1, tzinfo=UTC),
+                       scopes=ebay.SCOPES, status="connected", environment=get_settings().ebay_environment)
+    db.add(acct)
+    db.flush()
+    db.add(EbayListing(account_id=acct.id, item_id="2266", sku="BPB-15P-RO", title="Pink storage box"))
+    db.commit()
+    return acct
+
+
+def thread(db, ref):
+    return db.scalar(select(SupportThread).where(SupportThread.source_ref == ref))
+
+
+def test_conversations_become_threads_with_their_messages_and_where_each_stands(db, seller):
+    fake = FakeMessages()
+    result = messages.sync(db, fake)
+    db.commit()
+    assert result == {"messages": 2, "notices": 2}
+    asked = thread(db, "MSG-c1")
+    assert (asked.source, asked.buyer, asked.status, asked.item_ref, asked.sku) == ("message", "jo_buyer", "with_buyer", "2266", "BPB-15P-RO")
+    assert [(m.message_id, m.from_us) for m in asked.messages] == [("m1", False), ("m2", True)]
+    assert [a["name"] for a in asked.messages[0].attachments] == ["photo.jpg"]  # only https links are shown
+    waiting = thread(db, "MSG-c2")
+    assert waiting.status == "new" and [m.message_id for m in waiting.messages] == ["m3"]  # the 100-day-old one isn't kept
+    assert thread(db, "EBAY-e1").status == "new" and thread(db, "EBAY-e2").status == "closed"  # unread on eBay or not
+    assert thread(db, "EBAY-e1").buyer is None
+    runs = {r.job: r for r in db.scalars(select(SyncRun))}
+    assert (runs["support_messages"].status, runs["support_messages"].rows) == ("success", 2)
+    assert runs["support_notices"].status == "success"
+    # Read-only: only GETs to the Message API, member conversations asked from 90 days back.
+    assert {(method, path.startswith(messages.PATH)) for method, path, _ in fake.calls} == {("GET", True)}
+    listed = [p for _, path, p in fake.calls if path == messages.PATH and p["conversation_type"] == "FROM_MEMBERS"]
+    assert listed[0]["start_time"].endswith("Z") and listed[0]["limit"] == "50"
+
+
+def test_a_conversation_is_read_again_only_when_its_latest_message_changed(db, seller):
+    fake = FakeMessages()
+    messages.sync(db, fake)
+    db.commit()
+    fake.calls.clear()
+    messages.sync(db, fake)
+    assert all(path == messages.PATH for _, path, _ in fake.calls)  # only the lists: nothing new to read
+    # The buyer answers: read again, and it needs an answer again.
+    fake.members["c1"][1].append(msg("m4", "jo_buyer", "homiely", "Thanks! And the size?", 1))
+    messages.sync(db, fake)
+    db.commit()
+    assert thread(db, "MSG-c1").status == "new" and thread(db, "MSG-c1").messages[-1].body == "Thanks! And the size?"
+
+
+def test_done_holds_until_something_new_arrives(db, seller):
+    fake = FakeMessages()
+    messages.sync(db, fake)
+    db.commit()
+    asked = thread(db, "MSG-c2")
+    cases.review(db, asked, "done", "", None)
+    db.commit()
+    messages.sync(db, fake)
+    assert thread(db, "MSG-c2").status == "done"
+    fake.members["c2"][1].append(msg("m5", "sam_b", "homiely", "Hello?", 0))
+    messages.sync(db, fake)
+    assert thread(db, "MSG-c2").status == "new"
+
+
+def test_without_the_permission_nothing_is_read_and_the_reason_is_recorded(db, seller):
+    seller.scopes = ebay.BASE_SCOPES
+    db.commit()
+    fake = FakeMessages()
+    assert messages.sync(db, fake) == {"messages": 0, "notices": 0} and fake.calls == []
+    run = db.scalar(select(SyncRun).where(SyncRun.job == "support_messages"))
+    assert run.status == "failed" and "reconnect eBay" in run.error
+    assert messages.permission_missing(db)
+
+
+def test_a_failure_is_recorded_and_the_cases_carry_on(db, seller, keyed):
+    class Broken(FakeMessages):
+        def request(self, method, path, params=None, **kwargs):
+            raise ebay.EbayError("eBay said no")
+
+    result = cases.check(db, TODAY, ai_client=FakeClaude(), message_client=Broken())
+    assert result["messages"] == 0
+    run = db.scalar(select(SyncRun).where(SyncRun.job == "support_notices"))
+    assert run.status == "failed" and run.error == "eBay said no"
+
+
+def test_eBay_account_deletion_forgets_the_buyer_and_old_messages_go_after_90_days(db, seller):
+    messages.sync(db, FakeMessages())
+    db.commit()
+    removed = privacy.forget(db, privacy.Buyer("JO_BUYER", None, None))  # eBay's names: any case
+    db.commit()
+    assert removed >= 3 and thread(db, "MSG-c1") is None
+    assert db.scalar(select(SupportMessage).where(SupportMessage.sender == "jo_buyer")) is None
+    assert thread(db, "MSG-c2") is not None  # other buyers stay
+    # 91 days on, everything has gone: the messages and the conversations left empty.
+    privacy.purge(db, NOW + timedelta(days=91))
+    db.commit()
+    assert db.scalar(select(SupportMessage)) is None
+    assert db.scalar(select(SupportThread).where(SupportThread.source.in_(("message", "notice")))) is None
+
+
+def test_the_assistant_gets_the_texts_but_never_who_wrote_them(db, seller, keyed):
+    messages.sync(db, FakeMessages())
+    db.commit()
+    facts = ai.facts(thread(db, "MSG-c1"), TODAY)
+    assert [m["from"] for m in facts["messages"]] == ["buyer", "us"] and facts["messages"][0]["text"] == "Is it waterproof?"
+    assert "jo_buyer" not in str(facts)
+    claude = FakeClaude()
+    result = cases.suggest_due(db, TODAY, claude)
+    # Only the conversation where the buyer wrote last gets a suggestion; never eBay's notices.
+    assert result["suggested"] == 1 and thread(db, "MSG-c2").status == "proposed"
+    assert thread(db, "MSG-c1").status == "with_buyer" and thread(db, "EBAY-e1").proposal is None
+    assert "Where is my parcel?" in claude.asked[0]["messages"][0]["content"] and "sam_b" not in claude.asked[0]["messages"][0]["content"]
+
+
+def test_the_inbox_shows_messages_like_a_chat_and_notices_without_a_reply_box(db, seller, client, logged_in):
+    messages.sync(db, FakeMessages())
+    db.commit()
+    page = client.get("/support/ebay?tab=messages").text
+    assert 'data-thread="MSG-c2"' in page and page.index('data-thread="MSG-c2"') < page.index('data-thread="MSG-c1"')
+    assert 'bg-emerald-600 text-white" data-tab-count>1<' in page  # one conversation needs an answer
+    one = thread(db, "MSG-c1")
+    opened = client.get(f"/support/ebay?tab=messages&t={one.id}").text
+    assert "data-buyer" in opened and "jo_buyer" in opened and "Is it waterproof?" in opened
+    assert 'data-message="them"' in opened and 'data-message="us"' in opened and "self-end bg-emerald-600" in opened
+    assert "data-composer" in opened and "Open eBay messages" in opened and "data-attachment" in opened
+    notice = thread(db, "EBAY-e1")
+    shown = client.get(f"/support/ebay?tab=notices&t={notice.id}").text
+    assert "Your invoice is ready" in shown and "<b>invoice</b>" not in shown and "data-composer" not in shown
+    # A case's id under the messages tab isn't opened there.
+    assert 'data-thread="MSG-c2"' in client.get(f"/support/ebay?tab=messages&t={notice.id}").text
+
+
+def test_the_tabs_say_why_they_are_empty(db, seller, client, logged_in):
+    assert "data-messages-not-read" in client.get("/support/ebay?tab=messages").text
+    seller.scopes = ebay.BASE_SCOPES
+    db.commit()
+    assert "data-messages-permission" in client.get("/support/ebay?tab=notices").text
+
+
+def test_the_cases_check_leaves_message_threads_alone(db, seller, keyed):
+    messages.sync(db, FakeMessages())
+    db.commit()
+    cases.sync(db)  # no open cases at all: before step 3b this closed every eBay thread
+    assert thread(db, "MSG-c2").status == "new"
+    assert all(t.source in cases.KINDS for t in cases.queue(db))
+
+
+def test_a_copy_of_production_keeps_no_buyer_messages(db, seller, monkeypatch):
+    from scripts.sanitize_copy import sanitize
+
+    messages.sync(db, FakeMessages())
+    db.commit()
+    monkeypatch.setattr(get_settings(), "app_env", "dev")
+    assert "4 eBay message conversation(s) removed" in sanitize()
+    db.expire_all()
+    assert db.scalar(select(SupportMessage)) is None and db.scalar(select(SupportThread)) is None

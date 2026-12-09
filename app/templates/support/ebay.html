@@ -16,7 +16,7 @@
   </div>
   {% if can(me, 'support.review') %}
   <form method="post" action="/support/ebay/check" data-check-now>
-    <button class="rounded-lg bg-emerald-600 text-white font-medium px-3 sm:px-4 h-9 sm:h-10 text-sm sm:text-base whitespace-nowrap hover:bg-emerald-700 disabled:opacity-50" {{ 'disabled' if check_busy }} title="{{ check_busy or 'Read the open eBay cases and suggest replies for new ones' }}">Check now</button>
+    <button class="rounded-lg bg-emerald-600 text-white font-medium px-3 sm:px-4 h-9 sm:h-10 text-sm sm:text-base whitespace-nowrap hover:bg-emerald-700 disabled:opacity-50" {{ 'disabled' if check_busy }} title="{{ check_busy or 'Read the open eBay cases and your eBay messages, and suggest replies for new ones' }}">Check now</button>
   </form>
   {% endif %}
 </div>
@@ -41,27 +41,32 @@
     <ul class="overflow-y-auto flex-1 divide-y divide-slate-100">
       {% for row in ib.rows %}
       {% set g = ib.group_of(row) %}
-      {# Two short lines a case: the product and date; then where it stands and what kind it is. #}
+      {# Two short lines each: who or what, and the date; then where it stands and what it's about. #}
+      {% set chat = row.source in ('message', 'notice') %}
       <li><a href="/support/ebay?{{ q }}&t={{ row.id }}" class="block px-3 py-2 text-sm {{ 'lg:bg-emerald-50/70' if t and row.id == t.id else '' }} hover:bg-slate-50 {{ 'opacity-70' if g == 'done' }}" data-thread="{{ row.source_ref }}">
         <span class="flex items-center gap-2">
-          <span class="font-medium text-slate-900 truncate">{{ row.title or row.sku or row.source_ref }}</span>
-          <span class="ml-auto text-[11px] text-slate-400 shrink-0 tabular-nums">{{ row.opened_at|shortdate if row.opened_at else '' }}</span>
+          {% if chat and row.unread %}<span class="w-2 h-2 rounded-full bg-emerald-600 shrink-0" aria-label="Unread on eBay"></span>{% endif %}
+          <span class="font-medium text-slate-900 truncate">{% if row.source == 'message' %}{{ row.buyer or 'Buyer' }}{% elif row.source == 'notice' %}{{ row.title or 'eBay' }}{% else %}{{ row.title or row.sku or row.source_ref }}{% endif %}</span>
+          {% set when = row.last_message_at if chat else row.opened_at %}
+          <span class="ml-auto text-[11px] text-slate-400 shrink-0 tabular-nums">{{ when|shortdate if when else '' }}</span>
         </span>
         <span class="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500 min-w-0">
           <span class="shrink-0 rounded-full px-1.5 py-px text-[11px] font-medium ring-1 {{ badge[g] }}" data-status-badge="{{ g }}">{{ ib.statuses[g] }}</span>
-          <span class="truncate">{{ 'Escalated case' if row.source == 'case' else 'Not received' }}{% if row.proposal %} · {{ case_types.get(row.proposal.case_type, row.proposal.case_type) }}{% endif %}</span>
+          <span class="truncate">{% if row.source == 'message' %}{{ row.title or row.sku or 'Message' }}{% elif row.source == 'notice' %}From eBay{% else %}{{ 'Escalated case' if row.source == 'case' else 'Not received' }}{% endif %}{% if row.proposal %} · {{ case_types.get(row.proposal.case_type, row.proposal.case_type) }}{% endif %}</span>
         </span>
       </a></li>
       {% else %}
       <li class="px-4 py-8 text-sm text-slate-500 text-center" data-queue-empty>
-        {% if ib.tab == 'messages' %}<span data-messages-later>Buyers' messages will show here, one conversation per buyer and item. Not switched on yet: it needs the eBay keyset switched to account-deletion notifications first.</span>
-        {% elif ib.tab == 'notices' %}<span data-notices-later>Messages from eBay itself will show here. Not switched on yet: it needs the eBay keyset switched to account-deletion notifications first.</span>
+        {% if ib.tab != 'cases' and messages_missing %}<span data-messages-permission>eBay hasn't given this app permission to read messages yet. A super admin reconnects eBay (Connected accounts → eBay → Reconnect) and accepts it on eBay's page.</span>
+        {% elif ib.tab != 'cases' and not messages_read %}<span data-messages-not-read>Not read yet: press Check now to read your eBay {{ 'messages' if ib.tab == 'messages' else 'notifications' }}.</span>
+        {% elif ib.tab == 'messages' %}<span data-messages-none>No buyer messages in the last {{ ib.days }} days.</span>
+        {% elif ib.tab == 'notices' %}<span data-notices-none>No messages from eBay in the last {{ ib.days }} days.</span>
         {% else %}No eBay cases in the last {{ ib.days }} days{% if not last_check %}: press Check now to read eBay's cases{% endif %}.{% endif %}
         {% if ib.tab != 'cases' and can(me, 'settings.manage') %}<a href="/accounts/ebay#ebay-syncs" class="mt-2 block text-emerald-800 underline" data-see-syncs>See every eBay sync in Connected accounts</a>{% endif %}
       </li>
       {% endfor %}
     </ul>
-    <p class="hidden lg:block border-t border-slate-100 px-3 py-2 text-[11px] text-slate-400">Last {{ ib.days }} days{% if ib.tab == 'cases' %}: item not received inquiries and cases escalated to eBay{% endif %}.</p>
+    <p class="hidden lg:block border-t border-slate-100 px-3 py-2 text-[11px] text-slate-400">Last {{ ib.days }} days{% if ib.tab == 'cases' %}: item not received inquiries and cases escalated to eBay{% elif ib.tab == 'messages' %}: one conversation per buyer and item; messages are deleted after {{ retention_days }} days{% else %}: messages from eBay; deleted after {{ retention_days }} days{% endif %}.</p>
   </aside>
 
   {# ------------------------------------------------ middle: the conversation, chat style #}
@@ -71,13 +76,16 @@
     <a href="/support/ebay?{{ q }}" class="lg:hidden flex items-center gap-1 px-4 pt-3 text-sm text-emerald-800" data-back-to-list>← All {{ ib.tabs[ib.tab]|lower }}</a>
     {% set ou = order_url(t.order_ref) if t.order_ref else None %}
     {% set g = ib.group_of(t) %}
+    {% set chat = t.source in ('message', 'notice') %}
     <header class="border-b border-slate-200 px-4 py-3">
       <div class="flex flex-wrap items-baseline gap-x-2">
-        <h2 class="font-semibold text-slate-900">{{ 'Case escalated to eBay' if t.source == 'case' else 'Item not received' }}</h2>
-        <span class="font-mono text-xs text-slate-500">{{ t.source_ref }}</span>
+        {% if t.source == 'message' %}<h2 class="font-semibold text-slate-900" data-buyer>{{ t.buyer or 'Buyer' }}</h2>
+        {% elif t.source == 'notice' %}<h2 class="font-semibold text-slate-900">eBay</h2>
+        {% else %}<h2 class="font-semibold text-slate-900">{{ 'Case escalated to eBay' if t.source == 'case' else 'Item not received' }}</h2>
+        <span class="font-mono text-xs text-slate-500">{{ t.source_ref }}</span>{% endif %}
         <span class="ml-auto rounded-full px-2 py-0.5 text-xs font-medium ring-1 {{ badge[g] }}" data-thread-status title="{{ thread_statuses[t.status] }}">{{ ib.statuses[g] }}</span>
       </div>
-      <p class="text-sm text-slate-600 truncate">{{ t.title or 'Item ' ~ (t.item_ref or '?') }}{% if t.sku %} · <span class="font-mono text-xs">{{ t.sku }}</span>{% endif %}</p>
+      <p class="text-sm text-slate-600 truncate">{{ t.title or ('Item ' ~ t.item_ref if t.item_ref else 'No subject') }}{% if t.sku %} · <span class="font-mono text-xs">{{ t.sku }}</span>{% endif %}{% if chat and t.item_ref %} · <a href="https://www.ebay.co.uk/itm/{{ t.item_ref }}" target="_blank" rel="noopener" class="text-emerald-800 underline text-xs" data-listing>listing {{ t.item_ref }}</a>{% endif %}</p>
       <p class="mt-0.5 text-xs text-slate-600 flex flex-wrap gap-x-3">
         {% if t.order_ref %}<span>Order {% if ou %}<a href="{{ ou }}" target="_blank" rel="noopener" class="text-emerald-800 underline">{{ t.order_ref }}</a>{% else %}{{ t.order_ref }}{% endif %}</span>{% endif %}
         {% if t.tracking_number %}{% set tu = tracking_url(t.carrier, t.tracking_number) %}<span data-tracking>{{ carriers.get(t.carrier, 'Tracking') if t.carrier else 'Tracking' }} {% if tu %}<a href="{{ tu }}" target="_blank" rel="noopener" class="text-emerald-800 underline font-mono">{{ t.tracking_number }}</a>{% else %}<span class="font-mono">{{ t.tracking_number }}</span>{% endif %}</span>{% elif t.order_ref %}<span class="text-slate-400">No tracking found</span>{% endif %}
@@ -85,6 +93,25 @@
     </header>
     <ol class="flex-1 overflow-y-auto px-4 py-4 space-y-3 bg-slate-50/60 text-sm flex flex-col" data-timeline>
       {# Oldest first, like a chat. #}
+      {% if chat %}
+      {% for m in t.messages %}
+      {# The buyer (and eBay) on the left in white; us on the right in green. #}
+      <li class="{{ 'self-end bg-emerald-600 text-white rounded-tr-sm' if m.from_us else 'self-start bg-white border border-slate-200 rounded-tl-sm' }} max-w-[85%] rounded-2xl px-3 py-2" data-message="{{ 'us' if m.from_us else 'them' }}">
+        <p class="text-[11px] {{ 'text-emerald-50' if m.from_us else 'text-slate-400' }}">{{ 'Homiely' if m.from_us else (m.sender or ('eBay' if t.source == 'notice' else 'Buyer')) }} · {{ m.sent_at|localtime }}</p>
+        {% if m.subject and (t.source == 'notice' or loop.first) %}<p class="font-medium">{{ m.subject }}</p>{% endif %}
+        <p class="whitespace-pre-line break-words">{{ m.body|striptags if t.source == 'notice' else m.body }}</p>
+        {% for a in m.attachments %}<a href="{{ a.url }}" target="_blank" rel="noopener noreferrer" class="mt-1 block text-xs underline {{ 'text-white' if m.from_us else 'text-emerald-800' }}" data-attachment>📎 {{ a.name or a.type or 'Attachment' }}</a>{% endfor %}
+      </li>
+      {% else %}
+      <li class="self-center text-center text-xs text-slate-400">No messages in the last {{ retention_days }} days.</li>
+      {% endfor %}
+      {% for r in t.reviews|reverse %}
+      <li class="self-center max-w-[90%] rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-center" data-team-note>
+        <p class="text-[11px] text-amber-800">{{ r.at|localtime }} · {{ (r.user.name or r.user.email) if r.user else 'Someone' }} · only our team sees this</p>
+        <p class="text-slate-800">{{ decisions[r.decision] }}{% if r.note %}: {{ r.note }}{% endif %}</p></li>
+      {% endfor %}
+      {% if t.status == 'with_buyer' %}<li class="self-center text-center text-xs text-slate-500 rounded-full bg-slate-100 px-3 py-1" data-with-buyer>We replied last: nothing to do until the buyer answers</li>{% endif %}
+      {% else %}
       {% if t.shipped_on %}<li class="self-center max-w-[90%] text-center text-xs text-slate-500 rounded-full bg-slate-100 px-3 py-1" data-event="dispatch">{{ t.shipped_on|ukdate }} · Sent with {{ carriers.get(t.carrier, 'the carrier') if t.carrier else 'the carrier' }}{% if t.tracking_number %}, tracking <span class="font-mono">{{ t.tracking_number }}</span>{% endif %}</li>{% endif %}
       {% if t.opened_at %}<li class="self-center max-w-[90%] text-center text-xs text-slate-500 rounded-full bg-slate-100 px-3 py-1" data-event="opened">{{ t.opened_at|localtime }} · The buyer opened {{ 'a case with eBay' if t.source == 'case' else 'an item not received inquiry' }}</li>{% endif %}
       {% for r in t.reviews|reverse %}
@@ -93,20 +120,23 @@
         <p class="text-slate-800">{{ decisions[r.decision] }}{% if r.note %}: {{ r.note }}{% endif %}</p></li>
       {% endfor %}
       <li class="self-center max-w-[90%] text-center text-xs text-slate-500 rounded-full bg-slate-100 px-3 py-1" data-event="status">Now · eBay: {{ (t.ebay_status or 'unknown')|replace('_', ' ')|lower }}{% if t.status == 'with_buyer' %} · <span data-with-buyer>nothing to do until the buyer answers</span>{% endif %}</li>
-      <li class="self-center text-center text-[11px] text-slate-400 pt-2">The buyer's messages (left) and ours (right) show here once message reading is switched on.</li>
+      {% endif %}
     </ol>
+    {% if t.source != 'notice' %}
     <footer class="border-t border-slate-200 p-3" data-composer>
       <label class="sr-only" for="reply">Reply</label>
       <textarea id="reply" rows="4" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="{{ 'No draft: no reply is needed, or the assistant left it to you.' if p else 'Write a reply to paste on eBay.' }}" data-draft>{{ p.draft_reply if p and p.draft_reply else '' }}</textarea>
       <div class="mt-2 flex flex-wrap items-center gap-2">
         <button type="button" class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-9 text-sm hover:bg-emerald-700" data-copy-draft
           onclick="const i = document.getElementById('reply'); navigator.clipboard ? navigator.clipboard.writeText(i.value).then(() => this.textContent = 'Copied') : (i.select(), document.execCommand('copy'), this.textContent = 'Copied');">Copy reply</button>
-        {% if ou %}<a href="{{ ou }}" target="_blank" rel="noopener" class="rounded-lg border border-slate-300 px-4 h-9 text-sm inline-flex items-center hover:bg-slate-50" data-open-ebay>Open on eBay</a>{% endif %}
-        <span class="text-xs text-slate-500">Level 0: paste it on the case in eBay. Nothing is sent from here.</span>
+        {% if ou %}<a href="{{ ou }}" target="_blank" rel="noopener" class="rounded-lg border border-slate-300 px-4 h-9 text-sm inline-flex items-center hover:bg-slate-50" data-open-ebay>Open on eBay</a>
+        {% elif t.source == 'message' %}<a href="https://mesg.ebay.co.uk/mesgweb/ViewMessages/0" target="_blank" rel="noopener" class="rounded-lg border border-slate-300 px-4 h-9 text-sm inline-flex items-center hover:bg-slate-50" data-open-ebay>Open eBay messages</a>{% endif %}
+        <span class="text-xs text-slate-500">Level 0: paste it {{ 'in eBay Messages' if t.source == 'message' else 'on the case in eBay' }}. Nothing is sent from here.</span>
       </div>
     </footer>
+    {% endif %}
     {% else %}
-    <div class="flex-1 grid place-items-center p-8 text-sm text-slate-500 text-center" data-no-conversation>{{ 'Choose a case on the left.' if ib.tab == 'cases' else 'No conversations here yet.' }}</div>
+    <div class="flex-1 grid place-items-center p-8 text-sm text-slate-500 text-center" data-no-conversation>{{ 'Choose a case on the left.' if ib.tab == 'cases' else ('Choose a conversation on the left.' if ib.rows else 'No conversations here yet.') }}</div>
     {% endif %}
   </section>
 
@@ -153,10 +183,10 @@
       <ol class="mt-2 space-y-2 list-decimal pl-5 text-slate-700 text-xs">
         <li>eBay's "delete this buyer's data" notifications, and messages kept {{ retention_days }} days at most:
           {% if deletion_ready %}<span class="text-emerald-700 font-medium" data-deletion-ready>ready</span>{% else %}<span class="text-amber-700 font-medium" data-deletion-not-ready>needs its verification token (EBAY_DELETION_TOKEN)</span>{% endif %}</li>
-        <li>The eBay developer keyset switched to those notifications</li>
+        <li>The eBay developer keyset switched to those notifications: <span class="text-emerald-700 font-medium">done (9 December 2026)</span></li>
         <li>The Anthropic API key in the server's settings: {% if ai_ready %}<span class="text-emerald-700 font-medium">ready</span>{% else %}<span class="text-amber-700 font-medium">not set</span>{% endif %}</li>
         <li>eBay's higher API limits (Application Growth Check)</li>
-        <li>The queue (Level 0): <span class="text-emerald-700 font-medium">open eBay cases now</span>; customer messages and eBay notifications once step 2 is done</li>
+        <li>The queue (Level 0): open eBay cases, customer messages and eBay notifications{% if messages_missing %}: <span class="text-amber-700 font-medium">messages need eBay's permission (reconnect eBay)</span>{% endif %}</li>
       </ol>
       <div class="mt-3 border-t border-slate-100 pt-3 text-xs" data-deletion-status>
         <p class="font-medium text-slate-900">Account deletion notifications</p>

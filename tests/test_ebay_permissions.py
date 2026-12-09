@@ -173,14 +173,14 @@ def test_connect_asks_for_every_scope_and_a_fresh_sign_in(db, configured, logged
     res = logged_in.post('/ebay/connect', follow_redirects=False)
     params = parse_qs(urlparse(res.headers['location']).query)
     assert params['scope'][0].split() == ebay.SCOPES.split() and params['prompt'] == ['login']
-    for scope in ('sell.fulfillment.readonly', 'sell.inventory.readonly', 'sell.finances', 'sell.marketing'):
+    for scope in ('sell.fulfillment.readonly', 'sell.inventory.readonly', 'sell.finances', 'sell.marketing', 'commerce.message'):
         assert 'https://api.ebay.com/oauth/api_scope/' + scope in params['scope'][0].split()
 
 
 def test_granted_scopes_are_asked_for_one_by_one(db, configured, monkeypatch):
     grant = grants(ebay.FINANCES_SCOPE)
     monkeypatch.setattr(ebay, 'token_grant', grant)
-    assert ebay.granted_scopes('sandbox', dict(refresh_token='r'), db) == ebay.BASE_SCOPES + ' ' + ebay.MARKETING_SCOPE
+    assert ebay.granted_scopes('sandbox', dict(refresh_token='r'), db) == ebay.BASE_SCOPES + ' ' + ebay.MARKETING_SCOPE + ' ' + ebay.MESSAGE_SCOPE
     assert [c['scope'] for c in grant.calls] == [ebay.BASE_SCOPES + ' ' + s for s in ebay.OPTIONAL_SCOPES]
     # eBay unreachable: not guessed.
     monkeypatch.setattr(ebay, 'token_grant', lambda *a, **k: (_ for _ in ()).throw(ebay.EbayError('down', codes=['quota'])))
@@ -200,7 +200,7 @@ def test_reconnect_replaces_the_token_records_granted_scopes_and_keeps_todays_li
     page = logged_in.get('/ebay/callback', params=dict(state=state, code='code')).text
     db.expire_all();a = db.get(EbayAccount, a.id)
     assert a.status == 'connected' and ebay.unseal(a.tokens)['refresh_token'] == 'new-refresh'
-    assert a.scopes == ebay.BASE_SCOPES + ' ' + ebay.FINANCES_SCOPE
+    assert a.scopes == ebay.BASE_SCOPES + ' ' + ebay.FINANCES_SCOPE + ' ' + ebay.MESSAGE_SCOPE
     assert 'Missing permission: sell.marketing' in page
     assert queued(db, 'sales') == 1 and queued(db, 'listings') == 0  # already read this eBay day
 

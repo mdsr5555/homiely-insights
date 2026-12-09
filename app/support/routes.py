@@ -15,7 +15,7 @@ from app.services import idempotency
 from app.services.sales import local_today
 from app.services import manual_sync
 from app.support import ai, channels, claims, privacy
-from app.support.ebay import cases, deletion
+from app.support.ebay import cases, deletion, messages
 from app.support.models import (ACTIONS, CARRIERS, CASE_TYPES, DECISIONS, PLATFORMS, REASONS, STATUSES,
                                 THREAD_STATUSES, CarrierClaim, DeletionDay, SupportThread)
 from app.templating import flash, templates
@@ -166,11 +166,15 @@ def ebay_review(thread_id: int, request: Request, decision: str = Form(""), note
         cases.review(db, thread, decision, note, user)
     except cases.ReviewError as exc:
         flash(request, str(exc))
-        return RedirectResponse(f"/support/ebay?t={thread.id}", status_code=303)
+        return RedirectResponse(f"/support/ebay?tab={_tab_of(thread)}&t={thread.id}", status_code=303)
     if decision == "claim":
         return RedirectResponse("/support/claims/new?" + urlencode(cases.claim_prefill(thread)), status_code=303)
-    flash(request, f"{thread.source_ref}: {DECISIONS[decision].lower()}.")
-    return RedirectResponse("/support/ebay", status_code=303)
+    flash(request, f"{thread.title or thread.source_ref}: {DECISIONS[decision].lower()}.")
+    return RedirectResponse(f"/support/ebay?tab={_tab_of(thread)}", status_code=303)
+
+
+def _tab_of(thread: SupportThread) -> str:
+    return {"message": "messages", "notice": "notices"}.get(thread.source, "cases")
 
 
 # ---------------------------------------------------------------- each channel's customer support
@@ -190,31 +194,44 @@ def status_group(thread: SupportThread) -> str:
     return "action" if thread.status in cases.OPEN_THREADS else "done"
 
 
-def recent_cases(db: Session, days: int = INBOX_DAYS) -> list[SupportThread]:
-    """The eBay cases of the last `days` days (opened, or changed since): those needing an answer
-    first (the soonest to answer first), then those waiting for the buyer, then the done (newest first)."""
+TAB_SOURCES = {"cases": cases.KINDS, "messages": ("message",), "notices": ("notice",)}
+
+
+def _stamp(thread: SupportThread) -> float:
+    when = thread.last_message_at or thread.updated_at or thread.created_at or thread.opened_at
+    return cases._aware(when).timestamp() if when else 0.0
+
+
+def recent_threads(db: Session, tab: str = "cases", days: int = INBOX_DAYS) -> list[SupportThread]:
+    """A tab's threads of the last `days` days (opened, a message, or changed since): those needing
+    an answer first, then those waiting for the buyer, then the done. Cases: the soonest to answer
+    first, the done newest first. Messages and notices: the newest first in each group."""
     since = datetime.now(UTC) - timedelta(days=days)
+    sources = TAB_SOURCES[tab]
     rows = list(db.scalars(select(SupportThread).where(
-        SupportThread.channel == "ebay",
-        or_(SupportThread.opened_at >= since, SupportThread.updated_at >= since, SupportThread.status.in_(cases.OPEN_THREADS)))))
+        SupportThread.channel == "ebay", SupportThread.source.in_(sources),
+        or_(SupportThread.opened_at >= since, SupportThread.last_message_at >= since, SupportThread.updated_at >= since,
+            SupportThread.status.in_(cases.OPEN_THREADS)))))
     order = {key: i for i, key in enumerate(INBOX_STATUSES)}
-    open_ids = {t.id: i for i, t in enumerate(cases.queue(db))}
-    done = sorted((t for t in rows if status_group(t) == "done"),
-                  key=lambda t: (t.updated_at or t.created_at).timestamp() if (t.updated_at or t.created_at) else 0, reverse=True)
-    still_open = sorted((t for t in rows if status_group(t) != "done"),
-                        key=lambda t: (order[status_group(t)], open_ids.get(t.id, 0)))
-    return still_open + done
+    if tab == "cases":
+        open_ids = {t.id: i for i, t in enumerate(cases.queue(db))}
+        rank = lambda t: (order[status_group(t)], open_ids.get(t.id, 0) if status_group(t) != "done" else -_stamp(t))  # noqa: E731
+    else:
+        rank = lambda t: (order[status_group(t)], -_stamp(t))  # noqa: E731
+    return sorted(rows, key=rank)
 
 
 def _inbox(db: Session, tab: str, thread_id: int | None) -> dict:
-    """The eBay inbox: the tab shown, its list (last 90 days) and the conversation open in the middle.
-    Customer messages and eBay notifications stay empty until buyer messages are switched on (step 3b)."""
+    """The eBay inbox: the tab shown, its list (last 90 days) and the conversation open in the middle."""
     tab = tab if tab in INBOX_TABS else "cases"
-    case_rows = recent_cases(db)
-    counts = {"cases": len(case_rows), "messages": 0, "notices": 0}
-    rows = case_rows if tab == "cases" else []
-    selected = db.get(SupportThread, thread_id) if thread_id and tab == "cases" else None
-    if selected is not None and selected.channel != "ebay":
+    lists = {key: recent_threads(db, key) for key in INBOX_TABS}
+    # The counts: what needs a look (all of a tab's cases; unanswered messages; unread notices).
+    counts = {"cases": len(lists["cases"]),
+              "messages": sum(status_group(t) == "action" for t in lists["messages"]),
+              "notices": sum(status_group(t) == "action" for t in lists["notices"])}
+    rows = lists[tab]
+    selected = db.get(SupportThread, thread_id) if thread_id else None
+    if selected is not None and (selected.channel != "ebay" or selected.source not in TAB_SOURCES[tab]):
         selected = None
     if selected is None and rows:
         selected = rows[0]
@@ -238,6 +255,7 @@ def channel_page(channel: str, request: Request, tab: str = "", t: int | None = 
         deletion_ready=deletion.verification_token() is not None, deletion_days=days,
         deletion_week={name: sum(getattr(d, name) or 0 for d in days) for name in ("received", "verified", "refused", "failed")},
         retention_days=privacy.RETENTION_DAYS, inbox=_inbox(db, tab, t),
+        messages_missing=messages.permission_missing(db), messages_read=_last_check(db, "support_messages"),
         case_types=CASE_TYPES, actions=ACTIONS, thread_statuses=THREAD_STATUSES, decisions=DECISIONS,
         ai_ready=ai.configured(), ai_model=ai.model(), ai_spent=ai.spent_this_month(db), ai_budget=ai.budget(),
         ai_calls=ai.calls_this_month(db), last_check=_last_check(db), check_busy=manual_sync.busy(db),
@@ -245,7 +263,7 @@ def channel_page(channel: str, request: Request, tab: str = "", t: int | None = 
         order_url=lambda ref: channels.order_url("ebay", ref, None), tracking_url=channels.tracking_url))
 
 
-def _last_check(db: Session):
+def _last_check(db: Session, job: str = "support_ebay"):
     from app.models import SyncRun
 
-    return db.scalar(select(SyncRun).where(SyncRun.job == "support_ebay").order_by(SyncRun.id.desc()).limit(1))
+    return db.scalar(select(SyncRun).where(SyncRun.job == job).order_by(SyncRun.id.desc()).limit(1))

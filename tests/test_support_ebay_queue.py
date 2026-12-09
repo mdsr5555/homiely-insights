@@ -292,10 +292,10 @@ def test_tabs_are_kinds_with_a_count_and_the_case_reads_like_a_chat(db, keyed, a
     # eBay's events sit centred, ending with where eBay says it stands now.
     timeline = page[page.index("data-timeline"):page.index("data-composer")]
     assert 'data-event="status"' in timeline and "self-center" in timeline
-    # Customer messages and eBay notifications wait for message reading (no buyer data kept before).
-    for tab, marker in (("messages", "data-messages-later"), ("notices", "data-notices-later")):
+    # Customer messages and eBay notifications: empty, and they say why (this account lacks the permission).
+    for tab in ("messages", "notices"):
         other = client.get(f"/support/ebay?tab={tab}").text
-        assert marker in other and 'data-thread="' not in other and "data-no-conversation" in other
+        assert "data-messages-permission" in other and 'data-thread="' not in other and "data-no-conversation" in other
         assert 'href="/accounts/ebay#ebay-syncs"' in other
     # A team decision shows as a note only the team sees; the case stays in the list as Done.
     one = db.scalar(select(SupportThread).where(SupportThread.source_ref == "INR-1"))

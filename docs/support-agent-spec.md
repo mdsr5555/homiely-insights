@@ -185,7 +185,7 @@ Only Phase 0 has a fixed timing. Every later phase starts when the owner decides
 ### Phase 0: Prepare (week 1)
 
 - [ ] Apply for eBay's Application Growth Check to raise API call limits
-- [ ] Replace the "do not persist" exemption with the account-deletion endpoint
+- [x] Replace the "do not persist" exemption with the account-deletion endpoint (done 9 December 2026)
 - [ ] Move all keys into the server environment file and rotate the eBay token
 - [ ] Confirm API label creation on Royal Mail Click & Drop, and whether Evri offers API access
 - [ ] Create an Anthropic API key with a monthly spend limit

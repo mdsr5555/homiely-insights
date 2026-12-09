@@ -31,11 +31,14 @@ FINANCES_SCOPE = 'https://api.ebay.com/oauth/api_scope/sell.finances'
 # full scope is asked for; the app only reads campaigns and creates / downloads reports, and
 # ebay_ads.call refuses any other Marketing API write before it reaches eBay.
 MARKETING_SCOPE = 'https://api.ebay.com/oauth/api_scope/sell.marketing'
-# Sales and listings need these; fees and ads each need one of OPTIONAL_SCOPES, and without it
-# only that feature stops (the connection stays connected).
+# commerce.message: Support reads the seller's eBay messages (app/support/ebay/messages.py, GETs
+# only; eBay has no read-only variant). Nothing is ever sent: the app has no send call at all.
+MESSAGE_SCOPE = 'https://api.ebay.com/oauth/api_scope/commerce.message'
+# Sales and listings need these; fees, ads and messages each need one of OPTIONAL_SCOPES, and
+# without it only that feature stops (the connection stays connected).
 BASE_SCOPES = 'https://api.ebay.com/oauth/api_scope https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly '+INVENTORY_SCOPE
-OPTIONAL_SCOPES = (FINANCES_SCOPE, MARKETING_SCOPE)
-SCOPES = BASE_SCOPES+' '+FINANCES_SCOPE+' '+MARKETING_SCOPE
+OPTIONAL_SCOPES = (FINANCES_SCOPE, MARKETING_SCOPE, MESSAGE_SCOPE)
+SCOPES = BASE_SCOPES+' '+FINANCES_SCOPE+' '+MARKETING_SCOPE+' '+MESSAGE_SCOPE
 # eBay's digital-signature errors are 215xxx (production, 24 October 2026: 215001, unsigned
 # Finances API call for a UK seller).
 SIGNATURE_ERROR = re.compile(r'215[0-9]{3}')

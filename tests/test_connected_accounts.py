@@ -4,6 +4,7 @@ the server's settings are shown without any secret."""
 from pydantic import SecretStr
 
 from app.config import get_settings
+from app.services import ebay
 
 from .test_ebay import account, configured  # noqa: F401
 
@@ -27,9 +28,9 @@ def test_ebay_products_shows_one_line_and_the_controls_are_on_connected_accounts
     assert "Sync Listings" not in page and f'action="/ebay/{a.id}/disconnect"' not in page
     accounts = logged_in.get("/accounts/ebay").text
     assert "Sync Listings" in accounts and f'action="/ebay/{a.id}/disconnect"' in accounts and "data-ebay-schedule" in accounts
-    # Every eBay sync in one table, the message reading shown as not switched on yet.
+    # Every eBay sync in one table, Support's message reading included.
     assert "data-ebay-syncs" in accounts and 'data-ebay-sync="sales"' in accounts and 'data-ebay-sync="support_ebay"' in accounts
-    assert 'data-ebay-sync="support_messages"' in accounts and "data-sync-off" in accounts
+    assert 'data-ebay-sync="support_messages"' in accounts and 'data-ebay-sync="support_notices"' in accounts
     response = logged_in.post(f"/ebay/{a.id}/label", data={"display_name": "Homiely Store", "form_token": "x1"},
                               follow_redirects=False)
     assert response.headers["location"] == "/accounts/ebay"  # back to where the controls are
@@ -92,6 +93,11 @@ def test_the_ebay_syncs_table_says_when_each_ran_how_long_and_how_many_rows(logg
     rows = {r.key: r for r in connected.ebay_syncs(db)}
     assert (rows["sales"].status, rows["sales"].took, rows["sales"].rows) == ("success", "1 min 30 s", 42)
     assert rows["returns"].status == "failed" and rows["returns"].result == "eBay said no" and rows["returns"].last_success_at is None
-    assert rows["listings"].status is None and rows["support_notices"].off
+    assert rows["listings"].status is None and rows["support_notices"].off == ""  # the account has the permission
     page = logged_in.get("/accounts/ebay").text
     assert "1 min 30 s" in page and "eBay said no" in page
+    # Without the messages permission, the table and the account say so.
+    a.scopes = ebay.BASE_SCOPES
+    db.commit()
+    rows = {r.key: r for r in connected.ebay_syncs(db)}
+    assert "Reconnect" in rows["support_messages"].off and "data-messages-reconnect" in logged_in.get("/accounts/ebay").text

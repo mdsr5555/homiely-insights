@@ -8,6 +8,8 @@ the Check now button anywhere):
    shipped date) is read from eBay once. Never the address.
 3. suggest: threads that are new or whose facts changed get one Claude call each (app/support/
    ai.py), within the monthly budget and at most MAX_CALLS_PER_RUN a run.
+4. messages (step 3b): the seller's eBay messages and eBay's notices (app/support/ebay/messages.py),
+   before the suggestions, so a buyer's new message gets one too.
 Nothing is sent to the buyer or to eBay.
 """
 import datetime as dt
@@ -26,7 +28,7 @@ from app.support.models import DECISIONS, OPEN_THREADS, SupportReview, SupportTh
 
 log = logging.getLogger(__name__)
 
-KINDS = ("inquiry", "case")
+KINDS = ("inquiry", "case")  # the cases; "message" and "notice" threads are app/support/ebay/messages.py's
 MAX_CALLS_PER_RUN = 15
 MAX_TRACKING_LOOKUPS = 30
 FULFILMENT_PATH = "/sell/fulfillment/v1/order/{order}/shipping_fulfillment"
@@ -47,6 +49,8 @@ def buyer_turn(status: str | None) -> bool:
 
 def facts_hash(thread: SupportThread) -> str:
     """What a suggestion depends on: a new one only when one of these changes."""
+    if thread.source == "message":
+        return hashlib.sha256(json.dumps(["message", thread.last_message_id, thread.sku]).encode()).hexdigest()
     parts = [thread.source, thread.ebay_status, thread.order_ref, thread.sku, thread.tracking_number, thread.carrier,
              str(thread.shipped_on or "")]
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
@@ -72,7 +76,8 @@ def sync(db: Session, account_id: int | None = None) -> dict:
     if account_id is not None:
         query = query.where(EbayReturn.account_id == account_id)
     sources = {r.return_ref: r for r in db.scalars(query)}
-    threads = {t.source_ref: t for t in db.scalars(select(SupportThread).where(SupportThread.channel == "ebay"))}
+    threads = {t.source_ref: t for t in db.scalars(select(SupportThread).where(SupportThread.channel == "ebay",
+                                                                                SupportThread.source.in_(KINDS)))}
     added = reopened = closed = 0
     for ref, row in sources.items():
         thread = threads.get(ref)
@@ -126,7 +131,8 @@ def fetch_tracking(db: Session, client=None) -> int:
     from app.services import ebay
 
     wanted = list(db.scalars(select(SupportThread).where(
-        SupportThread.channel == "ebay", SupportThread.status.in_(OPEN_THREADS), SupportThread.tracking_number.is_(None),
+        SupportThread.channel == "ebay", SupportThread.source.in_(KINDS), SupportThread.status.in_(OPEN_THREADS),
+        SupportThread.tracking_number.is_(None),
         SupportThread.order_ref.is_not(None)).order_by(SupportThread.id).limit(MAX_TRACKING_LOOKUPS)))
     owners = dict(db.execute(select(EbayReturn.return_ref, EbayReturn.account_id)
                              .where(EbayReturn.return_ref.in_([t.source_ref for t in wanted]))).all()) if wanted else {}
@@ -169,9 +175,12 @@ def suggest_due(db: Session, today: dt.date, client=None, limit: int = MAX_CALLS
     """One suggestion for each open thread that's new or whose facts changed."""
     made = waiting = 0
     reason = None
-    for thread in db.scalars(select(SupportThread).where(SupportThread.channel == "ebay",
+    for thread in db.scalars(select(SupportThread).where(SupportThread.channel == "ebay", SupportThread.source != "notice",
                                                          SupportThread.status.in_(OPEN_THREADS)).order_by(SupportThread.id)):
         current = facts_hash(thread)
+        if thread.source == "message" and thread.messages and thread.messages[-1].from_us:
+            thread.status = "with_buyer"  # we wrote last: no suggestion until the buyer answers
+            continue
         if buyer_turn(thread.ebay_status):
             thread.status = "with_buyer"  # our turn again when eBay's status changes
             continue
@@ -194,23 +203,28 @@ def suggest_due(db: Session, today: dt.date, client=None, limit: int = MAX_CALLS
     return {"suggested": made, "waiting": waiting, "reason": reason}
 
 
-def check(db: Session, today: dt.date, ai_client=None, ebay_client=None) -> dict:
-    """The whole run: sync, tracking, suggestions."""
+def check(db: Session, today: dt.date, ai_client=None, ebay_client=None, message_client=None) -> dict:
+    """The whole run: cases, tracking, messages, suggestions."""
+    from app.support.ebay import messages
+
     result = sync(db)
     result["tracking"] = fetch_tracking(db, ebay_client)
+    result.update(messages.sync(db, message_client))
     result.update(suggest_due(db, today, ai_client))
     return result
 
 
-def queue(db: Session) -> list[SupportThread]:
-    """The open threads, the soonest to answer first."""
-    rows = list(db.scalars(select(SupportThread).where(SupportThread.channel == "ebay", SupportThread.status.in_(OPEN_THREADS))))
+def queue(db: Session, sources: tuple[str, ...] = KINDS) -> list[SupportThread]:
+    """The open threads (cases by default), the soonest to answer first."""
+    rows = list(db.scalars(select(SupportThread).where(SupportThread.channel == "ebay", SupportThread.source.in_(sources),
+                                                       SupportThread.status.in_(OPEN_THREADS))))
     return sorted(rows, key=lambda t: (t.status == "with_buyer", t.source != "case",
                                        _aware(t.opened_at) if t.opened_at else _now()))
 
 
-def recent(db: Session, limit: int = 20) -> list[SupportThread]:
-    return list(db.scalars(select(SupportThread).where(SupportThread.channel == "ebay", SupportThread.status.not_in(OPEN_THREADS))
+def recent(db: Session, limit: int = 20, sources: tuple[str, ...] = KINDS) -> list[SupportThread]:
+    return list(db.scalars(select(SupportThread).where(SupportThread.channel == "ebay", SupportThread.source.in_(sources),
+                                                       SupportThread.status.not_in(OPEN_THREADS))
                            .order_by(SupportThread.updated_at.desc(), SupportThread.id.desc()).limit(limit)))
 
 

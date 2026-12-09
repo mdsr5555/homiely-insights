@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **eBay messages in Support** (step 3b; migration 0087): **Customer messages** and **eBay
+  notifications** fill from eBay's Message API, read-only, every check (Check now; every 2 hours on
+  production). Chat style: the buyer on the left, us on the right, attachments as links. A buyer's
+  new message needs an answer and gets a suggestion; our reply last waits for the buyer; eBay
+  notices need a look while unread. Needs eBay's `commerce.message` permission: **reconnect eBay**
+  (Connected accounts → eBay) once on each copy. Buyer data (messages, the buyer's eBay name) is
+  kept 90 days at most and forgotten when eBay's account deletion notification names the buyer; a
+  copy of production for dev leaves it out. The eBay keyset was switched to account deletion
+  notifications on 9 December 2026.
 - **Connected accounts → eBay → eBay syncs**: every eBay call in one table (last run, how long it
   took, result, rows, last success), with Support's message reading shown as not switched on yet.
 - **eBay customer support, message style**: full width; the tabs are kinds of conversation

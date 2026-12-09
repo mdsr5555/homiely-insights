@@ -7,7 +7,8 @@ is ever sent anywhere from here.
   what this month's calls cost (support_ai_calls); over the cap, no call.
 - The key is never logged or shown; with no key there are no suggestions and nothing else breaks.
 - Only references and facts go to Claude (order, item, SKU, tracking, eBay's status): never the
-  buyer's name, username or address.
+  buyer's name, username or address. For a message conversation, the messages' text too (each
+  marked "buyer" or "us"), never who sent them.
 """
 import datetime as dt
 import json
@@ -35,7 +36,10 @@ PRICES = {
 }
 FALLBACK_PRICE = PRICES["claude-opus-5-5"]  # an unknown model is costed as the dearest
 CaseType = Literal["inr_delivered", "inr_in_transit", "inr_stuck", "inr_unknown", "wrong_item",
-                   "delivered_wrong_address", "feedback_quality", "tracking_request", "other"]
+                   "delivered_wrong_address", "feedback_quality", "tracking_request", "pre_sale_question",
+                   "return_or_cancel", "other"]
+MAX_MESSAGES = 15  # the latest messages of a conversation sent to Claude
+MAX_MESSAGE_CHARS = 2000
 Action = Literal["reply", "check_tracking", "start_claim", "offer_replacement", "no_action", "needs_human"]
 
 
@@ -99,6 +103,17 @@ def playbook() -> str:
 def facts(thread: SupportThread, today: dt.date) -> dict:
     """What Claude is told about a case: references and facts, never the buyer."""
     days = lambda when: (today - (when.date() if isinstance(when, dt.datetime) else when)).days if when else None  # noqa: E731
+    if thread.source == "message":
+        return {
+            "channel": thread.channel,
+            "kind": "eBay message conversation",
+            "subject": thread.title,
+            "item_id": thread.item_ref,
+            "sku": thread.sku,
+            "messages": [{"from": "us" if m.from_us else "buyer", "days_ago": days(m.sent_at),
+                          "text": (m.body or "")[:MAX_MESSAGE_CHARS]} for m in thread.messages[-MAX_MESSAGES:]],
+            "order_and_tracking": "not linked to this conversation: the owner looks them up if needed",
+        }
     return {
         "channel": thread.channel,
         "kind": "item not received inquiry" if thread.source == "inquiry" else "case escalated to eBay",
