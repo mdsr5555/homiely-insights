@@ -122,3 +122,13 @@ health_check() {
 	done
 	return 1
 }
+
+# A release that changes the database: its "before" checks (the runbook's step just before the
+# production deploy) are in DIR, not empty, and made in the last 3 hours.
+before_checks_ready() {
+	local dir=$1 f
+	for f in prod-before.json prod-tables-before.txt; do
+		[[ -s $dir/$f ]] || return 1
+		(( $(date +%s) - $(stat -c %Y "$dir/$f") < 3 * 3600 )) || return 1
+	done
+}

@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Connect Claude · Homiely Insights{% endblock %}
+{% block content %}
+<div class="max-w-lg mx-auto mt-8 rounded-xl border border-slate-200 bg-white p-6" data-connector-approve>
+  {% if expired %}
+  <h1 class="text-xl font-semibold mb-2">This sign-in has expired</h1>
+  <p class="text-slate-600" data-connector-expired>Please start again from Claude (Connectors → Homiely Carrier claims → Connect).</p>
+  {% else %}
+  <h1 class="text-xl font-semibold mb-2">Connect {{ app_name }} to Carrier claims?</h1>
+  <p class="text-slate-600 mb-3">{{ app_name }} will be able to:</p>
+  <ul class="list-disc pl-5 text-sm text-slate-700 mb-3 space-y-1">
+    <li>list and read carrier claims and their history;</li>
+    <li>add claims, add status updates and notes, and correct a claim's details.</li>
+  </ul>
+  <p class="text-sm text-slate-600 mb-5">It can't delete claims or see anything else in Homiely Insights. Its changes show in each claim's history as "Claude connector". You can revoke it any time in Settings → Claude connector.</p>
+  <form method="post" action="/support/connector/approve" class="flex gap-3">
+    <input type="hidden" name="request_id" value="{{ request_id }}">
+    <button name="action" value="approve" class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2 hover:bg-emerald-700" data-connector-allow>Allow</button>
+    <button name="action" value="deny" class="rounded-lg border border-slate-300 px-5 py-2 hover:bg-slate-50" data-connector-deny>Deny</button>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

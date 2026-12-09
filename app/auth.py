@@ -139,9 +139,13 @@ def login(
             {"error": "Email or password is incorrect.", "email": email},
             status_code=400,
         )
+    after = request.session.get("after_login") or ""
     request.session.clear()
     request.session["user_id"] = user.id
     request.session["sv"] = user.session_version
+    # The Claude connector's approval page sends people here first, then back to it.
+    if after.startswith("/support/connector/approve?"):
+        return RedirectResponse(after, status_code=303)
     return RedirectResponse("/", status_code=303)
 
 

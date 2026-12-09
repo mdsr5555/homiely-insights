@@ -14,11 +14,14 @@
   Returned units aren't resold, so a return never reduces COGS; only the refund shows.
   Storage = Amazon's storage fees plus, for Amazon UK, the storage costs entered by hand below (each month's amount spread over its days).
   Net profit = revenue − fees − refunds − ads − storage − COGS. ROI = net profit ÷ (COGS + ad spend).
-  "Including VAT" shows the money as it flows; "Excluding VAT" takes the VAT out where there is some, by each marketplace's own rules (the Breakdown says how, for each kind of money; Help &amp; Guide → "VAT in Amazon Profit &amp; Loss").
+  Every figure is excluding VAT, because VAT is neither profit nor cost for a VAT-registered business: the VAT buyers pay is paid over to HMRC, and the VAT Amazon and suppliers charge is reclaimed.
+  Where Amazon charges VAT: 20% UK VAT on every fee (referral, FBA, storage, subscription and the rest), for both accounts; on Amazon UK ads (Amazon France ads are reverse-charged); refunds carry the VAT of the sale, which Amazon takes back; product costs leave out the import VAT, which is reclaimed. Amazon France sales: Amazon collects the French VAT itself.
+  Only the payouts reconciliation at the bottom is including VAT, because Amazon's payout is. Each ⓘ and each Breakdown line says how its VAT is treated (Help &amp; Guide → "VAT in Amazon Profit &amp; Loss").
   Account-level costs (subscription, storage without SKU detail, storage entered by hand, other costs not tied to a SKU) are one line, never shared out across SKUs. Ads Amazon charges for the whole account are shared over the SKUs by revenue (estimated) until Amazon Ads is connected.
   The comparison is always the same number of days, immediately before the period.</span>{% endif %}{% if tab == 'advertising' %}<span class="block mt-2" data-ads-how>Which figures include VAT (each card's ⓘ says too), the same as Seller Central:
   <span class="block">• Excluding VAT: spend and CPC. Amazon reports ad spend without VAT and invoices the VAT on it separately (reclaimed in the VAT return).</span>
-  <span class="block">• Including VAT: ad sales (the price the customer paid) and the sales TACoS is measured against.</span>
+  <span class="block">• Including VAT: ad sales (the price the customer paid), as Seller Central reports them.</span>
+  <span class="block">• TACoS: spend ÷ all sales, both excluding VAT, the same as Profit &amp; Loss.</span>
   <span class="block">• ACoS (spend ÷ ad sales) and ROAS (ad sales ÷ spend) mix the two, exactly as Seller Central works them out, so they match it for the same dates.</span>
   <span class="block">• Orders, units, impressions, clicks, CTR and conversion are counts: no VAT.</span></span>{% endif %}</span>{% endcall %}
 </div>
@@ -35,24 +38,23 @@
 {% else %}
 {% set input = "block w-full min-w-0 h-10 rounded-lg border border-slate-300 bg-white px-3 text-base sm:text-sm" %}
 {% set label = "block text-xs font-medium text-slate-600 mb-1" %}
-{% set mode = v.vat %}
+{% set mode = 'excl' %}{# Profit & Loss is always excluding VAT; the payouts reconciliation, including #}
 {% set ti, te = both.incl.total, both.excl.total %}
 {% set cost_editor = can(me, 'product_costs.edit') %}
 
-{# A value in both VAT modes: shown in the current one, swapped instantly by the VAT switch. #}
+{# A value: shown excluding VAT (the including-VAT one stays in data-i, unused on the page). #}
 {% macro fmt(value, kind) -%}
 {%- if kind == 'count' -%}{{ value|num }}{%- elif kind == 'pct' -%}{{ pct(value) }}{%- else -%}{{ gbp(value) }}{%- endif -%}
 {%- endmacro %}
 {% macro dual(i, e, kind='money') -%}
 {%- set a, b = fmt(i, kind), fmt(e, kind) -%}
-{%- if a == b -%}{{ a }}{%- else -%}<span data-i="{{ a }}" data-e="{{ b }}">{{ a if v.vat == 'incl' else b }}</span>{%- endif -%}
+{%- if a == b -%}{{ a }}{%- else -%}<span data-i="{{ a }}" data-e="{{ b }}">{{ b }}</span>{%- endif -%}
 {%- endmacro %}
 
-{# ---------------- Filters and the VAT switch, on one line (all in the address, so a view can be bookmarked) ---------------- #}
+{# ---------------- Filters, on one line (all in the address, so a view can be bookmarked) ---------------- #}
 {# Phones: two filters a row; wider screens: all on one line. #}
 {% set field = "block min-w-0 w-[calc(50%-0.25rem)] sm:w-auto" %}
 <form method="get" class="rounded-xl bg-white border border-slate-200 p-3 flex flex-wrap items-end gap-x-2 gap-y-3 mb-2" data-pnl-filters>
-  <input type="hidden" name="vat" value="{{ mode }}" data-vat-field>
   <label class="{{ field }} sm:w-40"><span class="{{ label }}">Account</span>
     <select name="marketplace" class="{{ input }}">
       {% for value, text in accounts.items() %}<option value="{{ value }}" {{ 'selected' if value == v.marketplace }}>{{ text }}</option>{% endfor %}
@@ -93,15 +95,7 @@
       <option value="on" {{ 'selected' if v.compare == 'on' }}>On</option>
       <option value="off" {{ 'selected' if v.compare == 'off' }}>Off</option>
     </select></label>
-  {# VAT: switches every figure on the page at once, without reloading (not sent with the form: the hidden field is) #}
-  <div class="min-w-0" data-pnl data-mode="{{ mode }}"><span class="{{ label }}">VAT</span>
-  <fieldset class="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 text-sm" data-vat-toggle>
-    <legend class="sr-only">VAT</legend>
-    {% for value, text, short in [('incl', 'Including VAT', 'Incl. VAT'), ('excl', 'Excluding VAT', 'Excl. VAT')] %}
-    <label class="cursor-pointer"><input type="radio" name="vat-mode" form="pnl-vat-switch" value="{{ value }}" class="peer sr-only" {{ 'checked' if mode == value }}>
-      <span class="inline-flex items-center h-[2.125rem] px-2.5 sm:px-3 rounded-md whitespace-nowrap text-slate-600 peer-checked:bg-emerald-600 peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-emerald-500"><span class="sm:hidden" aria-hidden="true">{{ short }}</span><span class="hidden sm:inline">{{ text }}</span></span></label>
-    {% endfor %}
-  </fieldset></div>
+  <p class="min-w-0 self-center text-xs text-slate-500" data-excl-vat>All figures excluding VAT</p>
   <div class="flex gap-2 ml-auto sm:ml-0">
     <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 sm:px-5 h-10 hover:bg-emerald-700">Apply</button>
     <a href="/reports/amazon/profit-loss" class="inline-flex items-center h-10 rounded-lg border border-slate-300 px-3 sm:px-4 text-sm hover:bg-slate-50">Reset</a>
@@ -135,12 +129,11 @@
 </div>
 {% endif %}
 
-{# ---------------- KPI cards (both VAT modes; the switch shows one) ---------------- #}
-{% for m in ('incl', 'excl') %}
-<section class="grid grid-cols-3 sm:grid-cols-5 2xl:grid-cols-10 gap-1.5 sm:gap-2 mb-4" data-kpis data-only="{{ m }}" {{ 'hidden' if m != mode }}>
-  {% for k in kpis[m] %}
+{# ---------------- KPI cards (excluding VAT) ---------------- #}
+<section class="grid grid-cols-3 sm:grid-cols-5 2xl:grid-cols-10 gap-1.5 sm:gap-2 mb-4" data-kpis>
+  {% for k in kpis.excl %}
   <div class="rounded-xl bg-white border border-slate-200 px-2 sm:px-3 py-2 min-w-0" data-kpi="{{ k.label }}">
-    <p class="flex items-center justify-between gap-1 text-xs text-slate-500 whitespace-nowrap">{{ k.label }}{% call info("About " ~ k.label, "right" if loop.index % 2 == 0 else "left") %}{{ kpi_info[k.label] }}{% endcall %}</p>
+    <p class="flex items-center justify-between gap-1 text-xs text-slate-500 whitespace-nowrap">{{ k.label }}{% call info("About " ~ k.label, "right" if loop.index % 2 == 0 else "left") %}{{ kpi_info[k.label] }}{% if k.label == 'Revenue' %}<span class="block mt-1" data-revenue-incl>Including VAT (what buyers paid): {{ gbp(ti.revenue) }}.</span>{% endif %}{% endcall %}</p>
     <p class="text-base sm:text-lg font-semibold tabular-nums leading-tight mt-0.5 truncate {{ 'text-red-700' if k.value is not none and k.value < 0 and k.label in ('Net profit', 'Margin %', 'ROI %') }}">
       {% if k.kind == 'money' %}{{ gbp(k.value) }}{% elif k.kind == 'percent' %}{{ pct(k.value) }}{% else %}{{ k.value|num }}{% endif %}</p>
     {% if comparison %}<p class="leading-tight" title="Against the previous {{ compare_days }} days">{{ delta(k.change, k.kind, k.label not in ('Amazon fees', 'Ad spend', 'Refunds', 'COGS', 'TACoS %')) }}</p>{% endif %}
@@ -148,7 +141,6 @@
   </div>
   {% endfor %}
 </section>
-{% endfor %}
 
 {# ---------------- The table: fits the screen, scrolls inside its box ---------------- #}
 {% set columns = [('group', 'Group', 'text'), ('units', 'Units', 'count'), ('revenue', 'Revenue', 'money'), ('referral', 'Referral', 'money'), ('fba', 'FBA', 'money'), ('storage', 'Storage', 'money'), ('other', 'Other fees', 'money'), ('refunds', 'Refunds', 'money'), ('ads', 'Ads', 'money'), ('tacos', 'TACoS', 'pct'), ('unit_cost', 'Unit cost', 'money'), ('cogs', 'COGS', 'money'), ('net', 'Net profit', 'money'), ('margin', 'Margin', 'pct'), ('roi', 'ROI', 'pct'), ('per_unit', 'Per unit', 'money')] %}
@@ -186,7 +178,7 @@
           <button type="button" data-sort="label" class="hover:text-slate-900 whitespace-nowrap">Product <span aria-hidden="true" data-sort-mark></span></button>{% call info("About Product", "left") %}{{ column_info.label }}{% endcall %}</span></th>
         {% for key, text, kind in columns %}
         <th class="px-2 py-2 font-medium whitespace-nowrap {{ 'text-left' if kind == 'text' else 'text-right' }}" data-column="{{ key }}"><span class="inline-flex items-center gap-0.5">
-          {% if key in sortable %}<button type="button" data-sort="{{ key }}" class="hover:text-slate-900 whitespace-nowrap">{{ text }} <span aria-hidden="true" data-sort-mark></span></button>{% else %}{{ text }}{% endif %}{% call info("About " ~ text, "left" if loop.index < 4 else "right") %}{{ column_info[key] }}{% endcall %}</span></th>
+          {% if key in sortable %}<button type="button" data-sort="{{ key }}" class="hover:text-slate-900 whitespace-nowrap">{{ text }} <span aria-hidden="true" data-sort-mark></span></button>{% else %}{{ text }}{% endif %}{% call info("About " ~ text, "left" if loop.index < 4 else "right") %}{{ column_info[key] }}{% if key == 'revenue' %}<span class="block mt-1">Including VAT (what buyers paid), all products: {{ gbp(ti.revenue) }}.</span>{% endif %}{% endcall %}</span></th>
         {% endfor %}
       </tr></thead>
       <tbody class="divide-y divide-slate-100" data-rows>
@@ -287,9 +279,9 @@
   {# ---------------- Breakdown, with how VAT is treated for each kind of money ---------------- #}
   {% set note_kind = {'sales': 'revenue', 'shipping': 'revenue', 'gift_wrap': 'revenue', 'promotion': 'revenue', 'refund': 'refunds', 'advertising': 'ads', 'reimbursement': 'reimbursement', 'tax': 'tax'} %}
   <div class="rounded-xl bg-white border border-slate-200 p-4 min-w-0">
-    <h2 class="flex items-center justify-between gap-2 text-sm font-semibold mb-2"><span>Breakdown by type <span class="font-normal text-slate-500" data-breakdown-period>· {{ v.start }} to {{ v.end }}</span></span>{% call info("About VAT in the breakdown") %}Each line says how its VAT is treated in this account ({{ accounts[v.marketplace] }}). Including VAT: the money as it flows. Excluding VAT: without the VAT that is reclaimed or paid over.{% endcall %}</h2>
-    {% for m in ('incl', 'excl') %}{% set b = both[m] %}
-    <table class="w-full max-w-4xl text-sm tabular-nums" data-fee-breakdown data-only="{{ m }}" {{ 'hidden' if m != mode }}>
+    <h2 class="flex items-center justify-between gap-2 text-sm font-semibold mb-2"><span>Breakdown by type <span class="font-normal text-slate-500" data-breakdown-period>· {{ v.start }} to {{ v.end }}</span></span>{% call info("About VAT in the breakdown") %}Excluding VAT, like the rest of Profit &amp; Loss: without the VAT that is reclaimed or paid over. Open a line to see how its VAT is treated in this account ({{ accounts[v.marketplace] }}); the VAT lines themselves (Tax) are shown grey and aren't in profit. The payouts reconciliation below shows the same money including VAT.{% endcall %}</h2>
+    {% set b = both.excl %}
+    <table class="w-full max-w-4xl text-sm tabular-nums" data-fee-breakdown>
       <tbody class="divide-y divide-slate-100">
         {% for category, text, amount in b.breakdown %}{% set kind = note_kind.get(category, 'fees') %}
         <tr class="{{ 'text-slate-400' if category == 'tax' }}">
@@ -303,7 +295,6 @@
         {% else %}<tr><td class="py-3 text-slate-500">No money lines in this period.</td></tr>{% endfor %}
       </tbody>
     </table>
-    {% endfor %}
   </div>
 </section>
 
@@ -325,7 +316,7 @@
 
 {# ---------------- Amazon payouts: by payout period, its own section at the bottom ---------------- #}
 <section id="settlement" class="rounded-xl bg-white border border-slate-200 p-4 mb-4 min-w-0 scroll-mt-20" data-reconciliation>
-    <h2 class="flex items-center justify-between gap-2 font-semibold">Amazon payouts reconciliation{% call info("About the reconciliation") %}For each settlement period: Amazon's payout against every money line we hold for the same dates and currency (including VAT and taxes) plus reserve movements.{% endcall %}</h2>
+    <h2 class="flex items-center justify-between gap-2 font-semibold">Amazon payouts reconciliation{% call info("About the reconciliation") %}Including VAT, unlike the rest of Profit &amp; Loss: Amazon pays out the money as it flows, with the VAT buyers paid and the VAT on its fees and ads in it, so only including VAT can match the payout. For each settlement period: Amazon's payout against every money line we hold for the same dates and currency (VAT and taxes included) plus reserve movements.{% endcall %}</h2>
     <p class="text-xs text-slate-500 mb-3" data-payout-note>By payout period, not the period above: the payouts that overlap {{ v.start }} to {{ v.end }}, each for its own dates, so these totals don't add up to the figures above.</p>
     <div class="overflow-x-auto">
     <table class="w-full text-sm tabular-nums">
@@ -369,7 +360,7 @@
     </div>
     {% if settlement_choices or current_period %}
     <div class="mt-4" data-settlement-modes>
-      <h3 class="flex items-center justify-between gap-2 text-sm font-semibold mb-2">One payout, {{ 'including' if mode == 'incl' else 'excluding' }} VAT{% call info("About one payout") %}Choose a settlement (Amazon pays out every 14 days or so), or the current period Amazon hasn't paid yet: our money lines for its dates, as each VAT mode shows them. Excluding VAT shows the VAT as its own lines, so both add up to the same payout. A difference is usually timing (orders Amazon settles in another period). Settlements are listed for the last 90 days of syncs.{% endcall %}</h3>
+      <h3 class="flex items-center justify-between gap-2 text-sm font-semibold mb-2">One payout, including VAT{% call info("About one payout") %}Choose a settlement (Amazon pays out every 14 days or so), or the current period Amazon hasn't paid yet: our money lines for its dates, including VAT, because that is what Amazon pays out (the figures above are excluding VAT). A difference is usually timing (orders Amazon settles in another period). Settlements are listed for the last 90 days of syncs.{% endcall %}</h3>
       <label class="block mb-2"><span class="sr-only">Settlement</span>
         <select class="block w-full h-10 rounded-lg border border-slate-300 bg-white px-2 text-base sm:text-sm" data-settlement-select>
           {% if current_period %}<option value="current" {{ 'selected' if settlement_asked == 'current' }}>Current period, not paid out yet: from {{ current_period[0]|localtime }}</option>{% endif %}
@@ -377,8 +368,8 @@
         </select></label>
       {% if settlement_modes %}
       {% if not settlement_modes.incl.money_lines %}<p class="mb-2 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900" data-no-money-lines>We hold no Amazon money lines for these dates yet, so ours shows 0.00. They come from the Amazon finances sync{% if not syncs_scheduled %} (on this copy: Connected accounts → Amazon → Amazon finances){% endif %}.</p>{% endif %}
-      {% for m in ('incl', 'excl') %}{% set c = settlement_modes[m] %}
-      <table class="w-full text-sm tabular-nums" data-only="{{ m }}" data-settlement-mode="{{ m }}" {{ 'hidden' if m != mode }}>
+      {% set c = settlement_modes.incl %}
+      <table class="w-full text-sm tabular-nums" data-settlement-mode="incl">
         <tbody class="divide-y divide-slate-100">
           {% for text, amount in c.lines %}<tr><td class="py-1">{{ text }}</td><td class="py-1 text-right whitespace-nowrap">{{ '{:,.2f}'.format(amount) }}</td></tr>{% endfor %}
           <tr class="font-medium"><td class="py-1">Our total</td><td class="py-1 text-right">{{ '{:,.2f}'.format(c.total) }}</td></tr>
@@ -390,7 +381,6 @@
           {% endif %}
         </tbody>
       </table>
-      {% endfor %}
       {% endif %}
     </div>
     {% endif %}
@@ -402,7 +392,7 @@
   const symbol = {{ currency_symbol|tojson }};
   const pageSize = {{ page_size }};
   const periodStart = {{ v.start|tojson }};
-  let mode = {{ mode|tojson }};
+  const mode = 'excl';  // Profit & Loss is always excluding VAT
 
   // Custom dates only for "Custom".
   form.querySelector('[data-period]').addEventListener('change', (e) => {
@@ -420,7 +410,7 @@
     picker.querySelectorAll('li[data-search]').forEach(li => { li.hidden = term && !li.dataset.search.includes(term); });
   });
 
-  // Negative figures in red (in whichever mode is shown).
+  // Negative figures in red.
   const signs = () => document.querySelectorAll('[data-sign]').forEach(td => {
     td.classList.toggle('text-red-700', td.textContent.trim().startsWith('−'));
   });
@@ -499,26 +489,13 @@
     document.querySelector('[data-report-scroll]').scrollTop = 0;
   });
 
-  // ---------------- VAT switch: every figure, the KPIs, breakdown and the address ----------------
+  // The sort, in the address (so a view can be bookmarked).
   function remember() {
     const url = new URL(location.href);
-    url.searchParams.set('vat', mode);
+    url.searchParams.delete('vat');
     url.searchParams.set('sort', sortSelect.value);
     history.replaceState(null, '', url);
-    document.querySelectorAll('[data-export]').forEach(a => { const u = new URL(a.href); u.searchParams.set('vat', mode); a.href = u; });
-    form.querySelector('[data-vat-field]').value = mode;
   }
-  function setMode(next) {
-    mode = next;
-    document.querySelector('[data-pnl]').dataset.mode = mode;
-    document.querySelectorAll('[data-i]').forEach(el => { el.textContent = mode === 'incl' ? el.dataset.i : el.dataset.e; });
-    document.querySelectorAll('[data-only]').forEach(el => { el.hidden = el.dataset.only !== mode; });
-    document.querySelectorAll('[data-cost-mode]').forEach(el => {
-      el.textContent = el.textContent.endsWith('.') ? (mode === 'incl' ? 'incl.' : 'excl.') : (mode === 'incl' ? 'including' : 'excluding');
-    });
-    signs(); render(); remember();
-  }
-  document.querySelectorAll('[data-vat-toggle] input').forEach(r => r.addEventListener('change', () => setMode(r.value)));
 
   // ---------------- One payout: another settlement, or the current period ----------------
   const settlementSelect = document.querySelector('[data-settlement-select]');

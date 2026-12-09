@@ -70,7 +70,9 @@ def read_filters(request: Request) -> tuple[pnl.Filters, dict, list[str]]:
         marketplace=choice("marketplace", tuple(pnl.ACCOUNTS), "UK"),
         skus=tuple(dict.fromkeys(s for s in q.getlist("sku") if s)),
         compare=q.get("compare", "on") != "off",
-        vat=choice("vat", ("incl", "excl"), "incl"),
+        # Profit & Loss is always excluding VAT (VAT is reclaimed or paid over, so it isn't profit);
+        # an old bookmark's vat=incl is ignored. Only the payout reconciliation is including VAT.
+        vat="excl",
     )
     values = {"period": period, "start": dates.fmt(first), "end": dates.fmt(last), "marketplace": filters.marketplace,
               "compare": "on" if filters.compare else "off", "vat": filters.vat, "sku": list(filters.skus)}
@@ -86,28 +88,39 @@ def query_string(values: dict, **changes) -> str:
     return urlencode(pairs)
 
 
-# The ⓘ on each column of the Profit & Loss table, and on each KPI card.
+# The ⓘ on each column of the Profit & Loss table, and on each KPI card. Every figure is
+# excluding VAT, so each one says how its VAT is treated.
+VAT_FEES = ("Amazon charges 20% UK VAT on every fee, for both accounts (since August 2024 it invoices Amazon France's "
+            "fees from its UK branch too). Amazon posts the fees including it; you reclaim it in the VAT return, so it's "
+            "taken out here (÷ 1.2).")
 COLUMN_INFO = {
     "label": "The master product (or an Amazon SKU not linked to one), with its picture and name. Open it for its own page.",
     "group": "The master product's product group (Products → Master products).",
     "units": "Units sold in the period (estimated ones included, marked est.); refunded units aren't taken off.",
-    "revenue": "Product price + shipping + gift wrap − promotions. Amazon posts them without VAT and the VAT as its own line: "
-               "including VAT adds that line back (what buyers paid); excluding VAT leaves it out. Amazon France: the VAT is "
-               "withheld by Amazon, so the same in both (see the Breakdown).",
-    "referral": "Amazon's referral fees (its commission on each sale), net of the part it gives back on refunds.",
-    "fba": "Fulfilment by Amazon fees: picking, packing and delivering each order.",
-    "storage": "Amazon's monthly and aged-inventory storage fees for this SKU (storage entered by hand is an account-level cost).",
-    "other": "Every other Amazon fee for this SKU (closing, digital services, refund administration, inbound placement, "
-             "removal…), less reimbursements for lost or damaged stock.",
-    "refunds": "Money returned to buyers (net of the fees Amazon gives back, which are under the fees).",
-    "ads": "Sponsored Products spend for this SKU (Sponsored Brands and Display aren't for one SKU: they're in "
-           "Account-level costs). Until Amazon Ads is connected, the account's ad charges are shared over the SKUs by "
-           "their revenue (estimated); once connected, each SKU's own spend.",
-    "unit_cost": "The product cost per unit used for this period's sales (an average when it changed). Click to see the last "
-                 "5 landed costs and choose one, or type one (super admins).",
-    "cogs": "Cost of goods sold: each unit sold × the product cost valid on the sale's day (Products → Product cost: the "
-            "landed cost of stock that had arrived by then; else Missing product costs).",
-    "net": "Net profit: revenue + fees + refunds + ads − COGS (fees, refunds and ads are negative).",
+    "revenue": "Excluding VAT. Product price + shipping + gift wrap − promotions, without the VAT buyers paid: Amazon "
+               "posts the VAT as its own line, and it is paid over to HMRC, so it isn't income. Amazon France: Amazon "
+               "collects and pays the French VAT itself (deemed supplier), so there is none in these figures.",
+    "referral": "Excluding VAT. Amazon's referral fees (its commission on each sale), net of the part it gives back on "
+                "refunds. " + VAT_FEES,
+    "fba": "Excluding VAT. Fulfilment by Amazon fees: picking, packing and delivering each order. " + VAT_FEES,
+    "storage": "Excluding VAT. Amazon's monthly and aged-inventory storage fees for this SKU (storage entered by hand is an "
+               "account-level cost). " + VAT_FEES,
+    "other": "Excluding VAT. Every other Amazon fee for this SKU (closing, digital services, refund administration, inbound "
+             "placement, removal…), less reimbursements for lost or damaged stock (no VAT on reimbursements). " + VAT_FEES,
+    "refunds": "Excluding VAT. Money returned to buyers (net of the fees Amazon gives back, which are under the fees), "
+               "without the VAT on it: Amazon takes that VAT back as its own line, and it comes off the VAT you pay over.",
+    "ads": "Excluding VAT. Sponsored Products spend for this SKU (Sponsored Brands and Display aren't for one SKU: they're in "
+           "Account-level costs). Amazon Ads invoices UK ads at 20% VAT on top, which you reclaim, so it's left out; "
+           "Amazon France ads are reverse-charged. Until Amazon Ads is connected, the account's ad charges are shared over "
+           "the SKUs by their revenue (estimated); once connected, each SKU's own spend.",
+    "unit_cost": "Excluding VAT. The product cost per unit used for this period's sales (an average when it changed). The "
+                 "import VAT paid on stock is reclaimed, so it isn't a cost. Click to see the last 5 landed costs and choose "
+                 "one, or type one (super admins).",
+    "cogs": "Excluding VAT. Cost of goods sold: each unit sold × the product cost valid on the sale's day (Products → Product "
+            "cost: the landed cost of stock that had arrived by then, without the import VAT, which is reclaimed; else "
+            "Missing product costs).",
+    "net": "Net profit, excluding VAT: revenue + fees + refunds + ads − COGS (fees, refunds and ads are negative). VAT isn't "
+           "profit or cost: what buyers pay is paid over, what Amazon and suppliers charge is reclaimed.",
     "margin": "Net profit ÷ revenue.",
     "tacos": "TACoS: this SKU's ad spend ÷ its revenue (all its sales, organic ones too). Lower is better.",
     "roi": "Return on investment: net profit ÷ (COGS + ad spend). \"–\" only when there's no cost at all.",
@@ -115,14 +128,18 @@ COLUMN_INFO = {
 }
 KPI_INFO = {
     "Revenue": COLUMN_INFO["revenue"], "Units sold": COLUMN_INFO["units"],
-    "Amazon fees": "Every Amazon fee (referral, FBA, storage, other, account-level such as the subscription), less "
-                   "reimbursements.",
+    "Amazon fees": "Excluding VAT. Every Amazon fee (referral, FBA, storage, other, account-level such as the "
+                   "subscription), less reimbursements. " + VAT_FEES,
     "Refunds": COLUMN_INFO["refunds"],
-    "Ad spend": "Every ad cost of the account: Sponsored Products, Sponsored Brands and Sponsored Display (with VAT when "
-                "including VAT and VAT was charged). The Breakdown → Advertising shows each.",
-    "TACoS %": "Total advertising cost of sale: ad spend ÷ revenue (all sales, organic ones too). Lower is better. "
-               "ACoS on the Advertising tab counts only the sales Amazon gives to the ads.",
-    "COGS": COLUMN_INFO["cogs"], "Net profit": "Revenue + fees + refunds + ads − COGS, account-level costs included.",
+    "Ad spend": "Excluding VAT. Every ad cost of the account: Sponsored Products, Sponsored Brands and Sponsored Display. "
+                "Amazon Ads invoices UK ads at 20% VAT on top (so the invoice is 1.2 × this), which you reclaim; Amazon "
+                "France ads are reverse-charged. The Breakdown → Advertising shows each.",
+    "TACoS %": "Total advertising cost of sale: ad spend ÷ revenue, both excluding VAT (all sales, organic ones too). Lower "
+               "is better. ACoS on the Advertising tab counts only the sales Amazon gives to the ads, measured as Seller "
+               "Central does (ad sales including VAT).",
+    "COGS": COLUMN_INFO["cogs"],
+    "Net profit": "Excluding VAT: revenue + fees + refunds + ads − COGS, account-level costs included. VAT isn't profit or "
+                  "cost: what buyers pay is paid over, what Amazon and suppliers charge is reclaimed.",
     "Margin %": COLUMN_INFO["margin"], "ROI %": COLUMN_INFO["roi"],
 }
 SORTS = {"revenue-desc": "Revenue, highest first", "revenue-asc": "Revenue, lowest first",
@@ -244,12 +261,12 @@ def advertising(request: Request, db: Session, context: dict):
     from app.services import amazon_ads
     filters, values, errors = read_filters(request)
     summary = amazon_ads.summary(db, filters.marketplace, filters.start, filters.end) if amazon_ads.connected(db) else None
-    # TACoS: ad spend (excluding VAT) ÷ every sale (organic too) from Profit & Loss, including VAT like the
-    # ad sales (as Amazon reports them, the same as Seller Central): the account's
-    # sales for the total, each ad type and campaign; the SKU's own sales for a SKU (rows by Amazon SKU).
+    # TACoS: ad spend ÷ every sale (organic too) from Profit & Loss, both excluding VAT, so it matches
+    # Profit & Loss's TACoS: the account's sales for the total, each ad type and campaign; the SKU's own
+    # sales for a SKU (rows by Amazon SKU).
     revenue = tacos = None
     if summary:
-        report = pnl.cached(db, replace(filters, skus=(), compare=False, group="sku"), detail=False)["incl"]
+        report = pnl.cached(db, replace(filters, skus=(), compare=False, group="sku"), detail=False)["excl"]
         revenue = report.total.revenue
         by_sku = {r.label: r.revenue for r in report.rows}
         for m in (summary.total, *summary.by_product, *summary.by_campaign):
@@ -408,7 +425,7 @@ def export(kind: str, request: Request, db: Session = Depends(get_db)):
         writer = csv.writer(out)
         writer.writerow([f"Amazon Profit & Loss, {dates.fmt(filters.start)} to {dates.fmt(filters.end)}, "
                          f"{pnl.ACCOUNTS[filters.marketplace]}, {filters.currency}, "
-                         f"{'excluding' if filters.vat == 'excl' else 'including'} VAT (revenue and fees)"])
+                         "excluding VAT (every figure; VAT is reclaimed or paid over)"])
         writer.writerow(header)
         for line in export_rows(report):
             writer.writerow(["" if v is None else v for v in line])
@@ -420,7 +437,8 @@ def export(kind: str, request: Request, db: Session = Depends(get_db)):
     book = Workbook()
     sheet = book.active
     sheet.title = "P&L by SKU"
-    sheet.append([f"Amazon Profit & Loss, {pnl.ACCOUNTS[filters.marketplace]}, {dates.fmt(filters.start)} to {dates.fmt(filters.end)} ({filters.currency})"])
+    sheet.append([f"Amazon Profit & Loss, {pnl.ACCOUNTS[filters.marketplace]}, {dates.fmt(filters.start)} to {dates.fmt(filters.end)} "
+                  f"({filters.currency}), excluding VAT (every figure; VAT is reclaimed or paid over)"])
     sheet.append(header)
     for cell in sheet[2]:
         cell.font = Font(bold=True)

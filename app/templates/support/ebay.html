@@ -8,11 +8,11 @@
 {% block content %}
 <div class="flex items-start gap-3 mb-3" data-ebay-support>
   <div class="min-w-0 flex-1">
-    <h1 class="text-xl sm:text-2xl font-semibold">eBay <span class="hidden sm:inline">customer </span>support <span class="align-middle ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">Level 0</span></h1>
+    <h1 class="text-xl sm:text-2xl font-semibold">eBay <span class="hidden sm:inline">customer </span>support {% if send_writes %}<span class="align-middle ml-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-800 ring-1 ring-emerald-200" data-sending-on>Sending on</span>{% else %}<span class="align-middle ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600" data-sending-off>Suggest only</span>{% endif %}</h1>
     <p class="text-xs text-slate-500 mt-1" data-last-check>
-      <span class="hidden sm:inline">The assistant suggests, people decide. Nothing is ever sent to a buyer from here.</span>
+      <span class="hidden sm:inline">{% if send_writes %}The assistant suggests; a reply goes to a buyer only at the level the owner set for its kind (Settings → Support autonomy).{% else %}The assistant suggests, people decide. Sending is off on this server: nothing is ever sent to a buyer from here.{% endif %}</span>
       {% if last_check %}Last checked {{ last_check.started_at|localtime }}{% if last_check.status == 'failed' %} <span class="text-amber-700">(failed)</span>{% endif %}.{% else %}Not checked yet.{% endif %} <span data-check-schedule>{{ check_schedule }}.</span>
-      {% if ai_ready %}<span class="hidden sm:inline">{{ ai_model }}:</span> AI <span class="tabular-nums" data-ai-spent>${{ '%.2f'|format(ai_spent) }}</span> of ${{ '%.2f'|format(ai_budget) }} this month ({{ ai_calls }} call{{ '' if ai_calls == 1 else 's' }}).{% else %}<span class="text-amber-700" data-ai-off>No Anthropic API key on this server: cases are listed without suggestions.</span>{% endif %}
+      {% if ai_ready %}<span class="hidden sm:inline">{{ ai_model }}:</span> AI <span class="tabular-nums" data-ai-spent>${{ '%.2f'|format(ai_spent) }}</span> of ${{ '%.2f'|format(ai_budget) }} this month ({{ ai_calls }} call{{ '' if ai_calls == 1 else 's' }}).{% if ai_refused %} <span class="block text-red-700 font-medium" data-ai-key-refused>The Anthropic key was refused at the last check: suggestions are paused. Replace ANTHROPIC_API_KEY in the server's settings (the next check tries once more).</span>{% endif %}{% else %}<span class="text-amber-700" data-ai-off>No Anthropic API key on this server: cases are listed without suggestions.</span>{% endif %}
     </p>
   </div>
   {% if can(me, 'support.review') %}
@@ -153,15 +153,25 @@
         <p class="text-[11px] text-amber-800">{{ r.at|localtime }} · {{ (r.user.name or r.user.email) if r.user else 'Automatic' }} · only our team sees this</p>
         <p class="text-slate-800">{{ decisions[r.decision] }}{% if r.note %}: {{ r.note }}{% endif %}</p></li>
       {% endfor %}
+      {% for sd in t.sends|reverse if sd.outcome == 'sent' %}
+      <li class="self-end bg-emerald-600 text-white rounded-tr-sm max-w-[85%] rounded-2xl px-3 py-2" data-sent-reply>
+        <p class="text-[11px] text-emerald-50">Homiely · {{ sd.at|localtime }} · {{ send_modes[sd.mode] }}</p>
+        <p class="whitespace-pre-line break-words">{{ sd.body }}</p></li>
+      {% endfor %}
       <li class="self-center max-w-[90%] text-center text-xs text-slate-500 rounded-full bg-slate-100 px-3 py-1" data-event="status">Now · eBay: {{ (t.ebay_status or 'unknown')|replace('_', ' ')|lower }}{% if t.status == 'with_buyer' %} · <span data-with-buyer>nothing to do until the buyer answers</span>{% endif %}</li>
       {% endif %}
     </ol>
     {% if t.source != 'notice' %}
+    {% set can_send = sendable and can(me, 'support.send') %}
     <footer class="border-t border-slate-200 p-3" data-composer>
+    <form method="post" action="/support/ebay/threads/{{ t.id }}/send" data-send-form
+      onsubmit="const b = this.querySelector('[data-send]'); if (b.dataset.sending) return false; b.dataset.sending = 1; b.textContent = 'Sending…'; return true;">
       <label class="sr-only" for="reply">Reply</label>
-      <label for="reply" class="flex items-center gap-1 text-xs text-slate-500 mb-1">Suggested reply{% call info("About the suggested reply", "right") %}The assistant's reply for this conversation. Edit it here if you like, press Copy suggested reply, then paste it into eBay {{ 'Messages' if t.source == 'message' else 'on the case' }} and send it there. Nothing is sent from this app.{% endcall %}</label>
-      <textarea id="reply" rows="4" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="{{ 'No reply suggested: nothing is needed. You can still write one here.' if p else 'No suggestion yet. You can write a reply here to copy.' }}" data-draft
-        oninput="const b = document.querySelector('[data-copy-draft]'); b.disabled = !this.value.trim(); b.textContent = 'Copy suggested reply';">{{ p.reply if p and p.draft_reply else '' }}</textarea>
+      <label for="reply" class="flex items-center gap-1 text-xs text-slate-500 mb-1">Suggested reply{% call info("About the suggested reply", "right") %}The assistant's reply for this conversation. Edit it here if you like. {% if sendable %}If its case type is at Level 1 or 2 (Settings → Support autonomy, the owner's choice), Approve and send sends it to the buyer on eBay {{ 'in Messages' if t.source == 'message' else 'on the inquiry' }}; otherwise press Copy suggested reply and paste it into eBay.{% elif t.source == 'case' %}eBay has no way for apps to reply on a case escalated to eBay: press Copy suggested reply and paste it on eBay's case page.{% endif %}{% endcall %}</label>
+      <textarea id="reply" name="reply" rows="4" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="{{ 'No reply suggested: nothing is needed. You can still write one here.' if p else 'No suggestion yet. You can write a reply here to copy.' }}" data-draft
+        oninput="const b = document.querySelector('[data-copy-draft]'); b.disabled = !this.value.trim(); b.textContent = 'Copy suggested reply'; const n = document.querySelector('[data-edit-note]'); if (n) n.hidden = this.value === this.defaultValue;">{{ p.reply if p and p.draft_reply else '' }}</textarea>
+      {% if can_send %}<label class="block mt-1" data-edit-note hidden><span class="text-xs text-slate-500">You changed the reply: why, in one line (needed to send; it's how the playbook gets better)</span>
+        <input name="note" maxlength="2000" class="mt-1 w-full rounded-lg border border-slate-300 px-3 h-9 text-sm"></label>{% endif %}
       <div class="mt-2 flex flex-wrap items-center gap-2">
         <button type="button" class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-9 text-sm hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-500" data-copy-draft
           {{ 'disabled' if not (p and p.draft_reply) }} title="Copies the text above, to paste into eBay"
@@ -169,8 +179,15 @@
         {% if ou %}<a href="{{ ou }}" target="_blank" rel="noopener" class="rounded-lg border border-slate-300 px-4 h-9 text-sm inline-flex items-center hover:bg-slate-50" data-open-ebay>Open on eBay</a>
         {% elif t.source == 'message' %}<a href="https://www.ebay.co.uk/cnt/ViewMessage?group_type=CORE" target="_blank" rel="noopener" class="rounded-lg border border-slate-300 px-4 h-9 text-sm inline-flex items-center hover:bg-slate-50" data-open-ebay>Open eBay messages</a>
         {% if t.buyer %}{% call info("Finding this conversation on eBay", "left") %}eBay's Messages page has no link to one conversation (its address stays the same), so it opens the inbox: a new message is usually at the top. If not, press the copy button next to the buyer's name at the top and paste it in eBay's "Search all member messages" box.{% endcall %}{% endif %}{% endif %}
-        <span class="text-xs text-slate-500">Level 0: paste it {{ 'in eBay Messages' if t.source == 'message' else 'on the case in eBay' }}. Nothing is sent from here.</span>
+        {% if can_send %}
+        {% if send_refusal %}<button type="button" disabled class="rounded-lg bg-slate-200 text-slate-500 font-medium px-4 h-9 text-sm" data-send-disabled>Approve and send</button>
+        <span class="text-xs text-slate-500" data-send-refusal>{{ send_refusal }}</span>
+        {% else %}<button class="rounded-lg bg-emerald-700 text-white font-medium px-4 h-9 text-sm hover:bg-emerald-800" data-send
+          title="Sends the text above to the buyer on eBay, now">Approve and send</button>
+        <span class="text-xs text-slate-500" data-send-level>{{ level_names[send_level] }}: sends {{ 'in eBay Messages' if t.source == 'message' else 'on the inquiry' }}, as written above.</span>{% endif %}
+        {% else %}<span class="text-xs text-slate-500">{{ "Paste it on the case in eBay: apps can't reply on an escalated case." if t.source == 'case' else ('Paste it in eBay Messages.' if t.source == 'message' else 'Paste it on the inquiry in eBay.') }}{% if sendable and not can(me, 'support.send') %} Only the owner can send from here.{% endif %}</span>{% endif %}
       </div>
+    </form>
     </footer>
     {% endif %}
     {% else %}
@@ -204,32 +221,23 @@
       </form>
       {% endif %}
     </section>
-    {% if can(me, 'support.review') and t.status in ('new', 'proposed', 'waiting', 'with_buyer') %}
-    <form method="post" action="/support/ebay/threads/{{ t.id }}/review" class="rounded-xl bg-white border border-slate-200 p-4 text-sm space-y-2" data-review-form>
-      <h3 class="flex items-center gap-1 font-semibold text-slate-900">Decide <span class="font-normal text-xs text-slate-500">(optional)</span>{% call info("About Decide", "left") %}You don't have to decide on every conversation. Use these only when they help: Done files it away; Suggestion is wrong records why, which is how the playbook gets better. A conversation the assistant says needs nothing moves to Done by itself after 7 days without a new message. A new message from the buyer always brings it back. Nothing is sent to the buyer.{% endcall %}</h3>
-      <label class="block"><span class="text-xs text-slate-500">Note for the team (needed for Suggestion is wrong: why)</span>
-        <textarea name="note" rows="2" maxlength="2000" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"></textarea></label>
-      <div class="flex flex-wrap gap-2">
-        <button name="decision" value="done" class="rounded-lg bg-emerald-600 text-white font-medium px-3 h-9 hover:bg-emerald-700" data-mark-done title="Nothing more to do: moves it to Done (it comes back if the buyer writes again)">Done</button>
-        <button name="decision" value="rejected" class="rounded-lg border border-slate-300 px-3 h-9 hover:bg-slate-50" data-reject title="The assistant got it wrong: say why in the note">Suggestion is wrong</button>
-      </div>
-    </form>
-    {% endif %}
     {% endif %}
 
     {% if t and t.source != 'notice' %}
     {# Tracking: the order's parcel, read from eBay (the courier from the tracking number). #}
     {% set tu = tracking_url(t.carrier, t.tracking_number) if t.tracking_number else None %}
     <section class="rounded-xl bg-white border border-slate-200 p-4 text-sm" data-tracking-box>
-      <h3 class="flex items-center gap-1 font-semibold text-slate-900">Tracking{% call info("About tracking", "left") %}The order's parcel as eBay has it: the courier (told from the tracking number), the tracking number and the day it was sent. {% if t.source == 'message' %}For a message, the order is found from the buyer and the listing at each check.{% endif %} The parcel's live scans are on the courier's site: press Track. The assistant uses these in its reply.{% endcall %}</h3>
+      <h3 class="flex items-center gap-1 font-semibold text-slate-900">Tracking{% call info("About tracking", "left") %}The order's parcel as eBay has it: the courier (told from the tracking number), the tracking number, the day it was sent and, for inquiries and cases (and a message about the same order), its tracking status as eBay follows it with the courier, read again at each check. Payment status is the order's own (e.g. paid, refunded). {% if t.source == 'message' %}For a message, the order is found from the buyer and the listing at each check.{% endif %} The parcel's live scans are on the courier's site: press Track. The assistant uses these in its reply.{% endcall %}</h3>
       {% if t.tracking_number %}
       <dl class="mt-2 grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-2 gap-y-1">
         <dt class="text-slate-500">Courier</dt><dd class="font-medium" data-courier>{{ carriers.get(t.carrier, 'Not recognised') if t.carrier else 'Not recognised' }}</dd>
         <dt class="text-slate-500">Tracking no.</dt><dd class="font-mono text-xs break-all">{% if tu %}<a href="{{ tu }}" target="_blank" rel="noopener" class="text-emerald-800 underline">{{ t.tracking_number }}</a>{% else %}{{ t.tracking_number }}{% endif %}</dd>
         <dt class="text-slate-500">Sent on</dt><dd>{{ t.shipped_on|ukdate if t.shipped_on else '–' }}</dd>
+        <dt class="text-slate-500">Tracking status</dt><dd data-tracking-status="{{ t.tracking_status or '' }}">{% if t.tracking_status %}<span class="font-medium {{ 'text-emerald-700' if tracking_delivered(t.tracking_status) }}">{{ tracking_label(t.tracking_status) }}</span>{% if t.tracking_status_at %} <span class="text-[11px] text-slate-400">· eBay, {{ t.tracking_status_at|localtime }}</span>{% endif %}{% else %}<span class="text-slate-500">{{ 'Not available (eBay gives it on inquiries and cases only)' if t.source == 'message' else ('Not given by eBay' if t.tracking_status_at else 'Read at the next check') }}</span>{% endif %}</dd>
         <dt class="text-slate-500">Order</dt><dd class="font-mono text-xs">{% set ou = order_url(t.order_ref) if t.order_ref else None %}{% if ou %}<a href="{{ ou }}" target="_blank" rel="noopener" class="text-emerald-800 underline">{{ t.order_ref }}</a>{% else %}{{ t.order_ref or '–' }}{% endif %}</dd>
         {% if t.item_ref %}<dt class="text-slate-500">Listing</dt><dd class="font-mono text-xs"><a href="https://www.ebay.co.uk/itm/{{ t.item_ref }}" target="_blank" rel="noopener" class="text-emerald-800 underline" data-listing>{{ t.item_ref }}</a></dd>{% endif %}
-        <dt class="text-slate-500">Status</dt><dd data-order-status>{{ (ib.order_status or 'Sent')|replace('_', ' ')|capitalize }}{% if t.source != 'message' and t.ebay_status %} · eBay: {{ t.ebay_status|replace('_', ' ')|lower }}{% endif %}</dd>
+        <dt class="text-slate-500">Payment status</dt><dd data-order-status>{{ (ib.order_status or 'Not known')|replace('_', ' ')|capitalize }}</dd>
+        {% if t.source in ('inquiry', 'case') and t.ebay_status %}<dt class="text-slate-500">{{ 'Case' if t.source == 'case' else 'Inquiry' }} on eBay</dt><dd data-case-status>{{ t.ebay_status|replace('_', ' ')|capitalize }}</dd>{% endif %}
       </dl>
       {% if tu %}<a href="{{ tu }}" target="_blank" rel="noopener" class="mt-3 inline-flex items-center rounded-lg border border-slate-300 px-3 h-9 hover:bg-slate-50" data-track>Track on {{ carriers.get(t.carrier, 'the courier') }} →</a>{% endif %}
       {% elif t.order_ref %}<p class="mt-2 text-slate-500" data-no-tracking>Order {% if ou %}<a href="{{ ou }}" target="_blank" rel="noopener" class="text-emerald-800 underline">{{ t.order_ref }}</a>{% else %}{{ t.order_ref }}{% endif %}: no tracking on eBay {{ 'yet (read at each check)' if not t.tracking_checked_at else 'for it' }}.</p>
@@ -247,6 +255,18 @@
         <button name="decision" value="claim" class="mt-1 text-xs text-emerald-800 underline !min-h-0">Start a carrier claim</button></form>
       {% endif %}
     </section>
+    {% endif %}
+    {# Decide, after the Tracking box (the owner's order: Assistant, Tracking, Decide). #}
+    {% if t and can(me, 'support.review') and t.status in ('new', 'proposed', 'waiting', 'with_buyer') %}
+    <form method="post" action="/support/ebay/threads/{{ t.id }}/review" class="rounded-xl bg-white border border-slate-200 p-4 text-sm space-y-2" data-review-form>
+      <h3 class="flex items-center gap-1 font-semibold text-slate-900">Decide <span class="font-normal text-xs text-slate-500">(optional)</span>{% call info("About Decide", "left") %}You don't have to decide on every conversation. Use these only when they help: Done files it away; Suggestion is wrong records why, which is how the playbook gets better. A conversation the assistant says needs nothing moves to Done by itself after 7 days without a new message. A new message from the buyer always brings it back. Nothing is sent to the buyer.{% endcall %}</h3>
+      <label class="block"><span class="text-xs text-slate-500">Note for the team (needed for Suggestion is wrong: why)</span>
+        <textarea name="note" rows="2" maxlength="2000" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"></textarea></label>
+      <div class="flex flex-wrap gap-2">
+        <button name="decision" value="done" class="rounded-lg bg-emerald-600 text-white font-medium px-3 h-9 hover:bg-emerald-700" data-mark-done title="Nothing more to do: moves it to Done (it comes back if the buyer writes again)">Done</button>
+        <button name="decision" value="rejected" class="rounded-lg border border-slate-300 px-3 h-9 hover:bg-slate-50" data-reject title="The assistant got it wrong: say why in the note">Suggestion is wrong</button>
+      </div>
+    </form>
     {% endif %}
 
     <details class="rounded-xl bg-white border border-slate-200 p-4 text-sm" data-checks>

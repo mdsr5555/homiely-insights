@@ -14,16 +14,19 @@
 # the tag -> build -> database upgrade (alembic upgrade head) -> start -> health check. If anything after the backup fails,
 # the previous version's code is put back and started, and the restore command is printed.
 # --allow-destructive REV lets migration REV drop a table or column (the "contract" step;
-# see docs/GUIDE.md). Logs to /var/log/homiely-deploy-<env>.log.
+# see docs/GUIDE.md). A release that changes the database needs the runbook's "before" checks in
+# /opt/backups/release-<tag> (prod-before.json, prod-tables-before.txt, from the last 3 hours) or
+# it isn't deployed (--skip-before-checks to go ahead without them). Logs to /var/log/homiely-deploy-<env>.log.
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-usage() { die "Usage: scripts/deploy.sh <prod|dev> [ref] [--rehearse [--discard-dev-catalogue]] [--allow-destructive REV]"; }
+usage() { die "Usage: scripts/deploy.sh <prod|dev> [ref] [--rehearse [--discard-dev-catalogue]] [--allow-destructive REV] [--skip-before-checks]"; }
 
-ENV="" REF="" REHEARSE=0 ALLOW="" DISCARD=""
+ENV="" REF="" REHEARSE=0 ALLOW="" DISCARD="" SKIP_BEFORE=0
 while [[ $# -gt 0 ]]; do
 	case "$1" in
 		--rehearse) REHEARSE=1 ;;
 		--discard-dev-catalogue) DISCARD=--discard-dev-catalogue ;;
+		--skip-before-checks) SKIP_BEFORE=1 ;;
 		--allow-destructive) [[ $# -ge 2 ]] || usage; ALLOW=$2; shift ;;
 		-*) usage ;;
 		*) if [[ -z $ENV ]]; then ENV=$1; elif [[ -z $REF ]]; then REF=$1; else usage; fi ;;
@@ -60,6 +63,12 @@ if [[ $ENV == prod ]]; then
 	python3 "$SCRIPTS_DIR/ci_status.py" "$(git remote get-url origin)" "$TARGET" || ci=$?
 	[[ $ci -ne 2 ]] || die "Not deploying $REF: couldn't ask GitHub about its CI run (see above). Nothing was changed."
 	[[ $ci -eq 0 ]] || die "Not deploying $REF: it hasn't passed CI on GitHub (see above). Nothing was changed."
+	# A release that changes the database: the data is compared before and after, so the "before"
+	# half must exist first (it can't be taken once the upgrade has run).
+	if [[ $SKIP_BEFORE -eq 0 && -n $(git diff --name-only HEAD "$TARGET" -- migrations/versions) ]]; then
+		before_checks_ready "$BACKUP_ROOT/release-$REF" || die "Not deploying $REF: it changes the database, and the 'before' checks aren't in $BACKUP_ROOT/release-$REF (prod-before.json and prod-tables-before.txt, made in the last 3 hours: the runbook's step just before the deploy). Nothing was changed. Take them, then deploy again (or add --skip-before-checks to go ahead without them)."
+		log "The 'before' checks are in $BACKUP_ROOT/release-$REF."
+	fi
 elif git rev-parse -q --verify "refs/remotes/origin/$REF" >/dev/null; then
 	TARGET=$(git rev-parse "refs/remotes/origin/$REF")
 else

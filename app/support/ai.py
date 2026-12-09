@@ -1,6 +1,6 @@
 """Support's assistant: one call to Claude per new or changed case, returning a suggestion
-(case type, summary, draft reply, recommended action) that a person reviews. Level 0: nothing
-is ever sent anywhere from here.
+(case type, summary, draft reply, recommended action). Nothing is sent from here: a reply goes out
+only through app/support/sending.py (approved by a person, or by itself at the Level the owner set).
 
 - The playbook (app/support/playbook.md) is the instructions, cached between calls.
 - A hard monthly spend cap, in code: before every call the worst case of that call is added to
@@ -45,7 +45,25 @@ Action = Literal["reply", "check_tracking", "start_claim", "offer_replacement", 
 
 
 class Unavailable(Exception):
-    """No suggestion now (no key, over the budget, Claude refused or failed): the case waits."""
+    """No suggestion now (no key, over the budget, Claude refused or failed): the case waits.
+    `stop`: the same would happen for every case (no key, the key refused, the budget used up), so
+    the check asks for no more this time."""
+
+    def __init__(self, message: str, stop: bool = False):
+        super().__init__(message)
+        self.stop = stop
+
+
+# Anthropic's answer when the key itself is wrong, revoked or not allowed.
+KEY_REFUSED = (401, 403)
+KEY_REFUSED_ERRORS = tuple(f"Claude API error {code}" for code in KEY_REFUSED)
+
+
+def key_refused(db: Session) -> bool:
+    """The last call to Claude was refused because of the key: suggestions are paused until the
+    key on the server is replaced (the next check tries once more)."""
+    last = db.scalar(select(AiCall.error).order_by(AiCall.id.desc()).limit(1))
+    return bool(last) and last in KEY_REFUSED_ERRORS
 
 
 class Suggestion(BaseModel):
@@ -139,6 +157,16 @@ def _claim_facts(thread: SupportThread) -> dict:
                               "made_on": str(claim.submitted_on or ""), "carrier_answer_due": str(claim.carrier_due_on or "")}}
 
 
+def _tracking_status(thread: SupportThread, today: dt.date) -> str:
+    """eBay's tracking status for the parcel, in words for Claude."""
+    if not thread.tracking_status:
+        return ("not given by eBay: the owner checks the carrier's tracking link" if thread.source != "message" else
+                "not available for a message (eBay gives it only on an inquiry or case): the owner checks the tracking link")
+    when = thread.tracking_status_at
+    read = f", read {(today - when.date()).days} days ago" if when and (today - when.date()).days > 0 else ", read today"
+    return f"{thread.tracking_status} (eBay's tracking of the parcel{read})"
+
+
 def facts(thread: SupportThread, today: dt.date) -> dict:
     """What Claude is told about a case: references and facts, never the buyer."""
     days = lambda when: (today - (when.date() if isinstance(when, dt.datetime) else when)).days if when else None  # noqa: E731
@@ -154,7 +182,7 @@ def facts(thread: SupportThread, today: dt.date) -> dict:
             **({"order": thread.order_ref, "tracking_number": thread.tracking_number,
                 "carrier": CARRIER_NAMES.get(thread.carrier or "", "unknown (tell from the tracking number)"),
                 "shipped_days_ago": days(thread.shipped_on),
-                "tracking_scans": "not available to you: the owner checks the carrier's tracking link"}
+                "tracking_status": _tracking_status(thread, today)}
                if thread.tracking_number else
                {"order": thread.order_ref, "tracking": "not found on eBay for this order"} if thread.order_ref else
                {"order_and_tracking": "not found for this conversation: the owner looks them up if needed"}),
@@ -174,7 +202,7 @@ def facts(thread: SupportThread, today: dt.date) -> dict:
         "tracking_number": thread.tracking_number,
         "carrier": thread.carrier,
         "shipped_days_ago": days(thread.shipped_on),
-        "tracking_scans": "not available to you: the owner checks the tracking link",
+        "tracking_status": _tracking_status(thread, today),
         "buyer_messages": "not available yet",
         **_order_facts(thread),
         **_claim_facts(thread),
@@ -210,7 +238,7 @@ def suggest(db: Session, thread: SupportThread, today: dt.date, client=None, fol
     when there's no key or the call could take this month over the budget. `follow_up`: asked by a
     person for a conversation where we wrote last (is a follow-up useful now, and what)."""
     if not configured() and client is None:
-        raise Unavailable("No Anthropic API key on this server: suggestions are off.")
+        raise Unavailable("No Anthropic API key on this server: suggestions are off.", stop=True)
     name = model()
     system = playbook()
     task = ("We wrote last and the buyer hasn't answered. Following the playbook's \"Follow-ups\" section, say "
@@ -222,7 +250,7 @@ def suggest(db: Session, thread: SupportThread, today: dt.date, client=None, fol
     spent, cap = spent_this_month(db), budget()
     if spent + _worst_case(name, len(system) + len(message)) > cap:
         raise Unavailable(f"This month's Support budget (${cap:.2f}) is used up (${spent:.2f} spent): "
-                          "suggestions resume next month, or the owner can raise SUPPORT_AI_MONTHLY_BUDGET_USD.")
+                          "suggestions resume next month, or the owner can raise SUPPORT_AI_MONTHLY_BUDGET_USD.", stop=True)
     import anthropic
 
     client = client or _client()
@@ -235,6 +263,9 @@ def suggest(db: Session, thread: SupportThread, today: dt.date, client=None, fol
             output_format=Suggestion)
     except anthropic.APIStatusError as error:
         _record(db, name, thread, None, False, f"Claude API error {error.status_code}")
+        if error.status_code in KEY_REFUSED:
+            raise Unavailable(f"The Anthropic key was refused (error {error.status_code}): replace ANTHROPIC_API_KEY "
+                              "on the server. Suggestions are paused until then.", stop=True) from None
         raise Unavailable(f"Claude couldn't be reached (error {error.status_code}); the case is tried again later.") from None
     except anthropic.APIConnectionError:
         _record(db, name, thread, None, False, "Connection failed")

@@ -185,6 +185,7 @@ def test_advertising_says_what_includes_vat_and_has_tacos_in_every_table(logged_
     kpis = page.split("data-ads-kpis")[1].split("data-ads-table")[0]
     assert "Excluding VAT. What the ads cost" in kpis and "Including VAT. Sales Amazon attributes" in kpis
     assert "Excluding VAT. Cost per click" in kpis
+    assert "excluding VAT like the spend" in kpis  # TACoS on sales excluding VAT, the same as Profit & Loss
     # TACoS in every table: an ad type or campaign over the account's sales, a SKU over its own.
     tables = page.split('data-ads-table="product"')[1]
     assert "About TACoS" in tables

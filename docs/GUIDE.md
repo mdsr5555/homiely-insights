@@ -843,7 +843,7 @@ of that day.
   inventory, inbound placement, low-inventory, removal/disposal, subscription and other fees,
   with **reimbursements** counted as income.
 - **Refunds** = money returned to customers (the referral fee Amazon gives back is in fees).
-- **Ads** = Sponsored Products charges (with their VAT when including VAT and VAT was charged).
+- **Ads** = Sponsored Products charges, excluding VAT.
   Amazon posts them for the whole account, so until Amazon Ads is connected they're **shared
   over the SKUs by revenue** and marked **est.** (estimated); once connected, each SKU's own spend.
 - **Storage** = Amazon's storage and aged-inventory fees **plus the storage costs you enter
@@ -871,12 +871,12 @@ view can be bookmarked:
 | **Period** | last 7/30 days, this or last month, last 3/6/12 months, year to date, or custom DD/MM/YYYY | last 30 days |
 | **SKUs** | all, or chosen from a searchable list with pictures | all |
 | **Compare** | with the previous period: on or off; always the same number of days, immediately before | on |
-| **VAT** | Including VAT or Excluding VAT (on a phone: Incl. / Excl. VAT) | Including VAT |
-
-**Including VAT / Excluding VAT** is a switch on the same line as the filters: it changes every figure on
-the page at once (cards, table, summary, breakdown, reconciliation) without reloading,
-and the address remembers it (exports follow it). How each kind of money is treated is below,
-in "VAT in Amazon Profit & Loss".
+**Every figure is excluding VAT** (there is no VAT switch since v0.9.3; "All figures excluding
+VAT" is said next to the filters, an old bookmark's `vat=incl` is ignored, and the CSV / Excel
+exports say so in their first line). Only the payouts reconciliation at the bottom is including
+VAT, because Amazon's payout is. Every ⓘ says how its VAT is treated, and Revenue's ⓘ also gives
+what buyers paid including VAT. How each kind of money is treated is below, in "VAT in Amazon
+Profit & Loss".
 
 **Account-level costs** (subscription, storage without SKU detail, the storage costs entered by
 hand, other costs not tied to a SKU) are one line in the table and the totals.
@@ -900,11 +900,10 @@ The page shows:
   account-level costs, so they equal the cards (a note gives "products £X, account-level costs
   −£Y"); with a search, the matching products only (all pages). Account-level costs and the total
   are at the bottom. Product costs and the CSV / Excel exports are next to the table's search;
-- **Unit cost**: click it for the product's last 5 landed costs (Products → Product cost), in
-  the VAT mode shown, newest first, each with a small tag for where that stock went. Amazon UK
+- **Unit cost**: click it for the product's last 5 landed costs (Products → Product cost),
+  excluding VAT, newest first, each with a small tag for where that stock went. Amazon UK
   shows stock sent to **Private UK** or **Amazon UK**; Amazon France shows **Amazon FR** only. Super admins can choose one or type one: it's saved in Reports → Product
-  costs from the period's first day (a typed amount including VAT is stored without the VAT
-  of the product's latest order);
+  costs from the period's first day (typed excluding VAT);
 - a breakdown by type for the period (its dates in the heading): open a line for how its VAT is
   treated and its charge types. **Advertising** lists Sponsored Products, Sponsored Brands and
   Sponsored Display separately once Amazon Ads is connected (Brands and Display are account-level
@@ -932,7 +931,8 @@ Click a SKU for its own breakdown, trend and the costs used.
   profit leave it out (it's never counted as £0 silently).
 - Orders Amazon hasn't posted fees for yet (the last day or two) are **estimated** from the order
   price and the Product Fees API, and marked **est.** until the real figures arrive.
-- **Reconciliation**: for each settlement (Amazon's payout), the payout against every money
+- **Reconciliation** (including VAT, unlike the rest of the page: the payout is the money as it
+  flows): for each settlement (Amazon's payout), the payout against every money
   line we hold for the same dates and currency (including VAT and taxes) plus reserve movements.
   **✓ Matched** means within 5p/5c; otherwise the difference is shown. A settlement belongs to the
   account its lines name (Amazon.co.uk, Amazon.fr; a euro settlement for Amazon.de is not France's),
@@ -955,8 +955,13 @@ Company profile**.
 
 #### VAT in Amazon Profit & Loss
 
-**Including VAT** shows the money as it flows (what buyers paid, the fees and ads as charged).
-**Excluding VAT** takes out the VAT that is paid over or reclaimed, by each marketplace's rules.
+Profit & Loss is always **excluding VAT**: for a VAT-registered business VAT is neither profit
+nor cost (the VAT buyers pay is paid over to HMRC; the VAT Amazon and suppliers charge is
+reclaimed). Where Amazon charges VAT, in short: 20% UK VAT on **every fee** (referral, FBA,
+storage, subscription and the rest) for both accounts; on **Amazon UK ads** (Amazon Ads invoices
+1.2 × the spend; France's are reverse-charged); **refunds** carry the VAT of the sale, which Amazon
+takes back; **product costs (COGS)** leave out the import VAT, which is reclaimed. The table below
+says how "including VAT" (the money as it flows, used only by the payouts reconciliation) differs.
 Each line of the page's Breakdown repeats the rule for its kind of money.
 
 | Money | Amazon UK (UK-established seller) | Amazon France |
@@ -994,7 +999,7 @@ Sources:
 The Advertising tab connects the **Amazon Ads API** (Europe) and shows, for Amazon UK or Amazon
 France and a period:
 - spend, ad sales, ACoS, **TACoS** (spend ÷ every sale of the period, from Profit & Loss,
-  including VAT), ROAS, orders, units, impressions, clicks, CTR and CPC (each with an ⓘ), as
+  both excluding VAT, so it matches Profit & Loss's TACoS), ROAS, orders, units, impressions, clicks, CTR and CPC (each with an ⓘ), as
   compact cards across the whole screen width; Account, Period (custom dates too), Apply and
   Reset on one line;
 - tables by ad type (Sponsored Products, Brands, Display), Sponsored Products by SKU, and
@@ -1006,15 +1011,16 @@ The figures are in the profile's currency, with sales within 7 days of a click a
 attributes them. There is no VAT switch: the figures are as Amazon reports them, the same as
 Seller Central, and each card's ⓘ (and the ⓘ by the heading) says which way:
 - **Excluding VAT:** spend and CPC (Amazon invoices the VAT on ads separately).
-- **Including VAT:** ad sales (the price the customer paid) and the sales TACoS is measured against.
+- **Including VAT:** ad sales (the price the customer paid), as Seller Central reports them.
+- **TACoS:** spend ÷ all sales, both excluding VAT, the same as Profit & Loss.
 - ACoS and ROAS mix the two exactly as Seller Central does, so they match it for the same dates.
   Orders, units, impressions, clicks, CTR and conversion are counts: no VAT.
 
 Until it's connected the tab says **Not connected**, and Profit & Loss shares the account's ad
 charges over the SKUs by revenue (marked *estimated*). Once connected, and loaded back to the
 start of the period shown, Profit & Loss uses each SKU's own Sponsored Products spend. Sponsored
-Brands and Display are account-level ads. Including VAT adds UK VAT to UK ads; France's are
-reverse-charged.
+Brands and Display are account-level ads, excluding VAT there too (UK ads carry 20% VAT, which is
+reclaimed; France's are reverse-charged).
 
 - **Syncs:** production asks Amazon for the last 14 days every day at 09:20 (the first time,
   the last 90 days, asked for in parts of 31 days; on dev 35 days, and a dev copy loaded with
@@ -1389,8 +1395,8 @@ docs/support-agent-spec.md.
 The **Support** menu has each channel's customer support, then **Carrier claims**; the page's
 heading is the one chosen (e.g. "eBay customer support"):
 
-- **eBay customer support** (Level 0: the assistant suggests, people decide; nothing is ever sent
-  to a buyer or to eBay from here). A full-width inbox in three panes, like a chat app.
+- **eBay customer support** (the assistant suggests, people decide; a reply goes to a buyer only
+  at the level the owner sets for its case type, see **Sending replies** below). A full-width inbox in three panes, like a chat app.
   **Left**: three tabs, one for each kind of conversation, each listing the **last 90 days**, with
   its count in a green circle: **Cases** (every eBay **item not received** inquiry and **case
   escalated to eBay**, from the eBay returns sync), **Customer messages** (your eBay messages
@@ -1419,7 +1425,11 @@ heading is the one chosen (e.g. "eBay customer support"):
   from app/support/playbook.md, a short summary, the next step; amber when a person must decide:
   low confidence, angry buyer, anything outside the playbook; its priority) and **Decide**, optional
   (each with an ⓘ): **Done**, **Suggestion is wrong** (with why: it's how the playbook improves). Then **Tracking**: the courier (told
-  from the tracking number), tracking number, the day it was sent, the listing, the order (linked to eBay) and its status, and
+  from the tracking number), tracking number, the day it was sent, the **tracking status** (e.g.
+  Delivered, In transit: eBay's own tracking of the parcel with the courier, on an item not
+  received inquiry or a case, read again at every check; a message conversation about the same
+  order shows it too, otherwise "Not available"), the listing, the order (linked to eBay) and its
+  **payment status**, and
   **Track on Evri / Royal Mail / Yodel** for the live scans, and our **carrier claim** for that
   parcel when there is one (same order or tracking number: its status and **See the claim**; else
   **Start a carrier claim**, a new claim filled in with the tracking number, carrier, order and
@@ -1431,8 +1441,8 @@ heading is the one chosen (e.g. "eBay customer support"):
   **Checks** (the
   history) and **Set-up and privacy**. A case that changes on eBay comes back; one closed on eBay
   leaves. On a phone: the list, then one conversation on its own with ← to go back.
-  **Messages** are read with eBay's Message API, read-only (the app has no call that sends,
-  archives or marks one read), through the connected seller's sign-in: it needs eBay's
+  **Messages** are read with eBay's Message API (nothing is archived or marked read; the only
+  call that sends is Approve and send / Level 2, see Sending replies), through the connected seller's sign-in: it needs eBay's
   `commerce.message` permission, granted by reconnecting eBay (Connected accounts → eBay; it says
   when it's missing). Only the last 90 days are read; a conversation is read again only when its
   latest message changed. A new buyer message gets a suggestion (the messages go to Claude marked
@@ -1445,6 +1455,25 @@ heading is the one chosen (e.g. "eBay customer support"):
   every 10 minutes). On production it also runs by itself when `SUPPORT_EBAY_SCHEDULED=true`,
   every 30 minutes from 07:00 to 21:00 (07:05, 07:35 … 20:35); dev only with the button. The schedule in
   force is written under the heading and in Connected accounts → Support AI.
+  **Sending replies** (v0.9.3). Each case type has a level, set only by the owner (super admins)
+  in **Settings → Support autonomy**; nothing raises one by itself:
+  - **Level 0** (every type to start): suggest only; copy the reply into eBay.
+  - **Level 1**: **Approve and send** under the reply sends it to the buyer on eBay (on the item not
+    received inquiry, or in eBay Messages). Edit it first if you like; a changed reply asks for one
+    line on why. Only super admins can send (Access Management can give `support.send` to others).
+  - **Level 2**, for **Not received, tracking shows delivered** only: the check sends the reply by
+    itself when eBay's tracking status (read in the last 2 hours) says delivered, the assistant is
+    highly confident and flags nothing, the reply has no placeholders, the order isn't refunded or
+    cancelled, the buyer mentions nothing risky (legal action, Trading Standards, a chargeback,
+    the police…), it's the conversation's first automatic reply and fewer than 10 went that day.
+    Anything else waits for a person.
+  Always: never more than one reply to the same buyer in 2 hours; no refunds (there's no refund
+  tool); **cases escalated to eBay** can't be answered by apps (eBay has no call for it), so they
+  stay copy-and-paste on eBay's case page. Every reply sent (or that eBay refused) shows in the
+  conversation (green, "Approved and sent" or "Sent by itself") with a team note, and is kept 90
+  days at most. Sending happens only where `SUPPORT_ALLOW_WRITES=true` in the server's `.env`:
+  production only. Dev and staging share production's eBay keyset, so they never send (the Approve
+  and send button says why).
   **Cost**: only new or changed cases go to Claude, one call each (at most 15 a check), with the
   playbook cached. `ANTHROPIC_API_KEY` (server only), `SUPPORT_AI_MODEL` (claude-opus-5-5 by
   default), `SUPPORT_AI_EFFORT` (medium) and `SUPPORT_AI_MONTHLY_BUDGET_USD` (20) are in `.env`.
@@ -1498,8 +1527,33 @@ Account Deletion notifications:
 - The **support_purge** job (nightly at 03:40 and at start-up, every environment) removes buyer
   data older than 90 days, and the daily counts after a year.
 
+**The Claude connector for Carrier claims** (v0.9.3). Claude (claude.ai) can list, read, add and
+update carrier claims in a chat, never delete them, through an MCP server in the app at
+`https://insights.homiely.com/mcp` (dev: `https://dev.insights.homiely.com/mcp`):
+- **Connect it**: in Claude, **Customize → Connectors → + → Add custom connector** (Pro or Max;
+  Team or Enterprise: Organization settings → Connectors), name it "Homiely Carrier claims", paste
+  the address, **Add**, then **Connect**. Claude opens the app's **Connect Claude to Carrier claims?**
+  page (log in first if asked): a super admin presses **Allow**. That's all; there's no key to copy.
+- **Its tools**: `list_claims` (by carrier, status, view or search), `get_claim` (details, links and
+  history), `create_claim` (a second claim for the same tracking number and carrier is refused and
+  the existing one returned), `add_claim_update` (a status and/or a note, with the date it happened),
+  `edit_claim` (correct details; status goes through add_claim_update). No delete.
+- **Safety**: every change is checked like the form and kept in the claim's history as "Claude
+  connector" (a disabled user with no password that never logs in). Notes with an email address, a
+  UK phone number or a UK postcode are refused, on the form too. Sign-in is OAuth 2.1 with PKCE;
+  only Claude's own callback address may register (outside production also localhost, for the MCP
+  Inspector); access tokens last an hour, refresh tokens 30 days and are replaced at each use; only
+  their hashes are stored. Limits: 60 tool calls a minute per connection, 20 sign-in requests a
+  minute per address, HTTPS only.
+- **Revoke**: **Settings → Claude connector** lists each approval (who allowed it, when) with
+  **Revoke**, which stops it at once. It also stops if the super admin who allowed it is disabled.
+- **Dev**: dev's browser password doesn't cover `/mcp`, `/token`, `/register`, `/revoke` and the
+  `/.well-known` addresses (Claude's servers can't type it; the connector's tokens protect them):
+  see `deploy/edge/sites/dev.caddy`.
+
 Who: inventory managers, admins and super admins see Support, add and update claims and review
 suggestions (`support.view`, `support.claims`, `support.review`); read-only and HR users don't see it.
+Only super admins allow or revoke the Claude connector (`support.connector`).
 
 ### Settings (account menu; super admins only)
 
@@ -2468,6 +2522,10 @@ Each release gets a version number like **v0.4.0**, recorded as a git **tag** an
    they're green.
 6. **Production deploy**: `/opt/homiely-insights/scripts/deploy.sh prod v0.4.0` (runbook,
    "Deploy an update"). Afterwards Connected accounts → Other → Backups shows the backup it took first.
+   A release that changes the database is refused until its "before" checks are in
+   `/opt/backups/release-<tag>` (`prod-before.json` and `prod-tables-before.txt`, made in the last 3
+   hours: the release runbook's step just before the deploy), because the data can only be compared
+   with what it was before the upgrade. `--skip-before-checks` goes ahead without them.
 
 If the production deploy fails, the script puts the previous version back by itself and
 prints the restore command, in case the database change needs undoing too (section 10).
@@ -2870,7 +2928,7 @@ For one SKU at one destination of a shipment:
   tag marks the order's own currency, the other is at today's ECB rate.
 - **VAT** (UK suppliers charge it; the order's VAT field) is kept apart: the cost shown excludes
   it; the Breakdown shows the VAT per unit and the cost including it. The eBay Monthly report and
-  Amazon Profit & Loss use the cost including VAT when "Including VAT" is chosen. Costs typed in
+  Amazon Profit & Loss always uses the cost excluding VAT; the eBay Monthly report uses the cost including VAT when "Including VAT" is chosen. Costs typed in
   the reports are excluding VAT, with the product's latest order's VAT added when VAT is included.
 - **DDP orders** show from In production on, one row per SKU and delivery destination (or one
   per SKU, "Incomplete: missing delivery destinations", until they have one). To see where an

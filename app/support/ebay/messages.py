@@ -1,8 +1,9 @@
 """Support → eBay, step 3b: the seller's eBay messages in the inbox (eBay's Message API).
 
-Read-only. The app has no call that sends, archives or marks a message read: only the two GETs
-below, through the connected seller's own sign-in, which needs the commerce.message permission
-(granted on eBay's consent page when the eBay account is reconnected).
+Reading only here: the two GETs below. Nothing is archived or marked read; the one call that
+sends (a reply, after the owner's levels allow it) is app/support/sending.py's. Both go through
+the connected seller's own sign-in, which needs the commerce.message permission (granted on
+eBay's consent page when the eBay account is reconnected).
 
 - FROM_MEMBERS conversations (buyers and other members) become threads with source "message";
   FROM_EBAY ones (eBay's own messages) become threads with source "notice".

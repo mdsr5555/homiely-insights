@@ -10,7 +10,10 @@ the Check now button anywhere):
    ai.py), within the monthly budget and at most MAX_CALLS_PER_RUN a run.
 4. messages (step 3b): the seller's eBay messages and eBay's notices (app/support/ebay/messages.py),
    before the suggestions, so a buyer's new message gets one too.
-Nothing is sent to the buyer or to eBay.
+5. tracking status: for each open inquiry and case, the parcel's status as eBay tracks it (e.g.
+   DELIVERED), read again at every check; a conversation about the same order shows it too.
+6. sends (app/support/sending.py): replies the owner allowed to go by themselves (Level 2, set in
+   Settings) go out, only when every check there passes and SUPPORT_ALLOW_WRITES is on.
 """
 import datetime as dt
 import hashlib
@@ -32,7 +35,7 @@ KINDS = ("inquiry", "case")  # the cases; "message" and "notice" threads are app
 MAX_CALLS_PER_RUN = 15
 # Bumped when the playbook changes how conversations are answered: each open conversation then
 # gets one new suggestion (v2, 9 December 2026: a reply for every type, priorities).
-MESSAGE_PLAYBOOK = "v3"
+MESSAGE_PLAYBOOK = "v4"  # v4 (9 December 2026): the parcel's tracking status from eBay
 QUIET_DAYS = 7  # a conversation with nothing to do moves to Done after this many days without a message
 MAX_TRACKING_LOOKUPS = 60
 EVERY_MINUTES = 30  # on production (SUPPORT_EBAY_SCHEDULED): every 30 minutes from 07:00 to 21:00 (worker/main.py)
@@ -49,6 +52,11 @@ def schedule() -> str:
         return "Not on a schedule: SUPPORT_EBAY_SCHEDULED is off on this server, so only when you press Check now"
     return "Only when you press Check now (this copy isn't production, so nothing runs by itself)"
 FULFILMENT_PATH = "/sell/fulfillment/v1/order/{order}/shipping_fulfillment"
+# One inquiry or case, with the parcel's tracking as eBay follows it (Post-Order API, GET only).
+DETAIL_PATHS = {"inquiry": "/post-order/v2/inquiry/{id}", "case": "/post-order/v2/casemanagement/{id}"}
+HISTORY_KEYS = {"inquiry": "inquiryHistoryDetails", "case": "caseHistoryDetails"}
+MAX_STATUS_LOOKUPS = 60
+STATUS_EVERY = dt.timedelta(minutes=25)  # read again at each check (every 30 minutes on production)
 
 
 def _now() -> dt.datetime:
@@ -70,6 +78,8 @@ def facts_hash(thread: SupportThread) -> str:
         parts = ["message", thread.last_message_id, thread.sku, MESSAGE_PLAYBOOK]
         if thread.tracking_number:  # found since: a new suggestion that names the carrier
             parts += [thread.tracking_number, str(thread.shipped_on or "")]
+        if thread.tracking_status:  # eBay's tracking moved on (e.g. now delivered)
+            parts += ["tracking", thread.tracking_status]
         state = ai.order_state(thread)
         if state:  # refunded, cancelled…: the reply must follow
             parts += ["order", state]
@@ -81,6 +91,8 @@ def facts_hash(thread: SupportThread) -> str:
              str(thread.shipped_on or "")]
     if state := ai.order_state(thread):
         parts.append(state)
+    if thread.tracking_status:
+        parts += ["tracking", thread.tracking_status]
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
 
@@ -202,6 +214,79 @@ def fetch_tracking(db: Session, client=None) -> int:
     return found
 
 
+def read_status(payload: dict, source: str) -> str | None:
+    """The parcel's current status in eBay's answer for one inquiry or case (its
+    shipmentTrackingDetails.currentStatus), or None. Nothing else of the answer is kept."""
+    if not isinstance(payload, dict):
+        return None
+    for holder in (payload.get(HISTORY_KEYS.get(source, "")), payload.get("inquiryDetails"), payload):
+        details = holder.get("shipmentTrackingDetails") if isinstance(holder, dict) else None
+        if isinstance(details, list):
+            details = details[0] if details else None
+        if isinstance(details, dict) and str(details.get("currentStatus") or "").strip():
+            return str(details["currentStatus"]).strip()[:60]
+    return None
+
+
+NOT_DELIVERED = ("NOT", "FAIL", "ATTEMPT", "UNDELIVER", "WRONG", "RETURN", "EXCEPTION")
+
+
+def delivered(status: str | None) -> bool:
+    """eBay's tracking says the parcel was delivered (to the buyer's address, nothing else)."""
+    text = "_".join((status or "").upper().replace("-", " ").split())
+    return text.startswith("DELIVERED") and not any(word in text for word in NOT_DELIVERED)
+
+
+def status_label(status: str | None) -> str:
+    """eBay's status in words, e.g. IN_TRANSIT → In transit."""
+    return (status or "").replace("_", " ").strip().capitalize() or "Not available"
+
+
+def fetch_status(db: Session, client=None) -> int:
+    """At every check: each open inquiry's and case's parcel status as eBay tracks it (one eBay
+    call each, capped a run), through the eBay account the case came from. A message conversation
+    about the same order shows it too. Returns how many were read."""
+    from app.services import ebay
+
+    now = _now()
+    wanted = [t for t in db.scalars(select(SupportThread).where(
+        SupportThread.channel == "ebay", SupportThread.source.in_(KINDS), SupportThread.status.in_(OPEN_THREADS))
+        .order_by(SupportThread.id))
+        if t.tracking_status_at is None or now - _aware(t.tracking_status_at) >= STATUS_EVERY][:MAX_STATUS_LOOKUPS]
+    owners = dict(db.execute(select(EbayReturn.return_ref, EbayReturn.account_id)
+                             .where(EbayReturn.return_ref.in_([t.source_ref for t in wanted]))).all()) if wanted else {}
+    clients: dict[int, object] = {}
+    read = 0
+    for thread in wanted:
+        acct = db.get(EbayAccount, owners[thread.source_ref]) if owners.get(thread.source_ref) else None
+        if acct is None or acct.status == "replaced":
+            continue
+        ref = thread.source_ref.split("-", 1)[-1]
+        try:
+            api = client or clients.setdefault(acct.id, ebay.Client(db, acct))
+            response = api.request("GET", DETAIL_PATHS[thread.source].format(id=ref), auth_scheme="IAF",
+                                   headers={"X-EBAY-C-MARKETPLACE-ID": "EBAY_GB", "Content-Type": "application/json"})
+            payload = response.json() if response.status_code == 200 else {}
+        except Exception as error:  # noqa: BLE001 - one case's status never stops the run
+            log.warning("Support: tracking status for %s not read: %s %s", thread.source_ref, type(error).__name__,
+                        str(error)[:200])
+            continue
+        thread.tracking_status, thread.tracking_status_at = read_status(payload, thread.source), now
+        read += 1
+    # A conversation about an order that has an open case: the case's status.
+    by_order = {t.order_ref: t for t in db.scalars(select(SupportThread).where(
+        SupportThread.channel == "ebay", SupportThread.source.in_(KINDS), SupportThread.order_ref.is_not(None),
+        SupportThread.tracking_status_at.is_not(None)).order_by(SupportThread.tracking_status_at))}
+    if by_order:
+        for thread in db.scalars(select(SupportThread).where(
+                SupportThread.channel == "ebay", SupportThread.source == "message", SupportThread.status.in_(OPEN_THREADS),
+                SupportThread.order_ref.in_(list(by_order)))):
+            case = by_order[thread.order_ref]
+            thread.tracking_status, thread.tracking_status_at = case.tracking_status, case.tracking_status_at
+    db.flush()
+    return read
+
+
 def _aware(value: dt.datetime) -> dt.datetime:
     return value.replace(tzinfo=dt.UTC) if value.tzinfo is None else value
 
@@ -220,7 +305,10 @@ def suggest_due(db: Session, today: dt.date, client=None, limit: int = MAX_CALLS
             thread.status = "with_buyer"  # our turn again when eBay's status changes
             continue
         if thread.status in ("proposed", "with_buyer") and thread.facts_hash == current and thread.proposal:
-            thread.status = "proposed"
+            from app.support import sending
+
+            # Sent already (approved or by itself): waits for the buyer or eBay to move.
+            thread.status = "with_buyer" if sending.answered(thread) else "proposed"
             continue
         if made >= limit:
             break
@@ -229,8 +317,8 @@ def suggest_due(db: Session, today: dt.date, client=None, limit: int = MAX_CALLS
         except ai.Unavailable as why:
             thread.status, reason = "waiting", str(why)
             waiting += 1
-            if "budget" in reason or "key" in reason:
-                break  # the same for every case: don't try the rest
+            if why.stop:
+                break  # the same for every case (no key, the key refused, the budget used up): don't try the rest
             continue
         thread.status, thread.facts_hash = "proposed", current
         made += 1
@@ -246,8 +334,12 @@ def check(db: Session, today: dt.date, ai_client=None, ebay_client=None, message
     result.update(messages.sync(db, message_client))
     result["orders_linked"] = link_orders(db, ebay_client)
     result["tracking"] = fetch_tracking(db, ebay_client)
+    result["tracking_status"] = fetch_status(db, ebay_client)
     result.update(suggest_due(db, today, ai_client))
     result["quiet_done"] = close_quiet(db)
+    from app.support import sending
+
+    result["auto_sent"] = sending.auto_send_due(db, ebay_client)
     return result
 
 

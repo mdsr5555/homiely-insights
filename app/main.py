@@ -1,5 +1,6 @@
 """FastAPI app: middleware, routes and the health check."""
 from pathlib import Path
+import contextlib
 import logging
 
 from fastapi import FastAPI, Request
@@ -15,6 +16,8 @@ from app.db import get_engine
 from app.hr import routes as hr_routes
 from app.support import public_routes as support_public_routes
 from app.support import routes as support_routes
+from app.support.connector import routes as connector_routes
+from app.support.connector import server as connector
 from app.routes import (
     amazon_ads,
     connected,
@@ -48,7 +51,13 @@ _session_secret = get_settings().session_secret.get_secret_value()
 if len(_session_secret) < 32:
     raise RuntimeError("SESSION_SECRET must be set to at least 32 random characters (see README)")
 
-app = FastAPI(title="Homiely Insights", docs_url=None, redoc_url=None, openapi_url=None)
+@contextlib.asynccontextmanager
+async def lifespan(_app):
+    async with connector.running():  # the Claude connector's MCP server (/mcp)
+        yield
+
+
+app = FastAPI(title="Homiely Insights", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
 class OAuthAccessLogFilter(logging.Filter):
     def filter(self, record):
@@ -65,6 +74,8 @@ app.add_middleware(
     same_site="lax",
     https_only=True,  # browsers still accept this on http://localhost
 )
+# The Claude connector: /mcp and its OAuth paths go to its MCP server (app/support/connector).
+app.add_middleware(connector.Middleware)
 
 
 @app.exception_handler(StarletteHTTPException)
@@ -94,6 +105,7 @@ app.include_router(reports.router)
 app.include_router(amazon_ads.router)  # Amazon Ads connection (Connected accounts → Amazon)
 app.include_router(connected.router)  # Connected accounts (account menu)
 app.include_router(hr_routes.router)  # HR Management (app/hr), its own module
+app.include_router(connector_routes.router)  # the Claude connector's approval and Revoke
 app.include_router(support_routes.router)  # Support (app/support), its own module
 app.include_router(support_public_routes.router)  # eBay's account deletion notifications (no login)
 app.include_router(users.router)

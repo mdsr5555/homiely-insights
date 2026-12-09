@@ -69,6 +69,17 @@ HTTPS for both is the edge proxy's job (`/opt/homiely-edge`, from `deploy/edge`)
 | A one-off Amazon sync in dev (no timetable there) | `docker compose run --rm worker python -m worker.main --once` |
 | Stop everything | `docker compose down` (your data is kept, even with `-v`: the volumes are external) |
 
+## The Claude connector (Carrier claims)
+
+Claude can work with Carrier claims through the app's MCP server at `https://<APP_DOMAIN>/mcp`
+(Streamable HTTP, OAuth 2.1 sign-in a super admin allows in the app). In Claude: **Customize →
+Connectors → + → Add custom connector**, paste the address, **Connect**, then **Allow** in the app.
+Tools: `list_claims`, `get_claim`, `create_claim`, `add_claim_update`, `edit_claim` (no delete).
+Revoke in **Settings → Claude connector**. Code in `app/support/connector/`; details in
+docs/GUIDE.md (Support → The Claude connector). To try it with the MCP Inspector on dev:
+`npx @modelcontextprotocol/inspector`, transport "Streamable HTTP", URL
+`https://dev.insights.homiely.com/mcp`, then **Open Auth Settings → Quick OAuth Flow**.
+
 ## On your own computer
 
 Copy `.env.dev.example` to `.env` (set `COMPOSE_PROJECT_NAME=homiely-local`, `APP_ENV=dev`,

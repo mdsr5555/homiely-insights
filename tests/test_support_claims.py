@@ -25,7 +25,7 @@ def test_support_menu_and_channel_pages(logged_in):
     assert "data-support-menu" in html and 'href="/support/claims"' in html and "Temu customer support" in html
     assert logged_in.get("/support", follow_redirects=False).headers["location"] == "/support/ebay"
     ebay = logged_in.get("/support/ebay").text
-    assert "data-ebay-support" in ebay and "Nothing is ever sent to a buyer" in ebay
+    assert "data-ebay-support" in ebay and "nothing is ever sent to a buyer" in ebay and "data-sending-off" in ebay  # SUPPORT_ALLOW_WRITES off
     for key in ("amazon", "tiktok", "website", "temu"):
         assert "data-coming-later" in logged_in.get(f"/support/{key}").text
     assert logged_in.get("/support/nowhere").status_code == 404
