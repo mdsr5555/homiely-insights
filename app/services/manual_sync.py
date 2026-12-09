@@ -25,7 +25,7 @@ AMAZON_JOBS = {"sync_inventory": "Amazon inventory", "sync_sales": "Amazon sales
                "sync_amazon_ads": "Amazon Ads reports"}
 # Support's Check now (app/support/ebay/cases.py): reads eBay's cases and asks Claude, so it's
 # allowed where syncs run on a schedule too.
-SUPPORT_JOBS = {"support_ebay": "Support: eBay cases"}
+SUPPORT_JOBS = {"support_ebay": "Support: eBay cases", "support_claims_mail": "Support: carriers' claim emails"}
 JOBS = {**AMAZON_JOBS, **SUPPORT_JOBS}
 EBAY_KINDS = {"listings": "eBay listings", "sales": "eBay sales", "resync": "eBay orders re-read", "finances": "eBay fees", "ads": "eBay ad data", "returns": "eBay returns", "limits": "eBay API limits check"}
 LOCK_ID = 741036

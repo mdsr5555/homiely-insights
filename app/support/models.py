@@ -58,6 +58,14 @@ class CarrierClaim(Base):
     follow_up_on: Mapped[dt.date | None] = mapped_column(Date)
     resolved_on: Mapped[dt.date | None] = mapped_column(Date)
     notes: Mapped[str | None] = mapped_column(Text)
+    # From the carrier's emails (app/support/claim_mail.py): when they say they'll answer by, their
+    # latest update (one line, never a name or address), and an outcome for a person to confirm.
+    carrier_due_on: Mapped[dt.date | None] = mapped_column(Date)
+    carrier_update: Mapped[str | None] = mapped_column(String(300))
+    carrier_update_on: Mapped[dt.date | None] = mapped_column(Date)
+    suggested_status: Mapped[str | None] = mapped_column(String(20))  # paid or rejected
+    suggested_amount: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    suggested_note: Mapped[str | None] = mapped_column(String(300))
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
@@ -86,6 +94,21 @@ class CarrierClaimEvent(Base):
 
     claim: Mapped[CarrierClaim] = relationship(back_populates="events")
     user: Mapped[User | None] = relationship(foreign_keys=[user_id])
+
+
+class ClaimMail(Base):
+    """A carrier's email read for Carrier claims: only a hash of its Message-ID (so it's read once),
+    the claim it was about and what came of it. Never the email's content."""
+    __tablename__ = "support_claim_mails"
+    __table_args__ = (UniqueConstraint("message_hash", name="uq_support_claim_mail"), {"schema": SCHEMA})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    message_hash: Mapped[str] = mapped_column(String(64))
+    carrier: Mapped[str] = mapped_column(String(20))
+    claim_id: Mapped[int | None] = mapped_column(ForeignKey(f"{SCHEMA}.support_carrier_claims.id", ondelete="SET NULL"))
+    received_on: Mapped[dt.date | None] = mapped_column(Date)
+    outcome: Mapped[str] = mapped_column(String(20))  # updated, no_change, not_about, no_claim, waiting (budget)
+    at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class DeletionDay(Base):

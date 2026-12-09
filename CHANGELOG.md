@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Carrier claims keep up by themselves** (migration 0089): the carriers' emails (Evri, Royal Mail,
+  Yodel) are read from the claims mailbox, read-only (production, every 2 hours, once
+  SUPPORT_CLAIMS_MAIL_* are set; or Check carrier emails). Only emails naming one of our open claims
+  are read further; personal details are taken out before the assistant sees them; nothing of the
+  email is kept. Each claim gets its status, **From the carrier** (latest update) and **Answer due**
+  (the follow-up the day after); paid or rejected waits for **Confirm**. Each open claim's page has
+  a follow-up email ready to copy and **I've chased them** (next follow-up in 7 days); a new claim
+  gets a follow-up 14 days after it's made.
 - **Carrier claims easier to read:** full width with the columns lined up; the follow-up date says
   **Due today** or **N days overdue** under it (red means it's time to chase the carrier, with an
   ⓘ); **Late delivery by the carrier** (a late dispatch by us can't be claimed); each row's link

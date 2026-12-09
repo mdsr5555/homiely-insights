@@ -34,11 +34,17 @@ AMAZON_SHIPMENTS_HOURS = "7,19"  # Shipments → Amazon shipments: 07:50 and 19:
 def support_jobs(scheduler, settings: Settings) -> list[str]:
     """Support's eBay queue on a schedule (every 2 hours, 08:00-20:00 by default): only where
     syncs run on a schedule (production) and SUPPORT_EBAY_SCHEDULED is on. Dev uses Check now."""
-    if not (settings.syncs_scheduled and settings.support_ebay_scheduled):
-        return []
-    scheduler.add_job(jobs.support_ebay, "cron", hour=settings.support_check_hours or "8-20/2", minute=35,
-                      id="support_ebay")
-    return ["support_ebay"]
+    ids = []
+    if settings.syncs_scheduled and settings.support_ebay_scheduled:
+        scheduler.add_job(jobs.support_ebay, "cron", hour=settings.support_check_hours or "8-20/2", minute=35,
+                          id="support_ebay")
+        ids.append("support_ebay")
+    # The carriers' claim emails: the same hours, on production with SUPPORT_CLAIMS_MAIL_SCHEDULED.
+    if settings.syncs_scheduled and settings.support_claims_mail_scheduled:
+        scheduler.add_job(jobs.support_claims_mail, "cron", hour=settings.support_check_hours or "8-20/2", minute=50,
+                          id="support_claims_mail")
+        ids.append("support_claims_mail")
+    return ids
 
 
 def add_jobs(scheduler, settings: Settings, now: datetime) -> list[str]:

@@ -1451,7 +1451,22 @@ heading is the one chosen (e.g. "eBay customer support"):
   On a claim's page, **Update** changes the status and/or adds a note (a call, an email, the
   carrier's answer); every change is kept in its **History** with who and when. The first status
   after Not started fills in "Claimed on" with today; Paid or Rejected fills in "Settled on" and
-  clears the follow-up. Only references are kept: never type a buyer's name, address, phone or
+  clears the follow-up. A new claim gets a follow-up 14 days after it's made. The list is full
+  width; a due follow-up is red with **Due today** or **N days overdue** under it.
+  **Chasing the carrier:** an open claim's page has a short follow-up email ready to copy (claim
+  number, tracking, amount, and the date the carrier promised); send it yourself, then press **I've
+  chased them**: noted in the history, next follow-up in 7 days. Nothing is sent from the app.
+  **The carriers' emails, read automatically** (production, once the mailbox is set:
+  SUPPORT_CLAIMS_MAIL_USER / SUPPORT_CLAIMS_MAIL_PASSWORD, a Gmail app password, and
+  SUPPORT_CLAIMS_MAIL_SCHEDULED=true; or **Check carrier emails** on the list): read-only, every 2
+  hours, only emails from Evri, Royal Mail and Yodel's own domains, and only those naming one of our
+  open claims (claim number or tracking number). The assistant reads each (email addresses, phone
+  numbers and postcodes taken out first) and the claim moves on: its status (submitted, waiting,
+  more information asked for, approved), **From the carrier** (the date and one line) and **Answer
+  due** (the date they promised; the follow-up becomes the day after; asked for more: due today).
+  **Paid** or **rejected** is only suggested, with the amount: **Confirm** or **Ignore** on the
+  claim's page. No email's content is kept, only that it was read. Each email is one AI call in
+  Support's monthly budget. Only references are kept: never type a buyer's name, address, phone or
   email on a claim.
 
 **Buyer data and eBay's account deletion notifications.** Support may keep eBay buyer messages

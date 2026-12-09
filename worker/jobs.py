@@ -734,6 +734,23 @@ def support_ebay() -> bool:
     return _run_job("support_ebay", _support_ebay)
 
 
+def _support_claims_mail() -> int:
+    """Support → Carrier claims: the carriers' new emails (read-only), each claim moved on from what
+    they say. Paid or rejected is only suggested, for a person to confirm."""
+    from app.support import claim_mail
+
+    with session_scope() as session:
+        result = claim_mail.check(session, _local_today())
+    log.info("Support claims mail: %s", {k: v for k, v in result.items() if k != "reason"})
+    if result.get("reason"):
+        log.info("Support claims mail: %s", result["reason"])
+    return result.get("updated", 0)
+
+
+def support_claims_mail() -> bool:
+    return _run_job("support_claims_mail", _support_claims_mail)
+
+
 def _shipment_notifications() -> int:
     """The bell's shipment reminders (services/notifications.py): not arrived 30 days after
     dispatch; freight paid but the order still Ready for shipment. In-app only, every environment."""
@@ -795,6 +812,7 @@ def backfill_sales(years: int = BACKFILL_YEARS) -> bool:
 JOBS: dict[str, Callable[[], bool]] = {
     "sync_inventory": sync_inventory,
     "support_ebay": support_ebay,  # Support's eBay queue; scheduled on production with SUPPORT_EBAY_SCHEDULED
+    "support_claims_mail": support_claims_mail,  # the carriers' claim emails; production with SUPPORT_CLAIMS_MAIL_SCHEDULED
     "sync_listings": sync_listings,
     "sync_sales": sync_sales,
     "backfill_sales": backfill_sales,  # by hand: up to 5 years, about 1-2 hours

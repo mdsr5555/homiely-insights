@@ -14,7 +14,7 @@ from app.models import User
 from app.services import idempotency
 from app.services.sales import local_today
 from app.services import manual_sync
-from app.support import ai, channels, claims, privacy
+from app.support import ai, channels, claim_mail, claims, privacy
 from app.support.ebay import cases, deletion, messages
 from app.support.models import (ACTIONS, CARRIERS, CASE_TYPES, DECISIONS, PLATFORMS, PRIORITIES, REASONS, STATUSES,
                                 THREAD_STATUSES, CarrierClaim, DeletionDay, SupportThread)
@@ -49,7 +49,9 @@ def claims_page(request: Request, carrier: str = "evri", view: str = "open", q: 
     today = local_today()
     return templates.TemplateResponse(request, "support/claims.html", _context(
         section="claims", carrier=carrier, view=view, views=claims.VIEWS, q=q[:100], today=today,
-        rows=claims.rows(db, carrier, view, today, q[:100]), counts=claims.counts(db, today)))
+        rows=claims.rows(db, carrier, view, today, q[:100]), counts=claims.counts(db, today),
+        mail_ready=claim_mail.configured(), mail_check=_last_check(db, "support_claims_mail"),
+        mail_busy=manual_sync.busy(db)))
 
 
 async def _form(request: Request) -> dict:
@@ -96,11 +98,49 @@ def _get(db: Session, claim_id: int) -> CarrierClaim:
     return claim
 
 
+@router.post("/claims/check-mail")
+def claims_check_mail(request: Request, carrier: str = Form("evri"), db: Session = Depends(get_db),
+                      user: User = Depends(require("support.claims"))):
+    """Read the carriers' new emails now (the worker does it within 15 seconds)."""
+    try:
+        manual_sync.request(db, "support_claims_mail", user)
+    except manual_sync.ManualSyncError as exc:
+        flash(request, str(exc))
+    else:
+        flash(request, "Reading the carriers' emails: it starts within 15 seconds. Reload this page in a minute.")
+    return RedirectResponse(f"/support/claims?carrier={_carrier(carrier)}", status_code=303)
+
+
 @router.get("/claims/{claim_id}")
 def claim_page(claim_id: int, request: Request, db: Session = Depends(get_db)):
     claim = _get(db, claim_id)
+    today = local_today()
+    subject, body = claims.follow_up_email(claim, today)
     return templates.TemplateResponse(request, "support/claim.html", _context(
-        section="claims", claim=claim, carrier=claim.carrier, row=claims.row(claim, local_today())))
+        section="claims", claim=claim, carrier=claim.carrier, row=claims.row(claim, today), today=today,
+        follow_up_subject=subject, follow_up_body=body))
+
+
+@router.post("/claims/{claim_id}/chased")
+def claim_chased(claim_id: int, request: Request, db: Session = Depends(get_db),
+                 user: User = Depends(require("support.claims"))):
+    claim = _get(db, claim_id)
+    claims.chased(db, claim, user, local_today())
+    db.commit()
+    flash(request, f"Noted. Next follow-up {claim.follow_up_on:%d/%m/%Y}.")
+    return RedirectResponse(f"/support/claims/{claim.id}", status_code=303)
+
+
+@router.post("/claims/{claim_id}/suggestion")
+def claim_suggestion(claim_id: int, request: Request, decision: str = Form(""), db: Session = Depends(get_db),
+                     user: User = Depends(require("support.claims"))):
+    claim = _get(db, claim_id)
+    try:
+        claims.settle_suggestion(db, claim, decision == "confirm", user)
+        db.commit()
+    except claims.ClaimError as exc:
+        flash(request, str(exc))
+    return RedirectResponse(f"/support/claims/{claim.id}", status_code=303)
 
 
 @router.get("/claims/{claim_id}/edit")
