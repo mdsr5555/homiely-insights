@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.9.3 (9 December 2026)
 
 - **The Claude connector for Carrier claims:** Claude (claude.ai → Connectors → Add custom
   connector, address `https://insights.homiely.com/mcp`) can list, read, add and update carrier
