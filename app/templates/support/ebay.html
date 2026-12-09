@@ -43,13 +43,13 @@
       {% endfor %}
     </nav>
     {# Search, sort and a filter for where each one stands. #}
-    <form method="get" action="/support/ebay" class="px-3 pt-2 flex gap-2" role="search" data-inbox-search>
+    <form method="get" action="/support/ebay" class="px-3 pt-2 flex items-center gap-2" role="search" data-inbox-search>
       <input type="hidden" name="tab" value="{{ ib.tab }}">{% if ib.show %}<input type="hidden" name="show" value="{{ ib.show }}">{% endif %}
       <label class="sr-only" for="inbox-q">Search</label>
       <input id="inbox-q" type="search" name="q" value="{{ ib.search }}" maxlength="100" placeholder="{{ 'Search username, item or text' if ib.tab == 'messages' else 'Search' }}"
-        class="min-w-0 flex-1 h-8 rounded-lg border border-slate-300 px-2 text-sm">
+        style="height: 2rem" class="min-w-0 flex-1 rounded-lg border border-slate-300 px-2 text-sm" data-inbox-q>
       <label class="sr-only" for="inbox-sort">Sort</label>
-      <select id="inbox-sort" name="sort" class="h-8 rounded-lg border border-slate-300 px-1 text-xs bg-white" onchange="this.form.requestSubmit()" data-inbox-sort>
+      <select id="inbox-sort" name="sort" style="height: 2rem" class="rounded-lg border border-slate-300 px-1 text-xs bg-white" onchange="this.form.requestSubmit()" data-inbox-sort>
         {% for key, label in ib.sorts.items() %}<option value="{{ key }}" {{ 'selected' if ib.sort == key }}>{{ label }}</option>{% endfor %}
       </select>
     </form>
