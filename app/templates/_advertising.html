@@ -25,6 +25,15 @@
     <label class="block min-w-0 flex-1 sm:w-36"><span class="{{ label }}">From</span>{{ date_input("start", v.start, input) }}</label>
     <label class="block min-w-0 flex-1 sm:w-36"><span class="{{ label }}">To</span>{{ date_input("end", v.end, input) }}</label>
   </div>
+  {# VAT: like Profit & Loss; changing it reloads the figures straight away. #}
+  <div class="min-w-0"><span class="{{ label }}">VAT</span>
+  <fieldset class="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 text-sm" data-ads-vat>
+    <legend class="sr-only">VAT</legend>
+    {% for value, text, short in [('incl', 'Including VAT', 'Incl. VAT'), ('excl', 'Excluding VAT', 'Excl. VAT')] %}
+    <label class="cursor-pointer"><input type="radio" name="vat" value="{{ value }}" class="peer sr-only" {{ 'checked' if v.vat == value }} onchange="this.form.requestSubmit()">
+      <span class="inline-flex items-center h-[2.125rem] px-2.5 sm:px-3 rounded-md whitespace-nowrap text-slate-600 peer-checked:bg-emerald-600 peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-emerald-500"><span class="sm:hidden" aria-hidden="true">{{ short }}</span><span class="hidden sm:inline">{{ text }}</span></span></label>
+    {% endfor %}
+  </fieldset></div>
   <div class="flex gap-2 ml-auto sm:ml-0">
     <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 sm:px-5 h-10 hover:bg-emerald-700">Apply</button>
     <a href="/reports/amazon/advertising" class="inline-flex items-center h-10 rounded-lg border border-slate-300 px-3 sm:px-4 text-sm hover:bg-slate-50">Reset</a>
@@ -33,21 +42,26 @@
 <script>document.querySelector('[data-ads-period]').addEventListener('change', e => { document.querySelector('[data-ads-custom]').hidden = e.target.value !== 'custom'; });</script>
 {% if not ads %}
 <p class="rounded-xl bg-white border border-slate-200 p-4 text-sm text-slate-600" data-ads-empty>No profile is chosen for {{ accounts[v.marketplace] }}: choose one above.</p>
-{% else %}{% set t = ads.total %}
-<p class="text-xs text-slate-500 mb-3">{{ accounts[v.marketplace] }} · {{ v.start }} to {{ v.end }} · {{ ads.currency }}, excluding VAT · sales and orders within 7 days of a click (Sponsored Products), as Amazon attributes them</p>
+{% else %}{% set t = ads.total %}{% set incl = v.vat != 'excl' %}{% set rate = '{:g}'.format(ads_vat_rate|float) %}
+<p class="text-xs text-slate-500 mb-1">{{ accounts[v.marketplace] }} · {{ v.start }} to {{ v.end }} · {{ ads.currency }} · sales and orders within 7 days of a click (Sponsored Products), as Amazon attributes them</p>
+<p class="text-xs mb-3 flex flex-wrap gap-x-3 gap-y-1" data-ads-vat-note="{{ v.vat }}">
+  {% if incl %}<span class="rounded-full bg-emerald-50 text-emerald-800 px-2 py-0.5"><strong class="font-medium">Ad sales, TACoS sales: including VAT</strong>, the price the customer paid, as Seller Central shows them</span>
+  {% else %}<span class="rounded-full bg-sky-50 text-sky-800 px-2 py-0.5"><strong class="font-medium">Ad sales, TACoS sales: excluding VAT</strong>{% if ads_vat_rate %} ({{ rate }}% VAT taken out){% else %} (not VAT-registered: nothing to take out){% endif %}, so they won't match Seller Central</span>{% endif %}
+  <span class="rounded-full bg-slate-100 text-slate-700 px-2 py-0.5"><strong class="font-medium">Spend and CPC: always excluding VAT</strong>, as Amazon reports them</span>
+</p>
 <section class="grid grid-cols-3 sm:grid-cols-6 2xl:grid-cols-11 gap-1.5 sm:gap-2 mb-4" data-ads-kpis>
   {% for text, value, help in [
-      ('Spend', gbp(t.cost), 'What the ads cost (excluding VAT).'),
-      ('Ad sales', gbp(t.sales), 'Sales Amazon attributes to the ads.'),
-      ('ACoS', pct(t.acos), 'Advertising cost of sales: spend ÷ ad sales.'),
-      ('TACoS', pct(ads_tacos), 'Total advertising cost of sale: spend ÷ all sales of the period (' ~ (gbp(ads_revenue) if ads_revenue is not none else 'none yet') ~ ', organic ones too, excluding VAT, from Profit & Loss). Lower is better.'),
-      ('ROAS', '–' if t.roas is none else '{:,.2f}'.format(t.roas), 'Return on ad spend: ad sales ÷ spend.'),
+      ('Spend', gbp(t.cost), 'What the ads cost, excluding VAT in both modes (Amazon invoices the VAT on ads separately).'),
+      ('Ad sales', gbp(t.sales), 'Sales Amazon attributes to the ads, ' ~ ('including VAT: the price the customer paid, as Seller Central shows them.' if incl else 'excluding VAT (Seller Central shows them including VAT).')),
+      ('ACoS', pct(t.acos), 'Advertising cost of sales: spend ÷ ad sales (' ~ ('including VAT, as Seller Central works it out' if incl else 'excluding VAT, so higher than Seller Central') ~ '). Lower is better.'),
+      ('TACoS', pct(ads_tacos), 'Total advertising cost of sale: spend ÷ all sales of the period (' ~ (gbp(ads_revenue) if ads_revenue is not none else 'none yet') ~ ', organic ones too, ' ~ ('including' if incl else 'excluding') ~ ' VAT, from Profit & Loss). Lower is better.'),
+      ('ROAS', '–' if t.roas is none else '{:,.2f}'.format(t.roas), 'Return on ad spend: ad sales ÷ spend (ad sales ' ~ ('including' if incl else 'excluding') ~ ' VAT). Higher is better.'),
       ('Orders', t.orders|num, 'Orders attributed to the ads.'),
       ('Units', t.units|num, 'Units in those orders.'),
       ('Impressions', t.impressions|num, 'Times the ads were shown.'),
       ('Clicks', t.clicks|num, 'Clicks on the ads.'),
       ('CTR', pct(t.ctr), 'Click-through rate: clicks ÷ impressions.'),
-      ('CPC', gbp(t.cpc), 'Cost per click: spend ÷ clicks.')] %}
+      ('CPC', gbp(t.cpc), 'Cost per click: spend ÷ clicks, excluding VAT in both modes.')] %}
   <div class="rounded-xl bg-white border border-slate-200 px-2 sm:px-3 py-2 min-w-0" data-ads-kpi="{{ text }}">
     <p class="flex items-center justify-between gap-1 text-xs text-slate-500 whitespace-nowrap">{{ text }}{% call info("About " ~ text, "right" if loop.index % 2 == 0 else "left") %}{{ help }}{% endcall %}</p>
     <p class="text-base sm:text-lg font-semibold tabular-nums leading-tight mt-0.5 truncate">{{ value }}</p>

@@ -9,7 +9,8 @@ use from them (Advertising tab; real ad spend per SKU in Profit & Loss).
 - Reports (v3, asynchronous): Sponsored Products by advertised SKU (spAdvertisedProduct),
   Sponsored Brands and Sponsored Display by campaign (sbCampaigns, sdCampaigns), daily. Each
   sync asks for the last SYNC_DAYS days (Amazon restates recent days), the first one for
-  first_days() (FIRST_DAYS, 21 on dev); rows are replaced day by day.
+  first_days() (FIRST_DAYS, 35 on dev); rows are replaced day by day. On dev a profile loaded
+  less far back (e.g. 21 days before v0.9.2) is filled back to first_days() once.
 
 Spend is in the profile's currency, excluding VAT (Amazon's reports).
 """
@@ -21,7 +22,7 @@ import logging
 import re
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from urllib.parse import urlencode
@@ -43,7 +44,7 @@ SCOPE = "advertising::campaign_management"
 CALLBACK_PATH = "/amazon-ads/callback"
 COUNTRY_MARKETPLACE = {"UK": "UK", "GB": "UK", "FR": "FR"}
 FIRST_DAYS = 90  # the first sync: the last 90 days (Amazon keeps about 95), so P&L has whole months
-DEV_FIRST_DAYS = 21  # on dev: 3 weeks (its data is never released, and it's quicker)
+DEV_FIRST_DAYS = 35  # on dev: 5 weeks, so "Last 30 days" can be checked against Amazon (quicker than 90)
 SYNC_DAYS = 14  # every sync after that: the last 14 days (attribution keeps changing them)
 MAX_REPORT_DAYS = 31  # Amazon's longest report: a longer period is asked for in parts
 # Sponsored Brands / Display: Amazon may keep only about 60 days of them (sources differ: 60 or 95),
@@ -332,7 +333,7 @@ def store(db: Session, profile: AmazonAdsProfile, kind: str, start: date, end: d
 
 
 def first_days() -> int:
-    """How far back the first sync of a profile goes: 90 days, 21 on dev."""
+    """How far back the first sync of a profile goes: 90 days, 35 on dev."""
     return DEV_FIRST_DAYS if get_settings().app_env == "dev" else FIRST_DAYS
 
 
@@ -381,12 +382,24 @@ def ask(db: Session, client: Client, today: date, now: datetime | None = None) -
     recent = {(r.profile_id, r.ad_product) for r in db.scalars(select(AmazonAdsReport).where(
         AmazonAdsReport.status == "done", AmazonAdsReport.asked_at >= now - timedelta(hours=ASK_AGAIN_HOURS)))}
     # Loaded: a first sync's report came back (longer than SYNC_DAYS); a daily sync's alone isn't.
-    loaded = {(r.profile_id, r.ad_product) for r in db.scalars(select(AmazonAdsReport).where(AmazonAdsReport.status == "done"))
-              if (r.end - r.start).days + 1 > SYNC_DAYS}
+    done = list(db.scalars(select(AmazonAdsReport).where(AmazonAdsReport.status == "done")))
+    loaded = {(r.profile_id, r.ad_product) for r in done if (r.end - r.start).days + 1 > SYNC_DAYS}
+    covered: dict[tuple[int, str], date] = {}  # how far back each profile's ad type is loaded
+    for r in done:
+        key = (r.profile_id, r.ad_product)
+        covered[key] = min(covered.get(key, r.start), r.start)
+    wanted = end - timedelta(days=first_days() - 1)
+    # Loaded less far back than first_days(): filled back once. Only where first_days() is within
+    # what Amazon keeps of every ad type (dev's 35), so a profile Amazon can't go back that far
+    # for is never asked again and again (production's 90 is the first sync only, as before).
+    backfill = first_days() <= SHORT_KEEP_DAYS
     for profile in db.scalars(select(AmazonAdsProfile).where(AmazonAdsProfile.selected.is_(True))):
         batch = uuid.uuid4().hex
         for kind in REPORTS:
             ever = profile.synced_from if kind == "SP" else (profile.id, kind) in loaded
+            reach = profile.synced_from if kind == "SP" else covered.get((profile.id, kind))
+            if ever and backfill and reach is not None and reach > wanted:
+                ever = None  # loaded, but not back far enough: once more from first_days()
             if (profile.id, kind) in being_made or ((profile.id, kind) in recent and (ever or kind == "SP")):
                 continue
             start = end - timedelta(days=(SYNC_DAYS if ever else first_days()) - 1)
@@ -543,6 +556,15 @@ class Summary:
     by_campaign: list[Metrics]
     by_day: list[tuple[date, Decimal, Decimal]]  # (day, spend, sales)
     currency: str
+
+    def without_vat(self, divisor: Decimal) -> Summary:
+        """The same figures with the VAT taken out of the ad sales (Amazon reports them at the price the
+        customer paid, VAT included). Spend is already without VAT, so it stays; ACoS and ROAS follow."""
+        if divisor == 1:
+            return self
+        ex = lambda m: replace(m, sales=m.sales / divisor)  # noqa: E731
+        return Summary(ex(self.total), [ex(m) for m in self.by_product], [ex(m) for m in self.by_sku],
+                       [ex(m) for m in self.by_campaign], [(d, c, s / divisor) for d, c, s in self.by_day], self.currency)
 
 
 def summary(db: Session, marketplace: str, start: date, end: date) -> Summary | None:

@@ -233,14 +233,20 @@ def advertising(request: Request, db: Session, context: dict):
     from app.services import amazon_ads
     filters, values, errors = read_filters(request)
     summary = amazon_ads.summary(db, filters.marketplace, filters.start, filters.end) if amazon_ads.connected(db) else None
-    # TACoS: ad spend ÷ every sale of the period (organic too), both excluding VAT like the ads reports.
-    revenue = pnl.cached(db, replace(filters, vat="excl", skus=(), compare=False), detail=False)["excl"].total.revenue if summary else None
+    # VAT: Amazon reports ad sales at the price the customer paid (VAT included) and spend without VAT,
+    # like Seller Central. Excluding VAT takes the marketplace's VAT out of the ad sales (not VAT-registered: nothing to take out).
+    rules = pnl.vat_rules(db.get(CompanyProfile, 1), filters.marketplace)
+    vat_rate = rules.rate if rules.revenue else Decimal(0)
+    if summary and filters.vat == "excl":
+        summary = summary.without_vat(1 + vat_rate / 100)
+    # TACoS: ad spend ÷ every sale of the period (organic too) from Profit & Loss, in the same VAT mode.
+    revenue = pnl.cached(db, replace(filters, skus=(), compare=False), detail=False)[filters.vat].total.revenue if summary else None
     tacos = (summary.total.cost / revenue * 100) if summary and revenue and revenue > 0 else None
     context.update({
         "ads_configured": amazon_ads.configured(), "ads_connection": amazon_ads.connection(db), "ads_connected": amazon_ads.connected(db),
         "ads_profiles": amazon_ads.profiles(db), "ads": summary, "ads_names": amazon_ads.AD_PRODUCT_NAMES,
         "ads_pending": amazon_ads.pending_reports(db) if amazon_ads.connected(db) else [],
-        "ads_revenue": revenue, "ads_tacos": tacos,
+        "ads_revenue": revenue, "ads_tacos": tacos, "ads_vat_rate": vat_rate,
         "v": values, "errors": errors, "periods": pnl.PERIODS, "accounts": pnl.ACCOUNTS, "currency_symbol": pnl.SYMBOLS.get(
             summary.currency if summary else filters.currency, "£"),
     })

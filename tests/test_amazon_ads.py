@@ -172,6 +172,24 @@ def test_reports_sync_and_the_advertising_tab(logged_in, db, ads_keys, monkeypat
     assert "max-w-none" in page and "data-ads-custom" in page  # full width; custom dates too
 
 
+
+def test_the_advertising_vat_switch(logged_in, db, ads_keys, monkeypatch, shop):  # noqa: F811
+    connect(db, monkeypatch, FakeAmazon({"SP": SP, "SB": SB}))
+    amazon_ads.sync(db, date(2026, 10, 1), sleep=lambda s: None)
+    db.commit()
+    url = "/reports/amazon/advertising?period=custom&start=01/09/2026&end=30/09/2026"
+    # Including VAT (the default): ad sales as Amazon reports them, the same as Seller Central.
+    page = logged_in.get(url).text
+    assert 'data-ads-vat-note="incl"' in page and "£132.00" in page and "15.0%</p>" in page
+    assert 'name="vat" value="incl"' in page and "Spend and CPC: always excluding VAT" in page and "data-ads-how" in page
+    # Excluding VAT: ad sales ÷ 1.2; the spend stays; ACoS and ROAS follow.
+    page = logged_in.get(url + "&vat=excl").text
+    assert 'data-ads-vat-note="excl"' in page and "£110.00" in page and "£19.75" in page and "18.0%</p>" in page
+    assert "(20% VAT taken out)" in page
+    summary = amazon_ads.summary(db, "UK", date(2026, 9, 1), date(2026, 9, 30)).without_vat(D("1.2"))
+    assert summary.total.sales == D("110") and summary.total.cost == D("19.75") and round(summary.total.roas, 2) == D("5.57")
+    assert sum(s for _, _, s in summary.by_day) == D("110")
+
 def test_profit_and_loss_uses_each_skus_own_ad_spend(db, ads_keys, monkeypatch, shop):  # noqa: F811
     before = pnl.build(db, filters())
     assert before.ads_estimated and before.total.ads == D("-36.00")
@@ -303,9 +321,9 @@ def test_a_profile_without_sponsored_brands_is_asked_once_and_not_a_problem(db, 
     assert len(uk_posts) == 3 + 2 + 2  # SP 3 parts; SB and SD: the old part refused, then the next, then stopped
 
 
-def test_dev_loads_3_weeks_the_first_time(monkeypatch):
+def test_dev_loads_5_weeks_the_first_time(monkeypatch):
     monkeypatch.setattr(get_settings(), "app_env", "dev")
-    assert amazon_ads.first_days() == 21
+    assert amazon_ads.first_days() == 35  # "Last 30 days" can be compared with Amazon
     monkeypatch.setattr(get_settings(), "app_env", "prod")
     assert amazon_ads.first_days() == 90
 
@@ -417,3 +435,41 @@ def test_a_duplicate_request_uses_the_report_amazon_is_already_making(db, ads_ke
     db.commit()
     assert result.problems == [] and result.rows == 6
     assert {r.report_id for r in db.scalars(select(AmazonAdsReport).where(AmazonAdsReport.ad_product == "SB"))} == {"SB"}
+
+
+def test_dev_loaded_only_3_weeks_is_filled_back_to_5_weeks_once(db, ads_keys, monkeypatch):
+    # Dev before v0.9.2 loaded 21 days; it goes back to 35 at the next sync, then 14 days a sync again.
+    monkeypatch.setattr(amazon_ads, "DEV_FIRST_DAYS", 21)
+    monkeypatch.setattr(get_settings(), "app_env", "dev")
+    fake = FakeAmazon({"SP": SP})
+    connect(db, monkeypatch, fake)
+    amazon_ads.sync(db, date(2026, 10, 1), sleep=lambda s: None)
+    db.commit()
+    assert reports_asked(db, "SP") == [(date(2026, 9, 10), date(2026, 9, 30))]
+    monkeypatch.setattr(amazon_ads, "DEV_FIRST_DAYS", 35)
+    a_day_later(db)
+    amazon_ads.sync(db, date(2026, 10, 2), sleep=lambda s: None)
+    db.commit()
+    assert reports_asked(db, "SP") == [(date(2026, 8, 28), date(2026, 9, 27)), (date(2026, 9, 10), date(2026, 9, 30)),
+                                       (date(2026, 9, 28), date(2026, 10, 1))]
+    assert amazon_ads.profile_for(db, "UK").synced_from == date(2026, 8, 28)
+    a_day_later(db)
+    amazon_ads.sync(db, date(2026, 10, 3), sleep=lambda s: None)
+    db.commit()
+    assert (date(2026, 9, 19), date(2026, 10, 2)) in reports_asked(db, "SP") and len(reports_asked(db, "SP")) == 4  # the last 14 days
+
+
+def test_production_never_refills_beyond_its_first_sync(db, ads_keys, monkeypatch):
+    monkeypatch.setattr(get_settings(), "app_env", "prod")
+    fake = FakeAmazon({"SP": SP})
+    connect(db, monkeypatch, fake)
+    amazon_ads.sync(db, date(2026, 10, 1), sleep=lambda s: None)
+    db.commit()
+    uk = amazon_ads.profile_for(db, "UK")
+    uk.synced_from = date(2026, 9, 1)  # e.g. Amazon had less than 90 days
+    db.commit()
+    a_day_later(db)
+    amazon_ads.sync(db, date(2026, 10, 2), sleep=lambda s: None)
+    db.commit()
+    assert (date(2026, 9, 18), date(2026, 10, 1)) in reports_asked(db, "SP")  # just the last 14 days
+    assert len(reports_asked(db, "SP")) == 3 + 1  # the first sync's 3 parts, then one 14-day report: no refill

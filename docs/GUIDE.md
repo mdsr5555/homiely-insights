@@ -993,15 +993,24 @@ Sources:
 
 The Advertising tab connects the **Amazon Ads API** (Europe) and shows, for Amazon UK or Amazon
 France and a period:
-- spend, ad sales, ACoS, **TACoS** (spend ÷ every sale of the period, from Profit & Loss,
-  excluding VAT), ROAS, orders, units, impressions, clicks, CTR and CPC (each with an ⓘ), as
-  compact cards across the whole screen width; Account, Period (custom dates too), Apply and
-  Reset on one line;
+- spend, ad sales, ACoS, **TACoS** (spend ÷ every sale of the period, from Profit & Loss, in
+  the VAT mode shown), ROAS, orders, units, impressions, clicks, CTR and CPC (each with an ⓘ), as
+  compact cards across the whole screen width; Account, Period (custom dates too), **VAT**, Apply
+  and Reset on one line;
 - tables by ad type (Sponsored Products, Brands, Display), Sponsored Products by SKU, and
   Sponsored Brands / Display by campaign.
 
-The figures are in the profile's currency, excluding VAT, with sales within 7 days of a click as
-Amazon attributes them.
+The figures are in the profile's currency, with sales within 7 days of a click as Amazon
+attributes them. **VAT**, like Profit & Loss (a line under the filters and the ⓘ by the heading say
+which figures include it):
+- **Spend and CPC are always excluding VAT**: Amazon reports ad spend without VAT and invoices the
+  VAT on it separately.
+- **Ad sales**: Amazon reports them at the price the customer paid, VAT included. **Including VAT**
+  (the default) shows them that way, so ad sales, ACoS and ROAS match Seller Central for the same
+  dates; **Excluding VAT** takes the marketplace's VAT out (÷ 1.2 at 20%), so ACoS is higher: the
+  ads' true share of the money kept. Not VAT-registered: nothing is taken out.
+- **TACoS** uses Profit & Loss revenue in the same mode. Orders, units, impressions, clicks, CTR
+  and conversion have no VAT.
 
 Until it's connected the tab says **Not connected**, and Profit & Loss shares the account's ad
 charges over the SKUs by revenue (marked *estimated*). Once connected, and loaded back to the
@@ -1010,7 +1019,8 @@ Brands and Display are account-level ads. Including VAT adds UK VAT to UK ads; F
 reverse-charged.
 
 - **Syncs:** production asks Amazon for the last 14 days every day at 09:20 (the first time,
-  the last 90 days, asked for in parts of 31 days; on dev 21 days). Amazon makes each report in the
+  the last 90 days, asked for in parts of 31 days; on dev 35 days, and a dev copy loaded with
+  fewer is filled back to 35 days once, so "last 30 days" is complete). Amazon makes each report in the
   background, sometimes over hours: the sync asks for them, waits about 3 minutes for quick ones,
   and the rest are collected automatically (every 15 minutes, in every copy) once ready; the card
   says how many are being made. A report made in the last 12 hours isn't asked for again; one not

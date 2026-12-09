@@ -16,7 +16,13 @@
   Net profit = revenue − fees − refunds − ads − storage − COGS. ROI = net profit ÷ (COGS + ad spend).
   "Including VAT" shows the money as it flows; "Excluding VAT" takes the VAT out where there is some, by each marketplace's own rules (the Breakdown says how, for each kind of money; Help &amp; Guide → "VAT in Amazon Profit &amp; Loss").
   Account-level costs (subscription, storage without SKU detail, storage entered by hand, other costs not tied to a SKU) are one line, never shared out across SKUs. Ads Amazon charges for the whole account are shared over the SKUs by revenue (estimated) until Amazon Ads is connected.
-  The comparison is always the same number of days, immediately before the period.</span>{% endif %}</span>{% endcall %}
+  The comparison is always the same number of days, immediately before the period.</span>{% endif %}{% if tab == 'advertising' %}<span class="block mt-2" data-ads-how>Which figures include VAT:
+  <span class="block">• Spend and CPC: always excluding VAT. Amazon reports ad spend without VAT and invoices the VAT on it separately (reclaimed in the VAT return).</span>
+  <span class="block">• Ad sales: Amazon reports them at the price the customer paid, so including VAT. "Including VAT" shows them that way, the same as Seller Central; "Excluding VAT" takes the marketplace's VAT out (its rate in Settings, usually 20%: ÷ 1.2).</span>
+  <span class="block">• ACoS (spend ÷ ad sales) and ROAS (ad sales ÷ spend) follow the switch. Including VAT matches Seller Central; excluding VAT gives a higher ACoS, the true share of the money you keep.</span>
+  <span class="block">• TACoS: spend ÷ all sales of the period from Profit &amp; Loss, in the same VAT mode.</span>
+  <span class="block">• Orders, units, impressions, clicks, CTR and conversion have no VAT.</span>
+  To compare with Seller Central, use "Including VAT" and the same dates.</span>{% endif %}</span>{% endcall %}
 </div>
 {{ amazon_tabs(tabs, tab) }}
 
