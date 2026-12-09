@@ -1,11 +1,11 @@
 """The Support tab: each channel's customer support (eBay first) and Carrier claims."""
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from urllib.parse import urlencode
 
 from fastapi.responses import RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.auth import require
@@ -176,44 +176,56 @@ def ebay_review(thread_id: int, request: Request, decision: str = Form(""), note
 # ---------------------------------------------------------------- each channel's customer support
 
 
-# The inbox's tabs are kinds of conversation; where each one stands is a status, filtered inside a tab.
+# The inbox's tabs are kinds of conversation, each listing the last 90 days; where each one stands
+# (action needed, waiting for buyer, done) is a badge on the row.
 INBOX_TABS = {"cases": "Cases", "messages": "Customer messages", "notices": "eBay notifications"}
-INBOX_STATUSES = {"all": "All", "action": "Action needed", "buyer": "Waiting for buyer", "done": "Done"}
+INBOX_STATUSES = {"action": "Action needed", "buyer": "Waiting for buyer", "done": "Done"}
+INBOX_DAYS = 90
 
 
 def status_group(thread: SupportThread) -> str:
-    """Which status filter a case falls under: action, buyer or done."""
+    """Where a case stands: action, buyer or done."""
     if thread.status == "with_buyer":
         return "buyer"
     return "action" if thread.status in cases.OPEN_THREADS else "done"
 
 
-def _inbox(db: Session, tab: str, status: str, thread_id: int | None) -> dict:
-    """The eBay inbox: the tab and status filter shown, its list and the conversation open in the middle.
+def recent_cases(db: Session, days: int = INBOX_DAYS) -> list[SupportThread]:
+    """The eBay cases of the last `days` days (opened, or changed since): those needing an answer
+    first (the soonest to answer first), then those waiting for the buyer, then the done (newest first)."""
+    since = datetime.now(UTC) - timedelta(days=days)
+    rows = list(db.scalars(select(SupportThread).where(
+        SupportThread.channel == "ebay",
+        or_(SupportThread.opened_at >= since, SupportThread.updated_at >= since, SupportThread.status.in_(cases.OPEN_THREADS)))))
+    order = {key: i for i, key in enumerate(INBOX_STATUSES)}
+    open_ids = {t.id: i for i, t in enumerate(cases.queue(db))}
+    done = sorted((t for t in rows if status_group(t) == "done"),
+                  key=lambda t: (t.updated_at or t.created_at).timestamp() if (t.updated_at or t.created_at) else 0, reverse=True)
+    still_open = sorted((t for t in rows if status_group(t) != "done"),
+                        key=lambda t: (order[status_group(t)], open_ids.get(t.id, 0)))
+    return still_open + done
+
+
+def _inbox(db: Session, tab: str, thread_id: int | None) -> dict:
+    """The eBay inbox: the tab shown, its list (last 90 days) and the conversation open in the middle.
     Customer messages and eBay notifications stay empty until buyer messages are switched on (step 3b)."""
     tab = tab if tab in INBOX_TABS else "cases"
-    open_threads = cases.queue(db)
-    groups = {"action": [t for t in open_threads if t.status != "with_buyer"],
-              "buyer": [t for t in open_threads if t.status == "with_buyer"], "done": cases.recent(db)}
-    groups["all"] = groups["action"] + groups["buyer"] + groups["done"]
-    counts = {"cases": len(open_threads), "messages": 0, "notices": 0}
+    case_rows = recent_cases(db)
+    counts = {"cases": len(case_rows), "messages": 0, "notices": 0}
+    rows = case_rows if tab == "cases" else []
     selected = db.get(SupportThread, thread_id) if thread_id and tab == "cases" else None
     if selected is not None and selected.channel != "ebay":
         selected = None
-    if status not in INBOX_STATUSES:
-        status = "all"
-    rows = groups[status] if tab == "cases" else []
     if selected is None and rows:
         selected = rows[0]
     # A suggestion made before the facts changed (e.g. the tracking found since): shown as out of date.
     stale = bool(selected and selected.proposal and selected.facts_hash and selected.facts_hash != cases.facts_hash(selected))
-    return {"tabs": INBOX_TABS, "tab": tab, "counts": counts, "statuses": INBOX_STATUSES, "status": status,
-            "groups": groups, "rows": rows, "selected": selected, "stale": stale, "group_of": status_group}
+    return {"tabs": INBOX_TABS, "tab": tab, "counts": counts, "statuses": INBOX_STATUSES, "days": INBOX_DAYS,
+            "rows": rows, "selected": selected, "stale": stale, "group_of": status_group}
 
 
 @router.get("/{channel}")
-def channel_page(channel: str, request: Request, tab: str = "", status: str = "", view: str = "",
-                 t: int | None = None, db: Session = Depends(get_db)):
+def channel_page(channel: str, request: Request, tab: str = "", t: int | None = None, db: Session = Depends(get_db)):
     found = channels.BY_KEY.get(channel)
     if found is None:
         raise HTTPException(status_code=404)
@@ -225,7 +237,7 @@ def channel_page(channel: str, request: Request, tab: str = "", status: str = ""
         section="ebay", channel=found, deletion_url=deletion.endpoint_url(),
         deletion_ready=deletion.verification_token() is not None, deletion_days=days,
         deletion_week={name: sum(getattr(d, name) or 0 for d in days) for name in ("received", "verified", "refused", "failed")},
-        retention_days=privacy.RETENTION_DAYS, inbox=_inbox(db, tab, status or view, t),  # view: the old name of the status filter
+        retention_days=privacy.RETENTION_DAYS, inbox=_inbox(db, tab, t),
         case_types=CASE_TYPES, actions=ACTIONS, thread_statuses=THREAD_STATUSES, decisions=DECISIONS,
         ai_ready=ai.configured(), ai_model=ai.model(), ai_spent=ai.spent_this_month(db), ai_budget=ai.budget(),
         ai_calls=ai.calls_this_month(db), last_check=_last_check(db), check_busy=manual_sync.busy(db),

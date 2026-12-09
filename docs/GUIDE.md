@@ -795,7 +795,11 @@ Every outside account the app works with, in one place, one tab each:
 
 - **eBay:** the connection (store, marketplace, the permissions eBay granted), **Reconnect** and
   **Disconnect**, the account label, the developer set-up, the Sync buttons (listings, sales,
-  fees, ads, returns), **Check API limits** and the history.
+  fees, ads, returns), **Check API limits** and the history. Below, the **eBay syncs** table: every
+  eBay call the app makes (sales, listings, fees, Promoted Listings, returns, API limits, Support's
+  case checks), each with its last run, how long it took, the result (the error when it failed),
+  the rows that came back and the last success. Support's customer messages and eBay
+  notifications are listed as not switched on until the keyset switch.
 - **Amazon:** **Seller Central** (set up on the server: stock, sales, listings, returns, money,
   inbound shipments, fee estimates), each sync with its schedule, last run, last success and
   **Sync now**, and their history; then **Amazon Ads**: Connect / Disconnect, the UK and France
@@ -1379,13 +1383,14 @@ heading is the one chosen (e.g. "eBay customer support"):
 
 - **eBay customer support** (Level 0: the assistant suggests, people decide; nothing is ever sent
   to a buyer or to eBay from here). A full-width inbox in three panes, like a chat app.
-  **Left**: three tabs, one for each kind of conversation: **Cases** (every open eBay **item not
-  received** inquiry and **case escalated to eBay**, from the eBay returns sync), **Customer
-  messages** and **eBay notifications** (both empty until message reading is switched on, after
-  the keyset switch in Set-up and privacy). Inside a tab, status filters with counts: **All**,
-  **Action needed** (our turn), **Waiting for buyer** (eBay waits for the buyer: no suggestion is
-  asked for) and **Done**; each row shows its status as a coloured badge. Escalated cases first,
-  then the oldest. **Middle**: the conversation, oldest first: the item and SKU, the order (linked
+  **Left**: three tabs, one for each kind of conversation, each listing the **last 90 days**, with
+  its count in a green circle: **Cases** (every eBay **item not received** inquiry and **case
+  escalated to eBay**, from the eBay returns sync), **Customer messages** and **eBay
+  notifications** (both empty until message reading is switched on, after the keyset switch; the
+  syncs are in Connected accounts → eBay). Each row shows where it stands as a badge: **Action
+  needed** (our turn), **Waiting for buyer** (eBay waits for the buyer: no suggestion is asked for)
+  or **Done**. Action needed first, then waiting for the buyer (escalated cases first, then the
+  oldest), then done (newest first). **Middle**: the conversation, oldest first: the item and SKU, the order (linked
   to eBay), its tracking number (read from eBay once, linked to the carrier's tracking page).
   eBay's events (dispatched, opened, eBay's status now) are small grey lines in the middle; the
   team's decisions are yellow notes marked "only our team sees this"; buyers' messages will sit on

@@ -104,5 +104,56 @@ def server_settings() -> list[Setting]:
     ]
 
 
+# Connected accounts → eBay: every eBay sync in one table. The seller's syncs (ebay_sync_runs), the
+# support case checks (sync_runs) and the message reading still to come (step 3b, after the keyset switch).
+EBAY_KINDS = {"sales": "Sales (orders)", "listings": "Listings", "finances": "Fees and ad charges",
+              "ads": "Promoted Listings reports", "returns": "Returns and cases", "limits": "API limits check"}
+
+
+@dataclass
+class EbaySync:
+    key: str
+    label: str
+    status: str | None  # success / failed / running / queued; None: never run, or not switched on
+    started_at: datetime | None
+    took: str  # how long it ran, in words ("" when not finished)
+    rows: int | None
+    result: str  # the error, or a short note
+    last_success_at: datetime | None
+    off: str = ""  # why it isn't running at all
+
+
+def took(started: datetime | None, finished: datetime | None) -> str:
+    if not started or not finished:
+        return ""
+    seconds = max(0, int((finished - started).total_seconds()))
+    if seconds < 60:
+        return f"{seconds} s"
+    minutes, seconds = divmod(seconds, 60)
+    return f"{minutes} min {seconds} s" if minutes < 10 else f"{minutes} min"
+
+
+def ebay_syncs(db: Session) -> list[EbaySync]:
+    from app.ebay_models import EbaySyncRun
+
+    rows = []
+    for kind, label in EBAY_KINDS.items():
+        last = db.scalar(select(EbaySyncRun).where(EbaySyncRun.kind == kind).order_by(EbaySyncRun.id.desc()).limit(1))
+        ok = db.scalar(select(EbaySyncRun).where(EbaySyncRun.kind == kind, EbaySyncRun.status == "success")
+                       .order_by(EbaySyncRun.id.desc()).limit(1))
+        rows.append(EbaySync(kind, label, last.status if last else None, last.started_at if last else None,
+                             took(last.started_at, last.finished_at) if last else "", last.records if last else None,
+                             (last.error or "") if last else "", (ok.finished_at or ok.started_at) if ok else None))
+    last, ok = _latest(db, "support_ebay"), _latest(db, "support_ebay", success=True)
+    rows.append(EbaySync("support_ebay", "Support: case checks", last.status if last else None,
+                         last.started_at if last else None, took(last.started_at, last.finished_at) if last else "",
+                         last.rows if last else None, (last.error or "") if last else "",
+                         (ok.finished_at or ok.started_at) if ok else None))
+    waiting = "Not switched on yet: needs the eBay keyset switched to account-deletion notifications"
+    rows.append(EbaySync("support_messages", "Support: customer messages", None, None, "", None, "", None, off=waiting))
+    rows.append(EbaySync("support_notices", "Support: eBay notifications", None, None, "", None, "", None, off=waiting))
+    return rows
+
+
 def last_run_at(row: JobRow) -> datetime | None:
     return row.last.started_at if row.last else None

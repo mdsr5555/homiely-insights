@@ -41,7 +41,7 @@ def sync_now(job: str, request: Request, db: Session = Depends(get_db), user: Us
 def _ebay(request: Request, db: Session) -> dict:
     from app.routes.ebay import connection_context
 
-    return {**connection_context(request, db), "ebay_schedule": connected.EBAY_SCHEDULE if get_settings().ebay_syncs_scheduled
+    return {**connection_context(request, db), "ebay_syncs": connected.ebay_syncs(db), "ebay_schedule": connected.EBAY_SCHEDULE if get_settings().ebay_syncs_scheduled
             else "Not scheduled in this copy: Sync now only"}
 
 

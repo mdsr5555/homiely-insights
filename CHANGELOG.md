@@ -2,9 +2,11 @@
 
 ## Unreleased
 
+- **Connected accounts → eBay → eBay syncs**: every eBay call in one table (last run, how long it
+  took, result, rows, last success), with Support's message reading shown as not switched on yet.
 - **eBay customer support, message style**: full width; the tabs are kinds of conversation
-  (**Cases**, **Customer messages**, **eBay notifications**) and Action needed / Waiting for buyer
-  / Done are status filters inside them, shown on each row as a badge. The case reads like a chat,
+  (**Cases**, **Customer messages**, **eBay notifications**), each the last 90 days with its count
+  in a green circle; Action needed / Waiting for buyer / Done is a badge on each row. The case reads like a chat,
   oldest first: eBay's events centred in grey, the team's decisions as yellow "only our team sees
   this" notes; buyers' messages will be on the left and ours on the right. Customer messages and
   eBay notifications fill once message reading is switched on (after the eBay keyset switch).

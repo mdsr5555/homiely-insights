@@ -21,24 +21,21 @@
   {% endif %}
 </div>
 
-{# Badges for where a case stands (the status filters inside a tab). #}
+{# Badges for where a case stands. #}
 {% set badge = {'action': 'bg-emerald-50 text-emerald-800 ring-emerald-200', 'buyer': 'bg-slate-100 text-slate-600 ring-slate-200',
                 'done': 'bg-white text-slate-400 ring-slate-200'} %}
-{% set q = 'tab=' ~ ib.tab ~ '&status=' ~ ib.status %}
+{% set q = 'tab=' ~ ib.tab %}
 <div class="grid grid-cols-1 gap-3 lg:grid-cols-[22rem_minmax(0,1fr)_21rem] lg:h-[calc(100vh-12rem)] lg:min-h-[34rem]" data-inbox>
   {# ------------------------------------------------ left: the conversations #}
   <aside class="rounded-xl bg-white border border-slate-200 {{ 'hidden lg:flex' if picked else 'flex' }} flex-col min-h-0 min-w-0" data-inbox-list>
-    {# Tabs: kinds of conversation. #}
-    <nav class="flex border-b border-slate-200 text-xs sm:text-sm" aria-label="Kinds">
+    {# Tabs: kinds of conversation, each the last 90 days; the count in a circle. #}
+    <nav class="grid grid-cols-3 border-b border-slate-200 text-xs sm:text-sm" aria-label="Kinds">
       {% for key, label in ib.tabs.items() %}
-      <a href="/support/ebay?tab={{ key }}" class="flex-1 text-center px-1 py-2.5 border-b-2 leading-tight {{ 'border-emerald-600 text-emerald-800 font-medium' if ib.tab == key else 'border-transparent text-slate-500 hover:text-slate-800' }}" data-inbox-tab="{{ key }}">{{ label }}{% if ib.counts[key] %} <span class="tabular-nums">{{ ib.counts[key] }}</span>{% endif %}</a>
-      {% endfor %}
-    </nav>
-    {# Status filters: where each one stands. #}
-    <nav class="flex gap-1.5 overflow-x-auto px-3 py-2 border-b border-slate-100 text-xs" aria-label="Status">
-      {% for key, label in ib.statuses.items() %}
-      {% set n = ib.groups[key]|length if ib.tab == 'cases' else 0 %}
-      <a href="/support/ebay?tab={{ ib.tab }}&status={{ key }}" class="shrink-0 rounded-full px-2.5 py-1 ring-1 {{ 'bg-emerald-600 text-white ring-emerald-600' if ib.status == key else 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50' }}" data-inbox-status="{{ key }}">{{ label }} <span class="tabular-nums {{ 'opacity-80' if ib.status == key else 'text-slate-400' }}">{{ n }}</span></a>
+      {% set n = ib.counts[key] %}
+      <a href="/support/ebay?tab={{ key }}" class="flex items-center justify-center gap-1.5 text-center px-1 py-2 min-h-[3rem] border-b-2 leading-tight {{ 'border-emerald-600 text-emerald-800 font-medium' if ib.tab == key else 'border-transparent text-slate-500 hover:text-slate-800' }}" data-inbox-tab="{{ key }}">
+        <span>{{ label }}</span>
+        <span class="shrink-0 inline-grid place-items-center min-w-[1.25rem] h-5 px-1 rounded-full text-[11px] font-semibold tabular-nums {{ 'bg-emerald-600 text-white' if n else 'bg-slate-100 text-slate-500' }}" data-tab-count>{{ n }}</span>
+      </a>
       {% endfor %}
     </nav>
     <ul class="overflow-y-auto flex-1 divide-y divide-slate-100">
@@ -57,16 +54,14 @@
       </a></li>
       {% else %}
       <li class="px-4 py-8 text-sm text-slate-500 text-center" data-queue-empty>
-        {% if ib.tab == 'messages' %}<span data-messages-later>Buyers' messages show here, one conversation per buyer and item, once message reading is switched on. That needs the eBay keyset switched to account-deletion notifications first (Set-up and privacy, step 2).</span>
-        {% elif ib.tab == 'notices' %}<span data-notices-later>Messages from eBay itself show here once message reading is switched on (Set-up and privacy, step 2).</span>
-        {% elif ib.status == 'action' %}Nothing needs an answer{% if not last_check %}: press Check now to read eBay's cases{% endif %}.
-        {% elif ib.status == 'buyer' %}No cases waiting for the buyer.
-        {% elif ib.status == 'done' %}Nothing done yet.
-        {% else %}No open cases{% if not last_check %}: press Check now to read eBay's cases{% endif %}.{% endif %}
+        {% if ib.tab == 'messages' %}<span data-messages-later>Buyers' messages will show here, one conversation per buyer and item. Not switched on yet: it needs the eBay keyset switched to account-deletion notifications first.</span>
+        {% elif ib.tab == 'notices' %}<span data-notices-later>Messages from eBay itself will show here. Not switched on yet: it needs the eBay keyset switched to account-deletion notifications first.</span>
+        {% else %}No eBay cases in the last {{ ib.days }} days{% if not last_check %}: press Check now to read eBay's cases{% endif %}.{% endif %}
+        {% if ib.tab != 'cases' and can(me, 'settings.manage') %}<a href="/accounts/ebay#ebay-syncs" class="mt-2 block text-emerald-800 underline" data-see-syncs>See every eBay sync in Connected accounts</a>{% endif %}
       </li>
       {% endfor %}
     </ul>
-    {% if ib.tab == 'cases' %}<p class="hidden lg:block border-t border-slate-100 px-3 py-2 text-[11px] text-slate-400">Item not received inquiries and cases escalated to eBay.</p>{% endif %}
+    <p class="hidden lg:block border-t border-slate-100 px-3 py-2 text-[11px] text-slate-400">Last {{ ib.days }} days{% if ib.tab == 'cases' %}: item not received inquiries and cases escalated to eBay{% endif %}.</p>
   </aside>
 
   {# ------------------------------------------------ middle: the conversation, chat style #}

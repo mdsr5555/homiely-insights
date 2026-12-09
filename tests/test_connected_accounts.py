@@ -27,6 +27,9 @@ def test_ebay_products_shows_one_line_and_the_controls_are_on_connected_accounts
     assert "Sync Listings" not in page and f'action="/ebay/{a.id}/disconnect"' not in page
     accounts = logged_in.get("/accounts/ebay").text
     assert "Sync Listings" in accounts and f'action="/ebay/{a.id}/disconnect"' in accounts and "data-ebay-schedule" in accounts
+    # Every eBay sync in one table, the message reading shown as not switched on yet.
+    assert "data-ebay-syncs" in accounts and 'data-ebay-sync="sales"' in accounts and 'data-ebay-sync="support_ebay"' in accounts
+    assert 'data-ebay-sync="support_messages"' in accounts and "data-sync-off" in accounts
     response = logged_in.post(f"/ebay/{a.id}/label", data={"display_name": "Homiely Store", "form_token": "x1"},
                               follow_redirects=False)
     assert response.headers["location"] == "/accounts/ebay"  # back to where the controls are
@@ -71,3 +74,24 @@ def test_old_settings_links_go_to_connected_accounts(logged_in):
 
     msg = build_message("owner@example.com", "Backup problem", "backup_failed", {"env": "prod", "problem": "disk full"})
     assert msg.as_string().count("/accounts/other#backups") >= 2 and "/settings#backups" not in msg.as_string()
+
+
+def test_the_ebay_syncs_table_says_when_each_ran_how_long_and_how_many_rows(logged_in, db, configured):
+    from datetime import UTC, datetime
+
+    from app.ebay_models import EbaySyncRun
+    from app.services import connected
+
+    a = account(db)
+    start = datetime(2026, 12, 9, 9, 0, tzinfo=UTC)
+    db.add(EbaySyncRun(account_id=a.id, kind="sales", status="success", started_at=start,
+                       finished_at=datetime(2026, 12, 9, 9, 1, 30, tzinfo=UTC), records=42))
+    db.add(EbaySyncRun(account_id=a.id, kind="returns", status="failed", started_at=start, finished_at=start,
+                       error="eBay said no"))
+    db.commit()
+    rows = {r.key: r for r in connected.ebay_syncs(db)}
+    assert (rows["sales"].status, rows["sales"].took, rows["sales"].rows) == ("success", "1 min 30 s", 42)
+    assert rows["returns"].status == "failed" and rows["returns"].result == "eBay said no" and rows["returns"].last_success_at is None
+    assert rows["listings"].status is None and rows["support_notices"].off
+    page = logged_in.get("/accounts/ebay").text
+    assert "1 min 30 s" in page and "eBay said no" in page
