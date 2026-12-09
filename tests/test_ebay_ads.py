@@ -300,7 +300,7 @@ def test_without_the_marketing_scope_nothing_is_called_and_the_page_says_reconne
     run = read(db, a)
     assert ebay_fake.calls == [] and "Reconnect eBay" in json.loads(run.summary)["skipped"] and a.status == "connected"
     assert "data-ads-reconnect" in logged_in.get("/reports/ebay/monthly", params={"month": f"{MONTH:%Y-%m}"}).text
-    assert "Sync Ads" not in logged_in.get("/ebay").text
+    assert "Sync Ads" not in logged_in.get("/accounts/ebay").text
 
 
 def test_a_refused_report_doesnt_ask_for_a_reconnect(db, fake, monkeypatch):
@@ -406,7 +406,7 @@ def test_ebays_reason_for_a_refused_report_is_shown_and_the_page_shows_the_month
     db.refresh(run)
     assert run.error == ("Asking for a report (createReportTask) failed (HTTP 400, eBay error 35119): "
                          "eBay says: 35119: The metric key 'cpc_x' is not supported. (cpc_x)")
-    page = logged_in.get("/ebay").text
+    page = logged_in.get("/accounts/ebay").text
     assert f"Month: {MONTH:%Y-%m}" in page and "History imported through {" not in page
 
 

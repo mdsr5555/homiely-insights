@@ -29,7 +29,7 @@ class FakeClaude:
         self.suggestion = suggestion or ai.Suggestion(
             case_type="inr_unknown", summary="Not received after 6 days; Evri tracking to check.",
             draft_reply="Hello, sorry your parcel hasn't arrived. Kind regards, Homiely", action="check_tracking",
-            action_detail="Check the Evri link", confidence="high", needs_human=False, human_reason=None)
+            action_detail="Check the Evri link", confidence="high", needs_human=False, human_reason=None, priority="normal")
         self.stop_reason = stop_reason
         self.usage = usage or SimpleNamespace(input_tokens=1200, output_tokens=800, cache_read_input_tokens=0,
                                               cache_creation_input_tokens=1000)
@@ -173,7 +173,7 @@ def test_reviews_need_a_reason_to_reject_and_a_claim_is_filled_in(db, keyed, acc
     db.commit()
     thread = db.scalar(select(SupportThread))
     page = client.get("/support/ebay")
-    assert page.status_code == 200 and "INR-5001" in page.text and "Copy reply" in page.text and "Check now" in page.text
+    assert page.status_code == 200 and "INR-5001" in page.text and "Copy suggested reply" in page.text and "Check now" in page.text
     bad = client.post(f"/support/ebay/threads/{thread.id}/review", data={"decision": "rejected", "note": ""},
                       follow_redirects=False)
     assert bad.status_code == 303 and db.scalar(select(SupportReview)) is None
@@ -206,7 +206,7 @@ def test_scheduled_only_on_production_when_switched_on(monkeypatch):
         monkeypatch.setattr(s, "sync_enabled", None)
         monkeypatch.setattr(s, "support_ebay_scheduled", switched)
         assert worker_main.support_jobs(scheduler, s) == expected
-    assert added == [("cron", {"hour": "8-20/2", "minute": 35, "id": "support_ebay"})]
+    assert added == [("cron", {"hour": "7-20", "minute": "5,35", "id": "support_ebay"})]  # every 30 minutes, 07:05-20:35
 
 
 def test_costs_per_model():
@@ -267,14 +267,59 @@ def test_the_inbox_lists_and_the_open_conversation(db, keyed, account, client, l
     db.commit()
     page = client.get("/support/ebay").text
     assert "<h1" in page and "eBay customer support" in page and "data-support-nav" not in page
-    assert 'data-inbox-view="action"' in page and 'data-thread="INR-2"' in page and 'data-thread="INR-1"' not in page
-    assert "data-conversation" in page and "data-composer" in page and "Kind regards, Homiely" in page
-    waiting = client.get("/support/ebay?view=buyer").text
-    assert 'data-thread="INR-1"' in waiting and "data-with-buyer" in waiting and "data-review-form" in waiting
-    one = db.scalar(select(SupportThread).where(SupportThread.source_ref == "INR-2"))
-    opened = client.get(f"/support/ebay?t={one.id}").text
+    # Cases tab: the last 90 days in one list, the one needing an answer first and open; each says where it stands.
+    assert 'data-inbox-tab="cases"' in page and "data-inbox-status" not in page  # statuses are badges, not filters
+    assert page.index('data-thread="INR-2"') < page.index('data-thread="INR-1"')
+    assert 'data-status-badge="action"' in page and 'data-status-badge="buyer"' in page
+    assert "data-conversation" in page and "data-composer" in page and "Kind regards,\nHomiely</textarea>" in page
+    one = db.scalar(select(SupportThread).where(SupportThread.source_ref == "INR-1"))
+    waiting = client.get(f"/support/ebay?t={one.id}").text
+    assert "data-with-buyer" in waiting and "data-review-form" in waiting
+    two = db.scalar(select(SupportThread).where(SupportThread.source_ref == "INR-2"))
+    opened = client.get(f"/support/ebay?t={two.id}").text
     assert 'data-thread="INR-2"' in opened and "data-proposal" in opened
-    assert client.get("/support/ebay?view=done").status_code == 200
+
+
+def test_tabs_are_kinds_with_a_count_and_the_case_reads_like_a_chat(db, keyed, account, client, logged_in):
+    add_case(db, account, ref="INR-1", status="WAITING_BUYER_RESPONSE")
+    add_case(db, account, ref="INR-2")
+    cases.check(db, TODAY, ai_client=FakeClaude(), ebay_client=FakeEbay())
+    db.commit()
+    page = client.get("/support/ebay").text
+    assert [m for m in ("Cases", "Customer messages", "eBay notifications") if m in page] == ["Cases", "Customer messages", "eBay notifications"]
+    assert 'bg-emerald-600 text-white" data-tab-count>2<' in page  # the count in a green circle
+    assert "max-w-none" in page and "Last 90 days" in page
+    # eBay's events sit centred, ending with where eBay says it stands now.
+    timeline = page[page.index("data-timeline"):page.index("data-composer")]
+    assert 'data-event="status"' in timeline and "self-center" in timeline
+    # Customer messages and eBay notifications: empty, and they say why (this account lacks the permission).
+    for tab in ("messages", "notices"):
+        other = client.get(f"/support/ebay?tab={tab}").text
+        assert "data-messages-permission" in other and 'data-thread="' not in other and "data-no-conversation" in other
+        assert 'href="/accounts/ebay#ebay-syncs"' in other
+    # A team decision shows as a note only the team sees; the case stays in the list as Done.
+    one = db.scalar(select(SupportThread).where(SupportThread.source_ref == "INR-1"))
+    cases.review(db, one, "done", "Handled on eBay", None)
+    db.commit()
+    done = client.get(f"/support/ebay?t={one.id}").text
+    assert "data-team-note" in done and "only our team sees this" in done and 'data-status-badge="done"' in done
+    assert done.index('data-thread="INR-2"') < done.index('data-thread="INR-1"')  # done after the open ones
+
+
+def test_on_a_phone_the_inbox_is_the_list_or_one_case_like_a_chat_app(db, keyed, account, client, logged_in):
+    add_case(db, account, ref="INR-2")
+    cases.check(db, TODAY, ai_client=FakeClaude(), ebay_client=FakeEbay())
+    db.commit()
+    page = client.get("/support/ebay").text
+    # No case chosen: the list fills the phone; the case and the assistant only on wide screens.
+    assert 'class="rounded-xl bg-white border border-slate-200 flex flex-col min-h-0 min-w-0" data-inbox-list' in page
+    assert 'hidden lg:flex flex-col min-h-0" data-conversation' in page and 'hidden lg:block space-y-3' in page
+    assert "max-h-80" not in page  # the list isn't squeezed into a small box
+    one = db.scalar(select(SupportThread))
+    opened = client.get(f"/support/ebay?t={one.id}").text
+    # A case chosen: the case on its own, with the way back to the list.
+    assert 'hidden lg:flex flex-col min-h-0 min-w-0" data-inbox-list' in opened and "data-back-to-list" in opened
+    assert 'flex flex-col min-h-0" data-conversation' in opened and 'hidden lg:flex flex-col min-h-0" data-conversation' not in opened
 
 
 def test_a_failed_tracking_look_up_is_tried_again_at_the_next_check(db, keyed, account):

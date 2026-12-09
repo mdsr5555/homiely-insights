@@ -19,6 +19,7 @@ from app.templating import templates, flash
 
 router=APIRouter(prefix='/ebay',dependencies=[Depends(require('products.ebay'))])  # Products -> eBay products
 manage=require('products.map_listings')
+ACCOUNTS='/accounts/ebay'  # the connection and its syncs: Connected accounts → eBay
 
 @router.get('/setup')
 def setup(request:Request,db:Session=Depends(get_db),user=Depends(manage)):
@@ -79,8 +80,8 @@ def disconnect(request:Request,account_id:int,form_token:str=Form(''),db:Session
     for run in db.scalars(select(EbaySyncRun).where(EbaySyncRun.account_id==account_id,EbaySyncRun.status.in_(['queued','running']))):
         run.status='failed';run.error='Account disconnected.';run.finished_at=datetime.now(UTC)
     catalogue.audit(db,'ebay_disconnected',user,None,None,{},dict(account_id=account.id),None)
-    idempotency.done(db,form_token,'/ebay');flash(request,'eBay account disconnected. Stored history and mappings are preserved.')
-    return RedirectResponse('/ebay',303)
+    idempotency.done(db,form_token,ACCOUNTS);flash(request,'eBay account disconnected. Stored history and mappings are preserved.')
+    return RedirectResponse(ACCOUNTS,303)
 
 def _filtered(db,q='',linked='',status='active'):
     """The eBay page's variations for these filters. Linked: by its eBay link (one store, also
@@ -110,24 +111,9 @@ def page(request:Request,q:str='',linked:str|None=None,status:str='active',page:
     from app.services.paging import page_size, paginate
     pager=paginate(count,page,page_size(request,db),'/ebay',q=q,linked=linked,status=status);page,pages=pager.page,pager.pages
     rows=list(db.scalars(statement.options(selectinload(EbayVariation.listing),selectinload(EbayVariation.mapping).selectinload(EbayMapping.product)).order_by(EbayListing.item_id,EbayVariation.id).offset(pager.offset).limit(pager.per_page)))
-    accounts=list(db.scalars(select(EbayAccount)))
-    limits={}  # each account's latest Check API limits
-    for account in accounts:
-        checked=db.scalar(select(EbaySyncRun).where(EbaySyncRun.account_id==account.id,EbaySyncRun.kind==service.LIMITS,EbaySyncRun.status=='success').order_by(EbaySyncRun.id.desc()).limit(1))
-        if checked:
-            rules=[r for r in json.loads(checked.summary or '{}').get('rules',[]) if isinstance(r,dict) and 'remaining' in r]  # v0.7.2's GetAPIAccessRules rows aren't shown
-            for rule in rules:
-                try:rule['reset_at']=service.parse_date(rule['reset']) if rule.get('reset') else None
-                except ValueError:rule['reset_at']=None
-            limits[account.id]=dict(at=checked.finished_at,rules=rules)
+    connection=connection_context(request,db,configured)
     return templates.TemplateResponse(request,'ebay.html',dict(rows=rows,count=count,listing_count=listing_count,page=page,pages=pages,pager=pager,q=q,linked=linked,status=status,
-        accounts=accounts,configured=configured,limits=limits,scope_name=service.scope_name,optional_scopes=service.OPTIONAL_SCOPES,
-        listings_blocked={a.id:service.listings_blocked_until(db,a) for a in accounts},
-        connection_error=bool(request.session.get('ebay_connection_error')),
-        key_hash=service.key_hash(service.configuration(db)) if configured else None,
-        pending={(r.account_id,r.kind) for r in db.scalars(select(EbaySyncRun).where(EbaySyncRun.status.in_(['queued','running'])))},
-        runs=list(db.scalars(select(EbaySyncRun).order_by(EbaySyncRun.id.desc()).limit(10))),
-        summaries={r.id:json.loads(r.summary or '{}') for r in db.scalars(select(EbaySyncRun).where(EbaySyncRun.summary.is_not(None)).order_by(EbaySyncRun.id.desc()).limit(10))},
+        **connection,
         mapped=db.scalar(select(func.count()).select_from(EbayMapping).join(EbayVariation).join(EbayListing).where(EbayListing.account_id.in_(kept_accounts()),EbayListing.status=='active',EbayVariation.active.is_(True),EbayMapping.product_id.is_not(None))),
         unlinked_summary=service.unlinked(db,datetime.now(UTC).date()) if configured else dict(listings=0,units=0,not_tracked=0),
         ambiguous=list(db.scalars(select(EbayOrderLine).where(EbayOrderLine.ambiguous.is_(True)).options(selectinload(EbayOrderLine.order)).limit(25))),
@@ -138,7 +124,7 @@ def connect(request:Request,account_id:int=Form(0),same_seller:bool=Form(False),
     config=service.configuration(db)
     if '://' in config.ebay_redirect_uri and config.ebay_redirect_uri!=str(request.base_url).rstrip('/')+'/ebay/callback':
         flash(request,'OAuth callback mismatch. Configure EBAY_REDIRECT_URI for this HTTPS application address.')
-        return RedirectResponse('/ebay',303)
+        return RedirectResponse(ACCOUNTS,303)
     if account_id:
         account=db.get(EbayAccount,account_id)
         if account is None:raise HTTPException(404)
@@ -150,7 +136,7 @@ def connect(request:Request,account_id:int=Form(0),same_seller:bool=Form(False),
     state=secrets.token_urlsafe(32)
     try:url=service.authorization_url(state,db)
     except service.EbayError as exc:
-        flash(request,str(exc));return RedirectResponse('/ebay',303)
+        flash(request,str(exc));return RedirectResponse(ACCOUNTS,303)
     request.session['ebay_oauth']={'state':state,'expires':(datetime.now(UTC)+timedelta(minutes=10)).timestamp(),'user':user.id,'environment':config.ebay_environment,'account_id':account_id,'key_hash':service.key_hash(config)}
     return RedirectResponse(url,303)
 
@@ -160,11 +146,11 @@ def callback(request:Request,code:str='',state:str='',error:str='',db:Session=De
     if not expected or expected['user']!=user.id or expected['expires']<datetime.now(UTC).timestamp() or not secrets.compare_digest(state,expected['state']):
         raise HTTPException(400,'eBay authorisation expired or invalid. Start the connection again.')
     if error or not code:
-        flash(request,'eBay connection was cancelled.');return RedirectResponse('/ebay',303)
+        flash(request,'eBay connection was cancelled.');return RedirectResponse(ACCOUNTS,303)
     # Signed cookies can be replayed; consume the nonce on the server as well.
     if idempotency.claim(db,expected['state'],user,'ebay_oauth'):
         raise HTTPException(400,'eBay authorisation was already used. Start the connection again.')
-    idempotency.done(db,expected['state'],'/ebay');db.commit()
+    idempotency.done(db,expected['state'],ACCOUNTS);db.commit()
     try:
         config=service.configuration(db)
         if expected['environment']!=config.ebay_environment or expected.get('key_hash')!=service.key_hash(config):raise service.EbayError('eBay configuration changed. Start authorisation again.')
@@ -196,7 +182,7 @@ def callback(request:Request,code:str='',state:str='',error:str='',db:Session=De
         request.session.pop('ebay_connection_error',None)
     except service.EbayError as exc:
         db.rollback();request.session['ebay_connection_error']=True;flash(request,str(exc))
-    return RedirectResponse('/ebay',303)
+    return RedirectResponse(ACCOUNTS,303)
 
 @router.post('/{account_id}/sync')
 def queue(request:Request,account_id:int,kind:str=Form(''),form_token:str=Form(''),db:Session=Depends(get_db),user=Depends(manage)):
@@ -211,13 +197,13 @@ def queue(request:Request,account_id:int,kind:str=Form(''),form_token:str=Form('
     if kind=='listings' and (resumes:=service.listings_blocked_until(db,account)):
         db.rollback()
         flash(request,f"eBay's daily limit for {service.LISTINGS_CALL} is used up: listings can sync again after {templates.env.filters['localtime'](resumes)} (eBay's daily reset).")
-        return RedirectResponse('/ebay',303)
+        return RedirectResponse(ACCOUNTS,303)
     try:manual_sync.check_ebay(db,account.id,kind)  # one sync at a time, each at most every 10 minutes
     except manual_sync.ManualSyncError as exc:
-        db.rollback();flash(request,str(exc));return RedirectResponse('/ebay',303)
+        db.rollback();flash(request,str(exc));return RedirectResponse(ACCOUNTS,303)
     _,created=service.enqueue(db,account,kind)
     flash(request,'eBay sync queued. The worker will process it shortly.' if created else 'This eBay sync is already queued or running.')
-    idempotency.done(db,form_token,'/ebay');return RedirectResponse('/ebay',303)
+    idempotency.done(db,form_token,ACCOUNTS);return RedirectResponse(ACCOUNTS,303)
 
 @router.post('/variations/{variation_id}/map')
 def mapping(request:Request,variation_id:int,product_id:str=Form(''),reason:str=Form(''),form_token:str=Form(''),return_to:str=Form(''),db:Session=Depends(get_db),user=Depends(manage)):
@@ -276,4 +262,29 @@ def account_label(request:Request,account_id:int,display_name:str=Form(''),form_
     before=dict(display_name=account.display_name)
     account.display_name=display_name.strip() or None
     catalogue.audit(db,'ebay_account_label',user,None,None,before,dict(display_name=account.display_name),None)
-    idempotency.done(db,form_token,'/ebay');return RedirectResponse('/ebay',303)
+    idempotency.done(db,form_token,ACCOUNTS);return RedirectResponse(ACCOUNTS,303)
+
+
+def connection_context(request:Request,db:Session,configured:bool|None=None)->dict:
+    """The eBay connection, its accounts, syncs and history: shown on Connected accounts → eBay
+    (and as one line on the eBay page)."""
+    if configured is None:
+        try:configured=service.configuration(db).ebay_configured
+        except service.EbayError:configured=False
+    accounts=list(db.scalars(select(EbayAccount)))
+    limits={}  # each account's latest Check API limits
+    for account in accounts:
+        checked=db.scalar(select(EbaySyncRun).where(EbaySyncRun.account_id==account.id,EbaySyncRun.kind==service.LIMITS,EbaySyncRun.status=='success').order_by(EbaySyncRun.id.desc()).limit(1))
+        if checked:
+            rules=[r for r in json.loads(checked.summary or '{}').get('rules',[]) if isinstance(r,dict) and 'remaining' in r]  # v0.7.2's GetAPIAccessRules rows aren't shown
+            for rule in rules:
+                try:rule['reset_at']=service.parse_date(rule['reset']) if rule.get('reset') else None
+                except ValueError:rule['reset_at']=None
+            limits[account.id]=dict(at=checked.finished_at,rules=rules)
+    return dict(accounts=accounts,configured=configured,limits=limits,scope_name=service.scope_name,optional_scopes=service.OPTIONAL_SCOPES,
+        listings_blocked={a.id:service.listings_blocked_until(db,a) for a in accounts},
+        connection_error=bool(request.session.get('ebay_connection_error')),
+        key_hash=service.key_hash(service.configuration(db)) if configured else None,
+        pending={(r.account_id,r.kind) for r in db.scalars(select(EbaySyncRun).where(EbaySyncRun.status.in_(['queued','running'])))},
+        runs=list(db.scalars(select(EbaySyncRun).order_by(EbaySyncRun.id.desc()).limit(10))),
+        summaries={r.id:json.loads(r.summary or '{}') for r in db.scalars(select(EbaySyncRun).where(EbaySyncRun.summary.is_not(None)).order_by(EbaySyncRun.id.desc()).limit(10))})

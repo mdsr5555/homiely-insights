@@ -449,9 +449,9 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 200
 WEBP = b"RIFF\x00\x00\x00\x00WEBPVP8 " + b"\x00" * 200
 
 
-def test_settings_has_logo_and_sync_but_no_users_or_forecast_form(logged_in, db):
-    html = logged_in.get("/settings").text
-    assert "Logo" in html and "Amazon sync" in html and 'action="/access/users/invite"' not in html
+def test_settings_has_logo_but_no_sync_users_or_forecast_form(logged_in, db):
+    html = logged_in.get("/settings").text  # the syncs are on Connected accounts now
+    assert "Logo" in html and 'data-job=' not in html and 'action="/access/users/invite"' not in html
     assert 'name="lead_time_days"' not in html and "Forecast settings" not in html
 
 
@@ -625,3 +625,12 @@ def test_overview_lists_have_thumbnails(logged_in, db):
         part = html.split(section)[1].split(end)[0]
         assert 'w-8 h-8' in part, section
     assert 'src="https://m.media-amazon.com/images/I/red.jpg"' in html.split("Action needed")[1].split("Sales trend")[0]
+
+
+def test_seven_tabs_fold_into_the_menu_on_phones_and_tablets(logged_in, db):
+    """With Support, a super admin has seven tabs: they don't fit one row on a phone (they overlapped),
+    so they show from large screens; smaller ones get the compact menu."""
+    html = logged_in.get("/stock").text
+    nav = html.split('aria-label="Main"')[1].split(">")[0]
+    assert "lg:flex" in nav and "min-[420px]:flex" not in nav
+    assert 'class="relative lg:hidden' in html

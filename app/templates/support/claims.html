@@ -2,13 +2,14 @@
 {% from "_icons.html" import icon %}
 {% from "_macros.html" import info %}
 {% block title %}Carrier claims · Homiely Insights{% endblock %}
+{% block main_width %}max-w-none{% endblock %}
 {% set status_class = {'not_started': 'bg-slate-100 text-slate-700', 'submitted': 'bg-sky-50 text-sky-800', 'waiting': 'bg-amber-50 text-amber-800',
                         'info_requested': 'bg-orange-50 text-orange-800', 'approved': 'bg-emerald-50 text-emerald-800',
                         'paid': 'bg-emerald-100 text-emerald-900', 'rejected': 'bg-red-50 text-red-800'} %}
 {% block content %}
 <div class="flex items-center justify-between gap-2 mb-4">
   <h1 class="text-2xl font-semibold">Carrier claims</h1>
-  {% call info("About Carrier claims") %}Every claim we make with a carrier for a lost, damaged or late parcel, from any platform: its tracking number, the order it belongs to, the carrier's claim number, the money claimed and paid, and a history of each change. Set a follow-up date and the claim moves to the top (and shows in "Follow up due") when that day comes. Only references are kept here: never a buyer's name, address or message.{% endcall %}
+  {% call info("About Carrier claims") %}Every claim we make with a carrier for a lost, damaged or late parcel, from any platform: its tracking number, the order it belongs to, the carrier's claim number, the money claimed and paid, and a history of each change. Set a follow-up date and the claim moves to the top (and shows in "Follow up due") when that day comes; a new claim gets one 14 days after it's made. {% if mail_ready %}The carriers' emails are read automatically (read-only): each claim's status, the date the carrier says it will answer by and its latest update come from them; paid or rejected waits for you to confirm on the claim's page.{% else %}Reading the carriers' emails automatically isn't set up on this server.{% endif %} Only references are kept here: never a buyer's name, address or message.{% endcall %}
 </div>
 
 <nav aria-label="Carriers" class="flex flex-wrap gap-1.5 mb-3" data-carrier-tabs>
@@ -34,6 +35,13 @@
     <input name="q" value="{{ q }}" maxlength="100" placeholder="Tracking, order, claim no. or SKU" class="w-56 rounded-lg border border-slate-300 px-3 text-sm bg-white">
     <button class="rounded-lg border border-slate-300 bg-white px-3 text-sm h-10 hover:bg-slate-50">Search</button>
   </form>
+  {% if can(me, 'support.claims') and mail_ready %}
+  <form method="post" action="/support/claims/check-mail" data-check-mail>
+    <input type="hidden" name="carrier" value="{{ carrier }}">
+    <button class="rounded-lg border border-slate-300 bg-white px-3 h-10 text-sm hover:bg-slate-50 disabled:opacity-50" {{ 'disabled' if mail_busy }}
+      title="{{ mail_busy or ('Read the carriers\' new emails now' ~ (' (last read ' ~ (mail_check.started_at|localtime) ~ ')' if mail_check else '')) }}">Check carrier emails</button>
+  </form>
+  {% endif %}
   {% if can(me, 'support.claims') %}
   <a href="/support/claims/new?carrier={{ carrier }}" data-new-claim class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 text-white font-medium px-4 h-10 text-sm hover:bg-emerald-700">{{ icon('plus', 'w-4 h-4') }} New {{ carriers[carrier] if carrier != 'other' else '' }} claim</a>
   {% endif %}
@@ -41,11 +49,19 @@
 
 {% if rows %}
 <div class="rounded-xl bg-white border border-slate-200 overflow-x-auto">
-<table class="w-full text-sm" data-claims>
-  <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
-    <tr><th class="px-3 py-2">Tracking</th><th class="px-3 py-2">Order</th><th class="px-3 py-2">Reason</th><th class="px-3 py-2">Status</th>
+<table class="w-full table-fixed min-w-[64rem] text-sm" data-claims>
+  {# Fixed widths: the columns line up whatever is in them. #}
+  <colgroup><col class="w-[10%]"><col class="w-[11%]"><col class="w-[10%]"><col class="w-[11%]"><col class="w-[9%]">
+    <col class="w-[6%]"><col class="w-[6%]"><col class="w-[8%]"><col class="w-[15%]"><col class="w-[9%]"><col class="w-[5%]"></colgroup>
+  <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500 [&_th]:align-middle">
+    <tr><th class="px-3 py-2">Tracking</th><th class="px-3 py-2">Order</th>
+        <th class="px-3 py-2"><span class="inline-flex items-center gap-1">Reason{% call info("About the reason") %}Why we claim: lost, damaged, late delivery by the carrier (the carrier took too long; a late dispatch by us can't be claimed), delivered to the wrong address, or other.{% endcall %}</span></th>
+        <th class="px-3 py-2">Status</th>
         <th class="px-3 py-2">Claim no.</th><th class="px-3 py-2 text-right">Claimed</th><th class="px-3 py-2 text-right">Paid</th>
-        <th class="px-3 py-2">Claimed on</th><th class="px-3 py-2">Follow up</th><th class="px-3 py-2"></th></tr>
+        <th class="px-3 py-2">Claimed on</th>
+        <th class="px-3 py-2"><span class="inline-flex items-center gap-1">From the carrier{% call info("About from the carrier", "left") %}The carrier's latest update, read from their emails automatically (the date and one line), and the date they said they'd answer by. The follow-up is set for the day after that date.{% endcall %}</span></th>
+        <th class="px-3 py-2"><span class="inline-flex items-center gap-1">Follow up{% call info("About follow up", "left") %}The day to chase the carrier about this claim. Red: that day has come (due today, or overdue by the days shown): open the claim's details for a follow-up email ready to copy. A paid or rejected claim needs no follow-up.{% endcall %}</span></th>
+        <th class="px-3 py-2"></th></tr>
   </thead>
   <tbody class="divide-y divide-slate-100">
   {% for r in rows %}{% set c = r.claim %}
@@ -60,8 +76,13 @@
     <td class="px-3 py-2 text-right tabular-nums">{{ '£%.2f'|format(c.amount_claimed) if c.amount_claimed is not none else '–' }}</td>
     <td class="px-3 py-2 text-right tabular-nums">{{ '£%.2f'|format(c.amount_paid) if c.amount_paid is not none else '–' }}</td>
     <td class="px-3 py-2 whitespace-nowrap">{{ c.submitted_on|ukdate if c.submitted_on else '–' }}</td>
-    <td class="px-3 py-2 whitespace-nowrap {{ 'text-red-700 font-medium' if r.follow_up_due }}" {{ 'data-follow-up-due' if r.follow_up_due }}>{{ c.follow_up_on|ukdate if c.follow_up_on else '–' }}</td>
-    <td class="px-3 py-2 text-right"><a href="/support/claims/{{ c.id }}" class="text-emerald-800 underline whitespace-nowrap">Open</a></td>
+    <td class="px-3 py-2 text-xs" data-carrier-update>{% if c.carrier_update %}<span class="text-slate-400">{{ c.carrier_update_on|ukdate if c.carrier_update_on else '' }}</span> <span class="line-clamp-2" title="{{ c.carrier_update }}">{{ c.carrier_update }}</span>{% endif %}
+      {% if c.carrier_due_on %}<span class="block text-slate-600" data-carrier-due>Answer due {{ c.carrier_due_on|ukdate }}</span>{% endif %}
+      {% if c.suggested_status %}<span class="block font-medium text-amber-800" data-to-confirm>To confirm: {{ statuses[c.suggested_status]|lower }}</span>{% endif %}
+      {% if not (c.carrier_update or c.carrier_due_on or c.suggested_status) %}<span class="text-slate-400">–</span>{% endif %}</td>
+    <td class="px-3 py-2 whitespace-nowrap {{ 'text-red-700 font-medium' if r.follow_up_due }}" {{ 'data-follow-up-due' if r.follow_up_due }}>{{ c.follow_up_on|ukdate if c.follow_up_on else '–' }}
+      {% if r.follow_up_due %}{% set late = (today - c.follow_up_on).days %}<span class="block text-[11px] font-normal" data-overdue="{{ late }}">{{ 'Due today' if late == 0 else (late ~ ' day' ~ ('' if late == 1 else 's') ~ ' overdue') }}</span>{% endif %}</td>
+    <td class="px-3 py-2 text-right"><a href="/support/claims/{{ c.id }}" class="text-xs italic text-slate-500 hover:text-emerald-800 hover:underline whitespace-nowrap" data-see-details>See details</a></td>
   </tr>
   {% endfor %}
   </tbody>

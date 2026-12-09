@@ -226,8 +226,8 @@ In eBay Developer Portal, choose your existing Production keyset and OAuth-enabl
 Do not delete or replace the keyset. Configure a dev RuName under the same keyset if needed;
 leave the production RuName and callbacks intact. Set:
 
-- Accepted URL: `https://dev.inventory.homiely.com/ebay/callback`
-- Declined URL: `https://dev.inventory.homiely.com/ebay`
+- Accepted URL: `https://dev.insights.homiely.com/ebay/callback`
+- Declined URL: `https://dev.insights.homiely.com/ebay`
 - Privacy URL: an existing public, accurate privacy policy (do not use a nonexistent route).
 - Scopes: base, `sell.fulfillment.readonly` and `sell.inventory.readonly` listed above.
 - Keep the existing keyset activation/account-deletion handling; address missing requirements only if eBay reports them.
@@ -249,7 +249,7 @@ EBAY_ENVIRONMENT=production
 EBAY_CLIENT_ID=YOUR_PRODUCTION_APP_ID
 EBAY_CLIENT_SECRET=YOUR_PRODUCTION_CERT_ID
 EBAY_RUNAME=YOUR_PRODUCTION_RUNAME
-EBAY_REDIRECT_URI=https://dev.inventory.homiely.com/ebay/callback
+EBAY_REDIRECT_URI=https://dev.insights.homiely.com/ebay/callback
 EBAY_SYNC_ENABLED=false
 # Preserve your existing valid EBAY_TOKEN_KEY; generate only if absent, as below.
 ```
@@ -295,7 +295,7 @@ This does not prove seller authorisation; the remaining checks must still be com
 endpoint category and safe error codes identify keyset authentication problems without
 printing tokens or raw API messages. It does not run large imports or enqueue jobs.
 
-Open `https://dev.inventory.homiely.com/ebay`, click Connect (or reconnect the existing
+Open `https://dev.insights.homiely.com/ebay`, click Connect (or reconnect the existing
 connection with same-seller confirmation), and complete eBay consent. Start from Homiely,
 not the Developer Portal test-sign-in button. The callback must say Connected only after a
 successful seller REST read. Use the local **Connection number** shown on that page:
@@ -386,13 +386,13 @@ Use the same entries as dev with the intended production keyset, preserve the ex
 production encryption key, and set:
 
 ```dotenv
-EBAY_REDIRECT_URI=https://inventory.homiely.com/ebay/callback
+EBAY_REDIRECT_URI=https://insights.homiely.com/ebay/callback
 EBAY_SYNC_ENABLED=false
 ```
 
 Keep `APP_ENV=prod` and all non-eBay values unchanged. Configure a matching OAuth-enabled
-RuName with accepted URL `https://inventory.homiely.com/ebay/callback`, declined URL
-`https://inventory.homiely.com/ebay`, an actual privacy policy and account-deletion handling.
+RuName with accepted URL `https://insights.homiely.com/ebay/callback`, declined URL
+`https://insights.homiely.com/ebay`, an actual privacy policy and account-deletion handling.
 The production callback and dev callback may require distinct RuNames; use the appropriate
 one in each environment. If production has no encryption key, use the generation command
 above from this production directory only after approval, preserving existing keys.
@@ -402,7 +402,7 @@ scripts/deploy.sh prod vX.Y.Z
 # deploy.sh builds and runs `alembic upgrade head` before starting services.
 # Force recreation ensures both services read the updated .env.
 docker compose up -d --force-recreate web worker
-curl --fail https://inventory.homiely.com/health
+curl --fail https://insights.homiely.com/health
 docker compose run --rm -T --no-deps web python -m scripts.ebay_diagnostics --checks A
 ```
 
@@ -420,7 +420,7 @@ chmod 600 .env
 git checkout --detach "$PREVIOUS_REF"
 docker compose build web worker
 docker compose up -d --force-recreate web worker
-curl --fail https://inventory.homiely.com/health
+curl --fail https://insights.homiely.com/health
 ```
 
 Prefer retaining additive migration 0034 and disabling/reconnecting eBay while investigating.
@@ -474,18 +474,19 @@ your existing credentials. No live API pass or connected seller is claimed local
 
 ## Buyer privacy and the deletion-notification exemption
 
-Changing (8 December 2026): Support (app/support) will keep buyer messages for at most 90 days, so
-the keyset moves from the exemption to Marketplace Account Deletion notifications, handled at
-`/api/support/ebay-deletion` (docs/GUIDE.md, Support). Until the keyset is switched the
-exemption below stands, and Support stores no buyer data. Orders stay stripped as below either way.
+Changed (9 December 2026): the production keyset is no longer exempt. It sends Marketplace
+Account Deletion notifications to `https://insights.homiely.com/api/support/ebay-deletion`
+(docs/GUIDE.md, Support; contact@homiely.com is told if the endpoint is down). Support
+(app/support) keeps the seller's eBay messages and the buyer's eBay name for at most 90 days, and
+forgets a buyer at once when eBay's notification names them (app/support/privacy.py). That is the
+only buyer data the app keeps; orders stay stripped as below.
 
-The production keyset is exempt from Marketplace Account Deletion notifications ("I do not
-persist eBay data"), so none are handled. The app must never keep eBay buyer data (username,
+Before 9 December the keyset was exempt ("I do not persist eBay data") and none were handled. The app must never keep eBay buyer data (username,
 name, address, email, phone): orders are stripped to a whitelist as they arrive
 (app/services/ebay_privacy.py), and tests/test_ebay_privacy.py fails if anything else is ever
 stored or logged. Check a copy with `python -m scripts.ebay_privacy_check` (`--fix` removes).
 Dev shares the production keyset (eBay allows only one): dev's own RuName (callback
-https://dev.inventory.homiely.com/ebay/callback), EBAY_TOKEN_KEY and seller connection, and no
+https://dev.insights.homiely.com/ebay/callback), EBAY_TOKEN_KEY and seller connection, and no
 scheduled syncs on dev: only the Sync buttons, one at a time, each at most every 10 minutes
 (docs/GUIDE.md, section 9).
 eBay is reporting only: its sales don't feed forecasts, days left, reorder suggestions or stock.

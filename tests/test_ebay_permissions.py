@@ -108,7 +108,7 @@ def test_a_403_on_sales_never_asks_for_a_reconnect(db, configured, monkeypatch):
 def test_page_names_missing_permissions_and_still_offers_sales_and_listings(db, configured, logged_in):
     a = account(db)
     a.scopes = ebay.BASE_SCOPES;db.commit()
-    page = logged_in.get('/ebay').text
+    page = logged_in.get('/accounts/ebay').text
     assert 'Missing permission: sell.finances' in page and 'Missing permission: sell.marketing' in page
     assert 'Sync Sales' in page and 'Sync Listings' in page and 'Sync Fees' not in page and 'Sync Ads' not in page
     assert 'Permissions granted: api_scope · sell.fulfillment.readonly · sell.inventory.readonly' in page
@@ -173,14 +173,14 @@ def test_connect_asks_for_every_scope_and_a_fresh_sign_in(db, configured, logged
     res = logged_in.post('/ebay/connect', follow_redirects=False)
     params = parse_qs(urlparse(res.headers['location']).query)
     assert params['scope'][0].split() == ebay.SCOPES.split() and params['prompt'] == ['login']
-    for scope in ('sell.fulfillment.readonly', 'sell.inventory.readonly', 'sell.finances', 'sell.marketing'):
+    for scope in ('sell.fulfillment.readonly', 'sell.inventory.readonly', 'sell.finances', 'sell.marketing', 'commerce.message'):
         assert 'https://api.ebay.com/oauth/api_scope/' + scope in params['scope'][0].split()
 
 
 def test_granted_scopes_are_asked_for_one_by_one(db, configured, monkeypatch):
     grant = grants(ebay.FINANCES_SCOPE)
     monkeypatch.setattr(ebay, 'token_grant', grant)
-    assert ebay.granted_scopes('sandbox', dict(refresh_token='r'), db) == ebay.BASE_SCOPES + ' ' + ebay.MARKETING_SCOPE
+    assert ebay.granted_scopes('sandbox', dict(refresh_token='r'), db) == ebay.BASE_SCOPES + ' ' + ebay.MARKETING_SCOPE + ' ' + ebay.MESSAGE_SCOPE
     assert [c['scope'] for c in grant.calls] == [ebay.BASE_SCOPES + ' ' + s for s in ebay.OPTIONAL_SCOPES]
     # eBay unreachable: not guessed.
     monkeypatch.setattr(ebay, 'token_grant', lambda *a, **k: (_ for _ in ()).throw(ebay.EbayError('down', codes=['quota'])))
@@ -200,7 +200,7 @@ def test_reconnect_replaces_the_token_records_granted_scopes_and_keeps_todays_li
     page = logged_in.get('/ebay/callback', params=dict(state=state, code='code')).text
     db.expire_all();a = db.get(EbayAccount, a.id)
     assert a.status == 'connected' and ebay.unseal(a.tokens)['refresh_token'] == 'new-refresh'
-    assert a.scopes == ebay.BASE_SCOPES + ' ' + ebay.FINANCES_SCOPE
+    assert a.scopes == ebay.BASE_SCOPES + ' ' + ebay.FINANCES_SCOPE + ' ' + ebay.MESSAGE_SCOPE
     assert 'Missing permission: sell.marketing' in page
     assert queued(db, 'sales') == 1 and queued(db, 'listings') == 0  # already read this eBay day
 
@@ -239,7 +239,7 @@ def test_a_518_pauses_listings_until_eBays_reset(db, configured, monkeypatch, lo
     page = logged_in.post(f'/ebay/{a.id}/sync', data=dict(kind='listings', form_token='t1')).text
     assert "daily limit for GetMyeBaySelling is used up" in page
     assert queued(db, 'listings') == 0
-    page = logged_in.get('/ebay').text
+    page = logged_in.get('/accounts/ebay').text
     assert 'data-listings-blocked-button' in page and 'data-listings-blocked>' in page
 
 
@@ -340,7 +340,7 @@ def test_check_api_limits_reads_each_calls_limit_and_usage(db, configured, monke
     assert [r['call'] for r in rules] == ['GetMyeBaySelling', 'sell.finances', 'GetUser']
     assert rules[0] == dict(api='TradingAPI', call='GetMyeBaySelling', used=2, limit=2, remaining=0, window=86400, reset='2026-10-25T07:00:00.000Z')
     assert not ebay.has(db.get(EbayAccount, a.id), ebay.MARKETING_SCOPE)  # granted permissions checked too
-    page = logged_in.get('/ebay').text
+    page = logged_in.get('/accounts/ebay').text
     assert 'data-api-limits' in page and 'GetMyeBaySelling' in page and '2 / 2' in page and '25/10/2026 07:00' in page
 
 
@@ -349,4 +349,4 @@ def test_old_access_rules_rows_are_not_shown(db, configured, logged_in):
     db.add(EbaySyncRun(account_id=a.id, kind='limits', status='success', finished_at=datetime.now(UTC),
                        summary=json.dumps(dict(rules=[dict(call='GetUser', daily_usage=1, daily_limit=5000, hourly_usage=0, hourly_limit=0)]))))
     db.commit()
-    assert 'eBay returned no call limits' in logged_in.get('/ebay').text
+    assert 'eBay returned no call limits' in logged_in.get('/accounts/ebay').text

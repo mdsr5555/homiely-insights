@@ -333,8 +333,11 @@ def test_reset_request_flow(logged_in, db, mailbox):
     assert "Notifications (1 unread)" not in logged_in.get("/stock").text  # now read
 
     worker = _user(db, "worker@example.com")
+    # The Reset button posts to the real address (it once pointed at a retired one).
+    button = re.search(r'action="([^"]+/send-reset)"', page).group(1)
+    assert button == f"/access/users/{worker.id}/send-reset"
     mailbox.clear()
-    html = logged_in.post(f"/access/users/{worker.id}/send-reset").text
+    html = logged_in.post(button).text
     assert "Reset approved for Wendy Worker" in html and "valid for 24 hours" in html
     (reset_email,) = mailbox
     assert reset_email["To"] == "worker@example.com"

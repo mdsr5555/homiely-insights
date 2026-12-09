@@ -1,5 +1,122 @@
 # Changelog
 
+## v0.9.2 (9 December 2026)
+
+- **eBay support: the search filters as you type** (Cases, Customer messages, eBay notifications),
+  in the page with no reload, so it never waits on the server. It searches the same things as
+  before (username, item, SKU, references, the messages' text); Enter doesn't reload; the search is
+  kept when a conversation is opened.
+- **eBay support checks every 30 minutes on production**, 07:00 to 21:00 (07:05, 07:35 … 20:35, with
+  `SUPPORT_EBAY_SCHEDULED=true`; it was every 2 hours, 08:00-20:00). Dev only when Check now is
+  pressed. The schedule in force is written under the Support → eBay heading and in Connected
+  accounts → Support AI. The carriers' claim emails stay every 2 hours (`SUPPORT_CHECK_HOURS`).
+- **eBay support: tracking for message conversations.** A conversation about a listing finds its
+  order (the listing's recent orders asked from eBay in one call; the buyer's username only
+  compared, never kept) and the order's tracking. A **Tracking** box on the right shows the courier,
+  tracking number, sent date, order and status, with **Track on …**; the assistant names the courier
+  and tracking number in its reply instead of "[courier]". Orders are matched from eBay's own order
+  list (last 120 days, read in one go at each check), so every conversation is tried at every
+  check. The box also shows our carrier claim for the parcel (status, See the claim), and the
+  assistant says when we've already claimed. The header shows only the item's title and SKU; the
+  listing and the order (linked to eBay) sit in the Tracking box.
+- **eBay support: replies fit what has happened.** The assistant is told the order's eBay status
+  (for example fully refunded or cancelled) in conversations and in cases. When the money is
+  already back it apologises and kindly confirms the refund, and never promises to check or come
+  back about something already settled. Suggested replies have no blank lines and end with
+  "Kind regards," and "Homiely" on the next line. Open conversations are suggested again once
+  under the new rules, and again whenever the order's status changes.
+- **Carrier claims keep up by themselves** (migration 0089): the carriers' emails (Evri, Royal Mail,
+  Yodel) are read from the claims mailbox, read-only (production, every 2 hours, once
+  SUPPORT_CLAIMS_MAIL_* are set; or Check carrier emails). Only emails naming one of our open claims
+  are read further; personal details are taken out before the assistant sees them; nothing of the
+  email is kept. Each claim gets its status, **From the carrier** (latest update) and **Answer due**
+  (the follow-up the day after); paid or rejected waits for **Confirm**. Each open claim's page has
+  a follow-up email ready to copy and **I've chased them** (next follow-up in 7 days); a new claim
+  gets a follow-up 14 days after it's made.
+- **Carrier claims easier to read:** full width with the columns lined up; the follow-up date says
+  **Due today** or **N days overdue** under it (red means it's time to chase the carrier, with an
+  ⓘ); **Late delivery by the carrier** (a late dispatch by us can't be claimed); each row's link
+  is a small **See details**, so it isn't read as the claim being open.
+- **eBay customer messages sorted by what they need** (migration 0088): the assistant gives each a
+  priority, so the list shows **Needs reply** (**Urgent** in red for problems), **No action needed**
+  (thank-yous, FYIs: Done by themselves after 7 days without a new message) and **Waiting for
+  buyer**; filters with counts, a search box (username, item, message text) and a sort (most
+  urgent, newest, oldest first). The tab count is only what needs a reply; eBay notifications
+  never need one (Unread / Read). Every conversation where the buyer wrote last gets a suggested
+  reply (the playbook now drafts one for delivered-to-the-wrong-address, listing complaints and
+  other; a thank-you gets an optional one-liner); open conversations get one new suggestion under
+  the new playbook. **Ask the assistant about a follow-up** where we wrote last (on request only).
+  Clearer buttons with ⓘ: **Copy suggested reply** (greyed out when empty), **Done**,
+  **Suggestion is wrong**; Decide is optional.
+- **Advertising says which figures include VAT**, in each card's ⓘ and the ⓘ by the heading:
+  spend and CPC excluding VAT, ad sales including VAT, as Amazon reports them (no switch, so ACoS
+  and ROAS match Seller Central). TACoS is now measured against sales including VAT, like ad sales.
+- **Advertising tables line up**: the same column widths in every table (SKU names cut short, in
+  full on hover).
+- **Profit & Loss says when Amazon Ads doesn't reach back to the period**: ad spend then comes from
+  the ad charges in Amazon's payouts (which may be none, showing 0); the note gives the first day
+  Amazon Ads has and points to Sync now.
+- **Advertising: TACoS in every table.** By ad type and by campaign: spend ÷ all the account's
+  sales (the ad types add up to the TACoS card); by SKU: the SKU's spend ÷ its own sales, organic
+  ones too.
+- **Amazon Ads on dev loads 35 days** (was 21), and a dev copy with fewer is filled back once at the
+  next sync, so "last 30 days" can be compared with Seller Central. Production is unchanged.
+- **eBay messages in Support** (step 3b; migration 0087): **Customer messages** and **eBay
+  notifications** fill from eBay's Message API, read-only, every check (Check now; every 2 hours on
+  production). Chat style: the buyer on the left, us on the right, photos shown in the message
+  (tap for full size). eBay's notices show as eBay designed them, in a sandboxed frame. A buyer's
+  new message needs an answer and gets a suggestion; our reply last waits for the buyer; eBay
+  notices need a look while unread. Needs eBay's `commerce.message` permission: **reconnect eBay**
+  (Connected accounts → eBay) once on each copy. Buyer data (messages, the buyer's eBay name) is
+  kept 90 days at most and forgotten when eBay's account deletion notification names the buyer; a
+  copy of production for dev leaves it out. The eBay keyset was switched to account deletion
+  notifications on 9 December 2026.
+- **Connected accounts → eBay → eBay syncs**: every eBay call in one table (last run, how long it
+  took, result, rows, last success), with Support's message reading shown as not switched on yet.
+- **eBay customer support, message style**: full width; the tabs are kinds of conversation
+  (**Cases**, **Customer messages**, **eBay notifications**), each the last 90 days with its count
+  in a green circle; Action needed / Waiting for buyer / Done is a badge on each row. The case reads like a chat,
+  oldest first: eBay's events centred in grey, the team's decisions as yellow "only our team sees
+  this" notes; buyers' messages will be on the left and ours on the right. Customer messages and
+  eBay notifications fill once message reading is switched on (after the eBay keyset switch).
+- **Fix: Reset on Notifications** (password reset requests) opened "Page not found": the button
+  still pointed at the old Settings address; it now goes to Access, where users are managed.
+- **Connected accounts** (account menu, super admins): every outside account in one place, a tab
+  each. **eBay**: the connection, Reconnect / Disconnect, label, Sync buttons, API limits, history.
+  **Amazon**: Seller Central's syncs (schedule, last run, last success, **Sync now**) and their
+  history, then Amazon Ads (Connect, profiles, Sync now, history). **Support AI**: key, model, this
+  month's spend against the cap, the case checks, the eBay deletion endpoint. **Other**: the
+  server's settings (never a secret), the background jobs, today's exchange rate, and Backups.
+  Products → eBay products and Reports → Amazon → Advertising now just say whether it's connected,
+  with a link; Settings loses Backups and Amazon sync (old links go to the new place), and
+  Shipments → Amazon shipments its sync button.
+- **Sync now on production too:** the Amazon syncs can be asked for in between the schedule, with
+  the same rules as dev (one at a time, each at most every 10 minutes; the worker runs them on the
+  scheduled jobs' single thread, so they never overlap).
+
+- **Profit & Loss tidied:** the filters and the VAT switch on one line (two a row on a phone);
+  ten compact cards with the comparison arrows explained (green better, red worse, against the
+  previous period of the same length); every figure from the chosen period only; the revenue and
+  net profit chart removed; the summary above the table now equals the cards (account-level costs
+  included, with a note); the Breakdown shows its dates; exports sit by the table.
+- **TACoS** (ad spend ÷ all sales, organic too): a card and a column on Profit & Loss, and a card
+  next to ACoS on Advertising.
+- **Amazon payouts reconciliation** is its own section at the bottom ("by payout period, not the
+  period above"); a payout that doesn't match explains why (ⓘ) and where: by kind, and the orders
+  paid in another period.
+- **Ads in Profit & Loss:** Sponsored Display was already counted; the Breakdown now names
+  Sponsored Products, Brands and Display apart, and the labels no longer say "Sponsored Products"
+  for all ads.
+- **Advertising** uses the whole screen width, with its filters (custom dates too) on one line.
+- **Phones:** the seven main tabs no longer overlap: below large screens they fold into the menu.
+  The eBay support inbox works like a chat app: the list of cases fills the screen (two short
+  lines each), and a case opens on its own with "← All cases".
+
+- **The address is now insights.homiely.com** (dev: dev.insights.homiely.com), switched on the
+  server on 8 December 2026 (docs/RENAME-insights.md). The old addresses were retired, not
+  redirected (the owner's choice), so old links to inventory.homiely.com no longer work.
+  Defaults, example settings and the guide use the new name.
+
 ## v0.9.1 (8 December 2026)
 
 - **Amazon Ads: Sponsored Brands and Sponsored Display are loaded on production too.** Amazon may

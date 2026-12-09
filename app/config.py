@@ -33,7 +33,7 @@ class Settings(BaseSettings):
     sp_client_secret: SecretStr = SecretStr("")
     sp_refresh_token: SecretStr = SecretStr("")
     session_secret: SecretStr = SecretStr("")
-    app_domain: str = "inventory.homiely.com"
+    app_domain: str = "insights.homiely.com"
     timezone: str = "Europe/London"
     # Comma-separated, e.g. "UK" or "UK,FR". The first is the main marketplace (where out-of-stock
     # days are judged; forecasts use every marketplace's sales). Stock (FBA inventory) is synced for
@@ -82,7 +82,7 @@ class Settings(BaseSettings):
     smtp_user: str = ""
     smtp_password: SecretStr = SecretStr("")
     smtp_from: str = ""
-    # Used to build links in emails, e.g. https://inventory.homiely.com
+    # Used to build links in emails, e.g. https://insights.homiely.com
     app_base_url: str = ""
     # Outside production every email goes to this one address (the subject names who it was
     # for). Blank: nothing is emailed and links are shown on screen instead.
@@ -114,10 +114,18 @@ class Settings(BaseSettings):
     support_ai_model: str = "claude-opus-5-5"
     support_ai_effort: str = "medium"
     support_ai_monthly_budget_usd: float = 20.0
-    # Support → eBay on a schedule (production): off until switched on; then at these hours
-    # (a cron hour field: every 2 hours from 08:00 to 20:00).
+    # Support → eBay on a schedule (production): off until switched on; then every 30 minutes, day
+    # and night. support_check_hours (a cron hour field: every 2 hours from 08:00 to 20:00) is for
+    # the carriers' claim emails.
     support_ebay_scheduled: bool = False
     support_check_hours: str = "8-20/2"
+    # Support → Carrier claims: the carriers' emails read from this mailbox (read-only, IMAP), on
+    # production only. Gmail: an app password (Google Account → Security → App passwords), never
+    # the account's own password. Blank: claims are updated by hand only.
+    support_claims_mail_user: str = ""
+    support_claims_mail_password: SecretStr = SecretStr("")
+    support_claims_mail_host: str = "imap.gmail.com"
+    support_claims_mail_scheduled: bool = False
     # Amazon Ads API (app/services/amazon_ads.py): the Login with Amazon app's keys, and the
     # Fernet key that encrypts the Ads refresh token (its own, one per environment). Blank:
     # Advertising shows "not connected" and Profit & Loss keeps estimating ad spend per SKU.

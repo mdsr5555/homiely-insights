@@ -3,6 +3,7 @@ callback, encrypted tokens, profiles), the daily reports (SP by SKU, SB / SD by 
 sync, and Profit & Loss using each SKU's own ad spend once it covers the period."""
 import gzip
 import json
+import re
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
 from urllib.parse import parse_qs, urlparse
@@ -94,11 +95,14 @@ def test_not_set_up_then_not_connected(logged_in, db, monkeypatch):
     for name in ("amazon_ads_client_id", "amazon_ads_client_secret", "amazon_ads_token_key"):  # blank even where the server's .env has keys
         monkeypatch.setattr(settings, name, SecretStr(""))
     page = logged_in.get("/reports/amazon/advertising").text
-    assert 'data-ads-state="not-configured"' in page and "Not connected" in page and "Coming soon" not in page
+    assert 'data-ads-state="not-configured"' in page and "not connected" in page and "Coming soon" not in page
+    assert 'data-ads-state="not-configured"' in logged_in.get("/accounts/amazon").text
     monkeypatch.setattr(settings, "amazon_ads_client_id", SecretStr("x"))
     monkeypatch.setattr(settings, "amazon_ads_client_secret", SecretStr("y"))
     monkeypatch.setattr(settings, "amazon_ads_token_key", SecretStr(KEY))
-    page = logged_in.get("/reports/amazon/advertising").text
+    page = logged_in.get("/reports/amazon/advertising").text  # the figures' page: no Connect button, a link
+    assert 'data-ads-state="not-connected"' in page and "Connect Amazon Ads" not in page and 'href="/accounts/amazon#ads"' in page
+    page = logged_in.get("/accounts/amazon").text
     assert 'data-ads-state="not-connected"' in page and "Connect Amazon Ads" in page
 
 
@@ -128,18 +132,18 @@ def test_connect_goes_to_amazon_and_back_to_the_exact_callback(logged_in, as_adm
                                                             "expires": 9e12})
     monkeypatch.setattr(amazon_ads.requests, "Session", lambda: fake)
     back = logged_in.get(f"/amazon-ads/callback?code=the-code&state={query['state'][0]}", follow_redirects=False)
-    assert back.status_code == 303 and back.headers["location"] == "/reports/amazon/advertising"
+    assert back.status_code == 303 and back.headers["location"] == "/accounts/amazon#ads"
     conn = db.scalar(select(AmazonAdsConnection))
     assert conn.status == "connected" and "secret-refresh" not in conn.tokens  # encrypted
     assert amazon_ads.unseal(conn.tokens)["refresh_token"] == "Atzr|secret-refresh"
     chosen = {p.marketplace: p.profile_id for p in db.scalars(select(AmazonAdsProfile)) if p.selected}
     assert chosen == {"UK": 111, "FR": 222}  # the one seller profile of each, chosen; Germany not
-    page = logged_in.get("/reports/amazon/advertising").text
+    page = logged_in.get("/accounts/amazon").text
     assert 'data-ads-state="connected"' in page and "data-ads-profiles" in page
-    assert "Sync Amazon Ads now" not in page  # production syncs daily on its own
-    monkeypatch.setattr(get_settings(), "app_env", "dev")
-    assert "Sync Amazon Ads now" in logged_in.get("/reports/amazon/advertising").text  # dev: the button only
+    assert "Sync Amazon Ads now" in page and "Daily 09:20" in page  # production: its schedule, and Sync now too
     assert "secret-refresh" not in page and "Atza|access" not in page
+    figures = logged_in.get("/reports/amazon/advertising").text
+    assert 'data-ads-state="connected"' in figures and "data-ads-profiles" not in figures and "Sync Amazon Ads now" not in figures
     # The same state can't be used twice.
     assert logged_in.get(f"/amazon-ads/callback?code=the-code&state={query['state'][0]}").status_code == 400
 
@@ -164,7 +168,38 @@ def test_reports_sync_and_the_advertising_tab(logged_in, db, ads_keys, monkeypat
     assert summary.total.cost == D("19.75") and summary.total.sales == D("132") and round(summary.total.acos, 2) == D("14.96")
     page = logged_in.get("/reports/amazon/advertising?period=custom&start=01/09/2026&end=30/09/2026").text
     assert "data-ads-kpis" in page and "£19.75" in page and "AMZ-OVAL" in page and "Brand baskets (SB)" in page
+    # TACoS next to ACoS: the spend over every sale of the period (Profit & Loss, excluding VAT).
+    assert 'data-ads-kpi="TACoS"' in page and page.index('data-ads-kpi="ACoS"') < page.index('data-ads-kpi="TACoS"')
+    assert "max-w-none" in page and "data-ads-custom" in page  # full width; custom dates too
 
+
+
+def test_advertising_says_what_includes_vat_and_has_tacos_in_every_table(logged_in, db, ads_keys, monkeypatch, shop):  # noqa: F811
+    connect(db, monkeypatch, FakeAmazon({"SP": SP, "SB": SB}))
+    amazon_ads.sync(db, date(2026, 10, 1), sleep=lambda s: None)
+    db.commit()
+    page = logged_in.get("/reports/amazon/advertising?period=custom&start=01/09/2026&end=30/09/2026").text
+    # No VAT switch: the figures as Amazon reports them (Seller Central), each card's ⓘ saying which way.
+    assert 'name="vat"' not in page and "data-ads-vat" not in page
+    assert "£132.00" in page and "£19.75" in page and "15.0%</p>" in page and "data-ads-how" in page
+    kpis = page.split("data-ads-kpis")[1].split("data-ads-table")[0]
+    assert "Excluding VAT. What the ads cost" in kpis and "Including VAT. Sales Amazon attributes" in kpis
+    assert "Excluding VAT. Cost per click" in kpis
+    # TACoS in every table: an ad type or campaign over the account's sales, a SKU over its own.
+    tables = page.split('data-ads-table="product"')[1]
+    assert "About TACoS" in tables
+    cells = re.findall(r"data-tacos>([^<]*)<", tables)
+    assert len(cells) == 5 and cells[0] != "–"
+
+
+def test_profit_and_loss_says_when_amazon_ads_doesnt_reach_back_to_the_period(logged_in, db, ads_keys, monkeypatch, shop):  # noqa: F811
+    connect(db, monkeypatch, FakeAmazon({"SP": SP, "SB": SB}))
+    amazon_ads.sync(db, date(2026, 10, 1), sleep=lambda s: None)  # loaded from 3 July
+    db.commit()
+    page = logged_in.get("/reports/amazon/profit-loss?period=custom&start=01/06/2026&end=30/09/2026").text
+    assert "data-ads-not-loaded" in page and "loaded from 03/07/2026 only" in page and "Sync now" in page
+    page = logged_in.get("/reports/amazon/profit-loss?period=custom&start=01/09/2026&end=30/09/2026").text
+    assert "data-ads-not-loaded" not in page  # covered: each SKU's own spend from Amazon Ads
 
 def test_profit_and_loss_uses_each_skus_own_ad_spend(db, ads_keys, monkeypatch, shop):  # noqa: F811
     before = pnl.build(db, filters())
@@ -181,6 +216,8 @@ def test_profit_and_loss_uses_each_skus_own_ad_spend(db, ads_keys, monkeypatch, 
         assert rows[f"m{shop['round'].id}"].ads == -(D("4.25") * factor).quantize(D("0.01"))
         assert rows["unallocated"].ads == -(D("3") * factor).quantize(D("0.01"))  # Sponsored Brands: account-level
         assert report.total.ads == -(D("19.75") * factor).quantize(D("0.01"))  # Amazon's £36 charge replaced, not added
+        # The Breakdown names each ad type (Sponsored Brands and Display apart, not lumped together).
+        assert {name for name, _ in report.charge_types["advertising"]} == {"Amazon Ads: Sponsored Products", "Amazon Ads: Sponsored Brands"}
     # A period before the reports were loaded: still estimated.
     early = pnl.build(db, filters(start=date(2026, 7, 1), end=date(2026, 9, 30)))
     assert early.ads_estimated and not early.ads_from_api
@@ -295,9 +332,9 @@ def test_a_profile_without_sponsored_brands_is_asked_once_and_not_a_problem(db, 
     assert len(uk_posts) == 3 + 2 + 2  # SP 3 parts; SB and SD: the old part refused, then the next, then stopped
 
 
-def test_dev_loads_3_weeks_the_first_time(monkeypatch):
+def test_dev_loads_5_weeks_the_first_time(monkeypatch):
     monkeypatch.setattr(get_settings(), "app_env", "dev")
-    assert amazon_ads.first_days() == 21
+    assert amazon_ads.first_days() == 35  # "Last 30 days" can be compared with Amazon
     monkeypatch.setattr(get_settings(), "app_env", "prod")
     assert amazon_ads.first_days() == 90
 
@@ -409,3 +446,41 @@ def test_a_duplicate_request_uses_the_report_amazon_is_already_making(db, ads_ke
     db.commit()
     assert result.problems == [] and result.rows == 6
     assert {r.report_id for r in db.scalars(select(AmazonAdsReport).where(AmazonAdsReport.ad_product == "SB"))} == {"SB"}
+
+
+def test_dev_loaded_only_3_weeks_is_filled_back_to_5_weeks_once(db, ads_keys, monkeypatch):
+    # Dev before v0.9.2 loaded 21 days; it goes back to 35 at the next sync, then 14 days a sync again.
+    monkeypatch.setattr(amazon_ads, "DEV_FIRST_DAYS", 21)
+    monkeypatch.setattr(get_settings(), "app_env", "dev")
+    fake = FakeAmazon({"SP": SP})
+    connect(db, monkeypatch, fake)
+    amazon_ads.sync(db, date(2026, 10, 1), sleep=lambda s: None)
+    db.commit()
+    assert reports_asked(db, "SP") == [(date(2026, 9, 10), date(2026, 9, 30))]
+    monkeypatch.setattr(amazon_ads, "DEV_FIRST_DAYS", 35)
+    a_day_later(db)
+    amazon_ads.sync(db, date(2026, 10, 2), sleep=lambda s: None)
+    db.commit()
+    assert reports_asked(db, "SP") == [(date(2026, 8, 28), date(2026, 9, 27)), (date(2026, 9, 10), date(2026, 9, 30)),
+                                       (date(2026, 9, 28), date(2026, 10, 1))]
+    assert amazon_ads.profile_for(db, "UK").synced_from == date(2026, 8, 28)
+    a_day_later(db)
+    amazon_ads.sync(db, date(2026, 10, 3), sleep=lambda s: None)
+    db.commit()
+    assert (date(2026, 9, 19), date(2026, 10, 2)) in reports_asked(db, "SP") and len(reports_asked(db, "SP")) == 4  # the last 14 days
+
+
+def test_production_never_refills_beyond_its_first_sync(db, ads_keys, monkeypatch):
+    monkeypatch.setattr(get_settings(), "app_env", "prod")
+    fake = FakeAmazon({"SP": SP})
+    connect(db, monkeypatch, fake)
+    amazon_ads.sync(db, date(2026, 10, 1), sleep=lambda s: None)
+    db.commit()
+    uk = amazon_ads.profile_for(db, "UK")
+    uk.synced_from = date(2026, 9, 1)  # e.g. Amazon had less than 90 days
+    db.commit()
+    a_day_later(db)
+    amazon_ads.sync(db, date(2026, 10, 2), sleep=lambda s: None)
+    db.commit()
+    assert (date(2026, 9, 18), date(2026, 10, 1)) in reports_asked(db, "SP")  # just the last 14 days
+    assert len(reports_asked(db, "SP")) == 3 + 1  # the first sync's 3 parts, then one 14-day report: no refill

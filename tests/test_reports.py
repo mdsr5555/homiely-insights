@@ -349,6 +349,24 @@ def test_settlement_reconciles_against_the_money_lines(db, shop):
     assert pnl.reconcile(db, date(2026, 9, 1), date(2026, 9, 30))[0].matched
 
 
+def test_a_payout_that_differs_says_where_by_kind_and_sits_at_the_bottom(logged_in, db, shop):
+    finance_jobs.store_settlement(db, "R1", af.parse_settlement(SETTLEMENT))
+    db.commit()
+    page = logged_in.get("/reports/amazon/profit-loss?period=custom&start=01/09/2026&end=30/09/2026").text
+    payouts = page.split("data-reconciliation")[1]
+    assert "Amazon payouts reconciliation" in page and "By payout period, not the period above" in payouts
+    assert 'data-difference-detail="111"' in payouts and 'data-kind="sales"' in payouts and "About this difference" in payouts
+    # Its own section, after the breakdown and the storage costs.
+    assert page.index("data-fee-breakdown") < page.index("data-storage-costs") < page.index("data-reconciliation")
+    assert "Breakdown by type" in page and "data-breakdown-period" in page
+
+
+def test_tacos_is_ad_spend_over_all_sales():
+    row = pnl.Row("k", "K", revenue=D("3253.01"), ads=D("-626.30"))
+    assert round(row.tacos, 1) == D("19.3")
+    assert pnl.Row("k", "K").tacos is None  # no sales: "–"
+
+
 def test_a_rate_the_service_returns_before_the_start_is_not_stored_twice(db):
     # A Saturday start: the service also returns Friday's rate, which is stored already (production,
     # 19 October: "duplicate key ... (EUR, 2026-10-02)" stopped sync_finances).
@@ -419,7 +437,7 @@ def test_dashboard_filters_table_and_banners(logged_in, db, shop):
     assert "OVAL" in page and "data-account-level" in page and "£252.00" in page
     # The account-level costs (the ads are shared out over the SKUs by revenue): −£30 as posted, −£25 without UK VAT.
     assert 'Account-level costs: <span data-i="−£30.00" data-e="−£25.00">−£30.00</span>' in page
-    assert "pnl-trend" in page and "data-how" in page and "pnl-waterfall" not in page  # the waterfall chart is gone
+    assert "pnl-trend" not in page and "data-how" in page and "pnl-waterfall" not in page  # no charts any more (v0.9.2)
     # One SKU chosen.
     one = logged_in.get(f"/reports/amazon/profit-loss?{q}&sku=m{shop['round'].id}").text
     table = one.split("data-pnl-table")[1].split("</tbody>")[0]
@@ -607,12 +625,12 @@ def test_pnl_page_has_the_vat_switch_both_modes_and_column_help(logged_in, db, s
     # Both modes are on the page, the one asked for shown: the switch needs no reload.
     assert 'data-kpis data-only="incl" hidden' in page and 'data-kpis data-only="excl" >' in page.replace('data-only="excl"  >', 'data-only="excl" >')
     assert page.count('data-fee-breakdown data-only=') == 2 and "data-i=" in page and "data-e=" in page
-    # The 9 KPI cards, each with an ⓘ; every column heading with an ⓘ.
+    # The 10 KPI cards (TACoS too), each with an ⓘ; every column heading with an ⓘ.
     kpis = page.split('data-only="excl"')[1].split("</section>")[0]
-    for label in ("Revenue", "Units sold", "Amazon fees", "Refunds", "Ad spend", "COGS", "Net profit", "Margin %", "ROI %"):
+    for label in ("Revenue", "Units sold", "Amazon fees", "Refunds", "Ad spend", "TACoS %", "COGS", "Net profit", "Margin %", "ROI %"):
         assert f'data-kpi="{label}"' in kpis and f'aria-label="About {label}"' in kpis, label
     head = page.split("data-pnl-table")[1].split("</thead>")[0]
-    for text in ("Product", "Group", "Units", "Revenue", "Referral", "FBA", "Storage", "Other fees", "Refunds", "Ads", "Unit cost",
+    for text in ("Product", "Group", "Units", "Revenue", "Referral", "FBA", "Storage", "Other fees", "Refunds", "Ads", "TACoS", "Unit cost",
                  "COGS", "Net profit", "Margin", "ROI", "Per unit"):
         assert f'aria-label="About {text}"' in head, text
     for key in ("label", "group", "units", "revenue", "net", "roi"):
@@ -622,7 +640,7 @@ def test_pnl_page_has_the_vat_switch_both_modes_and_column_help(logged_in, db, s
         assert f'<option value="{value}"' in page, value
     # Own scroll box, sticky header and product column, slim summary, pages; charts loaded separately.
     assert "data-report-scroll" in page and "[&>th]:sticky" in page and "sticky left-0" in page
-    assert "data-summary" in page and "data-pager" in page and 'data-src="/reports/amazon/profit-loss/charts.json?' in page
+    assert "data-summary" in page and "data-pager" in page and "chart.umd" not in page and "data-charts" not in page
     assert "data-cost-dialog" in page and f'data-cost-open="{shop["oval"].id}"' in page
     assert "Breakdown by type" in page and 'data-vat-note="fees"' in page and "VAT:" in page
 

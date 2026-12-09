@@ -17,7 +17,7 @@ SCHEMA = "support"
 CARRIERS = {"evri": "Evri", "royal_mail": "Royal Mail", "yodel": "Yodel", "other": "Other"}
 PLATFORMS = {"ebay": "eBay", "amazon": "Amazon", "tiktok": "TikTok Shop", "website": "Website", "temu": "Temu",
              "other": "Other"}
-REASONS = {"lost": "Lost", "damaged": "Damaged", "late": "Late delivery", "wrong_address": "Delivered to the wrong address",
+REASONS = {"lost": "Lost", "damaged": "Damaged", "late": "Late delivery by the carrier", "wrong_address": "Delivered to the wrong address",
            "other": "Other"}
 # In the order a claim usually goes through them.
 STATUSES = {"not_started": "Not started", "submitted": "Claim submitted", "waiting": "Waiting on the carrier",
@@ -58,6 +58,14 @@ class CarrierClaim(Base):
     follow_up_on: Mapped[dt.date | None] = mapped_column(Date)
     resolved_on: Mapped[dt.date | None] = mapped_column(Date)
     notes: Mapped[str | None] = mapped_column(Text)
+    # From the carrier's emails (app/support/claim_mail.py): when they say they'll answer by, their
+    # latest update (one line, never a name or address), and an outcome for a person to confirm.
+    carrier_due_on: Mapped[dt.date | None] = mapped_column(Date)
+    carrier_update: Mapped[str | None] = mapped_column(String(300))
+    carrier_update_on: Mapped[dt.date | None] = mapped_column(Date)
+    suggested_status: Mapped[str | None] = mapped_column(String(20))  # paid or rejected
+    suggested_amount: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    suggested_note: Mapped[str | None] = mapped_column(String(300))
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
@@ -88,6 +96,21 @@ class CarrierClaimEvent(Base):
     user: Mapped[User | None] = relationship(foreign_keys=[user_id])
 
 
+class ClaimMail(Base):
+    """A carrier's email read for Carrier claims: only a hash of its Message-ID (so it's read once),
+    the claim it was about and what came of it. Never the email's content."""
+    __tablename__ = "support_claim_mails"
+    __table_args__ = (UniqueConstraint("message_hash", name="uq_support_claim_mail"), {"schema": SCHEMA})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    message_hash: Mapped[str] = mapped_column(String(64))
+    carrier: Mapped[str] = mapped_column(String(20))
+    claim_id: Mapped[int | None] = mapped_column(ForeignKey(f"{SCHEMA}.support_carrier_claims.id", ondelete="SET NULL"))
+    received_on: Mapped[dt.date | None] = mapped_column(Date)
+    outcome: Mapped[str] = mapped_column(String(20))  # updated, no_change, not_about, no_claim, waiting (budget)
+    at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class DeletionDay(Base):
     """eBay's Marketplace Account Deletion notifications, counted per day (app/support/ebay/
     deletion.py). eBay sends one for every eBay account closed, ours or not, so only the counts are
@@ -107,8 +130,11 @@ class DeletionDay(Base):
 # ---------------------------------------------------------------- the queue (Support → eBay)
 # Step 3a works from eBay's open cases (item not received, escalated), which the eBay sync already
 # keeps without any buyer detail (ebay_returns): references, the order, the SKU and tracking only.
-# Buyer messages come later, once eBay's account deletion notifications are switched on; any
-# table holding them must register with app/support/privacy.py.
+# Step 3b (9 December 2026, after the keyset switch to account deletion notifications): eBay
+# messages too. A thread is then a conversation (source "message": a member, usually a buyer;
+# "notice": from eBay itself) and its messages are in support_messages. Both hold buyer data,
+# kept at most 90 days and forgotten when eBay says so (app/support/ebay/messages.py registers
+# them with app/support/privacy.py).
 
 THREAD_STATUSES = {"new": "New", "proposed": "Suggestion ready", "waiting": "Waiting (budget or error)",
                    "with_buyer": "Waiting for the buyer",
@@ -117,7 +143,11 @@ OPEN_THREADS = ("new", "proposed", "waiting", "with_buyer")
 CASE_TYPES = {"inr_delivered": "Not received, tracking shows delivered", "inr_in_transit": "Not received, still on its way",
               "inr_stuck": "Not received, no scan for 5+ days", "inr_unknown": "Not received, tracking to check",
               "wrong_item": "Wrong item", "delivered_wrong_address": "Delivered to the wrong address",
-              "feedback_quality": "Product feedback", "tracking_request": "Asking for tracking", "other": "Other"}
+              "feedback_quality": "Product feedback", "tracking_request": "Asking for tracking",
+              "pre_sale_question": "Question before buying", "return_or_cancel": "Return or cancellation",
+              "listing_complaint": "Complaint about a listing (e.g. its photos)", "thanks_or_closing": "Thanks, nothing more needed",
+              "follow_up": "Follow-up after our reply", "other": "Other"}
+PRIORITIES = {"urgent": "Urgent", "normal": "Needs reply", "none": "No action needed"}
 ACTIONS = {"reply": "Reply to the buyer", "check_tracking": "Check the tracking first", "start_claim": "Start a carrier claim",
            "offer_replacement": "Offer a replacement (owner decides)", "no_action": "No action needed",
            "needs_human": "For a person to decide"}
@@ -125,7 +155,7 @@ DECISIONS = {"done": "Done", "rejected": "Rejected", "claim": "Carrier claim sta
 
 
 class SupportThread(Base):
-    """One thing to answer: an eBay case now (later a message thread). References only."""
+    """One thing to answer: an eBay case (references only) or a message conversation."""
     __tablename__ = "support_threads"
     __table_args__ = (
         UniqueConstraint("channel", "source_ref", name="uq_support_thread_source"),
@@ -135,8 +165,8 @@ class SupportThread(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     channel: Mapped[str] = mapped_column(String(20), default="ebay")
-    source: Mapped[str] = mapped_column(String(20))  # inquiry (item not received) or case (escalated)
-    source_ref: Mapped[str] = mapped_column(String(60))  # eBay's: INR-<id> / CASE-<id>
+    source: Mapped[str] = mapped_column(String(20))  # inquiry, case, message (a member) or notice (eBay)
+    source_ref: Mapped[str] = mapped_column(String(120))  # eBay's: INR-<id> / CASE-<id> / MSG-<id> / EBAY-<id>
     order_ref: Mapped[str | None] = mapped_column(String(100))
     item_ref: Mapped[str | None] = mapped_column(String(40))
     sku: Mapped[str | None] = mapped_column(String(200))
@@ -150,9 +180,16 @@ class SupportThread(Base):
     shipped_on: Mapped[dt.date | None] = mapped_column(Date)
     tracking_checked_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     facts_hash: Mapped[str | None] = mapped_column(String(64))  # a new suggestion only when the facts change
+    # Message conversations: the other party (a buyer's eBay username: buyer data), the latest message.
+    buyer: Mapped[str | None] = mapped_column(String(200))
+    last_message_id: Mapped[str | None] = mapped_column(String(100))
+    last_message_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    unread: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
+    messages: Mapped[list["SupportMessage"]] = relationship(
+        back_populates="thread", cascade="all, delete-orphan", order_by="[SupportMessage.sent_at, SupportMessage.id]")
     proposals: Mapped[list["SupportProposal"]] = relationship(
         back_populates="thread", cascade="all, delete-orphan", order_by="SupportProposal.id.desc()")
     reviews: Mapped[list["SupportReview"]] = relationship(
@@ -161,6 +198,74 @@ class SupportThread(Base):
     @property
     def proposal(self) -> "SupportProposal | None":
         return self.proposals[0] if self.proposals else None
+
+    @property
+    def claim(self) -> "CarrierClaim | None":
+        """Our carrier claim for this thread's parcel (same order or tracking number), the newest."""
+        from sqlalchemy import or_, select
+        from sqlalchemy.orm import object_session
+
+        db = object_session(self)
+        if db is None or not (self.order_ref or self.tracking_number):
+            return None
+        conditions = [CarrierClaim.order_id == self.order_ref] if self.order_ref else []
+        if self.tracking_number:
+            conditions.append(CarrierClaim.tracking_number == self.tracking_number)
+        return db.scalar(select(CarrierClaim).where(or_(*conditions)).order_by(CarrierClaim.id.desc()).limit(1))
+
+
+class SupportMessage(Base):
+    """One eBay message in a conversation, oldest first: buyer data, kept at most 90 days."""
+    __tablename__ = "support_messages"
+    __table_args__ = (
+        UniqueConstraint("thread_id", "message_id", name="uq_support_message"),
+        Index("ix_support_messages_thread", "thread_id", "sent_at"),
+        Index("ix_support_messages_sent", "sent_at"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    thread_id: Mapped[int] = mapped_column(ForeignKey(f"{SCHEMA}.support_threads.id", ondelete="CASCADE"))
+    message_id: Mapped[str] = mapped_column(String(100))
+    from_us: Mapped[bool] = mapped_column(Boolean, default=False)
+    sender: Mapped[str | None] = mapped_column(String(200))
+    subject: Mapped[str | None] = mapped_column(String(500))
+    body: Mapped[str | None] = mapped_column(Text)
+    media: Mapped[str | None] = mapped_column(Text)  # JSON: [{name, type, url}]
+    sent_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    thread: Mapped[SupportThread] = relationship(back_populates="messages")
+
+    @property
+    def attachments(self) -> list[dict]:
+        import json
+
+        try:
+            found = json.loads(self.media or "[]")
+        except ValueError:
+            return []
+        return [m for m in found if isinstance(m, dict) and str(m.get("url") or "").startswith("https://")]
+
+    @property
+    def email_html(self) -> str:
+        """eBay's own messages are HTML emails: shown as eBay designed them, in a sandboxed frame
+        (no scripts, no forms, its own origin), links opening in a new tab. Scripts, frames and
+        forms are taken out as well, in case."""
+        import re
+
+        html = self.body or ""
+        html = re.sub(r"(?is)<(script|iframe|object|embed|form)\b.*?(</\1\s*>|$)", "", html)
+        html = re.sub(r"(?is)<meta[^>]+http-equiv[^>]*>", "", html)
+        return '<base target="_blank">' + html
+
+
+def tidy_reply(text: str) -> str:
+    import re
+
+    text = re.sub(r"[ \t]+\n", "\n", text.strip().replace("\r\n", "\n"))
+    text = re.sub(r"\n\s*\n+", "\n", text)
+    return re.sub(r"Kind regards,?[ \t]*\n?[ \t]*Homiely\.?$", "Kind regards,\nHomiely", text)
 
 
 class SupportProposal(Base):
@@ -176,12 +281,18 @@ class SupportProposal(Base):
     action: Mapped[str] = mapped_column(String(30))
     action_detail: Mapped[str | None] = mapped_column(Text)
     confidence: Mapped[str] = mapped_column(String(10))  # low, medium, high
+    priority: Mapped[str | None] = mapped_column(String(10))  # urgent, normal or none (nothing to do); NULL: older
     needs_human: Mapped[bool] = mapped_column(Boolean, default=False)
     human_reason: Mapped[str | None] = mapped_column(Text)
     model: Mapped[str] = mapped_column(String(60))
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     thread: Mapped[SupportThread] = relationship(back_populates="proposals")
+
+    @property
+    def reply(self) -> str:
+        """The draft as it's pasted into eBay: no blank lines, "Kind regards," then "Homiely" below."""
+        return tidy_reply(self.draft_reply or "")
 
 
 class SupportReview(Base):

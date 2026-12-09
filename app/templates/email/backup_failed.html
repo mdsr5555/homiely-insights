@@ -5,5 +5,5 @@
 <p style="margin:0 0 12px 0;">Something went wrong with the <strong>{{ env }}</strong> backup of Homiely Insights:</p>
 <p style="margin:0 0 12px 0;padding:10px 12px;background:#fef2f2;border-radius:6px;color:#991b1b;">{{ problem }}</p>
 <p style="margin:0 0 12px 0;">Settings → Backups shows the latest backup and its off-site copy. The server's log has the details: <code>/var/log/homiely-backup-{{ env }}.log</code></p>
-{% with href = base_url ~ "/settings#backups", label = "Open Settings → Backups" %}{% include "email/_button.html" %}{% endwith %}
+{% with href = base_url ~ "/accounts/other#backups", label = "Open Connected accounts → Backups" %}{% include "email/_button.html" %}{% endwith %}
 {% endblock %}

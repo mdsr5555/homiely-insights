@@ -19,12 +19,12 @@ Copy `.env.example` to `.env` and fill it in. `.env` holds secrets and is never 
 | `POSTGRES_PASSWORD` | Any long random text. On the server, keep the existing value. |
 | `SP_CLIENT_ID`, `SP_CLIENT_SECRET`, `SP_REFRESH_TOKEN` | Your Amazon SP-API keys. |
 | `SESSION_SECRET` | Long random text that protects login cookies. Make one with `openssl rand -hex 32`. If it changes, everyone has to log in again. |
-| `APP_DOMAIN` | `inventory.homiely.com` on the server; `localhost` on your own computer. |
+| `APP_DOMAIN` | `insights.homiely.com` on the server; `localhost` on your own computer. |
 | `TIMEZONE` | `Europe/London` |
 | `ENABLED_MARKETPLACES` | `UK` for now. `UK,FR` switches France back on. Restart afterwards: `docker compose up -d`. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` | Your mail provider's SMTP details (Hostinger: `smtp.hostinger.com`, port `465`, your mailbox address and its password). Leave `SMTP_HOST` blank to skip email: links are then shown on screen. |
 | `SMTP_FROM` | The sender, e.g. `Homiely <no-reply@homiely.com>` (must be a mailbox your SMTP login may send from). |
-| `APP_BASE_URL` | `https://inventory.homiely.com` (used in email links). |
+| `APP_BASE_URL` | `https://insights.homiely.com` (used in email links). |
 
 ## Deploying or updating on the server
 
@@ -34,7 +34,7 @@ Run these on the VPS, in `/opt/homiely-insights`.
 1. In Hostinger DNS, add an **A record**: name `inventory`, pointing to the VPS IP address.
 2. Open the web ports in the firewall:
    `sudo ufw allow 80/tcp && sudo ufw allow 443/tcp && sudo ufw allow 443/udp`
-3. Add to `.env`: `SESSION_SECRET=` followed by the output of `openssl rand -hex 32`, and check `APP_DOMAIN=inventory.homiely.com`.
+3. Add to `.env`: `SESSION_SECRET=` followed by the output of `openssl rand -hex 32`, and check `APP_DOMAIN=insights.homiely.com`.
 4. Set up nightly backups (03:00, kept 14 days). Run `sudo crontab -e` and add:
    `0 3 * * * /opt/homiely-insights/scripts/backup.sh >> /var/log/homiely-backup.log 2>&1`
 

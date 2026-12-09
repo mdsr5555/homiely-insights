@@ -1,5 +1,6 @@
-"""Manual syncs: the Sync buttons, the only way dev syncs (it shares production's eBay and Amazon
-keysets and so their quotas). Production keeps its schedules.
+"""Manual syncs: the Sync now buttons (Connected accounts), the only way dev syncs (it shares
+production's eBay and Amazon keysets and so their quotas). Production keeps its schedules and has
+the buttons too, for a sync in between (since v0.9.2); the same rules hold everywhere.
 
 - One at a time: a sync can't be asked for while another (manual or scheduled, Amazon or eBay)
   is queued or running; asking takes a database lock, so a double click can't sneak in twice.
@@ -24,7 +25,7 @@ AMAZON_JOBS = {"sync_inventory": "Amazon inventory", "sync_sales": "Amazon sales
                "sync_amazon_ads": "Amazon Ads reports"}
 # Support's Check now (app/support/ebay/cases.py): reads eBay's cases and asks Claude, so it's
 # allowed where syncs run on a schedule too.
-SUPPORT_JOBS = {"support_ebay": "Support: eBay cases"}
+SUPPORT_JOBS = {"support_ebay": "Support: eBay cases", "support_claims_mail": "Support: carriers' claim emails"}
 JOBS = {**AMAZON_JOBS, **SUPPORT_JOBS}
 EBAY_KINDS = {"listings": "eBay listings", "sales": "eBay sales", "resync": "eBay orders re-read", "finances": "eBay fees", "ads": "eBay ad data", "returns": "eBay returns", "limits": "eBay API limits check"}
 LOCK_ID = 741036
@@ -100,8 +101,6 @@ def request(db: Session, job: str, user: User | None) -> ManualSync:
     """Queue an Amazon sync (or Support's check) for the worker (the caller commits)."""
     if job not in JOBS:
         raise ManualSyncError("Unknown sync.")
-    if get_settings().syncs_scheduled and job not in SUPPORT_JOBS:
-        raise ManualSyncError("This copy syncs Amazon on its schedule: manual Amazon syncs are for dev.")
     _lock(db)
     _check(db, JOBS[job], amazon_wait(db, job))
     row = ManualSync(job=job, status="queued", requested_by=user.id if user else None,
@@ -135,6 +134,7 @@ class HistoryRow:
     status: str  # queued, running, success, failed
     rows: int | None
     error: str | None
+    label: str = ""  # which sync, where several are shown together (history_many)
 
     @property
     def minutes(self) -> int | None:
@@ -173,5 +173,17 @@ def history(db: Session, job: str, limit: int = 10, also: dict[str, str] | None 
         if m.id not in used and m.status in ("running", "failed") and len(rows) < limit:
             rows.append(HistoryRow(m.requested_at, m.requested_by_name or "Someone", m.started_at, m.finished_at, m.status,
                                    m.rows, m.error))
+    rows.sort(key=lambda r: _aware(r.started_at or r.asked_at) or _now(), reverse=True)
+    return rows[:limit]
+
+
+def history_many(db: Session, jobs: list[str], labels: dict[str, str] | None = None, limit: int = 15) -> list[HistoryRow]:
+    """Several jobs' recent runs together, newest first, each labelled with its sync."""
+    labels = labels or JOBS
+    rows = []
+    for job in jobs:
+        for row in history(db, job, limit):
+            row.label = labels.get(job, job)
+            rows.append(row)
     rows.sort(key=lambda r: _aware(r.started_at or r.asked_at) or _now(), reverse=True)
     return rows[:limit]

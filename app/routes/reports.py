@@ -100,7 +100,8 @@ COLUMN_INFO = {
     "other": "Every other Amazon fee for this SKU (closing, digital services, refund administration, inbound placement, "
              "removal…), less reimbursements for lost or damaged stock.",
     "refunds": "Money returned to buyers (net of the fees Amazon gives back, which are under the fees).",
-    "ads": "Sponsored Products spend. Until Amazon Ads is connected, the account's ad charges are shared over the SKUs by "
+    "ads": "Sponsored Products spend for this SKU (Sponsored Brands and Display aren't for one SKU: they're in "
+           "Account-level costs). Until Amazon Ads is connected, the account's ad charges are shared over the SKUs by "
            "their revenue (estimated); once connected, each SKU's own spend.",
     "unit_cost": "The product cost per unit used for this period's sales (an average when it changed). Click to see the last "
                  "5 landed costs and choose one, or type one (super admins).",
@@ -108,6 +109,7 @@ COLUMN_INFO = {
             "landed cost of stock that had arrived by then; else Missing product costs).",
     "net": "Net profit: revenue + fees + refunds + ads − COGS (fees, refunds and ads are negative).",
     "margin": "Net profit ÷ revenue.",
+    "tacos": "TACoS: this SKU's ad spend ÷ its revenue (all its sales, organic ones too). Lower is better.",
     "roi": "Return on investment: net profit ÷ (COGS + ad spend). \"–\" only when there's no cost at all.",
     "per_unit": "Net profit ÷ units sold.",
 }
@@ -116,7 +118,10 @@ KPI_INFO = {
     "Amazon fees": "Every Amazon fee (referral, FBA, storage, other, account-level such as the subscription), less "
                    "reimbursements.",
     "Refunds": COLUMN_INFO["refunds"],
-    "Ad spend": "Sponsored Products spend for the account (as charged; with VAT when including VAT and VAT was charged).",
+    "Ad spend": "Every ad cost of the account: Sponsored Products, Sponsored Brands and Sponsored Display (with VAT when "
+                "including VAT and VAT was charged). The Breakdown → Advertising shows each.",
+    "TACoS %": "Total advertising cost of sale: ad spend ÷ revenue (all sales, organic ones too). Lower is better. "
+               "ACoS on the Advertising tab counts only the sales Amazon gives to the ads.",
     "COGS": COLUMN_INFO["cogs"], "Net profit": "Revenue + fees + refunds + ads − COGS, account-level costs included.",
     "Margin %": COLUMN_INFO["margin"], "ROI %": COLUMN_INFO["roi"],
 }
@@ -196,6 +201,9 @@ def amazon_tab(tab: str, request: Request, db: Session = Depends(get_db)):
         latest = [c for c in choices if c.settlement_id == asked] or pnl.last_settlements(db, filters.marketplace, 1)
         chosen_modes = pnl.settlement_modes(db, latest[0], company) if latest else None
     variant_ids = {r.variant_id for r in both["incl"].rows if r.variant_id}
+    reconciliation = pnl.reconcile(db, filters.start, filters.end, filters.marketplace)
+    # A payout that doesn't match: where the difference is, by kind, and the orders paid in another period.
+    checks = {rec.settlement.settlement_id: pnl.settlement_check(db, rec.settlement) for rec in reconciliation if not rec.matched}
     sort = request.query_params.get("sort") if request.query_params.get("sort") in SORTS else "revenue-desc"
     context.update({
         "report": report, "both": both, "excl_rows": {r.key: r for r in both["excl"].rows},
@@ -203,7 +211,8 @@ def amazon_tab(tab: str, request: Request, db: Session = Depends(get_db)):
         "kpis": {m: pnl.kpis(both[m], comparison[m] if comparison else None) for m in ("incl", "excl")},
         "account_costs": {m: sum(pnl.account_level(both[m]), Decimal("0")) for m in ("incl", "excl")}, "accounts": pnl.ACCOUNTS,
         "currency": filters.currency, "currency_symbol": filters.symbol,
-        "reconciliation": pnl.reconcile(db, filters.start, filters.end, filters.marketplace),
+        "reconciliation": reconciliation, "checks": checks, "kinds": pnl.KINDS, "kind_labels": pnl.KIND_LABELS,
+        "compare_days": (filters.end - filters.start).days + 1,
         "settlement": latest[0] if latest else None, "settlement_choices": choices, "current_period": current,
         "syncs_scheduled": get_settings().syncs_scheduled,
         "settlement_asked": "current" if asked == "current" and current else (latest[0].settlement_id if latest else ""),
@@ -211,6 +220,7 @@ def amazon_tab(tab: str, request: Request, db: Session = Depends(get_db)):
         "last_synced": pnl.last_synced(db), "v": values, "errors": errors, "periods": pnl.PERIODS,
         "options": [r for r in options if r.key != pnl.UNALLOCATED], "query": query_string(values),
         "query_string": query_string, "vat_registered": company.vat_registered if company else True,
+        "ads_loaded_from": _ads_loaded_from(db, filters, report),
         "storage_months": storage_months(db, filters.start, filters.end),
         "column_info": COLUMN_INFO, "kpi_info": KPI_INFO, "sorts": SORTS, "sort": sort, "page_size": PAGE_SIZE,
         "prices": cost_prices(db, variant_ids, filters.marketplace),
@@ -218,18 +228,40 @@ def amazon_tab(tab: str, request: Request, db: Session = Depends(get_db)):
     return templates.TemplateResponse(request, "reports_amazon.html", context)
 
 
+def _ads_loaded_from(db: Session, filters, report):
+    """When Amazon Ads is connected but not loaded back to the period's start: the first day it has
+    (Profit & Loss then takes the ad charges in Amazon's payouts, which may be none), else None."""
+    from app.services import amazon_ads
+    if report.ads_from_api or not amazon_ads.connected(db):
+        return None
+    profile = amazon_ads.profile_for(db, filters.marketplace)
+    return profile.synced_from if profile is not None and profile.synced_from else None
+
+
 def advertising(request: Request, db: Session, context: dict):
-    """Amazon reports → Advertising: the Amazon Ads connection, its profiles, and the figures."""
-    from app.services import amazon_ads, manual_sync
+    """Amazon reports → Advertising: whether Amazon Ads is connected (managed on Connected accounts),
+    and the figures."""
+    from app.services import amazon_ads
     filters, values, errors = read_filters(request)
     summary = amazon_ads.summary(db, filters.marketplace, filters.start, filters.end) if amazon_ads.connected(db) else None
+    # TACoS: ad spend (excluding VAT) ÷ every sale (organic too) from Profit & Loss, including VAT like the
+    # ad sales (as Amazon reports them, the same as Seller Central): the account's
+    # sales for the total, each ad type and campaign; the SKU's own sales for a SKU (rows by Amazon SKU).
+    revenue = tacos = None
+    if summary:
+        report = pnl.cached(db, replace(filters, skus=(), compare=False, group="sku"), detail=False)["incl"]
+        revenue = report.total.revenue
+        by_sku = {r.label: r.revenue for r in report.rows}
+        for m in (summary.total, *summary.by_product, *summary.by_campaign):
+            m.revenue = revenue
+        for m in summary.by_sku:
+            m.revenue = by_sku.get(m.label, Decimal(0))
+        tacos = summary.total.tacos
     context.update({
         "ads_configured": amazon_ads.configured(), "ads_connection": amazon_ads.connection(db), "ads_connected": amazon_ads.connected(db),
         "ads_profiles": amazon_ads.profiles(db), "ads": summary, "ads_names": amazon_ads.AD_PRODUCT_NAMES,
-        "ads_redirect": amazon_ads.redirect_uri(), "ads_manual": not get_settings().syncs_scheduled,
-        "ads_last_manual": next((m for m in manual_sync.recent(db, 20) if m.job == "sync_amazon_ads"), None),
-        "sync_history": manual_sync.history(db, "sync_amazon_ads", also={"collect_amazon_ads": "Collected automatically"}),
         "ads_pending": amazon_ads.pending_reports(db) if amazon_ads.connected(db) else [],
+        "ads_revenue": revenue, "ads_tacos": tacos,
         "v": values, "errors": errors, "periods": pnl.PERIODS, "accounts": pnl.ACCOUNTS, "currency_symbol": pnl.SYMBOLS.get(
             summary.currency if summary else filters.currency, "£"),
     })

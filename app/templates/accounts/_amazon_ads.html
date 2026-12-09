@@ -1,0 +1,45 @@
+{# Connected accounts → Amazon: the Amazon Ads connection (Login with Amazon), its UK / FR profiles,
+   Sync now and history. Moved from Reports → Amazon → Advertising in v0.9.2. #}
+{% from "_macros.html" import info %}
+{% set input = "block w-full min-w-0 h-10 rounded-lg border border-slate-300 bg-white px-3 text-base sm:text-sm" %}
+{% set label = "block text-xs font-medium text-slate-600 mb-1" %}
+{% set manager = can(me, 'amazon_ads.manage') %}
+{% set conn = ads_connection %}
+<section class="rounded-xl bg-white border border-slate-200 p-4 mb-4" data-ads-connection>
+  <h2 class="flex items-center justify-between gap-2 text-sm font-semibold mb-2">Amazon Ads connection{% call info("About the Amazon Ads connection") %}Sponsored Products, Sponsored Brands and Sponsored Display reports from the Amazon Ads API (Europe), read once a day: spend, sales, impressions, clicks, orders and units, by day, for the Amazon UK and Amazon France profiles. Once connected, Profit &amp; Loss uses each SKU's own Sponsored Products spend instead of sharing the account's ad charges by revenue. The authorisation is kept encrypted and never shown.{% endcall %}</h2>
+  {% if not ads_configured %}
+  <p class="text-sm text-slate-600" data-ads-state="not-configured"><strong class="font-medium">Not connected.</strong> Amazon Ads isn't set up on this server yet (its keys go in the server's settings: Help &amp; Guide → "Amazon Ads"). Until then, Profit &amp; Loss shares the account's ad charges over the SKUs by revenue (estimated).</p>
+  {% elif not ads_connected %}
+  <div class="flex flex-wrap items-center gap-3" data-ads-state="not-connected">
+    <p class="text-sm text-slate-600 mr-auto"><strong class="font-medium">Not connected.</strong>
+      {% if conn and conn.status == 'reconnect_required' %}<span class="text-red-700">Amazon refused the saved authorisation: connect again.</span>{% endif %}
+      Connect with the Amazon account that runs the ads (Amazon asks you to sign in and allow access).</p>
+    {% if manager %}<form method="post" action="/amazon-ads/connect"><button class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-10 hover:bg-emerald-700">Connect Amazon Ads</button></form>{% endif %}
+  </div>
+  {% else %}
+  <div data-ads-state="connected">
+    <p class="text-sm text-slate-600 mb-3"><span class="text-emerald-700 font-medium">✓ Connected</span>{% if conn.connected_by %} by {{ conn.connected_by }}{% endif %}{% if conn.connected_at %}, {{ conn.connected_at|localtime }}{% endif %} ·
+      Last sync: {{ conn.last_sync_at|localtime if conn.last_sync_at else 'not yet' }}
+      {% if conn.last_error %}<span class="block text-red-700 text-xs mt-1" data-ads-error>{{ conn.last_error }}</span>{% endif %}</p>
+    <form method="post" action="/amazon-ads/profiles" class="grid gap-3 sm:grid-cols-3 items-end" data-ads-profiles>
+      {% for key, market in [('uk', 'UK'), ('fr', 'FR')] %}
+      <label class="block min-w-0"><span class="{{ label }}">Profile for {{ ads_markets[market] }}</span>
+        <select name="{{ key }}" class="{{ input }}" {{ 'disabled' if not manager }}>
+          <option value="0">None</option>
+          {% for p in ads_profiles %}<option value="{{ p.id }}" {{ 'selected' if p.selected and p.marketplace == market }}>{{ p.country_code }} · {{ p.name or p.profile_id }} · {{ p.currency }}{{ ' · ' ~ p.account_type if p.account_type }}</option>{% endfor %}
+        </select></label>
+      {% endfor %}
+      {% if manager %}<div class="flex flex-wrap gap-2"><button class="rounded-lg border border-slate-300 px-4 h-10 text-sm hover:bg-slate-50">Save profiles</button></div>{% endif %}
+    </form>
+    {% if manager %}
+    <div class="flex flex-wrap gap-2 mt-3">
+      <form method="post" action="/amazon-ads/sync"><button {{ 'disabled' if busy or ads_wait }} class="rounded-lg border border-slate-300 px-4 h-10 text-sm hover:bg-slate-50 disabled:opacity-50" data-ads-sync>Sync Amazon Ads now</button></form>
+      {% if ads_wait %}<span class="self-center text-xs text-slate-500">Sync now again in {{ ads_wait }} min</span>{% endif %}
+      <form method="post" action="/amazon-ads/disconnect" class="ml-auto"><button class="rounded-lg border border-red-200 text-red-700 px-4 h-10 text-sm hover:bg-red-50">Disconnect</button></form>
+    </div>
+    {% if ads_pending %}<p class="mt-2 text-xs text-amber-800" data-ads-pending>{{ ads_pending|length }} report{{ '' if ads_pending|length == 1 else 's' }} being made by Amazon (asked {{ ads_pending[0].asked_at|daytime }}): collected automatically within 15 minutes of being ready. Amazon can take a few hours.</p>{% endif %}
+    {% include "_sync_history.html" %}
+    {% endif %}
+  </div>
+  {% endif %}
+</section>

@@ -5,7 +5,7 @@ Only references are kept: no buyer's name, address or message (the form says so 
 """
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
@@ -117,11 +117,18 @@ def change_status(db: Session, claim: CarrierClaim, status: str, note: str, user
                              to_status=status if status != before else None, note=note or None))
 
 
+FIRST_FOLLOW_UP_DAYS = 14  # about 10 working days: when the carrier hasn't said when it will answer
+CHASE_AGAIN_DAYS = 7
+
+
 def _settle(claim: CarrierClaim, before: str | None, today: date) -> None:
-    """Dates that follow from the status: made today when it's first submitted, settled today when
-    it's paid or rejected (unless typed), and no settled date while it's still open."""
+    """Dates that follow from the status: made today when it's first submitted (and a follow-up
+    in 14 days unless one is set), settled today when it's paid or rejected (unless typed), and no
+    settled date while it's still open."""
     if claim.status != "not_started" and claim.submitted_on is None and before in (None, "not_started"):
         claim.submitted_on = today
+    if claim.status != "not_started" and before in (None, "not_started") and claim.follow_up_on is None             and claim.status not in CLOSED:
+        claim.follow_up_on = (claim.submitted_on or today) + timedelta(days=FIRST_FOLLOW_UP_DAYS)
     if claim.status in CLOSED:
         claim.resolved_on = claim.resolved_on or today
         claim.follow_up_on = None
@@ -186,3 +193,51 @@ def form_values(claim: CarrierClaim | None) -> dict:
             value = "" if value is None else f"{value:.2f}"
         out[name] = value or ""
     return out
+
+
+# ---------------------------------------------------------------- chasing the carrier
+
+
+def follow_up_email(claim: CarrierClaim, today: date) -> tuple[str, str]:
+    """A short email to chase the carrier, for a person to copy and send (subject, body)."""
+    carrier = CARRIERS[claim.carrier] if claim.carrier != "other" else (claim.carrier_name or "the carrier")
+    ref = claim.claim_reference
+    subject = f"Claim {ref} – parcel {claim.tracking_number}" if ref else f"Claim for parcel {claim.tracking_number}"
+    made = f" on {claim.submitted_on:%d/%m/%Y}" if claim.submitted_on else ""
+    what = {"lost": "lost", "damaged": "damaged", "late": "delivered late", "wrong_address": "delivered to the wrong address"}
+    lines = [f"Hello {carrier} claims team,", "",
+             f"We made a claim{made}{f' (reference {ref})' if ref else ''} for parcel {claim.tracking_number}, "
+             f"which was {what.get(claim.reason, 'not delivered as expected')}"
+             + (f", claiming £{claim.amount_claimed:.2f}" if claim.amount_claimed is not None else "") + "."]
+    if claim.carrier_due_on and claim.carrier_due_on < today:
+        lines.append(f"You told us we would hear back by {claim.carrier_due_on:%d/%m/%Y}, but we haven't had an update yet.")
+    else:
+        lines.append("We haven't had an update yet.")
+    lines += ["Please could you let us know where the claim stands and when we can expect a decision?", "",
+              "Kind regards,", "Homiely"]
+    return subject, "\n".join(lines)
+
+
+def chased(db: Session, claim: CarrierClaim, user: User | None, today: date) -> None:
+    """We've chased the carrier: noted, and the next follow-up in 7 days."""
+    claim.follow_up_on = today + timedelta(days=CHASE_AGAIN_DAYS)
+    db.add(CarrierClaimEvent(claim_id=claim.id, user_id=user.id if user else None,
+                             note=f"Chased the carrier. Next follow-up {claim.follow_up_on:%d/%m/%Y}."))
+
+
+def settle_suggestion(db: Session, claim: CarrierClaim, accept: bool, user: User | None) -> None:
+    """A carrier's email said paid or rejected: a person confirms it (the claim settles) or ignores it."""
+    if not claim.suggested_status:
+        raise ClaimError("There's nothing to confirm on this claim.")
+    if accept:
+        before = claim.status
+        claim.status = claim.suggested_status
+        if claim.suggested_amount is not None and claim.status == "paid":
+            claim.amount_paid = claim.suggested_amount
+        _settle(claim, before, local_today())
+        db.add(CarrierClaimEvent(claim_id=claim.id, user_id=user.id if user else None, from_status=before,
+                                 to_status=claim.status, note="Confirmed from the carrier's email."))
+    else:
+        db.add(CarrierClaimEvent(claim_id=claim.id, user_id=user.id if user else None,
+                                 note=f"Ignored the email's suggestion ({STATUSES[claim.suggested_status].lower()})."))
+    claim.suggested_status = claim.suggested_amount = claim.suggested_note = None

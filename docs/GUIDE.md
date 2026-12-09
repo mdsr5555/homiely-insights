@@ -174,7 +174,7 @@ you never need to type stock or sales figures in.
 **Who it's for:** you (the owner) and a few staff. Each person has their own login and a
 **role** that controls what they can do (see [section 4](#4-users-and-roles)).
 
-**Address:** https://inventory.homiely.com
+**Address:** https://insights.homiely.com
 
 **Marketplaces:** Amazon UK for stock, forecasts and reorder suggestions; Amazon France for its
 listings, sales (Units sold, return rates) and returns (see `ENABLED_MARKETPLACES` and
@@ -196,7 +196,7 @@ Docker. Think of them as three workers in one office:
 | **worker** | Background jobs (APScheduler) | The clerk who phones Amazon on a timetable and files what it hears. |
 
 The server runs **two copies** of these three, each with its own data: **production** (the
-real app, `inventory.homiely.com`) and **dev** (a test copy, `dev.inventory.homiely.com`).
+real app, `insights.homiely.com`) and **dev** (a test copy, `dev.insights.homiely.com`).
 See section 9.
 
 In front of both sits the **edge proxy** (**caddy**, in its own folder): the doorman. It
@@ -229,8 +229,9 @@ The worker runs these jobs by itself:
 | **sync_fee_estimates** | Every day at 07:40 | Product Fees API estimates for SKUs sold in the last 14 days, for orders not posted yet. |
 | **sync_usd_rates** | Every day at 16:30, and when the worker starts, in every environment | The ECB's USD → GBP rates from the first shipment's date on (only the missing ones), for Products → Product cost's "≈ £" and landed costs in Profit & Loss. |
 
-Each run is recorded and shown in **Settings → Amazon sync** (success or failure, and how
-many rows).
+Each run is recorded and shown in **Connected accounts → Amazon** (account menu): each sync's
+schedule, last run and last success, a **Sync now** button, and the history (success or failure,
+who asked, how long, how many rows).
 
 **Privacy:** the orders report from Amazon contains some buyer details (for example, the
 delivery town). The app never reads or stores those. It keeps only SKU-level numbers:
@@ -249,7 +250,7 @@ The top bar has:
 Menus, dropdowns, pickers and calendars: only **one is open at a time** (opening one closes the
 others), and a click or tap anywhere else, or the **Escape** key, closes it.
 
-On a narrow phone the tabs sit on their own row, or fold into a small menu.
+On a phone the tabs sit on their own row, or fold into a small menu (≡) next to the bell when there are too many to fit: with all seven (Support included), they fold on phones and tablets and show in a row on large screens.
 
 **Dates** are shown and typed as **DD/MM/YYYY** everywhere (25/12/2026; the empty box says so). Or press the small **calendar** button at the right of any date box to pick a day (weeks start on Monday; it works on phones too).
 
@@ -788,6 +789,31 @@ supplier in their colour; tap one, or use the **Tags** filter, to see suppliers 
 ticked tags (both types). **Sort** by name (A–Z) or most recently added. Tag changes are
 recorded in the supplier's activity, shown at the bottom of its form.
 
+### Connected accounts (account menu; super admins)
+
+Every outside account the app works with, in one place, one tab each:
+
+- **eBay:** the connection (store, marketplace, the permissions eBay granted), **Reconnect** and
+  **Disconnect**, the account label, the developer set-up, the Sync buttons (listings, sales,
+  fees, ads, returns), **Check API limits** and the history. Below, the **eBay syncs** table: every
+  eBay call the app makes (sales, listings, fees, Promoted Listings, returns, API limits, Support's
+  case checks), each with its last run, how long it took, the result (the error when it failed),
+  the rows that came back and the last success. Support's customer messages and eBay
+  notifications are listed as not switched on until the keyset switch.
+- **Amazon:** **Seller Central** (set up on the server: stock, sales, listings, returns, money,
+  inbound shipments, fee estimates), each sync with its schedule, last run, last success and
+  **Sync now**, and their history; then **Amazon Ads**: Connect / Disconnect, the UK and France
+  profiles, Sync now and its history.
+- **Support AI:** the assistant's key and model, this month's spend against the cap, the eBay
+  case checks (Check now stays in Support → eBay) and the eBay deletion endpoint.
+- **Other:** what the server's settings say (never a secret: only whether it's set), the
+  background jobs every copy runs, today's exchange rate, and **Backups**.
+
+**Sync now**, in every copy: one sync at a time (Amazon or eBay, manual or scheduled), and the
+same sync at most once every 10 minutes (`MANUAL_SYNC_MIN_MINUTES`), so a sync in between can't
+push production past Amazon's or eBay's limits. Products → eBay products and Reports → Amazon →
+Advertising only say whether the account is connected, with a link here.
+
 ### Tags (account menu; inventory managers, admins and super admins)
 
 Your initials (top right) → **Tags**: every tag in one list, in its colour, with how many
@@ -836,17 +862,19 @@ of that day.
   revenue), **ROI % = net profit ÷ (COGS + ad spend)** ("–" only when there's no cost at all) and
   profit per unit.
 
-Filters are kept in the address, so a view can be bookmarked:
+Filters are on one line above the figures (on a phone, two a row) and kept in the address, so a
+view can be bookmarked:
 
 | Filter | Choices | Default |
 |---|---|---|
 | **Account** | Amazon UK or Amazon France | Amazon UK |
 | **Period** | last 7/30 days, this or last month, last 3/6/12 months, year to date, or custom DD/MM/YYYY | last 30 days |
 | **SKUs** | all, or chosen from a searchable list with pictures | all |
-| **Compare with previous period** | on or off; always the same number of days, immediately before | on |
+| **Compare** | with the previous period: on or off; always the same number of days, immediately before | on |
+| **VAT** | Including VAT or Excluding VAT (on a phone: Incl. / Excl. VAT) | Including VAT |
 
-**Including VAT / Excluding VAT** is a switch above the KPI cards: it changes every figure on
-the page at once (cards, table, summary, charts, breakdown, reconciliation) without reloading,
+**Including VAT / Excluding VAT** is a switch on the same line as the filters: it changes every figure on
+the page at once (cards, table, summary, breakdown, reconciliation) without reloading,
 and the address remembers it (exports follow it). How each kind of money is treated is below,
 in "VAT in Amazon Profit & Loss".
 
@@ -855,28 +883,44 @@ hand, other costs not tied to a SKU) are one line in the table and the totals.
 They're never shared out across SKUs.
 
 The page shows:
-- nine large KPI cards (revenue, units, Amazon fees, refunds, ad spend, COGS, net profit, margin,
-  ROI), each with an ⓘ and the change;
-- a revenue and profit trend across the page's width, loaded just after the page (so the page
-  never waits for it), axes from 0, redrawn when the VAT switch changes (the revenue → net profit
-  waterfall was removed);
+- ten compact KPI cards in one row on a wide screen (revenue, units, Amazon fees, refunds, ad
+  spend, **TACoS**, COGS, net profit, margin, ROI), each with an ⓘ. The arrow under each is the
+  change against the previous period of the same length (the line under the filters gives its
+  dates): ▲ up, ▼ down, **green when it's better, red when it's worse** (for fees, refunds, ads,
+  TACoS and COGS, down is better). Percentages change in points (pts). Every figure is for the
+  period chosen only;
+- **TACoS** (total advertising cost of sale) = ad spend ÷ revenue, all sales, organic ones too.
+  Lower is better. It's also a column for each product and on the Advertising tab, next to ACoS
+  (which counts only the sales Amazon gives to the ads, so TACoS is always the lower one);
 - the table by master product: the page uses the whole screen width on this tab; the table and scrolls inside its own box, its header
   row and product column stay put, every heading has an ⓘ. **Live search** (SKU, name or
   product group), **sorting** by product group, name, revenue, units, profit or ROI both ways
-  (click a heading, or the Sort list), 50 products a page, and slim summary boxes above it for
-  the products matching the search (all pages): products, units, revenue, net profit, margin, ROI.
-  Account-level costs and the total are at the bottom;
+  (click a heading, or the Sort list), 50 products a page, and slim summary boxes above it:
+  products, units, revenue, net profit, margin, ROI, TACoS. Without a search they include the
+  account-level costs, so they equal the cards (a note gives "products £X, account-level costs
+  −£Y"); with a search, the matching products only (all pages). Account-level costs and the total
+  are at the bottom. Product costs and the CSV / Excel exports are next to the table's search;
 - **Unit cost**: click it for the product's last 5 landed costs (Products → Product cost), in
   the VAT mode shown, newest first, each with a small tag for where that stock went. Amazon UK
   shows stock sent to **Private UK** or **Amazon UK**; Amazon France shows **Amazon FR** only. Super admins can choose one or type one: it's saved in Reports → Product
   costs from the period's first day (a typed amount including VAT is stored without the VAT
   of the product's latest order);
-- a breakdown by type: open a line for how its VAT is treated and its charge types;
-- the settlement reconciliation, and **One payout**: choose any of the last 26 settlements of the
+- a breakdown by type for the period (its dates in the heading): open a line for how its VAT is
+  treated and its charge types. **Advertising** lists Sponsored Products, Sponsored Brands and
+  Sponsored Display separately once Amazon Ads is connected (Brands and Display are account-level
+  ads);
+- the storage costs entered by hand;
+- at the bottom, **Amazon payouts reconciliation**, by payout period, not the period chosen
+  above: the payouts that overlap it, each for its own dates. A payout that doesn't match has an
+  ⓘ (why: almost always timing) and **Where the difference is**: Amazon's payout and our money
+  lines by kind (sales, refunds, fees, advertising, VAT, reserve) with the difference of each, and
+  the orders paid in another period. Then **One payout**: choose any of the last 26 settlements of the
   account (dates, amount paid) or the **current period** (from the last settlement's end until
   now, "Not paid out yet"), shown in both VAT modes. When we hold no money lines for those dates
   (dev before its finances are synced, for example) it says so instead of showing only 0.00;
 - CSV or Excel exports of what's on screen.
+
+The revenue and net profit chart was removed in v0.9.2.
 
 The figures for each filter combination are kept for 10 minutes, or until the data changes (new
 money, a cost saved, a shipment arriving…), so moving around the page and back is instant; a
@@ -949,12 +993,22 @@ Sources:
 
 The Advertising tab connects the **Amazon Ads API** (Europe) and shows, for Amazon UK or Amazon
 France and a period:
-- spend, ad sales, ACoS, ROAS, orders, units, impressions, clicks, CTR and CPC (each with an ⓘ);
+- spend, ad sales, ACoS, **TACoS** (spend ÷ every sale of the period, from Profit & Loss,
+  including VAT), ROAS, orders, units, impressions, clicks, CTR and CPC (each with an ⓘ), as
+  compact cards across the whole screen width; Account, Period (custom dates too), Apply and
+  Reset on one line;
 - tables by ad type (Sponsored Products, Brands, Display), Sponsored Products by SKU, and
-  Sponsored Brands / Display by campaign.
+  Sponsored Brands / Display by campaign, each with a **TACoS** column: an ad type's or campaign's
+  spend ÷ all the account's sales (the ad types add up to the TACoS card), a SKU's spend ÷ that
+  SKU's own sales, organic ones too (by Amazon SKU, from Profit & Loss).
 
-The figures are in the profile's currency, excluding VAT, with sales within 7 days of a click as
-Amazon attributes them.
+The figures are in the profile's currency, with sales within 7 days of a click as Amazon
+attributes them. There is no VAT switch: the figures are as Amazon reports them, the same as
+Seller Central, and each card's ⓘ (and the ⓘ by the heading) says which way:
+- **Excluding VAT:** spend and CPC (Amazon invoices the VAT on ads separately).
+- **Including VAT:** ad sales (the price the customer paid) and the sales TACoS is measured against.
+- ACoS and ROAS mix the two exactly as Seller Central does, so they match it for the same dates.
+  Orders, units, impressions, clicks, CTR and conversion are counts: no VAT.
 
 Until it's connected the tab says **Not connected**, and Profit & Loss shares the account's ad
 charges over the SKUs by revenue (marked *estimated*). Once connected, and loaded back to the
@@ -963,13 +1017,15 @@ Brands and Display are account-level ads. Including VAT adds UK VAT to UK ads; F
 reverse-charged.
 
 - **Syncs:** production asks Amazon for the last 14 days every day at 09:20 (the first time,
-  the last 90 days, asked for in parts of 31 days; on dev 21 days). Amazon makes each report in the
+  the last 90 days, asked for in parts of 31 days; on dev 35 days, and a dev copy loaded with
+  fewer is filled back to 35 days once, so "last 30 days" is complete). Amazon makes each report in the
   background, sometimes over hours: the sync asks for them, waits about 3 minutes for quick ones,
   and the rest are collected automatically (every 15 minutes, in every copy) once ready; the card
   says how many are being made. A report made in the last 12 hours isn't asked for again; one not
   made within 6 hours fails and is asked for by the next sync. A period counts for Profit & Loss
   once all its Sponsored Products parts are in. Amazon restates recent days, so each day is replaced, never added twice.
-  Dev only syncs with **Sync Amazon Ads now** on the tab.
+  **Sync Amazon Ads now** (Connected accounts → Amazon) asks in between, in any copy; dev only
+  syncs that way.
 - **Who:** super admins connect, choose the profiles, sync and disconnect (permission
   `amazon_ads.manage`). Admins see the figures.
 - **Security:** the authorisation (refresh token) is kept encrypted with `AMAZON_ADS_TOKEN_KEY`.
@@ -978,19 +1034,20 @@ reverse-charged.
 **Setting it up (once Amazon approves the Ads API application):**
 1. In the Amazon developer console, open the Login with Amazon **security profile** linked to the
    Ads API application. Under *Web settings*, set *Allowed Return URLs* to
-   `https://inventory.homiely.com/amazon-ads/callback` and
-   `https://dev.inventory.homiely.com/amazon-ads/callback`. Copy its **Client ID** and
+   `https://insights.homiely.com/amazon-ads/callback` and
+   `https://dev.insights.homiely.com/amazon-ads/callback`. Copy its **Client ID** and
    **Client secret**.
 2. On the server, make a token key for each environment (a different one for prod and dev):
    `docker compose run --rm --no-deps web python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
 3. Add these lines to that environment's `.env`, then deploy (or `docker compose up -d`):
    `AMAZON_ADS_CLIENT_ID=…`, `AMAZON_ADS_CLIENT_SECRET=…` and `AMAZON_ADS_TOKEN_KEY=…`.
-4. As a super admin, open Reports → Amazon reports → Advertising and click **Connect Amazon Ads**.
-   Sign in with the Amazon account that runs the ads and allow access. You come back to the tab.
+4. As a super admin, open **Connected accounts → Amazon** (account menu) and click **Connect
+   Amazon Ads**. Sign in with the Amazon account that runs the ads and allow access. You come back
+   to Connected accounts.
 5. Check the **Profile for Amazon UK** and **Profile for Amazon France** (each country's seller
    profile is chosen automatically when there's only one), then **Save profiles**.
-6. Wait for the 09:20 sync (production), or click **Sync Amazon Ads now** (dev). Each report
-   takes Amazon a few minutes to prepare.
+6. Wait for the 09:20 sync (production), or click **Sync Amazon Ads now**. Each report takes
+   Amazon a few minutes to prepare. The figures are on Reports → Amazon reports → Advertising.
 
 **Checked against our own money** (the reconcile script on dev, 7 Dec 2026, settlements of
 October and November 2026):
@@ -1333,23 +1390,61 @@ The **Support** menu has each channel's customer support, then **Carrier claims*
 heading is the one chosen (e.g. "eBay customer support"):
 
 - **eBay customer support** (Level 0: the assistant suggests, people decide; nothing is ever sent
-  to a buyer or to eBay from here). An inbox in three panes. **Left**: the conversations, in
-  **Action needed** (our turn), **Waiting for buyer** (eBay waits for the buyer: no suggestion is
-  asked for) and **Done**, escalated cases first, then the oldest: every open eBay **item not
-  received** inquiry and **case escalated to eBay** (from the eBay returns sync). **Middle**: the
-  conversation: the item and SKU, the order (linked to eBay), its tracking number (read from eBay
-  once, linked to the carrier's tracking page), a timeline (opened, dispatched, eBay's status, the
-  decisions made) and, at the bottom, the reply box with the assistant's draft: **Copy reply** and
-  **Open on eBay** (paste it there). **Right**: the assistant's suggestion (case type from
-  app/support/playbook.md, a short summary, the next step; amber when a person must decide: low
-  confidence, angry buyer, anything outside the playbook) and **Decide**: **Mark done**, **Reject**
-  (with why: it's how the playbook improves) or **Start a carrier claim** (a new claim filled in
-  with the tracking number, carrier, order and SKU). Below them, **Checks** (the history) and
-  **Set-up and privacy**. A case that changes on eBay comes back; one closed on eBay leaves. Buyer
-  messages come later.
-  **Check now** reads eBay's open cases and asks for suggestions (within 15 seconds; at most once
+  to a buyer or to eBay from here). A full-width inbox in three panes, like a chat app.
+  **Left**: three tabs, one for each kind of conversation, each listing the **last 90 days**, with
+  its count in a green circle: **Cases** (every eBay **item not received** inquiry and **case
+  escalated to eBay**, from the eBay returns sync), **Customer messages** (your eBay messages
+  with buyers and other members, one conversation each, the buyer's eBay name first; the count is
+  those needing an answer) and **eBay notifications** (eBay's own messages; the count is those
+  unread on eBay). Under the tabs: a **search** box (username, item, SKU, order, or a message's
+  text; it filters the list as you type, in the page, no Enter needed), a **sort** (most urgent first, newest first, oldest first) and filters with their counts.
+  Each row shows where it stands as a badge. Cases: **Action needed**, **Waiting for buyer**,
+  **Done**. Customer messages: **Needs reply** (the buyer wrote last; **Urgent** in red when the
+  assistant says it's a problem to sort soon), **No action needed** (a thank-you or an FYI: moves to
+  Done by itself after 7 days without a new message, with an "Automatically" note), **Waiting for
+  buyer** (we wrote last: no suggestion is asked for, but **Ask the assistant about a follow-up**
+  asks once, about 1p, in the monthly budget) and **Done**. eBay notifications never need a reply:
+  **Unread** or **Read**. **Middle**: the conversation, oldest first, under the item's title and SKU (the
+  listing, order and tracking are in the Tracking box on the right).
+  eBay's events (dispatched, opened, eBay's status now) are small grey lines in the middle; the
+  team's decisions are yellow notes marked "only our team sees this". In a message conversation
+  the buyer's messages are on the left in white and ours on the right in green; photos show in
+  the message (tap one for full size), other attachments as links. eBay's notices show as eBay
+  designed them, in a sandboxed frame (no scripts; links open in a new tab), with no reply box. At the
+  bottom, the **suggested reply** (every conversation where the buyer wrote last gets one, a
+  one-liner when nothing is needed; no blank lines, ending "Kind regards," then "Homiely"; it
+  fits the order's eBay status, so a refunded or cancelled order gets an apology and a kind
+  confirmation, never a promise to check or come back): **Copy suggested reply** (greyed out when there's no text) and
+  **Open on eBay** / **Open eBay messages** (paste it there). **Right**: the assistant's suggestion (case type
+  from app/support/playbook.md, a short summary, the next step; amber when a person must decide:
+  low confidence, angry buyer, anything outside the playbook; its priority) and **Decide**, optional
+  (each with an ⓘ): **Done**, **Suggestion is wrong** (with why: it's how the playbook improves). Then **Tracking**: the courier (told
+  from the tracking number), tracking number, the day it was sent, the listing, the order (linked to eBay) and its status, and
+  **Track on Evri / Royal Mail / Yodel** for the live scans, and our **carrier claim** for that
+  parcel when there is one (same order or tracking number: its status and **See the claim**; else
+  **Start a carrier claim**, a new claim filled in with the tracking number, carrier, order and
+  SKU). A message conversation finds its order at each check: eBay's orders
+  of the last 120 days are read in one go (a few pages) and the buyer's order of that listing is
+  picked (or the buyer's only order); the username is only compared, never kept. Then its tracking.
+  The assistant names the courier and tracking number in its reply instead of a placeholder, and
+  says when we've already claimed with the carrier. Below them,
+  **Checks** (the
+  history) and **Set-up and privacy**. A case that changes on eBay comes back; one closed on eBay
+  leaves. On a phone: the list, then one conversation on its own with ← to go back.
+  **Messages** are read with eBay's Message API, read-only (the app has no call that sends,
+  archives or marks one read), through the connected seller's sign-in: it needs eBay's
+  `commerce.message` permission, granted by reconnecting eBay (Connected accounts → eBay; it says
+  when it's missing). Only the last 90 days are read; a conversation is read again only when its
+  latest message changed. A new buyer message gets a suggestion (the messages go to Claude marked
+  "buyer" or "us", never with anyone's name). Done holds until a new message arrives. Each run is
+  in Connected accounts → eBay → eBay syncs (customer messages, eBay notifications).
+  **Buyer data**: the messages and the buyer's eBay name are kept **90 days at most** (deleted
+  nightly by support_purge) and deleted at once when eBay's account deletion notification names
+  that buyer. Dev reads its own; a copy of production made for dev leaves them out.
+  **Check now** reads eBay's open cases and your messages and asks for suggestions (within 15 seconds; at most once
   every 10 minutes). On production it also runs by itself when `SUPPORT_EBAY_SCHEDULED=true`,
-  every 2 hours from 08:00 to 20:00 (`SUPPORT_CHECK_HOURS`); dev only with the button.
+  every 30 minutes from 07:00 to 21:00 (07:05, 07:35 … 20:35); dev only with the button. The schedule in
+  force is written under the heading and in Connected accounts → Support AI.
   **Cost**: only new or changed cases go to Claude, one call each (at most 15 a check), with the
   playbook cached. `ANTHROPIC_API_KEY` (server only), `SUPPORT_AI_MODEL` (claude-opus-5-5 by
   default), `SUPPORT_AI_EFFORT` (medium) and `SUPPORT_AI_MONTHLY_BUDGET_USD` (20) are in `.env`.
@@ -1368,7 +1463,22 @@ heading is the one chosen (e.g. "eBay customer support"):
   On a claim's page, **Update** changes the status and/or adds a note (a call, an email, the
   carrier's answer); every change is kept in its **History** with who and when. The first status
   after Not started fills in "Claimed on" with today; Paid or Rejected fills in "Settled on" and
-  clears the follow-up. Only references are kept: never type a buyer's name, address, phone or
+  clears the follow-up. A new claim gets a follow-up 14 days after it's made. The list is full
+  width; a due follow-up is red with **Due today** or **N days overdue** under it.
+  **Chasing the carrier:** an open claim's page has a short follow-up email ready to copy (claim
+  number, tracking, amount, and the date the carrier promised); send it yourself, then press **I've
+  chased them**: noted in the history, next follow-up in 7 days. Nothing is sent from the app.
+  **The carriers' emails, read automatically** (production, once the mailbox is set:
+  SUPPORT_CLAIMS_MAIL_USER / SUPPORT_CLAIMS_MAIL_PASSWORD, a Gmail app password, and
+  SUPPORT_CLAIMS_MAIL_SCHEDULED=true; or **Check carrier emails** on the list): read-only, every 2
+  hours, only emails from Evri, Royal Mail and Yodel's own domains, and only those naming one of our
+  open claims (claim number or tracking number). The assistant reads each (email addresses, phone
+  numbers and postcodes taken out first) and the claim moves on: its status (submitted, waiting,
+  more information asked for, approved), **From the carrier** (the date and one line) and **Answer
+  due** (the date they promised; the follow-up becomes the day after; asked for more: due today).
+  **Paid** or **rejected** is only suggested, with the amount: **Confirm** or **Ignore** on the
+  claim's page. No email's content is kept, only that it was read. Each email is one AI call in
+  Support's monthly budget. Only references are kept: never type a buyer's name, address, phone or
   email on a claim.
 
 **Buyer data and eBay's account deletion notifications.** Support may keep eBay buyer messages
@@ -1376,7 +1486,7 @@ for 90 days at most (the owner's decision, 8 December 2026), so the app handles 
 Account Deletion notifications:
 
 - The endpoint is `<APP_BASE_URL>/api/support/ebay-deletion` (production:
-  `https://inventory.homiely.com/api/support/ebay-deletion`), shown on Support → eBay. It needs
+  `https://insights.homiely.com/api/support/ebay-deletion`), shown on Support → eBay. It needs
   `EBAY_DELETION_TOKEN` in `.env`: the verification token typed in eBay's developer portal (32 to
   80 letters, digits, `_` or `-`). Without it the endpoint answers 503.
 - When eBay saves the endpoint it sends a challenge; the app answers it. Each notification is
@@ -1588,7 +1698,7 @@ The full list (the same as Access Management → Roles & permissions):
 | **Settings & backups** | | | | | |
 | Open Settings: logo and Amazon sync status | – | – | – | – | ✓ |
 | Edit the Company profile (the buyer on agreements, VAT for reports) | – | – | – | – | ✓ |
-| See Settings → Backups | – | – | – | – | ✓ |
+| See Connected accounts → Other → Backups | – | – | – | – | ✓ |
 
 Safety rules: nobody can change their own role (so you can't demote yourself), disable or
 delete themselves, and there is always at least one active super admin. Super admins can
@@ -1735,7 +1845,7 @@ to `homiely-insights_pgdata` or `homiely-insights_uploads`).
 **Before any of these**, connect to the server and go to the app folder:
 
 ```
-ssh root@inventory.homiely.com
+ssh root@insights.homiely.com
 cd /opt/homiely-insights
 ```
 
@@ -1821,7 +1931,7 @@ running app isn't touched. GitHub also runs them on every push (section 8).
 | Returns (UK and FR, last 45 days) | `docker compose exec worker python -m worker.jobs sync_returns` |
 | **Once:** the last 12 months of returns (about an hour) | `docker compose exec worker python -m worker.jobs backfill_returns` |
 
-Each one prints what it did, and the result also shows in Settings → Amazon sync.
+Each one prints what it did, and the result also shows in Connected accounts → Amazon.
 
 **In dev** the timetable is off (dev has the same Amazon keys, but only syncs when asked).
 For one sync of everything (listings, stock, sales, returns), in `/opt/homiely-dev`:
@@ -1848,7 +1958,7 @@ The first line starts it in the background, so it keeps going even if you close 
 (the `5` is the number of years; `1` loads just a year). The second shows its progress; press
 **Ctrl+C** to stop watching (the backfill carries on). Near the end it prints **"Sales history
 now starts on <date>"**: that's how far back Amazon's data actually reached. The same date is
-shown in Settings → Amazon sync. It's safe to run again: it replaces the days it covers.
+shown in Connected accounts → Amazon. It's safe to run again: it replaces the days it covers.
 
 ### Load Amazon money history (Profit & Loss backfill)
 
@@ -1864,7 +1974,7 @@ docker compose exec worker python -m worker.jobs sync_fee_estimates
 ```
 
 Then open Reports → Amazon reports → Profit & Loss, choose **Last 3 months**, and check the
-**Reconciliation with Amazon payouts** panel: each settlement should say **✓ Matched**. A
+**Amazon payouts reconciliation** section at the bottom: each settlement should say **✓ Matched**. A
 difference usually means an event type we don't map yet (the worker log names it: "Financial
 events of an unmapped kind skipped") or money posted right on a settlement's boundary.
 
@@ -1973,7 +2083,7 @@ replaced too: save it first if it has changes of its own (or add `--discard-dev-
 
 ### When the Amazon sync fails
 
-1. Look at **Settings → Amazon sync**. The error message is shown under the failed run.
+1. Look at **Connected accounts → Amazon**. The error message is shown under the failed run.
 2. For more detail: `docker compose logs --tail=200 worker`
 3. Common causes:
 
@@ -2006,7 +2116,7 @@ replaced too: save it first if it has changes of its own (or add `--discard-dev-
    docker compose up -d
    docker compose exec worker python -m worker.jobs sync_inventory
    ```
-5. Check Settings → Amazon sync shows **success**.
+5. Check Connected accounts → Amazon shows **Done**.
 
 ### eBay reports (Reports → eBay reports)
 
@@ -2146,7 +2256,7 @@ anything about the buyer (the eBay privacy checks cover these tables too). It ne
 it Products → eBay products says "Missing permission: sell.finances", only fees (and, without
 sell.marketing, ads) stop, sales and listings carry on, and the report uses the fee % until then.
 The connection lists the **permissions granted** (asked of eBay one by one, since eBay's token
-doesn't list them). To reconnect: Products → eBay products → **Reconnect** (the same seller), sign
+doesn't list them). To reconnect: Connected accounts → eBay → **Reconnect** (the same seller), sign
 in to eBay again and accept the permissions on eBay's consent page. Only a refresh token eBay
 refuses (expired or revoked) shows "Reconnect Required".
 
@@ -2231,7 +2341,7 @@ folder.
 | `SP_CLIENT_SECRET` | Amazon SP-API app "Client secret". Expires periodically and must be rotated. |
 | `SP_REFRESH_TOKEN` | Amazon refresh token from authorising your app on your seller account. Covers UK and FR. |
 | `SESSION_SECRET` | Long random text that protects login cookies. Make one with `openssl rand -hex 32`. Changing it logs everyone out. Dev has its own (never production's). |
-| `APP_DOMAIN` | The website's address without `https://`: `inventory.homiely.com` (dev: `dev.inventory.homiely.com`). The edge proxy's own `.env` (`/opt/homiely-edge/.env`) decides which addresses get certificates. |
+| `APP_DOMAIN` | The website's address without `https://`: `insights.homiely.com` (dev: `dev.insights.homiely.com`). The edge proxy's own `.env` (`/opt/homiely-edge/.env`) decides which addresses get certificates. |
 | `TIMEZONE` | `Europe/London`. Decides what counts as "a day" for sales and when the timetable runs. |
 | `ENABLED_MARKETPLACES` | The Amazon marketplace for forecasts, reorder suggestions and the Overview: `UK`. |
 | `SALES_MARKETPLACES` | The Amazon marketplaces whose listings, sales and stock (FBA inventory) are synced, each kept apart: `UK,FR` (the default). France's stock shows in its own block on the Stock tab. |
@@ -2240,7 +2350,7 @@ folder.
 | `SMTP_USER` | The full mailbox address the app logs in as, e.g. `contact@homiely.com`. |
 | `SMTP_PASSWORD` | That mailbox's password (not your Hostinger account password). |
 | `SMTP_FROM` | What people see in "From", e.g. `Homiely <contact@homiely.com>`. The address must match `SMTP_USER`. |
-| `APP_BASE_URL` | The full address used in email links: `https://inventory.homiely.com`. |
+| `APP_BASE_URL` | The full address used in email links: `https://insights.homiely.com`. |
 | `ORDER_NOW_DAYS` | Optional, default `10`. Products with this many days of stock left or fewer are **Order now** (red). |
 | `ORDER_SOON_DAYS` | Optional, default `60`. Products with more than `ORDER_NOW_DAYS` and up to this many days left are **Order soon** (orange); over it, **Healthy** (green). |
 | `LEAD_TIME_DAYS` | Optional, default `60`. Days from ordering to stock arriving at Amazon: "order by" is this many days before the run-out date. |
@@ -2357,7 +2467,7 @@ Each release gets a version number like **v0.4.0**, recorded as a git **tag** an
    commit itself (GitHub → **Actions**, a few minutes). The production deploy refuses until
    they're green.
 6. **Production deploy**: `/opt/homiely-insights/scripts/deploy.sh prod v0.4.0` (runbook,
-   "Deploy an update"). Afterwards Settings → Backups shows the backup it took first.
+   "Deploy an update"). Afterwards Connected accounts → Other → Backups shows the backup it took first.
 
 If the production deploy fails, the script puts the previous version back by itself and
 prints the restore command, in case the database change needs undoing too (section 10).
@@ -2426,7 +2536,7 @@ server's memory.
 
 | | Production | Dev |
 |---|---|---|
-| Address | <https://inventory.homiely.com> | <https://dev.inventory.homiely.com> (a browser password first, then the app's login) |
+| Address | <https://insights.homiely.com> | <https://dev.insights.homiely.com> (a browser password first, then the app's login) |
 | Folder | `/opt/homiely-insights` | `/opt/homiely-dev` |
 | Runs | a release tag from `main` | the `dev` branch (or a release being rehearsed) |
 | Data | the real data | a copy of production's, refreshed when you choose |
@@ -2437,9 +2547,9 @@ server's memory.
 | Looks | normal | an orange **DEV** banner on every page, "[DEV]" in the tab title |
 | Memory | no limit | capped (database 256 MB, website 384 MB, worker 320 MB, no swap), so dev can never starve production; if the server runs short, dev is stopped first |
 
-**Dev shares production's keysets, so it syncs only by hand.** Settings → Amazon sync has
-**Sync** buttons for Amazon inventory, sales, listings, returns and finances; Products → eBay has
-**Sync Listings** and **Sync Sales**. A sync can't start while another (manual or scheduled,
+**Dev shares production's keysets, so it syncs only by hand.** Connected accounts → Amazon has a
+**Sync now** button for each Amazon sync; Connected accounts → eBay has **Sync Listings**, **Sync
+Sales** and the rest. Production has the same buttons, for a sync in between its schedule. A sync can't start while another (manual or scheduled,
 Amazon or eBay) is queued or running, and each kind runs at most once every 10 minutes
 (`MANUAL_SYNC_MIN_MINUTES`), so a slip can't flood eBay's or Amazon's limits, which dev and
 production share. Each sync shows its progress (the page refreshes while it runs), its result,
@@ -2491,7 +2601,7 @@ anything into production.
 **How long**: the newest backup of each of the last **14 days** and of each of the last
 **8 weeks** (about 20 backups), on the server and in Google Drive alike.
 
-**Is it working?** **Settings → Backups** (super admins) shows the last backup's time and
+**Is it working?** **Connected accounts → Other → Backups** (super admins) shows the last backup's time and
 size, whether its Google Drive copy worked, and the newest backups on the server; it turns
 red if the last backup is more than a day old or the last attempt failed. If a backup or
 its upload fails, every super admin is **emailed**. The log is
@@ -2557,16 +2667,17 @@ it is now; part B after v0.4.0 is released.
 ### Part A: before the release
 
 **1. DNS.** Where homiely.com's DNS is managed (e.g. Hostinger hPanel → **Domains** →
-homiely.com → **DNS / Nameservers**), add a record: type **A**, name **`dev.inventory`**,
-pointing to the same IP address as `inventory` (on the server: `dig +short inventory.homiely.com`),
-TTL default. If `inventory` also has an **AAAA** record, add one for `dev.inventory` with the
-same value. Check after a few minutes: `dig +short dev.inventory.homiely.com` shows the IP.
+homiely.com → **DNS / Nameservers**), add a record: type **A**, name **`dev.insights`**,
+pointing to the same IP address as `insights` (on the server: `dig +short insights.homiely.com`),
+TTL default. If `insights` also has an **AAAA** record, add one for `dev.insights` with the
+same value. (Until 8 December 2026 the addresses were inventory.homiely.com and
+dev.inventory.homiely.com; their DNS records were removed, so old links to them no longer work.) Check after a few minutes: `dig +short dev.insights.homiely.com` shows the IP.
 
 **2. Google Drive for the off-site copies (rclone).** On your PC, open PowerShell and connect
 with a tunnel (it lets the Google sign-in page talk to rclone on the server):
 
 ```
-ssh -L 53682:127.0.0.1:53682 root@inventory.homiely.com
+ssh -L 53682:127.0.0.1:53682 root@insights.homiely.com
 ```
 
 Then, in that SSH window:
@@ -2676,8 +2787,8 @@ docker stop homiely-insights-caddy-1 && docker compose up -d
 need new ones.) Check both addresses:
 
 ```
-curl -sI https://inventory.homiely.com/login | head -1
-curl -sI https://dev.inventory.homiely.com | head -1
+curl -sI https://insights.homiely.com/login | head -1
+curl -sI https://dev.insights.homiely.com | head -1
 ```
 
 The first should say `200`, the second `401` (dev asking for its password). Then open both in
@@ -2693,7 +2804,7 @@ crontab -l
 /opt/homiely-insights/scripts/backup.sh prod
 ```
 
-Then check **Settings → Backups** shows that backup and "Uploaded to Google Drive".
+Then check **Connected accounts → Other → Backups** shows that backup and "Uploaded to Google Drive".
 
 **8. Dev back on the dev branch:** `/opt/homiely-dev/scripts/deploy.sh dev`
 
@@ -3068,7 +3179,7 @@ docker compose exec web python -m scripts.ebay_privacy_check --fix    # remove
 ```
 
 **Keysets.** eBay allows one production keyset, so production and dev share it. Dev has its own
-RuName (callback `https://dev.inventory.homiely.com/ebay/callback`), its own `EBAY_TOKEN_KEY` and
+RuName (callback `https://dev.insights.homiely.com/ebay/callback`), its own `EBAY_TOKEN_KEY` and
 its own seller connection, and syncs only when you press **Sync** (section 9).
 
 ### eBay sales reporting and compact forms

@@ -21,5 +21,6 @@ Read README.md and PLAN.md for the overall app. Release notes live in docs/RELEA
 - Done: step 2, the eBay deletion endpoint (/api/support/ebay-deletion, EBAY_DELETION_TOKEN) and the nightly 90-day purge (support_purge). Any new table holding buyer data must register a privacy.Holder (app/support/privacy.py).
 - Before storing messages: production must have the endpoint live and the keyset switched to deletion notifications; dev copies of production should leave buyer messages out (like HR).
 - Done: step 3a, the eBay queue at Level 0 from open eBay inquiries and cases (migration 0085; app/support/ebay/cases.py, app/support/ai.py with the monthly cap; Check now, scheduled on production only with SUPPORT_EBAY_SCHEDULED).
-- Next: step 3b, buyer messages (only after the keyset is switched to deletion notifications).
+- Done (2026-12-09): the production keyset is switched to Marketplace Account Deletion notifications (eBay's test notification succeeded), so production may keep buyer messages for at most 90 days.
+- Next: step 3b, buyer messages and eBay notifications into the inbox's Customer messages and eBay notifications tabs.
 - Current phase: 1 (eBay shadow mode), being built.

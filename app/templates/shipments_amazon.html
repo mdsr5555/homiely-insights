@@ -12,8 +12,7 @@
 
 <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
   <p class="text-sm text-slate-600">Every FBA inbound shipment Amazon has for us (UK and France), read-only.</p>
-  {% if manual_sync and can(me, 'settings.manage') %}<form method="post" action="/settings/manual-syncs/sync_amazon_shipments" class="sm:ml-auto" data-amazon-shipments-sync>
-    <button class="rounded-lg border border-slate-300 bg-white px-3 h-9 text-sm hover:bg-slate-50" title="Dev only syncs when asked: progress under Settings → Amazon sync">Sync Amazon shipments now</button></form>{% endif %}
+  {% if can(me, 'settings.manage') %}<a href="/accounts/amazon" class="sm:ml-auto text-sm underline text-emerald-800" data-manage-connection>Syncs: Connected accounts</a>{% endif %}
   <p class="flex items-center gap-1 text-xs text-slate-500" data-last-synced>{% if last_synced %}Last synced {{ last_synced|localtime }}{% else %}Not synced yet{% endif %}
     {% call info("About Amazon shipments") %}
     <span class="block"><strong class="font-medium">Where it comes from:</strong> Amazon's Fulfillment Inbound API (Seller Central's shipments), for Amazon UK and Amazon France: each shipment's name, destination fulfilment centre, status, the delivery window chosen when it was created, carrier, tracking numbers (or the freight PRO and bill of lading numbers), cartons, and each SKU's units shipped and received. Nothing here can be changed: it's Amazon's own record.</span>

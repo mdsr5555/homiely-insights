@@ -1,0 +1,14 @@
+{# Connected accounts → Amazon: Seller Central (SP-API, set up on the server) and Amazon Ads. #}
+{% from "accounts/_jobs.html" import jobs_table %}
+{% from "_macros.html" import info %}
+<section class="rounded-xl bg-white border border-slate-200 p-4 mb-4" data-seller-central>
+  <h2 class="flex items-center justify-between gap-2 font-semibold mb-1">Amazon Seller Central{% call info("About Seller Central") %}Stock, sales, listings, returns, money (finances and settlements), FBA inbound shipments and fee estimates, from Amazon's Selling Partner API for Amazon UK and Amazon France. Its keys are in the server's settings, so there's nothing to connect here.{% endcall %}</h2>
+  <p class="text-sm text-slate-600 mb-3">{% if server_keys %}<span class="text-emerald-700 font-medium">✓ Set up on the server</span>{% else %}<span class="text-red-700">Not set up on the server</span>{% endif %} · marketplaces {{ marketplaces|join(', ') }} · sales history from <strong class="font-medium">{{ sales_history_start|shortdate if sales_history_start else 'no date yet' }}</strong></p>
+  {% if not environment().syncs %}<p class="text-sm text-amber-800 mb-2" data-syncs-off>Scheduled syncs are off in this copy ({{ environment().name }}): use the Sync now buttons below.</p>{% endif %}
+  {{ jobs_table(seller_jobs, busy) }}
+  {% with sync_history = seller_history %}{% include "_sync_history.html" %}{% endwith %}
+</section>
+<div id="ads">
+{% with sync_history = ads_history %}{% include "accounts/_amazon_ads.html" %}{% endwith %}
+</div>
+{% if ads_connected %}<p class="text-xs text-slate-500 -mt-2 mb-4 px-1" data-ads-schedule>Amazon Ads reports: {{ ads_job.schedule }}{% if ads_job.last_success %} · last success {{ (ads_job.last_success.finished_at or ads_job.last_success.started_at)|localtime }}{% endif %}. The figures are on Reports → Amazon reports → <a class="underline" href="/reports/amazon/advertising">Advertising</a>.</p>{% endif %}

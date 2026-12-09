@@ -1,0 +1,24 @@
+{# Connected accounts → Support AI: the assistant (Anthropic), its spend this month against the cap,
+   the eBay case checks and the eBay deletion endpoint. Check now itself stays in Support → eBay. #}
+{% from "accounts/_jobs.html" import jobs_table %}
+{% from "_macros.html" import info %}
+<section class="rounded-xl bg-white border border-slate-200 p-4 mb-4" data-support-ai>
+  <h2 class="flex items-center justify-between gap-2 font-semibold mb-2">Support assistant (Claude){% call info("About the support assistant") %}Suggests what to do on eBay customer support cases; people decide. Its key is in the server's settings. The monthly cap is enforced in code: once it's reached, no more suggestions until next month.{% endcall %}</h2>
+  <dl class="grid sm:grid-cols-2 gap-x-6 gap-y-2 text-sm">
+    <div><dt class="text-xs text-slate-500">Anthropic key</dt><dd>{% if ai_ready %}<span class="text-emerald-700 font-medium">✓ Set on the server</span>{% else %}<span class="text-red-700">Not set: no suggestions</span>{% endif %}</dd></div>
+    <div><dt class="text-xs text-slate-500">Model</dt><dd>{{ ai_model }} · effort {{ ai_effort }}</dd></div>
+    <div><dt class="text-xs text-slate-500">This month</dt><dd data-ai-spend><span class="{{ 'text-red-700' if ai_spent >= ai_budget else '' }}">${{ '%.2f'|format(ai_spent) }} of ${{ '%.2f'|format(ai_budget) }}</span> · {{ ai_calls }} call{{ '' if ai_calls == 1 else 's' }}</dd></div>
+    <div><dt class="text-xs text-slate-500">Sends to buyers</dt><dd>{{ 'Allowed (SUPPORT_ALLOW_WRITES)' if support_writes else 'Off: suggestions only' }}</dd></div>
+  </dl>
+</section>
+<section class="rounded-xl bg-white border border-slate-200 p-4 mb-4" data-support-checks>
+  <h2 class="font-semibold mb-1">eBay customer support checks</h2>
+  <p class="text-sm text-slate-600 mb-3" data-support-schedule><strong class="font-medium">Schedule:</strong> {{ support_schedule }}. Each check reads eBay's open cases, your messages and eBay's notifications, and suggests replies. Production checks every 30 minutes; dev only with <strong class="font-medium">Check now</strong>, on <a class="underline" href="/support/ebay">Support → eBay</a>.</p>
+  {{ jobs_table([support_job], busy, sync=False) }}
+  {% with sync_history = support_history %}{% include "_sync_history.html" %}{% endwith %}
+</section>
+<section class="rounded-xl bg-white border border-slate-200 p-4 mb-4" data-deletion>
+  <h2 class="font-semibold mb-1">eBay account deletion notifications</h2>
+  <p class="text-sm text-slate-600">{% if deletion_ready %}<span class="text-emerald-700 font-medium">✓ Ready</span>{% else %}<span class="text-red-700">Its token isn't set on the server</span>{% endif %} · endpoint <span class="font-mono text-xs break-all">{{ deletion_url }}</span></p>
+  <p class="text-xs text-slate-500 mt-1">The address eBay's developer portal sends deletion notifications to. Details and the last 7 days are in Support → eBay → Set-up and privacy.</p>
+</section>

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
+{% from "_macros.html" import info %}
 {% block title %}{{ carriers[claim.carrier] }} claim {{ claim.tracking_number }} · Homiely Insights{% endblock %}
 {% set c = claim %}
 {% block content %}
@@ -27,7 +28,9 @@
       <dt class="text-slate-500">Item value</dt><dd class="tabular-nums">{{ '£%.2f'|format(c.item_value) if c.item_value is not none else '–' }}</dd>
       <dt class="text-slate-500">Claimed</dt><dd class="tabular-nums">{{ '£%.2f'|format(c.amount_claimed) if c.amount_claimed is not none else '–' }}</dd>
       <dt class="text-slate-500">Paid</dt><dd class="tabular-nums">{{ '£%.2f'|format(c.amount_paid) if c.amount_paid is not none else '–' }}</dd>
-      <dt class="text-slate-500">Follow up on</dt><dd class="{{ 'text-red-700 font-medium' if row.follow_up_due }}">{{ c.follow_up_on|ukdate if c.follow_up_on else '–' }}{% if row.follow_up_due %} (due){% endif %}</dd>
+      <dt class="text-slate-500">Follow up on</dt><dd class="{{ 'text-red-700 font-medium' if row.follow_up_due }}">{{ c.follow_up_on|ukdate if c.follow_up_on else '–' }}{% if row.follow_up_due %}{% set late = (today - c.follow_up_on).days %} ({{ 'due today' if late == 0 else (late ~ ' day' ~ ('' if late == 1 else 's') ~ ' overdue') }}){% endif %}</dd>
+      <dt class="text-slate-500">Carrier's answer due</dt><dd data-carrier-due>{{ c.carrier_due_on|ukdate if c.carrier_due_on else '–' }}</dd>
+      <dt class="text-slate-500">Latest from carrier</dt><dd data-carrier-update>{% if c.carrier_update %}<span class="text-slate-500">{{ c.carrier_update_on|ukdate if c.carrier_update_on else '' }}:</span> {{ c.carrier_update }}{% else %}–{% endif %}</dd>
       <dt class="text-slate-500">Settled on</dt><dd>{{ c.resolved_on|ukdate if c.resolved_on else '–' }}</dd>
       <dt class="text-slate-500">Notes</dt><dd class="whitespace-pre-line">{{ c.notes or '–' }}</dd>
       <dt class="text-slate-500">Added</dt><dd>{{ c.created_at|ukdate if c.created_at else '' }}{% if c.created_by %} by {{ c.created_by.name or c.created_by.email }}{% endif %}</dd>
@@ -35,6 +38,34 @@
   </section>
 
   <aside class="space-y-4">
+    {% if c.suggested_status and can(me, 'support.claims') %}
+    <form method="post" action="/support/claims/{{ c.id }}/suggestion" class="rounded-xl bg-amber-50 border border-amber-300 p-4 text-sm space-y-2" data-claim-suggestion>
+      <h3 class="font-semibold text-amber-900">The carrier's email says: {{ statuses[c.suggested_status]|lower }}{% if c.suggested_amount is not none %} (£{{ '%.2f'|format(c.suggested_amount) }}){% endif %}</h3>
+      {% if c.suggested_note %}<p class="text-amber-900">{{ c.suggested_note }}</p>{% endif %}
+      <p class="text-xs text-amber-800">Confirm to settle the claim{% if c.suggested_status == 'paid' and c.suggested_amount is not none %} with that amount paid{% endif %}; check it on the carrier's site or your bank first if unsure.</p>
+      <div class="flex gap-2">
+        <button name="decision" value="confirm" class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-9 hover:bg-emerald-700" data-confirm-suggestion>Confirm</button>
+        <button name="decision" value="ignore" class="rounded-lg border border-slate-300 bg-white px-4 h-9 hover:bg-slate-50">Ignore</button>
+      </div>
+    </form>
+    {% endif %}
+    {% if c.open %}
+    {# Chasing the carrier: an email ready to copy; we send it ourselves. #}
+    <section class="rounded-xl bg-white border {{ 'border-red-300' if row.follow_up_due else 'border-slate-200' }} p-4 text-sm space-y-2" data-follow-up-email>
+      <h3 class="flex items-center gap-1 font-semibold">{{ 'Time to chase the carrier' if row.follow_up_due else 'Chase the carrier' }}{% call info("About chasing the carrier", "left") %}A short email asking the carrier where the claim stands. Copy it, send it from your own email (or paste it in the carrier's claim form), then press "I've chased them": it's noted in the history and the next follow-up is set for 7 days later. Nothing is sent from this app.{% endcall %}</h3>
+      <label class="block"><span class="text-xs text-slate-500">Subject</span>
+        <input id="chase-subject" value="{{ follow_up_subject }}" class="mt-1 w-full rounded-lg border border-slate-300 px-3 h-9 text-sm" data-follow-up-subject></label>
+      <label class="block"><span class="text-xs text-slate-500">Email</span>
+        <textarea id="chase-body" rows="9" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" data-follow-up-body>{{ follow_up_body }}</textarea></label>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="rounded-lg bg-emerald-600 text-white font-medium px-3 h-9 hover:bg-emerald-700"
+          onclick="const t = document.getElementById('chase-subject').value + '\n\n' + document.getElementById('chase-body').value; navigator.clipboard ? navigator.clipboard.writeText(t).then(() => this.textContent = 'Copied ✓') : null;">Copy email</button>
+        {% if can(me, 'support.claims') %}
+        <form method="post" action="/support/claims/{{ c.id }}/chased"><button class="rounded-lg border border-slate-300 px-3 h-9 hover:bg-slate-50" data-chased>I've chased them</button></form>
+        {% endif %}
+      </div>
+    </section>
+    {% endif %}
     {% if can(me, 'support.claims') %}
     <form method="post" action="/support/claims/{{ c.id }}/status" class="rounded-xl bg-white border border-slate-200 p-4 text-sm space-y-2" data-claim-status-form>
       <h3 class="font-semibold">Update</h3>
