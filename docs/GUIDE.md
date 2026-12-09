@@ -1404,21 +1404,23 @@ heading is the one chosen (e.g. "eBay customer support"):
   Done by itself after 7 days without a new message, with an "Automatically" note), **Waiting for
   buyer** (we wrote last: no suggestion is asked for, but **Ask the assistant about a follow-up**
   asks once, about 1p, in the monthly budget) and **Done**. eBay notifications never need a reply:
-  **Unread** or **Read**. **Middle**: the conversation, oldest first: the item and SKU, the order (linked
-  to eBay), its tracking number (read from eBay once, linked to the carrier's tracking page).
+  **Unread** or **Read**. **Middle**: the conversation, oldest first, under the item's title and SKU (the
+  listing, order and tracking are in the Tracking box on the right).
   eBay's events (dispatched, opened, eBay's status now) are small grey lines in the middle; the
   team's decisions are yellow notes marked "only our team sees this". In a message conversation
   the buyer's messages are on the left in white and ours on the right in green; photos show in
   the message (tap one for full size), other attachments as links. eBay's notices show as eBay
   designed them, in a sandboxed frame (no scripts; links open in a new tab), with no reply box. At the
   bottom, the **suggested reply** (every conversation where the buyer wrote last gets one, a
-  one-liner when nothing is needed): **Copy suggested reply** (greyed out when there's no text) and
+  one-liner when nothing is needed; no blank lines, ending "Kind regards," then "Homiely"; it
+  fits the order's eBay status, so a refunded or cancelled order gets an apology and a kind
+  confirmation, never a promise to check or come back): **Copy suggested reply** (greyed out when there's no text) and
   **Open on eBay** / **Open eBay messages** (paste it there). **Right**: the assistant's suggestion (case type
   from app/support/playbook.md, a short summary, the next step; amber when a person must decide:
   low confidence, angry buyer, anything outside the playbook; its priority) and **Decide**, optional
   (each with an ⓘ): **Done**, **Suggestion is wrong** (with why: it's how the playbook improves) or **Start a carrier claim** (a new claim
   filled in with the tracking number, carrier, order and SKU). Then **Tracking**: the courier (told
-  from the tracking number), tracking number, the day it was sent, the order and its status, and
+  from the tracking number), tracking number, the day it was sent, the listing, the order (linked to eBay) and its status, and
   **Track on Evri / Royal Mail / Yodel** for the live scans, and our **carrier claim** for that
   parcel when there is one (same order or tracking number: its status and **See the claim**; else
   **Start a carrier claim**). A message conversation finds its order at each check: eBay's orders

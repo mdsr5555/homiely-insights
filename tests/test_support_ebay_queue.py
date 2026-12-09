@@ -271,7 +271,7 @@ def test_the_inbox_lists_and_the_open_conversation(db, keyed, account, client, l
     assert 'data-inbox-tab="cases"' in page and "data-inbox-status" not in page  # statuses are badges, not filters
     assert page.index('data-thread="INR-2"') < page.index('data-thread="INR-1"')
     assert 'data-status-badge="action"' in page and 'data-status-badge="buyer"' in page
-    assert "data-conversation" in page and "data-composer" in page and "Kind regards, Homiely" in page
+    assert "data-conversation" in page and "data-composer" in page and "Kind regards,\nHomiely</textarea>" in page
     one = db.scalar(select(SupportThread).where(SupportThread.source_ref == "INR-1"))
     waiting = client.get(f"/support/ebay?t={one.id}").text
     assert "data-with-buyer" in waiting and "data-review-form" in waiting

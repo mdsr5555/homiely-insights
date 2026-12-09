@@ -260,6 +260,14 @@ class SupportMessage(Base):
         return '<base target="_blank">' + html
 
 
+def tidy_reply(text: str) -> str:
+    import re
+
+    text = re.sub(r"[ \t]+\n", "\n", text.strip().replace("\r\n", "\n"))
+    text = re.sub(r"\n\s*\n+", "\n", text)
+    return re.sub(r"Kind regards,?[ \t]*\n?[ \t]*Homiely\.?$", "Kind regards,\nHomiely", text)
+
+
 class SupportProposal(Base):
     """What the assistant suggests for a thread: never sent anywhere (Level 0)."""
     __tablename__ = "support_proposals"
@@ -280,6 +288,11 @@ class SupportProposal(Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     thread: Mapped[SupportThread] = relationship(back_populates="proposals")
+
+    @property
+    def reply(self) -> str:
+        """The draft as it's pasted into eBay: no blank lines, "Kind regards," then "Homiely" below."""
+        return tidy_reply(self.draft_reply or "")
 
 
 class SupportReview(Base):

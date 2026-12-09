@@ -32,7 +32,7 @@ KINDS = ("inquiry", "case")  # the cases; "message" and "notice" threads are app
 MAX_CALLS_PER_RUN = 15
 # Bumped when the playbook changes how conversations are answered: each open conversation then
 # gets one new suggestion (v2, 9 December 2026: a reply for every type, priorities).
-MESSAGE_PLAYBOOK = "v2"
+MESSAGE_PLAYBOOK = "v3"
 QUIET_DAYS = 7  # a conversation with nothing to do moves to Done after this many days without a message
 MAX_TRACKING_LOOKUPS = 60
 FULFILMENT_PATH = "/sell/fulfillment/v1/order/{order}/shipping_fulfillment"
@@ -57,12 +57,17 @@ def facts_hash(thread: SupportThread) -> str:
         parts = ["message", thread.last_message_id, thread.sku, MESSAGE_PLAYBOOK]
         if thread.tracking_number:  # found since: a new suggestion that names the carrier
             parts += [thread.tracking_number, str(thread.shipped_on or "")]
+        state = ai.order_state(thread)
+        if state:  # refunded, cancelled…: the reply must follow
+            parts += ["order", state]
         claim = thread.claim
         if claim is not None:  # a claim made or moved on: the reply says where it stands
             parts += ["claim", claim.status, str(claim.carrier_due_on or "")]
         return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
     parts = [thread.source, thread.ebay_status, thread.order_ref, thread.sku, thread.tracking_number, thread.carrier,
              str(thread.shipped_on or "")]
+    if state := ai.order_state(thread):
+        parts.append(state)
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
 

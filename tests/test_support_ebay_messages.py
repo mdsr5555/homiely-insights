@@ -346,4 +346,17 @@ def test_a_conversation_finds_its_order_and_tracking_and_the_reply_names_the_car
     page = client.get(f"/support/ebay?tab=messages&t={t.id}").text
     assert "data-tracking-box" in page and 'data-courier>Evri<' in page and "Track on Evri" in page
     assert "data-linked-claim" in page and "261122-013592" in page and "See the claim" in page
-    assert "data-header-order" in page and "order 11-222-SAM" in page  # next to the listing, linked to eBay
+    assert "data-header-order" not in page and 'data-listing>2266<' in page  # the listing in the Tracking box, not the header
+    # The order's status reaches the assistant (a refunded order: no promise to check with the courier).
+    from app.ebay_models import EbayOrder
+    before = cases.facts_hash(t)
+    db.add(EbayOrder(account_id=seller.id, order_id="11-222-SAM", order_date=datetime.now(UTC), status="FULLY_REFUNDED"))
+    db.commit()
+    assert ai.facts(t, TODAY)["order_status"] == "FULLY_REFUNDED"
+    assert cases.facts_hash(t) != before  # a refund makes the suggestion be written again
+
+
+def test_a_reply_has_no_blank_lines_and_signs_off_on_two_lines():
+    from app.support.models import tidy_reply
+    text = "Hello,\n\nWe're sorry.\n \nKind regards, Homiely"
+    assert tidy_reply(text) == "Hello,\nWe're sorry.\nKind regards,\nHomiely"

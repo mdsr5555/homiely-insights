@@ -111,11 +111,7 @@
         <span class="font-mono text-xs text-slate-500">{{ t.source_ref }}</span>{% endif %}
         <span class="ml-auto rounded-full px-2 py-0.5 text-xs font-medium ring-1 {{ urgent_badge if ib.urgent(t) else badge[g] }}" data-thread-status title="{{ thread_statuses[t.status] }}">{{ 'Urgent' if ib.urgent(t) else ib.statuses[g] }}</span>
       </div>
-      <p class="text-sm text-slate-600 truncate">{{ t.title or ('Item ' ~ t.item_ref if t.item_ref else 'No subject') }}{% if t.sku %} · <span class="font-mono text-xs">{{ t.sku }}</span>{% endif %}{% if chat and t.item_ref %} · <a href="https://www.ebay.co.uk/itm/{{ t.item_ref }}" target="_blank" rel="noopener" class="text-emerald-800 underline text-xs" data-listing>listing {{ t.item_ref }}</a>{% endif %}{% if chat and t.order_ref %} · {% if ou %}<a href="{{ ou }}" target="_blank" rel="noopener" class="text-emerald-800 underline text-xs" data-header-order>order {{ t.order_ref }}</a>{% else %}<span class="text-xs" data-header-order>order {{ t.order_ref }}</span>{% endif %}{% endif %}</p>
-      <p class="mt-0.5 text-xs text-slate-600 flex flex-wrap gap-x-3">
-        {% if t.order_ref and not chat %}<span>Order {% if ou %}<a href="{{ ou }}" target="_blank" rel="noopener" class="text-emerald-800 underline">{{ t.order_ref }}</a>{% else %}{{ t.order_ref }}{% endif %}</span>{% endif %}
-        {% if t.tracking_number %}{% set tu = tracking_url(t.carrier, t.tracking_number) %}<span data-tracking>{{ carriers.get(t.carrier, 'Tracking') if t.carrier else 'Tracking' }} {% if tu %}<a href="{{ tu }}" target="_blank" rel="noopener" class="text-emerald-800 underline font-mono">{{ t.tracking_number }}</a>{% else %}<span class="font-mono">{{ t.tracking_number }}</span>{% endif %}</span>{% elif t.order_ref and not chat %}<span class="text-slate-400">No tracking found</span>{% endif %}
-      </p>
+      <p class="text-sm text-slate-600 truncate">{{ t.title or ('Item ' ~ t.item_ref if t.item_ref else 'No subject') }}{% if t.sku %} · <span class="font-mono text-xs">{{ t.sku }}</span>{% endif %}</p>
     </header>
     <ol class="flex-1 overflow-y-auto px-4 py-4 space-y-3 bg-slate-50/60 text-sm flex flex-col" data-timeline>
       {# Oldest first, like a chat. #}
@@ -164,7 +160,7 @@
       <label class="sr-only" for="reply">Reply</label>
       <label for="reply" class="flex items-center gap-1 text-xs text-slate-500 mb-1">Suggested reply{% call info("About the suggested reply", "right") %}The assistant's reply for this conversation. Edit it here if you like, press Copy suggested reply, then paste it into eBay {{ 'Messages' if t.source == 'message' else 'on the case' }} and send it there. Nothing is sent from this app.{% endcall %}</label>
       <textarea id="reply" rows="4" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="{{ 'No reply suggested: nothing is needed. You can still write one here.' if p else 'No suggestion yet. You can write a reply here to copy.' }}" data-draft
-        oninput="const b = document.querySelector('[data-copy-draft]'); b.disabled = !this.value.trim(); b.textContent = 'Copy suggested reply';">{{ p.draft_reply if p and p.draft_reply else '' }}</textarea>
+        oninput="const b = document.querySelector('[data-copy-draft]'); b.disabled = !this.value.trim(); b.textContent = 'Copy suggested reply';">{{ p.reply if p and p.draft_reply else '' }}</textarea>
       <div class="mt-2 flex flex-wrap items-center gap-2">
         <button type="button" class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-9 text-sm hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-500" data-copy-draft
           {{ 'disabled' if not (p and p.draft_reply) }} title="Copies the text above, to paste into eBay"
@@ -232,11 +228,12 @@
         <dt class="text-slate-500">Tracking no.</dt><dd class="font-mono text-xs break-all">{% if tu %}<a href="{{ tu }}" target="_blank" rel="noopener" class="text-emerald-800 underline">{{ t.tracking_number }}</a>{% else %}{{ t.tracking_number }}{% endif %}</dd>
         <dt class="text-slate-500">Sent on</dt><dd>{{ t.shipped_on|ukdate if t.shipped_on else '–' }}</dd>
         <dt class="text-slate-500">Order</dt><dd class="font-mono text-xs">{% set ou = order_url(t.order_ref) if t.order_ref else None %}{% if ou %}<a href="{{ ou }}" target="_blank" rel="noopener" class="text-emerald-800 underline">{{ t.order_ref }}</a>{% else %}{{ t.order_ref or '–' }}{% endif %}</dd>
+        {% if t.item_ref %}<dt class="text-slate-500">Listing</dt><dd class="font-mono text-xs"><a href="https://www.ebay.co.uk/itm/{{ t.item_ref }}" target="_blank" rel="noopener" class="text-emerald-800 underline" data-listing>{{ t.item_ref }}</a></dd>{% endif %}
         <dt class="text-slate-500">Status</dt><dd data-order-status>{{ (ib.order_status or 'Sent')|replace('_', ' ')|capitalize }}{% if t.source != 'message' and t.ebay_status %} · eBay: {{ t.ebay_status|replace('_', ' ')|lower }}{% endif %}</dd>
       </dl>
       {% if tu %}<a href="{{ tu }}" target="_blank" rel="noopener" class="mt-3 inline-flex items-center rounded-lg border border-slate-300 px-3 h-9 hover:bg-slate-50" data-track>Track on {{ carriers.get(t.carrier, 'the courier') }} →</a>{% endif %}
-      {% elif t.order_ref %}<p class="mt-2 text-slate-500" data-no-tracking>Order {{ t.order_ref }}: no tracking on eBay {{ 'yet (read at each check)' if not t.tracking_checked_at else 'for it' }}.</p>
-      {% elif t.source == 'message' %}<p class="mt-2 text-slate-500" data-no-order>{{ 'No order found for this buyer and listing yet: looked for at each check.' if t.item_ref else 'Not about a listing, so no order to look up.' }}</p>
+      {% elif t.order_ref %}<p class="mt-2 text-slate-500" data-no-tracking>Order {% if ou %}<a href="{{ ou }}" target="_blank" rel="noopener" class="text-emerald-800 underline">{{ t.order_ref }}</a>{% else %}{{ t.order_ref }}{% endif %}: no tracking on eBay {{ 'yet (read at each check)' if not t.tracking_checked_at else 'for it' }}.</p>
+      {% elif t.source == 'message' %}{% if t.item_ref %}<p class="mt-2"><span class="text-slate-500">Listing</span> <a href="https://www.ebay.co.uk/itm/{{ t.item_ref }}" target="_blank" rel="noopener" class="font-mono text-xs text-emerald-800 underline" data-listing>{{ t.item_ref }}</a></p>{% endif %}<p class="mt-2 text-slate-500" data-no-order>{{ 'No order found for this buyer and listing yet: looked for at each check.' if t.item_ref else 'Not about a listing, so no order to look up.' }}</p>
       {% else %}<p class="mt-2 text-slate-500">No order on this case.</p>{% endif %}
       {% set cl = t.claim %}
       {% if cl %}

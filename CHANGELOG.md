@@ -9,8 +9,14 @@
   and tracking number in its reply instead of "[courier]". Orders are matched from eBay's own order
   list (last 120 days, read in one go at each check), so every conversation is tried at every
   check. The box also shows our carrier claim for the parcel (status, See the claim), and the
-  assistant says when we've already claimed. The eBay order number sits next to the listing under
-  the buyer's name, linked to the order on eBay.
+  assistant says when we've already claimed. The header shows only the item's title and SKU; the
+  listing and the order (linked to eBay) sit in the Tracking box.
+- **eBay support: replies fit what has happened.** The assistant is told the order's eBay status
+  (for example fully refunded or cancelled) in conversations and in cases. When the money is
+  already back it apologises and kindly confirms the refund, and never promises to check or come
+  back about something already settled. Suggested replies have no blank lines and end with
+  "Kind regards," and "Homiely" on the next line. Open conversations are suggested again once
+  under the new rules, and again whenever the order's status changes.
 - **Carrier claims keep up by themselves** (migration 0089): the carriers' emails (Evri, Royal Mail,
   Yodel) are read from the claims mailbox, read-only (production, every 2 hours, once
   SUPPORT_CLAIMS_MAIL_* are set; or Check carrier emails). Only emails naming one of our open claims

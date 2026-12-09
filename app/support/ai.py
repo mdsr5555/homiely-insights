@@ -52,7 +52,8 @@ class Suggestion(BaseModel):
     case_type: CaseType = Field(description="Exactly one case type from the playbook; other if unsure.")
     summary: str = Field(description="One or two sentences for the owner: what happened and what is needed.")
     draft_reply: str | None = Field(description="The reply to the buyer in British English, signed "
-                                                "'Kind regards, Homiely'; null only when the playbook says no reply.")
+                                                "'Kind regards,' then 'Homiely' on the next line; no blank lines; "
+                                                "null only when the playbook says no reply.")
     priority: Literal["urgent", "normal", "none"] = Field(
         description="urgent: a problem the buyer needs sorted soon; normal: a reply is needed; none: nothing to do "
                     "(a thank-you, an FYI), a reply is optional.")
@@ -104,6 +105,28 @@ def playbook() -> str:
     return PLAYBOOK.read_text(encoding="utf-8")
 
 
+def order_state(thread: SupportThread) -> str | None:
+    """The order's state in the eBay sync (e.g. FULLY_REFUNDED, cancelled), when it's known."""
+    from sqlalchemy.orm import object_session
+
+    from app.ebay_models import EbayOrder
+
+    db = object_session(thread)
+    if db is None or not thread.order_ref:
+        return None
+    row = db.execute(select(EbayOrder.status, EbayOrder.cancellation_status)
+                     .where(EbayOrder.order_id == thread.order_ref).limit(1)).first()
+    if row is None:
+        return None
+    status, cancelled = row
+    return f"{status}, cancellation {cancelled}" if cancelled and cancelled.upper() not in ("NONE_REQUESTED", "") else status
+
+
+def _order_facts(thread: SupportThread) -> dict:
+    state = order_state(thread)
+    return {"order_status": state} if state else {}
+
+
 def _claim_facts(thread: SupportThread) -> dict:
     """Our carrier claim for the parcel, when there is one (references only)."""
     from app.support.models import CARRIERS, STATUSES
@@ -136,6 +159,7 @@ def facts(thread: SupportThread, today: dt.date) -> dict:
                {"order": thread.order_ref, "tracking": "not found on eBay for this order"} if thread.order_ref else
                {"order_and_tracking": "not found for this conversation: the owner looks them up if needed"}),
             **_claim_facts(thread),
+            **_order_facts(thread),
         }
     return {
         "channel": thread.channel,
@@ -152,6 +176,8 @@ def facts(thread: SupportThread, today: dt.date) -> dict:
         "shipped_days_ago": days(thread.shipped_on),
         "tracking_scans": "not available to you: the owner checks the tracking link",
         "buyer_messages": "not available yet",
+        **_order_facts(thread),
+        **_claim_facts(thread),
     }
 
 
