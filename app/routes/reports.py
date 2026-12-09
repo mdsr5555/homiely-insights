@@ -233,17 +233,12 @@ def advertising(request: Request, db: Session, context: dict):
     from app.services import amazon_ads
     filters, values, errors = read_filters(request)
     summary = amazon_ads.summary(db, filters.marketplace, filters.start, filters.end) if amazon_ads.connected(db) else None
-    # VAT: Amazon reports ad sales at the price the customer paid (VAT included) and spend without VAT,
-    # like Seller Central. Excluding VAT takes the marketplace's VAT out of the ad sales (not VAT-registered: nothing to take out).
-    rules = pnl.vat_rules(db.get(CompanyProfile, 1), filters.marketplace)
-    vat_rate = rules.rate if rules.revenue else Decimal(0)
-    if summary and filters.vat == "excl":
-        summary = summary.without_vat(1 + vat_rate / 100)
-    # TACoS: ad spend ÷ every sale (organic too) from Profit & Loss, in the same VAT mode: the account's
+    # TACoS: ad spend (excluding VAT) ÷ every sale (organic too) from Profit & Loss, including VAT like the
+    # ad sales (as Amazon reports them, the same as Seller Central): the account's
     # sales for the total, each ad type and campaign; the SKU's own sales for a SKU (rows by Amazon SKU).
     revenue = tacos = None
     if summary:
-        report = pnl.cached(db, replace(filters, skus=(), compare=False, group="sku"), detail=False)[filters.vat]
+        report = pnl.cached(db, replace(filters, skus=(), compare=False, group="sku"), detail=False)["incl"]
         revenue = report.total.revenue
         by_sku = {r.label: r.revenue for r in report.rows}
         for m in (summary.total, *summary.by_product, *summary.by_campaign):
@@ -255,7 +250,7 @@ def advertising(request: Request, db: Session, context: dict):
         "ads_configured": amazon_ads.configured(), "ads_connection": amazon_ads.connection(db), "ads_connected": amazon_ads.connected(db),
         "ads_profiles": amazon_ads.profiles(db), "ads": summary, "ads_names": amazon_ads.AD_PRODUCT_NAMES,
         "ads_pending": amazon_ads.pending_reports(db) if amazon_ads.connected(db) else [],
-        "ads_revenue": revenue, "ads_tacos": tacos, "ads_vat_rate": vat_rate,
+        "ads_revenue": revenue, "ads_tacos": tacos,
         "v": values, "errors": errors, "periods": pnl.PERIODS, "accounts": pnl.ACCOUNTS, "currency_symbol": pnl.SYMBOLS.get(
             summary.currency if summary else filters.currency, "£"),
     })

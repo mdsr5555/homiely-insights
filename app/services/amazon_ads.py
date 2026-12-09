@@ -22,7 +22,7 @@ import logging
 import re
 import time
 import uuid
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from urllib.parse import urlencode
@@ -561,15 +561,6 @@ class Summary:
     by_campaign: list[Metrics]
     by_day: list[tuple[date, Decimal, Decimal]]  # (day, spend, sales)
     currency: str
-
-    def without_vat(self, divisor: Decimal) -> Summary:
-        """The same figures with the VAT taken out of the ad sales (Amazon reports them at the price the
-        customer paid, VAT included). Spend is already without VAT, so it stays; ACoS and ROAS follow."""
-        if divisor == 1:
-            return self
-        ex = lambda m: replace(m, sales=m.sales / divisor)  # noqa: E731
-        return Summary(ex(self.total), [ex(m) for m in self.by_product], [ex(m) for m in self.by_sku],
-                       [ex(m) for m in self.by_campaign], [(d, c, s / divisor) for d, c, s in self.by_day], self.currency)
 
 
 def summary(db: Session, marketplace: str, start: date, end: date) -> Summary | None:

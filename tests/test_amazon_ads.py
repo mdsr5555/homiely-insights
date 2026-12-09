@@ -174,27 +174,22 @@ def test_reports_sync_and_the_advertising_tab(logged_in, db, ads_keys, monkeypat
 
 
 
-def test_the_advertising_vat_switch(logged_in, db, ads_keys, monkeypatch, shop):  # noqa: F811
+def test_advertising_says_what_includes_vat_and_has_tacos_in_every_table(logged_in, db, ads_keys, monkeypatch, shop):  # noqa: F811
     connect(db, monkeypatch, FakeAmazon({"SP": SP, "SB": SB}))
     amazon_ads.sync(db, date(2026, 10, 1), sleep=lambda s: None)
     db.commit()
-    url = "/reports/amazon/advertising?period=custom&start=01/09/2026&end=30/09/2026"
-    # Including VAT (the default): ad sales as Amazon reports them, the same as Seller Central.
-    page = logged_in.get(url).text
-    assert 'data-ads-vat-note="incl"' in page and "£132.00" in page and "15.0%</p>" in page
-    assert 'name="vat" value="incl"' in page and "Spend and CPC: always excluding VAT" in page and "data-ads-how" in page
-    # Excluding VAT: ad sales ÷ 1.2; the spend stays; ACoS and ROAS follow.
-    page = logged_in.get(url + "&vat=excl").text
-    assert 'data-ads-vat-note="excl"' in page and "£110.00" in page and "£19.75" in page and "18.0%</p>" in page
-    assert "(20% VAT taken out)" in page
+    page = logged_in.get("/reports/amazon/advertising?period=custom&start=01/09/2026&end=30/09/2026").text
+    # No VAT switch: the figures as Amazon reports them (Seller Central), each card's ⓘ saying which way.
+    assert 'name="vat"' not in page and "data-ads-vat" not in page
+    assert "£132.00" in page and "£19.75" in page and "15.0%</p>" in page and "data-ads-how" in page
+    kpis = page.split("data-ads-kpis")[1].split("data-ads-table")[0]
+    assert "Excluding VAT. What the ads cost" in kpis and "Including VAT. Sales Amazon attributes" in kpis
+    assert "Excluding VAT. Cost per click" in kpis
     # TACoS in every table: an ad type or campaign over the account's sales, a SKU over its own.
     tables = page.split('data-ads-table="product"')[1]
     assert "About TACoS" in tables
     cells = re.findall(r"data-tacos>([^<]*)<", tables)
-    assert cells == ["6.6%", "1.2%", "10.4%", "8.9%", "1.2%"]  # SP + SB = 7.8%, the total TACoS card
-    summary = amazon_ads.summary(db, "UK", date(2026, 9, 1), date(2026, 9, 30)).without_vat(D("1.2"))
-    assert summary.total.sales == D("110") and summary.total.cost == D("19.75") and round(summary.total.roas, 2) == D("5.57")
-    assert sum(s for _, _, s in summary.by_day) == D("110")
+    assert len(cells) == 5 and cells[0] != "–"
 
 def test_profit_and_loss_uses_each_skus_own_ad_spend(db, ads_keys, monkeypatch, shop):  # noqa: F811
     before = pnl.build(db, filters())

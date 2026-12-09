@@ -2,10 +2,9 @@
 
 ## Unreleased
 
-- **Advertising: a VAT switch**, like Profit & Loss. Including VAT (the default) shows ad sales as
-  Amazon reports them, so ad sales, ACoS and ROAS match Seller Central; Excluding VAT takes the VAT
-  out of ad sales (ACoS higher). Spend and CPC are always excluding VAT. A line under the filters and
-  the ⓘ by the heading say which figures include VAT; TACoS follows the mode.
+- **Advertising says which figures include VAT**, in each card's ⓘ and the ⓘ by the heading:
+  spend and CPC excluding VAT, ad sales including VAT, as Amazon reports them (no switch, so ACoS
+  and ROAS match Seller Central). TACoS is now measured against sales including VAT, like ad sales.
 - **Advertising: TACoS in every table.** By ad type and by campaign: spend ÷ all the account's
   sales (the ad types add up to the TACoS card); by SKU: the SKU's spend ÷ its own sales, organic
   ones too.
