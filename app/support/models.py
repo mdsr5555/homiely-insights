@@ -199,6 +199,20 @@ class SupportThread(Base):
     def proposal(self) -> "SupportProposal | None":
         return self.proposals[0] if self.proposals else None
 
+    @property
+    def claim(self) -> "CarrierClaim | None":
+        """Our carrier claim for this thread's parcel (same order or tracking number), the newest."""
+        from sqlalchemy import or_, select
+        from sqlalchemy.orm import object_session
+
+        db = object_session(self)
+        if db is None or not (self.order_ref or self.tracking_number):
+            return None
+        conditions = [CarrierClaim.order_id == self.order_ref] if self.order_ref else []
+        if self.tracking_number:
+            conditions.append(CarrierClaim.tracking_number == self.tracking_number)
+        return db.scalar(select(CarrierClaim).where(or_(*conditions)).order_by(CarrierClaim.id.desc()).limit(1))
+
 
 class SupportMessage(Base):
     """One eBay message in a conversation, oldest first: buyer data, kept at most 90 days."""

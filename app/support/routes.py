@@ -359,7 +359,7 @@ def channel_page(channel: str, request: Request, tab: str = "", t: int | None = 
         deletion_week={name: sum(getattr(d, name) or 0 for d in days) for name in ("received", "verified", "refused", "failed")},
         retention_days=privacy.RETENTION_DAYS, inbox=_inbox(db, tab, t, show, q[:100], sort),
         messages_missing=messages.permission_missing(db), messages_read=_last_check(db, "support_messages"),
-        case_types=CASE_TYPES, actions=ACTIONS, thread_statuses=THREAD_STATUSES, decisions=DECISIONS, priorities=PRIORITIES,
+        case_types=CASE_TYPES, actions=ACTIONS, thread_statuses=THREAD_STATUSES, decisions=DECISIONS, priorities=PRIORITIES, claim_statuses=STATUSES,
         ai_ready=ai.configured(), ai_model=ai.model(), ai_spent=ai.spent_this_month(db), ai_budget=ai.budget(),
         ai_calls=ai.calls_this_month(db), last_check=_last_check(db), check_busy=manual_sync.busy(db),
         sync_history=manual_sync.history(db, "support_ebay"),

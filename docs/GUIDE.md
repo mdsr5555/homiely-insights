@@ -1419,10 +1419,13 @@ heading is the one chosen (e.g. "eBay customer support"):
   (each with an ⓘ): **Done**, **Suggestion is wrong** (with why: it's how the playbook improves) or **Start a carrier claim** (a new claim
   filled in with the tracking number, carrier, order and SKU). Then **Tracking**: the courier (told
   from the tracking number), tracking number, the day it was sent, the order and its status, and
-  **Track on Evri / Royal Mail / Yodel** for the live scans. A message conversation about a listing
-  finds its order at each check (the listing's recent orders are asked from eBay in one call and
-  the buyer's is picked; the username is only compared), then its tracking; the assistant then
-  names the courier and the tracking number in its reply instead of a placeholder. Below them,
+  **Track on Evri / Royal Mail / Yodel** for the live scans, and our **carrier claim** for that
+  parcel when there is one (same order or tracking number: its status and **See the claim**; else
+  **Start a carrier claim**). A message conversation finds its order at each check: eBay's orders
+  of the last 120 days are read in one go (a few pages) and the buyer's order of that listing is
+  picked (or the buyer's only order); the username is only compared, never kept. Then its tracking.
+  The assistant names the courier and tracking number in its reply instead of a placeholder, and
+  says when we've already claimed with the carrier. Below them,
   **Checks** (the
   history) and **Set-up and privacy**. A case that changes on eBay comes back; one closed on eBay
   leaves. On a phone: the list, then one conversation on its own with ← to go back.

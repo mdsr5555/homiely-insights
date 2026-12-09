@@ -6,7 +6,11 @@
   order (the listing's recent orders asked from eBay in one call; the buyer's username only
   compared, never kept) and the order's tracking. A **Tracking** box on the right shows the courier,
   tracking number, sent date, order and status, with **Track on …**; the assistant names the courier
-  and tracking number in its reply instead of "[courier]".
+  and tracking number in its reply instead of "[courier]". Orders are matched from eBay's own order
+  list (last 120 days, read in one go at each check), so every conversation is tried at every
+  check. The box also shows our carrier claim for the parcel (status, See the claim), and the
+  assistant says when we've already claimed. The eBay order number sits next to the listing under
+  the buyer's name, linked to the order on eBay.
 - **Carrier claims keep up by themselves** (migration 0089): the carriers' emails (Evri, Royal Mail,
   Yodel) are read from the claims mailbox, read-only (production, every 2 hours, once
   SUPPORT_CLAIMS_MAIL_* are set; or Check carrier emails). Only emails naming one of our open claims

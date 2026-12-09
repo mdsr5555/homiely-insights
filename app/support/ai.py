@@ -104,6 +104,18 @@ def playbook() -> str:
     return PLAYBOOK.read_text(encoding="utf-8")
 
 
+def _claim_facts(thread: SupportThread) -> dict:
+    """Our carrier claim for the parcel, when there is one (references only)."""
+    from app.support.models import CARRIERS, STATUSES
+
+    claim = thread.claim
+    if claim is None:
+        return {}
+    return {"carrier_claim": {"carrier": CARRIERS.get(claim.carrier, claim.carrier), "claim_number": claim.claim_reference,
+                              "status": STATUSES.get(claim.status, claim.status),
+                              "made_on": str(claim.submitted_on or ""), "carrier_answer_due": str(claim.carrier_due_on or "")}}
+
+
 def facts(thread: SupportThread, today: dt.date) -> dict:
     """What Claude is told about a case: references and facts, never the buyer."""
     days = lambda when: (today - (when.date() if isinstance(when, dt.datetime) else when)).days if when else None  # noqa: E731
@@ -123,6 +135,7 @@ def facts(thread: SupportThread, today: dt.date) -> dict:
                if thread.tracking_number else
                {"order": thread.order_ref, "tracking": "not found on eBay for this order"} if thread.order_ref else
                {"order_and_tracking": "not found for this conversation: the owner looks them up if needed"}),
+            **_claim_facts(thread),
         }
     return {
         "channel": thread.channel,

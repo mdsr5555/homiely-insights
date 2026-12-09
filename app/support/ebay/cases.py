@@ -34,7 +34,7 @@ MAX_CALLS_PER_RUN = 15
 # gets one new suggestion (v2, 9 December 2026: a reply for every type, priorities).
 MESSAGE_PLAYBOOK = "v2"
 QUIET_DAYS = 7  # a conversation with nothing to do moves to Done after this many days without a message
-MAX_TRACKING_LOOKUPS = 30
+MAX_TRACKING_LOOKUPS = 60
 FULFILMENT_PATH = "/sell/fulfillment/v1/order/{order}/shipping_fulfillment"
 
 
@@ -57,6 +57,9 @@ def facts_hash(thread: SupportThread) -> str:
         parts = ["message", thread.last_message_id, thread.sku, MESSAGE_PLAYBOOK]
         if thread.tracking_number:  # found since: a new suggestion that names the carrier
             parts += [thread.tracking_number, str(thread.shipped_on or "")]
+        claim = thread.claim
+        if claim is not None:  # a claim made or moved on: the reply says where it stands
+            parts += ["claim", claim.status, str(claim.carrier_due_on or "")]
         return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
     parts = [thread.source, thread.ebay_status, thread.order_ref, thread.sku, thread.tracking_number, thread.carrier,
              str(thread.shipped_on or "")]
@@ -303,59 +306,64 @@ def claim_prefill(thread: SupportThread) -> dict:
 
 
 ORDERS_PATH = "/sell/fulfillment/v1/order"
-MAX_CANDIDATES = 20  # recent orders of the listing asked about in one call
-MAX_LINKS = 15
+ORDER_DAYS = 120  # orders this far back are matched to conversations
+ORDER_PAGE = 200
+MAX_ORDER_PAGES = 10
 
 
-def link_orders(db: Session, client=None) -> int:
-    """A message conversation about a listing gets its order: the listing's recent orders (from the
-    eBay sync) are asked from eBay in one call, and the one whose buyer is this conversation's
-    buyer is it. The buyer's username is only compared, never kept from eBay's answer; the order
-    ID is kept. Not found: tried again in 12 hours."""
-    from app.ebay_models import EbayOrder, EbayOrderLine
+def recent_orders(db: Session, client=None) -> list[tuple[str, str, set[str], str]]:
+    """eBay's orders of the last ORDER_DAYS days, newest first, as (order ID, the buyer's username in
+    lower case, the listings' item IDs, created). Read for matching only: nothing of it is kept."""
     from app.services import ebay
     from app.support.ebay import messages
 
     readers = messages._accounts(db)
     if not readers:
-        return 0
-    acct = readers[0]
+        return []
+    api = client or ebay.Client(db, readers[0])
+    since = (_now() - dt.timedelta(days=ORDER_DAYS)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    found = []
+    for page in range(MAX_ORDER_PAGES):
+        response = api.request("GET", ORDERS_PATH, params={"filter": f"creationdate:[{since}..]", "limit": ORDER_PAGE,
+                                                           "offset": page * ORDER_PAGE},
+                               scope="https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly")
+        if response.status_code != 200:
+            raise RuntimeError(f"eBay answered {response.status_code}")
+        payload = response.json()
+        for order in payload.get("orders") or []:
+            items = {str(line.get("legacyItemId") or "") for line in order.get("lineItems") or []}
+            found.append((str(order.get("orderId") or "")[:100], str((order.get("buyer") or {}).get("username") or "").strip().lower(),
+                          items, str(order.get("creationDate") or "")))
+        if len(payload.get("orders") or []) < ORDER_PAGE:
+            break
+    return sorted(found, key=lambda o: o[3], reverse=True)
+
+
+def link_orders(db: Session, client=None) -> int:
+    """Each open message conversation gets its order: from eBay's orders of the last 120 days (read
+    in one go, a few pages), the buyer's order of the conversation's listing; or, when the
+    conversation isn't about a listing (or no order of it matches), the buyer's only order. The
+    buyer's username is only compared, never kept from eBay's answer; the order ID is kept."""
     wanted = list(db.scalars(select(SupportThread).where(
         SupportThread.channel == "ebay", SupportThread.source == "message", SupportThread.status.in_(OPEN_THREADS),
-        SupportThread.order_ref.is_(None), SupportThread.item_ref.is_not(None), SupportThread.buyer.is_not(None))
-        .order_by(SupportThread.id).limit(MAX_LINKS)))
+        SupportThread.order_ref.is_(None), SupportThread.buyer.is_not(None))))
+    if not wanted:
+        return 0
+    try:
+        orders = recent_orders(db, client)
+    except Exception as error:  # noqa: BLE001 - the rest of the check carries on
+        log.warning("Support: eBay's orders not read: %s %s", type(error).__name__, str(error)[:200])
+        return 0
     linked = 0
-    api = None
     for thread in wanted:
-        if thread.tracking_checked_at is not None and _now() - _aware(thread.tracking_checked_at) < dt.timedelta(hours=12):
-            continue
-        latest = _aware(thread.last_message_at) if thread.last_message_at else _now()
-        orders = list(db.scalars(
-            select(EbayOrder.order_id).join(EbayOrderLine, EbayOrderLine.order_id == EbayOrder.id)
-            .join(EbayVariation, EbayVariation.id == EbayOrderLine.variation_id)
-            .join(EbayListing, EbayListing.id == EbayVariation.listing_id)
-            .where(EbayListing.item_id == thread.item_ref, EbayOrder.order_date <= latest,
-                   EbayOrder.order_date >= latest - dt.timedelta(days=120))
-            .order_by(EbayOrder.order_date.desc()).limit(MAX_CANDIDATES)).unique())
-        thread.tracking_checked_at = _now()
-        if not orders:
-            continue
-        try:
-            api = client or api or ebay.Client(db, acct)
-            response = api.request("GET", ORDERS_PATH, params={"orderIds": ",".join(orders)},
-                                   scope="https://api.ebay.com/oauth/api_scope/sell.fulfillment.readonly")
-            payload = response.json() if response.status_code == 200 else {}
-        except Exception as error:  # noqa: BLE001 - one conversation never stops the run
-            log.warning("Support: order for %s not found: %s %s", thread.source_ref, type(error).__name__, str(error)[:200])
-            thread.tracking_checked_at = None
-            continue
         who = (thread.buyer or "").strip().lower()
-        for order in payload.get("orders") or []:  # newest first, as asked
-            if str((order.get("buyer") or {}).get("username") or "").strip().lower() == who:
-                thread.order_ref = str(order.get("orderId") or "")[:100] or None
-                break
-        if thread.order_ref:
-            thread.tracking_checked_at = None  # tracking next, in the same run
+        theirs = [o for o in orders if o[1] == who and o[0]]
+        match = next((o for o in theirs if thread.item_ref and thread.item_ref in o[2]), None)
+        if match is None and len(theirs) == 1:
+            match = theirs[0]
+        if match:
+            thread.order_ref = match[0]
+            thread.tracking_checked_at = None  # its tracking next, in the same run
             linked += 1
     db.flush()
     return linked
