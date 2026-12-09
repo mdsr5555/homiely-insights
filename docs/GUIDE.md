@@ -1395,8 +1395,9 @@ heading is the one chosen (e.g. "eBay customer support"):
   to eBay), its tracking number (read from eBay once, linked to the carrier's tracking page).
   eBay's events (dispatched, opened, eBay's status now) are small grey lines in the middle; the
   team's decisions are yellow notes marked "only our team sees this". In a message conversation
-  the buyer's messages are on the left in white and ours on the right in green, with their
-  attachments (photos) as links; eBay's notices show as eBay's messages, with no reply box. At the
+  the buyer's messages are on the left in white and ours on the right in green; photos show in
+  the message (tap one for full size), other attachments as links. eBay's notices show as eBay
+  designed them, in a sandboxed frame (no scripts; links open in a new tab), with no reply box. At the
   bottom, the reply box with the assistant's draft: **Copy reply** and **Open on eBay** / **Open
   eBay messages** (paste it there). **Right**: the assistant's suggestion (case type
   from app/support/playbook.md, a short summary, the next step; amber when a person must decide:

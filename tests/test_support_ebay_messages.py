@@ -191,10 +191,15 @@ def test_the_inbox_shows_messages_like_a_chat_and_notices_without_a_reply_box(db
     opened = client.get(f"/support/ebay?tab=messages&t={one.id}").text
     assert "data-buyer" in opened and "jo_buyer" in opened and "Is it waterproof?" in opened
     assert 'data-message="them"' in opened and 'data-message="us"' in opened and "self-end bg-emerald-600" in opened
-    assert "data-composer" in opened and "Open eBay messages" in opened and "data-attachment" in opened
+    assert "data-composer" in opened and "Open eBay messages" in opened
+    assert 'data-photo' in opened and '<img src="https://i.ebayimg.com/p.jpg"' in opened  # the photo in the bubble
     notice = thread(db, "EBAY-e1")
     shown = client.get(f"/support/ebay?tab=notices&t={notice.id}").text
-    assert "Your invoice is ready" in shown and "<b>invoice</b>" not in shown and "data-composer" not in shown
+    assert "Your invoice is ready" in shown and "data-composer" not in shown
+    # eBay's HTML email in a sandboxed frame (no scripts), escaped into srcdoc, links to a new tab.
+    frame = shown[shown.index("<iframe"):shown.index("</iframe>")]
+    assert 'sandbox="allow-popups allow-popups-to-escape-sandbox"' in frame and "allow-scripts" not in frame
+    assert "&lt;b&gt;invoice&lt;/b&gt;" in frame and "&lt;base target=&#34;_blank&#34;&gt;" in frame
     # A case's id under the messages tab isn't opened there.
     assert 'data-thread="MSG-c2"' in client.get(f"/support/ebay?tab=messages&t={notice.id}").text
 
@@ -223,3 +228,11 @@ def test_a_copy_of_production_keeps_no_buyer_messages(db, seller, monkeypatch):
     assert "4 eBay message conversation(s) removed" in sanitize()
     db.expire_all()
     assert db.scalar(select(SupportMessage)) is None and db.scalar(select(SupportThread)) is None
+
+
+def test_an_ebay_email_loses_scripts_frames_and_forms():
+    from app.support.models import SupportMessage
+
+    html = SupportMessage(body='<p>Hi</p><script>alert(1)</script><SCRIPT src=x></SCRIPT><iframe src=y></iframe>'
+                               '<form action=z><input></form><meta http-equiv="refresh" content="0;url=x"><b>ok</b>').email_html
+    assert html == '<base target="_blank"><p>Hi</p><b>ok</b>'

@@ -207,6 +207,18 @@ class SupportMessage(Base):
             return []
         return [m for m in found if isinstance(m, dict) and str(m.get("url") or "").startswith("https://")]
 
+    @property
+    def email_html(self) -> str:
+        """eBay's own messages are HTML emails: shown as eBay designed them, in a sandboxed frame
+        (no scripts, no forms, its own origin), links opening in a new tab. Scripts, frames and
+        forms are taken out as well, in case."""
+        import re
+
+        html = self.body or ""
+        html = re.sub(r"(?is)<(script|iframe|object|embed|form)\b.*?(</\1\s*>|$)", "", html)
+        html = re.sub(r"(?is)<meta[^>]+http-equiv[^>]*>", "", html)
+        return '<base target="_blank">' + html
+
 
 class SupportProposal(Base):
     """What the assistant suggests for a thread: never sent anywhere (Level 0)."""

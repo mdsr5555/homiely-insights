@@ -4,7 +4,8 @@
 
 - **eBay messages in Support** (step 3b; migration 0087): **Customer messages** and **eBay
   notifications** fill from eBay's Message API, read-only, every check (Check now; every 2 hours on
-  production). Chat style: the buyer on the left, us on the right, attachments as links. A buyer's
+  production). Chat style: the buyer on the left, us on the right, photos shown in the message
+  (tap for full size). eBay's notices show as eBay designed them, in a sandboxed frame. A buyer's
   new message needs an answer and gets a suggestion; our reply last waits for the buyer; eBay
   notices need a look while unread. Needs eBay's `commerce.message` permission: **reconnect eBay**
   (Connected accounts → eBay) once on each copy. Buyer data (messages, the buyer's eBay name) is

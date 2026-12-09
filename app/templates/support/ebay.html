@@ -96,11 +96,22 @@
       {% if chat %}
       {% for m in t.messages %}
       {# The buyer (and eBay) on the left in white; us on the right in green. #}
-      <li class="{{ 'self-end bg-emerald-600 text-white rounded-tr-sm' if m.from_us else 'self-start bg-white border border-slate-200 rounded-tl-sm' }} max-w-[85%] rounded-2xl px-3 py-2" data-message="{{ 'us' if m.from_us else 'them' }}">
+      <li class="{{ 'self-end bg-emerald-600 text-white rounded-tr-sm' if m.from_us else 'self-start bg-white border border-slate-200 rounded-tl-sm' }} {{ 'w-full' if t.source == 'notice' else 'max-w-[85%]' }} rounded-2xl px-3 py-2" data-message="{{ 'us' if m.from_us else 'them' }}">
         <p class="text-[11px] {{ 'text-emerald-50' if m.from_us else 'text-slate-400' }}">{{ 'Homiely' if m.from_us else (m.sender or ('eBay' if t.source == 'notice' else 'Buyer')) }} · {{ m.sent_at|localtime }}</p>
         {% if m.subject and (t.source == 'notice' or loop.first) %}<p class="font-medium">{{ m.subject }}</p>{% endif %}
-        <p class="whitespace-pre-line break-words">{{ m.body|striptags if t.source == 'notice' else m.body }}</p>
-        {% for a in m.attachments %}<a href="{{ a.url }}" target="_blank" rel="noopener noreferrer" class="mt-1 block text-xs underline {{ 'text-white' if m.from_us else 'text-emerald-800' }}" data-attachment>📎 {{ a.name or a.type or 'Attachment' }}</a>{% endfor %}
+        {% if t.source == 'notice' %}
+        {# eBay's HTML email as eBay designed it: sandboxed (no scripts, its own origin); links open in a new tab. #}
+        <iframe sandbox="allow-popups allow-popups-to-escape-sandbox" srcdoc="{{ m.email_html }}" referrerpolicy="no-referrer" loading="lazy"
+          title="{{ m.subject or 'Message from eBay' }}" class="mt-2 w-full h-[32rem] rounded-lg border border-slate-100 bg-white" data-email></iframe>
+        {% else %}
+        <p class="whitespace-pre-line break-words">{{ m.body }}</p>
+        {% endif %}
+        {% set photos = m.attachments|selectattr('type', 'equalto', 'IMAGE')|list %}
+        {% if photos %}<div class="mt-2 flex flex-wrap gap-2">{% for a in photos %}
+          <a href="{{ a.url }}" target="_blank" rel="noopener noreferrer" title="{{ a.name or 'Photo' }}: open full size" data-photo>
+            <img src="{{ a.url }}" alt="{{ a.name or 'Photo' }}" loading="lazy" referrerpolicy="no-referrer" class="h-40 max-w-full rounded-lg object-cover border {{ 'border-emerald-400' if m.from_us else 'border-slate-200' }}"></a>
+        {% endfor %}</div>{% endif %}
+        {% for a in m.attachments if a.type != 'IMAGE' %}<a href="{{ a.url }}" target="_blank" rel="noopener noreferrer" class="mt-1 block text-xs underline {{ 'text-white' if m.from_us else 'text-emerald-800' }}" data-attachment>📎 {{ a.name or a.type or 'Attachment' }}</a>{% endfor %}
       </li>
       {% else %}
       <li class="self-center text-center text-xs text-slate-400">No messages in the last {{ retention_days }} days.</li>
