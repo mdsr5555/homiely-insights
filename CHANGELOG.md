@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.9.2 (9 December 2026)
 
 - **eBay support: the search filters as you type** (Cases, Customer messages, eBay notifications),
   in the page with no reload, so it never waits on the server. It searches the same things as
