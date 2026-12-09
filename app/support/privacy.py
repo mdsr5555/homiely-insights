@@ -41,8 +41,9 @@ HOLDERS: list[Holder] = []
 def _load() -> None:
     """Support's own holders, added if missing (whoever calls first, whatever list is current)."""
     from app.support.ebay.messages import HOLDER as messages
+    from app.support.sending import HOLDER as sends
 
-    for holder in (messages,):
+    for holder in (messages, sends):
         if not any(h.name == holder.name for h in HOLDERS):
             HOLDERS.append(holder)
 

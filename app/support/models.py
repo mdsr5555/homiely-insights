@@ -151,7 +151,10 @@ PRIORITIES = {"urgent": "Urgent", "normal": "Needs reply", "none": "No action ne
 ACTIONS = {"reply": "Reply to the buyer", "check_tracking": "Check the tracking first", "start_claim": "Start a carrier claim",
            "offer_replacement": "Offer a replacement (owner decides)", "no_action": "No action needed",
            "needs_human": "For a person to decide"}
-DECISIONS = {"done": "Done", "rejected": "Rejected", "claim": "Carrier claim started"}
+DECISIONS = {"done": "Done", "rejected": "Rejected", "claim": "Carrier claim started", "sent": "Reply sent on eBay"}
+# Autonomy levels (docs/support-agent-spec.md): each case type's, set only by the owner in Settings.
+LEVELS = {0: "Level 0: suggest only", 1: "Level 1: send when approved", 2: "Level 2: send by itself"}
+SEND_MODES = {"approved": "Approved and sent", "auto": "Sent by itself (Level 2)"}
 
 
 class SupportThread(Base):
@@ -179,6 +182,9 @@ class SupportThread(Base):
     carrier: Mapped[str | None] = mapped_column(String(40))
     shipped_on: Mapped[dt.date | None] = mapped_column(Date)
     tracking_checked_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    # The parcel's status as eBay gives it on the inquiry or case (e.g. DELIVERED), read at each check.
+    tracking_status: Mapped[str | None] = mapped_column(String(60))
+    tracking_status_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     facts_hash: Mapped[str | None] = mapped_column(String(64))  # a new suggestion only when the facts change
     # Message conversations: the other party (a buyer's eBay username: buyer data), the latest message.
     buyer: Mapped[str | None] = mapped_column(String(200))
@@ -194,6 +200,8 @@ class SupportThread(Base):
         back_populates="thread", cascade="all, delete-orphan", order_by="SupportProposal.id.desc()")
     reviews: Mapped[list["SupportReview"]] = relationship(
         back_populates="thread", cascade="all, delete-orphan", order_by="SupportReview.id.desc()")
+    sends: Mapped[list["SupportSend"]] = relationship(
+        back_populates="thread", cascade="all, delete-orphan", order_by="SupportSend.id.desc()")
 
     @property
     def proposal(self) -> "SupportProposal | None":
@@ -328,3 +336,40 @@ class AiCall(Base):
     cache_write_tokens: Mapped[int] = mapped_column(Integer, default=0)
     cost_usd: Mapped[Decimal] = mapped_column(Numeric(10, 5), default=0)
     error: Mapped[str | None] = mapped_column(String(200))
+
+
+class SupportAutonomy(Base):
+    """A case type's autonomy level, changed only by the owner (Settings → Support autonomy). A case
+    type with no row is Level 0. Nothing in the app raises a level by itself."""
+    __tablename__ = "support_autonomy"
+    __table_args__ = (CheckConstraint("level BETWEEN 0 AND 2", name="ck_support_autonomy_level"), {"schema": SCHEMA})
+
+    case_type: Mapped[str] = mapped_column(String(40), primary_key=True)
+    level: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    updated_by: Mapped[User | None] = relationship(foreign_keys=[updated_by_id])
+
+
+class SupportSend(Base):
+    """A reply sent to eBay (approved by a person, or by itself at Level 2), or one that failed:
+    the History, and the "one reply to a buyer in 2 hours" rule. Goes with its conversation, and
+    after 90 days at most (app/support/sending.py's privacy Holder)."""
+    __tablename__ = "support_sends"
+    __table_args__ = (Index("ix_support_sends_thread", "thread_id"), Index("ix_support_sends_at", "at"), {"schema": SCHEMA})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    thread_id: Mapped[int] = mapped_column(ForeignKey(f"{SCHEMA}.support_threads.id", ondelete="CASCADE"))
+    proposal_id: Mapped[int | None] = mapped_column(ForeignKey(f"{SCHEMA}.support_proposals.id", ondelete="SET NULL"))
+    case_type: Mapped[str | None] = mapped_column(String(40))
+    mode: Mapped[str] = mapped_column(String(10))  # approved or auto
+    outcome: Mapped[str] = mapped_column(String(10))  # sent or failed
+    body: Mapped[str | None] = mapped_column(Text)
+    edited: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    error: Mapped[str | None] = mapped_column(String(300))
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    thread: Mapped[SupportThread] = relationship(back_populates="sends")
+    user: Mapped[User | None] = relationship(foreign_keys=[user_id])

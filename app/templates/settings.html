@@ -63,6 +63,8 @@
 </section>
 {% endif %}
 
+{% if support_levels is defined %}{% include "support/_autonomy.html" %}{% endif %}
+
 {# Users moved to Access Management (account menu); old links to #users go there. #}
 <script>if (location.hash === "#users") location.replace("/access/users");</script>
 

@@ -68,6 +68,7 @@ MATRIX = {
     "hr.manage": {S, H}, "hr.documents": {S, H}, "hr.reveal_sensitive": {S, H}, "hr.letters": {S, H},
     "payroll.manage": {S, H}, "payroll.approve": {S, H}, "hr.delete": {S},
     "support.view": {S, A, M}, "support.claims": {S, A, M}, "support.review": {S, A, M},
+    "support.send": {S}, "support.autonomy": {S},  # the owner: sending replies, and the levels
     "access.view": {S, A, M, H, R}, "users.manage": {S, A}, "users.manage_super_admins": {S},
     "users.reset_passwords": {S},
     "settings.manage": {S}, "company.edit": {S}, "backups.view": {S},

@@ -14,10 +14,10 @@ from app.models import User
 from app.services import idempotency
 from app.services.sales import local_today
 from app.services import manual_sync
-from app.support import ai, channels, claim_mail, claims, privacy
+from app.support import ai, channels, claim_mail, claims, privacy, sending
 from app.support.ebay import cases, deletion, messages
-from app.support.models import (ACTIONS, CARRIERS, CASE_TYPES, DECISIONS, PLATFORMS, PRIORITIES, REASONS, STATUSES,
-                                THREAD_STATUSES, CarrierClaim, DeletionDay, SupportThread)
+from app.support.models import (ACTIONS, CARRIERS, CASE_TYPES, DECISIONS, LEVELS, PLATFORMS, PRIORITIES, REASONS,
+                                SEND_MODES, STATUSES, THREAD_STATUSES, CarrierClaim, DeletionDay, SupportThread)
 from app.templating import flash, templates
 
 router = APIRouter(prefix="/support", dependencies=[Depends(require("support.view"))])
@@ -213,6 +213,59 @@ def ebay_review(thread_id: int, request: Request, decision: str = Form(""), note
     return RedirectResponse(f"/support/ebay?tab={_tab_of(thread)}", status_code=303)
 
 
+@router.post("/ebay/threads/{thread_id}/send")
+def ebay_send(thread_id: int, request: Request, reply: str = Form(""), note: str = Form(""),
+              db: Session = Depends(get_db), user: User = Depends(require("support.send"))):
+    """Approve and send (Level 1): the reply as shown (edited or not) goes to the buyer on eBay."""
+    thread = _thread(db, thread_id)
+    back = f"/support/ebay?tab={_tab_of(thread)}&t={thread.id}"
+    try:
+        sending.send(db, thread, reply, user, note)
+    except sending.SendError as exc:
+        db.commit()  # a failed send is still recorded
+        flash(request, str(exc))
+        return RedirectResponse(back, status_code=303)
+    db.commit()
+    flash(request, "Sent on eBay.")
+    return RedirectResponse(back, status_code=303)
+
+
+@router.post("/autonomy")
+async def set_autonomy(request: Request, db: Session = Depends(get_db), user: User = Depends(require("support.autonomy"))):
+    """The owner's levels, one per case type (Settings → Support autonomy)."""
+    form = await request.form()
+    changed = 0
+    try:
+        for case_type in CASE_TYPES:
+            raw = str(form.get(f"level_{case_type}") or "")
+            if not raw.isdigit():
+                continue
+            if sending.level(db, case_type) != int(raw):
+                sending.set_level(db, case_type, int(raw), user)
+                changed += 1
+    except sending.SendError as exc:
+        db.rollback()
+        flash(request, str(exc))
+        return RedirectResponse("/settings#support-autonomy", status_code=303)
+    db.commit()
+    flash(request, f"Support autonomy saved ({changed} changed)." if changed else "No changes.")
+    return RedirectResponse("/settings#support-autonomy", status_code=303)
+
+
+def autonomy_context(db: Session) -> dict:
+    """Settings → Support autonomy: each case type's level and how its sent replies went."""
+    from sqlalchemy import func
+
+    from app.support.models import SupportSend
+
+    counts = {(t, edited): n for t, edited, n in db.execute(
+        select(SupportSend.case_type, SupportSend.edited, func.count(SupportSend.id))
+        .where(SupportSend.outcome == "sent").group_by(SupportSend.case_type, SupportSend.edited))}
+    return {"support_levels": sending.levels(db), "support_case_types": CASE_TYPES, "support_level_names": LEVELS,
+            "support_max_level": sending.max_level, "support_writes": sending.writes_allowed(),
+            "support_sent": {t: (counts.get((t, False), 0), counts.get((t, True), 0)) for t in CASE_TYPES}}
+
+
 def _tab_of(thread: SupportThread) -> str:
     return {"message": "messages", "notice": "notices"}.get(thread.source, "cases")
 
@@ -362,17 +415,31 @@ def channel_page(channel: str, request: Request, tab: str = "", t: int | None = 
         return templates.TemplateResponse(request, "support/coming_later.html", _context(section=found.key, channel=found))
     since = local_today() - timedelta(days=6)
     days = db.scalars(select(DeletionDay).where(DeletionDay.day >= since).order_by(DeletionDay.day.desc())).all()
+    inbox = _inbox(db, tab, t, show, q[:100], sort)
     return templates.TemplateResponse(request, "support/ebay.html", _context(
         section="ebay", channel=found, deletion_url=deletion.endpoint_url(),
         deletion_ready=deletion.verification_token() is not None, deletion_days=days,
         deletion_week={name: sum(getattr(d, name) or 0 for d in days) for name in ("received", "verified", "refused", "failed")},
-        retention_days=privacy.RETENTION_DAYS, inbox=_inbox(db, tab, t, show, q[:100], sort),
+        retention_days=privacy.RETENTION_DAYS, inbox=inbox,
         messages_missing=messages.permission_missing(db), messages_read=_last_check(db, "support_messages"),
         case_types=CASE_TYPES, actions=ACTIONS, thread_statuses=THREAD_STATUSES, decisions=DECISIONS, priorities=PRIORITIES, claim_statuses=STATUSES,
         ai_ready=ai.configured(), ai_model=ai.model(), ai_spent=ai.spent_this_month(db), ai_budget=ai.budget(),
         ai_calls=ai.calls_this_month(db), ai_refused=ai.key_refused(db), last_check=_last_check(db), check_busy=manual_sync.busy(db),
         check_schedule=cases.schedule(), sync_history=manual_sync.history(db, "support_ebay"),
-        order_url=lambda ref: channels.order_url("ebay", ref, None), tracking_url=channels.tracking_url))
+        order_url=lambda ref: channels.order_url("ebay", ref, None), tracking_url=channels.tracking_url,
+        **_send_context(db, inbox["selected"])))
+
+
+def _send_context(db: Session, thread: SupportThread | None) -> dict:
+    """Approve and send: whether this conversation's reply can go, and if not why."""
+    from app.support.ebay import cases as ebay_cases
+
+    p = thread.proposal if thread is not None else None
+    return {"send_refusal": sending.refusal(db, thread) if thread is not None else None,
+            "send_level": sending.level(db, p.case_type) if p else 0, "send_writes": sending.writes_allowed(),
+            "sendable": thread is not None and thread.source in sending.SENDABLE, "send_modes": SEND_MODES,
+            "level_names": LEVELS, "tracking_delivered": ebay_cases.delivered, "tracking_label": ebay_cases.status_label,
+            "sent_history": sending.history(db, 20)}
 
 
 def _last_check(db: Session, job: str = "support_ebay"):

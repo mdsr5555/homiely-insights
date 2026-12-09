@@ -1,0 +1,18 @@
+{# Settings → Support autonomy (included by settings.html for the owner: support.autonomy). Each case
+   type's level, changed only here; nothing in the app raises a level by itself. #}
+<section id="support-autonomy" class="mb-10 scroll-mt-20" data-support-autonomy>
+  <div class="flex items-center gap-1 mb-1"><h2 class="text-lg font-semibold">Support autonomy</h2>{% call info("About Support autonomy", align="left") %}How far the eBay assistant may go, for each kind of conversation. Level 0: it only suggests a reply; you copy it into eBay. Level 1: Approve and send on Support → eBay sends it to the buyer on eBay, after you read (and maybe edit) it. Level 2: it sends the reply by itself, only for "Not received, tracking shows delivered", and only when eBay's tracking says delivered, the assistant is sure, the buyer mentions nothing risky (legal action, a chargeback…), it's the conversation's first automatic reply and fewer than 10 went today; anything else waits for you. Only you change these; nothing moves up by itself. Before moving a type up, the bar is the last 25 replies of that type sent without changes. Escalated cases can't be answered by apps (eBay has no way): those always stay on eBay's case page.{% endcall %}</div>
+  <p class="text-sm text-slate-600 mb-3">{% if support_writes %}<span class="text-emerald-700 font-medium" data-writes-on>Sending is on for this server.</span>{% else %}<span class="text-amber-800 font-medium" data-writes-off>Sending is off on this server (SUPPORT_ALLOW_WRITES is false): levels are saved but nothing is sent.</span> Only production sends.{% endif %}</p>
+  <form method="post" action="/support/autonomy" class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100 text-sm">
+    {% for key, label in support_case_types.items() %}{% set row = support_levels[key] %}{% set sent = support_sent[key] %}
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2" data-autonomy="{{ key }}">
+      <span class="min-w-0 flex-1"><span class="block font-medium">{{ label }}</span>
+        <span class="block text-xs text-slate-500">{{ sent[0] }} sent as suggested · {{ sent[1] }} sent with changes{% if row and row.updated_by %} · set by {{ row.updated_by.name or row.updated_by.email }} {{ row.updated_at|localtime }}{% endif %}</span></span>
+      <select name="level_{{ key }}" class="h-9 rounded-lg border border-slate-300 bg-white px-2 text-base sm:text-sm" aria-label="Level for {{ label }}">
+        {% for value, name in support_level_names.items() if value <= support_max_level(key) %}<option value="{{ value }}" {{ 'selected' if (row.level if row else 0) == value }}>{{ name }}</option>{% endfor %}
+      </select>
+    </div>
+    {% endfor %}
+    <div class="px-4 py-3"><button class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2 hover:bg-emerald-700">Save Support autonomy</button></div>
+  </form>
+</section>

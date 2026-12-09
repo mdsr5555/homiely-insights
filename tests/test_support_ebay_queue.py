@@ -42,12 +42,17 @@ class FakeClaude:
 
 
 class FakeEbay:
-    def __init__(self, tracking="C00HHA0123456789"):
+    def __init__(self, tracking="C00HHA0123456789", status="IN_TRANSIT"):
         self.paths = []
         self.tracking = tracking
+        self.status = status
 
     def request(self, method, path, **kwargs):
         self.paths.append(path)
+        if path.startswith("/post-order/"):  # one inquiry or case: the parcel's status as eBay tracks it
+            history = "inquiryHistoryDetails" if "/inquiry/" in path else "caseHistoryDetails"
+            return SimpleNamespace(status_code=200, json=lambda: {history: {"shipmentTrackingDetails": {
+                "carrier": "Evri", "trackingNumber": self.tracking, "currentStatus": self.status}}})
         return SimpleNamespace(status_code=200, json=lambda: {"fulfillments": [
             {"fulfillmentId": "f1", "shipmentTrackingNumber": self.tracking, "shippedDate": "2026-12-01T10:00:00.000Z",
              "shippingCarrierCode": "OTHER"}]})
@@ -88,7 +93,10 @@ def test_open_cases_become_threads_with_tracking_and_a_suggestion(db, keyed, acc
     thread = db.scalar(select(SupportThread).where(SupportThread.source_ref == "INR-5001"))
     assert (thread.status, thread.sku, thread.title) == ("proposed", "BPB-15P-RO", "Pink storage box")
     assert (thread.tracking_number, thread.carrier, thread.shipped_on) == ("C00HHA0123456789", "evri", date(2026, 12, 1))
-    assert ebay.paths == ["/sell/fulfillment/v1/order/12-34567-89012/shipping_fulfillment"]
+    # The tracking once; then, at every check, each open inquiry's and case's status as eBay tracks it.
+    assert ebay.paths == ["/sell/fulfillment/v1/order/12-34567-89012/shipping_fulfillment", "/post-order/v2/inquiry/5001",
+                          "/post-order/v2/casemanagement/77"]
+    assert thread.tracking_status == "IN_TRANSIT" and result["tracking_status"] == 2
     assert thread.proposal.case_type == "inr_unknown" and thread.proposal.draft_reply.endswith("Homiely")
     # The playbook is the cached instructions; the case goes as data, and no buyer is named.
     asked = claude.asked[0]
@@ -282,13 +290,14 @@ def test_tracking_is_read_through_the_cases_own_account(db, keyed, account, monk
     monkeypatch.setattr(ebay, "Client", Client)
     add_case(db, account)
     result = cases.check(db, TODAY, ai_client=FakeClaude())
-    assert used == [account.id] and result["tracking"] == 1
+    assert set(used) == {account.id} and result["tracking"] == 1 and result["tracking_status"] == 1
     # A connection combined into another isn't used.
     thread = db.scalar(select(SupportThread))
     thread.tracking_number, thread.tracking_checked_at = None, None
     account.status = "replaced"
     db.commit()
-    assert cases.fetch_tracking(db) == 0 and used == [account.id]
+    before = len(used)
+    assert cases.fetch_tracking(db) == 0 and cases.fetch_status(db) == 0 and len(used) == before
 
 
 def test_the_inbox_lists_and_the_open_conversation(db, keyed, account, client, logged_in):

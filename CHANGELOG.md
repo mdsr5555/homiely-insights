@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Support → eBay: tracking status and sending replies.** The Tracking box has a **Tracking
+  status** (Delivered, In transit…) from eBay's own tracking of the parcel on each item not
+  received inquiry and case, read at every check (free, through the eBay connection; a message
+  about the same order shows it too), and **Payment status** (was "Status"). **Settings → Support
+  autonomy** (the owner only) sets each case type's level: 0 suggest only, 1 **Approve and send**
+  (sends the reply on the inquiry or in eBay Messages, edits with a reason), 2 sends by itself, for
+  "not received, tracking shows delivered" only and only when every safety check passes. Never
+  more than one reply to a buyer in 2 hours, at most 10 automatic replies a day, no refunds;
+  escalated cases stay on eBay's case page (eBay has no call to answer them). Sending works only
+  where `SUPPORT_ALLOW_WRITES=true` (production). Migration 0090.
 - **Amazon Profit & Loss is always excluding VAT:** the VAT switch is gone. VAT is neither profit
   nor cost (the VAT buyers pay is paid over, the VAT on Amazon's fees, UK ads and product imports
   is reclaimed), so every card, column, the Breakdown and the CSV / Excel exports are excluding VAT,

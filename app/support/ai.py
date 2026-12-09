@@ -1,6 +1,6 @@
 """Support's assistant: one call to Claude per new or changed case, returning a suggestion
-(case type, summary, draft reply, recommended action) that a person reviews. Level 0: nothing
-is ever sent anywhere from here.
+(case type, summary, draft reply, recommended action). Nothing is sent from here: a reply goes out
+only through app/support/sending.py (approved by a person, or by itself at the Level the owner set).
 
 - The playbook (app/support/playbook.md) is the instructions, cached between calls.
 - A hard monthly spend cap, in code: before every call the worst case of that call is added to
@@ -157,6 +157,16 @@ def _claim_facts(thread: SupportThread) -> dict:
                               "made_on": str(claim.submitted_on or ""), "carrier_answer_due": str(claim.carrier_due_on or "")}}
 
 
+def _tracking_status(thread: SupportThread, today: dt.date) -> str:
+    """eBay's tracking status for the parcel, in words for Claude."""
+    if not thread.tracking_status:
+        return ("not given by eBay: the owner checks the carrier's tracking link" if thread.source != "message" else
+                "not available for a message (eBay gives it only on an inquiry or case): the owner checks the tracking link")
+    when = thread.tracking_status_at
+    read = f", read {(today - when.date()).days} days ago" if when and (today - when.date()).days > 0 else ", read today"
+    return f"{thread.tracking_status} (eBay's tracking of the parcel{read})"
+
+
 def facts(thread: SupportThread, today: dt.date) -> dict:
     """What Claude is told about a case: references and facts, never the buyer."""
     days = lambda when: (today - (when.date() if isinstance(when, dt.datetime) else when)).days if when else None  # noqa: E731
@@ -172,7 +182,7 @@ def facts(thread: SupportThread, today: dt.date) -> dict:
             **({"order": thread.order_ref, "tracking_number": thread.tracking_number,
                 "carrier": CARRIER_NAMES.get(thread.carrier or "", "unknown (tell from the tracking number)"),
                 "shipped_days_ago": days(thread.shipped_on),
-                "tracking_scans": "not available to you: the owner checks the carrier's tracking link"}
+                "tracking_status": _tracking_status(thread, today)}
                if thread.tracking_number else
                {"order": thread.order_ref, "tracking": "not found on eBay for this order"} if thread.order_ref else
                {"order_and_tracking": "not found for this conversation: the owner looks them up if needed"}),
@@ -192,7 +202,7 @@ def facts(thread: SupportThread, today: dt.date) -> dict:
         "tracking_number": thread.tracking_number,
         "carrier": thread.carrier,
         "shipped_days_ago": days(thread.shipped_on),
-        "tracking_scans": "not available to you: the owner checks the tracking link",
+        "tracking_status": _tracking_status(thread, today),
         "buyer_messages": "not available yet",
         **_order_facts(thread),
         **_claim_facts(thread),

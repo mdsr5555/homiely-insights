@@ -1395,8 +1395,8 @@ docs/support-agent-spec.md.
 The **Support** menu has each channel's customer support, then **Carrier claims**; the page's
 heading is the one chosen (e.g. "eBay customer support"):
 
-- **eBay customer support** (Level 0: the assistant suggests, people decide; nothing is ever sent
-  to a buyer or to eBay from here). A full-width inbox in three panes, like a chat app.
+- **eBay customer support** (the assistant suggests, people decide; a reply goes to a buyer only
+  at the level the owner sets for its case type, see **Sending replies** below). A full-width inbox in three panes, like a chat app.
   **Left**: three tabs, one for each kind of conversation, each listing the **last 90 days**, with
   its count in a green circle: **Cases** (every eBay **item not received** inquiry and **case
   escalated to eBay**, from the eBay returns sync), **Customer messages** (your eBay messages
@@ -1425,7 +1425,11 @@ heading is the one chosen (e.g. "eBay customer support"):
   from app/support/playbook.md, a short summary, the next step; amber when a person must decide:
   low confidence, angry buyer, anything outside the playbook; its priority) and **Decide**, optional
   (each with an ⓘ): **Done**, **Suggestion is wrong** (with why: it's how the playbook improves). Then **Tracking**: the courier (told
-  from the tracking number), tracking number, the day it was sent, the listing, the order (linked to eBay) and its status, and
+  from the tracking number), tracking number, the day it was sent, the **tracking status** (e.g.
+  Delivered, In transit: eBay's own tracking of the parcel with the courier, on an item not
+  received inquiry or a case, read again at every check; a message conversation about the same
+  order shows it too, otherwise "Not available"), the listing, the order (linked to eBay) and its
+  **payment status**, and
   **Track on Evri / Royal Mail / Yodel** for the live scans, and our **carrier claim** for that
   parcel when there is one (same order or tracking number: its status and **See the claim**; else
   **Start a carrier claim**, a new claim filled in with the tracking number, carrier, order and
@@ -1437,8 +1441,8 @@ heading is the one chosen (e.g. "eBay customer support"):
   **Checks** (the
   history) and **Set-up and privacy**. A case that changes on eBay comes back; one closed on eBay
   leaves. On a phone: the list, then one conversation on its own with ← to go back.
-  **Messages** are read with eBay's Message API, read-only (the app has no call that sends,
-  archives or marks one read), through the connected seller's sign-in: it needs eBay's
+  **Messages** are read with eBay's Message API (nothing is archived or marked read; the only
+  call that sends is Approve and send / Level 2, see Sending replies), through the connected seller's sign-in: it needs eBay's
   `commerce.message` permission, granted by reconnecting eBay (Connected accounts → eBay; it says
   when it's missing). Only the last 90 days are read; a conversation is read again only when its
   latest message changed. A new buyer message gets a suggestion (the messages go to Claude marked
@@ -1451,6 +1455,25 @@ heading is the one chosen (e.g. "eBay customer support"):
   every 10 minutes). On production it also runs by itself when `SUPPORT_EBAY_SCHEDULED=true`,
   every 30 minutes from 07:00 to 21:00 (07:05, 07:35 … 20:35); dev only with the button. The schedule in
   force is written under the heading and in Connected accounts → Support AI.
+  **Sending replies** (v0.9.3). Each case type has a level, set only by the owner (super admins)
+  in **Settings → Support autonomy**; nothing raises one by itself:
+  - **Level 0** (every type to start): suggest only; copy the reply into eBay.
+  - **Level 1**: **Approve and send** under the reply sends it to the buyer on eBay (on the item not
+    received inquiry, or in eBay Messages). Edit it first if you like; a changed reply asks for one
+    line on why. Only super admins can send (Access Management can give `support.send` to others).
+  - **Level 2**, for **Not received, tracking shows delivered** only: the check sends the reply by
+    itself when eBay's tracking status (read in the last 2 hours) says delivered, the assistant is
+    highly confident and flags nothing, the reply has no placeholders, the order isn't refunded or
+    cancelled, the buyer mentions nothing risky (legal action, Trading Standards, a chargeback,
+    the police…), it's the conversation's first automatic reply and fewer than 10 went that day.
+    Anything else waits for a person.
+  Always: never more than one reply to the same buyer in 2 hours; no refunds (there's no refund
+  tool); **cases escalated to eBay** can't be answered by apps (eBay has no call for it), so they
+  stay copy-and-paste on eBay's case page. Every reply sent (or that eBay refused) shows in the
+  conversation (green, "Approved and sent" or "Sent by itself") with a team note, and is kept 90
+  days at most. Sending happens only where `SUPPORT_ALLOW_WRITES=true` in the server's `.env`:
+  production only. Dev and staging share production's eBay keyset, so they never send (the Approve
+  and send button says why).
   **Cost**: only new or changed cases go to Claude, one call each (at most 15 a check), with the
   playbook cached. `ANTHROPIC_API_KEY` (server only), `SUPPORT_AI_MODEL` (claude-opus-5-5 by
   default), `SUPPORT_AI_EFFORT` (medium) and `SUPPORT_AI_MONTHLY_BUDGET_USD` (20) are in `.env`.

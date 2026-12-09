@@ -23,6 +23,11 @@ def settings_page(request: Request, db: Session = Depends(get_db), user: User = 
         if can(user, "users.manage"):
             return RedirectResponse("/access/users", status_code=303)
         raise HTTPException(status_code=403, detail="Not allowed")
+    extra = {}
+    if can(user, "support.autonomy"):  # Support autonomy: the owner's levels (app/support, its own module)
+        from app.support.routes import autonomy_context
+
+        extra = autonomy_context(db)
     return templates.TemplateResponse(
         request,
         "settings.html",
@@ -30,6 +35,7 @@ def settings_page(request: Request, db: Session = Depends(get_db), user: User = 
             "logo": logo_url(),
             "company": get_profile(db),
             "company_fields": COMPANY_FIELDS,
+            **extra,
         },
     )
 
