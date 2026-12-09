@@ -104,6 +104,8 @@
     <header class="border-b border-slate-200 px-4 py-3">
       <div class="flex flex-wrap items-baseline gap-x-2">
         {% if t.source == 'message' %}<h2 class="font-semibold text-slate-900" data-buyer>{{ t.buyer or 'Buyer' }}</h2>
+        {% if t.buyer %}<button type="button" class="!min-h-0 self-center rounded border border-slate-300 px-1.5 py-0.5 text-[11px] text-slate-600 hover:bg-slate-50" data-copy-buyer
+          title="Copy the username, to find this conversation in eBay's search" onclick="navigator.clipboard && navigator.clipboard.writeText({{ t.buyer|tojson|forceescape }}).then(() => this.textContent = 'Copied ✓')">Copy username</button>{% endif %}
         {% elif t.source == 'notice' %}<h2 class="font-semibold text-slate-900">eBay</h2>
         {% else %}<h2 class="font-semibold text-slate-900">{{ 'Case escalated to eBay' if t.source == 'case' else 'Item not received' }}</h2>
         <span class="font-mono text-xs text-slate-500">{{ t.source_ref }}</span>{% endif %}
@@ -168,7 +170,8 @@
           {{ 'disabled' if not (p and p.draft_reply) }} title="Copies the text above, to paste into eBay"
           onclick="const i = document.getElementById('reply'); navigator.clipboard ? navigator.clipboard.writeText(i.value).then(() => this.textContent = 'Copied ✓') : (i.select(), document.execCommand('copy'), this.textContent = 'Copied ✓');">Copy suggested reply</button>
         {% if ou %}<a href="{{ ou }}" target="_blank" rel="noopener" class="rounded-lg border border-slate-300 px-4 h-9 text-sm inline-flex items-center hover:bg-slate-50" data-open-ebay>Open on eBay</a>
-        {% elif t.source == 'message' %}<a href="https://mesg.ebay.co.uk/mesgweb/ViewMessages/0" target="_blank" rel="noopener" class="rounded-lg border border-slate-300 px-4 h-9 text-sm inline-flex items-center hover:bg-slate-50" data-open-ebay>Open eBay messages</a>{% endif %}
+        {% elif t.source == 'message' %}<a href="https://www.ebay.co.uk/cnt/ViewMessage?group_type=CORE" target="_blank" rel="noopener" class="rounded-lg border border-slate-300 px-4 h-9 text-sm inline-flex items-center hover:bg-slate-50" data-open-ebay>Open eBay messages</a>
+        {% if t.buyer %}{% call info("Finding this conversation on eBay", "left") %}eBay's Messages page has no link to one conversation (its address stays the same), so it opens the inbox: a new message is usually at the top. If not, press the copy button next to the buyer's name at the top and paste it in eBay's "Search all member messages" box.{% endcall %}{% endif %}{% endif %}
         <span class="text-xs text-slate-500">Level 0: paste it {{ 'in eBay Messages' if t.source == 'message' else 'on the case in eBay' }}. Nothing is sent from here.</span>
       </div>
     </footer>

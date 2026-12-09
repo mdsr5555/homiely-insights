@@ -192,6 +192,8 @@ def test_the_inbox_shows_messages_like_a_chat_and_notices_without_a_reply_box(db
     assert "data-buyer" in opened and "jo_buyer" in opened and "Is it waterproof?" in opened
     assert 'data-message="them"' in opened and 'data-message="us"' in opened and "self-end bg-emerald-600" in opened
     assert "data-composer" in opened and "Open eBay messages" in opened
+    assert "https://www.ebay.co.uk/cnt/ViewMessage?group_type=CORE" in opened  # eBay's new Messages page
+    assert "data-copy-buyer" in opened and "writeText(&#34;jo_buyer&#34;)" in opened  # to find it in eBay's search
     assert 'data-photo' in opened and '<img src="https://i.ebayimg.com/p.jpg"' in opened  # the photo in the bubble
     notice = thread(db, "EBAY-e1")
     shown = client.get(f"/support/ebay?tab=notices&t={notice.id}").text
