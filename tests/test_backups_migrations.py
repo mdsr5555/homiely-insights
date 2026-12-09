@@ -189,3 +189,25 @@ def test_scripts_refuse_production_without_being_told(tmp_path):
         result = bash(command, env)
         # (The scripts log to a file and the screen, so messages can be on either output.)
         assert result.returncode != 0 and expected in result.stdout + result.stderr, command
+
+
+@needs_bash
+def test_a_database_release_needs_its_before_checks_first(tmp_path):
+    """deploy.sh prod refuses a release that changes the database until the runbook's "before"
+    checks are in its release folder (v0.9.2's were skipped once and had to be rebuilt)."""
+    folder = tmp_path / "release-v9.9.9"
+    folder.mkdir()
+    check = f"source scripts/lib.sh && before_checks_ready '{folder.as_posix()}'"
+    env = {"LOG_DIR": str(tmp_path), "BACKUP_ROOT": str(tmp_path)}
+    assert bash(check, env).returncode == 1  # nothing there
+    (folder / "prod-before.json").write_text('{"orders": []}')
+    assert bash(check, env).returncode == 1  # only half
+    (folder / "prod-tables-before.txt").write_text("")
+    assert bash(check, env).returncode == 1  # empty
+    (folder / "prod-tables-before.txt").write_text("public.orders 35 abc\n")
+    assert bash(check, env).returncode == 0
+    old = datetime.now().timestamp() - 4 * 3600
+    os.utime(folder / "prod-before.json", (old, old))
+    assert bash(check, env).returncode == 1  # from an earlier day: take them again
+    deploy = (ROOT / "scripts" / "deploy.sh").read_text(encoding="utf-8")
+    assert 'before_checks_ready "$BACKUP_ROOT/release-$REF"' in deploy and "--skip-before-checks" in deploy

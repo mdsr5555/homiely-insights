@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **Sync now is never stuck after a restart:** when the worker starts, every sync still marked
+  running (scheduled ones too, not only Sync now) was cut off by the restart, so it's marked
+  "Interrupted (the worker restarted)" at once. Before, a scheduled sync cut off by a deploy kept
+  the Sync now buttons grey for up to 3 hours.
+- **A refused Anthropic key stops the check:** at the first 401 or 403 from Anthropic, Support →
+  eBay asks for no more suggestions in that check (it used to try every waiting conversation),
+  and says in red under the heading and in Connected accounts → Support AI that the key was
+  refused and must be replaced. The next check tries once more, so a replaced key works by itself.
+  The carriers' claim emails stop the same way.
+- **The production deploy refuses a database release without its "before" checks** (the
+  snapshot and table fingerprints the runbook takes just before deploying, in
+  `/opt/backups/release-<tag>`, from the last 3 hours). `--skip-before-checks` to go ahead anyway.
+
 ## v0.9.2 (9 December 2026)
 
 - **eBay support: the search filters as you type** (Cases, Customer messages, eBay notifications),

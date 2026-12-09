@@ -2468,6 +2468,10 @@ Each release gets a version number like **v0.4.0**, recorded as a git **tag** an
    they're green.
 6. **Production deploy**: `/opt/homiely-insights/scripts/deploy.sh prod v0.4.0` (runbook,
    "Deploy an update"). Afterwards Connected accounts → Other → Backups shows the backup it took first.
+   A release that changes the database is refused until its "before" checks are in
+   `/opt/backups/release-<tag>` (`prod-before.json` and `prod-tables-before.txt`, made in the last 3
+   hours: the release runbook's step just before the deploy), because the data can only be compared
+   with what it was before the upgrade. `--skip-before-checks` goes ahead without them.
 
 If the production deploy fails, the script puts the previous version back by itself and
 prints the restore command, in case the database change needs undoing too (section 10).
