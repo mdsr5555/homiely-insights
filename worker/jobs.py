@@ -317,6 +317,10 @@ def _sync_listings() -> int:
 
 
 SALES_SYNC_DAYS = 3  # orders change after the fact (cancellations), so re-read 3 days
+# The first sales sync of each day re-reads 29 days instead: an order cancelled later than 3 days
+# after it was placed then drops out too, so the totals match Seller Central's Sales dashboard.
+# (29, as the range runs to tomorrow and the orders report allows 30 days at most.)
+SALES_RECHECK_DAYS = 29
 BACKFILL_YEARS = 5  # how far back backfill_sales tries by default
 BACKFILL_MAX_YEARS = 5
 EMPTY_CHUNKS_TO_STOP = 6  # six 30-day chunks in a row with no orders: history has run out
@@ -424,9 +428,17 @@ def _local_end(day: date) -> datetime:
     return min(_local_start(day), datetime.now(UTC) - timedelta(minutes=5))
 
 
+def _synced_sales_today(today: date) -> bool:
+    """Whether a sales sync has already succeeded since the start of the local day."""
+    with session_scope() as session:
+        return session.scalar(select(func.count()).select_from(SyncRun).where(
+            SyncRun.job == "sync_sales", SyncRun.status == "success", SyncRun.started_at >= _local_start(today).astimezone(UTC))) > 0
+
+
 def _sync_sales() -> int:
     today = _local_today()
-    first_day = today - timedelta(days=SALES_SYNC_DAYS)
+    days = SALES_SYNC_DAYS if _synced_sales_today(today) else SALES_RECHECK_DAYS
+    first_day = today - timedelta(days=days)
     # Each marketplace on its own (UK and France): one failing doesn't lose the other.
     total, failures = 0, []
     for m in get_settings().sales_marketplace_list:

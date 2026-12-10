@@ -12,6 +12,9 @@
   excluding VAT), the same sales as Seller Central's Sales dashboard, on the Advertising tab and in
   Profit & Loss. It was ÷ the revenue Amazon had posted so far, which lags the orders, so TACoS
   looked too high (for example 22.1% instead of about 15%). Each SKU's TACoS uses its own orders.
+- **Amazon sales: the first sales sync of each day re-reads the last 29 days** (the others still 3),
+  so an order cancelled more than 3 days after it was placed drops out too. Order and sales totals
+  now match Seller Central's Sales dashboard (November showed 881 order items against Amazon's 876).
 - **Advertising: Orders and Units are now "Ad orders" and "Ad units"**, with new **Total sales** and
   **Total orders** cards (ads and organic) and a Total orders column in every table.
 - **Amazon reports → Inventory Health is built.** From Amazon's daily inventory health and

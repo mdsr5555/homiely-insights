@@ -219,7 +219,7 @@ The worker runs these jobs by itself:
 |---|---|---|
 | **sync_listings** | Every day at 05:00, and when the worker starts | Your full list of Amazon listings for **UK and France** (every SKU, active or not, with its title; each kept under its own marketplace). Then it asks Amazon's catalogue which ASINs are "parents" (so they're hidden) and fetches each product's main image and barcode (GTIN / EAN / UPC). |
 | **sync_inventory** | Every 2 hours, and when the worker starts | Current FBA stock for every SKU: available, reserved, inbound, unfulfillable. |
-| **sync_sales** | Every 3 hours (00:00, 03:00 … 21:00) | Orders from the last 3 days for **UK and France** (each under its own marketplace), totalled into units sold per SKU per day. It re-reads 3 days because orders change after the fact (for example, cancellations). |
+| **sync_sales** | Every 3 hours (00:00, 03:00 … 21:00) | Orders from the last 3 days for **UK and France** (each under its own marketplace), totalled into units sold per SKU per day. It re-reads 3 days because orders change after the fact (for example, cancellations). The first sync of each day re-reads the last 29 days instead, so an order cancelled later on drops out too and the totals match Seller Central's Sales dashboard. |
 | **backfill_sales** | Only when you run it by hand, normally once | The last 365 days of orders, so the sales figures and forecasts have a full year of history. |
 | **sync_search_brand** | Every day at 05:30 | Brand Analytics' Search Query Performance and Search Catalog Performance reports, a week (Sunday to Saturday) at a time, for each stock marketplace (Reports → Amazon → Search & Brand). At most 4 missing weeks per account a run, newest first, until the last 13 weeks are in; a recent week that comes back empty is asked again. Needs the app's Brand Analytics role. |
 | **sync_inventory_health** | Every day at 06:10 | Amazon's Manage Inventory Health report and its stranded inventory report, for each stock marketplace (Reports → Amazon → Inventory Health). Each day's report is kept 90 days. |
@@ -2042,7 +2042,7 @@ running app isn't touched. GitHub also runs them on every push (section 8).
 | Stock (then checks FBA shipments with Amazon) | `docker compose exec worker python -m worker.jobs sync_inventory` |
 | Just the FBA shipment check | `docker compose exec worker python -m worker.jobs sync_inbound` |
 | Just the Amazon shipments panel (Overview) | `docker compose exec worker python -m worker.jobs sync_fba_shipments` |
-| Last 3 days of sales | `docker compose exec worker python -m worker.jobs sync_sales` |
+| Recent sales (29 days on the first run of the day, else 3) | `docker compose exec worker python -m worker.jobs sync_sales` |
 | Returns (UK and FR, last 45 days) | `docker compose exec worker python -m worker.jobs sync_returns` |
 | Inventory health (Amazon's report, today) | `docker compose exec worker python -m worker.jobs sync_inventory_health` |
 | Search (Brand Analytics, up to 4 missing weeks) | `docker compose exec worker python -m worker.jobs sync_search_brand` |
