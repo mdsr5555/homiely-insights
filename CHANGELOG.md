@@ -14,6 +14,12 @@
   looked too high (for example 22.1% instead of about 15%). Each SKU's TACoS uses its own orders.
 - **Advertising: Orders and Units are now "Ad orders" and "Ad units"**, with new **Total sales** and
   **Total orders** cards (ads and organic) and a Total orders column in every table.
+- **Amazon reports → Inventory Health is built.** From Amazon's daily inventory health and
+  stranded reports: stock value at Amazon, sell-through, weeks of cover, stock ageing towards and
+  past the 181-day aged-inventory surcharge, Amazon's storage and surcharge estimates, low stock
+  (the low-inventory-level fee), excess, stranded and unfulfillable stock; a "What to do now" list
+  (for example "send from the storage unit"), stock by age, storage charged by month, and a table
+  by SKU. New daily sync at 06:10, with Sync now on Connected accounts. Migration 0092.
 - **Amazon reports: Inventory Health, Lost & Damaged and Search & Brand use the whole screen width**, like Profit &
   Loss and Advertising.
 

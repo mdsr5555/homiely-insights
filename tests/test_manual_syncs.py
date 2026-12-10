@@ -50,7 +50,7 @@ def test_production_keeps_its_schedules(monkeypatch):
     monkeypatch.setattr(settings, "app_env", "prod")
     monkeypatch.setattr(settings, "sync_enabled", None)
     scheduler = FakeScheduler()
-    assert len(add_jobs(scheduler, settings, datetime.now(UTC))) == 9 and "sync_sales" in scheduler.ids
+    assert len(add_jobs(scheduler, settings, datetime.now(UTC))) == 10 and "sync_inventory_health" in scheduler.ids
     monkeypatch.setattr(settings, "ebay_sync_enabled", True)
     assert settings.ebay_syncs_scheduled
 

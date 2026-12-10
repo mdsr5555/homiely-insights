@@ -27,7 +27,7 @@ from app.models import (
     Sku,
     SyncRun,
 )
-from app.services import amazon, amazon_inbound, returns
+from app.services import amazon, amazon_inbound, inventory_health, returns
 from app.services.shipments import destination_marketplace
 
 log = logging.getLogger(__name__)
@@ -630,6 +630,33 @@ def backfill_returns(months: int = RETURNS_BACKFILL_MONTHS) -> bool:
     return _run_job("backfill_returns", lambda: _backfill_returns(months))
 
 
+def _sync_inventory_health() -> int:
+    """Amazon's Manage Inventory Health and stranded inventory reports, for each stock marketplace
+    (Reports → Amazon → Inventory Health). Each marketplace is saved on its own."""
+    total, failures = 0, []
+    for marketplace in get_settings().stock_marketplace_list:
+        try:
+            planning = inventory_health.parse_planning(
+                amazon.fetch_report(marketplace, inventory_health.PLANNING_REPORT), marketplace)
+            stranded = inventory_health.parse_stranded(
+                amazon.fetch_report(marketplace, inventory_health.STRANDED_REPORT, empty_if_cancelled=True))
+            with session_scope() as session:
+                total += inventory_health.store(session, marketplace, planning, stranded, _local_today(), datetime.now(UTC))
+            log.info("sync_inventory_health %s: %s SKUs, %s stranded", marketplace, len(planning), len(stranded))
+        except amazon.AmazonConfigError:
+            raise
+        except Exception as exc:
+            log.exception("sync_inventory_health %s failed", marketplace)
+            failures.append(f"{marketplace}: {type(exc).__name__}: {exc}")
+    if failures:
+        raise RuntimeError(f"{total} rows saved, but: " + " | ".join(failures))
+    return total
+
+
+def sync_inventory_health() -> bool:
+    return _run_job("sync_inventory_health", _sync_inventory_health)
+
+
 def sync_inventory() -> bool:
     return _run_job("sync_inventory", _sync_inventory)
 
@@ -820,6 +847,7 @@ JOBS: dict[str, Callable[[], bool]] = {
     "sync_fba_shipments": sync_fba_shipments,  # also runs after every sync_inventory
     "sync_amazon_shipments": sync_amazon_shipments,  # twice a day and at start-up: Shipments → Amazon shipments
     "sync_returns": sync_returns,  # daily: the last 45 days of returns (UK and FR)
+    "sync_inventory_health": sync_inventory_health,  # daily 06:10: Reports → Amazon → Inventory Health
     "backfill_returns": backfill_returns,  # by hand: the last 12 months of returns (about an hour)
     "shipment_notifications": shipment_notifications,  # daily and at start-up, every environment: the bell's shipment reminders
     "support_purge": support_purge,  # daily and at start-up, every environment: Support's buyer data kept 90 days at most

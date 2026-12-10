@@ -202,6 +202,8 @@ def amazon_tab(tab: str, request: Request, db: Session = Depends(get_db)):
     context = {"tabs": AMAZON_TABS, "tab": tab}
     if tab == "advertising":
         return advertising(request, db, context)
+    if tab == "inventory-health":
+        return inventory_health_tab(request, db, context)
     if tab != "profit-loss":
         return templates.TemplateResponse(request, "reports_amazon.html", context)
     filters, values, errors = read_filters(request)
@@ -293,6 +295,18 @@ def advertising(request: Request, db: Session, context: dict):
         "v": values, "errors": errors, "periods": pnl.PERIODS, "accounts": pnl.ACCOUNTS, "currency_symbol": pnl.SYMBOLS.get(
             summary.currency if summary else filters.currency, "£"),
     })
+    return templates.TemplateResponse(request, "reports_amazon.html", context)
+
+
+def inventory_health_tab(request: Request, db: Session, context: dict):
+    """Amazon reports → Inventory Health: the stock at Amazon, what it costs and what to do about it
+    (app/services/inventory_health.py), for one account (UK or FR), from the latest daily report."""
+    from app.services import inventory_health
+    marketplace = request.query_params.get("marketplace")
+    marketplace = marketplace if marketplace in pnl.ACCOUNTS else "UK"
+    context.update({"health": inventory_health.page_data(db, marketplace, local_today()), "accounts": pnl.ACCOUNTS,
+                    "v": {"marketplace": marketplace}, "health_currency": pnl.SYMBOLS.get(pnl.ACCOUNT_CURRENCY.get(marketplace, "GBP"), "£"),
+                    "storage_categories": inventory_health.STORAGE_CATEGORIES})
     return templates.TemplateResponse(request, "reports_amazon.html", context)
 
 

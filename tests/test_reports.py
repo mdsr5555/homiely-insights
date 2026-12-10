@@ -418,11 +418,13 @@ def test_navigation_order_and_reports_menu(logged_in, as_manager):
 
 
 def test_tabs_each_have_a_url_and_coming_soon(logged_in):
-    for slug in ("sales-traffic", "inventory-health", "lost-damaged", "search-brand", "returns-quality", "listing-health"):
+    for slug in ("sales-traffic", "lost-damaged", "search-brand", "returns-quality", "listing-health"):
         page = logged_in.get(f"/reports/amazon/{slug}")
         assert page.status_code == 200 and "data-coming-soon" in page.text and 'aria-current=page' in page.text
     advertising = logged_in.get("/reports/amazon/advertising").text  # built: the Amazon Ads connection (tests/test_amazon_ads.py)
     assert "data-ads-connection" in advertising and "data-coming-soon" not in advertising
+    health = logged_in.get("/reports/amazon/inventory-health").text  # built (tests/test_inventory_health.py)
+    assert "data-health-filters" in health and "data-coming-soon" not in health
     assert logged_in.get("/reports/amazon/nope").status_code == 404
     assert "Coming soon" in logged_in.get("/reports/ebay/overview").text and "Coming soon" in logged_in.get("/reports/tiktok").text
     assert logged_in.get("/reports/ebay", follow_redirects=False).headers["location"] == "/reports/ebay/monthly"

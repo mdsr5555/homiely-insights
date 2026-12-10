@@ -20,7 +20,7 @@ from app.ebay_models import EbaySyncRun
 from app.models import ManualSync, SyncRun, User
 
 AMAZON_JOBS = {"sync_inventory": "Amazon inventory", "sync_sales": "Amazon sales", "sync_listings": "Amazon listings",
-               "sync_returns": "Amazon returns", "sync_finances": "Amazon finances",
+               "sync_returns": "Amazon returns", "sync_inventory_health": "Amazon inventory health", "sync_finances": "Amazon finances",
                "sync_settlements": "Amazon settlements (payouts)", "sync_amazon_shipments": "Amazon shipments (FBA inbound)",
                "sync_amazon_ads": "Amazon Ads reports"}
 # Support's Check now (app/support/ebay/cases.py): reads eBay's cases and asks Claude, so it's
