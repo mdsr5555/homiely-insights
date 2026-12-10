@@ -1739,8 +1739,8 @@ always right; a hidden button is also refused by the server if someone tries it 
 |---|---|
 | **Read-only** | Sees Overview, Stock, Orders, Shipments and Suppliers (and SKU, order and shipment pages). Can't change anything anywhere; no Returns, Products, Reports, HR, Templates, Tags or Settings. The server refuses any change from a Read-only account. They can't be assigned orders. |
 | **HR** | HR Management only, in full: employees, documents, revealing sensitive values, payroll and its approval, letters. No inventory, orders, reports or settings. They start on HR Management after logging in. |
-| **Inventory manager** | Overview, Stock, Orders and Shipments: the whole order and shipment process (create, edit, Move to production and Submit, Mark ready, receive, complete), except changing prices or payments after submission, cancelling, deleting or moving a status backwards. Adds and edits suppliers and tags (no deleting). No Returns, Products, Reports, HR, Templates or Settings. |
-| **Admin** | Everything an inventory manager does, plus Returns, Products, Reports (Profit & Loss and Product costs), changing prices and payments after submission, cancelling orders and shipments, Change status (forwards), deactivating suppliers, HR Management **read-only** (sensitive values stay masked, no Reveal, no documents or payslip PDFs), viewing Templates, and managing users who aren't super admins. No Settings. |
+| **Inventory manager** | Overview, Stock, Orders and Shipments: the whole order and shipment process (create, edit, Move to production and Submit, Mark ready, receive, complete), except changing prices or payments after submission, cancelling, deleting or moving a status backwards. Adds and edits suppliers and tags (no deleting). Sees the Amazon Inventory Health report; no other reports, and no Returns, Products, HR, Templates or Settings. |
+| **Admin** | Everything an inventory manager does, plus Returns, Products, every Amazon report (and Product costs), changing prices and payments after submission, cancelling orders and shipments, Change status (forwards), deactivating suppliers, HR Management **read-only** (sensitive values stay masked, no Reveal, no documents or payslip PDFs), viewing Templates, and managing users who aren't super admins. No Settings. |
 | **Super admin** | Everything: Settings, Company profile, Backups, deleting orders, shipments, suppliers, tags and leavers, moving statuses backwards, editing Templates, password resets, and managing super admins. |
 
 The full list (the same as Access Management → Roles & permissions):
@@ -1781,7 +1781,14 @@ The full list (the same as Access Management → Roles & permissions):
 | **Returns** | | | | | |
 | See Returns | – | – | – | ✓ | ✓ |
 | **Reports** | | | | | |
-| See Reports: Amazon Profit & Loss and Product costs, and export them | – | – | – | ✓ | ✓ |
+| See Reports → Amazon reports → Profit & Loss and Product costs, and export them | – | – | – | ✓ | ✓ |
+| See Reports → Amazon reports → Sales & Traffic | – | – | – | ✓ | ✓ |
+| See Reports → Amazon reports → Inventory Health | – | – | ✓ | ✓ | ✓ |
+| See Reports → Amazon reports → Lost & Damaged | – | – | – | ✓ | ✓ |
+| See Reports → Amazon reports → Advertising | – | – | – | ✓ | ✓ |
+| See Reports → Amazon reports → Search & Brand | – | – | – | ✓ | ✓ |
+| See Reports → Amazon reports → Returns & Quality | – | – | – | ✓ | ✓ |
+| See Reports → Amazon reports → Listing Health | – | – | – | ✓ | ✓ |
 | Edit, import and bulk-update product costs | – | – | – | ✓ | ✓ |
 | Enter the monthly storage costs counted in Profit & Loss | – | – | – | ✓ | ✓ |
 | **Suppliers & Tags** | | | | | |

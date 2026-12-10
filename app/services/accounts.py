@@ -56,6 +56,21 @@ def can(user: "User | Viewer | None", permission: str) -> bool:
     return user is not None and role_can(user.role, permission)
 
 
+def amazon_report_tabs(user: "User | Viewer | None") -> list[str]:
+    """The Amazon report tabs this user may open, in tab order."""
+    from app.services.permissions import AMAZON_REPORT_PERMISSIONS
+    return [tab for tab, permission in AMAZON_REPORT_PERMISSIONS.items() if can(user, permission)]
+
+
+def reports_start(user: "User | Viewer | None") -> str | None:
+    """Where Reports opens for this user: the first Amazon report they may see, else eBay reports;
+    None when they may see no report (Reports isn't in their menu)."""
+    tabs = amazon_report_tabs(user)
+    if tabs:
+        return f"/reports/amazon/{tabs[0]}"
+    return "/reports/ebay" if can(user, "reports.ebay.view") else None
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 

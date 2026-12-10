@@ -18,7 +18,8 @@ PUBLIC = {"/login", "/logout", "/forgot-password", "/set-password", "/logo", "/h
 # Any logged-in user: Help and their own notifications; "/" sends roles without Overview to their
 # own start page, and /settings sends admins on to Access Management (both tested below).
 ANY_USER = {"/help", "/notifications", "/", "/settings",
-            "/product-images/{name}"}  # uploaded product pictures: shown on every page the product is on
+            "/product-images/{name}",  # uploaded product pictures: shown on every page the product is on
+            "/reports", "/reports/amazon"}  # on to the first report the user may see (403 if none; tested below)
 # Checked inside a page or action rather than on a whole route (each tested below or in
 # test_orders / test_roles / test_accounts).
 IN_PAGE = {"orders.edit_prices_after_submit", "orders.status_backward", "orders.status_override",
@@ -166,3 +167,22 @@ def test_read_only_and_hr_cant_be_assigned_orders(clients, db):
 
     names = {u.role for u in _assignable_users(db)}
     assert names == {"inventory_manager", "admin", "super_admin"}
+
+
+def test_each_amazon_report_has_its_own_permission(clients, db):
+    """An inventory manager sees Inventory Health only (the default); a role given just Advertising
+    sees just that; Reports opens on the first report the role may see, and is refused with none."""
+    from app.services import permissions
+    manager, read_only = clients["inventory_manager"], clients["read_only"]
+    assert manager.get("/reports", follow_redirects=False).headers["location"] == "/reports/amazon/inventory-health"
+    assert manager.get("/reports/amazon", follow_redirects=False).headers["location"] == "/reports/amazon/inventory-health"
+    page = manager.get("/reports/amazon/inventory-health").text
+    assert 'href="/reports/amazon/inventory-health"' in page and 'href="/reports/amazon/profit-loss"' not in page
+    assert manager.get("/reports/amazon/advertising").status_code == 403
+    assert manager.get("/reports/amazon/profit-loss").status_code == 403
+    assert manager.get("/reports/ebay").status_code == 403
+    assert read_only.get("/reports", follow_redirects=False).status_code == 403
+    assert "data-reports-menu" not in read_only.get("/stock").text and "data-reports-menu" in manager.get("/stock").text
+    # Admins see every tab.
+    page = clients["admin"].get("/reports/amazon/profit-loss").text
+    assert all(f'href="/reports/amazon/{tab}"' in page for tab in permissions.AMAZON_REPORT_PERMISSIONS)

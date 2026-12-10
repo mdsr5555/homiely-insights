@@ -1,6 +1,10 @@
 {# The Reports item in the main menu: a dropdown (Amazon, eBay, TikTok Shop reports). In the
    compact phone menu (`compact`) its three links are listed under a small heading. #}
-{% set report_links = [('/reports/amazon/profit-loss', 'Amazon reports'), ('/reports/ebay', 'eBay reports'), ('/reports/tiktok', 'TikTok Shop reports')] %}
+{# Only the reports this user may see (each Amazon report tab has its own permission). #}
+{% set amazon_tabs_allowed = amazon_report_tabs(me) %}
+{% set report_links = ([('/reports/amazon/' ~ amazon_tabs_allowed[0], 'Amazon reports')] if amazon_tabs_allowed else [])
+     + ([('/reports/ebay', 'eBay reports')] if can(me, 'reports.ebay.view') else [])
+     + ([('/reports/tiktok', 'TikTok Shop reports')] if can(me, 'reports.pl.view') else []) %}
 {% if compact %}
 <p class="px-2.5 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Reports</p>
 {% for href, text in report_links %}

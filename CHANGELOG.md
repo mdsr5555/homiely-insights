@@ -12,6 +12,11 @@
   excluding VAT), the same sales as Seller Central's Sales dashboard, on the Advertising tab and in
   Profit & Loss. It was ÷ the revenue Amazon had posted so far, which lags the orders, so TACoS
   looked too high (for example 22.1% instead of about 15%). Each SKU's TACoS uses its own orders.
+- **Roles & permissions: each Amazon report has its own permission** (Profit & Loss with Product
+  costs, Sales & Traffic, Inventory Health, Lost & Damaged, Advertising, Search & Brand, Returns &
+  Quality, Listing Health), so a role can be given just the reports it needs. Admins have them all
+  by default; inventory managers now have Inventory Health. Reports and its tabs show only the
+  reports someone may see. eBay reports keep their own permission.
 - **Amazon sales: the first sales sync of each day re-reads the last 29 days** (the others still 3),
   so an order cancelled more than 3 days after it was placed drops out too. Order and sales totals
   now match Seller Central's Sales dashboard (November showed 881 order items against Amazon's 876).

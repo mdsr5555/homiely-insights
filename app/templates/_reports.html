@@ -20,7 +20,8 @@
 {% macro amazon_tabs(tabs, current) -%}
 <nav aria-label="Amazon reports" class="-mx-4 px-4 sm:mx-0 sm:px-0 overflow-x-auto mb-5 border-b border-slate-200" data-report-tabs>
   <div class="flex gap-1 min-w-max text-sm">
-    {% for slug, (name, _) in tabs.items() %}
+    {% set allowed = amazon_report_tabs(me) %}
+    {% for slug, (name, _) in tabs.items() if slug in allowed %}
     <a href="/reports/amazon/{{ slug }}" {{ 'aria-current=page' if slug == current }}
        class="px-3 py-2.5 border-b-2 whitespace-nowrap {{ 'border-emerald-600 text-emerald-800 font-medium' if slug == current else 'border-transparent text-slate-600 hover:text-slate-900' }}">{{ name }}</a>
     {% endfor %}

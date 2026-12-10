@@ -414,7 +414,10 @@ def test_navigation_order_and_reports_menu(logged_in, as_manager):
     assert order == sorted(order)
     for link in ("/reports/amazon/profit-loss", "/reports/ebay", "/reports/tiktok"):
         assert f'href="{link}"' in nav
-    assert "Reports" not in as_manager.get("/stock").text.split('aria-label="Main"')[1].split("</nav>")[0]
+    # Inventory managers: Reports with Amazon reports opening on Inventory Health, their one report.
+    manager_nav = as_manager.get("/stock").text.split('aria-label="Main"')[1].split("</nav>")[0]
+    assert 'href="/reports/amazon/inventory-health"' in manager_nav
+    assert 'href="/reports/ebay"' not in manager_nav and 'href="/reports/tiktok"' not in manager_nav
 
 
 def test_tabs_each_have_a_url_and_coming_soon(logged_in):

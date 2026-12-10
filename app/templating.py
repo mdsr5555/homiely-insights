@@ -13,7 +13,7 @@ from fastapi.templating import Jinja2Templates
 from app.services.dates import DEFAULT_DELIVERY_DAYS
 from app.config import get_settings
 from app.models import CHANNEL_LABELS, CURRENCY_SYMBOLS, UNITS_SOLD_ROWS
-from app.services.accounts import can
+from app.services.accounts import amazon_report_tabs, can, reports_start
 from app.services.forecast import PERIODS
 from app.services.logo import logo_url
 from app.services.orders import plain_number
@@ -37,6 +37,8 @@ def _context(request: Request) -> dict[str, Any]:
         "me": getattr(request.state, "user", None),
         "unread": getattr(request.state, "unread", 0),
         "can": can,
+        "amazon_report_tabs": amazon_report_tabs,
+        "reports_start": reports_start,
         # Stock status thresholds, for the explanations on Stock / SKU pages.
         "lead_time_days": get_settings().lead_time_days,
         "target_cover_days": get_settings().target_cover_days,

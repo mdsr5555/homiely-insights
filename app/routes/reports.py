@@ -1,5 +1,5 @@
-"""Reports (main menu): Amazon reports (Profit & Loss now; seven more coming), eBay and TikTok
-Shop reports (coming soon), and Product costs. Super admins and admins only."""
+"""Reports (main menu): Amazon reports (eight tabs), eBay and TikTok Shop reports, and Product
+costs. Each Amazon report tab has its own permission (Access Management → Roles & permissions)."""
 import csv
 import io
 from dataclasses import replace
@@ -12,16 +12,21 @@ from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth import require
+from app.auth import current_user, require
 from app.config import get_settings
 from app.db import get_db
 from app.amazon_finance_models import AmazonSettlement
 from app.models import CompanyProfile, ProductVariant, StorageCost, User
 from app.services import dates, pnl, product_costs
+from app.services.accounts import amazon_report_tabs, reports_start
+from app.services.permissions import AMAZON_REPORT_PERMISSIONS
 from app.services.sales import local_today
 from app.templating import flash, templates
 
-router = APIRouter(prefix="/reports", dependencies=[Depends(require("reports.pl.view"))])
+# Each page checks its own permission: every Amazon report tab has one (permissions.AMAZON_REPORT_PERMISSIONS),
+# Profit & Loss's pages and Product costs reports.pl.view, eBay reports reports.ebay.view.
+router = APIRouter(prefix="/reports")
+PL = [Depends(require("reports.pl.view"))]
 
 AMAZON_TABS = {
     "profit-loss": ("Profit & Loss", "Revenue, Amazon fees, refunds, ads, product costs and net profit, by SKU."),
@@ -41,13 +46,21 @@ EXPORT_COLUMNS = [("label", "SKU"), ("name", "Product"), ("units", "Units"), ("r
 
 
 @router.get("")
-def reports_home():
-    return RedirectResponse("/reports/amazon/profit-loss", status_code=303)
+def reports_home(user: User = Depends(current_user)):
+    """The first report this user may see."""
+    start = reports_start(user)
+    if start is None:
+        raise HTTPException(status_code=403, detail="Not allowed")
+    return RedirectResponse(start, status_code=303)
 
 
 @router.get("/amazon")
-def amazon_home():
-    return RedirectResponse("/reports/amazon/profit-loss", status_code=303)
+def amazon_home(user: User = Depends(current_user)):
+    """The first Amazon report tab this user may see."""
+    tabs = amazon_report_tabs(user)
+    if not tabs:
+        raise HTTPException(status_code=403, detail="Not allowed")
+    return RedirectResponse(f"/reports/amazon/{tabs[0]}", status_code=303)
 
 
 def read_filters(request: Request) -> tuple[pnl.Filters, dict, list[str]]:
@@ -195,10 +208,8 @@ def cost_prices(db: Session, variant_ids: set[int], marketplace: str) -> dict[in
     return found
 
 
-@router.get("/amazon/{tab}")
-def amazon_tab(tab: str, request: Request, db: Session = Depends(get_db)):
-    if tab not in AMAZON_TABS:
-        raise HTTPException(status_code=404)
+def amazon_tab(tab: str, request: Request, db: Session):
+    """One Amazon report tab (its route, with its permission, is added below the functions)."""
     context = {"tabs": AMAZON_TABS, "tab": tab}
     if tab == "advertising":
         return advertising(request, db, context)
@@ -330,7 +341,7 @@ def search_brand_tab(request: Request, db: Session, context: dict):
     return templates.TemplateResponse(request, "reports_amazon.html", context)
 
 
-@router.get("/amazon/profit-loss/charts.json")
+@router.get("/amazon/profit-loss/charts.json", dependencies=PL)
 def pnl_charts(request: Request, db: Session = Depends(get_db)):
     """The charts, both VAT modes, loaded after the page (from the same cached reports)."""
     from fastapi.responses import JSONResponse
@@ -339,7 +350,7 @@ def pnl_charts(request: Request, db: Session = Depends(get_db)):
     return JSONResponse({m: chart_data(both[m]) for m in ("incl", "excl")} | {"symbol": filters.symbol})
 
 
-@router.post("/amazon/profit-loss/cost")
+@router.post("/amazon/profit-loss/cost", dependencies=PL)
 def pnl_cost(request: Request, variant_id: int = Form(...), start: str = Form(""), vat: str = Form("incl"), entry: str = Form(""),
              value: str = Form(""), db: Session = Depends(get_db), user: User = Depends(require("product_costs.edit"))):
     """The cost pop-up: a product's cost from the report's first day (Reports → Product costs),
@@ -381,7 +392,7 @@ def storage_months(db: Session, start: date, end: date) -> list[tuple[date, Stor
     return [(m, saved.get(m)) for m in months]
 
 
-@router.post("/storage-costs")
+@router.post("/storage-costs", dependencies=PL)
 async def save_storage_costs(request: Request, db: Session = Depends(get_db), user: User = Depends(require("storage_costs.edit"))):
     """Storage costs entered by hand, one GBP amount per month (blank or 0 removes it)."""
     form = await request.form()
@@ -422,7 +433,7 @@ async def save_storage_costs(request: Request, db: Session = Depends(get_db), us
     return RedirectResponse(back if back.startswith("/reports/") else "/reports/amazon/profit-loss", status_code=303)
 
 
-@router.get("/amazon/profit-loss/sku/{key}")
+@router.get("/amazon/profit-loss/sku/{key}", dependencies=PL)
 def sku_detail(key: str, request: Request, db: Session = Depends(get_db)):
     filters, values, errors = read_filters(request)
     report = pnl.build(db, filters)
@@ -457,7 +468,7 @@ def export_rows(report: pnl.Report) -> list[list]:
     return rows
 
 
-@router.get("/amazon/profit-loss/export.{kind}")
+@router.get("/amazon/profit-loss/export.{kind}", dependencies=PL)
 def export(kind: str, request: Request, db: Session = Depends(get_db)):
     if kind not in ("csv", "xlsx"):
         raise HTTPException(status_code=404)
@@ -504,7 +515,7 @@ def export(kind: str, request: Request, db: Session = Depends(get_db)):
 # ---------------------------------------------------------------- product costs
 
 
-@router.get("/product-costs")
+@router.get("/product-costs", dependencies=PL)
 def costs_page(request: Request, q: str = "", db: Session = Depends(get_db)):
     variants = list(db.scalars(select(ProductVariant).where(ProductVariant.status != "archived").order_by(ProductVariant.master_sku)))
     if q:
@@ -520,7 +531,7 @@ def costs_page(request: Request, q: str = "", db: Session = Depends(get_db)):
     })
 
 
-@router.post("/product-costs")
+@router.post("/product-costs", dependencies=PL)
 def save_cost(request: Request, variant_id: int = Form(...), unit_cost: str = Form(""), effective_from: str = Form(""),
               notes: str = Form(""), db: Session = Depends(get_db), user: User = Depends(require("product_costs.edit"))):
     variant = db.get(ProductVariant, variant_id)
@@ -538,7 +549,7 @@ def save_cost(request: Request, variant_id: int = Form(...), unit_cost: str = Fo
     return RedirectResponse(f"/reports/product-costs#cost-{variant.id}", status_code=303)
 
 
-@router.post("/product-costs/bulk")
+@router.post("/product-costs/bulk", dependencies=PL)
 async def bulk_costs(request: Request, db: Session = Depends(get_db), user: User = Depends(require("product_costs.edit"))):
     """One effective date for every cost typed in the table (blank boxes are left alone)."""
     form = await request.form()
@@ -566,13 +577,13 @@ async def bulk_costs(request: Request, db: Session = Depends(get_db), user: User
     return RedirectResponse("/reports/product-costs", status_code=303)
 
 
-@router.get("/product-costs/export.csv")
+@router.get("/product-costs/export.csv", dependencies=PL)
 def export_costs(db: Session = Depends(get_db)):
     return Response(product_costs.export_csv(db), media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="Product costs {date.today().isoformat()}.csv"'})
 
 
-@router.post("/product-costs/import")
+@router.post("/product-costs/import", dependencies=PL)
 def import_costs(request: Request, document: UploadFile = File(...), db: Session = Depends(get_db),
                  user: User = Depends(require("product_costs.edit"))):
     try:
@@ -958,8 +969,21 @@ async def ebay_read_ads(request: Request, db: Session = Depends(get_db), user: U
 
 
 # Last: "/{channel}" would otherwise catch /reports/product-costs.
-@router.get("/{channel}")
+@router.get("/{channel}", dependencies=PL)
 def channel_reports(channel: str, request: Request):
     if channel not in CHANNELS:
         raise HTTPException(status_code=404)
     return templates.TemplateResponse(request, "reports_coming_soon.html", {"title": CHANNELS[channel], "channel": channel})
+
+
+def _amazon_tab_page(tab: str):
+    def page(request: Request, db: Session = Depends(get_db)):
+        return amazon_tab(tab, request, db)
+    page.__name__ = f"amazon_{tab.replace('-', '_')}"
+    return page
+
+
+# One route per Amazon report tab, each needing its own permission (Access Management → Roles & permissions).
+for _tab, _permission in AMAZON_REPORT_PERMISSIONS.items():
+    router.add_api_route(f"/amazon/{_tab}", _amazon_tab_page(_tab), methods=["GET"], dependencies=[Depends(require(_permission))])
+assert set(AMAZON_REPORT_PERMISSIONS) == set(AMAZON_TABS)
