@@ -3,8 +3,8 @@
 {% from "_macros.html" import thumb, info %}
 {% from "_dates.html" import date_input %}
 {% block title %}Amazon reports · {{ tabs[tab][0] }} · Homiely Insights{% endblock %}
-{# Profit & Loss and Advertising are wide worksheets: they use the whole screen width. #}
-{% block main_width %}{{ 'max-w-none' if tab in ('profit-loss', 'advertising') else 'max-w-5xl' }}{% endblock %}
+{# Profit & Loss, Advertising, Lost & Damaged and Search & Brand are wide worksheets: they use the whole screen width. #}
+{% block main_width %}{{ 'max-w-none' if tab in ('profit-loss', 'advertising', 'lost-damaged', 'search-brand') else 'max-w-5xl' }}{% endblock %}
 {% block content %}
 <div class="flex items-center justify-between gap-2 mb-4">
   <h1 class="text-2xl font-semibold">Amazon reports</h1>

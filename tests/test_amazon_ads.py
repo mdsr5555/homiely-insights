@@ -498,3 +498,9 @@ def test_production_never_refills_beyond_its_first_sync(db, ads_keys, monkeypatc
     db.commit()
     assert (date(2026, 9, 18), date(2026, 10, 1)) in reports_asked(db, "SP")  # just the last 14 days
     assert len(reports_asked(db, "SP")) == 3 + 1  # the first sync's 3 parts, then one 14-day report: no refill
+
+
+def test_lost_damaged_and_search_brand_use_the_whole_screen_width(logged_in):
+    for tab in ("lost-damaged", "search-brand"):
+        assert "max-w-none" in logged_in.get(f"/reports/amazon/{tab}").text
+    assert "max-w-none" not in logged_in.get("/reports/amazon/listing-health").text
