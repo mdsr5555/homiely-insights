@@ -133,7 +133,7 @@ class Row:
     estimated_units: int = 0
     estimated_revenue: Decimal = ZERO
     # Every order placed in the period (ads and organic), by the day it was placed, as Seller
-    # Central's Sales dashboard counts them (Sales & Traffic): TACoS is measured against these, the
+    # Central's Sales dashboard counts them (the all-orders report): TACoS is measured against these, the
     # same way Amazon dates the ad sales. Revenue above is what Amazon has posted (paid out) so far.
     ordered_sales: Decimal = ZERO
     ordered_orders: int = 0
@@ -296,7 +296,7 @@ def _vat_factors(db: Session, filters: Filters) -> dict[str | None, Decimal]:
 
 def ordered(db: Session, filters: Filters, mode: str = "excl") -> dict[int, tuple[Decimal, int]]:
     """Every order placed in the period, per SKU id: (sales, order items), in the account's
-    currency, excluding VAT unless `mode` is "incl". From the orders report (Sales & Traffic), the
+    currency, excluding VAT unless `mode` is "incl". From the all-orders report (by order date), the
     figures of Seller Central's Sales dashboard ("Ordered product sales", "Total order items"),
     dated by the day the order was placed like Amazon's ad sales."""
     vat = _vat_factors(db, replace(filters, vat=mode))

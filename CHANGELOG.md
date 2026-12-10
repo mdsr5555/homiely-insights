@@ -14,7 +14,7 @@
   looked too high (for example 22.1% instead of about 15%). Each SKU's TACoS uses its own orders.
 - **Advertising: Orders and Units are now "Ad orders" and "Ad units"**, with new **Total sales** and
   **Total orders** cards (ads and organic) and a Total orders column in every table.
-- **Amazon reports: Lost & Damaged and Search & Brand use the whole screen width**, like Profit &
+- **Amazon reports: Inventory Health, Lost & Damaged and Search & Brand use the whole screen width**, like Profit &
   Loss and Advertising.
 
 ## v0.9.3 (9 December 2026)
