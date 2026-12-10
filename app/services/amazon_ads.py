@@ -518,7 +518,8 @@ class Metrics:
     sales: Decimal = ZERO
     orders: int = 0
     units: int = 0
-    revenue: Decimal | None = None  # every sale it's measured against for TACoS (Profit & Loss), set by the page
+    revenue: Decimal | None = None  # total sales (every order placed, ads and organic) for TACoS, set by the page
+    total_orders: int | None = None  # every order placed (ads and organic), set by the page
 
     def add(self, r) -> None:
         self.impressions += r.impressions

@@ -8,6 +8,12 @@
 - **Support → eBay Tracking box: Tracking status is just the status** (for example "Delivered"). The
   small date next to it was when the app last read it, not when the parcel was delivered (eBay
   doesn't give a delivery date; Track on Evri shows it).
+- **Amazon reports: TACoS is now ad spend ÷ every order placed in the period** (ads and organic,
+  excluding VAT), the same sales as Seller Central's Sales dashboard, on the Advertising tab and in
+  Profit & Loss. It was ÷ the revenue Amazon had posted so far, which lags the orders, so TACoS
+  looked too high (for example 22.1% instead of about 15%). Each SKU's TACoS uses its own orders.
+- **Advertising: Orders and Units are now "Ad orders" and "Ad units"**, with new **Total sales** and
+  **Total orders** cards (ads and organic) and a Total orders column in every table.
 
 ## v0.9.3 (9 December 2026)
 

@@ -21,7 +21,7 @@
   The comparison is always the same number of days, immediately before the period.</span>{% endif %}{% if tab == 'advertising' %}<span class="block mt-2" data-ads-how>Which figures include VAT (each card's ⓘ says too), the same as Seller Central:
   <span class="block">• Excluding VAT: spend and CPC. Amazon reports ad spend without VAT and invoices the VAT on it separately (reclaimed in the VAT return).</span>
   <span class="block">• Including VAT: ad sales (the price the customer paid), as Seller Central reports them.</span>
-  <span class="block">• TACoS: spend ÷ all sales, both excluding VAT, the same as Profit &amp; Loss.</span>
+  <span class="block">• TACoS: spend ÷ total sales (every order placed in the period, ads and organic, as Seller Central's Sales dashboard), both excluding VAT, the same as Profit &amp; Loss.</span>
   <span class="block">• ACoS (spend ÷ ad sales) and ROAS (ad sales ÷ spend) mix the two, exactly as Seller Central works them out, so they match it for the same dates.</span>
   <span class="block">• Orders, units, impressions, clicks, CTR and conversion are counts: no VAT.</span></span>{% endif %}</span>{% endcall %}
 </div>
@@ -164,7 +164,10 @@
   {% set acct = (both.incl.rows|selectattr('key', 'equalto', 'unallocated')|first) %}{% set acct_e = excl_rows.get('unallocated') %}
   <div hidden data-account-sum data-revenue-i="{{ acct.revenue if acct else 0 }}" data-revenue-e="{{ acct_e.revenue if acct_e else 0 }}"
        data-net-i="{{ acct.net if acct else 0 }}" data-net-e="{{ acct_e.net if acct_e else 0 }}" data-ads-i="{{ acct.ads if acct else 0 }}" data-ads-e="{{ acct_e.ads if acct_e else 0 }}"
-       data-invested-i="{{ acct.invested if acct else 0 }}" data-invested-e="{{ acct_e.invested if acct_e else 0 }}"></div>
+       data-invested-i="{{ acct.invested if acct else 0 }}" data-invested-e="{{ acct_e.invested if acct_e else 0 }}"
+       {# orders placed for SKUs without a row of their own, so the summary's TACoS equals the tile's #}
+       data-ordered-i="{{ both.incl.total.ordered_sales - (both.incl.rows|rejectattr('key', 'equalto', 'unallocated')|sum(attribute='ordered_sales')) }}"
+       data-ordered-e="{{ both.excl.total.ordered_sales - (both.excl.rows|rejectattr('key', 'equalto', 'unallocated')|sum(attribute='ordered_sales')) }}"></div>
   <div class="grid grid-cols-3 sm:grid-cols-7 gap-2 text-xs" data-summary>
     {% for key, text in [('rows', 'Products'), ('units', 'Units'), ('revenue', 'Revenue'), ('net', 'Net profit'), ('margin', 'Margin'), ('roi', 'ROI'), ('tacos', 'TACoS')] %}
     <div class="rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 min-w-0"><span class="block text-slate-500">{{ text }}</span><span class="block font-semibold tabular-nums truncate" data-sum="{{ key }}">–</span></div>
@@ -186,7 +189,8 @@
         <tr data-row data-search="{{ (r.label ~ ' ' ~ r.name ~ ' ' ~ r.group)|lower }}" class="{{ 'bg-red-50/60' if r.missing_cost }}"
             data-label="{{ r.label|lower }}" data-group="{{ (r.group or '~')|lower }}" data-units="{{ r.units }}"
             data-revenue-i="{{ r.revenue }}" data-revenue-e="{{ e.revenue }}" data-net-i="{{ r.net }}" data-net-e="{{ e.net }}"
-            data-invested-i="{{ r.invested }}" data-invested-e="{{ e.invested }}" data-ads-i="{{ r.ads }}" data-ads-e="{{ e.ads }}">
+            data-invested-i="{{ r.invested }}" data-invested-e="{{ e.invested }}" data-ads-i="{{ r.ads }}" data-ads-e="{{ e.ads }}"
+            data-ordered-i="{{ r.ordered_sales }}" data-ordered-e="{{ e.ordered_sales }}">
           <td class="px-3 py-2 min-w-[15rem] sticky left-0 z-[5] {{ 'bg-red-50' if r.missing_cost else 'bg-white' }}">
             <div class="flex items-center gap-2 min-w-0">
               {{ thumb(r.image, "w-8 h-8") }}
@@ -470,7 +474,8 @@
     put('net', money(net));
     put('margin', revenue ? percent(net / revenue * 100) : '–');
     put('roi', invested ? percent(net / invested * 100) : '–');
-    put('tacos', revenue > 0 ? percent(-ads / revenue * 100) : '–');
+    const base = {{ 'true' if both.incl.total.ordered_known else 'false' }} ? sum('ordered') + extra('ordered') : revenue;  // as the tile: orders placed
+    put('tacos', base > 0 ? percent(-ads / base * 100) : '–');
     document.querySelector('[data-sum-note]').textContent = term ? 'Matching products only (account-level costs left out).'
       : extra('net') ? `Net profit: products ${money(productNet)}, account-level costs ${money(extra('net'))}.` : '';
   }

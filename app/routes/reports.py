@@ -122,7 +122,8 @@ COLUMN_INFO = {
     "net": "Net profit, excluding VAT: revenue + fees + refunds + ads − COGS (fees, refunds and ads are negative). VAT isn't "
            "profit or cost: what buyers pay is paid over, what Amazon and suppliers charge is reclaimed.",
     "margin": "Net profit ÷ revenue.",
-    "tacos": "TACoS: this SKU's ad spend ÷ its revenue (all its sales, organic ones too). Lower is better.",
+    "tacos": "TACoS: this SKU's ad spend ÷ its sales ordered in the period (every order placed, ads and organic, as Seller "
+             "Central's Sales dashboard counts them). Lower is better.",
     "roi": "Return on investment: net profit ÷ (COGS + ad spend). \"–\" only when there's no cost at all.",
     "per_unit": "Net profit ÷ units sold.",
 }
@@ -134,8 +135,9 @@ KPI_INFO = {
     "Ad spend": "Excluding VAT. Every ad cost of the account: Sponsored Products, Sponsored Brands and Sponsored Display. "
                 "Amazon Ads invoices UK ads at 20% VAT on top (so the invoice is 1.2 × this), which you reclaim; Amazon "
                 "France ads are reverse-charged. The Breakdown → Advertising shows each.",
-    "TACoS %": "Total advertising cost of sale: ad spend ÷ revenue, both excluding VAT (all sales, organic ones too). Lower "
-               "is better. ACoS on the Advertising tab counts only the sales Amazon gives to the ads, measured as Seller "
+    "TACoS %": "Total advertising cost of sale: ad spend ÷ total sales, both excluding VAT. Total sales are every order "
+               "placed in the period, ads and organic, the same as Seller Central's Sales dashboard (\"Ordered product "
+               "sales\"), dated like the ad sales; Revenue is what Amazon has posted so far, which lags. Lower is better. ACoS on the Advertising tab counts only the sales Amazon gives to the ads, measured as Seller "
                "Central does (ad sales including VAT).",
     "COGS": COLUMN_INFO["cogs"],
     "Net profit": "Excluding VAT: revenue + fees + refunds + ads − COGS, account-level costs included. VAT isn't profit or "
@@ -261,24 +263,33 @@ def advertising(request: Request, db: Session, context: dict):
     from app.services import amazon_ads
     filters, values, errors = read_filters(request)
     summary = amazon_ads.summary(db, filters.marketplace, filters.start, filters.end) if amazon_ads.connected(db) else None
-    # TACoS: ad spend ÷ every sale (organic too) from Profit & Loss, both excluding VAT, so it matches
-    # Profit & Loss's TACoS: the account's sales for the total, each ad type and campaign; the SKU's own
-    # sales for a SKU (rows by Amazon SKU).
-    revenue = tacos = None
+    # TACoS: ad spend ÷ total sales, both excluding VAT: every order placed in the period, ads and
+    # organic (the orders report, as Seller Central's Sales dashboard), so it matches Profit & Loss's
+    # TACoS. The account's sales for the total, each ad type and campaign; a SKU's own for a SKU.
+    revenue = revenue_incl = tacos = total_orders = None
     if summary:
-        report = pnl.cached(db, replace(filters, skus=(), compare=False, group="sku"), detail=False)["excl"]
-        revenue = report.total.revenue
-        by_sku = {r.label: r.revenue for r in report.rows}
+        from app.models import Sku
+        placed = pnl.ordered(db, filters, "excl")
+        revenue = pnl._cents(sum((sales for sales, _ in placed.values()), Decimal(0)))
+        revenue_incl = pnl._cents(sum((sales for sales, _ in pnl.ordered(db, filters, "incl").values()), Decimal(0)))
+        total_orders = sum(orders for _, orders in placed.values())
+        names = dict(db.execute(select(Sku.id, Sku.seller_sku)).all())
+        by_sku: dict[str, tuple[Decimal, int]] = {}
+        for sku_id, (sales, orders) in placed.items():
+            was = by_sku.get(names.get(sku_id), (Decimal(0), 0))
+            by_sku[names.get(sku_id)] = (was[0] + sales, was[1] + orders)
         for m in (summary.total, *summary.by_product, *summary.by_campaign):
-            m.revenue = revenue
+            m.revenue, m.total_orders = revenue, total_orders
         for m in summary.by_sku:
-            m.revenue = by_sku.get(m.label, Decimal(0))
+            sales, orders = by_sku.get(m.label, (Decimal(0), 0))
+            m.revenue, m.total_orders = pnl._cents(sales), orders
         tacos = summary.total.tacos
     context.update({
         "ads_configured": amazon_ads.configured(), "ads_connection": amazon_ads.connection(db), "ads_connected": amazon_ads.connected(db),
         "ads_profiles": amazon_ads.profiles(db), "ads": summary, "ads_names": amazon_ads.AD_PRODUCT_NAMES,
         "ads_pending": amazon_ads.pending_reports(db) if amazon_ads.connected(db) else [],
-        "ads_revenue": revenue, "ads_tacos": tacos,
+        "ads_revenue": revenue, "ads_tacos": tacos, "ads_total_orders": total_orders,
+        "ads_revenue_incl": revenue_incl,
         "v": values, "errors": errors, "periods": pnl.PERIODS, "accounts": pnl.ACCOUNTS, "currency_symbol": pnl.SYMBOLS.get(
             summary.currency if summary else filters.currency, "£"),
     })

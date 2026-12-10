@@ -889,8 +889,11 @@ The page shows:
   dates): ▲ up, ▼ down, **green when it's better, red when it's worse** (for fees, refunds, ads,
   TACoS and COGS, down is better). Percentages change in points (pts). Every figure is for the
   period chosen only;
-- **TACoS** (total advertising cost of sale) = ad spend ÷ revenue, all sales, organic ones too.
-  Lower is better. It's also a column for each product and on the Advertising tab, next to ACoS
+- **TACoS** (total advertising cost of sale) = ad spend ÷ total sales, both excluding VAT. Total
+  sales are every order placed in the period, ads and organic, the same as Seller Central's Sales
+  dashboard ("Ordered product sales"), dated like the ad sales. Revenue is what Amazon has posted so
+  far, which lags the orders, so it isn't used here (only when the orders report doesn't have the
+  period yet). Lower is better. It's also a column for each product and on the Advertising tab, next to ACoS
   (which counts only the sales Amazon gives to the ads, so TACoS is always the lower one);
 - the table by master product: the page uses the whole screen width on this tab; the table and scrolls inside its own box, its header
   row and product column stay put, every heading has an ⓘ. **Live search** (SKU, name or
@@ -998,21 +1001,25 @@ Sources:
 
 The Advertising tab connects the **Amazon Ads API** (Europe) and shows, for Amazon UK or Amazon
 France and a period:
-- spend, ad sales, ACoS, **TACoS** (spend ÷ every sale of the period, from Profit & Loss,
-  both excluding VAT, so it matches Profit & Loss's TACoS), ROAS, orders, units, impressions, clicks, CTR and CPC (each with an ⓘ), as
+- spend, ad sales, **total sales** (every order placed in the period, ads and organic, including
+  VAT, as Seller Central's Sales dashboard), ACoS, **TACoS** (spend ÷ total sales, both excluding
+  VAT, the same as Profit & Loss's TACoS), ROAS, **ad orders** (the orders Amazon gives to the ads),
+  **total orders** (ads and organic), ad units, impressions, clicks, CTR and CPC (each with an ⓘ), as
   compact cards across the whole screen width; Account, Period (custom dates too), Apply and
   Reset on one line;
 - tables by ad type (Sponsored Products, Brands, Display), Sponsored Products by SKU, and
   Sponsored Brands / Display by campaign, each with a **TACoS** column: an ad type's or campaign's
-  spend ÷ all the account's sales (the ad types add up to the TACoS card), a SKU's spend ÷ that
-  SKU's own sales, organic ones too (by Amazon SKU, from Profit & Loss).
+  spend ÷ the account's total sales (the ad types add up to the TACoS card), a SKU's spend ÷ that
+  SKU's own total sales; and **Ad orders**, **Total orders** (the account's, or the SKU's own) and
+  **Ad units** columns.
 
 The figures are in the profile's currency, with sales within 7 days of a click as Amazon
 attributes them. There is no VAT switch: the figures are as Amazon reports them, the same as
 Seller Central, and each card's ⓘ (and the ⓘ by the heading) says which way:
 - **Excluding VAT:** spend and CPC (Amazon invoices the VAT on ads separately).
 - **Including VAT:** ad sales (the price the customer paid), as Seller Central reports them.
-- **TACoS:** spend ÷ all sales, both excluding VAT, the same as Profit & Loss.
+- **Total sales:** including VAT, like ad sales (its ⓘ gives it excluding VAT too).
+- **TACoS:** spend ÷ total sales, both excluding VAT, the same as Profit & Loss.
 - ACoS and ROAS mix the two exactly as Seller Central does, so they match it for the same dates.
   Orders, units, impressions, clicks, CTR and conversion are counts: no VAT.
 

@@ -132,6 +132,12 @@ class Row:
     ads_estimated: bool = False  # its ads are a share of the account's Sponsored Products charges
     estimated_units: int = 0
     estimated_revenue: Decimal = ZERO
+    # Every order placed in the period (ads and organic), by the day it was placed, as Seller
+    # Central's Sales dashboard counts them (Sales & Traffic): TACoS is measured against these, the
+    # same way Amazon dates the ad sales. Revenue above is what Amazon has posted (paid out) so far.
+    ordered_sales: Decimal = ZERO
+    ordered_orders: int = 0
+    ordered_known: bool = False  # the orders report has the period (else TACoS falls back to revenue)
     categories: dict = field(default_factory=lambda: defaultdict(lambda: ZERO))
 
     @property
@@ -162,8 +168,10 @@ class Row:
 
     @property
     def tacos(self) -> Decimal | None:
-        """Total advertising cost of sale: ad spend ÷ revenue (all sales, organic ones too), in %."""
-        return (-self.ads / self.revenue * 100) if self.revenue > 0 else None
+        """Total advertising cost of sale: ad spend ÷ every order placed in the period (organic ones
+        too), in %. Without the orders report for the period: ÷ the revenue posted."""
+        base = self.ordered_sales if self.ordered_known else self.revenue
+        return (-self.ads / base * 100) if base > 0 else None
 
     @property
     def unit_cost(self) -> Decimal | None:
@@ -176,10 +184,11 @@ class Row:
         return (self.net / self.units) if self.units else None
 
     def add(self, other: "Row", share: Decimal = Decimal("1")) -> None:
-        for name in ("revenue", "referral", "fba", "storage", "other", "refunds", "ads", "cogs", "estimated_revenue"):
+        for name in ("revenue", "referral", "fba", "storage", "other", "refunds", "ads", "cogs", "estimated_revenue",
+                     "ordered_sales"):
             setattr(self, name, getattr(self, name) + getattr(other, name) * share)
         if share == 1:
-            for name in ("units", "refunded_units", "missing_cost_units", "estimated_units"):
+            for name in ("units", "refunded_units", "missing_cost_units", "estimated_units", "ordered_orders"):
                 setattr(self, name, getattr(self, name) + getattr(other, name))
         for category, amount in other.categories.items():
             self.categories[category] += amount * share
@@ -283,6 +292,22 @@ def _vat_factors(db: Session, filters: Filters) -> dict[str | None, Decimal]:
     factors["UK"] = factors[None] = vat_rules(company, "UK").revenue_factor
     factors["FR"] = vat_rules(company, "FR").revenue_factor
     return factors
+
+
+def ordered(db: Session, filters: Filters, mode: str = "excl") -> dict[int, tuple[Decimal, int]]:
+    """Every order placed in the period, per SKU id: (sales, order items), in the account's
+    currency, excluding VAT unless `mode` is "incl". From the orders report (Sales & Traffic), the
+    figures of Seller Central's Sales dashboard ("Ordered product sales", "Total order items"),
+    dated by the day the order was placed like Amazon's ad sales."""
+    vat = _vat_factors(db, replace(filters, vat=mode))
+    from_gbp = gbp_converter(db, filters.currency, filters.end)
+    out: dict[int, tuple[Decimal, int]] = {}
+    for sale in db.scalars(select(DailySales).where(DailySales.channel == "amazon", DailySales.marketplace == filters.marketplace,
+                                                    DailySales.date >= filters.start, DailySales.date <= filters.end)):
+        rate = Decimal("1") if sale.currency == filters.currency else _gbp_rate(db, sale.currency) * from_gbp(sale.date)
+        sales, orders = out.get(sale.sku_id, (ZERO, 0))
+        out[sale.sku_id] = (sales + Decimal(sale.revenue or 0) * rate / vat[sale.marketplace], orders + (sale.orders or 0))
+    return out
 
 
 def _bucket(day: date, unit: str) -> tuple[date, str]:
@@ -541,7 +566,21 @@ def build_both(db: Session, filters: Filters, detail: bool = True) -> dict[str, 
         estimated = _add_estimates(db, filters, lambda sku_id, seller_sku, m=m: row_for(m, sku_id, seller_sku), last_sale, vat,
                                    costs, skus, m.costs_used, (lambda day, m=m: bucket(m, day)) if detail else None, from_gbp,
                                    m.mode, rules)
-        reports[m.mode] = _finish(m, replace(filters, vat=m.mode), estimated, manual, unit, rules)
+        reports[m.mode] = report = _finish(m, replace(filters, vat=m.mode), estimated, manual, unit, rules)
+        # TACoS: each row's (and the total's) orders placed in the period, ads and organic.
+        by_key: dict[str, list] = defaultdict(lambda: [ZERO, 0])
+        for sku_id, (sales, orders) in ordered(db, filters, m.mode).items():
+            sku = skus.get(sku_id)
+            key = key_for(sku_id, sku.seller_sku if sku else None)[0]
+            by_key[key][0] += sales
+            by_key[key][1] += orders
+        known = bool(by_key)
+        for r in report.rows:
+            r.ordered_sales, r.ordered_orders, r.ordered_known = _cents(by_key[r.key][0]), by_key[r.key][1], known
+        report.total.ordered_known = known
+        chosen = [k for k in by_key if not filters.skus or k in filters.skus]
+        report.total.ordered_sales = _cents(sum((by_key[k][0] for k in chosen), ZERO))
+        report.total.ordered_orders = sum(by_key[k][1] for k in chosen)
     return reports
 
 

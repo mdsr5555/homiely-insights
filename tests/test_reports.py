@@ -781,3 +781,23 @@ def test_payouts_panel_any_settlement_or_the_current_period(logged_in, db, shop)
     assert "data-no-money-lines" in now  # nothing posted since 29/09 here: said so, not just 0.00
     start, _, currency = pnl.current_period(db, "UK")
     assert start == datetime(2026, 9, 29, tzinfo=UTC) and currency == "GBP"
+
+
+def test_tacos_is_against_every_order_placed_once_the_orders_report_has_the_period(db, shop):
+    """TACoS: ad spend ÷ the sales ordered in the period (Seller Central's Sales dashboard), not the
+    revenue Amazon has posted so far, which lags; posted revenue only without the orders report."""
+    before = pnl.build(db, filters(vat="excl"))
+    assert not before.total.ordered_known and before.total.tacos == -before.total.ads / before.total.revenue * 100
+    for sku, revenue, orders in ((shop["a"], "120.00", 10), (shop["c"], "48.00", 4), (shop["loose"], "36.00", 3)):
+        db.add(DailySales(sku_id=sku.id, channel="amazon", marketplace="UK", date=date(2026, 9, 12), units=orders,
+                          orders=orders, revenue=D(revenue), currency="GBP"))
+    db.commit()
+    for vat, total in (("excl", D("170.00")), ("incl", D("204.00"))):
+        report = pnl.build(db, filters(vat=vat))
+        rows = {r.key: r for r in report.rows}
+        assert report.total.ordered_sales == total and report.total.ordered_orders == 17
+        assert report.total.tacos == -report.total.ads / total * 100
+        assert rows[f"m{shop['oval'].id}"].ordered_sales == (D("100.00") if vat == "excl" else D("120.00"))
+    # Only the chosen rows' orders when SKUs are picked.
+    chosen = pnl.build(db, filters(vat="excl", skus=(f"m{shop['round'].id}",)))
+    assert chosen.total.ordered_sales == D("40.00") and chosen.total.ordered_orders == 4

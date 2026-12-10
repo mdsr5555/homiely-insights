@@ -152,7 +152,8 @@ def test_the_follow_up_email_and_chasing(db, logged_in):
     assert subject == "Claim 261122-013592 – parcel C00HHA0651537188"
     assert "£16.68" in body and "hear back by 06/12/2026" in body and body.endswith("Kind regards,\nHomiely")
     page = logged_in.get(f"/support/claims/{c.id}").text
-    assert "Time to chase the carrier" in page and "data-follow-up-email" in page and "2 days overdue" in page
+    late = (date.today() - c.follow_up_on).days  # the page counts from the real today, not TODAY
+    assert "Time to chase the carrier" in page and "data-follow-up-email" in page and f"{late} days overdue" in page
     logged_in.post(f"/support/claims/{c.id}/chased")
     db.expire_all()
     c = db.get(CarrierClaim, c.id)

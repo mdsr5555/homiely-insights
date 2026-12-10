@@ -175,8 +175,13 @@ def test_reports_sync_and_the_advertising_tab(logged_in, db, ads_keys, monkeypat
 
 
 def test_advertising_says_what_includes_vat_and_has_tacos_in_every_table(logged_in, db, ads_keys, monkeypatch, shop):  # noqa: F811
+    from app.models import DailySales
     connect(db, monkeypatch, FakeAmazon({"SP": SP, "SB": SB}))
     amazon_ads.sync(db, date(2026, 10, 1), sleep=lambda s: None)
+    # Every order placed (ads and organic), from the orders report: £168 including VAT, £140 excluding.
+    for sku, revenue, orders in ((shop["a"], "120.00", 10), (shop["c"], "48.00", 4)):
+        db.add(DailySales(sku_id=sku.id, channel="amazon", marketplace="UK", date=date(2026, 9, 10), units=orders,
+                          orders=orders, revenue=D(revenue), currency="GBP"))
     db.commit()
     page = logged_in.get("/reports/amazon/advertising?period=custom&start=01/09/2026&end=30/09/2026").text
     # No VAT switch: the figures as Amazon reports them (Seller Central), each card's ⓘ saying which way.
@@ -185,12 +190,20 @@ def test_advertising_says_what_includes_vat_and_has_tacos_in_every_table(logged_
     kpis = page.split("data-ads-kpis")[1].split("data-ads-table")[0]
     assert "Excluding VAT. What the ads cost" in kpis and "Including VAT. Sales Amazon attributes" in kpis
     assert "Excluding VAT. Cost per click" in kpis
-    assert "excluding VAT like the spend" in kpis  # TACoS on sales excluding VAT, the same as Profit & Loss
+    # TACoS: spend ÷ total sales excluding VAT (£19.75 ÷ £140), the orders placed as Seller Central counts them.
+    tile = lambda name: kpis.split(f'data-ads-kpi="{name}"')[1].split("</div>")[0]  # noqa: E731
+    assert "14.1%</p>" in tile("TACoS") and "£140.00" in tile("TACoS")
+    assert "£168.00</p>" in tile("Total sales") and "Excluding VAT: £140.00" in tile("Total sales")
+    assert ">11</p>" in tile("Ad orders") and ">14</p>" in tile("Total orders") and ">11</p>" in tile("Ad units")
+    assert 'data-ads-kpi="Orders"' not in kpis and 'data-ads-kpi="Units"' not in kpis
     # TACoS in every table: an ad type or campaign over the account's sales, a SKU over its own.
     tables = page.split('data-ads-table="product"')[1]
-    assert "About TACoS" in tables
+    assert "About TACoS" in tables and "<th>Ad orders</th><th>Total orders</th><th>Ad units</th>" in tables
     cells = re.findall(r"data-tacos>([^<]*)<", tables)
     assert len(cells) == 5 and cells[0] != "–"
+    sku_table = page.split('data-ads-table="sku"')[1].split("</table>")[0]
+    oval = sku_table.split("AMZ-OVAL</td>")[1].split("</tr>")[0]  # £12.50 ÷ its own £100
+    assert "12.5%" in oval and "data-total-orders>10<" in oval
 
 
 def test_profit_and_loss_says_when_amazon_ads_doesnt_reach_back_to_the_period(logged_in, db, ads_keys, monkeypatch, shop):  # noqa: F811
