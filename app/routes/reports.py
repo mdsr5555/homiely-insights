@@ -204,6 +204,8 @@ def amazon_tab(tab: str, request: Request, db: Session = Depends(get_db)):
         return advertising(request, db, context)
     if tab == "inventory-health":
         return inventory_health_tab(request, db, context)
+    if tab == "search-brand":
+        return search_brand_tab(request, db, context)
     if tab != "profit-loss":
         return templates.TemplateResponse(request, "reports_amazon.html", context)
     filters, values, errors = read_filters(request)
@@ -307,6 +309,23 @@ def inventory_health_tab(request: Request, db: Session, context: dict):
     context.update({"health": inventory_health.page_data(db, marketplace, local_today()), "accounts": pnl.ACCOUNTS,
                     "v": {"marketplace": marketplace}, "health_currency": pnl.SYMBOLS.get(pnl.ACCOUNT_CURRENCY.get(marketplace, "GBP"), "£"),
                     "storage_categories": inventory_health.STORAGE_CATEGORIES})
+    return templates.TemplateResponse(request, "reports_amazon.html", context)
+
+
+def search_brand_tab(request: Request, db: Session, context: dict):
+    """Amazon reports → Search & Brand: Homiely's share of each step of Amazon search (Brand
+    Analytics), what shoppers typed that showed the ads, and what to do (app/services/search_brand.py)."""
+    from app.services import search_brand
+    q = request.query_params
+    marketplace = q.get("marketplace") if q.get("marketplace") in pnl.ACCOUNTS else "UK"
+    weeks = int(q.get("weeks")) if q.get("weeks") in ("1", "4", "13") else 4
+    asin = (q.get("asin") or "").strip().upper()[:20] or None
+    data = search_brand.page_data(db, marketplace, weeks, asin)
+    context.update({"search": data, "accounts": pnl.ACCOUNTS, "search_periods": search_brand.PERIODS,
+                    "v": {"marketplace": marketplace, "weeks": weeks, "asin": asin or ""},
+                    "search_symbol": pnl.SYMBOLS.get(data.get("currency") or pnl.ACCOUNT_CURRENCY.get(marketplace, "GBP"), "£"),
+                    "thresholds": {"low": search_brand.LOW_IMPRESSION_SHARE, "leak": int(search_brand.LEAK_RATIO * 100),
+                                   "strong": search_brand.STRONG_PURCHASE_SHARE}})
     return templates.TemplateResponse(request, "reports_amazon.html", context)
 
 

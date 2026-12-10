@@ -221,6 +221,7 @@ The worker runs these jobs by itself:
 | **sync_inventory** | Every 2 hours, and when the worker starts | Current FBA stock for every SKU: available, reserved, inbound, unfulfillable. |
 | **sync_sales** | Every 3 hours (00:00, 03:00 … 21:00) | Orders from the last 3 days for **UK and France** (each under its own marketplace), totalled into units sold per SKU per day. It re-reads 3 days because orders change after the fact (for example, cancellations). |
 | **backfill_sales** | Only when you run it by hand, normally once | The last 365 days of orders, so the sales figures and forecasts have a full year of history. |
+| **sync_search_brand** | Every day at 05:30 | Brand Analytics' Search Query Performance and Search Catalog Performance reports, a week (Sunday to Saturday) at a time, for each stock marketplace (Reports → Amazon → Search & Brand). At most 4 missing weeks per account a run, newest first, until the last 13 weeks are in; a recent week that comes back empty is asked again. Needs the app's Brand Analytics role. |
 | **sync_inventory_health** | Every day at 06:10 | Amazon's Manage Inventory Health report and its stranded inventory report, for each stock marketplace (Reports → Amazon → Inventory Health). Each day's report is kept 90 days. |
 | **sync_returns** | Every day at 06:30 | Customer returns (FBA and FBM) for **UK and France** from the last 45 days, whatever marketplaces are switched on (`RETURNS_MARKETPLACES`). |
 | **backfill_returns** | Only when you run it by hand, normally once | The last 12 months of returns (about an hour: Amazon allows about one report a minute). |
@@ -830,8 +831,8 @@ can be tagged later the same way.
 **Reports** is a dropdown: **Amazon reports**, **eBay reports** and **TikTok Shop reports**
 (the last says "Coming soon"; eBay reports: below). Amazon reports has eight tabs, each with its own address:
 Profit & Loss, Sales & Traffic, Inventory Health, Lost & Damaged, Advertising, Search & Brand,
-Returns & Quality and Listing Health. **Profit & Loss**, **Inventory Health** and **Advertising** are
-built; the others say what they'll show. Profit & Loss, Advertising, Inventory Health, Lost & Damaged
+Returns & Quality and Listing Health. **Profit & Loss**, **Inventory Health**, **Advertising** and
+**Search & Brand** are built; the others say what they'll show. Profit & Loss, Advertising, Inventory Health, Lost & Damaged
 and Search & Brand use the whole screen width. Other roles don't see Reports at all.
 
 **Profit & Loss** works from the money Amazon actually posts (the Finances API), by the day it
@@ -1099,6 +1100,31 @@ Amazon), plus its **stranded inventory** report:
 SKUs sharing a barcode share one stock, which Amazon lists under each: it is counted once, against
 the sales of every listing, and its needs are listed once. Amazon's IPI score and capacity limits
 aren't in its API, so they aren't shown.
+
+**Search & Brand** shows how shoppers find Homiely's products on Amazon search, for one account and
+the last week, 4 weeks or 13 weeks (optionally one product), from **Amazon Brand Analytics** (it
+needs Brand Registry and the app's Brand Analytics role):
+- **cards** (arrows: change in points against the weeks before): search volume of the queries that
+  showed your products, and your share of each step on them: **impression share** (are you seen),
+  **click share** (are you chosen), **basket share** and **purchase share** (do you win); your click
+  rate and conversion against the market's (in each ⓘ); queries with sales; your purchases; and Amazon
+  Ads spend on search terms with no orders;
+- **Opportunities** (shoppers buy, but you're seen on under 10% of what's shown), **Seen, not clicked**
+  (your click share under 60% of your impression share: image, price, reviews, title), **Clicked, not
+  bought** (purchase share under 60% of click share: the listing doesn't close), **Strongholds** (20%+
+  of the purchases, with the ad spend on the same term);
+- with Amazon Ads connected: **ad search terms with no orders** (negative keyword candidates) and **ad
+  search terms to target exactly** (2+ orders, not yet an exact keyword), from the Sponsored Products
+  search term report the Amazon Ads sync now loads too (never counted as more ad spend);
+- **Top search queries** with live search: searches, the four shares (and their change), your
+  purchases, click rate and conversion against the market's, the median price clicked (yours and the
+  market's), and ad spend;
+- **Search funnel by product**: each product's times shown, clicks, basket adds, purchases and sales
+  from search, all queries together.
+
+Amazon gives no organic rank position through its APIs; impression and click share are how visible
+you are on each query. Brand Analytics' figures come by week (Sunday to Saturday), a few days after
+the week ends.
 
 ### Returns (admins and super admins)
 
@@ -2019,6 +2045,7 @@ running app isn't touched. GitHub also runs them on every push (section 8).
 | Last 3 days of sales | `docker compose exec worker python -m worker.jobs sync_sales` |
 | Returns (UK and FR, last 45 days) | `docker compose exec worker python -m worker.jobs sync_returns` |
 | Inventory health (Amazon's report, today) | `docker compose exec worker python -m worker.jobs sync_inventory_health` |
+| Search (Brand Analytics, up to 4 missing weeks) | `docker compose exec worker python -m worker.jobs sync_search_brand` |
 | **Once:** the last 12 months of returns (about an hour) | `docker compose exec worker python -m worker.jobs backfill_returns` |
 
 Each one prints what it did, and the result also shows in Connected accounts → Amazon.

@@ -1,0 +1,147 @@
+{# Amazon reports → Search & Brand (included by reports_amazon.html): Homiely's share of each step
+   of Amazon search (Brand Analytics), the ads' search terms, and what to do (app/services/search_brand.py). #}
+{% from "_macros.html" import info %}
+{% set s = search %}
+{% macro pct(value) -%}{%- if value is none -%}–{%- else -%}{{ '{:,.1f}'.format(value) }}%{%- endif -%}{%- endmacro %}
+{% macro cash(value) -%}{%- if value is none -%}–{%- else -%}{{ search_symbol }}{{ '{:,.2f}'.format(value) }}{%- endif -%}{%- endmacro %}
+{% macro pts(change) -%}{%- if change is not none and change != 0 -%}<span class="block text-[11px] {{ 'text-emerald-700' if change > 0 else 'text-red-700' }}">{{ '▲' if change > 0 else '▼' }} {{ '{:,.1f}'.format(change|abs) }} pts</span>{%- endif -%}{%- endmacro %}
+{% set input = "block w-full min-w-0 h-10 rounded-lg border border-slate-300 bg-white px-3 text-base sm:text-sm" %}
+{% set label = "block text-xs font-medium text-slate-600 mb-1" %}
+
+<form method="get" class="rounded-xl bg-white border border-slate-200 p-3 flex flex-wrap items-end gap-x-2 gap-y-3 mb-2 text-sm" data-search-filters>
+  <label class="block w-[calc(50%-0.25rem)] sm:w-40"><span class="{{ label }}">Account</span>
+    <select name="marketplace" class="{{ input }}">{% for value, text in accounts.items() %}<option value="{{ value }}" {{ 'selected' if value == v.marketplace }}>{{ text }}</option>{% endfor %}</select></label>
+  <label class="block w-[calc(50%-0.25rem)] sm:w-40"><span class="{{ label }}">Period</span>
+    <select name="weeks" class="{{ input }}">{% for value, text in search_periods.items() %}<option value="{{ value }}" {{ 'selected' if value == v.weeks }}>{{ text }}</option>{% endfor %}</select></label>
+  <label class="block w-full sm:w-72"><span class="{{ label }}">Product</span>
+    <select name="asin" class="{{ input }}"><option value="">All products</option>{% for asin, (sku, title, _, _) in s.asin_choices or [] %}<option value="{{ asin }}" {{ 'selected' if asin == v.asin }}>{{ sku or asin }} · {{ title|truncate(40) }}</option>{% endfor %}</select></label>
+  <div class="flex gap-2"><button class="rounded-lg bg-emerald-600 text-white font-medium px-4 sm:px-5 h-10 hover:bg-emerald-700">Apply</button>
+    <a href="/reports/amazon/search-brand" class="inline-flex items-center h-10 rounded-lg border border-slate-300 px-3 sm:px-4 hover:bg-slate-50">Reset</a></div>
+  <p class="text-xs text-slate-500 sm:ml-auto" data-search-read>
+    {% if s.run %}Last read {{ (s.run.finished_at or s.run.started_at)|localtime }}{% if s.run.status == 'failed' %} · <span class="text-red-700" data-search-error>{{ s.run.error|truncate(220) }}</span>{% endif %} · {% endif %}daily at 05:30.
+    {% if can(me, 'settings.manage') %}<a href="/accounts/amazon" class="underline text-emerald-800">Sync now in Connected accounts</a>{% endif %}</p>
+</form>
+
+{% if not s.weeks %}
+<section class="rounded-xl bg-white border border-slate-200 p-6 text-sm text-slate-600" data-search-empty>
+  <p class="font-medium text-slate-800">No search figures yet for {{ accounts[v.marketplace] }}.</p>
+  <p class="mt-1">They come from Amazon Brand Analytics, a week at a time (Sunday to Saturday), a few days after each week ends. The daily sync (05:30) reads up to 4 weeks a day until the last 13 are in; or press Sync now for "Amazon search (Brand Analytics)" in Connected accounts → Amazon.</p>
+</section>
+{% else %}{% set k = s.kpis %}{% set b = s.kpis_before %}
+<p class="text-xs text-slate-500 mb-3">{{ accounts[v.marketplace] }} · weeks {{ s.start|ukdate }} to {{ s.end|ukdate }} ({{ s.weeks|length }} week{{ '' if s.weeks|length == 1 else 's' }}){% if b %} · arrows: against the {{ s.weeks|length }} weeks before{% endif %} · Amazon Brand Analytics, the search queries that led shoppers to your products</p>
+
+<section class="grid grid-cols-2 sm:grid-cols-5 2xl:grid-cols-[repeat(10,minmax(0,1fr))] gap-1.5 sm:gap-2 mb-4" data-search-kpis>
+  {% for text, value, change, help in [
+      ('Search volume', k.volume|num, none, 'Searches on Amazon for the ' ~ (k.queries|num) ~ ' queries that showed your products (each query counted once a week, whoever\'s products it showed).'),
+      ('Impression share', pct(k.impression_share), (k.impression_share - b.impression_share) if b and k.impression_share is not none and b.impression_share is not none else none, 'Of every product shown on those searches, how many were yours. Are shoppers seeing you? Raise it with ads and with the query\'s words in the title and listing.'),
+      ('Click share', pct(k.click_share), (k.click_share - b.click_share) if b and k.click_share is not none and b.click_share is not none else none, 'Of every click on those searches, how many were on yours. Are shoppers choosing you? Main image, price, reviews and title decide it.'),
+      ('Basket share', pct(k.cart_share), (k.cart_share - b.cart_share) if b and k.cart_share is not none and b.cart_share is not none else none, 'Of every add to basket on those searches, how many were yours.'),
+      ('Purchase share', pct(k.purchase_share), (k.purchase_share - b.purchase_share) if b and k.purchase_share is not none and b.purchase_share is not none else none, 'Of every purchase on those searches, how many were yours: your share of the market for these searches. The one to grow.'),
+      ('Your click rate', pct(k.our_ctr), none, 'Clicks on yours ÷ times yours were shown. The market\'s: ' ~ pct(k.market_ctr) ~ '. Below the market: the main image, price or title isn\'t winning the click.'),
+      ('Your conversion', pct(k.our_conversion), none, 'Purchases of yours ÷ clicks on yours. The market\'s: ' ~ pct(k.market_conversion) ~ '. Below the market: the listing (photos, bullets, reviews, price) isn\'t closing the sale.'),
+      ('Queries with sales', k.with_sales|num, none, 'Search queries where at least one shopper bought yours.'),
+      ('Ad spend, no orders', cash(s.ads.wasted_cost) if s.ads else '–', none, ('Sponsored Products spend on ' ~ (s.ads.wasted_count|num) ~ ' search terms that brought no orders in these weeks (of ' ~ cash(s.ads.cost) ~ ' spent on ' ~ (s.ads.terms|num) ~ ' terms). Candidates for negative keywords.') if s.ads else 'Amazon Ads isn\'t connected (or has no profile for this account).'),
+      ('Your purchases', k.purchases|num, none, 'Purchases of yours from these searches.')] %}
+  <div class="rounded-xl bg-white border border-slate-200 px-2 sm:px-3 py-2 min-w-0" data-search-kpi="{{ text }}">
+    <p class="flex items-center justify-between gap-1 text-xs text-slate-500 whitespace-nowrap">{{ text }}{% call info("About " ~ text, "right" if loop.index % 2 == 0 else "left") %}{{ help }}{% endcall %}</p>
+    <p class="text-base sm:text-lg font-semibold tabular-nums leading-tight mt-0.5 truncate">{{ value }}</p>{{ pts(change) }}
+  </div>
+  {% endfor %}
+</section>
+
+{% macro query_table(title, key, items, help, extra=none) %}
+<section class="rounded-xl bg-white border border-slate-200 min-w-0" data-search-list="{{ key }}">
+  <h2 class="px-4 pt-3 pb-2 text-sm font-semibold flex items-center gap-1">{{ title }} <span class="text-slate-500 font-normal">({{ items|length }})</span>{% call info("About " ~ title, "right") %}{{ help }}{% endcall %}</h2>
+  {% if items %}<div class="overflow-auto max-h-[24rem]"><table class="w-full text-xs tabular-nums">
+    <thead class="text-slate-600"><tr class="[&>th]:sticky [&>th]:top-0 [&>th]:bg-slate-50 [&>th]:px-2 [&>th]:py-1.5 [&>th]:font-medium [&>th]:text-right">
+      <th class="!text-left">Search query</th><th>Searches</th><th>Seen</th><th>Clicks</th><th>Bought</th>{% if extra == 'ads' %}<th>Ad spend</th>{% endif %}</tr></thead>
+    <tbody class="divide-y divide-slate-100">{% for q in items %}
+      <tr class="[&>td]:px-2 [&>td]:py-1.5 [&>td]:text-right"><td class="!text-left max-w-[16rem] truncate" title="{{ q.query }}">{{ q.query }}</td><td>{{ q.volume|num }}</td>
+        <td>{{ pct(q.impression_share) }}</td><td>{{ pct(q.click_share) }}</td><td>{{ pct(q.purchase_share) }}</td>{% if extra == 'ads' %}<td>{{ cash(q.ad_cost) if q.ad_cost else '–' }}</td>{% endif %}</tr>{% endfor %}
+    </tbody></table></div>
+  {% else %}<p class="px-4 pb-3 text-xs text-slate-500">None in these weeks.</p>{% endif %}
+</section>
+{% endmacro %}
+
+<div class="grid gap-3 md:grid-cols-2 2xl:grid-cols-4 mb-4" data-search-actions>
+  {{ query_table("Opportunities", "opportunities", s.opportunities, "Queries where shoppers buy but you're seen on under " ~ thresholds.low ~ "% of what's shown, biggest first. Advertise on them, and use the words in the title, bullets and search terms. Seen, Clicks and Bought are your shares.") }}
+  {{ query_table("Seen, not clicked", "unclicked", s.unclicked, "You're shown (50+ times), but your click share is under " ~ thresholds.leak ~ "% of your impression share: shoppers see you and pick another. Check the main image, price, reviews and title against the products beside you.") }}
+  {{ query_table("Clicked, not bought", "unbought", s.unbought, "Shoppers click yours (10+ clicks) but your purchase share is under " ~ thresholds.leak ~ "% of your click share: the listing doesn't close the sale. Check photos, bullets, reviews, price and delivery speed.") }}
+  {{ query_table("Strongholds", "strongholds", s.strongholds, "Queries where you win " ~ thresholds.strong ~ "% or more of the purchases (3+). Keep them: protect the ranking. Ad spend on the same search term shows what you pay there; where you already win, some of it may buy sales you'd get anyway.", 'ads') }}
+</div>
+
+{% if s.ads %}
+<div class="grid gap-3 md:grid-cols-2 mb-4" data-search-ads>
+  {% for key, title, items, help in [
+      ('wasted', 'Ad search terms with no orders', s.ads.wasted, 'What shoppers typed that showed your Sponsored Products ads and cost money without an order in these weeks, the most spent first. Add the irrelevant ones as negative keywords.'),
+      ('winners', 'Ad search terms to target exactly', s.ads.winners, 'Search terms that brought 2+ orders through broad, phrase or automatic targeting but aren\'t an exact-match keyword yet. Add them as exact keywords to control their bids.')] %}
+  <section class="rounded-xl bg-white border border-slate-200 min-w-0" data-search-ads-list="{{ key }}">
+    <h2 class="px-4 pt-3 pb-2 text-sm font-semibold flex items-center gap-1">{{ title }} <span class="text-slate-500 font-normal">({{ items|length }})</span>{% call info("About " ~ title, "right") %}{{ help }}{% endcall %}</h2>
+    {% if items %}<div class="overflow-auto max-h-[24rem]"><table class="w-full text-xs tabular-nums">
+      <thead class="text-slate-600"><tr class="[&>th]:sticky [&>th]:top-0 [&>th]:bg-slate-50 [&>th]:px-2 [&>th]:py-1.5 [&>th]:font-medium [&>th]:text-right">
+        <th class="!text-left">Search term</th><th class="!text-left">Matched</th><th>Clicks</th><th>Spend</th><th>Orders</th><th>ACoS</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">{% for t in items %}
+        <tr class="[&>td]:px-2 [&>td]:py-1.5 [&>td]:text-right"><td class="!text-left max-w-[14rem] truncate" title="{{ t.term }}">{{ t.term }}</td>
+          <td class="!text-left max-w-[10rem] truncate text-slate-500" title="{{ t.keywords|sort|join(', ') }}">{{ t.keywords|sort|join(', ') or '–' }}</td>
+          <td>{{ t.clicks|num }}</td><td>{{ cash(t.cost) }}</td><td>{{ t.orders|num }}</td><td>{{ pct(t.acos) }}</td></tr>{% endfor %}
+      </tbody></table></div>
+    {% else %}<p class="px-4 pb-3 text-xs text-slate-500">None in these weeks.</p>{% endif %}
+  </section>
+  {% endfor %}
+</div>
+{% else %}
+<p class="mb-4 rounded-xl bg-white border border-slate-200 px-4 py-3 text-sm text-slate-600" data-search-no-ads>Connect Amazon Ads (Connected accounts) to see the ads' search terms here.</p>
+{% endif %}
+
+<section class="mb-4" data-search-table>
+  <div class="flex flex-wrap items-center gap-2 mb-2">
+    <h2 class="text-sm font-semibold flex items-center gap-1">Top search queries{% call info("About top search queries", "right") %}Every query that showed your products in these weeks, most searched first. Shares are yours of the whole market's impressions, clicks, basket adds and purchases for the query; the arrows compare with the weeks before. Price: the median price clicked, yours and the market's. Query rank is Amazon's: 1 is the query that matters most to your product.{% endcall %}</h2>
+    <input type="search" placeholder="Search queries…" aria-label="Search queries" data-search-search class="ml-auto w-full sm:w-64 rounded-lg border border-slate-300 px-3 h-10 text-base sm:text-sm">
+  </div>
+  <div class="rounded-xl bg-white border border-slate-200 overflow-auto max-h-[75dvh]">
+    <table class="w-full text-sm tabular-nums min-w-[78rem]">
+      <thead class="text-xs text-slate-600"><tr class="[&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-slate-50 [&>th]:border-b [&>th]:border-slate-200 [&>th]:px-2 [&>th]:py-2 [&>th]:font-medium [&>th]:text-right [&>th]:whitespace-nowrap">
+        <th class="!text-left left-0 !z-20 min-w-[16rem]">Search query</th><th>Searches</th><th>Impression share</th><th>Click share</th><th>Basket share</th><th>Purchase share</th>
+        <th>Your purchases</th><th>Your click rate</th><th>Market click rate</th><th>Your conversion</th><th>Market conversion</th><th>Your price</th><th>Market price</th><th>Ad spend</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for q in s.queries %}
+        <tr data-search-row data-search="{{ q.query }}" class="[&>td]:px-2 [&>td]:py-1.5 [&>td]:text-right [&>td]:whitespace-nowrap [&>td]:align-top">
+          <td class="!text-left sticky left-0 bg-white max-w-[20rem] truncate" title="{{ q.query }}">{{ q.query }}</td><td>{{ q.volume|num }}</td>
+          <td>{{ pct(q.impression_share) }}{{ pts(q.change('impression_share')) }}</td><td>{{ pct(q.click_share) }}{{ pts(q.change('click_share')) }}</td>
+          <td>{{ pct(q.cart_share) }}</td><td>{{ pct(q.purchase_share) }}{{ pts(q.change('purchase_share')) }}</td><td>{{ q.purchases|num }}</td>
+          <td>{{ pct(q.our_ctr) }}</td><td class="text-slate-500">{{ pct(q.market_ctr) }}</td><td>{{ pct(q.our_conversion) }}</td><td class="text-slate-500">{{ pct(q.market_conversion) }}</td>
+          <td>{{ cash(q.our_price) }}</td><td class="text-slate-500">{{ cash(q.market_price) }}</td><td>{{ cash(q.ad_cost) if q.ad_cost else '–' }}</td>
+        </tr>
+        {% else %}<tr><td colspan="14" class="px-3 py-4 text-slate-500">No search queries for this choice.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="mb-4" data-search-catalog>
+  <h2 class="text-sm font-semibold mb-2 flex items-center gap-1">Search funnel by product{% call info("About the search funnel", "right") %}Each product's results from Amazon search in these weeks, all queries together (Brand Analytics' Search Catalog Performance): times shown, clicks, basket adds, purchases and sales from search (including VAT, at the price paid).{% endcall %}</h2>
+  <div class="rounded-xl bg-white border border-slate-200 overflow-auto">
+    <table class="w-full text-sm tabular-nums min-w-[60rem]">
+      <thead class="text-xs text-slate-600"><tr class="[&>th]:bg-slate-50 [&>th]:border-b [&>th]:border-slate-200 [&>th]:px-2 [&>th]:py-2 [&>th]:font-medium [&>th]:text-right">
+        <th class="!text-left min-w-[16rem]">Product</th><th>Shown</th><th>Clicks</th><th>Click rate</th><th>Basket adds</th><th>Purchases</th><th>Conversion</th><th>Sales</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for c in s.catalog %}
+        <tr class="[&>td]:px-2 [&>td]:py-1.5 [&>td]:text-right">
+          <td class="!text-left"><span class="flex items-center gap-2">{% if c.image %}<img src="{{ c.image }}" alt="" class="w-8 h-8 rounded object-cover shrink-0" loading="lazy">{% endif %}
+            <span class="min-w-0"><span class="block font-mono text-xs">{% if c.sku_id %}<a href="/skus/{{ c.sku_id }}" class="underline decoration-slate-300">{{ c.sku }}</a>{% else %}{{ c.asin }}{% endif %}</span><span class="block text-xs text-slate-500 truncate max-w-[18rem]">{{ c.title }}</span></span></span></td>
+          <td>{{ c.impressions|num }}</td><td>{{ c.clicks|num }}</td><td>{{ pct(c.ctr) }}</td><td>{{ c.cart_adds|num }}</td><td>{{ c.purchases|num }}</td><td>{{ pct(c.conversion) }}</td><td>{{ cash(c.sales) }}</td>
+        </tr>
+        {% else %}<tr><td colspan="8" class="px-3 py-4 text-slate-500">No product figures for these weeks.</td></tr>{% endfor %}
+      </tbody>
+      {% if s.catalog %}<tfoot class="text-xs font-semibold border-t border-slate-200"><tr class="[&>td]:px-2 [&>td]:py-2 [&>td]:text-right"><td class="!text-left">All products</td>
+        <td>{{ s.funnel.impressions|num }}</td><td>{{ s.funnel.clicks|num }}</td><td></td><td>{{ s.funnel.cart_adds|num }}</td><td>{{ s.funnel.purchases|num }}</td><td></td><td>{{ cash(s.funnel.sales) }}</td></tr></tfoot>{% endif %}
+    </table>
+  </div>
+</section>
+<script>
+document.querySelector('[data-search-search]').addEventListener('input', e => {
+  const term = e.target.value.trim().toLowerCase();
+  document.querySelectorAll('[data-search-row]').forEach(tr => { tr.hidden = term && !tr.dataset.search.includes(term); });
+});
+</script>
+{% endif %}

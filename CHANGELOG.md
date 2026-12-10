@@ -20,6 +20,14 @@
   (the low-inventory-level fee), excess, stranded and unfulfillable stock; a "What to do now" list
   (for example "send from the storage unit"), stock by age, storage charged by month, and a table
   by SKU. New daily sync at 06:10, with Sync now on Connected accounts. Migration 0092.
+- **Amazon reports → Search & Brand is built.** From Amazon Brand Analytics (Search Query Performance
+  and Search Catalog Performance, by week): your impression, click, basket and purchase share of the
+  searches that show your products, your click rate and conversion against the market's, lists of
+  opportunities, leaks ("seen, not clicked", "clicked, not bought") and strongholds, the top search
+  queries and each product's search funnel. With Amazon Ads: search terms that cost money without
+  orders, and ones to target as exact keywords (the Amazon Ads sync now also loads the Sponsored
+  Products search term report). New daily sync at 05:30, with Sync now on Connected accounts.
+  Migration 0093.
 - **Amazon reports: Inventory Health, Lost & Damaged and Search & Brand use the whole screen width**, like Profit &
   Loss and Advertising.
 

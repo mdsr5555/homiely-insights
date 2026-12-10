@@ -63,6 +63,8 @@ def add_jobs(scheduler, settings: Settings, now: datetime) -> list[str]:
     scheduler.add_job(jobs.sync_returns, "cron", hour=6, minute=30, id="sync_returns")
     # Amazon's inventory health and stranded reports (Inventory Health): Amazon updates them daily.
     scheduler.add_job(jobs.sync_inventory_health, "cron", hour=6, minute=10, id="sync_inventory_health")
+    # Brand Analytics' search reports (Search & Brand): a few missing weeks each morning.
+    scheduler.add_job(jobs.sync_search_brand, "cron", hour=5, minute=30, id="sync_search_brand")
     # Money for the Profit & Loss report: financial events, settlements, fee estimates.
     from worker import finance_jobs
     scheduler.add_job(finance_jobs.sync_finances, "cron", hour=7, minute=0, id="sync_finances")
@@ -74,8 +76,8 @@ def add_jobs(scheduler, settings: Settings, now: datetime) -> list[str]:
                       next_run_time=now)
     # Amazon Ads (SP, SB, SD daily reports): does nothing until Amazon Ads is connected.
     scheduler.add_job(jobs.sync_amazon_ads, "cron", hour=ADS_HOUR, minute=20, id="sync_amazon_ads")
-    return ["sync_listings", "sync_inventory", "sync_sales", "sync_returns", "sync_inventory_health", "sync_finances",
-            "sync_settlements", "sync_fee_estimates", "sync_amazon_shipments", "sync_amazon_ads"]
+    return ["sync_listings", "sync_inventory", "sync_sales", "sync_returns", "sync_inventory_health", "sync_search_brand",
+            "sync_finances", "sync_settlements", "sync_fee_estimates", "sync_amazon_shipments", "sync_amazon_ads"]
 
 
 ONCE_STEPS = (("listings", "sync_listings"), ("stock", "sync_inventory"), ("sales", "sync_sales"), ("returns", "sync_returns"))

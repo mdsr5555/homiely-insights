@@ -139,11 +139,13 @@ def fetch_report(
     end: datetime | None = None,
     empty_if_cancelled: bool = False,
     sleep: Callable[[float], None] = time.sleep,
+    options: dict[str, str] | None = None,
 ) -> str:
     """Request a report, wait for it, and return its text (kept in memory, never saved).
 
     Amazon marks a report CANCELLED when there is no data for the period; with
-    `empty_if_cancelled` that returns "" instead of failing.
+    `empty_if_cancelled` that returns "" instead of failing. `options`: the report's reportOptions
+    (Brand Analytics: reportPeriod, asin…). start / end may be dates (Brand Analytics wants days).
     """
     mp = MARKETPLACES[marketplace]
     api = Reports(credentials=_credentials(), marketplace=mp)
@@ -152,6 +154,8 @@ def fetch_report(
         params["dataStartTime"] = start.isoformat()
     if end is not None:
         params["dataEndTime"] = end.isoformat()
+    if options:
+        params["reportOptions"] = options
     report_id = with_backoff(lambda: api.create_report(**params)).payload["reportId"]
     log.info("Amazon %s: %s requested, waiting for Amazon to prepare it…", marketplace, report_type)
 

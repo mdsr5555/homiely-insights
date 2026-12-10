@@ -27,7 +27,7 @@ from app.models import (
     Sku,
     SyncRun,
 )
-from app.services import amazon, amazon_inbound, inventory_health, returns
+from app.services import amazon, amazon_inbound, inventory_health, returns, search_brand
 from app.services.shipments import destination_marketplace
 
 log = logging.getLogger(__name__)
@@ -653,6 +653,48 @@ def _sync_inventory_health() -> int:
     return total
 
 
+def _sync_search_brand() -> int:
+    """Brand Analytics' Search Query Performance and Search Catalog Performance reports, a week at a
+    time, for each stock marketplace (Reports → Amazon → Search & Brand): at most
+    search_brand.WEEKS_PER_RUN missing weeks per account, newest first."""
+    total, failures = 0, []
+    today = _local_today()
+    for marketplace in get_settings().stock_marketplace_list:
+        try:
+            with session_scope() as session:
+                asins = search_brand.brand_asins(session, marketplace, today)
+                weeks = search_brand.weeks_to_load(session, marketplace, today)
+            for start, reports in weeks:
+                end = start + timedelta(days=6)
+                if "catalog" in reports:
+                    text = amazon.fetch_report(marketplace, search_brand.CATALOG_REPORT, start, end, empty_if_cancelled=True,
+                                               options={"reportPeriod": "WEEK"})
+                    with session_scope() as session:
+                        total += search_brand.store_week(session, marketplace, "catalog", start, search_brand.parse_catalog(text),
+                                                         datetime.now(UTC), today)
+                if "queries" in reports and asins:
+                    rows = []
+                    for batch in search_brand.asin_batches(asins):
+                        text = amazon.fetch_report(marketplace, search_brand.QUERIES_REPORT, start, end, empty_if_cancelled=True,
+                                                   options={"reportPeriod": "WEEK", "asin": batch})
+                        rows += search_brand.parse_queries(text)
+                    with session_scope() as session:
+                        total += search_brand.store_week(session, marketplace, "queries", start, rows, datetime.now(UTC), today)
+                log.info("sync_search_brand %s: week of %s read", marketplace, start)
+        except amazon.AmazonConfigError:
+            raise
+        except Exception as exc:
+            log.exception("sync_search_brand %s failed", marketplace)
+            failures.append(f"{marketplace}: {search_brand.refused_message(exc) or f'{type(exc).__name__}: {exc}'}")
+    if failures:
+        raise RuntimeError(f"{total} rows saved, but: " + " | ".join(failures))
+    return total
+
+
+def sync_search_brand() -> bool:
+    return _run_job("sync_search_brand", _sync_search_brand)
+
+
 def sync_inventory_health() -> bool:
     return _run_job("sync_inventory_health", _sync_inventory_health)
 
@@ -848,6 +890,7 @@ JOBS: dict[str, Callable[[], bool]] = {
     "sync_amazon_shipments": sync_amazon_shipments,  # twice a day and at start-up: Shipments → Amazon shipments
     "sync_returns": sync_returns,  # daily: the last 45 days of returns (UK and FR)
     "sync_inventory_health": sync_inventory_health,  # daily 06:10: Reports → Amazon → Inventory Health
+    "sync_search_brand": sync_search_brand,  # daily 05:30: Reports → Amazon → Search & Brand (a few weeks a run)
     "backfill_returns": backfill_returns,  # by hand: the last 12 months of returns (about an hour)
     "shipment_notifications": shipment_notifications,  # daily and at start-up, every environment: the bell's shipment reminders
     "support_purge": support_purge,  # daily and at start-up, every environment: Support's buyer data kept 90 days at most

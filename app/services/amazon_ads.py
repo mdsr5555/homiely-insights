@@ -67,8 +67,15 @@ REPORTS = {
            "columns": ["date", "campaignName", "impressions", "clicks", "cost", "sales", "purchases", "unitsSold"]},
     "SD": {"adProduct": "SPONSORED_DISPLAY", "reportTypeId": "sdCampaigns", "groupBy": ["campaign"],
            "columns": ["date", "campaignName", "impressions", "clicks", "cost", "sales", "purchases", "unitsSold"]},
+    # What shoppers typed that showed the Sponsored Products ads (Reports → Search & Brand), stored
+    # apart (amazon_ads_search_terms), not in amazon_ads_daily.
+    "ST": {"adProduct": "SPONSORED_PRODUCTS", "reportTypeId": "spSearchTerm", "groupBy": ["searchTerm"],
+           "columns": ["date", "campaignName", "searchTerm", "keyword", "targeting", "matchType", "impressions", "clicks", "cost",
+                       "sales7d", "purchases7d", "unitsSoldClicks7d"]},
 }
-AD_PRODUCT_NAMES = {"SP": "Sponsored Products", "SB": "Sponsored Brands", "SD": "Sponsored Display"}
+SPEND_KINDS = ("SP", "SB", "SD")  # the ad spend (amazon_ads_daily); ST is the same spend again, by search term
+AD_PRODUCT_NAMES = {"SP": "Sponsored Products", "SB": "Sponsored Brands", "SD": "Sponsored Display",
+                    "ST": "Sponsored Products search terms"}
 
 
 class AdsError(RuntimeError):
@@ -283,6 +290,32 @@ def report_rows(kind: str, data: list[dict], currency: str) -> list[dict]:
     return list(rows.values())
 
 
+def search_term_rows(data: list[dict], currency: str) -> list[dict]:
+    """The search term report's rows, as amazon_ads_search_terms values (one per day, search term,
+    keyword or target, match type and campaign)."""
+    rows: dict[tuple, dict] = {}
+    for item in data:
+        day = date.fromisoformat(str(item["date"])[:10])
+        term = (item.get("searchTerm") or "").strip().lower()
+        if not term:
+            continue
+        keyword = (item.get("keyword") or item.get("targeting") or "").strip()
+        match = (item.get("matchType") or "").strip().upper()[:40]
+        campaign = (item.get("campaignName") or "")[:300]
+        row = rows.setdefault((day, term, keyword, match, campaign), {
+            "date": day, "search_term": term, "keyword": keyword, "match_type": match, "campaign": campaign, "currency": currency,
+            "impressions": 0, "clicks": 0, "cost": ZERO, "sales": ZERO, "orders": 0, "units": 0})
+        row["impressions"] += _number(item.get("impressions"), int)
+        row["clicks"] += _number(item.get("clicks"), int)
+        row["cost"] += _number(item.get("cost"))
+        row["sales"] += _number(item.get("sales7d"))
+        row["orders"] += _number(item.get("purchases7d"), int)
+        row["units"] += _number(item.get("unitsSoldClicks7d"), int)
+    for row in rows.values():
+        row["cost"], row["sales"] = row["cost"].quantize(Decimal("0.01")), row["sales"].quantize(Decimal("0.01"))
+    return list(rows.values())
+
+
 def create_report(client: Client, profile: AmazonAdsProfile, kind: str, start: date, end: date) -> str:
     """Ask Amazon to make one report (it's made in the background); its ID."""
     spec = REPORTS[kind]
@@ -325,6 +358,13 @@ def fetch_report(client: Client, profile: AmazonAdsProfile, kind: str, start: da
 
 
 def store(db: Session, profile: AmazonAdsProfile, kind: str, start: date, end: date, rows: list[dict]) -> int:
+    if kind == "ST":
+        from app.amazon_search_models import AmazonAdsSearchTerm
+        db.execute(delete(AmazonAdsSearchTerm).where(AmazonAdsSearchTerm.profile_id == profile.id, AmazonAdsSearchTerm.date >= start,
+                                                     AmazonAdsSearchTerm.date <= end))
+        db.add_all(AmazonAdsSearchTerm(profile_id=profile.id, **row) for row in rows if start <= row["date"] <= end)
+        db.flush()
+        return sum(1 for row in rows if start <= row["date"] <= end)
     db.execute(delete(AmazonAdsDaily).where(AmazonAdsDaily.profile_id == profile.id, AmazonAdsDaily.ad_product == kind,
                                             AmazonAdsDaily.date >= start, AmazonAdsDaily.date <= end))
     db.add_all(AmazonAdsDaily(profile_id=profile.id, **row) for row in rows if start <= row["date"] <= end)
@@ -361,7 +401,7 @@ def pending_reports(db: Session) -> list[AmazonAdsReport]:
 def _problem(report: AmazonAdsReport, exc: AdsError) -> bool:
     """Whether a refused report is worth telling: Sponsored Brands / Display refused just means the
     profile has none."""
-    return report.ad_product == "SP" or exc.status not in (400, 401, 403, 404)
+    return report.ad_product in ("SP", "ST") or exc.status not in (400, 401, 403, 404)
 
 
 def ask(db: Session, client: Client, today: date, now: datetime | None = None) -> tuple[int, list[str]]:
@@ -407,7 +447,7 @@ def ask(db: Session, client: Client, today: date, now: datetime | None = None) -
                 try:
                     report_id = create_report(client, profile, kind, first, last)
                 except AdsError as exc:
-                    if kind == "SP" or exc.status not in (400, 401, 403, 404):
+                    if kind in ("SP", "ST") or exc.status not in (400, 401, 403, 404):
                         problems.append(f"{profile.marketplace} {AD_PRODUCT_NAMES[kind]}: {exc}")
                         break
                     if first < short_keep:
@@ -442,7 +482,9 @@ def collect(db: Session, client: Client, now: datetime | None = None) -> tuple[i
                 report.error = f"Amazon didn't make it within {REPORT_EXPIRY_HOURS} hours: the next sync asks again."
                 problems.append(f"{profile.marketplace} {AD_PRODUCT_NAMES[report.ad_product]}: {report.error}")
             continue
-        stored = store(db, profile, report.ad_product, report.start, report.end, report_rows(report.ad_product, data, profile.currency))
+        rows = (search_term_rows(data, profile.currency) if report.ad_product == "ST"
+                else report_rows(report.ad_product, data, profile.currency))
+        stored = store(db, profile, report.ad_product, report.start, report.end, rows)
         report.status, report.finished_at, report.rows = "done", now, stored
         total += stored
         log.info("Amazon Ads: %s %s %s to %s ready, %s row(s)", profile.marketplace, report.ad_product, report.start, report.end, stored)
@@ -582,5 +624,5 @@ def summary(db: Session, marketplace: str, start: date, end: date) -> Summary | 
         spend, sales = days.get(r.date, (ZERO, ZERO))
         days[r.date] = (spend + Decimal(r.cost), sales + Decimal(r.sales))
     order = lambda items: sorted(items, key=lambda m: (-m.cost, m.label))  # noqa: E731
-    return Summary(total, [products[k] for k in REPORTS if k in products], order(skus.values()), order(campaigns.values()),
+    return Summary(total, [products[k] for k in SPEND_KINDS if k in products], order(skus.values()), order(campaigns.values()),
                    [(d, *days[d]) for d in sorted(days)], profile.currency)

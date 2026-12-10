@@ -57,12 +57,13 @@ class FakeAmazon:
                              {"profileId": 222, "countryCode": "FR", "currencyCode": "EUR", "accountInfo": {"name": "Homiely FR", "type": "seller"}},
                              {"profileId": 333, "countryCode": "DE", "currencyCode": "EUR", "accountInfo": {"type": "seller"}}])
         if method == "POST" and path == "/reporting/reports":
-            kind = {"spAdvertisedProduct": "SP", "sbCampaigns": "SB", "sdCampaigns": "SD"}[kwargs["json"]["configuration"]["reportTypeId"]]
+            kind = {"spAdvertisedProduct": "SP", "sbCampaigns": "SB", "sdCampaigns": "SD",
+                    "spSearchTerm": "ST"}[kwargs["json"]["configuration"]["reportTypeId"]]
             body = kwargs["json"]
             days = (date.fromisoformat(body["endDate"]) - date.fromisoformat(body["startDate"])).days + 1
             if days > 31:  # what Amazon says
                 return Response({"code": "400", "detail": f"startDate to endDate range ({days} days) must not exceed maximum range (31 days)"}, 400)
-            if kind not in self.reports:
+            if kind not in self.reports and kind != "ST":  # search terms: none unless a test gives some
                 return Response({"code": "UNAUTHORIZED"}, 403)
             return Response({"reportId": kind})
         if path.startswith("/reporting/reports/"):
@@ -70,7 +71,7 @@ class FakeAmazon:
         raise AssertionError(path)
 
     def get(self, url, timeout=None):
-        return Response(content=gzip.compress(json.dumps(self.reports[url.rsplit("/", 1)[1]]).encode()))
+        return Response(content=gzip.compress(json.dumps(self.reports.get(url.rsplit("/", 1)[1], [])).encode()))
 
 
 def connect(db, monkeypatch, fake):
@@ -343,7 +344,7 @@ def test_a_profile_without_sponsored_brands_is_asked_once_and_not_a_problem(db, 
     result = amazon_ads.sync(db, date(2026, 10, 1), sleep=lambda s: None)
     assert result.problems == [] and reports_asked(db, "SB") == [] and reports_asked(db, "SD") == []
     uk_posts = [a for a in fake.asked if a[:2] == ("POST", "/reporting/reports") and a[2] == "111"]
-    assert len(uk_posts) == 3 + 2 + 2  # SP 3 parts; SB and SD: the old part refused, then the next, then stopped
+    assert len(uk_posts) == 3 + 2 + 2 + 3  # SP 3 parts; SB and SD: the old part refused, then the next, then stopped; search terms 3
 
 
 def test_dev_loads_5_weeks_the_first_time(monkeypatch):
@@ -402,18 +403,18 @@ def test_a_slow_report_is_collected_later_never_asked_for_twice(db, ads_keys, mo
     first = amazon_ads.sync(db, date(2026, 10, 1), sleep=lambda s: None, wait_rounds=0)
     db.commit()
     asked = sum(1 for a in fake.asked if a[0] == "POST")
-    assert first.problems == [] and first.rows == 0 and first.pending == 6  # UK and FR: 3 parts of 90 days each
+    assert first.problems == [] and first.rows == 0 and first.pending == 12  # UK and FR: 3 parts of 90 days each, SP and its search terms
     assert amazon_ads.profile_for(db, "UK").synced_from is None  # not loaded yet: P&L keeps its estimate
     # The collect job (no asking): Amazon still making them (twice), then ready.
     for _ in range(2):
-        assert amazon_ads.sync(db, date(2026, 10, 1), asking=False, wait_rounds=0).pending == 6
+        assert amazon_ads.sync(db, date(2026, 10, 1), asking=False, wait_rounds=0).pending == 12
     done = amazon_ads.sync(db, date(2026, 10, 1), asking=False, wait_rounds=0)
     db.commit()
     assert done.pending == 0 and done.rows == 4 and sum(1 for a in fake.asked if a[0] == "POST") == asked
     assert amazon_ads.profile_for(db, "UK").synced_from == date(2026, 7, 3)
     # Asked again soon after: no report is asked for again (made in the last 12 hours).
     amazon_ads.sync(db, date(2026, 10, 1), wait_rounds=0)
-    assert db.scalar(select(func.count()).select_from(AmazonAdsReport)) == 6
+    assert db.scalar(select(func.count()).select_from(AmazonAdsReport)) == 12
     # One Amazon never makes: failed after 6 hours, and said so.
     db.add(AmazonAdsReport(profile_id=amazon_ads.profile_for(db, "UK").id, ad_product="SP", start=date(2026, 9, 1),
                            end=date(2026, 9, 30), report_id="never", batch="b", status="pending",
