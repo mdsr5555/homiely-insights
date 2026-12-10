@@ -320,9 +320,10 @@ def search_brand_tab(request: Request, db: Session, context: dict):
     marketplace = q.get("marketplace") if q.get("marketplace") in pnl.ACCOUNTS else "UK"
     weeks = int(q.get("weeks")) if q.get("weeks") in ("1", "4", "13") else 4
     asin = (q.get("asin") or "").strip().upper()[:20] or None
-    data = search_brand.page_data(db, marketplace, weeks, asin)
+    find = (q.get("q") or "").strip()[:100]
+    data = search_brand.page_data(db, marketplace, weeks, asin, find)
     context.update({"search": data, "accounts": pnl.ACCOUNTS, "search_periods": search_brand.PERIODS,
-                    "v": {"marketplace": marketplace, "weeks": weeks, "asin": asin or ""},
+                    "v": {"marketplace": marketplace, "weeks": weeks, "asin": asin or "", "q": find},
                     "search_symbol": pnl.SYMBOLS.get(data.get("currency") or pnl.ACCOUNT_CURRENCY.get(marketplace, "GBP"), "£"),
                     "thresholds": {"low": search_brand.LOW_IMPRESSION_SHARE, "leak": int(search_brand.LEAK_RATIO * 100),
                                    "strong": search_brand.STRONG_PURCHASE_SHARE}})

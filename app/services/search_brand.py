@@ -45,6 +45,7 @@ LOW_IMPRESSION_SHARE = Decimal("10")  # % : an opportunity below this
 LEAK_RATIO = Decimal("0.6")  # a step's share under 60% of the step before: a leak
 STRONG_PURCHASE_SHARE = Decimal("20")  # %
 LIST_SIZE = 25
+TABLE_ROWS = 200  # Top search queries: the most searched shown (thousands of rows froze the page); search finds the rest
 
 # ---------------------------------------------------------------- weeks (pure)
 
@@ -355,7 +356,7 @@ def synced(db: Session) -> SyncRun | None:
     return db.scalar(select(SyncRun).where(SyncRun.job == JOB).order_by(SyncRun.id.desc()).limit(1))
 
 
-def page_data(db: Session, marketplace: str, weeks: int = 4, asin: str | None = None) -> dict:
+def page_data(db: Session, marketplace: str, weeks: int = 4, asin: str | None = None, find: str = "") -> dict:
     available = loaded_weeks(db, marketplace)
     run = synced(db)
     if not available:
@@ -407,8 +408,10 @@ def page_data(db: Session, marketplace: str, weeks: int = 4, asin: str | None = 
         c["sku"], c["title"], c["image"], c["sku_id"] = titles.get(c["asin"], (None, "", None, None))
     funnel = {name: sum(c[name] for c in catalog.values()) for name in ("impressions", "clicks", "cart_adds", "purchases")}
     funnel["sales"] = sum((c["sales"] for c in catalog.values()), Decimal(0))
+    find = find.strip().lower()
+    matching = [q for q in by_volume if find in q.query.lower()] if find else by_volume
     asin_choices = sorted(((a, titles.get(a, (a, "", None, None))) for a in catalog), key=lambda x: x[1][0] or x[0])
-    return {"weeks": current, "available": available, "start": start, "end": end, "run": run, "queries": by_volume,
+    return {"weeks": current, "available": available, "start": start, "end": end, "run": run, "queries": matching[:TABLE_ROWS], "query_matches": len(matching), "query_total": len(by_volume),
             "kpis": kpis, "kpis_before": kpis_before, "opportunities": opportunities, "unclicked": unclicked, "unbought": unbought,
             "strongholds": strongholds, "ads": ads, "catalog": sorted(catalog.values(), key=lambda c: -c["impressions"]),
             "funnel": funnel, "asin_choices": asin_choices,

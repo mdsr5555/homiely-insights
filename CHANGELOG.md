@@ -30,7 +30,8 @@
   queries and each product's search funnel. With Amazon Ads: search terms that cost money without
   orders, and ones to target as exact keywords (the Amazon Ads sync now also loads the Sponsored
   Products search term report). New daily sync at 05:30, with Sync now on Connected accounts.
-  Migration 0093.
+  Migration 0093. The Top search queries table shows the 200 most searched (every query at once
+  made the page freeze); its search box looks through all of them.
 - **Amazon reports: Inventory Health, Lost & Damaged and Search & Brand use the whole screen width**, like Profit &
   Loss and Advertising.
 

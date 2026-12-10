@@ -233,3 +233,20 @@ def test_the_sync_is_on_the_schedule_and_has_a_button():
     from worker import manual_jobs
     assert "sync_search_brand" in jobs.JOBS and "sync_search_brand" in manual_jobs._jobs()
     assert manual_sync.JOBS["sync_search_brand"] == "Amazon search (Brand Analytics)" and "sync_search_brand" in connected.SELLER_JOBS
+
+
+def test_the_top_queries_table_shows_the_most_searched_and_search_finds_the_rest(logged_in, db, shop, monkeypatch):  # noqa: F811
+    """Thousands of rows froze the page: it shows TABLE_ROWS, and the search box looks through them all."""
+    load(db, monkeypatch)
+    monkeypatch.setattr(search_brand, "TABLE_ROWS", 2)
+    data = search_brand.page_data(db, "UK", weeks=1)
+    assert [q.query for q in data["queries"]] == ["storage basket", "oval basket"]
+    assert (data["query_matches"], data["query_total"]) == (4, 4)
+    assert len(data["opportunities"]) == 1  # the lists still look at every query
+    found = search_brand.page_data(db, "UK", weeks=1, find="Wicker")
+    assert [q.query for q in found["queries"]] == ["wicker basket"] and found["query_matches"] == 1
+    page = logged_in.get("/reports/amazon/search-brand?weeks=1").text
+    assert "the 2 most searched of 4" in page
+    page = logged_in.get("/reports/amazon/search-brand?weeks=1&q=wicker").text
+    assert "1 matching “wicker”" in page and 'value="wicker"' in page
+    assert page.count("data-search-row") == 1

@@ -96,7 +96,11 @@
 <section class="mb-4" data-search-table>
   <div class="flex flex-wrap items-center gap-2 mb-2">
     <h2 class="text-sm font-semibold flex items-center gap-1">Top search queries{% call info("About top search queries", "right") %}Every query that showed your products in these weeks, most searched first. Shares are yours of the whole market's impressions, clicks, basket adds and purchases for the query; the arrows compare with the weeks before. Price: the median price clicked, yours and the market's. Query rank is Amazon's: 1 is the query that matters most to your product.{% endcall %}</h2>
-    <input type="search" placeholder="Search queries…" aria-label="Search queries" data-search-search class="ml-auto w-full sm:w-64 rounded-lg border border-slate-300 px-3 h-10 text-base sm:text-sm">
+    <span class="text-xs text-slate-500" data-search-shown>{% if s.queries|length < s.query_matches %}the {{ s.queries|length|num }} most searched of {{ s.query_matches|num }}{% if v.q %} matching{% endif %}{% elif v.q %}{{ s.query_matches|num }} matching “{{ v.q }}”{% else %}{{ s.query_total|num }}{% endif %}</span>
+    <form method="get" class="ml-auto flex gap-2 w-full sm:w-auto" data-search-find>
+      <input type="hidden" name="marketplace" value="{{ v.marketplace }}"><input type="hidden" name="weeks" value="{{ v.weeks }}">{% if v.asin %}<input type="hidden" name="asin" value="{{ v.asin }}">{% endif %}
+      <input type="search" name="q" value="{{ v.q }}" placeholder="Search all queries…" aria-label="Search queries" data-search-search class="w-full sm:w-64 rounded-lg border border-slate-300 px-3 h-10 text-base sm:text-sm">
+      <button class="rounded-lg border border-slate-300 px-3 h-10 text-sm hover:bg-slate-50">Search</button></form>
   </div>
   <div class="rounded-xl bg-white border border-slate-200 overflow-auto max-h-[75dvh]">
     <table class="w-full text-sm tabular-nums min-w-[78rem]">
@@ -138,10 +142,4 @@
     </table>
   </div>
 </section>
-<script>
-document.querySelector('[data-search-search]').addEventListener('input', e => {
-  const term = e.target.value.trim().toLowerCase();
-  document.querySelectorAll('[data-search-row]').forEach(tr => { tr.hidden = term && !tr.dataset.search.includes(term); });
-});
-</script>
 {% endif %}
