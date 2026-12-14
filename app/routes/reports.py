@@ -220,6 +220,10 @@ def amazon_tab(tab: str, request: Request, db: Session):
         return search_brand_tab(request, db, context)
     if tab == "ranking":
         return ranking_tab(request, db, context)
+    if tab == "sales-traffic":
+        return sales_traffic_tab(request, db, context)
+    if tab == "listing-health":
+        return listing_health_tab(request, db, context)
     if tab != "profit-loss":
         return templates.TemplateResponse(request, "reports_amazon.html", context)
     filters, values, errors = read_filters(request)
@@ -323,6 +327,34 @@ def inventory_health_tab(request: Request, db: Session, context: dict):
     context.update({"health": inventory_health.page_data(db, marketplace, local_today()), "accounts": pnl.ACCOUNTS,
                     "v": {"marketplace": marketplace}, "health_currency": pnl.SYMBOLS.get(pnl.ACCOUNT_CURRENCY.get(marketplace, "GBP"), "£"),
                     "storage_categories": inventory_health.STORAGE_CATEGORIES})
+    return templates.TemplateResponse(request, "reports_amazon.html", context)
+
+
+def sales_traffic_tab(request: Request, db: Session, context: dict):
+    """Amazon reports → Sales & Traffic: sessions, conversion and Buy Box from Amazon's Sales and
+    Traffic report (app/services/sales_traffic.py), for one account and 7, 30 or 90 days."""
+    from app.services import sales_traffic
+    q = request.query_params
+    marketplace = q.get("marketplace") if q.get("marketplace") in pnl.ACCOUNTS else "UK"
+    days = int(q.get("days")) if q.get("days") in ("7", "30", "90") else 30
+    data = sales_traffic.page_data(db, marketplace, days)
+    context.update({"traffic": data, "accounts": pnl.ACCOUNTS, "traffic_periods": sales_traffic.PERIODS,
+                    "v": {"marketplace": marketplace, "days": days},
+                    "traffic_chart": sales_traffic.chart_svg(data.get("chart") or []),
+                    "change_pct": sales_traffic.change, "change_pts": sales_traffic.points,
+                    "traffic_symbol": pnl.SYMBOLS.get(data.get("currency") or pnl.ACCOUNT_CURRENCY.get(marketplace, "GBP"), "£")})
+    return templates.TemplateResponse(request, "reports_amazon.html", context)
+
+
+def listing_health_tab(request: Request, db: Session, context: dict):
+    """Amazon reports → Listing Health: is each listing buyable, Amazon's issues, content and how it
+    sells (app/services/listing_health.py), for one account."""
+    from app.services import listing_health
+    marketplace = request.query_params.get("marketplace")
+    marketplace = marketplace if marketplace in pnl.ACCOUNTS else "UK"
+    context.update({"lh": listing_health.page_data(db, marketplace, local_today()), "accounts": pnl.ACCOUNTS,
+                    "v": {"marketplace": marketplace}, "lh_good": listing_health.GOOD_SCORE, "lh_days": listing_health.SALES_DAYS,
+                    "lh_symbol": pnl.SYMBOLS.get(pnl.ACCOUNT_CURRENCY.get(marketplace, "GBP"), "£")})
     return templates.TemplateResponse(request, "reports_amazon.html", context)
 
 

@@ -4,7 +4,7 @@
 {% from "_dates.html" import date_input %}
 {% block title %}Amazon reports · {{ tabs[tab][0] }} · Homiely Insights{% endblock %}
 {# Profit & Loss, Advertising, Inventory Health, Lost & Damaged and Search & Brand are wide worksheets: they use the whole screen width. #}
-{% block main_width %}{{ 'max-w-none' if tab in ('profit-loss', 'advertising', 'inventory-health', 'lost-damaged', 'search-brand', 'ranking') else 'max-w-5xl' }}{% endblock %}
+{% block main_width %}{{ 'max-w-none' if tab in ('profit-loss', 'advertising', 'inventory-health', 'lost-damaged', 'search-brand', 'ranking', 'sales-traffic', 'listing-health') else 'max-w-5xl' }}{% endblock %}
 {% block content %}
 <div class="flex items-center justify-between gap-2 mb-4">
   <h1 class="text-2xl font-semibold">Amazon reports</h1>
@@ -35,6 +35,10 @@
 {% include "_search_brand.html" %}
 {% elif tab == 'ranking' %}
 {% include "_ranking.html" %}
+{% elif tab == 'sales-traffic' %}
+{% include "_sales_traffic.html" %}
+{% elif tab == 'listing-health' %}
+{% include "_listing_health.html" %}
 {% elif tab != 'profit-loss' %}
 <section class="rounded-xl bg-white border border-slate-200 p-6 text-center" data-coming-soon>
   <p class="text-xs font-semibold uppercase tracking-wide text-emerald-700">Coming soon</p>

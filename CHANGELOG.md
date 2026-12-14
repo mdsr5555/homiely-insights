@@ -2,6 +2,16 @@
 
 ## Unreleased (v0.9.4)
 
+- **Amazon reports → Sales & Traffic and Listing Health are built**, both full width.
+  **Sales & Traffic**: Amazon's Business Reports figures for 7, 30 or 90 days against the days
+  before: sessions, page views, units, sales, conversion, Buy Box and sales per session; a daily
+  chart; "Needs attention" (Buy Box lost, conversion or traffic down, low conversion, traffic up);
+  and every product family with its variations. **Listing Health**: each listing's status from
+  Amazon (buyable or not, errors, warnings and Amazon's messages), a content score (title, bullet
+  points, images, description, search terms), "Fix first" in order of urgency, and every listing
+  with its selling figures, filters and the details. New daily syncs at 05:50 and 06:20, with Sync
+  now on Connected accounts. Migration 0095.
+
 - **Support → eBay: after Approve and send, the suggested reply box goes.** The reply sent is in the
   conversation (green), and the box says when it went; a new suggestion comes when the buyer
   answers.

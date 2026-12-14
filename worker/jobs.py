@@ -27,7 +27,7 @@ from app.models import (
     Sku,
     SyncRun,
 )
-from app.services import amazon, amazon_inbound, inventory_health, ranking, returns, search_brand
+from app.services import amazon, amazon_inbound, inventory_health, listing_health, ranking, returns, sales_traffic, search_brand
 from app.services.shipments import destination_marketplace
 
 log = logging.getLogger(__name__)
@@ -738,6 +738,76 @@ def sync_rankings() -> bool:
     return _run_job("sync_rankings", _sync_rankings)
 
 
+def _sync_sales_traffic() -> int:
+    """Amazon's Sales and Traffic report for UK and France (Reports → Amazon → Sales & Traffic): the
+    day totals for the last TOTAL_DAYS days in one report, then by child ASIN one day a report: the
+    last few days again and some older missing ones (sales_traffic.asin_days_to_load)."""
+    total, failures = 0, []
+    yesterday = _local_today() - timedelta(days=1)
+    options = {"dateGranularity": "DAY", "asinGranularity": "CHILD"}
+    for marketplace in get_settings().sales_marketplace_list:
+        try:
+            text_ = amazon.fetch_report(marketplace, sales_traffic.REPORT, yesterday - timedelta(days=sales_traffic.TOTAL_DAYS - 1),
+                                        yesterday, empty_if_cancelled=True, options=options)
+            days, _ = sales_traffic.parse(text_)
+            with session_scope() as session:
+                total += sales_traffic.store_days(session, marketplace, days, datetime.now(UTC))
+                wanted = sales_traffic.asin_days_to_load(session, marketplace, yesterday)
+            for day in wanted:
+                text_ = amazon.fetch_report(marketplace, sales_traffic.REPORT, day, day, empty_if_cancelled=True, options=options)
+                _, asins = sales_traffic.parse(text_)
+                with session_scope() as session:
+                    total += sales_traffic.store_asins(session, marketplace, day, asins, datetime.now(UTC))
+            log.info("sync_sales_traffic %s: %s days, %s days by ASIN", marketplace, len(days), len(wanted))
+        except amazon.AmazonConfigError:
+            raise
+        except Exception as exc:
+            log.exception("sync_sales_traffic %s failed", marketplace)
+            failures.append(f"{marketplace}: {type(exc).__name__}: {exc}")
+    if failures:
+        raise RuntimeError(f"{total} rows saved, but: " + " | ".join(failures))
+    return total
+
+
+def sync_sales_traffic() -> bool:
+    return _run_job("sync_sales_traffic", _sync_sales_traffic)
+
+
+def _sync_listing_health() -> int:
+    """Each listing's state from the Listings Items API, for UK and France (Reports → Amazon →
+    Listing Health). Needs the seller ID: AMAZON_SELLER_ID, else the Amazon Ads connection's."""
+    from app.services import amazon_ads
+    total, failures = 0, []
+    today = _local_today()
+    for marketplace in get_settings().sales_marketplace_list:
+        try:
+            with session_scope() as session:
+                skus = listing_health.skus_to_check(session, marketplace, today)
+                seller = amazon_ads.seller_id(session, marketplace) if skus else None
+            if not skus:
+                continue
+            if not seller:
+                raise RuntimeError("No Amazon seller ID: connect Amazon Ads (Connected accounts) or set AMAZON_SELLER_ID on the server.")
+            items = amazon.fetch_listing_items(seller, skus, marketplace)
+            mp_id = amazon.MARKETPLACES[marketplace].marketplace_id
+            rows = [listing_health.parse_item(sku, payload, mp_id) for sku, payload in items.items()]
+            with session_scope() as session:
+                total += listing_health.store(session, marketplace, rows, today, datetime.now(UTC))
+            log.info("sync_listing_health %s: %s listings", marketplace, len(rows))
+        except amazon.AmazonConfigError:
+            raise
+        except Exception as exc:
+            log.exception("sync_listing_health %s failed", marketplace)
+            failures.append(f"{marketplace}: {type(exc).__name__}: {exc}")
+    if failures:
+        raise RuntimeError(f"{total} rows saved, but: " + " | ".join(failures))
+    return total
+
+
+def sync_listing_health() -> bool:
+    return _run_job("sync_listing_health", _sync_listing_health)
+
+
 def sync_inventory_health() -> bool:
     return _run_job("sync_inventory_health", _sync_inventory_health)
 
@@ -935,6 +1005,8 @@ JOBS: dict[str, Callable[[], bool]] = {
     "sync_inventory_health": sync_inventory_health,  # daily 06:10: Reports → Amazon → Inventory Health
     "sync_search_brand": sync_search_brand,  # daily 05:30: Reports → Amazon → Search & Brand (a few weeks a run)
     "sync_rankings": sync_rankings,  # daily 06:50: Reports → Amazon → Ranking (Best Sellers Rank)
+    "sync_sales_traffic": sync_sales_traffic,  # daily 05:50: Reports → Amazon → Sales & Traffic
+    "sync_listing_health": sync_listing_health,  # daily 06:20: Reports → Amazon → Listing Health
     "backfill_returns": backfill_returns,  # by hand: the last 12 months of returns (about an hour)
     "shipment_notifications": shipment_notifications,  # daily and at start-up, every environment: the bell's shipment reminders
     "support_purge": support_purge,  # daily and at start-up, every environment: Support's buyer data kept 90 days at most

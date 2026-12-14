@@ -132,6 +132,9 @@ class Settings(BaseSettings):
     amazon_ads_client_id: SecretStr = SecretStr("")
     amazon_ads_client_secret: SecretStr = SecretStr("")
     amazon_ads_token_key: SecretStr = SecretStr("")
+    # Amazon's seller ID (merchant token, e.g. A1B2C3D4E5F6G7), for the Listings Items API (Listing
+    # Health). Optional: without it, it's read from the Amazon Ads connection.
+    amazon_seller_id: str = ""
     # Manual syncs (the Sync buttons): each kind at most once in this many minutes, so a mistake
     # can't flood eBay or Amazon (dev shares production's keysets and quotas).
     manual_sync_min_minutes: int = 10

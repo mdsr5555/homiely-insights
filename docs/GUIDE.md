@@ -222,6 +222,8 @@ The worker runs these jobs by itself:
 | **sync_sales** | Every 3 hours (00:00, 03:00 … 21:00) | Orders from the last 3 days for **UK and France** (each under its own marketplace), totalled into units sold per SKU per day. It re-reads 3 days because orders change after the fact (for example, cancellations). The first sync of each day re-reads the last 29 days instead, so an order cancelled later on drops out too and the totals match Seller Central's Sales dashboard. |
 | **backfill_sales** | Only when you run it by hand, normally once | The last 365 days of orders, so the sales figures and forecasts have a full year of history. |
 | **sync_search_brand** | Every day at 05:30 | Brand Analytics' Search Query Performance and Search Catalog Performance reports, a week (Sunday to Saturday) at a time, for each stock marketplace (Reports → Amazon → Search & Brand). At most 4 missing weeks per account a run, newest first, until the last 13 weeks are in; a recent week that comes back empty is asked again. Needs the app's Brand Analytics role. |
+| **sync_sales_traffic** | Every day at 05:50 | Amazon's Sales and Traffic report (Business Reports' figures) for **UK and France**: the day totals for 120 days, then by child ASIN the last 2 days and up to 8 older missing days, one report a day (Reports → Amazon → Sales & Traffic). |
+| **sync_listing_health** | Every day at 06:20 | Each listing's status, Amazon's issues and its content from the Listings Items API, for **UK and France**: every active Amazon listing and anything sold in the last 90 days (Reports → Amazon → Listing Health). Needs the seller ID (from the Amazon Ads connection, or AMAZON_SELLER_ID). Kept 60 days. |
 | **sync_rankings** | Every day at 06:50 | Each product's Best Sellers Rank (Catalog Items API) for **UK and France**: every active Amazon listing and anything sold in the last 90 days, 20 ASINs a request (Reports → Amazon → Ranking). Amazon gives only today's rank, so each day's is kept, for good. A second run the same day replaces that day's. |
 | **sync_inventory_health** | Every day at 06:10 | Amazon's Manage Inventory Health report and its stranded inventory report, for each stock marketplace (Reports → Amazon → Inventory Health). Each day's report is kept 90 days. |
 | **sync_returns** | Every day at 06:30 | Customer returns (FBA and FBM) for **UK and France** from the last 45 days, whatever marketplaces are switched on (`RETURNS_MARKETPLACES`). |
@@ -832,9 +834,9 @@ can be tagged later the same way.
 **Reports** is a dropdown: **Amazon reports**, **eBay reports** and **TikTok Shop reports**
 (the last says "Coming soon"; eBay reports: below). Amazon reports has nine tabs, each with its own address
 and its own permission (Access Management → Roles & permissions): Profit & Loss, Sales & Traffic, Inventory Health,
-Lost & Damaged, Advertising, Search & Brand, Ranking, Returns & Quality and Listing Health. **Profit & Loss**,
-**Inventory Health**, **Advertising**, **Search & Brand** and **Ranking** are built; the others say what they'll show.
-Profit & Loss, Advertising, Inventory Health, Lost & Damaged, Search & Brand and Ranking use the whole screen width.
+Lost & Damaged, Advertising, Search & Brand, Ranking, Returns & Quality and Listing Health. All but
+**Returns & Quality** are built; it says what it will show. Every built tab except Lost & Damaged's
+narrow parts uses the whole screen width.
 Someone sees only the reports their role is given (admins: all; inventory managers: Inventory Health).
 
 **Profit & Loss** works from the money Amazon actually posts (the Finances API), by the day it
@@ -1153,6 +1155,37 @@ listing and anything sold in the last 90 days is read.
 
 The rank moves through the day with sales; the daily reading is a snapshot. Amazon doesn't give
 organic search position (where a product appears for a keyword) through its APIs.
+
+**Sales & Traffic** shows Amazon's own Sales and Traffic report (the figures in Seller Central's
+Business Reports), for one account and the last 7, 30 or 90 days, against the same number of days
+before (▲ / ▼). It's read every day at 05:50 (Sync now: "Amazon sales & traffic"): the account's
+day totals for 120 days at once, and the figures by product one day a report (the last 2 days again
+each run, as Amazon restates them, and 8 older days, so 120 days by product fill in over about two
+weeks; the page says while they're still coming).
+
+- **Cards**: sessions, page views, units ordered, sales (including VAT), conversion (units ÷
+  sessions), Buy Box % (weighted by page views), sales per session and order items.
+- **Chart**: sessions by day (bars) and conversion (line); hover a day for its figures.
+- **Needs attention**: Buy Box under 90% (20+ page views); conversion or sessions down 30%+ (30+
+  sessions); 50+ sessions at under half the account's conversion; sessions up 50%+ (watch the stock).
+- **By product**: one row per family (as Ranking), ▸ for each variation, with search.
+
+**Listing Health** checks every active Amazon listing (and anything sold in the last 90 days) with
+Amazon's Listings API, daily at 06:20 (Sync now: "Amazon listing health"). It needs the seller ID,
+taken from the Amazon Ads connection (or AMAZON_SELLER_ID in the server's environment file). Each
+day's check is kept 60 days.
+
+- **Cards**: listings checked, buyable, can't be bought, with errors, with warnings, Buy Box lost,
+  the average content score and content gaps; the red figures open the matching listings below.
+  A red line says when a listing that could be bought a week ago can't now.
+- **Fix first**: can't be bought (or not on Amazon), Amazon errors, Buy Box lost, low conversion,
+  warnings, then content gaps; within each, the best sellers first.
+- **Content score** (0–100): title of 80–200 characters (25), 5 bullet points (25), 7+ images
+  (25), a description of 200+ characters (10), backend search terms of 100–249 bytes (15; Amazon
+  ignores more than 249). 70+ is good.
+- **Every listing**: status, errors and warnings, score, images, bullet points, price, and its
+  sessions, conversion, Buy Box and units over 30 days (traffic is the ASIN's, from Sales &
+  Traffic); filter chips and search; ▸ shows Amazon's messages and each content check.
 
 ### Returns (admins and super admins)
 
@@ -2083,6 +2116,8 @@ running app isn't touched. GitHub also runs them on every push (section 8).
 | Inventory health (Amazon's report, today) | `docker compose exec worker python -m worker.jobs sync_inventory_health` |
 | Search (Brand Analytics, up to 4 missing weeks) | `docker compose exec worker python -m worker.jobs sync_search_brand` |
 | Rankings (Best Sellers Rank, today's) | `docker compose exec worker python -m worker.jobs sync_rankings` |
+| Sales & traffic (day totals and some days by product) | `docker compose exec worker python -m worker.jobs sync_sales_traffic` |
+| Listing health (every listing, today's) | `docker compose exec worker python -m worker.jobs sync_listing_health` |
 | **Once:** the last 12 months of returns (about an hour) | `docker compose exec worker python -m worker.jobs backfill_returns` |
 
 Each one prints what it did, and the result also shows in Connected accounts → Amazon.

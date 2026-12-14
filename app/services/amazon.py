@@ -12,7 +12,7 @@ from typing import Any, TypeVar
 from zoneinfo import ZoneInfo
 
 import requests
-from sp_api.api import CatalogItems, FulfillmentInbound, Inventories, Reports
+from sp_api.api import CatalogItems, FulfillmentInbound, Inventories, ListingsItems, Reports
 from sp_api.base import Marketplaces
 from sp_api.base.exceptions import SellingApiRequestThrottledException
 
@@ -410,6 +410,30 @@ def fetch_catalog_items(
         items.extend((response.payload or {}).get("items", []))
         sleep(0.5)  # the API allows about 2 requests a second
     return items
+
+
+# ---------------------------------------------------------------- Listings Items (Listing Health)
+
+LISTINGS_INCLUDED = "summaries,attributes,issues,offers"
+
+
+def fetch_listing_items(seller_id: str, skus: Sequence[str], marketplace: str,
+                        sleep: Callable[[float], None] = time.sleep) -> dict[str, dict | None]:
+    """Each SKU's listing (getListingsItem: summaries, attributes, issues, offers); None for a SKU
+    Amazon doesn't know. About 5 requests a second are allowed."""
+    from sp_api.base.exceptions import SellingApiNotFoundException
+    mp = MARKETPLACES[marketplace]
+    api = ListingsItems(credentials=_credentials(), marketplace=mp)  # the 2021-08-01 API
+    found: dict[str, dict | None] = {}
+    for sku in skus:
+        try:
+            response = with_backoff(lambda sku=sku: api.get_listings_item(seller_id, sku, marketplaceIds=mp.marketplace_id,
+                                                                         includedData=LISTINGS_INCLUDED, issueLocale="en_GB"))
+            found[sku] = response.payload or {}
+        except SellingApiNotFoundException:
+            found[sku] = None
+        sleep(0.25)
+    return found
 
 
 # ---------------------------------------------------------------- FBA inbound shipments

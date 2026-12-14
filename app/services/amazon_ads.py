@@ -240,6 +240,25 @@ def refresh_profiles(db: Session, client: Client) -> list[AmazonAdsProfile]:
     return found
 
 
+def seller_id(db: Session, marketplace: str) -> str | None:
+    """Amazon's seller ID (merchant token) for the Listings Items API: AMAZON_SELLER_ID if set, else the
+    Amazon Ads seller profile's account ID for that marketplace (the same ID); None if neither."""
+    configured_id = (get_settings().amazon_seller_id or "").strip()
+    if configured_id:
+        return configured_id
+    if not connected(db):
+        return None
+    found = None
+    for p in Client(db).request("GET", "/v2/profiles").json():
+        info = p.get("accountInfo") or {}
+        if info.get("type") != "seller" or not info.get("id"):
+            continue
+        if COUNTRY_MARKETPLACE.get((p.get("countryCode") or "").upper()) == marketplace:
+            return info["id"]
+        found = found or info["id"]
+    return found
+
+
 def choose_profiles(db: Session, chosen: dict[str, int | None]) -> None:
     """{"UK": profile row id or None, "FR": …}: the profile used for each marketplace."""
     for row in db.scalars(select(AmazonAdsProfile)):

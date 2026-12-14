@@ -67,6 +67,9 @@ def add_jobs(scheduler, settings: Settings, now: datetime) -> list[str]:
     scheduler.add_job(jobs.sync_search_brand, "cron", hour=5, minute=30, id="sync_search_brand")
     # Each product's Best Sellers Rank (Ranking): Amazon gives only today's, so read every day.
     scheduler.add_job(jobs.sync_rankings, "cron", hour=6, minute=50, id="sync_rankings")
+    # Sessions, conversion and Buy Box (Sales & Traffic), and each listing's state (Listing Health).
+    scheduler.add_job(jobs.sync_sales_traffic, "cron", hour=5, minute=50, id="sync_sales_traffic")
+    scheduler.add_job(jobs.sync_listing_health, "cron", hour=6, minute=20, id="sync_listing_health")
     # Money for the Profit & Loss report: financial events, settlements, fee estimates.
     from worker import finance_jobs
     scheduler.add_job(finance_jobs.sync_finances, "cron", hour=7, minute=0, id="sync_finances")
@@ -79,7 +82,7 @@ def add_jobs(scheduler, settings: Settings, now: datetime) -> list[str]:
     # Amazon Ads (SP, SB, SD daily reports): does nothing until Amazon Ads is connected.
     scheduler.add_job(jobs.sync_amazon_ads, "cron", hour=ADS_HOUR, minute=20, id="sync_amazon_ads")
     return ["sync_listings", "sync_inventory", "sync_sales", "sync_returns", "sync_inventory_health", "sync_search_brand",
-            "sync_rankings", "sync_finances", "sync_settlements", "sync_fee_estimates", "sync_amazon_shipments", "sync_amazon_ads"]
+            "sync_rankings", "sync_sales_traffic", "sync_listing_health", "sync_finances", "sync_settlements", "sync_fee_estimates", "sync_amazon_shipments", "sync_amazon_ads"]
 
 
 ONCE_STEPS = (("listings", "sync_listings"), ("stock", "sync_inventory"), ("sales", "sync_sales"), ("returns", "sync_returns"))

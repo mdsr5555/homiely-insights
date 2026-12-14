@@ -421,9 +421,12 @@ def test_navigation_order_and_reports_menu(logged_in, as_manager):
 
 
 def test_tabs_each_have_a_url_and_coming_soon(logged_in):
-    for slug in ("sales-traffic", "lost-damaged", "returns-quality", "listing-health"):
+    for slug in ("lost-damaged", "returns-quality"):
         page = logged_in.get(f"/reports/amazon/{slug}")
         assert page.status_code == 200 and "data-coming-soon" in page.text and 'aria-current=page' in page.text
+    for slug, marker in (("sales-traffic", "data-traffic-filters"), ("listing-health", "data-lh-filters")):  # built (their own tests)
+        page = logged_in.get(f"/reports/amazon/{slug}").text
+        assert marker in page and "data-coming-soon" not in page
     advertising = logged_in.get("/reports/amazon/advertising").text  # built: the Amazon Ads connection (tests/test_amazon_ads.py)
     assert "data-ads-connection" in advertising and "data-coming-soon" not in advertising
     health = logged_in.get("/reports/amazon/inventory-health").text  # built (tests/test_inventory_health.py)

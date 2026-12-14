@@ -1,0 +1,130 @@
+{# Amazon reports → Sales & Traffic (included by reports_amazon.html): sessions, conversion and Buy Box
+   from Amazon's Sales and Traffic report (app/services/sales_traffic.py). #}
+{% from "_macros.html" import info %}
+{% set t = traffic %}
+{% set input = "block w-full min-w-0 h-10 rounded-lg border border-slate-300 bg-white px-3 text-base sm:text-sm" %}
+{% macro money(value) -%}{%- if value is none -%}–{%- else -%}{{ traffic_symbol }}{{ '{:,.0f}'.format(value) if value >= 1000 else '{:,.2f}'.format(value) }}{%- endif -%}{%- endmacro %}
+{% macro pct(value) -%}{%- if value is none -%}–{%- else -%}{{ value }}%{%- endif -%}{%- endmacro %}
+{% macro delta(value, unit='%', good_up=true) -%}
+{%- if value is not none and value != 0 -%}<span class="block text-[11px] {{ 'text-emerald-700' if (value > 0) == good_up else 'text-red-700' }}">{{ '▲' if value > 0 else '▼' }} {{ value|abs }}{{ ' pts' if unit == 'pts' else '%' }}</span>{%- endif -%}
+{%- endmacro %}
+
+<form method="get" class="rounded-xl bg-white border border-slate-200 p-3 flex flex-wrap items-end gap-x-2 gap-y-3 mb-2 text-sm" data-traffic-filters>
+  <label class="block w-[calc(50%-0.25rem)] sm:w-44"><span class="block text-xs font-medium text-slate-600 mb-1">Account</span>
+    <select name="marketplace" class="{{ input }}">{% for value, text in accounts.items() %}<option value="{{ value }}" {{ 'selected' if value == v.marketplace }}>{{ text }}</option>{% endfor %}</select></label>
+  <label class="block w-[calc(50%-0.25rem)] sm:w-44"><span class="block text-xs font-medium text-slate-600 mb-1">Period</span>
+    <select name="days" class="{{ input }}">{% for value, text in traffic_periods.items() %}<option value="{{ value }}" {{ 'selected' if value == v.days }}>{{ text }}</option>{% endfor %}</select></label>
+  <button class="rounded-lg bg-emerald-600 text-white font-medium px-5 h-10 hover:bg-emerald-700">Apply</button>
+  <p class="text-xs text-slate-500 sm:ml-auto" data-traffic-read>
+    {% if t.run %}Last read {{ (t.run.finished_at or t.run.started_at)|localtime }}{% if t.run.status == 'failed' %} · <span class="text-red-700" data-traffic-error>{{ t.run.error|truncate(220) }}</span>{% endif %} · {% endif %}daily at 05:50.
+    {% if can(me, 'settings.manage') %}<a href="/accounts/amazon" class="underline text-emerald-800">Sync now in Connected accounts</a>{% endif %}</p>
+</form>
+
+{% if not t.latest %}
+<section class="rounded-xl bg-white border border-slate-200 p-6 text-sm text-slate-600" data-traffic-empty>
+  <p class="font-medium text-slate-800">No sales and traffic figures yet for {{ accounts[v.marketplace] }}.</p>
+  <p class="mt-1">They come from Amazon's Sales and Traffic report (the Business Reports' figures), read daily at 05:50; or press Sync now for "Amazon sales &amp; traffic" in Connected accounts → Amazon. The account's day totals come in one go; the figures by product a few days a run (the last 120 days fill in over about two weeks).</p>
+</section>
+{% else %}{% set n = t.total %}{% set b = t.total_before %}
+<p class="text-xs text-slate-500 mb-3">{{ accounts[v.marketplace] }} · {{ t.start|ukdate }} to {{ t.latest|ukdate }} ({{ t.days }} days){% if b %} · arrows: against the {{ t.days }} days before{% endif %} · Amazon's Sales and Traffic report (Business Reports), sales including VAT
+  {%- if t.asin_days < t.days %} · <span class="text-amber-700" data-traffic-partial>figures by product so far cover {{ t.asin_days }} of these {{ t.days }} days (more are read each day)</span>{% endif %}</p>
+
+<section class="grid grid-cols-2 sm:grid-cols-4 2xl:grid-cols-[repeat(8,minmax(0,1fr))] gap-1.5 sm:gap-2 mb-4" data-traffic-kpis>
+  {% for text, value, change, unit, help in [
+      ('Sessions', n.sessions|num, (b and change_pct(n.sessions, b.sessions)), '%', 'Visits to your product pages (one per shopper per 24 hours, however many pages they view). Traffic: from search rank, ads and links.'),
+      ('Page views', n.page_views|num, (b and change_pct(n.page_views, b.page_views)), '%', 'Product page views, all visits together.'),
+      ('Units ordered', n.units|num, (b and change_pct(n.units, b.units)), '%', 'Units ordered on Amazon in the period (ads and organic), as Business Reports.'),
+      ('Sales', money(n.sales), (b and change_pct(n.sales, b.sales)), '%', 'Ordered product sales, including VAT, as Business Reports (orders placed, before refunds).'),
+      ('Conversion', pct(n.conversion), (b and change_pts(n.conversion, b.conversion)), 'pts', 'Units ordered ÷ sessions (Amazon\'s "unit session percentage"): how many visits turn into a sale. Price, reviews, images and delivery speed move it.'),
+      ('Buy Box', pct(n.buy_box), (b and change_pts(n.buy_box, b.buy_box)), 'pts', 'The share of page views where your offer was the one in the Buy Box (weighted by page views). Under about 95%: another seller, or Amazon, takes sales on your listings.'),
+      ('Sales per session', money(n.per_session), (b and change_pct(n.per_session, b.per_session)), '%', 'Sales ÷ sessions: what each visit is worth. Compare with your cost per click.'),
+      ('Order items', n.order_items|num, (b and change_pct(n.order_items, b.order_items)), '%', 'Order lines placed (as Seller Central\'s "Total order items").')] %}
+  <div class="rounded-xl bg-white border border-slate-200 px-2 sm:px-3 py-2 min-w-0" data-traffic-kpi="{{ text }}">
+    <p class="flex items-center justify-between gap-1 text-xs text-slate-500 whitespace-nowrap">{{ text }}{% call info("About " ~ text, "right" if loop.index % 2 == 0 else "left") %}{{ help }}{% endcall %}</p>
+    <p class="text-base sm:text-lg font-semibold tabular-nums leading-tight mt-0.5 truncate">{{ value }}</p>{{ delta(change or none, unit) }}
+  </div>
+  {% endfor %}
+</section>
+
+<div class="grid gap-3 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] mb-4">
+  <section class="rounded-xl bg-white border border-slate-200 p-4 min-w-0" data-traffic-chart>
+    <h2 class="text-sm font-semibold flex items-center gap-1">Sessions and conversion by day{% call info("About the chart", "left") %}Bars: sessions each day (the account's). Line: conversion that day (units ÷ sessions). Hover a day for its figures. A drop in bars is traffic (rank, ads, stock); a drop in the line with steady bars is the listing or the price.{% endcall %}</h2>
+    {% set c = traffic_chart %}
+    <div class="flex items-center gap-4 text-[11px] text-slate-500 mt-1"><span class="inline-flex items-center gap-1"><span class="w-3 h-2 bg-emerald-200 inline-block"></span>Sessions (top {{ c.max_sessions|num }})</span>
+      <span class="inline-flex items-center gap-1"><span class="w-3 h-0.5 bg-slate-700 inline-block"></span>Conversion (top {{ c.max_conversion }}%)</span></div>
+    <svg viewBox="0 0 100 40" preserveAspectRatio="none" class="w-full h-48 mt-2" role="img" aria-label="Sessions and conversion by day">
+      {% for bar in c.bars %}<rect x="{{ bar.x }}" y="{{ 40 - bar.h }}" width="{{ bar.w }}" height="{{ bar.h }}" class="fill-emerald-200 hover:fill-emerald-400"><title>{{ bar.day|ukdate }}: {{ bar.sessions|num }} sessions, {{ bar.units|num }} units, conversion {{ bar.conversion }}%</title></rect>{% endfor %}
+      {% if c.line %}<polyline points="{{ c.line }}" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" class="text-slate-700"/>{% endif %}
+    </svg>
+    <div class="flex justify-between text-[11px] text-slate-500"><span>{{ t.start|ukdate }}</span><span>{{ t.latest|ukdate }}</span></div>
+  </section>
+
+  <section class="rounded-xl bg-white border border-slate-200 min-w-0" data-traffic-attention>
+    <h2 class="px-4 pt-3 pb-2 text-sm font-semibold flex items-center gap-1">Needs attention <span class="text-slate-500 font-normal">({{ t.attention|length }})</span>{% call info("About needs attention", "right") %}Products to look at, from this period against the one before: Buy Box under 90% (20+ page views); conversion down 30%+ or sessions down 30%+ (30+ sessions); many visits (50+) but under half the account's conversion; and sessions up 50%+ (keep the stock up).{% endcall %}</h2>
+    {% if t.attention %}<ul class="divide-y divide-slate-100 max-h-[19rem] overflow-y-auto text-sm">
+      {% for kind, item, why in t.attention %}
+      <li class="px-4 py-2" data-attention="{{ kind }}"><span class="text-xs font-medium rounded px-1.5 py-0.5 {{ 'bg-emerald-50 text-emerald-800' if kind == 'rising' else 'bg-red-50 text-red-800' if kind in ('buybox', 'conversion') else 'bg-amber-50 text-amber-800' }}">{{ {'buybox': 'Buy Box', 'conversion': 'Conversion down', 'traffic': 'Traffic down', 'low': 'Low conversion', 'rising': 'Traffic up'}[kind] }}</span>
+        <span class="font-mono text-xs ml-1">{% if item.sku_id %}<a href="/skus/{{ item.sku_id }}" class="underline decoration-slate-300">{{ item.sku }}</a>{% else %}{{ item.asin }}{% endif %}</span>
+        <span class="block text-xs text-slate-500 truncate" title="{{ item.name }}">{{ item.name }}</span>
+        <span class="block text-xs text-slate-700 mt-0.5">{{ why }}</span></li>
+      {% endfor %}</ul>
+    {% else %}<p class="px-4 pb-3 text-xs text-slate-500">Nothing stands out in this period.</p>{% endif %}
+  </section>
+</div>
+
+{% macro cells(i, compact=false) -%}
+  <td>{{ i.now.sessions|num }}{{ delta(i.sessions_change) }}</td><td>{{ i.now.page_views|num }}</td><td>{{ i.now.units|num }}</td><td>{{ money(i.now.sales) }}</td>
+  <td>{{ pct(i.now.conversion) }}{{ delta(i.conversion_change, 'pts') }}</td>
+  <td class="{{ 'text-red-700 font-medium' if i.now.buy_box is not none and i.now.buy_box < 90 and i.now.page_views >= 20 }}">{{ pct(i.now.buy_box) }}</td><td>{{ money(i.now.per_session) }}</td>
+{%- endmacro %}
+<section class="mb-4" data-traffic-table>
+  <div class="flex flex-wrap items-center gap-2 mb-2">
+    <h2 class="text-sm font-semibold flex items-center gap-1">By product{% call info("About the table", "left") %}One row per product family (the catalogue's master product, else Amazon's parent listing), all its variations together; ▸ shows each variation (child ASIN). Arrows: against the {{ t.days }} days before. Buy Box in red: under 90%.{% endcall %}</h2>
+    <span class="text-xs text-slate-500">{{ t.families|length }} families · {{ t.products }} products</span>
+    <input type="search" placeholder="Search products…" aria-label="Search products" data-traffic-search class="ml-auto w-full sm:w-64 rounded-lg border border-slate-300 px-3 h-10 text-base sm:text-sm">
+  </div>
+  <div class="rounded-xl bg-white border border-slate-200 overflow-auto max-h-[80dvh]">
+    <table class="w-full text-sm tabular-nums min-w-[64rem]" data-traffic-rows>
+      <thead class="text-xs text-slate-600"><tr class="[&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-slate-50 [&>th]:border-b [&>th]:border-slate-200 [&>th]:px-2 [&>th]:py-2 [&>th]:font-medium [&>th]:text-right [&>th]:whitespace-nowrap">
+        <th class="!text-left min-w-[18rem]">Product</th><th>Sessions</th><th>Page views</th><th>Units</th><th>Sales</th><th>Conversion</th><th>Buy Box</th><th>Sales / session</th></tr></thead>
+      {% for f in t.families %}{% set many = f.members|length > 1 %}
+      <tbody class="border-b border-slate-100" data-traffic-family data-search="{{ f.name|lower }} {% for m in f.members %}{{ (m.sku or '')|lower }} {{ m.asin|lower }} {{ m.name|lower }} {% endfor %}">
+        <tr class="[&>td]:px-2 [&>td]:py-2 [&>td]:text-right [&>td]:align-top">
+          <td class="!text-left"><span class="flex items-start gap-2">
+            {% if many %}<button type="button" class="mt-1 w-5 text-slate-500 hover:text-emerald-800 shrink-0" aria-expanded="false" aria-label="Show the {{ f.members|length }} variations" data-traffic-toggle>▸</button>{% endif %}
+            {% if f.image %}<img src="{{ f.image }}" alt="" class="w-9 h-9 rounded object-cover shrink-0" loading="lazy">{% endif %}
+            <span class="min-w-0">{% if many %}<span class="block font-medium text-slate-900 truncate max-w-[20rem]" title="{{ f.name }}">{{ f.name }}</span><span class="block text-xs text-slate-500">{{ f.members|length }} variations</span>
+              {% else %}<span class="block font-mono text-xs">{% if f.sku_id %}<a href="/skus/{{ f.sku_id }}" class="underline decoration-slate-300">{{ f.sku }}</a>{% else %}{{ f.asin }}{% endif %}</span><span class="block text-xs text-slate-500 truncate max-w-[20rem]" title="{{ f.name }}">{{ f.name }}</span>{% endif %}</span></span></td>
+          {{ cells(f) }}
+        </tr>
+        {% if many %}{% for m in f.members %}
+        <tr class="bg-slate-50/60 text-xs [&>td]:px-2 [&>td]:py-1 [&>td]:text-right [&>td]:align-top" hidden data-traffic-variation>
+          <td class="!text-left pl-9"><span class="font-mono">{% if m.sku_id %}<a href="/skus/{{ m.sku_id }}" class="underline decoration-slate-300">{{ m.sku }}</a>{% else %}{{ m.asin }}{% endif %}</span>
+            <span class="block text-slate-500 truncate max-w-[20rem]" title="{{ m.name }}">{{ m.name }}</span></td>
+          {{ cells(m, true) }}
+        </tr>{% endfor %}{% endif %}
+      </tbody>
+      {% endfor %}
+    </table>
+  </div>
+</section>
+<script>
+(() => {
+  const table = document.querySelector('[data-traffic-rows]');
+  if (!table) return;
+  table.addEventListener('click', e => {
+    const button = e.target.closest('[data-traffic-toggle]');
+    if (!button) return;
+    const yes = button.getAttribute('aria-expanded') !== 'true';
+    button.closest('[data-traffic-family]').querySelectorAll('[data-traffic-variation]').forEach(tr => { tr.hidden = !yes; });
+    button.setAttribute('aria-expanded', String(yes));
+    button.textContent = yes ? '▾' : '▸';
+  });
+  const search = document.querySelector('[data-traffic-search]');
+  search.addEventListener('input', () => {
+    const words = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    table.querySelectorAll('[data-traffic-family]').forEach(f => { f.hidden = !words.every(w => f.dataset.search.includes(w)); });
+  });
+})();
+</script>
+{% endif %}
