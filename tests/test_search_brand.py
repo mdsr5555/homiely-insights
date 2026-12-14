@@ -250,3 +250,13 @@ def test_the_top_queries_table_shows_the_most_searched_and_search_finds_the_rest
     page = logged_in.get("/reports/amazon/search-brand?weeks=1&q=wicker").text
     assert "1 matching “wicker”" in page and 'value="wicker"' in page
     assert page.count("data-search-row") == 1
+
+
+def test_ads_connected_but_no_search_terms_loaded_yet_isnt_shown_as_zero(logged_in, db, shop, monkeypatch):  # noqa: F811
+    load(db, monkeypatch)
+    db.add(AmazonAdsProfile(profile_id=111, country_code="UK", currency="GBP", marketplace="UK", selected=True))
+    db.commit()
+    monkeypatch.setattr(amazon_ads, "connected", lambda db: True)
+    assert search_brand.page_data(db, "UK", weeks=1)["ads"] == {"empty": True}
+    page = logged_in.get("/reports/amazon/search-brand?weeks=1").text
+    assert "data-search-ads-empty" in page and "data-search-ads-list" not in page and "£0.00" not in page

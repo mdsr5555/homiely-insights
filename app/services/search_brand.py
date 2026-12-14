@@ -385,7 +385,9 @@ def page_data(db: Session, marketplace: str, weeks: int = 4, asin: str | None = 
     unbought = [q for q in by_volume if q.clicks >= 10 and lead(q, "click_share", "purchase_share")][:LIST_SIZE]
     strongholds = [q for q in by_volume if (q.purchase_share or 0) >= STRONG_PURCHASE_SHARE and q.purchases >= 3][:LIST_SIZE]
     ads = None
-    if terms is not None:
+    if terms == {}:  # connected, but no search terms loaded for these weeks (yet): not "£0 wasted"
+        ads = {"empty": True}
+    elif terms is not None:
         wasted = sorted((t for t in terms.values() if t.cost > 0 and not t.orders), key=lambda t: (-t.cost, t.term))
         winners = sorted((t for t in terms.values() if t.orders >= 2 and not t.exact), key=lambda t: (-t.orders, t.cost, t.term))
         ads = {"wasted": wasted[:LIST_SIZE], "wasted_cost": sum((t.cost for t in wasted), Decimal(0)), "wasted_count": len(wasted),

@@ -40,7 +40,7 @@
       ('Your click rate', pct(k.our_ctr), none, 'Clicks on yours ÷ times yours were shown. The market\'s: ' ~ pct(k.market_ctr) ~ '. Below the market: the main image, price or title isn\'t winning the click.'),
       ('Your conversion', pct(k.our_conversion), none, 'Purchases of yours ÷ clicks on yours. The market\'s: ' ~ pct(k.market_conversion) ~ '. Below the market: the listing (photos, bullets, reviews, price) isn\'t closing the sale.'),
       ('Queries with sales', k.with_sales|num, none, 'Search queries where at least one shopper bought yours.'),
-      ('Ad spend, no orders', cash(s.ads.wasted_cost) if s.ads else '–', none, ('Sponsored Products spend on ' ~ (s.ads.wasted_count|num) ~ ' search terms that brought no orders in these weeks (of ' ~ cash(s.ads.cost) ~ ' spent on ' ~ (s.ads.terms|num) ~ ' terms). Candidates for negative keywords.') if s.ads else 'Amazon Ads isn\'t connected (or has no profile for this account).'),
+      ('Ad spend, no orders', cash(s.ads.wasted_cost) if s.ads and not s.ads.empty else '–', none, ('No ad search terms loaded for these weeks yet: they come with the Amazon Ads sync (Sync now in Connected accounts).' if s.ads.empty else 'Sponsored Products spend on ' ~ (s.ads.wasted_count|num) ~ ' search terms that brought no orders in these weeks (of ' ~ cash(s.ads.cost) ~ ' spent on ' ~ (s.ads.terms|num) ~ ' terms). Candidates for negative keywords.') if s.ads else 'Amazon Ads isn\'t connected (or has no profile for this account).'),
       ('Your purchases', k.purchases|num, none, 'Purchases of yours from these searches.')] %}
   <div class="rounded-xl bg-white border border-slate-200 px-2 sm:px-3 py-2 min-w-0" data-search-kpi="{{ text }}">
     <p class="flex items-center justify-between gap-1 text-xs text-slate-500 whitespace-nowrap">{{ text }}{% call info("About " ~ text, "right" if loop.index % 2 == 0 else "left") %}{{ help }}{% endcall %}</p>
@@ -70,7 +70,9 @@
   {{ query_table("Strongholds", "strongholds", s.strongholds, "Queries where you win " ~ thresholds.strong ~ "% or more of the purchases (3+). Keep them: protect the ranking. Ad spend on the same search term shows what you pay there; where you already win, some of it may buy sales you'd get anyway.", 'ads') }}
 </div>
 
-{% if s.ads %}
+{% if s.ads and s.ads.empty %}
+<p class="mb-4 rounded-xl bg-white border border-slate-200 px-4 py-3 text-sm text-slate-600" data-search-ads-empty>No ad search terms loaded for these weeks yet. They come with the Amazon Ads sync{% if can(me, 'settings.manage') %} (<a href="/accounts/amazon" class="underline text-emerald-800">Sync now in Connected accounts</a>){% endif %}; Amazon can take a while to make the report.</p>
+{% elif s.ads %}
 <div class="grid gap-3 md:grid-cols-2 mb-4" data-search-ads>
   {% for key, title, items, help in [
       ('wasted', 'Ad search terms with no orders', s.ads.wasted, 'What shoppers typed that showed your Sponsored Products ads and cost money without an order in these weeks, the most spent first. Add the irrelevant ones as negative keywords.'),

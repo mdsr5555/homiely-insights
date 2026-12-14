@@ -93,5 +93,28 @@
       tip.setAttribute("data-open", "");
       button.setAttribute("aria-expanded", "true");
     }
+    infoFit(tip);
   });
+
+  // Keep the explanation on the screen: an icon near the left (or right) edge would otherwise open
+  // it partly off the screen, so it's moved sideways just enough to fit.
+  const MARGIN = 8;
+  function infoFit(tip) {
+    const panel = tip.querySelector("[data-info-panel]");
+    if (!panel) return;
+    panel.style.translate = "";
+    requestAnimationFrame(() => {
+      const box = panel.getBoundingClientRect();
+      if (!box.width) return;  // not shown
+      const width = document.documentElement.clientWidth;
+      let shift = 0;
+      if (box.left < MARGIN) shift = MARGIN - box.left;
+      else if (box.right > width - MARGIN) shift = Math.max(width - MARGIN - box.right, MARGIN - box.left);
+      panel.style.translate = shift ? `${Math.round(shift)}px 0` : "";
+    });
+  }
+  ["mouseover", "focusin"].forEach((type) => document.addEventListener(type, (e) => {
+    const tip = e.target.closest && e.target.closest("[data-info]");
+    if (tip && !tip.contains(e.relatedTarget)) infoFit(tip);
+  }));
 })();
