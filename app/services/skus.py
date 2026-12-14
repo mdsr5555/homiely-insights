@@ -3,10 +3,10 @@
 Shown: every child SKU in the listings report (active or inactive).
 Never shown: parent ASINs, and SKUs that aren't in the listings report.
 """
-from sqlalchemy import case, or_, select
+from sqlalchemy import and_, case, or_, select
 from sqlalchemy.orm import Session
 
-from app.models import Sku
+from app.models import ProductVariant, Sku
 
 
 def listed_skus(
@@ -22,6 +22,8 @@ def listed_skus(
     `archived=True` lists only the archived ones.
     `include_fbm=False` leaves out FBM (merchant-fulfilled) SKUs; SKUs whose channel isn't
     known yet count as FBA.
+    `only_ticked`: shown in Stock: the master product's "Show in Stock" when the SKU has one, else the
+    SKU's own tick.
     """
     stmt = select(Sku).where(
         Sku.is_parent.is_(False),
@@ -37,7 +39,10 @@ def listed_skus(
             )
         )
     if only_ticked:
-        stmt = stmt.where(Sku.show_in_overview.is_(True))
+        # "Show in Stock": the master product's tick (Products → Master products), else the SKU's own.
+        shown_products = select(ProductVariant.id).where(ProductVariant.show_in_stock.is_(True))
+        stmt = stmt.where(or_(Sku.master_variant_id.in_(shown_products),
+                              and_(Sku.master_variant_id.is_(None), Sku.show_in_overview.is_(True))))
     if not include_fbm:
         stmt = stmt.where(or_(Sku.fulfillment_channel.is_(None), Sku.fulfillment_channel != "FBM"))
     inactive_last = case((Sku.listing_status == "active", 0), else_=1)

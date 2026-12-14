@@ -2,6 +2,11 @@
 
 ## Unreleased (v0.9.4)
 
+- **Products → Master products: a small dot by each product says whether it shows in Stock**
+  (green: visible in Stock, red: not; hover for the words). **Overview's stock grid now follows the
+  product's "Show in Stock"**: a product unticked there no longer appears on Overview (before, an
+  SKU ticked on its own still showed). An SKU not linked to a product keeps its own tick.
+
 - **Amazon reports → Sales & Traffic and Listing Health are built**, both full width.
   **Sales & Traffic**: Amazon's Business Reports figures for 7, 30 or 90 days against the days
   before: sessions, page views, units, sales, conversion, Buy Box and sales per session; a daily

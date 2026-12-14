@@ -634,3 +634,21 @@ def test_seven_tabs_fold_into_the_menu_on_phones_and_tablets(logged_in, db):
     nav = html.split('aria-label="Main"')[1].split(">")[0]
     assert "lg:flex" in nav and "min-[420px]:flex" not in nav
     assert 'class="relative lg:hidden' in html
+
+
+def test_overview_follows_the_master_products_show_in_stock(db):
+    from app.models import ProductVariant
+    from app.services.skus import listed_skus
+    orange, *_ = seed(db)
+    shown = [s.id for s in listed_skus(db, only_ticked=True)]
+    hidden_product = ProductVariant(master_sku="HIDE-ME", name="Hidden", identifier_reason="Missing", show_in_stock=False)
+    db.add(hidden_product)
+    db.flush()
+    orange.show_in_overview = True
+    orange.master_variant_id = hidden_product.id  # the product is unticked: not shown, whatever the SKU's own tick
+    db.commit()
+    assert orange.id not in [s.id for s in listed_skus(db, only_ticked=True)]
+    hidden_product.show_in_stock = True
+    db.commit()
+    assert orange.id in [s.id for s in listed_skus(db, only_ticked=True)]
+    assert set(shown) - {orange.id} <= {s.id for s in listed_skus(db, only_ticked=True)}

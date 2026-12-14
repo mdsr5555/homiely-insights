@@ -261,3 +261,12 @@ def test_previous_variant_retains_mapping_change_history(logged_in,db):
     c.connect(db,listing,two,None,'Corrected physical variant');db.commit()
     assert 'Corrected physical variant' in logged_in.get(f'/catalogue/{one.id}').text
     assert 'Corrected physical variant' in logged_in.get(f'/catalogue/{two.id}').text
+
+
+def test_the_list_shows_whether_each_product_is_visible_in_stock(logged_in, db):
+    db.add_all([ProductVariant(master_sku='DOT-SHOWN', name='Shown product', identifier_reason='Missing'),
+                ProductVariant(master_sku='DOT-HIDDEN', name='Hidden product', identifier_reason='Missing', show_in_stock=False)])
+    db.commit()
+    page = logged_in.get('/catalogue?q=DOT-').text
+    assert page.count('data-stock-dot="shown"') == 1 and page.count('data-stock-dot="hidden"') == 1
+    assert 'title="Visible in Stock"' in page and 'title="Not visible in Stock"' in page
