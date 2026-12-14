@@ -2,6 +2,7 @@
 it to an accountant (HR Management → Accountants), internal notes never emailed, the columns
 remembered, the log; and dev copies of production leaving Expenses out."""
 import csv
+import re
 import datetime as dt
 import io
 import zipfile
@@ -226,7 +227,62 @@ def test_each_table_shows_how_many_rows_the_dates_give(db, books):
     december = books.get("/expenses/export/counts?date_from=01/12/2026&date_to=31/12/2026").json()["counts"]
     assert december["loans"] == 2 and december["purchases"] == 0
     assert "before the start" in books.get("/expenses/export/counts?date_from=02/12/2026&date_to=01/12/2026").json()["error"]
-    html = books.get("/expenses/export").text
-    for label in ("Last month", "This month", "This year", "Last 12 months"):
-        assert f">{label}</button>" in html
-    assert 'data-count="loans"' in html
+    assert 'data-count="loans"' in books.get("/expenses/export").text
+
+
+def test_the_period_is_a_quarter_of_the_last_3_years_or_custom_dates():
+    from app.expenses.export import last_quarter, quarters
+
+    december = quarters(dt.date(2026, 12, 14))
+    assert len(december) == 12
+    assert december[0] == ("Q4 2026 (Oct–Dec), to today", dt.date(2026, 10, 1), dt.date(2026, 12, 14))
+    assert december[1] == ("Q3 2026 (Jul–Sep)", dt.date(2026, 7, 1), dt.date(2026, 9, 30))
+    assert december[-1][0] == "Q1 2024 (Jan–Mar)"
+    january = quarters(dt.date(2027, 1, 1))
+    assert january[0][0] == "Q1 2027 (Jan–Mar), to today" and january[-1][0] == "Q2 2024 (Apr–Jun)"  # Q1 2024 gone
+    assert last_quarter(dt.date(2026, 12, 14)) == (dt.date(2026, 7, 1), dt.date(2026, 9, 30))
+    assert last_quarter(dt.date(2027, 2, 1)) == (dt.date(2026, 10, 1), dt.date(2026, 12, 31))
+
+
+def test_the_export_tab_starts_with_the_last_quarter_and_minimal_columns(books):
+    html = unescape(books.get("/expenses/export").text)
+    period = html.split("data-period", 1)[1].split("</select>", 1)[0]
+    assert "Custom dates…" in period and period.count("<option") == 13
+    from app.expenses.export import last_quarter
+    from app.services import dates
+    from app.services.sales import local_today
+
+    start, end = last_quarter(local_today())
+    assert re.search(rf'value="{dates.fmt(start)}\|{dates.fmt(end)}" selected>Q\d \d{{4}} \(\w+–\w+\)</option>', period)
+    purchases = html.split('data-export-table="purchases"', 1)[1].split("</fieldset>", 1)[0]
+    ticked = re.findall(r'name="col_purchases" value="(\w+)" checked', purchases)
+    assert ticked == ["date", "description", "amount", "vat", "currency"]
+    assert "Tick the minimal columns" in html and "Tick every column" in html
+
+
+def test_the_pdf_and_email_are_for_the_legal_company(db, books, monkeypatch, mailbox):
+    import sys
+    import types
+
+    from app.models import CompanyProfile
+
+    db.add(CompanyProfile(id=1, legal_name="Shopping Centre Limited", trading_name="Homiely",
+                          company_number="12345678"))
+    db.commit()
+    pages = []
+
+    class FakeHTML:
+        def __init__(self, string):
+            pages.append(string)
+
+        def write_pdf(self):
+            return b"%PDF-fake"
+
+    monkeypatch.setitem(sys.modules, "weasyprint", types.SimpleNamespace(HTML=FakeHTML))
+    response = books.post("/expenses/export/download", data=_form(format="pdf", table="cards", download_token="abc123"))
+    assert "Shopping%20Centre%20Limited%20expenses" in response.headers["content-disposition"]
+    assert "Shopping Centre Limited: expenses" in pages[0] and "Company number 12345678" in pages[0]
+    assert "expenses_download=abc123" in response.headers["set-cookie"]  # unlocks the Download button
+    accountant = db.query(Accountant).one()
+    books.post("/expenses/export/email", data=_form(format="pdf", table="cards", accountant_id=str(accountant.id)))
+    assert mailbox[0]["Subject"].startswith("Shopping Centre Limited: expenses")

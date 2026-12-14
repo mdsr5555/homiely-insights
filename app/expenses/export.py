@@ -166,6 +166,17 @@ def allowed(can_see: Callable[[str], bool]) -> list[Dataset]:
     return [d for d in DATASETS.values() if can_see(d.kind)]
 
 
+# Ticked to start with: the few columns an accountant needs; tick more on the Export tab.
+MINIMAL = {
+    "subscriptions": ["name", "department_id", "amount", "currency", "period"],
+    "purchases": ["date", "description", "amount", "vat", "currency"],
+    "contractor_payments": ["date", "contractor", "amount", "currency"],
+    "loans": ["lender", "amount", "currency", "received_date", "outstanding"],
+    "loan_repayments": ["date", "lender", "amount", "currency"],
+    "cards": ["lender", "last4", "kind"],
+}
+
+
 def remembered(db: Session) -> dict[str, list[str]]:
     """The columns last chosen for each table, else its defaults."""
     saved = {row.dataset: row.columns for row in db.scalars(select(ExpenseExportColumns))}
@@ -175,7 +186,7 @@ def remembered(db: Session) -> dict[str, list[str]]:
             keys = [k for k in json.loads(saved[d.key]) if d.column(k)] if d.key in saved else None
         except ValueError:
             keys = None
-        out[d.key] = keys if keys is not None else [c.key for c in d.columns if c.default]
+        out[d.key] = keys if keys is not None else list(MINIMAL[d.key])
     return out
 
 
@@ -282,19 +293,19 @@ def csv_files(export: Export) -> list[tuple[str, bytes]]:
     return out
 
 
-def pdf(export: Export, company: str) -> bytes:
+def pdf(export: Export, company: str, number: str = "") -> bytes:
     from weasyprint import HTML
 
     from app.templating import templates
 
     html = templates.get_template("expenses/export_pdf.html").render(
-        export=export, company=company, totals_text=totals_text, generated=dates.fmt(dt.date.today()))
+        export=export, company=company, number=number, totals_text=totals_text, generated=dates.fmt(dt.date.today()))
     return HTML(string=html).write_pdf()
 
 
-def documents(export: Export, kind: str, company: str) -> list[tuple[str, bytes]]:
+def documents(export: Export, kind: str, company: str, number: str = "") -> list[tuple[str, bytes]]:
     if kind == "pdf":
-        return [(f"Expenses {export.slug}.pdf", pdf(export, company))]
+        return [(f"{company} expenses {export.slug}.pdf", pdf(export, company, number))]
     return csv_files(export)
 
 
@@ -312,13 +323,13 @@ def summary(export: Export, kind: str) -> str:
     return f"{export.period}, {kind.upper()}: {tables}{files}"
 
 
-def email(db: Session, export: Export, kind: str, accountant, note: str, user, company: str) -> str:
+def email(db: Session, export: Export, kind: str, accountant, note: str, user, company: str, number: str = "") -> str:
     """Send the export to the accountant (dev and staging redirect as usual). Returns the address."""
     from app.services import email as mail
 
     if not accountant.email:
         raise ExpenseError(f"{accountant.name} has no email address (HR Management → Accountants).")
-    parts = documents(export, kind, company) + [(name.rpartition("/")[2], data) for name, data in export.files]
+    parts = documents(export, kind, company, number) + [(name.rpartition("/")[2], data) for name, data in export.files]
     if sum(len(data) for _, data in parts) > MAX_EMAIL_BYTES:
         raise ExpenseError("That's over 20 MB to email: leave out the receipts, or send fewer dates at a time.")
     message = mail.build_message(accountant.email, f"{company}: expenses {export.period}", "expenses_export", {
@@ -351,16 +362,27 @@ def counts(db: Session, start: dt.date, end: dt.date, can_see: Callable[[str], b
     return {d.key: len(d.rows(db, start, end)) for d in allowed(can_see)}
 
 
-def quick_ranges(today: dt.date) -> list[tuple[str, dt.date, dt.date]]:
-    """The Export tab's date buttons."""
-    first = today.replace(day=1)
-    last_start, last_end = last_month(today)
-    return [("Last month", last_start, last_end), ("This month", first, today),
-            ("This year", today.replace(month=1, day=1), today),
-            ("Last 12 months", service.add_months(first, -11), today)]
+QUARTER_MONTHS = {1: "Jan–Mar", 2: "Apr–Jun", 3: "Jul–Sep", 4: "Oct–Dec"}
 
 
-def last_month(today: dt.date) -> tuple[dt.date, dt.date]:
-    end = today.replace(day=1) - dt.timedelta(days=1)
-    return end.replace(day=1), end
+def quarters(today: dt.date, count: int = 12) -> list[tuple[str, dt.date, dt.date]]:
+    """The Export tab's periods: this quarter (to today) and the 11 before it, the last 3 years, newest
+    first; a new quarter appears, and the oldest goes, on its first day."""
+    first = dt.date(today.year, 3 * ((today.month - 1) // 3) + 1, 1)
+    out = []
+    for i in range(count):
+        start = service.add_months(first, -3 * i)
+        end = service.add_months(start, 3) - dt.timedelta(days=1)
+        number = (start.month - 1) // 3 + 1
+        label = f"Q{number} {start.year} ({QUARTER_MONTHS[number]})"
+        if i == 0:
+            end, label = today, f"{label}, to today"
+        out.append((label, start, end))
+    return out
+
+
+def last_quarter(today: dt.date) -> tuple[dt.date, dt.date]:
+    """The last whole quarter: what the Export tab starts with."""
+    _, start, end = quarters(today, 2)[1]
+    return start, end
 

@@ -60,7 +60,7 @@ def _export_page(request, db, user, form: dict | None = None, error: str | None 
     from app.org_models import Accountant
 
     today = local_today()
-    start, end = export.last_month(today)
+    start, end = export.last_quarter(today)
     seen = lambda k: can(user, f"expenses.{k}.view")  # noqa: E731
     datasets = export.allowed(seen)
     state = form or {"date_from": dates.fmt(start), "date_to": dates.fmt(end), "tables": [d.key for d in datasets],
@@ -72,7 +72,8 @@ def _export_page(request, db, user, form: dict | None = None, error: str | None 
     except dates.DateError:
         counts = {}
     return _page(request, user, "export", "export", status_code=status_code, datasets=datasets, state=state,
-                 counts=counts, ranges=[(label, dates.fmt(a), dates.fmt(b)) for label, a, b in export.quick_ranges(today)],
+                 counts=counts, minimal=export.MINIMAL,
+                 ranges=[(label, dates.fmt(a), dates.fmt(b)) for label, a, b in export.quarters(today)],
                  formats=export.FORMATS, accountants=accountants, error=error, history=export.history(db),
                  can_email=can(user, "expenses.email"))
 
@@ -120,11 +121,17 @@ def _build(db: Session, user, state: dict, for_email: bool):
     return built
 
 
+def _company_number(db: Session) -> str:
+    from app.services.company import get_profile
+
+    return get_profile(db).company_number or ""
+
+
 def _company(db: Session) -> str:
     from app.services.company import get_profile
 
     profile = get_profile(db)
-    return profile.trading_name or profile.legal_name or "Homiely"
+    return profile.legal_name or profile.trading_name or "Homiely"  # the company the accounts are for
 
 
 @router.post("/export/download")
@@ -136,7 +143,7 @@ async def export_download(request: Request, db: Session = Depends(get_db), user:
     state = await _export_form(request)
     try:
         built = _build(db, user, state, for_email=False)
-        parts = export.documents(built, state["format"], _company(db))
+        parts = export.documents(built, state["format"], _company(db), _company_number(db))
     except ExpenseError as exc:
         db.rollback()
         return _export_page(request, db, user, state, str(exc), 400)
@@ -145,13 +152,17 @@ async def export_download(request: Request, db: Session = Depends(get_db), user:
         return _export_page(request, db, user, state, failure(exc, "pdf", "expenses-export"), 500)
     parts += built.files
     service.log(db, user, "exported", "export", None, export.summary(built, state["format"]))
+    done = str((await request.form()).get("download_token") or "")[:40]
     if len(parts) == 1:
         name, data = parts[0]
         media = "application/pdf" if name.endswith(".pdf") else "text/csv; charset=utf-8"
     else:
         name, data, media = f"Expenses {built.slug}.zip", export.zipped(parts), "application/zip"
-    return Response(data, media_type=media, headers={
+    response = Response(data, media_type=media, headers={
         "Content-Disposition": "attachment; filename*=UTF-8''" + quote(name), "Cache-Control": "no-store"})
+    if done.isalnum():  # the page sees it and unlocks its Download button (a download doesn't leave the page)
+        response.set_cookie("expenses_download", done, max_age=120, path="/expenses", secure=True, samesite="lax")
+    return response
 
 
 @router.post("/export/email")
@@ -166,7 +177,8 @@ async def export_email(request: Request, db: Session = Depends(get_db), user: Us
         return _export_page(request, db, user, state, "Please choose the accountant to email.", 400)
     try:
         built = _build(db, user, state, for_email=True)
-        address = export.email(db, built, state["format"], accountant, state["note"], user, _company(db))
+        address = export.email(db, built, state["format"], accountant, state["note"], user, _company(db),
+                               _company_number(db))
     except (ExpenseError, EmailError) as exc:
         db.rollback()
         return _export_page(request, db, user, state, str(exc), 400)

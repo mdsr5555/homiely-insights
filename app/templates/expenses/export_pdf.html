@@ -10,7 +10,7 @@
 </style></head>
 <body>
   <h1>{{ company }}: expenses</h1>
-  <p class="muted">{{ export.period }} · made {{ generated }} · amounts in the currency paid, never converted</p>
+  <p class="muted">{% if number %}Company number {{ number }} · {% endif %}{{ export.period }} · made {{ generated }} · amounts in the currency paid, never converted</p>
   {% for t in export.tables %}
   <h2>{{ t.dataset.title }} <span class="muted" style="font-weight:normal;font-size:9pt">({{ t.rows|length }}; {{ t.dataset.dated }})</span></h2>
   {% if t.rows %}

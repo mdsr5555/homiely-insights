@@ -1553,8 +1553,10 @@ start; a role given `expenses.view` and one tab's view sees only that tab.
 - **Credit cards**: issuer, **the last 4 digits only**, business or personal card, holder, limit,
   promotion (e.g. 0%) with its rate and dates.
 - **Export** (needs `expenses.export`): any of the tabs at once (all ticked to start), for chosen
-  dates (last month to start; buttons for last month, this month, this year and the last 12 months;
-  a number by each table says how many rows the dates give it), with the columns ticked or unticked per table (remembered for next
+  period: a quarter of the last 3 years (this quarter to today and the 11 before it, the last whole
+  quarter to start; a new quarter appears and the oldest goes by itself) or custom dates for anything
+  older; a number by each table says how many rows the dates give it. Only a few columns are ticked
+  to start (Tick the minimal columns / Tick every column), the rest per table (remembered for next
   time), as CSV (a file per table; several come in a zip) or one PDF, with the receipts and
   invoices if wanted. The tables: Subscriptions (running at any time in the dates), Purchases
   (bought in the dates), Contractor payments (paid in the dates), Loans (still owed, or repaid
@@ -1562,7 +1564,8 @@ start; a role given `expenses.view` and one tab's view sees only that tab.
   (needs `expenses.email`; accountants are in HR Management → Accountants) sends the same files as
   attachments, up to 20 MB; **internal notes (Loans) and repayment notes are never emailed**, even
   if ticked. Dev and staging send only to MAIL_REDIRECT_TO. Every download and email is logged
-  (Recent exports).
+  (Recent exports). The PDF, its name and the email are for the company's legal name and number
+  (Settings → Company profile), e.g. Shopping Centre Limited, not the trading name.
 
 **Claude connector for Expenses** ("Homiely Expenses", `expenses.connector`, super admins): a
 separate connector from Carrier claims, so either module can be removed alone. Address

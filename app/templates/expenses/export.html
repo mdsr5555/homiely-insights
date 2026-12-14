@@ -6,16 +6,24 @@
 <form method="post" action="/expenses/export/download" class="grid gap-4 lg:grid-cols-3" data-export-form>
   <div class="lg:col-span-2 space-y-3">
     {% if error %}<p class="rounded-lg bg-red-50 border border-red-200 text-red-800 px-3 py-2 text-sm" role="alert" data-error>{{ error }}</p>{% endif %}
+    {% set chosen = namespace(key='custom') %}
+    {% for label, start, end in ranges %}{% if start == state.date_from and end == state.date_to %}{% set chosen.key = start %}{% endif %}{% endfor %}
     <section class="rounded-xl bg-white border border-slate-200 p-4 flex flex-wrap gap-3 items-end">
-      <label class="block w-44"><span class="text-sm text-slate-600">From</span>{{ date_input('date_from', state.date_from, field, required=true) }}</label>
-      <label class="block w-44"><span class="text-sm text-slate-600">To</span>{{ date_input('date_to', state.date_to, field, required=true) }}</label>
-      <div class="flex flex-wrap gap-1.5 basis-full" data-quick-dates>
-        {% for label, start, end in ranges %}
-        <button type="button" data-range-from="{{ start }}" data-range-to="{{ end }}" class="rounded-full border border-slate-300 px-3 py-1 text-xs hover:bg-slate-50">{{ label }}</button>
-        {% endfor %}
+      <label class="block w-64"><span class="text-sm text-slate-600">Period</span>
+        <select class="{{ field }}" data-period aria-label="Period">
+          {% for label, start, end in ranges %}<option value="{{ start }}|{{ end }}" {{ 'selected' if chosen.key == start }}>{{ label }}</option>{% endfor %}
+          <option value="custom" {{ 'selected' if chosen.key == 'custom' }}>Custom dates…</option>
+        </select></label>
+      <div class="flex gap-3 {{ '' if chosen.key == 'custom' else 'hidden' }}" data-custom-dates>
+        <label class="block w-44"><span class="text-sm text-slate-600">From</span>{{ date_input('date_from', state.date_from, field, required=true) }}</label>
+        <label class="block w-44"><span class="text-sm text-slate-600">To</span>{{ date_input('date_to', state.date_to, field, required=true) }}</label>
       </div>
       <p class="text-xs text-slate-500 basis-full" data-count-note>The number by each table is how many rows these dates give it; each table says which rows the dates choose.</p>
     </section>
+    <div class="flex flex-wrap gap-2 text-xs">
+      <button type="button" data-columns="minimal" class="rounded-full border border-slate-300 bg-white px-3 py-1 hover:bg-slate-50">Tick the minimal columns</button>
+      <button type="button" data-columns="all" class="rounded-full border border-slate-300 bg-white px-3 py-1 hover:bg-slate-50">Tick every column</button>
+    </div>
     {% for d in datasets %}
     {% set picked = state.columns.get(d.key, []) %}
     <fieldset class="rounded-xl bg-white border border-slate-200 p-4" data-export-table="{{ d.key }}">
@@ -27,7 +35,7 @@
       <div class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
         {% for c in d.columns %}
         <label class="inline-flex items-center gap-1.5 {{ 'text-amber-800' if c.private }}">
-          <input type="checkbox" name="col_{{ d.key }}" value="{{ c.key }}" {{ 'checked' if c.key in picked }} class="h-3.5 w-3.5">
+          <input type="checkbox" name="col_{{ d.key }}" value="{{ c.key }}" {{ 'checked' if c.key in picked }} {{ 'data-minimal' if c.key in minimal[d.key] }} {{ 'data-private' if c.private }} class="h-3.5 w-3.5">
           {{ c.label }}{% if c.private %} <span class="text-[11px]" data-private>(never emailed)</span>{% endif %}</label>
         {% endfor %}
       </div>
@@ -45,6 +53,7 @@
       {% endfor %}
       <label class="flex items-center gap-2 mt-3"><input type="checkbox" name="receipts" value="1" {{ 'checked' if state.receipts }}> Include receipts and invoices</label>
       <p class="text-xs text-slate-500 mt-2">The columns you tick are remembered for next time.</p>
+      <input type="hidden" name="download_token" value="" data-download-token>
       <button class="mt-4 w-full rounded-lg bg-emerald-600 text-white font-medium px-4 h-10 text-sm hover:bg-emerald-700" data-download>Download</button>
     </section>
     {% if can_email %}
@@ -92,9 +101,34 @@
     });
   }
   [from, to].forEach(input => input.addEventListener("change", refresh));
-  form.querySelectorAll("[data-range-from]").forEach(b => b.addEventListener("click", () => {
-    from.value = b.dataset.rangeFrom; to.value = b.dataset.rangeTo; refresh();
+  // Period: a quarter fills the dates; "Custom dates…" shows them.
+  const period = form.querySelector("[data-period]"), custom = form.querySelector("[data-custom-dates]");
+  period.addEventListener("change", () => {
+    custom.classList.toggle("hidden", period.value !== "custom");
+    if (period.value !== "custom") { [from.value, to.value] = period.value.split("|"); refresh(); }
+  });
+  form.querySelectorAll("[data-columns]").forEach(b => b.addEventListener("click", () => {
+    const all = b.dataset.columns === "all";
+    form.querySelectorAll('input[name^="col_"]').forEach(box => {
+      box.checked = all ? !box.hasAttribute("data-private") : box.hasAttribute("data-minimal");
+    });
   }));
+  // A download doesn't leave the page: when the file arrives (the server sets a cookie with this
+  // download's token), the form is usable again.
+  form.addEventListener("submit", (e) => {
+    if (!e.submitter || !e.submitter.hasAttribute("data-download")) return;
+    const token = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    form.querySelector("[data-download-token]").value = token;
+    const started = Date.now();
+    const timer = setInterval(() => {
+      if (document.cookie.includes("expenses_download=" + token) || Date.now() - started > 120000) {
+        clearInterval(timer);
+        delete form.dataset.sending;
+        form.querySelectorAll("[data-spinner]").forEach(s => s.remove());
+        form.querySelectorAll("button:disabled").forEach(b => { b.disabled = false; });
+      }
+    }, 500);
+  });
 })();
 </script>
 {% endblock %}
