@@ -2,6 +2,14 @@
 
 ## Unreleased (v0.9.4)
 
+- **Overview redesigned as a compact dashboard.** At the top, sales for Amazon UK, Amazon France,
+  eBay and all channels (30 days, ▲ / ▼ against the 30 before, a small daily line); then one row
+  for stock (FBA: order now / soon / healthy), Amazon shipments, Amazon UK listings and
+  compliance. **Compliance** checks (deposit and balance paid dates, tracking and ETAs on
+  shipments, Amazon FBA tracking, product costs, barcodes, listings, syncs, company details) with
+  what fails and a link to fix it. **Stock** in Action needed is FBA SKUs only. **Top movers** now
+  has Amazon France too, three side by side. The big sales trend chart is gone.
+
 - **Products → Master products: a small dot by each product says whether it shows in Stock**
   (green: visible in Stock, red: not; hover for the words). **Overview's stock grid now follows the
   product's "Show in Stock"**: a product unticked there no longer appears on Overview (before, an

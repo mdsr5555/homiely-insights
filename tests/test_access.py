@@ -26,7 +26,8 @@ IN_PAGE = {"orders.edit_prices_after_submit", "orders.status_backward", "orders.
            "users.manage_super_admins", "backups.view",
            "shipments.freight_paid_any_date",  # in the shipment save (test_returns_money_pnl)
            "shipments.dispatch_before_ready",  # in the shipment save (test_targets_dates_tokens)
-           "shipments.status_backward"}  # in the status changes (test_shipment_status_dropdowns)
+           "shipments.status_backward",  # in the status changes (test_shipment_status_dropdowns)
+           "overview.view"}  # the Overview page sends roles without it to their own start page (test_web)
 
 
 def _routes():

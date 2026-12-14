@@ -275,15 +275,30 @@ How these are worked out is explained at the end of this section.
 
 ### Overview
 
-A summary of the SKUs on your Stock tab (those ticked **Show in Stock** and not archived).
-Everyone can see it.
+A dashboard of how things stand, compact, the most important first. Everyone can see it; each
+part only shows to the roles that can see what it's about. Stock covers the products ticked
+**Show in Stock** (Products → Master products) and not archived, **FBA SKUs only**.
 
-- **Health**: how many SKUs are red, orange and green.
-- **Action needed**, in two panels side by side (one above the other on a phone), both the
-  same fixed height: the heading stays put and the list scrolls inside the panel.
-  - **Stock**: the red SKUs, then the orange ones, the most urgent first. Each row shows the
-    days of stock left and the suggestion, e.g. "Suggested order: 76 units". Tap a row to open
-    that SKU; its page has the run-out and order-by dates.
+- **Sales** (the top row): **Amazon UK**, **Amazon France**, **eBay UK** and **All channels**:
+  sales of the last 30 days to today (Amazon: ordered product sales as synced, including VAT, in £
+  or €; eBay: UK order value after discounts, without cancelled or refunded items; All channels:
+  units), units, ▲ / ▼ against the 30 days before, and a small line of each day.
+- **At a glance** (the second row): **Stock (FBA)** with how many to order now, order soon and
+  healthy; **Amazon shipments** needing attention; **Amazon UK listings** buyable % and problems
+  (from Reports → Listing Health); and **Compliance**, how many checks are OK. Each opens its
+  part.
+- **Action needed**, three panels side by side (one above the other on a phone), the same fixed
+  height, each list scrolling inside:
+  - **Compliance**: each check ✓, or the number that fail and which (tap to fix): deposit paid
+    date on orders in production (with a deposit); balance paid date on orders ready to ship
+    and those completed in the last 90 days (balance before shipment); tracking number on
+    shipments in transit; an ETA on booked and moving shipments; Amazon has tracking for its FBA
+    shipments; a product cost on every product sold or listed; a barcode (GTIN) on active
+    products; Amazon UK listings buyable and without errors; the last run of each Amazon sync
+    worked (in the last 3 days); the company details complete. Failing checks come first.
+  - **Stock (FBA)**: the red FBA SKUs, then the orange ones, the most urgent first, with the days
+    left and the suggested order. FBM SKUs aren't here (it's Amazon's stock). Tap a row to open
+    the SKU.
   - **Amazon shipments**: Amazon's FBA inbound shipments that need attention, the most serious
     first (then the oldest). Each row has the FBA shipment ID (a link to it in Seller Central),
     its name, destination fulfilment centre, Amazon's status, what's wrong in plain English,
@@ -303,22 +318,12 @@ Everyone can see it.
     The list is refreshed with every stock update (not on every page load); the time it was
     last checked is shown. When nothing needs attention it says "All Amazon shipments look
     good ✓". (It needs the SP-API app's **Amazon Fulfillment** role.)
-- **Sales trend**: bars for each day (up to 3 months) or a line for each week (6 months, 1 year),
-  starting from 0. Tap or hover over a point to see the date and the value. Three controls
-  above it (it updates straight away):
-  - **Show**: units sold, or sales in £ (order prices including VAT, as Amazon reports them);
-  - **Period**: 7 days, 30 days, 3 months, 6 months or 1 year (one point per day up to 3 months, then one per week);
-  - **Product**: all products, or one SKU. The list shows each SKU's picture and title, with a
-    search box at the top.
-
-  It starts on sales in £, 30 days, all products. The total for the period is shown next to the title.
-- **Amazon UK top movers**: the SKUs whose Amazon UK sales rose or fell the most, comparing the
-  last 30 days with the 30 days before ("new" means it sold nothing before). SKUs selling fewer
-  than 5 units in both periods are left out, because small numbers swing wildly.
-- **eBay top movers**, beside it (stacked on phones): the same for eBay, by master product (eBay
-  sales linked to a master product only), each order line counted once, net of refunds and
-  cancellations. Until the synced eBay sales history covers both periods it says so instead.
-- **Best sellers**: the top 5 SKUs by units sold in the last 30 days.
+- **Top movers**: **Amazon UK**, **Amazon France** and **eBay** side by side (stacked on
+  phones): what rose and fell most in units, the last 30 days against the 30 before ("new" means
+  it sold nothing before). Products selling fewer than 5 units in both periods are left out.
+  eBay is by master product, net of refunds and cancellations; until the synced eBay sales
+  history covers both periods it says so instead.
+- **Best sellers**: the top 5 by units in the last 30 days: Amazon UK, Amazon France and eBay.
 
 The Action needed, Top movers and Best sellers lists show a small picture of each SKU.
 
