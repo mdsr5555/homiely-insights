@@ -4,11 +4,11 @@
 {% from "_dates.html" import date_input %}
 {% block title %}Amazon reports · {{ tabs[tab][0] }} · Homiely Insights{% endblock %}
 {# Profit & Loss, Advertising, Inventory Health, Lost & Damaged and Search & Brand are wide worksheets: they use the whole screen width. #}
-{% block main_width %}{{ 'max-w-none' if tab in ('profit-loss', 'advertising', 'inventory-health', 'lost-damaged', 'search-brand') else 'max-w-5xl' }}{% endblock %}
+{% block main_width %}{{ 'max-w-none' if tab in ('profit-loss', 'advertising', 'inventory-health', 'lost-damaged', 'search-brand', 'ranking') else 'max-w-5xl' }}{% endblock %}
 {% block content %}
 <div class="flex items-center justify-between gap-2 mb-4">
   <h1 class="text-2xl font-semibold">Amazon reports</h1>
-  {% call info("About Amazon reports") %}<span class="block max-h-[60vh] overflow-y-auto text-xs space-y-1">Money and performance from Amazon. Reports open to super admins and admins.{% if tab == 'profit-loss' %}<span class="block mt-2" data-how>How this is calculated: from the money Amazon posts (Finances API) for this account only, by the day it was posted, in the account's own currency (Amazon UK in £, Amazon France in €; anything posted in another currency is converted at the ECB rate of that day, and so are product costs, which are kept in GBP).
+  {% call info("About Amazon reports") %}<span class="block max-h-[60vh] overflow-y-auto text-xs space-y-1">Money and performance from Amazon. Each report opens to the roles given it in Access Management → Roles & permissions.{% if tab == 'profit-loss' %}<span class="block mt-2" data-how>How this is calculated: from the money Amazon posts (Finances API) for this account only, by the day it was posted, in the account's own currency (Amazon UK in £, Amazon France in €; anything posted in another currency is converted at the ECB rate of that day, and so are product costs, which are kept in GBP).
   Revenue = product price + shipping + gift wrap − promotions. Amazon fees include reimbursements as income. Refunds are money returned to customers.
   COGS = units sold × the product cost valid on the sale's day (Products → Product cost: the landed cost of stock that had arrived by then; else Missing product costs; a cost set on Reports → Product costs always wins).
   Returned units aren't resold, so a return never reduces COGS; only the refund shows.
@@ -33,6 +33,8 @@
 {% include "_inventory_health.html" %}
 {% elif tab == 'search-brand' %}
 {% include "_search_brand.html" %}
+{% elif tab == 'ranking' %}
+{% include "_ranking.html" %}
 {% elif tab != 'profit-loss' %}
 <section class="rounded-xl bg-white border border-slate-200 p-6 text-center" data-coming-soon>
   <p class="text-xs font-semibold uppercase tracking-wide text-emerald-700">Coming soon</p>

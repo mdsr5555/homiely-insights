@@ -77,6 +77,7 @@ CATALOGUE: tuple[Permission, ...] = (
     _p("reports.lost_damaged.view", "Reports", "AS", "See Reports → Amazon reports → Lost & Damaged", changes=False),
     _p("reports.advertising.view", "Reports", "AS", "See Reports → Amazon reports → Advertising", changes=False),
     _p("reports.search_brand.view", "Reports", "AS", "See Reports → Amazon reports → Search & Brand", changes=False),
+    _p("reports.ranking.view", "Reports", "AS", "See Reports → Amazon reports → Ranking (Best Sellers Rank)", changes=False),
     _p("reports.returns_quality.view", "Reports", "AS", "See Reports → Amazon reports → Returns & Quality", changes=False),
     _p("reports.listing_health.view", "Reports", "AS", "See Reports → Amazon reports → Listing Health", changes=False),
     _p("reports.ebay.view", "Reports", "AS", "See Reports: eBay reports (the monthly report and its settings), and export them", changes=False),
@@ -131,7 +132,7 @@ PERMISSIONS: dict[str, Permission] = {p.name: p for p in CATALOGUE}
 AMAZON_REPORT_PERMISSIONS = {
     "profit-loss": "reports.pl.view", "sales-traffic": "reports.sales_traffic.view",
     "inventory-health": "reports.inventory_health.view", "lost-damaged": "reports.lost_damaged.view",
-    "advertising": "reports.advertising.view", "search-brand": "reports.search_brand.view",
+    "advertising": "reports.advertising.view", "search-brand": "reports.search_brand.view", "ranking": "reports.ranking.view",
     "returns-quality": "reports.returns_quality.view", "listing-health": "reports.listing_health.view",
 }
 assert len(PERMISSIONS) == len(CATALOGUE) and all(p.area in AREAS for p in CATALOGUE)

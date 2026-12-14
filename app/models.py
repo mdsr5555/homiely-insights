@@ -2104,3 +2104,4 @@ from app.hr import models as hr_models  # noqa: E402,F401
 from app.support import models as support_models  # noqa: E402,F401
 from app import amazon_health_models  # noqa: E402,F401
 from app import amazon_search_models  # noqa: E402,F401
+from app import amazon_rank_models  # noqa: E402,F401

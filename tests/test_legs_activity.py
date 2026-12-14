@@ -60,7 +60,7 @@ MATRIX = {
     "shipments.create": {S, A, M}, "shipments.edit": {S, A, M}, "shipments.receive": {S, A, M},
     "shipments.remove_attachments": {S, A}, "shipments.cancel": {S, A}, "shipments.delete": {S},
     "returns.view": {S, A}, "reports.pl.view": {S, A}, "reports.sales_traffic.view": {S, A}, "reports.inventory_health.view": {S, A, M},
-    "reports.lost_damaged.view": {S, A}, "reports.advertising.view": {S, A}, "reports.search_brand.view": {S, A},
+    "reports.lost_damaged.view": {S, A}, "reports.advertising.view": {S, A}, "reports.search_brand.view": {S, A}, "reports.ranking.view": {S, A},
     "reports.returns_quality.view": {S, A}, "reports.listing_health.view": {S, A}, "reports.ebay.view": {S, A}, "reports.ebay.settings": {S}, "reports.ebay.costs": {S}, "product_costs.edit": {S}, "storage_costs.edit": {S},
     "shipments.status_backward": {S},
     "suppliers.edit": {S, A, M}, "suppliers.deactivate": {S, A}, "suppliers.delete": {S},

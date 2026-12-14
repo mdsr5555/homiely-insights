@@ -388,9 +388,11 @@ def pick_main_image(images: list[dict[str, Any]]) -> str | None:
 
 
 def fetch_catalog_items(
-    asins: Sequence[str], marketplace: str, sleep: Callable[[float], None] = time.sleep
+    asins: Sequence[str], marketplace: str, sleep: Callable[[float], None] = time.sleep,
+    included: str = "relationships,summaries,images,identifiers,attributes",
 ) -> list[dict[str, Any]]:
-    """Catalog items (relationships, summaries, images, identifiers, attributes) for these ASINs, 20 per request."""
+    """Catalog items for these ASINs, 20 per request: relationships, summaries, images, identifiers and
+    attributes, or what `included` names (e.g. "salesRanks": Best Sellers Rank, Reports → Ranking)."""
     mp = MARKETPLACES[marketplace]
     api = CatalogItems(credentials=_credentials(), marketplace=mp, version=CATALOG_VERSION)
     items: list[dict[str, Any]] = []
@@ -400,7 +402,7 @@ def fetch_catalog_items(
             lambda: api.search_catalog_items(
                 identifiers=batch,
                 identifiersType="ASIN",
-                includedData="relationships,summaries,images,identifiers,attributes",
+                includedData=included,
                 marketplaceIds=mp.marketplace_id,
                 pageSize=CATALOG_BATCH,
             )

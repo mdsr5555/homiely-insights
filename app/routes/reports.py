@@ -35,6 +35,7 @@ AMAZON_TABS = {
     "lost-damaged": ("Lost & Damaged", "Units Amazon lost or damaged, and whether you were reimbursed."),
     "advertising": ("Advertising", "Spend, sales, ACoS and ROAS by campaign and SKU."),
     "search-brand": ("Search & Brand", "Search terms, impressions and click share from Brand Analytics."),
+    "ranking": ("Ranking", "Each product's Amazon Best Sellers Rank, its history and why it moved."),
     "returns-quality": ("Returns & Quality", "Return rates, reasons and customer feedback by SKU."),
     "listing-health": ("Listing Health", "Suppressed or inactive listings, missing details and policy issues."),
 }
@@ -217,6 +218,8 @@ def amazon_tab(tab: str, request: Request, db: Session):
         return inventory_health_tab(request, db, context)
     if tab == "search-brand":
         return search_brand_tab(request, db, context)
+    if tab == "ranking":
+        return ranking_tab(request, db, context)
     if tab != "profit-loss":
         return templates.TemplateResponse(request, "reports_amazon.html", context)
     filters, values, errors = read_filters(request)
@@ -320,6 +323,19 @@ def inventory_health_tab(request: Request, db: Session, context: dict):
     context.update({"health": inventory_health.page_data(db, marketplace, local_today()), "accounts": pnl.ACCOUNTS,
                     "v": {"marketplace": marketplace}, "health_currency": pnl.SYMBOLS.get(pnl.ACCOUNT_CURRENCY.get(marketplace, "GBP"), "£"),
                     "storage_categories": inventory_health.STORAGE_CATEGORIES})
+    return templates.TemplateResponse(request, "reports_amazon.html", context)
+
+
+def ranking_tab(request: Request, db: Session, context: dict):
+    """Amazon reports → Ranking: each product's Best Sellers Rank, its history and hints on why it
+    moved (app/services/ranking.py), for one account (UK or FR)."""
+    from app.services import ranking
+    marketplace = request.query_params.get("marketplace")
+    marketplace = marketplace if marketplace in pnl.ACCOUNTS else "UK"
+    symbol = pnl.SYMBOLS.get(pnl.ACCOUNT_CURRENCY.get(marketplace, "GBP"), "£")
+    context.update({"ranks": ranking.page_data(db, marketplace, local_today(), symbol), "accounts": pnl.ACCOUNTS,
+                    "v": {"marketplace": marketplace}, "rank_history": ranking.HISTORY, "rank_top": ranking.TOP,
+                    "rank_hint_days": ranking.HINT_DAYS})
     return templates.TemplateResponse(request, "reports_amazon.html", context)
 
 

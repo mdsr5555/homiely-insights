@@ -222,6 +222,7 @@ The worker runs these jobs by itself:
 | **sync_sales** | Every 3 hours (00:00, 03:00 … 21:00) | Orders from the last 3 days for **UK and France** (each under its own marketplace), totalled into units sold per SKU per day. It re-reads 3 days because orders change after the fact (for example, cancellations). The first sync of each day re-reads the last 29 days instead, so an order cancelled later on drops out too and the totals match Seller Central's Sales dashboard. |
 | **backfill_sales** | Only when you run it by hand, normally once | The last 365 days of orders, so the sales figures and forecasts have a full year of history. |
 | **sync_search_brand** | Every day at 05:30 | Brand Analytics' Search Query Performance and Search Catalog Performance reports, a week (Sunday to Saturday) at a time, for each stock marketplace (Reports → Amazon → Search & Brand). At most 4 missing weeks per account a run, newest first, until the last 13 weeks are in; a recent week that comes back empty is asked again. Needs the app's Brand Analytics role. |
+| **sync_rankings** | Every day at 06:50 | Each product's Best Sellers Rank (Catalog Items API) for **UK and France**: every active Amazon listing and anything sold in the last 90 days, 20 ASINs a request (Reports → Amazon → Ranking). Amazon gives only today's rank, so each day's is kept, for good. A second run the same day replaces that day's. |
 | **sync_inventory_health** | Every day at 06:10 | Amazon's Manage Inventory Health report and its stranded inventory report, for each stock marketplace (Reports → Amazon → Inventory Health). Each day's report is kept 90 days. |
 | **sync_returns** | Every day at 06:30 | Customer returns (FBA and FBM) for **UK and France** from the last 45 days, whatever marketplaces are switched on (`RETURNS_MARKETPLACES`). |
 | **backfill_returns** | Only when you run it by hand, normally once | The last 12 months of returns (about an hour: Amazon allows about one report a minute). |
@@ -829,11 +830,12 @@ can be tagged later the same way.
 ### Reports (main menu; super admins and admins)
 
 **Reports** is a dropdown: **Amazon reports**, **eBay reports** and **TikTok Shop reports**
-(the last says "Coming soon"; eBay reports: below). Amazon reports has eight tabs, each with its own address:
-Profit & Loss, Sales & Traffic, Inventory Health, Lost & Damaged, Advertising, Search & Brand,
-Returns & Quality and Listing Health. **Profit & Loss**, **Inventory Health**, **Advertising** and
-**Search & Brand** are built; the others say what they'll show. Profit & Loss, Advertising, Inventory Health, Lost & Damaged
-and Search & Brand use the whole screen width. Other roles don't see Reports at all.
+(the last says "Coming soon"; eBay reports: below). Amazon reports has nine tabs, each with its own address
+and its own permission (Access Management → Roles & permissions): Profit & Loss, Sales & Traffic, Inventory Health,
+Lost & Damaged, Advertising, Search & Brand, Ranking, Returns & Quality and Listing Health. **Profit & Loss**,
+**Inventory Health**, **Advertising**, **Search & Brand** and **Ranking** are built; the others say what they'll show.
+Profit & Loss, Advertising, Inventory Health, Lost & Damaged, Search & Brand and Ranking use the whole screen width.
+Someone sees only the reports their role is given (admins: all; inventory managers: Inventory Health).
 
 **Profit & Loss** works from the money Amazon actually posts (the Finances API), by the day it
 was posted, for **one account at a time, in its own currency**: Amazon UK in £, Amazon France in
@@ -1125,6 +1127,26 @@ needs Brand Registry and the app's Brand Analytics role):
 Amazon gives no organic rank position through its APIs; impression and click share are how visible
 you are on each query. Brand Analytics' figures come by week (Sunday to Saturday), a few days after
 the week ends.
+
+**Ranking** shows each product's Amazon **Best Sellers Rank**, for one account, read every day at
+06:50 (Sync now: "Amazon rankings (Best Sellers Rank)" in Connected accounts → Amazon). Every active
+listing and anything sold in the last 90 days is read.
+
+- The big number is the product's best **sub-category** rank (e.g. **#12** in Bread Proofing Baskets);
+  under it, smaller, any other sub-category and the **main category** rank (e.g. #1,234 in Home &
+  Kitchen). Category names link to Amazon's best-sellers list.
+- **History**: the rank 10 and 20 days, 1, 3 and 6 months and a year ago, in the same sub-category
+  (the nearest earlier day read, if that day wasn't), with ▲ / ▼ places since. Amazon gives only
+  today's rank, so these columns fill in as days pass from the first read. **Best**: the best rank
+  since reading began; a 30-day trend line.
+- **Cards**: products ranked, in the top 10 and top 100 of their sub-category, climbing and falling
+  (20% and 5+ places against 10 days ago), the biggest climber and faller.
+- **Why it moved**: the last 10 days against the 10 before, from the app's own figures: out of stock
+  (or ran out) at Amazon, Sponsored Products spend up or down 30%+, average price up or down 5%+,
+  units sold up or down 25%+.
+
+The rank moves through the day with sales; the daily reading is a snapshot. Amazon doesn't give
+organic search position (where a product appears for a keyword) through its APIs.
 
 ### Returns (admins and super admins)
 
@@ -1787,6 +1809,7 @@ The full list (the same as Access Management → Roles & permissions):
 | See Reports → Amazon reports → Lost & Damaged | – | – | – | ✓ | ✓ |
 | See Reports → Amazon reports → Advertising | – | – | – | ✓ | ✓ |
 | See Reports → Amazon reports → Search & Brand | – | – | – | ✓ | ✓ |
+| See Reports → Amazon reports → Ranking (Best Sellers Rank) | – | – | – | ✓ | ✓ |
 | See Reports → Amazon reports → Returns & Quality | – | – | – | ✓ | ✓ |
 | See Reports → Amazon reports → Listing Health | – | – | – | ✓ | ✓ |
 | Edit, import and bulk-update product costs | – | – | – | ✓ | ✓ |
@@ -2053,6 +2076,7 @@ running app isn't touched. GitHub also runs them on every push (section 8).
 | Returns (UK and FR, last 45 days) | `docker compose exec worker python -m worker.jobs sync_returns` |
 | Inventory health (Amazon's report, today) | `docker compose exec worker python -m worker.jobs sync_inventory_health` |
 | Search (Brand Analytics, up to 4 missing weeks) | `docker compose exec worker python -m worker.jobs sync_search_brand` |
+| Rankings (Best Sellers Rank, today's) | `docker compose exec worker python -m worker.jobs sync_rankings` |
 | **Once:** the last 12 months of returns (about an hour) | `docker compose exec worker python -m worker.jobs backfill_returns` |
 
 Each one prints what it did, and the result also shows in Connected accounts → Amazon.

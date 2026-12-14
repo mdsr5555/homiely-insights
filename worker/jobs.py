@@ -27,7 +27,7 @@ from app.models import (
     Sku,
     SyncRun,
 )
-from app.services import amazon, amazon_inbound, inventory_health, returns, search_brand
+from app.services import amazon, amazon_inbound, inventory_health, ranking, returns, search_brand
 from app.services.shipments import destination_marketplace
 
 log = logging.getLogger(__name__)
@@ -707,6 +707,37 @@ def sync_search_brand() -> bool:
     return _run_job("sync_search_brand", _sync_search_brand)
 
 
+def _sync_rankings() -> int:
+    """Each product's Best Sellers Rank (Catalog Items API, salesRanks), for UK and France
+    (Reports → Amazon → Ranking). Each marketplace is saved on its own; a second run the same day
+    replaces that day's."""
+    total, failures = 0, []
+    today = _local_today()
+    for marketplace in get_settings().sales_marketplace_list:
+        try:
+            with session_scope() as session:
+                asins = ranking.asins_to_rank(session, marketplace, today)
+            if not asins:
+                continue
+            items = amazon.fetch_catalog_items(asins, marketplace, included="salesRanks")
+            rows = ranking.parse_ranks(items, amazon.MARKETPLACES[marketplace].marketplace_id)
+            with session_scope() as session:
+                total += ranking.store(session, marketplace, rows, today, datetime.now(UTC))
+            log.info("sync_rankings %s: %s ASINs, %s ranks", marketplace, len(asins), len(rows))
+        except amazon.AmazonConfigError:
+            raise
+        except Exception as exc:
+            log.exception("sync_rankings %s failed", marketplace)
+            failures.append(f"{marketplace}: {type(exc).__name__}: {exc}")
+    if failures:
+        raise RuntimeError(f"{total} rows saved, but: " + " | ".join(failures))
+    return total
+
+
+def sync_rankings() -> bool:
+    return _run_job("sync_rankings", _sync_rankings)
+
+
 def sync_inventory_health() -> bool:
     return _run_job("sync_inventory_health", _sync_inventory_health)
 
@@ -903,6 +934,7 @@ JOBS: dict[str, Callable[[], bool]] = {
     "sync_returns": sync_returns,  # daily: the last 45 days of returns (UK and FR)
     "sync_inventory_health": sync_inventory_health,  # daily 06:10: Reports → Amazon → Inventory Health
     "sync_search_brand": sync_search_brand,  # daily 05:30: Reports → Amazon → Search & Brand (a few weeks a run)
+    "sync_rankings": sync_rankings,  # daily 06:50: Reports → Amazon → Ranking (Best Sellers Rank)
     "backfill_returns": backfill_returns,  # by hand: the last 12 months of returns (about an hour)
     "shipment_notifications": shipment_notifications,  # daily and at start-up, every environment: the bell's shipment reminders
     "support_purge": support_purge,  # daily and at start-up, every environment: Support's buyer data kept 90 days at most

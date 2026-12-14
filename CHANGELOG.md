@@ -12,6 +12,18 @@
   excluding VAT), the same sales as Seller Central's Sales dashboard, on the Advertising tab and in
   Profit & Loss. It was ÷ the revenue Amazon had posted so far, which lags the orders, so TACoS
   looked too high (for example 22.1% instead of about 15%). Each SKU's TACoS uses its own orders.
+- **Amazon reports → Ranking (new tab, between Search & Brand and Returns & Quality).** Each
+  product's Amazon Best Sellers Rank: its best sub-category rank large (e.g. #12 in Bread Proofing
+  Baskets) and the main category's smaller, each linked to Amazon's best-sellers list; the rank 10
+  and 20 days, 1, 3 and 6 months and a year ago with the places gained or lost; best rank, a 30-day
+  trend line, units sold in 7 days; cards for top 10 / top 100, climbing, falling and the biggest
+  movers; and "why it moved" hints (out of stock, ad spend, price, units sold). New daily sync at
+  06:50, with Sync now on Connected accounts; Amazon gives only today's rank, so the history builds
+  from the first read. Own permission (admins by default). Migration 0094.
+- **Support → eBay: opening a conversation keeps the list where it was scrolled** instead of jumping
+  back to the top.
+- **Info (ⓘ) pop-ups stay on the screen** near its edges. **Search & Brand** says when no ad search
+  terms are loaded yet instead of showing £0.00.
 - **Roles & permissions: each Amazon report has its own permission** (Profit & Loss with Product
   costs, Sales & Traffic, Inventory Health, Lost & Damaged, Advertising, Search & Brand, Returns &
   Quality, Listing Health), so a role can be given just the reports it needs. Admins have them all
