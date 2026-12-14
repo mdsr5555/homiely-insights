@@ -80,7 +80,16 @@ def _form_context(db: Session, employee: Employee | None, values: dict, error: s
             "uk_only": staff.UK_ONLY, "outside_uk_only": staff.OUTSIDE_UK_ONLY, "pension_only": staff.PENSION_ONLY,
             "country_currency": {code: c.currency for code, c in countries.COUNTRIES.items()},
             "managers": [o for o in others if not employee or o.id != employee.id],
-            "users": db.scalars(select(User).where(User.is_active.is_(True)).order_by(User.name)).all()}
+            "users": db.scalars(select(User).where(User.is_active.is_(True)).order_by(User.name)).all(),
+            # HR Management → Departments; a department typed before the list (or switched off since) stays offered.
+            "departments": _department_choices(db, values.get("department"))}
+
+
+def _department_choices(db: Session, current: str | None) -> list[str]:
+    from app.hr.directory import active_department_names
+
+    names = active_department_names(db)
+    return names + [current] if current and current not in names else names
 
 
 def _values(employee: Employee) -> dict:

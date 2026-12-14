@@ -7,6 +7,7 @@ from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, Numeric, St
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models import Base
+from app.org_models import Department
 
 CURRENCIES = ("GBP", "EUR", "USD", "PKR", "INR", "CNY")
 SYMBOLS = {"GBP": "£", "EUR": "€", "USD": "$", "PKR": "Rs ", "INR": "₹", "CNY": "¥"}
@@ -16,7 +17,6 @@ SOURCES = {"amazon": "Amazon", "ebay": "eBay", "other": "Other"}
 CARD_KINDS = {"business": "Business card", "personal": "Personal card (used for the business)"}
 LENDER_KINDS = {"person": "A person", "company": "A company"}
 RATE_UNITS = {"hour": "per hour", "day": "per day", "month": "per month", "project": "per project"}
-DEFAULT_DEPARTMENTS = ("Advertising", "Sourcing & product hunting", "Graphic design", "General & operations")
 
 
 def _now() -> dt.datetime:
@@ -28,14 +28,6 @@ class _Stamped:
     notes: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_now, server_default=func.now())
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now, server_default=func.now())
-
-
-class ExpenseDepartment(Base):
-    __tablename__ = "expense_departments"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(String(100), unique=True)
-    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
-    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class ExpenseCard(_Stamped, Base):
@@ -63,7 +55,7 @@ class ExpenseSubscription(_Stamped, Base):
     name: Mapped[str] = mapped_column(String(200))
     provider: Mapped[str | None] = mapped_column(String(200))
     purpose: Mapped[str | None] = mapped_column(String(300))
-    department_id: Mapped[int | None] = mapped_column(ForeignKey("expense_departments.id"))
+    department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"))
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     currency: Mapped[str] = mapped_column(String(3), default="GBP")
     period: Mapped[str] = mapped_column(String(10), default="monthly")
@@ -71,7 +63,7 @@ class ExpenseSubscription(_Stamped, Base):
     renewal_date: Mapped[dt.date | None] = mapped_column(Date)
     cancelled_date: Mapped[dt.date | None] = mapped_column(Date)
     card_id: Mapped[int | None] = mapped_column(ForeignKey("expense_cards.id"))
-    department: Mapped[ExpenseDepartment | None] = relationship()
+    department: Mapped[Department | None] = relationship()
     card: Mapped[ExpenseCard | None] = relationship()
 
 
@@ -85,12 +77,12 @@ class ExpensePurchase(_Stamped, Base):
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     vat: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     currency: Mapped[str] = mapped_column(String(3), default="GBP")
-    department_id: Mapped[int | None] = mapped_column(ForeignKey("expense_departments.id"))
+    department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"))
     card_id: Mapped[int | None] = mapped_column(ForeignKey("expense_cards.id"))
     reference: Mapped[str | None] = mapped_column(String(100))
     file_name: Mapped[str | None] = mapped_column(String(255))
     stored_name: Mapped[str | None] = mapped_column(String(100))
-    department: Mapped[ExpenseDepartment | None] = relationship()
+    department: Mapped[Department | None] = relationship()
     card: Mapped[ExpenseCard | None] = relationship()
 
 
@@ -100,14 +92,14 @@ class ExpenseContractor(_Stamped, Base):
     name: Mapped[str] = mapped_column(String(200))
     country: Mapped[str | None] = mapped_column(String(100))
     work: Mapped[str | None] = mapped_column(String(300))
-    department_id: Mapped[int | None] = mapped_column(ForeignKey("expense_departments.id"))
+    department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"))
     rate: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     rate_unit: Mapped[str | None] = mapped_column(String(10))
     currency: Mapped[str] = mapped_column(String(3), default="GBP")
     email: Mapped[str | None] = mapped_column(String(200))
     start_date: Mapped[dt.date | None] = mapped_column(Date)
     end_date: Mapped[dt.date | None] = mapped_column(Date)
-    department: Mapped[ExpenseDepartment | None] = relationship()
+    department: Mapped[Department | None] = relationship()
     payments: Mapped[list["ExpenseContractorPayment"]] = relationship(
         back_populates="contractor", order_by="ExpenseContractorPayment.date.desc(), ExpenseContractorPayment.id.desc()")
 
@@ -162,6 +154,14 @@ class ExpenseLoanRepayment(Base):
     notes: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_now, server_default=func.now())
     loan: Mapped[ExpenseLoan] = relationship(back_populates="repayments")
+
+
+class ExpenseExportColumns(Base):
+    """The columns last chosen for each export table (Expenses → Export remembers them)."""
+    __tablename__ = "expense_export_columns"
+    dataset: Mapped[str] = mapped_column(String(40), primary_key=True)
+    columns: Mapped[str] = mapped_column(Text)  # JSON list of column keys
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now, server_default=func.now())
 
 
 class ExpenseLog(Base):

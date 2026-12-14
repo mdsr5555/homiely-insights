@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% from "hr/_hr.html" import hr_nav with context %}
+{% block title %}Departments · HR Management{% endblock %}
+{% set field = "rounded-lg border border-slate-300 px-3 h-10 text-base sm:text-sm bg-white" %}
+{% block content %}
+{{ hr_nav('departments') }}
+<div class="max-w-2xl">
+  <p class="text-sm text-slate-600 mb-3">The business's departments: offered for employees and in Expenses (subscriptions, purchases, contractors). Switch one off to stop offering it; what already uses it keeps it.</p>
+  <ul class="rounded-xl bg-white border border-slate-200 divide-y divide-slate-100" data-departments>
+    {% for d in rows %}
+    <li class="p-3 flex flex-wrap items-center gap-2" data-department="{{ d.id }}">
+      <form method="post" action="/hr/departments/{{ d.id }}" class="flex gap-2 flex-1 min-w-0">
+        <input type="hidden" name="action" value="rename">
+        <input name="name" value="{{ d.name }}" maxlength="100" required aria-label="Department name" class="{{ field }} flex-1 min-w-0 {{ 'text-slate-400' if not d.active }}">
+        <button class="rounded-lg border border-slate-300 bg-white px-3 h-10 text-sm hover:bg-slate-50">Rename</button>
+      </form>
+      <form method="post" action="/hr/departments/{{ d.id }}">
+        <input type="hidden" name="action" value="{{ 'off' if d.active else 'on' }}">
+        <button class="rounded-lg border border-slate-300 bg-white px-3 h-10 text-sm hover:bg-slate-50">{{ 'Switch off' if d.active else 'Switch on' }}</button>
+      </form>
+    </li>
+    {% else %}<li class="p-3 text-sm text-slate-500">No departments yet.</li>
+    {% endfor %}
+  </ul>
+  <form method="post" action="/hr/departments" class="mt-4 flex gap-2" data-add-department>
+    <input name="name" maxlength="100" required placeholder="New department" aria-label="New department" class="{{ field }} flex-1">
+    <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-10 text-sm hover:bg-emerald-700">Add</button>
+  </form>
+</div>
+{% endblock %}

@@ -1,7 +1,7 @@
 """Reports → Expenses: Overview, Subscriptions & memberships, Purchases, Contractors, Loans, Credit
 cards and Departments. Every tab has its own view and edit permissions (super admins only by
 default); nothing is deleted, only archived. Each tab's routes are made in a loop (_register)."""
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
@@ -10,8 +10,8 @@ from starlette.datastructures import UploadFile
 
 from app.auth import require
 from app.db import get_db
-from app.expenses import service
-from app.expenses.models import (CURRENCIES, ExpenseContractorPayment, ExpenseDepartment, ExpenseLoanRepayment)
+from app.expenses import export, service
+from app.expenses.models import CURRENCIES, ExpenseContractorPayment, ExpenseLoanRepayment
 from app.expenses.service import KINDS, ExpenseError, Kind
 from app.models import User
 from app.services import dates, idempotency
@@ -26,8 +26,8 @@ FILE_HEADERS = {"X-Content-Type-Options": "nosniff", "Cache-Control": "private, 
 def _tabs(user) -> list[tuple[str, str]]:
     tabs = [("overview", "Overview")]
     tabs += [(k.key, k.title) for k in KINDS.values() if can(user, f"{k.permission}.view")]
-    if can(user, "expenses.departments.edit"):
-        tabs.append(("departments", "Departments"))
+    if can(user, "expenses.export"):
+        tabs.append(("export", "Export"))
     return tabs
 
 
@@ -51,47 +51,108 @@ def overview_page(request: Request, db: Session = Depends(get_db), user: User = 
                  data=service.overview(db, lambda k: seen[k], today))
 
 
-# ---------------------------------------------------------------- departments
+# ---------------------------------------------------------------- export
 
 
-@router.get("/departments")
-def departments_page(request: Request, db: Session = Depends(get_db),
-                     user: User = Depends(require("expenses.departments.edit"))):
-    rows = db.query(ExpenseDepartment).order_by(ExpenseDepartment.position, ExpenseDepartment.name).all()
-    return _page(request, user, "departments", "departments", rows=rows)
+def _export_page(request, db, user, form: dict | None = None, error: str | None = None, status_code: int = 200):
+    from sqlalchemy import select
+
+    from app.org_models import Accountant
+
+    today = local_today()
+    start, end = export.last_month(today)
+    seen = lambda k: can(user, f"expenses.{k}.view")  # noqa: E731
+    datasets = export.allowed(seen)
+    state = form or {"date_from": dates.fmt(start), "date_to": dates.fmt(end), "tables": [d.key for d in datasets],
+                     "columns": export.remembered(db), "format": "pdf", "receipts": True}
+    accountants = list(db.scalars(select(Accountant).where(Accountant.archived.is_(False)).order_by(Accountant.name)))
+    return _page(request, user, "export", "export", status_code=status_code, datasets=datasets, state=state,
+                 formats=export.FORMATS, accountants=accountants, error=error, history=export.history(db),
+                 can_email=can(user, "expenses.email"))
 
 
-@router.post("/departments")
-async def add_department(request: Request, db: Session = Depends(get_db),
-                         user: User = Depends(require("expenses.departments.edit"))):
-    form = await request.form()
+@router.get("/export")
+def export_page(request: Request, db: Session = Depends(get_db), user: User = Depends(require("expenses.export"))):
+    return _export_page(request, db, user)
+
+
+async def _export_form(request: Request) -> dict:
+    data = await request.form()
+    tables = [k for k in data.getlist("table") if k in export.DATASETS]
+    return {"date_from": str(data.get("date_from") or ""), "date_to": str(data.get("date_to") or ""), "tables": tables,
+            "columns": {k: [str(c) for c in data.getlist(f"col_{k}")] for k in export.DATASETS},
+            "format": str(data.get("format") or "pdf") if data.get("format") in export.FORMATS else "pdf",
+            "receipts": data.get("receipts") == "1", "accountant_id": str(data.get("accountant_id") or ""),
+            "note": str(data.get("note") or "")[:2000]}
+
+
+def _build(db: Session, user, state: dict, for_email: bool):
     try:
-        department = service.add_department(db, str(form.get("name") or ""), user)
+        start = dates.parse(state["date_from"], "start date", required=True)
+        end = dates.parse(state["date_to"], "end date", required=True)
+    except dates.DateError as exc:
+        raise ExpenseError(str(exc)) from exc
+    chosen = {k: state["columns"][k] for k in state["tables"]}
+    built = export.build(db, start, end, chosen, lambda k: can(user, f"expenses.{k}.view"), state["receipts"], for_email)
+    export.remember(db, chosen)
+    return built
+
+
+def _company(db: Session) -> str:
+    from app.services.company import get_profile
+
+    profile = get_profile(db)
+    return profile.trading_name or profile.legal_name or "Homiely"
+
+
+@router.post("/export/download")
+async def export_download(request: Request, db: Session = Depends(get_db), user: User = Depends(require("expenses.export"))):
+    from fastapi.responses import Response
+
+    from app.services.documents import failure
+
+    state = await _export_form(request)
+    try:
+        built = _build(db, user, state, for_email=False)
+        parts = export.documents(built, state["format"], _company(db))
     except ExpenseError as exc:
         db.rollback()
-        flash(request, str(exc))
+        return _export_page(request, db, user, state, str(exc), 400)
+    except (ImportError, OSError) as exc:
+        db.rollback()
+        return _export_page(request, db, user, state, failure(exc, "pdf", "expenses-export"), 500)
+    parts += built.files
+    service.log(db, user, "exported", "export", None, export.summary(built, state["format"]))
+    if len(parts) == 1:
+        name, data = parts[0]
+        media = "application/pdf" if name.endswith(".pdf") else "text/csv; charset=utf-8"
     else:
-        flash(request, f"Added the department {department.name}.")
-    return RedirectResponse("/expenses/departments", status_code=303)
+        name, data, media = f"Expenses {built.slug}.zip", export.zipped(parts), "application/zip"
+    return Response(data, media_type=media, headers={
+        "Content-Disposition": "attachment; filename*=UTF-8''" + quote(name), "Cache-Control": "no-store"})
 
 
-@router.post("/departments/{department_id}")
-async def change_department(department_id: int, request: Request, db: Session = Depends(get_db),
-                            user: User = Depends(require("expenses.departments.edit"))):
-    department = db.get(ExpenseDepartment, department_id)
-    if department is None:
-        raise HTTPException(status_code=404)
-    form = await request.form()
-    action = str(form.get("action") or "")
+@router.post("/export/email")
+async def export_email(request: Request, db: Session = Depends(get_db), user: User = Depends(require("expenses.email"))):
+    from app.org_models import Accountant
+    from app.services.documents import failure
+    from app.services.email import EmailError
+
+    state = await _export_form(request)
+    accountant = db.get(Accountant, int(state["accountant_id"])) if state["accountant_id"].isdigit() else None
+    if accountant is None or accountant.archived:
+        return _export_page(request, db, user, state, "Please choose the accountant to email.", 400)
     try:
-        if action == "rename":
-            service.rename_department(db, department, str(form.get("name") or ""), user)
-        elif action in ("on", "off"):
-            service.set_department_active(db, department, action == "on", user)
-    except ExpenseError as exc:
+        built = _build(db, user, state, for_email=True)
+        address = export.email(db, built, state["format"], accountant, state["note"], user, _company(db))
+    except (ExpenseError, EmailError) as exc:
         db.rollback()
-        flash(request, str(exc))
-    return RedirectResponse("/expenses/departments", status_code=303)
+        return _export_page(request, db, user, state, str(exc), 400)
+    except (ImportError, OSError) as exc:
+        db.rollback()
+        return _export_page(request, db, user, state, failure(exc, "pdf", "expenses-export"), 500)
+    flash(request, f"Emailed the expenses for {built.period} to {accountant.name} ({address}).")
+    return RedirectResponse("/expenses/export", status_code=303)
 
 
 # ---------------------------------------------------------------- each tab

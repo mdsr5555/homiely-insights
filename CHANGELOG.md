@@ -7,7 +7,11 @@
   outstanding, internal notes), Credit cards (last 4 digits only, business or personal, limit,
   promotion with a warning 60 days before it ends) and Departments. Each tab has its own view and
   edit permissions; nothing is deleted (archive and restore); every change is logged. Migration 0097.
-  Export for the accountant and the Claude connector come next.
+  **Export**: any tabs at once for chosen dates and columns (remembered), CSV or PDF, with receipts
+  and invoices; download, or **email to an accountant** (internal notes are never emailed); logged.
+  **HR Management → Departments** (moved from Expenses; employees' Department picks from the same
+  list) and **HR Management → Accountants**. Dev copies of production leave Expenses out.
+  Migration 0098. The Claude connector comes next.
 
 - **Overview redesigned as a compact dashboard.** At the top, sales for Amazon UK, Amazon France,
   eBay and all channels (30 days, ▲ / ▼ against the 30 before, a small daily line); then one row

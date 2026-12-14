@@ -1,6 +1,7 @@
 """Reports → Expenses: super admins only by default, each tab with its own permissions; adding,
 editing, archiving; card numbers and bank details refused; receipts, contractor payments, loan
-repayments; departments; the Overview's totals and warnings; the log."""
+repayments; HR Management → Departments; the Overview's totals and warnings; the log.
+Export, accountants and email: tests/test_expenses_export.py."""
 import datetime as dt
 import re
 from decimal import Decimal
@@ -9,8 +10,9 @@ from html import unescape
 import pytest
 
 from app.expenses import service
-from app.expenses.models import (ExpenseCard, ExpenseContractor, ExpenseDepartment, ExpenseLoan, ExpenseLog,
-                                 ExpensePurchase, ExpenseSubscription)
+from app.expenses.models import (ExpenseCard, ExpenseContractor, ExpenseLoan, ExpenseLog, ExpensePurchase,
+                                 ExpenseSubscription)
+from app.org_models import Department as ExpenseDepartment
 from app.models import RolePermission
 from app.services import permissions
 from app.services.permissions import PERMISSIONS
@@ -35,7 +37,7 @@ def owner(db):
 
 def test_every_expenses_permission_is_super_admin_only():
     names = [n for n in PERMISSIONS if n.startswith("expenses.")]
-    assert len(names) == 12
+    assert len(names) == 13
     for name in names:
         assert PERMISSIONS[name].roles == {"super_admin"}, name
         assert PERMISSIONS[name].area == "Expenses"
@@ -46,7 +48,7 @@ def test_reports_menu_and_tabs(owner, as_admin):
     assert 'href="/expenses"' in html  # Reports → Expenses
     tabs = html.split("data-expense-tabs", 1)[1].split("</nav>", 1)[0]
     assert re.findall(r'href="/expenses/(\w+)"', tabs) == ["overview", "subscriptions", "purchases", "contractors",
-                                                           "loans", "cards", "departments"]
+                                                           "loans", "cards", "export"]
     assert as_admin.get("/expenses/overview").status_code == 403
     assert 'href="/expenses"' not in as_admin.get("/").text
 
@@ -193,17 +195,22 @@ def test_loans_repayments_outstanding_and_internal_notes(db, owner):
     assert loan.outstanding == Decimal("5000.00")
 
 
-def test_departments_add_rename_switch_off(db, owner):
-    owner.post("/expenses/departments", data={"name": "Photography"})
-    dup = owner.post("/expenses/departments", data={"name": "photography"})
+def test_departments_are_in_hr_management(db, owner):
+    assert 'href="/hr/departments"' in owner.get("/hr").text
+    owner.post("/hr/departments", data={"name": "Photography"})
+    dup = owner.post("/hr/departments", data={"name": "photography"})
     assert "already a department" in unescape(dup.text)
     dep = db.query(ExpenseDepartment).filter_by(name="Photography").one()
-    owner.post(f"/expenses/departments/{dep.id}", data={"action": "rename", "name": "Photos"})
-    owner.post(f"/expenses/departments/{dep.id}", data={"action": "off"})
+    owner.post(f"/hr/departments/{dep.id}", data={"action": "rename", "name": "Photos"})
+    owner.post(f"/hr/departments/{dep.id}", data={"action": "off"})
     db.expire_all()
     assert dep.name == "Photos" and not dep.active
     form = owner.get("/expenses/subscriptions/new").text
     assert "Photos" not in form and "Advertising" in form
+    assert owner.get("/expenses/departments").status_code == 404  # not in Expenses any more
+    employee_form = owner.get("/hr/employees/new").text
+    select = employee_form.split('name="department"', 1)[1].split("</select>", 1)[0]
+    assert "Advertising" in select and "Graphic design" in select and "Photos" not in select
 
 
 def test_overview_monthly_renewals_and_card_warning(db, owner):

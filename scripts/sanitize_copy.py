@@ -8,6 +8,8 @@ Usage: python -m scripts.sanitize_copy
   comment on, move or tick them off. Retry Asana makes new ones in the sandbox project.
 - HR data is removed: a copy of production never keeps employees, payslips or letters (the
   refresh already leaves HR out; this makes sure).
+- Expenses are removed (cards, subscriptions, purchases, contractors, loans, their files and log):
+  a copy of production never keeps the business's finances. Departments and accountants stay.
 - eBay buyer messages are removed (Support's message conversations and eBay's notices): a copy
   of production never keeps production's buyer messages. The copy reads its own with Check now.
 
@@ -50,8 +52,24 @@ def sanitize() -> str:
         chats = session.query(SupportThread).filter(SupportThread.source.in_(("message", "notice"))).all()
         for thread in chats:
             session.delete(thread)
+        expenses = _remove_expenses(session, settings)
     return (f"{settings.app_env}: {users} account(s) mail-blocked; {linked} order(s) unlinked from Asana; "
-            f"{hr_rows} HR employee record(s) removed; {len(chats)} eBay message conversation(s) removed.")
+            f"{hr_rows} HR employee record(s) removed; {len(chats)} eBay message conversation(s) removed; "
+            f"{expenses} Expenses record(s) removed.")
+
+
+def _remove_expenses(session, settings) -> int:
+    import shutil
+    from pathlib import Path
+
+    from app.expenses import models as m
+
+    count = 0
+    for model in (m.ExpenseContractorPayment, m.ExpenseLoanRepayment, m.ExpenseSubscription, m.ExpensePurchase,
+                  m.ExpenseContractor, m.ExpenseLoan, m.ExpenseCard, m.ExpenseLog, m.ExpenseExportColumns):
+        count += session.query(model).delete()
+    shutil.rmtree(Path(settings.upload_dir) / "expenses", ignore_errors=True)
+    return count
 
 
 def main() -> None:

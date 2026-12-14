@@ -20,8 +20,9 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.expenses.models import (CARD_KINDS, CURRENCIES, LENDER_KINDS, PER_MONTH, PERIODS, RATE_UNITS, SOURCES,
                                  SYMBOLS, ExpenseCard, ExpenseContractor, ExpenseContractorPayment,
-                                 ExpenseDepartment, ExpenseLoan, ExpenseLoanRepayment, ExpenseLog, ExpensePurchase,
+                                 ExpenseLoan, ExpenseLoanRepayment, ExpenseLog, ExpensePurchase,
                                  ExpenseSubscription)
+from app.org_models import Department
 from app.services import dates
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
@@ -242,7 +243,7 @@ KINDS: dict[str, Kind] = {k.key: k for k in (
         order=(ExpenseCard.lender, ExpenseCard.last4), search=("lender", "last4", "holder", "promotion", "notes"),
         has_department=False),
 )}
-TAB_ORDER = ("overview", *KINDS, "departments")
+TAB_ORDER = ("overview", *KINDS, "export")
 
 
 # ---------------------------------------------------------------- reading and checking a form
@@ -319,7 +320,7 @@ def parse(db: Session, kind: Kind, form: dict, item=None) -> dict:
                 raise ExpenseError("Last 4 digits: exactly 4 digits, nothing more.")
         elif f.type in ("department", "card"):
             value = int(raw) if raw.strip().isdigit() else None
-            model = ExpenseDepartment if f.type == "department" else ExpenseCard
+            model = Department if f.type == "department" else ExpenseCard
             if value is not None and db.get(model, value) is None:
                 raise ExpenseError(f"Please choose the {f.label.lower()} from the list.")
         else:  # pragma: no cover
@@ -442,11 +443,11 @@ def history(db: Session, kind: str, item_id: int, limit: int = 30) -> list[Expen
                            .order_by(ExpenseLog.at.desc(), ExpenseLog.id.desc()).limit(limit)))
 
 
-def departments(db: Session, include: int | None = None) -> list[ExpenseDepartment]:
+def departments(db: Session, include: int | None = None) -> list[Department]:
     """The active departments (and `include`, the one an item already has, even if switched off)."""
-    return list(db.scalars(select(ExpenseDepartment)
-                           .where(or_(ExpenseDepartment.active.is_(True), ExpenseDepartment.id == (include or 0)))
-                           .order_by(ExpenseDepartment.position, ExpenseDepartment.name)))
+    return list(db.scalars(select(Department)
+                           .where(or_(Department.active.is_(True), Department.id == (include or 0)))
+                           .order_by(Department.position, Department.name)))
 
 
 def cards(db: Session, include: int | None = None) -> list[ExpenseCard]:
@@ -567,42 +568,6 @@ def set_receipt(db: Session, purchase: ExpensePurchase, filename: str, data: byt
     purchase.stored_name = stored
     log(db, user, "receipt replaced" if replaced else "receipt added", "purchases", purchase.id,
         f"{purchase.description}: {purchase.file_name}" + (f" (was {replaced})" if replaced else ""))
-
-
-# ---------------------------------------------------------------- departments
-
-
-def add_department(db: Session, name: str, user) -> ExpenseDepartment:
-    name = (_clean_text(name, "Name", 100) or "")
-    if not name:
-        raise ExpenseError("Please type the department's name.")
-    if db.scalar(select(ExpenseDepartment).where(ExpenseDepartment.name.ilike(name))):
-        raise ExpenseError(f"There's already a department called {name}.")
-    last = db.scalar(select(ExpenseDepartment.position).order_by(ExpenseDepartment.position.desc()).limit(1)) or 0
-    department = ExpenseDepartment(name=name, active=True, position=last + 1)
-    db.add(department)
-    db.flush()
-    log(db, user, "added", "departments", department.id, name)
-    return department
-
-
-def rename_department(db: Session, department: ExpenseDepartment, name: str, user) -> None:
-    name = (_clean_text(name, "Name", 100) or "")
-    if not name:
-        raise ExpenseError("Please type the department's name.")
-    clash = db.scalar(select(ExpenseDepartment).where(ExpenseDepartment.name.ilike(name),
-                                                      ExpenseDepartment.id != department.id))
-    if clash:
-        raise ExpenseError(f"There's already a department called {name}.")
-    if name != department.name:
-        log(db, user, "renamed", "departments", department.id, f"{department.name} → {name}")
-        department.name = name
-
-
-def set_department_active(db: Session, department: ExpenseDepartment, active: bool, user) -> None:
-    if department.active != active:
-        department.active = active
-        log(db, user, "switched on" if active else "switched off", "departments", department.id, department.name)
 
 
 # ---------------------------------------------------------------- the Overview

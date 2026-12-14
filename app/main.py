@@ -14,6 +14,7 @@ from app import auth
 from app.config import get_settings
 from app.db import get_engine
 from app.expenses import routes as expense_routes
+from app.hr import directory as hr_directory
 from app.hr import routes as hr_routes
 from app.support import public_routes as support_public_routes
 from app.support import routes as support_routes
@@ -106,6 +107,7 @@ app.include_router(reports.router)
 app.include_router(amazon_ads.router)  # Amazon Ads connection (Connected accounts → Amazon)
 app.include_router(connected.router)  # Connected accounts (account menu)
 app.include_router(hr_routes.router)  # HR Management (app/hr), its own module
+app.include_router(hr_directory.router)  # HR Management → Departments and Accountants
 app.include_router(expense_routes.router)  # Reports → Expenses (app/expenses), its own module
 app.include_router(connector_routes.router)  # the Claude connector's approval and Revoke
 app.include_router(support_routes.router)  # Support (app/support), its own module

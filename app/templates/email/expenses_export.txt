@@ -1,0 +1,11 @@
+Hi {{ name }},
+
+Attached are {{ company }}'s expenses for {{ period }}:
+{% for title, count, total in tables %}
+- {{ title }}: {{ count }}{% if total %} ({{ total }}){% endif %}{% endfor %}
+{% if files %}
+With {{ files }} receipt(s) and invoice(s).
+{% endif %}{% if note %}
+{{ note }}
+{% endif %}
+Amounts are in the currency they were paid in.

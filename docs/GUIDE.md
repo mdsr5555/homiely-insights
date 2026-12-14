@@ -1552,14 +1552,29 @@ start; a role given `expenses.view` and one tab's view sees only that tab.
   accountant.
 - **Credit cards**: issuer, **the last 4 digits only**, business or personal card, holder, limit,
   promotion (e.g. 0%) with its rate and dates.
-- **Departments** (needs `expenses.departments.edit`): Advertising, Sourcing & product hunting,
-  Graphic design, General & operations to start; add, rename, switch off.
+- **Export** (needs `expenses.export`): any of the tabs at once (all ticked to start), for chosen
+  dates (last month to start), with the columns ticked or unticked per table (remembered for next
+  time), as CSV (a file per table; several come in a zip) or one PDF, with the receipts and
+  invoices if wanted. The tables: Subscriptions (running at any time in the dates), Purchases
+  (bought in the dates), Contractor payments (paid in the dates), Loans (still owed, or repaid
+  since the start), Loan repayments (in the dates) and Credit cards. **Email to an accountant**
+  (needs `expenses.email`; accountants are in HR Management → Accountants) sends the same files as
+  attachments, up to 20 MB; **internal notes (Loans) and repayment notes are never emailed**, even
+  if ticked. Dev and staging send only to MAIL_REDIRECT_TO. Every download and email is logged
+  (Recent exports).
+
+Departments are in **HR Management → Departments** (`hr.departments.edit`; Advertising, Sourcing &
+product hunting, Graphic design, General & operations to start; add, rename, switch off): the same
+list for Expenses and for employees' Department. Accountants are in **HR Management →
+Accountants** (`hr.accountants.view` / `hr.accountants.edit`). Both are ordinary tables
+(`departments`, `accountants`), not HR's confidential schema; changes are in HR's Access log.
 
 Amounts stay in the currency they were paid in (GBP, EUR, USD, PKR, INR, CNY); totals are per
 currency, never converted. Nothing is deleted: archive and restore instead. Every addition, change,
 archive and removal is in the item's History (table `expense_log`). The app refuses a full card
 number or an IBAN typed anywhere in Expenses; never type CVVs or bank details. Receipts and invoices
-are kept in the uploads folder (`expenses/`), backed up with the rest.
+are kept in the uploads folder (`expenses/`), backed up with the rest. A dev copy of production never keeps Expenses
+(scripts/sanitize_copy.py removes them and their files; departments and accountants stay).
 
 ### Support (main menu; inventory managers, admins and super admins)
 
