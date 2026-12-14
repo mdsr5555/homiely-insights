@@ -43,16 +43,16 @@ def test_ebay_top_movers_beside_amazon_uk_top_movers(logged_in, db, configured):
     sell(db, a, "444", "UNLINKED", 50, 3, 1)  # not linked to a master product: never shown
     db.commit()
     html = logged_in.get("/").text
-    assert "Amazon UK top movers" in html and ">Top movers<" not in html
-    section = html.split('data-movers="ebay"')[1].split("Best sellers")[0]
+    assert "data-top-movers" in html and 'data-movers="amazon_fr"' in html
+    section = html.split('data-movers="ebay"')[1].split("data-best-sellers")[0]
     rising_part, falling_part = section.split("Falling")
     assert "RUG-GR" in rising_part and "+150%" in rising_part and "10 → 25" in rising_part
     assert "RUG-BR" in falling_part and "-75%" in falling_part
     assert "RUG-WH" not in section and "UNLINKED" not in section
-    # Beside the Amazon one (two columns on wider screens, stacked on phones).
-    assert html.index('data-movers="amazon"') < html.index('data-movers="ebay"') < html.index("Best sellers")
+    # Beside the Amazon ones (three columns on wider screens, stacked on phones).
+    assert html.index('data-movers="amazon"') < html.index('data-movers="amazon_fr"') < html.index('data-movers="ebay"') < html.index("data-best-sellers")
     grid = html[:html.index('data-movers="amazon"')].rsplit("<div", 1)[1]
-    assert 'class="grid gap-6 md:grid-cols-2' in grid
+    assert 'md:grid-cols-3' in grid
 
 
 def test_ebay_top_movers_wait_for_enough_history(logged_in, db, configured):

@@ -64,7 +64,23 @@
 {% endif %}
 
 {% if support_levels is defined %}{% include "support/_autonomy.html" %}{% endif %}
-{% if connector_grants is defined %}{% include "support/_connector.html" %}{% endif %}
+{# Claude connectors: each module's MCP server for Claude, with its address, what it can do, and
+   its approvals with Revoke (support/_connector.html, expenses/_connector.html). #}
+{% if connector_grants is defined or expense_connector_grants is defined %}
+<section id="claude-connectors" class="mb-10 scroll-mt-20" data-claude-connectors>
+  <h2 class="text-lg font-semibold mb-1">Claude connectors</h2>
+  <p class="text-sm text-slate-600 mb-4">MCP servers Claude (claude.ai) can use. To add one: in Claude, Settings → Connectors → Add custom connector, give it the name and address below, then Connect; Claude opens a page here where a super admin allows it. Each connector has its own approvals: Revoke stops it at once.</p>
+  <div class="grid gap-4 lg:grid-cols-2">
+    {% if connector_grants is defined %}{% include "support/_connector.html" %}{% endif %}
+    {% if expense_connector_grants is defined %}{% include "expenses/_connector.html" %}{% endif %}
+  </div>
+</section>
+<script>
+document.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", () => {
+  navigator.clipboard.writeText(b.dataset.copy).then(() => { b.textContent = "Copied"; setTimeout(() => { b.textContent = "Copy"; }, 1500); });
+}));
+</script>
+{% endif %}
 
 {# Users moved to Access Management (account menu); old links to #users go there. #}
 <script>if (location.hash === "#users") location.replace("/access/users");</script>

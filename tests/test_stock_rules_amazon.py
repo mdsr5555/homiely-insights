@@ -213,8 +213,8 @@ def test_needing_attention_links_our_shipments_and_sorts_by_severity(logged_in, 
     # Every issue its own pill: the Working shipment without tracking has both.
     socks = panel.split('data-amazon-row="FBA00000001"')[1].split("data-amazon-row=")[0]
     assert ">Not shipped<span" in socks and ">Missing tracking IDs<span" in socks and "+1" not in socks
-    assert html.count('class="action-panel min-w-0"') == 2 and "thin-scroll" in html
-    assert 'id="action-stock"' in html and "lg:grid-cols-2" in html  # two panels, stacked on phones
+    assert html.count('class="action-panel min-w-0"') == 3 and "thin-scroll" in html
+    assert 'id="action-stock"' in html and 'id="compliance"' in html and "lg:grid-cols-3" in html  # three panels, stacked on phones
 
 
 def test_all_amazon_shipments_look_good(logged_in, db):
@@ -298,10 +298,10 @@ def test_fetch_uses_2024_03_20_and_falls_back_to_v0(monkeypatch):
     assert [(s.fba_id, s.status, s.source, s.units_shipped) for s in shipments] == [(FBA_ID, "RECEIVING", "v0", 60)]
 
 
-def test_overview_sales_trend_defaults_to_pounds(logged_in, db):
+def test_overview_shows_the_sales_pulse(logged_in, db):
     order, orange, _ = big_order(db)
     tick(db, orange)
-    trend = logged_in.get("/").text.split('<section id="trend"')[1].split("</section>")[0]
-    assert '<option value="sales" selected>' in trend and '<option value="30" selected>' in trend
-    assert '<option value="all" selected>All products</option>' in trend
+    html = logged_in.get("/").text
+    assert 'data-pulse-card="amazon_uk"' in html and 'data-health-card="stock"' in html
     assert local_today()
+

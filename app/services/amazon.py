@@ -12,7 +12,7 @@ from typing import Any, TypeVar
 from zoneinfo import ZoneInfo
 
 import requests
-from sp_api.api import CatalogItems, FulfillmentInbound, Inventories, Reports
+from sp_api.api import CatalogItems, FulfillmentInbound, Inventories, ListingsItems, Reports
 from sp_api.base import Marketplaces
 from sp_api.base.exceptions import SellingApiRequestThrottledException
 
@@ -139,11 +139,13 @@ def fetch_report(
     end: datetime | None = None,
     empty_if_cancelled: bool = False,
     sleep: Callable[[float], None] = time.sleep,
+    options: dict[str, str] | None = None,
 ) -> str:
     """Request a report, wait for it, and return its text (kept in memory, never saved).
 
     Amazon marks a report CANCELLED when there is no data for the period; with
-    `empty_if_cancelled` that returns "" instead of failing.
+    `empty_if_cancelled` that returns "" instead of failing. `options`: the report's reportOptions
+    (Brand Analytics: reportPeriod, asin…). start / end may be dates (Brand Analytics wants days).
     """
     mp = MARKETPLACES[marketplace]
     api = Reports(credentials=_credentials(), marketplace=mp)
@@ -152,6 +154,8 @@ def fetch_report(
         params["dataStartTime"] = start.isoformat()
     if end is not None:
         params["dataEndTime"] = end.isoformat()
+    if options:
+        params["reportOptions"] = options
     report_id = with_backoff(lambda: api.create_report(**params)).payload["reportId"]
     log.info("Amazon %s: %s requested, waiting for Amazon to prepare it…", marketplace, report_type)
 
@@ -384,9 +388,11 @@ def pick_main_image(images: list[dict[str, Any]]) -> str | None:
 
 
 def fetch_catalog_items(
-    asins: Sequence[str], marketplace: str, sleep: Callable[[float], None] = time.sleep
+    asins: Sequence[str], marketplace: str, sleep: Callable[[float], None] = time.sleep,
+    included: str = "relationships,summaries,images,identifiers,attributes",
 ) -> list[dict[str, Any]]:
-    """Catalog items (relationships, summaries, images, identifiers, attributes) for these ASINs, 20 per request."""
+    """Catalog items for these ASINs, 20 per request: relationships, summaries, images, identifiers and
+    attributes, or what `included` names (e.g. "salesRanks": Best Sellers Rank, Reports → Ranking)."""
     mp = MARKETPLACES[marketplace]
     api = CatalogItems(credentials=_credentials(), marketplace=mp, version=CATALOG_VERSION)
     items: list[dict[str, Any]] = []
@@ -396,7 +402,7 @@ def fetch_catalog_items(
             lambda: api.search_catalog_items(
                 identifiers=batch,
                 identifiersType="ASIN",
-                includedData="relationships,summaries,images,identifiers,attributes",
+                includedData=included,
                 marketplaceIds=mp.marketplace_id,
                 pageSize=CATALOG_BATCH,
             )
@@ -404,6 +410,30 @@ def fetch_catalog_items(
         items.extend((response.payload or {}).get("items", []))
         sleep(0.5)  # the API allows about 2 requests a second
     return items
+
+
+# ---------------------------------------------------------------- Listings Items (Listing Health)
+
+LISTINGS_INCLUDED = "summaries,attributes,issues,offers"
+
+
+def fetch_listing_items(seller_id: str, skus: Sequence[str], marketplace: str,
+                        sleep: Callable[[float], None] = time.sleep) -> dict[str, dict | None]:
+    """Each SKU's listing (getListingsItem: summaries, attributes, issues, offers); None for a SKU
+    Amazon doesn't know. About 5 requests a second are allowed."""
+    from sp_api.base.exceptions import SellingApiNotFoundException
+    mp = MARKETPLACES[marketplace]
+    api = ListingsItems(credentials=_credentials(), marketplace=mp)  # the 2021-08-01 API
+    found: dict[str, dict | None] = {}
+    for sku in skus:
+        try:
+            response = with_backoff(lambda sku=sku: api.get_listings_item(seller_id, sku, marketplaceIds=mp.marketplace_id,
+                                                                         includedData=LISTINGS_INCLUDED, issueLocale="en_GB"))
+            found[sku] = response.payload or {}
+        except SellingApiNotFoundException:
+            found[sku] = None
+        sleep(0.25)
+    return found
 
 
 # ---------------------------------------------------------------- FBA inbound shipments

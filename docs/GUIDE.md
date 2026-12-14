@@ -219,8 +219,14 @@ The worker runs these jobs by itself:
 |---|---|---|
 | **sync_listings** | Every day at 05:00, and when the worker starts | Your full list of Amazon listings for **UK and France** (every SKU, active or not, with its title; each kept under its own marketplace). Then it asks Amazon's catalogue which ASINs are "parents" (so they're hidden) and fetches each product's main image and barcode (GTIN / EAN / UPC). |
 | **sync_inventory** | Every 2 hours, and when the worker starts | Current FBA stock for every SKU: available, reserved, inbound, unfulfillable. |
-| **sync_sales** | Every 3 hours (00:00, 03:00 … 21:00) | Orders from the last 3 days for **UK and France** (each under its own marketplace), totalled into units sold per SKU per day. It re-reads 3 days because orders change after the fact (for example, cancellations). |
+| **sync_sales** | Every 3 hours (00:00, 03:00 … 21:00) | Orders from the last 3 days for **UK and France** (each under its own marketplace), totalled into units sold per SKU per day. It re-reads 3 days because orders change after the fact (for example, cancellations). The first sync of each day re-reads the last 29 days instead, so an order cancelled later on drops out too and the totals match Seller Central's Sales dashboard. |
 | **backfill_sales** | Only when you run it by hand, normally once | The last 365 days of orders, so the sales figures and forecasts have a full year of history. |
+| **sync_search_brand** | Every day at 05:30 | Brand Analytics' Search Query Performance and Search Catalog Performance reports, a week (Sunday to Saturday) at a time, for each stock marketplace (Reports → Amazon → Search & Brand). At most 4 missing weeks per account a run, newest first, until the last 13 weeks are in; a recent week that comes back empty is asked again. Needs the app's Brand Analytics role. |
+| **sync_sales_traffic** | Every day at 05:50 | Amazon's Sales and Traffic report (Business Reports' figures) for **UK and France**: the day totals for 120 days, then by child ASIN the last 2 days and up to 6 older missing days, one report a day (Reports → Amazon → Sales & Traffic). When Amazon's report quota (a few at once, then about one a minute) runs out, it keeps what it saved and the next run carries on. |
+| **sync_listing_health** | Every day at 06:20 | Each listing's status, Amazon's issues and its content from the Listings Items API, for **UK and France**: every active Amazon listing and anything sold in the last 90 days (Reports → Amazon → Listing Health). Needs the seller ID (from the Amazon Ads connection, or AMAZON_SELLER_ID). Kept 60 days. |
+| **sync_rankings** | Every day at 06:50 | Each product's Best Sellers Rank (Catalog Items API) for **UK and France**: every active Amazon listing and anything sold in the last 90 days, 20 ASINs a request (Reports → Amazon → Ranking). Amazon gives only today's rank, so each day's is kept, for good. A second run the same day replaces that day's. |
+| **sync_inventory_health** | Every day at 06:10 | Amazon's Manage Inventory Health report and its stranded inventory report, for each stock marketplace (Reports → Amazon → Inventory Health). Each day's report is kept 90 days. |
+| **sync_lost_damaged** | Every day at 06:40 | Amazon's inventory ledger adjustments and reimbursements, for each stock marketplace (Reports → Amazon → Lost & Damaged): 18 months the first time, then the last 60 days. |
 | **sync_returns** | Every day at 06:30 | Customer returns (FBA and FBM) for **UK and France** from the last 45 days, whatever marketplaces are switched on (`RETURNS_MARKETPLACES`). |
 | **backfill_returns** | Only when you run it by hand, normally once | The last 12 months of returns (about an hour: Amazon allows about one report a minute). |
 | **sync_finances** | Every day at 07:00 | Amazon's financial events (sales, fees, refunds, reimbursements, ads) for the last 7 days, for Profit & Loss. |
@@ -270,15 +276,30 @@ How these are worked out is explained at the end of this section.
 
 ### Overview
 
-A summary of the SKUs on your Stock tab (those ticked **Show in Stock** and not archived).
-Everyone can see it.
+A dashboard of how things stand, compact, the most important first. Everyone can see it; each
+part only shows to the roles that can see what it's about. Stock covers the products ticked
+**Show in Stock** (Products → Master products) and not archived, **FBA SKUs only**.
 
-- **Health**: how many SKUs are red, orange and green.
-- **Action needed**, in two panels side by side (one above the other on a phone), both the
-  same fixed height: the heading stays put and the list scrolls inside the panel.
-  - **Stock**: the red SKUs, then the orange ones, the most urgent first. Each row shows the
-    days of stock left and the suggestion, e.g. "Suggested order: 76 units". Tap a row to open
-    that SKU; its page has the run-out and order-by dates.
+- **Sales** (the top row): **Amazon UK**, **Amazon France**, **eBay UK** and **All channels**:
+  sales of the last 30 days to today (Amazon: ordered product sales as synced, including VAT, in £
+  or €; eBay: UK order value after discounts, without cancelled or refunded items; All channels:
+  units), units, ▲ / ▼ against the 30 days before, and a small line of each day.
+- **At a glance** (the second row): **Stock (FBA)** with how many to order now, order soon and
+  healthy; **Amazon shipments** needing attention; **Amazon UK listings** buyable % and problems
+  (from Reports → Listing Health); and **Compliance**, how many checks are OK. Each opens its
+  part.
+- **Action needed**, three panels side by side (one above the other on a phone), the same fixed
+  height, each list scrolling inside:
+  - **Compliance**: each check ✓, or the number that fail and which (tap to fix): deposit paid
+    date on orders in production (with a deposit); balance paid date on orders ready to ship
+    and those completed in the last 90 days (balance before shipment); tracking number on
+    shipments in transit; an ETA on booked and moving shipments; Amazon has tracking for its FBA
+    shipments; a product cost on every product sold or listed; a barcode (GTIN) on active
+    products; Amazon UK listings buyable and without errors; the last run of each Amazon sync
+    worked (in the last 3 days); the company details complete. Failing checks come first.
+  - **Stock (FBA)**: the red FBA SKUs, then the orange ones, the most urgent first, with the days
+    left and the suggested order. FBM SKUs aren't here (it's Amazon's stock). Tap a row to open
+    the SKU.
   - **Amazon shipments**: Amazon's FBA inbound shipments that need attention, the most serious
     first (then the oldest). Each row has the FBA shipment ID (a link to it in Seller Central),
     its name, destination fulfilment centre, Amazon's status, what's wrong in plain English,
@@ -298,22 +319,12 @@ Everyone can see it.
     The list is refreshed with every stock update (not on every page load); the time it was
     last checked is shown. When nothing needs attention it says "All Amazon shipments look
     good ✓". (It needs the SP-API app's **Amazon Fulfillment** role.)
-- **Sales trend**: bars for each day (up to 3 months) or a line for each week (6 months, 1 year),
-  starting from 0. Tap or hover over a point to see the date and the value. Three controls
-  above it (it updates straight away):
-  - **Show**: units sold, or sales in £ (order prices including VAT, as Amazon reports them);
-  - **Period**: 7 days, 30 days, 3 months, 6 months or 1 year (one point per day up to 3 months, then one per week);
-  - **Product**: all products, or one SKU. The list shows each SKU's picture and title, with a
-    search box at the top.
-
-  It starts on sales in £, 30 days, all products. The total for the period is shown next to the title.
-- **Amazon UK top movers**: the SKUs whose Amazon UK sales rose or fell the most, comparing the
-  last 30 days with the 30 days before ("new" means it sold nothing before). SKUs selling fewer
-  than 5 units in both periods are left out, because small numbers swing wildly.
-- **eBay top movers**, beside it (stacked on phones): the same for eBay, by master product (eBay
-  sales linked to a master product only), each order line counted once, net of refunds and
-  cancellations. Until the synced eBay sales history covers both periods it says so instead.
-- **Best sellers**: the top 5 SKUs by units sold in the last 30 days.
+- **Top movers**: **Amazon UK**, **Amazon France** and **eBay** side by side (stacked on
+  phones): what rose and fell most in units, the last 30 days against the 30 before ("new" means
+  it sold nothing before). Products selling fewer than 5 units in both periods are left out.
+  eBay is by master product, net of refunds and cancellations; until the synced eBay sales
+  history covers both periods it says so instead.
+- **Best sellers**: the top 5 by units in the last 30 days: Amazon UK, Amazon France and eBay.
 
 The Action needed, Top movers and Best sellers lists show a small picture of each SKU.
 
@@ -827,10 +838,11 @@ can be tagged later the same way.
 ### Reports (main menu; super admins and admins)
 
 **Reports** is a dropdown: **Amazon reports**, **eBay reports** and **TikTok Shop reports**
-(the last says "Coming soon"; eBay reports: below). Amazon reports has eight tabs, each with its own address:
-Profit & Loss, Sales & Traffic, Inventory Health, Lost & Damaged, Advertising, Search & Brand,
-Returns & Quality and Listing Health. **Profit & Loss** and **Advertising** are built; the others
-say what they'll show. Other roles don't see Reports at all.
+(the last says "Coming soon"; eBay reports: below). Amazon reports has nine tabs, each with its own address
+and its own permission (Access Management → Roles & permissions): Profit & Loss, Sales & Traffic, Inventory Health,
+Lost & Damaged, Advertising, Search & Brand, Ranking, Returns & Quality and Listing Health. Every
+tab uses the whole screen width.
+Someone sees only the reports their role is given (admins: all; inventory managers: Inventory Health).
 
 **Profit & Loss** works from the money Amazon actually posts (the Finances API), by the day it
 was posted, for **one account at a time, in its own currency**: Amazon UK in £, Amazon France in
@@ -889,8 +901,11 @@ The page shows:
   dates): ▲ up, ▼ down, **green when it's better, red when it's worse** (for fees, refunds, ads,
   TACoS and COGS, down is better). Percentages change in points (pts). Every figure is for the
   period chosen only;
-- **TACoS** (total advertising cost of sale) = ad spend ÷ revenue, all sales, organic ones too.
-  Lower is better. It's also a column for each product and on the Advertising tab, next to ACoS
+- **TACoS** (total advertising cost of sale) = ad spend ÷ total sales, both excluding VAT. Total
+  sales are every order placed in the period, ads and organic, the same as Seller Central's Sales
+  dashboard ("Ordered product sales"), dated like the ad sales. Revenue is what Amazon has posted so
+  far, which lags the orders, so it isn't used here (only when the orders report doesn't have the
+  period yet). Lower is better. It's also a column for each product and on the Advertising tab, next to ACoS
   (which counts only the sales Amazon gives to the ads, so TACoS is always the lower one);
 - the table by master product: the page uses the whole screen width on this tab; the table and scrolls inside its own box, its header
   row and product column stay put, every heading has an ⓘ. **Live search** (SKU, name or
@@ -998,21 +1013,25 @@ Sources:
 
 The Advertising tab connects the **Amazon Ads API** (Europe) and shows, for Amazon UK or Amazon
 France and a period:
-- spend, ad sales, ACoS, **TACoS** (spend ÷ every sale of the period, from Profit & Loss,
-  both excluding VAT, so it matches Profit & Loss's TACoS), ROAS, orders, units, impressions, clicks, CTR and CPC (each with an ⓘ), as
+- spend, ad sales, **total sales** (every order placed in the period, ads and organic, including
+  VAT, as Seller Central's Sales dashboard), ACoS, **TACoS** (spend ÷ total sales, both excluding
+  VAT, the same as Profit & Loss's TACoS), ROAS, **ad orders** (the orders Amazon gives to the ads),
+  **total orders** (ads and organic), ad units, impressions, clicks, CTR and CPC (each with an ⓘ), as
   compact cards across the whole screen width; Account, Period (custom dates too), Apply and
   Reset on one line;
 - tables by ad type (Sponsored Products, Brands, Display), Sponsored Products by SKU, and
   Sponsored Brands / Display by campaign, each with a **TACoS** column: an ad type's or campaign's
-  spend ÷ all the account's sales (the ad types add up to the TACoS card), a SKU's spend ÷ that
-  SKU's own sales, organic ones too (by Amazon SKU, from Profit & Loss).
+  spend ÷ the account's total sales (the ad types add up to the TACoS card), a SKU's spend ÷ that
+  SKU's own total sales; and **Ad orders**, **Total orders** (the account's, or the SKU's own) and
+  **Ad units** columns.
 
 The figures are in the profile's currency, with sales within 7 days of a click as Amazon
 attributes them. There is no VAT switch: the figures are as Amazon reports them, the same as
 Seller Central, and each card's ⓘ (and the ⓘ by the heading) says which way:
 - **Excluding VAT:** spend and CPC (Amazon invoices the VAT on ads separately).
 - **Including VAT:** ad sales (the price the customer paid), as Seller Central reports them.
-- **TACoS:** spend ÷ all sales, both excluding VAT, the same as Profit & Loss.
+- **Total sales:** including VAT, like ad sales (its ⓘ gives it excluding VAT too).
+- **TACoS:** spend ÷ total sales, both excluding VAT, the same as Profit & Loss.
 - ACoS and ROAS mix the two exactly as Seller Central does, so they match it for the same dates.
   Orders, units, impressions, clicks, CTR and conversion are counts: no VAT.
 
@@ -1064,6 +1083,165 @@ October and November 2026):
   separate VAT-on-fees line: the fees include their VAT. The referral fee is 20.5% of the French
   price without VAT, which fits 15% of the price with VAT, plus 20% VAT;
 - in both modes the latest UK settlement adds up to its payout (£2,635.04).
+
+**Inventory Health** answers the other half of stock control. The Stock tab says when to reorder
+from the supplier; Inventory Health says whether the stock already at Amazon is costing money,
+and what to do about it. It shows one account (Amazon UK or Amazon France) from Amazon's latest
+daily **Manage Inventory Health** report (read at 06:10, or Sync now on Connected accounts →
+Amazon), plus its **stranded inventory** report:
+- **cards:** stock value at Amazon (units there and inbound × landed cost, excluding VAT, in £),
+  units at Amazon, sell-through (units shipped in 90 days ÷ units there now), weeks of cover,
+  **ageing 91–180 days** (these reach the aged-inventory surcharge within 90 days), **aged 181+
+  days** (charged the surcharge every month), Amazon's estimate of the next surcharge and of next
+  month's storage fee, **low stock** (under about 4 weeks of supply, the low-inventory-level fee),
+  excess, stranded and unfulfillable units. Each has an ⓘ;
+- **What to do now:** each SKU that needs something, most urgent first: aged stock being charged
+  (cut the price, promote it or move it to the storage unit), low stock at Amazon (send from the
+  storage unit when it has some, else see Stock for reordering), stock ageing towards 181 days that
+  won't sell in time at the last 90 days' pace, stranded listings, unfulfillable units, then
+  excess (don't send more). The most money at stake first in each;
+- **Stock by age** (units and value), and **storage charged by month** (storage, aged surcharge
+  and low-inventory fee from Profit & Loss's money, in £);
+- a table by Amazon SKU with live search: value, available, inbound, reserved, the storage unit,
+  ages, sales, sell-through, cover at Amazon and with the storage unit, Amazon's storage and
+  surcharge estimates, excess, unfulfillable, Amazon's own recommendation, and what it needs.
+
+SKUs sharing a barcode share one stock, which Amazon lists under each: it is counted once, against
+the sales of every listing, and its needs are listed once. Amazon's IPI score and capacity limits
+aren't in its API, so they aren't shown.
+
+**Search & Brand** shows how shoppers find Homiely's products on Amazon search, for one account and
+the last week, 4 weeks or 13 weeks (optionally one product), from **Amazon Brand Analytics** (it
+needs Brand Registry and the app's Brand Analytics role):
+- **cards** (arrows: change in points against the weeks before): search volume of the queries that
+  showed your products, and your share of each step on them: **impression share** (are you seen),
+  **click share** (are you chosen), **basket share** and **purchase share** (do you win); your click
+  rate and conversion against the market's (in each ⓘ); queries with sales; your purchases; and Amazon
+  Ads spend on search terms with no orders;
+- **Opportunities** (shoppers buy, but you're seen on under 10% of what's shown), **Seen, not clicked**
+  (your click share under 60% of your impression share: image, price, reviews, title), **Clicked, not
+  bought** (purchase share under 60% of click share: the listing doesn't close), **Strongholds** (20%+
+  of the purchases, with the ad spend on the same term);
+- with Amazon Ads connected: **ad search terms with no orders** (negative keyword candidates) and **ad
+  search terms to target exactly** (2+ orders, not yet an exact keyword), from the Sponsored Products
+  search term report the Amazon Ads sync now loads too (never counted as more ad spend);
+- **Top search queries** with live search: searches, the four shares (and their change), your
+  purchases, click rate and conversion against the market's, the median price clicked (yours and the
+  market's), and ad spend;
+- **Search funnel by product**: each product's times shown, clicks, basket adds, purchases and sales
+  from search, all queries together.
+
+Amazon gives no organic rank position through its APIs; impression and click share are how visible
+you are on each query. Brand Analytics' figures come by week (Sunday to Saturday), a few days after
+the week ends.
+
+**Ranking** shows each product's Amazon **Best Sellers Rank**, for one account, read every day at
+06:50 (Sync now: "Amazon rankings (Best Sellers Rank)" in Connected accounts → Amazon). Every active
+listing and anything sold in the last 90 days is read.
+
+- **One row per product family** (the catalogue's master product, e.g. Bread proofing baskets; else
+  Amazon's parent listing), showing its best-ranked variation, with units for all variations
+  together. ▸ (or Open all) shows each variation's own rank; variations usually share the family's.
+- The big number is the product's best **sub-category** rank (e.g. **#12** in Bread Proofing Baskets);
+  under it, smaller, any other sub-category and the **main category** rank (e.g. #1,234 in Home &
+  Kitchen). Category names link to Amazon's best-sellers list.
+- **History**: the rank 10 and 20 days, 1, 3 and 6 months and a year ago, in the same sub-category
+  (the nearest earlier day read, if that day wasn't), with ▲ / ▼ places since. Amazon gives only
+  today's rank, so these columns fill in as days pass from the first read. **Best**: the best rank
+  since reading began; a **30-day trend**: a small line of the rank over the last 30 days, higher up
+  is better (green climbing, red falling).
+- **Cards**: products ranked, in the top 10 and top 100 of their sub-category, climbing and falling
+  (20% and 5+ places against 10 days ago), the biggest climber and faller.
+- **Why it moved**: the last 10 days against the 10 before, from the app's own figures: out of stock
+  (or ran out) at Amazon, Sponsored Products spend up or down 30%+, average price up or down 5%+,
+  units sold up or down 25%+. These are grey (information: less ad spend isn't bad in itself),
+  red only while the rank is falling and the change could be why (ad spend down, price up, units
+  down), green only while it's climbing and the change could be why. Out of stock is always red.
+
+The rank moves through the day with sales; the daily reading is a snapshot. Amazon doesn't give
+organic search position (where a product appears for a keyword) through its APIs.
+
+**Sales & Traffic** shows Amazon's own Sales and Traffic report (the figures in Seller Central's
+Business Reports), for one account and the last 7, 30 or 90 days, against the same number of days
+before (▲ / ▼). It's read every day at 05:50 (Sync now: "Amazon sales & traffic"): the account's
+day totals for 120 days at once, and the figures by product one day a report (the last 2 days again
+each run, as Amazon restates them, and 6 older days, so 120 days by product fill in over about three
+weeks; the page says while they're still coming).
+
+- **Cards**: sessions, page views, units ordered, sales (including VAT), conversion (units ÷
+  sessions), Buy Box % (weighted by page views), sales per session and order items.
+- **Chart**: sessions by day (bars) and conversion (line); hover a day for its figures.
+- **Needs attention**: Buy Box under 90% (20+ page views); conversion or sessions down 30%+ (30+
+  sessions); 50+ sessions at under half the account's conversion; sessions up 50%+ (watch the stock).
+- **By product**: one row per family (as Ranking), ▸ for each variation, with search.
+
+**Listing Health** checks every active Amazon listing (and anything sold in the last 90 days) with
+Amazon's Listings API, daily at 06:20 (Sync now: "Amazon listing health"). It needs the seller ID,
+taken from the Amazon Ads connection (or AMAZON_SELLER_ID in the server's environment file). Each
+day's check is kept 60 days.
+
+- **Cards**: listings checked, buyable, can't be bought, with errors, with warnings, Buy Box lost,
+  the average content score and content gaps; the red figures open the matching listings below.
+  A red line says when a listing that could be bought a week ago can't now.
+- **Fix first**: can't be bought (or not on Amazon), Amazon errors, Buy Box lost, low conversion,
+  warnings, then content gaps; within each, the best sellers first. Each says **why** and **what to
+  do**: Amazon's own message with the step for it (title, image, price, compliance, approval…);
+  for a listing that can't be bought without an error, out of stock at Amazon (and what's on the
+  way), no price, or an inactive FBM offer; for content gaps, exactly what's missing (e.g. "Add 3
+  images"). Seller Central ↗ opens the SKU in Manage All Inventory.
+- **Content score** (0–100): title of 40–200 characters with no objection from Amazon (25), 5 bullet points (25), 7+ images
+  (25), a description of 200+ characters (10), backend search terms of 100–249 bytes (15; Amazon
+  ignores more than 249). 70+ is good.
+- **Every listing**: status, errors and warnings, score, images, bullet points, price, and its
+  sessions, conversion, Buy Box and units over 30 days (traffic is the ASIN's, from Sales &
+  Traffic), **Amazon says** (its first message, in full on hover) and **What to do** (the most
+  urgent step); filter chips and search; ▸ shows every step, all Amazon's messages and each
+  content check.
+- **Suggest with Claude** (in a listing's ▸): reads the listing from Amazon as it is now (title,
+  bullet points, description, search terms, attributes, Amazon's messages) with its content checks
+  and 30-day figures, and Claude suggests a better title (within Amazon's limit, e.g. 75 characters
+  when Amazon asks), 5 bullet points, search terms (cut to 249 bytes), a description, images to add,
+  what to do about each Amazon message and other steps for sales, plus facts the listing should
+  state that Claude wasn't given (it doesn't invent them). Each has a Copy button. **Nothing is
+  changed on Amazon.** The latest suggestion stays with the listing (✦ in What to do). It uses the
+  server's ANTHROPIC_API_KEY (the same as Support's) and has its own hard monthly cap in code,
+  `LISTING_AI_MONTHLY_BUDGET_USD` (10 dollars; the page shows how much is used), model
+  `LISTING_AI_MODEL` (claude-opus-5-5); a suggestion costs about 3-6 cents. No key: the button
+  says it's off.
+
+**Lost & Damaged** shows units Amazon lost or damaged in its warehouses, what it paid back, and
+what it still owes, for one account (Amazon UK or France) and a period (30 days to 18 months).
+It reads two Amazon reports every day at 06:40 (`sync_lost_damaged`; the first run reads the 18
+months Amazon keeps, later runs the last 60 days): the **inventory ledger's adjustments**
+(GET_LEDGER_DETAIL_VIEW_DATA, with Amazon's reason codes: M misplaced, 5 unrecoverable, F found,
+E/Q damaged at Amazon, 6 damaged on the way in; H customer damaged, K defective, U supplier
+damaged and 7 expired aren't Amazon's fault) and the **reimbursements report**
+(GET_FBA_REIMBURSEMENTS_DATA). No buyer data.
+- **Cards**: lost by Amazon, found again, damaged by Amazon, reimbursed units and money, **still
+  owed**, **claim now** and not Amazon's fault.
+- **Owed by Amazon**: per SKU, oldest first, units found again cancel losses and units Amazon
+  reimbursed for warehouse loss or damage pay them off; what's left is listed with its date,
+  fulfilment centre, reference and the date to claim by (60 days after the loss). **Claim now**:
+  over 30 days old (Amazon usually reimburses by itself before that), so open a case in Seller
+  Central; **Waiting**: Amazon may still pay; **Too late**: the window has closed.
+- **What happened** (units by reason), **Reimbursed, by reason**, **By SKU** and every
+  **reimbursement** (case, units, money or replacement units). Each table downloads as CSV.
+
+**Returns & Quality** judges each product by its returns (the Returns page lists them all), from
+the synced returns and sales; nothing new is read from Amazon. Marketplace (UK, France or both)
+and period (30 days to a year), compared with the same number of days before.
+- **Cards**: return rate (▲/▼ against the period before), units returned, **product-related**
+  share, came back sellable (FBA), damaged or defective, and products to check.
+- **Why they came back**: each reason sorted by who it points at: **the product** (defective, not
+  as described, poor quality, missing parts), **the customer** (no longer needed, ordered by
+  mistake…) or **the delivery** (damaged in transit, late, never arrived). FBM reasons are the
+  customer's words, matched by keywords.
+- **Condition when returned**, and the last **12 months** (return rate and product-related rate).
+- **By product**, products to check first: sold, returned, rate and the period before's,
+  product-related returns, damaged or defective units, top reason and why to check it: a return
+  rate of 10% or more (3+ returns), product complaints of 5% or more (2+ returns), or a rate that
+  doubled. Export CSV.
+- **What customers said**: their comments, product-related first, by SKU.
 
 ### Returns (admins and super admins)
 
@@ -1385,6 +1563,78 @@ Drive. If the passphrase file is missing, HR is left out and you're emailed.
 backup's HR part by hand:
 `openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass file:.hr-backup-passphrase -in hr.dump.enc | docker compose exec -T db pg_restore --list | head`
 
+### Expenses (Reports → Expenses; super admins only)
+
+The business's running costs, for the owner and the accountant. Its own module (app/expenses,
+tables `expense_*`, migration 0097), opened from the Reports menu. Every tab has its own view and
+edit permission (Access Management → Roles & permissions → Expenses), all super admin only to
+start; a role given `expenses.view` and one tab's view sees only that tab.
+
+- **Overview**: subscriptions a month by department (yearly and quarterly ones as a monthly share),
+  what renews in the next 30 days, purchases and contractor payments by month (last 6 months),
+  loans outstanding, and a warning when a credit card's promotion ends within 60 days.
+- **Subscriptions & memberships**: name, provider, what it's for, department, amount and currency,
+  monthly / quarterly / yearly, started, renews on (the next renewal is worked out from any renewal
+  date), cancelled on, the card it's paid with.
+- **Purchases**: from Amazon, eBay or elsewhere: date, seller, what was bought, amount (including
+  VAT) and the VAT, department, card, order number, and the receipt (PDF, JPG or PNG, up to 10 MB).
+  Filter by dates; the total shows under the table.
+- **Contractors**: people who work for us but aren't employees (Pakistan, India, England…): their
+  work, department, rate, and each payment with its invoice. A payment can be removed; it stays in
+  the history.
+- **Loans**: money lent to the company by a person or a company: amount, received on, repay by,
+  terms, the repayments (outstanding is worked out) and **internal notes**, never sent to the
+  accountant.
+- **Credit cards**: issuer, **the last 4 digits only**, business or personal card, holder, limit,
+  promotion (e.g. 0%) with its rate and dates.
+- **Export** (needs `expenses.export`): any of the tabs at once (all ticked to start), for chosen
+  period: a quarter of the last 3 years (this quarter to today and the 11 before it, the last whole
+  quarter to start; a new quarter appears and the oldest goes by itself) or custom dates for anything
+  older; a number by each table says how many rows the dates give it. Columns: **Default
+  columns** (a few per table; the page always opens on these) or **Every column** (internal notes
+  stay unticked), and any box can be changed for that export, as CSV (a file per table; several come in a zip) or one PDF, with the receipts and
+  invoices if wanted. The tables: Subscriptions (running at any time in the dates), Purchases
+  (bought in the dates), Contractor payments (paid in the dates), Loans (still owed, or repaid
+  since the start), Loan repayments (in the dates) and Credit cards. **Email to an accountant**
+  (needs `expenses.email`; accountants are in HR Management → Accountants) sends the same files as
+  attachments, up to 20 MB; **internal notes (Loans) and repayment notes are never emailed**, even
+  if ticked. Dev and staging send only to MAIL_REDIRECT_TO. Every download and email is logged
+  (Recent exports). The PDF, its name and the email are for the company's legal name and number
+  (Settings → Company profile), e.g. Shopping Centre Limited, not the trading name. **Send from**:
+  the company's Gmail (`EXPENSES_SMTP_*`, the default when set) or the app's usual address
+  (`SMTP_FROM`); the log says which. Other app emails always use `SMTP_FROM`.
+
+**Claude connector for Expenses** ("Homiely Expenses", `expenses.connector`, super admins): a
+separate connector from Carrier claims, so either module can be removed alone. Address
+`https://<site>/connectors/expenses/mcp`, with its own sign-in under `/connectors/expenses`
+(authorize, token, register, revoke) and its metadata at
+`/.well-known/oauth-authorization-server/connectors/expenses` and
+`/.well-known/oauth-protected-resource/connectors/expenses/mcp`. Add it in Claude: Settings →
+Connectors → Add custom connector, with that address; a super admin allows it on the page that
+opens (`/expenses/connector/approve`), and **Settings → Claude connectors → Expenses** lists approvals with
+Revoke. Tools: `expense_options`, `list_expenses`, `get_expense`, `add_expense`, `update_expense`
+(only the fields given change), `add_contractor_payment`, `add_loan_repayment`, `monthly_totals`.
+No delete, archive, export or email; no receipts or invoices. It can do only what the approving
+super admin may (each tab's view and edit permission), and stops if they're disabled or lose
+`expenses.connector`. Changes show in History as "Claude connector". Same limits as the Carrier
+claims connector (60 calls a minute per connection). Tables `expense_oauth_*` (migration 0099),
+token hashes only; dev copies drop production's approvals. Dev: `deploy/edge/sites/dev.caddy` lets
+Claude past dev's browser password for these paths too (copy it to `/opt/homiely-edge/sites/` and
+reload Caddy).
+
+Departments are in **HR Management → Departments** (`hr.departments.edit`; Advertising, Sourcing &
+product hunting, Graphic design, General & operations to start; add, rename, switch off): the same
+list for Expenses and for employees' Department. Accountants are in **HR Management →
+Accountants** (`hr.accountants.view` / `hr.accountants.edit`). Both are ordinary tables
+(`departments`, `accountants`), not HR's confidential schema; changes are in HR's Access log.
+
+Amounts stay in the currency they were paid in (GBP, EUR, USD, PKR, INR, CNY); totals are per
+currency, never converted. Nothing is deleted: archive and restore instead. Every addition, change,
+archive and removal is in the item's History (table `expense_log`). The app refuses a full card
+number or an IBAN typed anywhere in Expenses; never type CVVs or bank details. Receipts and invoices
+are kept in the uploads folder (`expenses/`), backed up with the rest. A dev copy of production never keeps Expenses
+(scripts/sanitize_copy.py removes them and their files; departments and accountants stay).
+
 ### Support (main menu; inventory managers, admins and super admins)
 
 Customer support for every sales channel, and the claims we make with carriers. Its own module
@@ -1545,7 +1795,7 @@ update carrier claims in a chat, never delete them, through an MCP server in the
   Inspector); access tokens last an hour, refresh tokens 30 days and are replaced at each use; only
   their hashes are stored. Limits: 60 tool calls a minute per connection, 20 sign-in requests a
   minute per address, HTTPS only.
-- **Revoke**: **Settings → Claude connector** lists each approval (who allowed it, when) with
+- **Revoke**: **Settings → Claude connectors → Carrier claims** lists each approval (who allowed it, when) with
   **Revoke**, which stops it at once. It also stops if the super admin who allowed it is disabled.
 - **Dev**: dev's browser password doesn't cover `/mcp`, `/token`, `/register`, `/revoke` and the
   `/.well-known` addresses (Claude's servers can't type it; the connector's tokens protect them):
@@ -1678,8 +1928,8 @@ always right; a hidden button is also refused by the server if someone tries it 
 |---|---|
 | **Read-only** | Sees Overview, Stock, Orders, Shipments and Suppliers (and SKU, order and shipment pages). Can't change anything anywhere; no Returns, Products, Reports, HR, Templates, Tags or Settings. The server refuses any change from a Read-only account. They can't be assigned orders. |
 | **HR** | HR Management only, in full: employees, documents, revealing sensitive values, payroll and its approval, letters. No inventory, orders, reports or settings. They start on HR Management after logging in. |
-| **Inventory manager** | Overview, Stock, Orders and Shipments: the whole order and shipment process (create, edit, Move to production and Submit, Mark ready, receive, complete), except changing prices or payments after submission, cancelling, deleting or moving a status backwards. Adds and edits suppliers and tags (no deleting). No Returns, Products, Reports, HR, Templates or Settings. |
-| **Admin** | Everything an inventory manager does, plus Returns, Products, Reports (Profit & Loss and Product costs), changing prices and payments after submission, cancelling orders and shipments, Change status (forwards), deactivating suppliers, HR Management **read-only** (sensitive values stay masked, no Reveal, no documents or payslip PDFs), viewing Templates, and managing users who aren't super admins. No Settings. |
+| **Inventory manager** | Overview, Stock, Orders and Shipments: the whole order and shipment process (create, edit, Move to production and Submit, Mark ready, receive, complete), except changing prices or payments after submission, cancelling, deleting or moving a status backwards. Adds and edits suppliers and tags (no deleting). Sees the Amazon Inventory Health report; no other reports, and no Returns, Products, HR, Templates or Settings. |
+| **Admin** | Everything an inventory manager does, plus Returns, Products, every Amazon report (and Product costs), changing prices and payments after submission, cancelling orders and shipments, Change status (forwards), deactivating suppliers, HR Management **read-only** (sensitive values stay masked, no Reveal, no documents or payslip PDFs), viewing Templates, and managing users who aren't super admins. No Settings. |
 | **Super admin** | Everything: Settings, Company profile, Backups, deleting orders, shipments, suppliers, tags and leavers, moving statuses backwards, editing Templates, password resets, and managing super admins. |
 
 The full list (the same as Access Management → Roles & permissions):
@@ -1720,7 +1970,15 @@ The full list (the same as Access Management → Roles & permissions):
 | **Returns** | | | | | |
 | See Returns | – | – | – | ✓ | ✓ |
 | **Reports** | | | | | |
-| See Reports: Amazon Profit & Loss and Product costs, and export them | – | – | – | ✓ | ✓ |
+| See Reports → Amazon reports → Profit & Loss and Product costs, and export them | – | – | – | ✓ | ✓ |
+| See Reports → Amazon reports → Sales & Traffic | – | – | – | ✓ | ✓ |
+| See Reports → Amazon reports → Inventory Health | – | – | ✓ | ✓ | ✓ |
+| See Reports → Amazon reports → Lost & Damaged | – | – | – | ✓ | ✓ |
+| See Reports → Amazon reports → Advertising | – | – | – | ✓ | ✓ |
+| See Reports → Amazon reports → Search & Brand | – | – | – | ✓ | ✓ |
+| See Reports → Amazon reports → Ranking (Best Sellers Rank) | – | – | – | ✓ | ✓ |
+| See Reports → Amazon reports → Returns & Quality | – | – | – | ✓ | ✓ |
+| See Reports → Amazon reports → Listing Health | – | – | – | ✓ | ✓ |
 | Edit, import and bulk-update product costs | – | – | – | ✓ | ✓ |
 | Enter the monthly storage costs counted in Profit & Loss | – | – | – | ✓ | ✓ |
 | **Suppliers & Tags** | | | | | |
@@ -1981,8 +2239,14 @@ running app isn't touched. GitHub also runs them on every push (section 8).
 | Stock (then checks FBA shipments with Amazon) | `docker compose exec worker python -m worker.jobs sync_inventory` |
 | Just the FBA shipment check | `docker compose exec worker python -m worker.jobs sync_inbound` |
 | Just the Amazon shipments panel (Overview) | `docker compose exec worker python -m worker.jobs sync_fba_shipments` |
-| Last 3 days of sales | `docker compose exec worker python -m worker.jobs sync_sales` |
+| Recent sales (29 days on the first run of the day, else 3) | `docker compose exec worker python -m worker.jobs sync_sales` |
 | Returns (UK and FR, last 45 days) | `docker compose exec worker python -m worker.jobs sync_returns` |
+| Inventory health (Amazon's report, today) | `docker compose exec worker python -m worker.jobs sync_inventory_health` |
+| Lost & damaged (ledger adjustments and reimbursements) | `docker compose exec worker python -m worker.jobs sync_lost_damaged` |
+| Search (Brand Analytics, up to 4 missing weeks) | `docker compose exec worker python -m worker.jobs sync_search_brand` |
+| Rankings (Best Sellers Rank, today's) | `docker compose exec worker python -m worker.jobs sync_rankings` |
+| Sales & traffic (day totals and some days by product) | `docker compose exec worker python -m worker.jobs sync_sales_traffic` |
+| Listing health (every listing, today's) | `docker compose exec worker python -m worker.jobs sync_listing_health` |
 | **Once:** the last 12 months of returns (about an hour) | `docker compose exec worker python -m worker.jobs backfill_returns` |
 
 Each one prints what it did, and the result also shows in Connected accounts → Amazon.
@@ -2404,6 +2668,7 @@ folder.
 | `SMTP_USER` | The full mailbox address the app logs in as, e.g. `contact@homiely.com`. |
 | `SMTP_PASSWORD` | That mailbox's password (not your Hostinger account password). |
 | `SMTP_FROM` | What people see in "From", e.g. `Homiely <contact@homiely.com>`. The address must match `SMTP_USER`. |
+| `EXPENSES_SMTP_HOST`, `EXPENSES_SMTP_PORT`, `EXPENSES_SMTP_USER`, `EXPENSES_SMTP_PASSWORD`, `EXPENSES_SMTP_FROM` | Optional: a second mailbox for Expenses → Export emails to accountants only, e.g. the company's Gmail: `smtp.gmail.com`, `465`, the Gmail address, a Google **app password** (Google account → Security → 2-Step Verification → App passwords; not the Gmail password), and `Shopping Centre Limited <that address>`. Set: it's the default under **Send from**. Blank: accountants' emails go from `SMTP_FROM`. |
 | `APP_BASE_URL` | The full address used in email links: `https://insights.homiely.com`. |
 | `ORDER_NOW_DAYS` | Optional, default `10`. Products with this many days of stock left or fewer are **Order now** (red). |
 | `ORDER_SOON_DAYS` | Optional, default `60`. Products with more than `ORDER_NOW_DAYS` and up to this many days left are **Order soon** (orange); over it, **Healthy** (green). |

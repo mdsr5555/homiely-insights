@@ -19,27 +19,85 @@
 </div>
 {% else %}
 
-{# ---------------- Health summary ---------------- #}
-<section aria-label="Stock health" class="grid grid-cols-3 gap-2 sm:gap-3 mb-6">
-  {% for colour, label, classes in [('red', 'Order now', 'border-red-200 bg-red-50 text-red-900'), ('orange', 'Order soon', 'border-orange-200 bg-orange-50 text-orange-900'), ('green', 'Healthy', 'border-emerald-200 bg-emerald-50 text-emerald-900')] %}
-  <div class="min-w-0 rounded-xl border {{ classes }} px-3 py-3">
-    <div class="flex items-center gap-1.5 text-xs sm:text-sm font-medium">
-      <span class="inline-block w-2.5 h-2.5 rounded-full {{ {'red': 'bg-red-500', 'orange': 'bg-orange-400'}.get(colour, 'bg-emerald-500') }}"></span>
-      <span class="truncate">{{ label }}</span>
+{# ---------------- Sales pulse: each channel, last 30 days against the 30 before ---------------- #}
+{% set pulse_info = {
+    'amazon_uk': "Amazon UK (amazon.co.uk) only: ordered product sales from Amazon's orders report, including VAT, in £, by the day the order was placed (UK time), synced every 3 hours. Below: units ordered. Last " ~ pulse_days ~ " days to today against the " ~ pulse_days ~ " days before; the line is each day's sales.",
+    'amazon_fr': "Amazon France (amazon.fr) only: ordered product sales from Amazon's orders report, including VAT, in €, by the day the order was placed (UK time), synced every 3 hours. Below: units ordered. Last " ~ pulse_days ~ " days to today against the " ~ pulse_days ~ " days before; the line is each day's sales.",
+    'ebay': "eBay UK: the value of the items ordered after discounts, without cancelled or refunded items, in £, by the day the order was placed. Postage and eBay's fees are not taken off. Below: units sold. Last " ~ pulse_days ~ " days to today against the " ~ pulse_days ~ " days before; the line is each day's sales.",
+    'all': "Units sold on every channel together: Amazon UK, Amazon France and eBay UK, in the last " ~ pulse_days ~ " days to today against the " ~ pulse_days ~ " days before. Units, not money, because the channels sell in different currencies. The line is each day's units.",
+} %}
+<section aria-label="Sales" class="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3 mb-3" data-pulse>
+  {% for p in pulse %}
+  <div class="min-w-0 rounded-xl bg-white border border-slate-200 px-3 py-2.5" data-pulse-card="{{ p.key }}">
+    <div class="flex items-center justify-between gap-2 text-xs text-slate-500"><span class="truncate">{{ p.label }}</span>
+      {% call info("About " ~ p.label, "left" if loop.index0 % 2 == 0 else "right") %}{{ pulse_info.get(p.key, '') }}{% endcall %}</div>
+    {% if p.note %}<p class="text-sm text-slate-500 mt-1">{{ p.note }}</p>
+    {% else %}
+    <div class="flex items-end justify-between gap-2 mt-0.5">
+      <div class="min-w-0">
+        <p class="text-lg sm:text-xl font-semibold tabular-nums leading-tight truncate">{% if p.money %}{{ p.symbol }}{{ p.sales|num }}{% else %}{{ p.units|num }} units{% endif %}</p>
+        <p class="text-[11px] text-slate-500 tabular-nums">{% if p.money %}{{ p.units|num }} units · {% endif %}{% if p.change is not none %}<span class="font-semibold {{ 'text-emerald-700' if p.change >= 0 else 'text-red-700' }}">{{ '▲' if p.change >= 0 else '▼' }} {{ p.change|abs }}%</span>{% else %}–{% endif %}</p>
+      </div>
+      {% if p.spark %}<svg viewBox="0 0 100 24" preserveAspectRatio="none" class="w-20 h-7 shrink-0 {{ 'text-emerald-600' if (p.change or 0) >= 0 else 'text-red-600' }}" aria-hidden="true"><polyline points="{{ p.spark }}" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>{% endif %}
     </div>
-    <div class="text-2xl sm:text-3xl font-semibold tabular-nums mt-1">{{ counts[colour] }}</div>
+    {% endif %}
   </div>
   {% endfor %}
 </section>
 
-{# ---------------- Action needed ---------------- #}
+{# ---------------- Health strip: stock (FBA), Amazon shipments, listings, compliance ---------------- #}
+{% set failing = checks|rejectattr('ok')|list %}{% set known = checks|selectattr('failing', 'ne', none)|list %}
+<section aria-label="Stock health" class="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3 mb-5" data-health>
+  <a href="#action-stock" class="min-w-0 rounded-xl bg-white border border-slate-200 px-3 py-2.5 hover:border-emerald-400" data-health-card="stock">
+    <p class="flex items-center justify-between gap-2 text-xs text-slate-500"><span>Stock <span class="rounded bg-slate-100 px-1 text-[10px] font-medium text-slate-600">FBA</span></span>{% call info("About stock", "left") %}The SKUs on the Stock tab sold through Amazon FBA (not FBM), by days of stock left at the pace of sales, as on the Stock tab. Order now: {{ order_now_days }} days or fewer; Order soon: up to {{ order_soon_days }} days; Healthy: more. Click for the list.{% endcall %}</p>
+    <p class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm tabular-nums">
+      {% for colour, label, dot in [('red', 'Order now', 'bg-red-500'), ('orange', 'Order soon', 'bg-orange-400'), ('green', 'Healthy', 'bg-emerald-500')] %}
+      <span class="inline-flex items-center gap-1" title="{{ label }}" data-stock-count="{{ colour }}"><span class="w-2 h-2 rounded-full {{ dot }}"></span><strong class="text-base">{{ counts[colour] }}</strong> <span class="text-[11px] text-slate-500">{{ label }}</span></span>{% endfor %}</p>
+  </a>
+  <a href="#action-amazon" class="min-w-0 rounded-xl bg-white border border-slate-200 px-3 py-2.5 hover:border-emerald-400" data-health-card="shipments">
+    <p class="flex items-center justify-between gap-2 text-xs text-slate-500"><span>Amazon shipments</span>{% call info("About Amazon shipments", "right") %}Amazon UK and France inbound shipments with a problem: not marked as shipped in Seller Central, no tracking numbers, past their ETA with nothing received, receiving stalled, or units received not matching units shipped. Click for the list.{% endcall %}</p>
+    <p class="mt-0.5 text-lg font-semibold tabular-nums {{ 'text-red-700' if amazon_rows else 'text-emerald-700' }}">{% if amazon_rows %}{{ amazon_rows|length }} need attention{% else %}All fine ✓{% endif %}</p>
+  </a>
+  {% if listing_kpis is not none %}
+  <a href="/reports/amazon/listing-health" class="min-w-0 rounded-xl bg-white border border-slate-200 px-3 py-2.5 hover:border-emerald-400" data-health-card="listings">
+    <p class="flex items-center justify-between gap-2 text-xs text-slate-500"><span>Amazon UK listings</span>{% call info("About Amazon UK listings", "left") %}Amazon UK's active listings from today's listing health check (daily 06:20): the share customers can buy now, and how many can't be bought or have errors Amazon reports. Click for Reports → Amazon → Listing Health.{% endcall %}</p>
+    {% set k = listing_kpis %}{% set problems = k.not_buyable + k.errors %}
+    <p class="mt-0.5 text-lg font-semibold tabular-nums">{{ (k.buyable * 100 // k.listings) if k.listings else 0 }}% <span class="text-xs font-normal text-slate-500">buyable</span></p>
+    <p class="text-[11px] {{ 'text-red-700' if problems else 'text-slate-500' }}">{% if problems %}{{ k.not_buyable }} can't be bought · {{ k.errors }} with errors{% else %}No listing problems{% endif %}</p>
+  </a>
+  {% else %}
+  <div class="min-w-0 rounded-xl bg-white border border-slate-200 px-3 py-2.5" data-health-card="listings"><p class="flex items-center justify-between gap-2 text-xs text-slate-500"><span>Amazon UK listings</span>{% call info("About Amazon UK listings", "left") %}Amazon UK's active listings from the daily listing health check (06:20): the share customers can buy now, and how many can't be bought or have errors Amazon reports. Not checked yet: it fills in after that sync.{% endcall %}</p><p class="mt-0.5 text-sm text-slate-500">Not checked yet</p></div>
+  {% endif %}
+  <a href="#compliance" class="min-w-0 rounded-xl bg-white border border-slate-200 px-3 py-2.5 hover:border-emerald-400" data-health-card="compliance">
+    <p class="flex items-center justify-between gap-2 text-xs text-slate-500"><span>Compliance</span>{% call info("About compliance checks", "right") %}Things that should be filled in or working: payments and tracking on orders and shipments, product costs, barcodes, listings, syncs and company details. How many of the checks your role can act on pass; click to see what fails and fix it.{% endcall %}</p>
+    <p class="mt-0.5 text-lg font-semibold tabular-nums {{ 'text-emerald-700' if not failing else 'text-amber-700' }}">{{ known|selectattr('ok')|list|length }} of {{ checks|length }} <span class="text-xs font-normal text-slate-500">checks OK</span></p>
+    {% if checks %}<span class="mt-1 block h-1.5 rounded-full bg-slate-100 overflow-hidden"><span class="block h-full {{ 'bg-emerald-500' if not failing else 'bg-amber-500' }}" style="width: {{ (100 * (known|selectattr('ok')|list|length) / checks|length)|round|int }}%"></span></span>{% endif %}
+  </a>
+</section>
+
+{# ---------------- Compliance, stock to order (FBA) and Amazon shipments ---------------- #}
 <section class="mb-6">
   <h2 class="text-lg font-semibold mb-2">Action needed</h2>
-  {# Two panels of one fixed height, side by side (stacked on phones, same height). The header
-     stays put and the list scrolls inside the panel. Rows match: same padding, 32px picture. #}
-  <div class="grid gap-4 lg:grid-cols-2">
+  <div class="grid gap-4 lg:grid-cols-3">
+  <div class="action-panel min-w-0" id="compliance" data-compliance>
+    <h3 class="action-panel-head flex items-center justify-between gap-2">Compliance{% call info("About compliance", "right") %}Things that should be filled in or working, each with how many aren't and a link to fix them. You see the checks your role can act on.{% endcall %}</h3>
+    {% if checks %}
+    <ul class="thin-scroll flex-1 min-h-0 overflow-y-auto divide-y divide-slate-100">
+      {% for c in checks|sort(attribute='ok') %}
+      <li data-check="{{ c.key }}" data-check-ok="{{ 'yes' if c.ok else 'no' }}">
+        <a href="{{ c.href }}" class="flex items-start gap-2.5 px-3 sm:px-4 py-2 hover:bg-slate-50">
+          <span class="mt-0.5 w-5 h-5 shrink-0 rounded-full flex items-center justify-center text-[11px] font-bold {{ 'bg-emerald-100 text-emerald-700' if c.ok else ('bg-slate-100 text-slate-500' if c.failing is none else 'bg-red-100 text-red-700') }}" aria-hidden="true">{{ '✓' if c.ok else ('?' if c.failing is none else c.failing) }}</span>
+          <span class="min-w-0"><span class="block text-sm {{ 'text-slate-700' if c.ok else 'font-medium text-slate-900' }}">{{ c.label }}</span>
+            <span class="block text-[11px] text-slate-500 truncate" title="{{ c.detail }}">{{ c.detail }}</span></span>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="p-4 text-sm text-slate-600">No checks for your role.</p>{% endif %}
+  </div>
+
   <div class="action-panel min-w-0" id="action-stock">
-    <h3 class="action-panel-head">Stock</h3>
+    <h3 class="action-panel-head">Stock <span class="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 align-middle">FBA</span></h3>
     {% if action %}
     <ul class="thin-scroll flex-1 min-h-0 overflow-y-auto divide-y divide-slate-100">
       {% for sku in action %}
@@ -63,7 +121,7 @@
       {% endfor %}
     </ul>
     {% else %}
-    <p class="p-4 text-sm text-slate-600">Nothing needs ordering right now: every SKU has more than {{ order_soon_days }} days of stock.</p>
+    <p class="p-4 text-sm text-slate-600">Nothing needs ordering right now: every FBA SKU has more than {{ order_soon_days }} days of stock.</p>
     {% endif %}
   </div>
 
@@ -109,68 +167,43 @@
   </div>
 </section>
 
-{# ---------------- Sales trend (controls update it without reloading the page) ---------------- #}
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
-{% include "_trend.html" %}
-
-<div class="grid gap-6 md:grid-cols-2 mb-2">
-  {# ---------------- Top movers ---------------- #}
-  <section data-movers="amazon">
-    <h2 class="flex items-center justify-between gap-2 text-lg font-semibold mb-2">Amazon UK top movers{% call info("About top movers") %}Units sold, last {{ movers_days }} days vs the {{ movers_days }} days before{% endcall %}</h2>
-    <div class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4">
-      {% if not rises and not drops %}
-      <p class="text-sm text-slate-500">No big changes (SKUs selling fewer than 5 units in both periods are left out).</p>
-      {% endif %}
-      {% for title, items in [('Rising', rises), ('Falling', drops)] if items %}
-      <h3 class="text-xs font-medium text-slate-500 mt-2 mb-1">{{ title }}</h3>
-      <ul class="divide-y divide-slate-100">
-        {% for m in items %}
-        {% set sku = by_id[m.sku_id] %}
-        <li>
-          <a href="/skus/{{ sku.id }}" class="flex items-center gap-2 py-2 hover:bg-slate-50 rounded">
-            {{ sku_image(sku, "w-8 h-8") }}
-            <span class="font-mono text-sm truncate min-w-0 flex-1">{{ sku.seller_sku }}</span>
-            <span class="text-xs text-slate-500 tabular-nums whitespace-nowrap">{{ m.previous|num }} → {{ m.current|num }}</span>
-            <span class="text-sm font-semibold tabular-nums whitespace-nowrap {{ 'text-emerald-700' if m.change > 0 else 'text-red-700' }}">
-              {% if m.change_pct is none %}new{% else %}{{ '+' if m.change_pct > 0 }}{{ m.change_pct|round|int }}%{% endif %}
-            </span>
-          </a>
-        </li>
-        {% endfor %}
-      </ul>
-      {% endfor %}
-    </div>
-  </section>
-
-  {# ---------------- eBay top movers: master products linked to eBay ---------------- #}
-  <section data-movers="ebay">
-    <h2 class="flex items-center justify-between gap-2 text-lg font-semibold mb-2">eBay top movers{% call info("About eBay top movers") %}Units sold on eBay, last {{ movers_days }} days vs the {{ movers_days }} days before (products linked to eBay){% endcall %}</h2>
-    <div class="rounded-xl bg-white border border-slate-200 p-3 sm:p-4">
-      {% if ebay_note %}<p class="text-sm text-slate-500">{{ ebay_note }}</p>
-      {% elif not ebay_rises and not ebay_drops %}
-      <p class="text-sm text-slate-500">No big changes (products selling fewer than 5 units in both periods are left out).</p>
-      {% endif %}
-      {% for title, items in [('Rising', ebay_rises), ('Falling', ebay_drops)] if items %}
-      <h3 class="text-xs font-medium text-slate-500 mt-2 mb-1">{{ title }}</h3>
-      <ul class="divide-y divide-slate-100">
-        {% for m in items %}
-        {% set p = ebay_products[m.sku_id] %}
-        <li>
-          <a href="/catalogue/{{ p.id }}" class="flex items-center gap-2 py-2 hover:bg-slate-50 rounded">
-            {{ thumb(p.display_image, "w-8 h-8") }}
-            <span class="font-mono text-sm truncate min-w-0 flex-1">{{ p.master_sku }}</span>
-            <span class="text-xs text-slate-500 tabular-nums whitespace-nowrap">{{ m.previous|num }} → {{ m.current|num }}</span>
-            <span class="text-sm font-semibold tabular-nums whitespace-nowrap {{ 'text-emerald-700' if m.change > 0 else 'text-red-700' }}">
-              {% if m.change_pct is none %}new{% else %}{{ '+' if m.change_pct > 0 }}{{ m.change_pct|round|int }}%{% endif %}
-            </span>
-          </a>
-        </li>
-        {% endfor %}
-      </ul>
-      {% endfor %}
-    </div>
-  </section>
-</div>
+{# ---------------- Top movers: Amazon UK, Amazon France and eBay ---------------- #}
+{% macro mover_list(items, lookup, href, code_attr, image) -%}
+{% for title, rows in [('Rising', items[0]), ('Falling', items[1])] if rows %}
+<h4 class="text-[11px] font-medium uppercase tracking-wide text-slate-400 mt-2 mb-0.5">{{ title }}</h4>
+<ul>
+  {% for m in rows %}{% set x = lookup[m.sku_id] %}
+  <li><a href="{{ href ~ x.id }}" class="flex items-center gap-2 py-1 hover:bg-slate-50 rounded" title="{{ x.title or x.name or '' }}">
+    {{ image(x) }}
+    <span class="font-mono text-xs truncate min-w-0 flex-1">{{ x[code_attr] }}</span>
+    <span class="text-[11px] text-slate-500 tabular-nums whitespace-nowrap">{{ m.previous|num }} → {{ m.current|num }}</span>
+    <span class="w-12 text-right text-xs font-semibold tabular-nums whitespace-nowrap {{ 'text-emerald-700' if m.change > 0 else 'text-red-700' }}">{% if m.change_pct is none %}new{% else %}{{ '+' if m.change_pct > 0 }}{{ m.change_pct|round|int }}%{% endif %}</span>
+  </a></li>{% endfor %}
+</ul>
+{% endfor %}
+{%- endmacro %}
+{% macro sku_pic(x) %}{{ sku_image(x, "w-6 h-6") }}{% endmacro %}
+{% macro product_pic(x) %}{{ thumb(x.display_image, "w-6 h-6") }}{% endmacro %}
+<section class="mb-2" data-top-movers>
+  <h2 class="flex items-center justify-between gap-2 text-lg font-semibold mb-2">Top movers{% call info("About top movers") %}Units sold, last {{ movers_days }} days against the {{ movers_days }} days before, the biggest changes each way. Products selling fewer than 5 units in both periods are left out.{% endcall %}</h2>
+  <div class="rounded-xl bg-white border border-slate-200 grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-slate-100">
+    <section class="min-w-0 p-3 sm:p-4" data-movers="amazon">
+      <h3 class="flex items-center gap-2 text-sm font-semibold"><span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>Amazon UK</h3>
+      {% if rises or drops %}{{ mover_list((rises, drops), by_id, "/skus/", "seller_sku", sku_pic) }}{% else %}<p class="text-sm text-slate-500 mt-1">No big changes.</p>{% endif %}
+    </section>
+    <section class="min-w-0 p-3 sm:p-4" data-movers="amazon_fr">
+      <h3 class="flex items-center gap-2 text-sm font-semibold"><span class="w-2.5 h-2.5 rounded-full bg-sky-500"></span>Amazon France</h3>
+      {% if fr_rises or fr_drops %}{{ mover_list((fr_rises, fr_drops), fr_skus, "/skus/", "seller_sku", sku_pic) }}
+      {% elif not fr_synced %}<p class="text-sm text-slate-500 mt-1">Amazon France sales aren't synced.</p>{% else %}<p class="text-sm text-slate-500 mt-1">No big changes.</p>{% endif %}
+    </section>
+    <section class="min-w-0 p-3 sm:p-4" data-movers="ebay">
+      <h3 class="flex items-center gap-2 text-sm font-semibold"><span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>eBay</h3>
+      {% if ebay_note %}<p class="text-sm text-slate-500 mt-1">{{ ebay_note }}</p>
+      {% elif ebay_rises or ebay_drops %}{{ mover_list((ebay_rises, ebay_drops), ebay_products, "/catalogue/", "master_sku", product_pic) }}
+      {% else %}<p class="text-sm text-slate-500 mt-1">No big changes.</p>{% endif %}
+    </section>
+  </div>
+</section>
 
 {# ---------------- Best sellers: Amazon UK, Amazon France and eBay in one card (stacked on phones) ---------------- #}
 {% macro best_row(rank, units, top, accent, href, code, name) -%}
@@ -189,7 +222,7 @@
 {%- endmacro %}
 {% macro best_head(title, accent) %}<h3 class="flex items-center gap-2 text-sm font-semibold text-slate-800 mb-2 px-1.5"><span class="w-2.5 h-2.5 rounded-full {{ accent }}" aria-hidden="true"></span>{{ title }}</h3>{% endmacro %}
 {% set empty = "text-sm text-slate-500 px-1.5 py-2" %}
-<section class="mt-6 mb-2" data-best-sellers>
+<section class="mt-5 mb-2" data-best-sellers>
   <h2 class="flex items-center justify-between gap-2 text-lg font-semibold mb-2">Best sellers{% call info("About best sellers") %}Most units sold in the last {{ movers_days }} days, top 5 each: Amazon UK (the SKUs on the Stock tab), Amazon France (every SKU sold there) and eBay (master products linked to eBay). The bar shows each one's units against the best seller's.{% endcall %}</h2>
   <div class="rounded-xl bg-white border border-slate-200 grid grid-cols-1 md:grid-cols-3 overflow-hidden divide-y md:divide-y-0 md:divide-x divide-slate-100">
     <section class="min-w-0 p-3 sm:p-4" data-best="amazon">

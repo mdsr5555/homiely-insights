@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "hr/_hr.html" import hr_nav with context %}
+{% block title %}Accountants · HR Management{% endblock %}
+{% set field = "mt-1 w-full rounded-lg border border-slate-300 px-3 h-10 text-base sm:text-sm bg-white" %}
+{% block content %}
+{{ hr_nav('accountants') }}
+<div class="grid gap-4 lg:grid-cols-3">
+  <section class="lg:col-span-2">
+    <div class="flex items-center gap-2 mb-2 text-sm">
+      <a href="/hr/accountants" class="{{ 'font-medium text-emerald-800' if show != 'archived' else 'text-slate-600 hover:underline' }}">Current</a> ·
+      <a href="/hr/accountants?show=archived" class="{{ 'font-medium text-emerald-800' if show == 'archived' else 'text-slate-600 hover:underline' }}">Archived</a>
+      <span class="ml-auto text-xs text-slate-500">Expenses → Export can email them.</span>
+    </div>
+    <div class="rounded-xl bg-white border border-slate-200 overflow-x-auto">
+      <table class="w-full text-sm" data-accountants>
+        <thead class="bg-slate-50 text-left text-xs text-slate-500"><tr><th class="px-3 py-2 font-medium">Name</th><th class="px-3 py-2 font-medium">Firm</th><th class="px-3 py-2 font-medium">Email</th><th class="px-3 py-2 font-medium">Phone</th><th></th></tr></thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for a in rows %}
+          <tr data-accountant="{{ a.id }}">
+            <td class="px-3 py-2 font-medium">{{ a.name }}{% if a.notes %}<span class="block text-xs font-normal text-slate-500 whitespace-pre-line">{{ a.notes }}</span>{% endif %}</td>
+            <td class="px-3 py-2">{{ a.firm or '' }}</td><td class="px-3 py-2">{{ a.email or '' }}</td><td class="px-3 py-2">{{ a.phone or '' }}</td>
+            <td class="px-3 py-2 text-right whitespace-nowrap">{% if can(me, 'hr.accountants.edit') %}
+              <a href="/hr/accountants?edit={{ a.id }}" class="text-emerald-700 hover:underline text-xs">Edit</a>
+              <form method="post" action="/hr/accountants/{{ a.id }}/archive" class="inline ml-2"><input type="hidden" name="archived" value="{{ '0' if a.archived else '1' }}">
+                <button class="text-xs text-slate-600 hover:underline">{{ 'Restore' if a.archived else 'Archive' }}</button></form>{% endif %}</td>
+          </tr>
+          {% else %}<tr><td colspan="5" class="px-3 py-6 text-center text-slate-500">No accountants yet.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% if can(me, 'hr.accountants.edit') %}
+  <form method="post" action="{{ '/hr/accountants/' ~ editing.id if editing else '/hr/accountants' }}" class="rounded-xl bg-white border border-slate-200 p-4 content-start" data-accountant-form>
+    <h2 class="font-semibold">{{ 'Edit ' ~ editing.name if editing else 'Add an accountant' }}</h2>
+    {% if error %}<p class="mt-2 rounded-lg bg-red-50 border border-red-200 text-red-800 px-3 py-2 text-sm" role="alert">{{ error }}</p>{% endif %}
+    {% for name, (label, maxlength, required) in fields.items() %}
+    <label class="block mt-3"><span class="text-sm text-slate-600">{{ label }}{% if not required %} <span class="text-slate-400">(optional)</span>{% endif %}</span>
+      {% if name == 'notes' %}<textarea name="notes" rows="3" maxlength="{{ maxlength }}" class="{{ field }} h-auto py-2">{{ form.get('notes', '') }}</textarea>
+      {% else %}<input name="{{ name }}" value="{{ form.get(name, '') }}" maxlength="{{ maxlength }}" {{ 'required' if required }} {{ 'type=email' if name == 'email' }} class="{{ field }}">{% endif %}
+    </label>
+    {% endfor %}
+    <div class="mt-4 flex gap-2">
+      <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-10 text-sm hover:bg-emerald-700">{{ 'Save' if editing else 'Add' }}</button>
+      {% if editing %}<a href="/hr/accountants" class="rounded-lg border border-slate-300 bg-white px-4 h-10 inline-flex items-center text-sm hover:bg-slate-50">Cancel</a>{% endif %}
+    </div>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

@@ -439,7 +439,7 @@ def landed(db) -> list[str]:
             for m in c.missing:
                 missing[m] += 1
         else:
-            lines.append(f"{where}: ${c.total}")
+            lines.append(f"{where}: {landed_cost.money(c.currency, c.total)}")  # in the order's currency
     if missing:
         lines.append("To fill in: " + "; ".join(f"{m} ({n})" for m, n in sorted(missing.items(), key=lambda kv: -kv[1])))
     return lines
@@ -500,7 +500,7 @@ def checklist(db, before: dict | None = None) -> list[str]:
         groups = []
     if groups:
         g = max(groups, key=lambda g: sum(len(r.entries) for r in g.rows))
-        costs = ", ".join(f"{r.label} " + (f"${r.latest.total}" if r.latest.total is not None else "Incomplete") for r in g.rows)
+        costs = ", ".join(f"{r.label} " + (landed_cost.money(r.latest.currency, r.latest.total) if r.latest.total is not None else "Incomplete") for r in g.rows)
         out += ["", "PRODUCT COST (Products -> Product cost)", f"  {g.code}: {costs}  {base}/products/cost?q={g.code}"]
     return out
 

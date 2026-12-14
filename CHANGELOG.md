@@ -1,5 +1,122 @@
 # Changelog
 
+## v0.9.4 (14 December 2026)
+
+- **Reports → Expenses (new, super admins only).** Tabs for Overview, Subscriptions & memberships,
+  Purchases (with receipts), Contractors (with payments and invoices), Loans (repayments,
+  outstanding, internal notes), Credit cards (last 4 digits only, business or personal, limit,
+  promotion with a warning 60 days before it ends) and Departments. Each tab has its own view and
+  edit permissions; nothing is deleted (archive and restore); every change is logged. Migration 0097.
+  **Export**: any tabs at once for chosen dates and columns (remembered), CSV or PDF, with receipts
+  and invoices; download, or **email to an accountant** (internal notes are never emailed); logged.
+  **HR Management → Departments** (moved from Expenses; employees' Department picks from the same
+  list) and **HR Management → Accountants**. Dev copies of production leave Expenses out.
+  Migration 0098. **Claude connector for Expenses** ("Homiely Expenses", separate from Carrier
+  claims, at /connectors/expenses/mcp): a super admin allows it; it lists, reads, adds and corrects
+  expenses, records contractor payments and loan repayments, and gives monthly totals, within the
+  approver's permissions; no delete, archive, export or email. Migration 0099. **Settings → Claude
+  connectors** shows both connectors (Carrier claims and Expenses) side by side: the name to use in
+  Claude, the address with a Copy button, and the approvals with Revoke. **Export emails to
+  accountants can go from the company's Gmail** (EXPENSES_SMTP_* with a Google app password; the
+  default under "Send from" when set); every other email still goes from the usual address.
+  Export's period box is smaller, with **Default columns / Every column** beside it; the page
+  always opens on the default columns (no longer remembered; migration 0100 drops their table);
+  in the Email box, Send from comes before Accountant.
+
+- **Reports → Amazon → Lost & Damaged (new).** Units Amazon lost or damaged in its warehouses,
+  found again, reimbursed, and **still owed**, with the date to claim by (60 days) and which to
+  claim now; by reason, by SKU and every reimbursement, each as CSV. A new daily sync
+  (`sync_lost_damaged`, 06:40, with a Sync now button) reads Amazon's inventory ledger
+  adjustments and reimbursements report (18 months the first time). Migration 0101.
+- **Reports → Amazon → Returns & Quality (new).** Return rate by product against sales and the
+  period before, whether returns point at the product, the customer or the delivery, condition
+  when returned, the last 12 months, products to check (high rate, product complaints, rising) and
+  the customers' comments; Export CSV. From the returns and sales already synced.
+- **CI runs the tests in 8 parts** (was 6), about 200 each; past that the run warns to add one.
+- **Overview: every tile has its own ⓘ** saying what it counts, for which channel, period and basis
+  (Amazon UK, Amazon France, eBay UK, All channels, Stock, Amazon shipments, Amazon UK listings and
+  Compliance). Expenses → Export's button says **Send email**. The release checklist shows landed
+  costs in the order's own currency (£ for GBP orders; it printed $ for all).
+
+- **Overview redesigned as a compact dashboard.** At the top, sales for Amazon UK, Amazon France,
+  eBay and all channels (30 days, ▲ / ▼ against the 30 before, a small daily line); then one row
+  for stock (FBA: order now / soon / healthy), Amazon shipments, Amazon UK listings and
+  compliance. **Compliance** checks (deposit and balance paid dates, tracking and ETAs on
+  shipments, Amazon FBA tracking, product costs, barcodes, listings, syncs, company details) with
+  what fails and a link to fix it. **Stock** in Action needed is FBA SKUs only. **Top movers** now
+  has Amazon France too, three side by side. The big sales trend chart is gone.
+
+- **Products → Master products: a small dot by each product says whether it shows in Stock**
+  (green: visible in Stock, red: not; hover for the words). **Overview's stock grid now follows the
+  product's "Show in Stock"**: a product unticked there no longer appears on Overview (before, an
+  SKU ticked on its own still showed). An SKU not linked to a product keeps its own tick.
+
+- **Amazon reports → Sales & Traffic and Listing Health are built**, both full width.
+  **Sales & Traffic**: Amazon's Business Reports figures for 7, 30 or 90 days against the days
+  before: sessions, page views, units, sales, conversion, Buy Box and sales per session; a daily
+  chart; "Needs attention" (Buy Box lost, conversion or traffic down, low conversion, traffic up);
+  and every product family with its variations. **Listing Health**: each listing's status from
+  Amazon (buyable or not, errors, warnings and Amazon's messages), a content score (title, bullet
+  points, images, description, search terms), "Fix first" in order of urgency, and every listing
+  with its selling figures, filters and the details. New daily syncs at 05:50 and 06:20, with Sync
+  now on Connected accounts. Migration 0095. Each problem says **why** (Amazon's message, the
+  stock at Amazon, the offer) and **what to do**, with a link to the SKU in Seller Central; every
+  listing shows Amazon's message and the step instead of "1 err". **Suggest with Claude** on a
+  listing: a better title, bullet points, search terms, description and fixes from the listing as
+  it is on Amazon now (copy into Seller Central; nothing is changed on Amazon), with its own $10 a
+  month cap (LISTING_AI_MONTHLY_BUDGET_USD). Migration 0096.
+
+- **Support → eBay: after Approve and send, the suggested reply box goes.** The reply sent is in the
+  conversation (green), and the box says when it went; a new suggestion comes when the buyer
+  answers.
+- **Support → eBay Tracking box: Tracking status is just the status** (for example "Delivered"). The
+  small date next to it was when the app last read it, not when the parcel was delivered (eBay
+  doesn't give a delivery date; Track on Evri shows it).
+- **Amazon reports: TACoS is now ad spend ÷ every order placed in the period** (ads and organic,
+  excluding VAT), the same sales as Seller Central's Sales dashboard, on the Advertising tab and in
+  Profit & Loss. It was ÷ the revenue Amazon had posted so far, which lags the orders, so TACoS
+  looked too high (for example 22.1% instead of about 15%). Each SKU's TACoS uses its own orders.
+- **Amazon reports → Ranking (new tab, between Search & Brand and Returns & Quality).** Each
+  product's Amazon Best Sellers Rank: its best sub-category rank large (e.g. #12 in Bread Proofing
+  Baskets) and the main category's smaller, each linked to Amazon's best-sellers list; one row per
+  product family (variations collapsed underneath, units of all of them together); the rank 10
+  and 20 days, 1, 3 and 6 months and a year ago with the places gained or lost; best rank, a 30-day
+  trend line, units sold in 7 days; cards for top 10 / top 100, climbing, falling and the biggest
+  movers; and "why it moved" hints (out of stock, ad spend, price, units sold). New daily sync at
+  06:50, with Sync now on Connected accounts; Amazon gives only today's rank, so the history builds
+  from the first read. Own permission (admins by default). Migration 0094.
+- **Support → eBay: opening a conversation keeps the list where it was scrolled** instead of jumping
+  back to the top.
+- **Info (ⓘ) pop-ups stay on the screen** near its edges. **Search & Brand** says when no ad search
+  terms are loaded yet instead of showing £0.00.
+- **Roles & permissions: each Amazon report has its own permission** (Profit & Loss with Product
+  costs, Sales & Traffic, Inventory Health, Lost & Damaged, Advertising, Search & Brand, Returns &
+  Quality, Listing Health), so a role can be given just the reports it needs. Admins have them all
+  by default; inventory managers now have Inventory Health. Reports and its tabs show only the
+  reports someone may see. eBay reports keep their own permission.
+- **Amazon sales: the first sales sync of each day re-reads the last 29 days** (the others still 3),
+  so an order cancelled more than 3 days after it was placed drops out too. Order and sales totals
+  now match Seller Central's Sales dashboard (November showed 881 order items against Amazon's 876).
+- **Advertising: Orders and Units are now "Ad orders" and "Ad units"**, with new **Total sales** and
+  **Total orders** cards (ads and organic) and a Total orders column in every table.
+- **Amazon reports → Inventory Health is built.** From Amazon's daily inventory health and
+  stranded reports: stock value at Amazon, sell-through, weeks of cover, stock ageing towards and
+  past the 181-day aged-inventory surcharge, Amazon's storage and surcharge estimates, low stock
+  (the low-inventory-level fee), excess, stranded and unfulfillable stock; a "What to do now" list
+  (for example "send from the storage unit"), stock by age, storage charged by month, and a table
+  by SKU. New daily sync at 06:10, with Sync now on Connected accounts. Migration 0092.
+- **Amazon reports → Search & Brand is built.** From Amazon Brand Analytics (Search Query Performance
+  and Search Catalog Performance, by week): your impression, click, basket and purchase share of the
+  searches that show your products, your click rate and conversion against the market's, lists of
+  opportunities, leaks ("seen, not clicked", "clicked, not bought") and strongholds, the top search
+  queries and each product's search funnel. With Amazon Ads: search terms that cost money without
+  orders, and ones to target as exact keywords (the Amazon Ads sync now also loads the Sponsored
+  Products search term report). New daily sync at 05:30, with Sync now on Connected accounts.
+  Migration 0093. The Top search queries table shows the 200 most searched (every query at once
+  made the page freeze); its search box looks through all of them.
+- **Amazon reports: Inventory Health, Lost & Damaged and Search & Brand use the whole screen width**, like Profit &
+  Loss and Advertising.
+
 ## v0.9.3 (9 December 2026)
 
 - **The Claude connector for Carrier claims:** Claude (claude.ai → Connectors → Add custom

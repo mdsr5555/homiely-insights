@@ -1,0 +1,18 @@
+{# Reports → Expenses: the heading and its tabs (only the tabs this user may see). #}
+{% extends "base.html" %}
+{% block main_width %}max-w-none{% endblock %}
+{% block content %}
+<div class="flex items-center justify-between gap-2 mb-4">
+  <h1 class="text-2xl font-semibold">Expenses</h1>
+  <p class="text-xs text-slate-500 hidden sm:block">Amounts stay in the currency they were paid in. Nothing is deleted: archive instead.</p>
+</div>
+<nav aria-label="Expenses" class="-mx-4 px-4 sm:mx-0 sm:px-0 overflow-x-auto mb-5 border-b border-slate-200" data-expense-tabs>
+  <div class="flex gap-1 min-w-max text-sm">
+    {% for key, name in tabs %}
+    <a href="/expenses/{{ key }}" {{ 'aria-current=page' if key == tab }}
+       class="px-3 py-2.5 border-b-2 whitespace-nowrap {{ 'border-emerald-600 text-emerald-800 font-medium' if key == tab else 'border-transparent text-slate-600 hover:text-slate-900' }}">{{ name }}</a>
+    {% endfor %}
+  </div>
+</nav>
+{% block expenses %}{% endblock %}
+{% endblock %}

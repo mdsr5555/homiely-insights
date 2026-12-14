@@ -1,0 +1,91 @@
+{# Amazon reports → Returns & Quality (included by reports_amazon.html): which products come back, why,
+   and whether it's the product (app/services/returns_quality.py). #}
+{% from "_macros.html" import info %}
+{% macro pct(value) -%}{{ '–' if value is none else value ~ '%' }}{%- endmacro %}
+{% macro change(now, before) -%}{%- if now is not none and before is not none and now != before -%}<span class="text-xs {{ 'text-red-700' if now > before else 'text-emerald-700' }}">{{ '▲' if now > before else '▼' }} {{ '%.1f'|format((now - before)|abs) }} pts</span>{%- endif -%}{%- endmacro %}
+{% set Q = quality %}{% set k = Q.kpis %}
+{% set input = "block w-full min-w-0 h-10 rounded-lg border border-slate-300 bg-white px-3 text-base sm:text-sm" %}
+
+<form method="get" class="rounded-xl bg-white border border-slate-200 p-3 flex flex-wrap items-end gap-x-3 gap-y-2 mb-2 text-sm" data-quality-filters>
+  <label class="block w-[calc(50%-0.25rem)] sm:w-52"><span class="block text-xs font-medium text-slate-600 mb-1">Marketplace</span>
+    <select name="market" class="{{ input }}" onchange="this.form.submit()">{% for value, text in quality_markets.items() %}<option value="{{ value }}" {{ 'selected' if value == v.market }}>{{ text }}</option>{% endfor %}</select></label>
+  <label class="block w-[calc(50%-0.25rem)] sm:w-40"><span class="block text-xs font-medium text-slate-600 mb-1">Period</span>
+    <select name="days" class="{{ input }}" onchange="this.form.submit()">{% for value, text in quality_periods.items() %}<option value="{{ value }}" {{ 'selected' if value == v.days }}>Last {{ text }}</option>{% endfor %}</select></label>
+  <a href="/reports/amazon/returns-quality/export.csv?market={{ v.market }}&days={{ v.days }}" class="inline-flex items-center h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm hover:bg-slate-50" data-quality-export>Export CSV</a>
+  <p class="text-xs text-slate-500 sm:ml-auto">From the synced returns{% if returns_synced_at %} (read {{ returns_synced_at|localtime }}){% endif %} and sales. Every return is listed in <a href="/returns" class="underline text-emerald-800">Returns</a>.</p>
+</form>
+<p class="text-xs text-slate-500 mb-3">{{ Q.first|ukdate }} to today, compared with {{ Q.prev_first|ukdate }} to {{ Q.prev_last|ukdate }}. Return rate: units returned ÷ units sold in the same days.</p>
+
+<section class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5 sm:gap-2 mb-4" data-quality-kpis>
+  {% for text, value, extra, help, tone in [
+      ('Return rate', pct(k.rate), change(k.rate, k.prev_rate), 'Units returned ÷ units sold in the period, against the same number of days before (' ~ pct(k.prev_rate) ~ ').', 'red' if k.rate is not none and k.rate >= high_rate else ''),
+      ('Units returned', k.returned|num, '', 'Of ' ~ (k.sold|num) ~ ' units sold in the period.', ''),
+      ('Product-related', pct(k.quality_share), '', (k.quality|num) ~ ' units came back for a reason about the product itself: defective, not as described, poor quality, missing parts. ' ~ pct(k.quality_rate) ~ ' of units sold.', 'amber' if k.quality else ''),
+      ('Came back sellable', pct(k.sellable_share), '', 'FBA returns Amazon could put back on sale (FBM returns don\'t report a condition).', ''),
+      ('Damaged or defective', k.bad|num, '', 'Units that came back defective, damaged (customer, carrier or Amazon) or expired: they can\'t be sold again as new.', 'amber' if k.bad else ''),
+      ('Products to check', k.flagged|num, '', 'Products with a return rate of ' ~ high_rate ~ '% or more (3+ returns), product complaints of ' ~ quality_rate ~ '% or more, or a rate that doubled.', 'red' if k.flagged else '')] %}
+  <div class="rounded-xl bg-white border px-2 sm:px-3 py-2 min-w-0 {{ 'border-red-200' if tone == 'red' else 'border-amber-200' if tone == 'amber' else 'border-slate-200' }}" data-quality-kpi="{{ text }}">
+    <p class="flex items-center justify-between gap-1 text-xs text-slate-500 whitespace-nowrap">{{ text }}{% call info("About " ~ text, "right" if loop.index % 2 == 0 else "left") %}{{ help }}{% endcall %}</p>
+    <p class="text-base sm:text-lg font-semibold tabular-nums leading-tight mt-0.5 truncate {{ 'text-red-700' if tone == 'red' else 'text-amber-800' if tone == 'amber' }}">{{ value }} {{ extra }}</p>
+  </div>
+  {% endfor %}
+</section>
+
+<div class="grid gap-4 xl:grid-cols-3 mb-4">
+  <section class="rounded-xl bg-white border border-slate-200 p-4 min-w-0" data-quality-groups>
+    <h2 class="text-sm font-semibold flex items-center gap-1">Why they came back{% call info("About why they came back", "right") %}Each return's reason sorted by who it points at. The product: defective, not as described, poor quality, missing parts (fix the product or the listing). The customer: no longer needed, ordered by mistake, better price. The delivery: damaged in transit, late, never arrived.{% endcall %}</h2>
+    <div class="mt-3 flex h-3 rounded overflow-hidden bg-slate-100">{% for g in Q.groups %}{% if g.units %}<div class="{{ 'bg-red-500' if g.key == 'quality' else 'bg-sky-500' if g.key == 'customer' else 'bg-amber-400' }}" style="width: {{ g.share }}%" title="{{ g.label }}: {{ g.units }}"></div>{% endif %}{% endfor %}</div>
+    <ul class="mt-2 text-xs space-y-0.5">{% for g in Q.groups %}<li class="flex justify-between"><span><span class="inline-block w-2 h-2 rounded-sm {{ 'bg-red-500' if g.key == 'quality' else 'bg-sky-500' if g.key == 'customer' else 'bg-amber-400' }}"></span> {{ g.label }}</span><span class="tabular-nums">{{ g.units|num }} · {{ g.share }}%</span></li>{% endfor %}</ul>
+    <table class="w-full text-xs mt-3"><tbody>{% for r in Q.reasons %}
+      <tr><td class="py-0.5 pr-2">{{ r.label }}</td><td class="py-0.5 pr-2 text-slate-400">{{ quality_groups[r.group] }}</td><td class="py-0.5 text-right tabular-nums">{{ r.units|num }}</td></tr>
+    {% else %}<tr><td class="text-slate-500">No returns in the period.</td></tr>{% endfor %}</tbody></table>
+  </section>
+
+  <section class="rounded-xl bg-white border border-slate-200 p-4 min-w-0" data-quality-conditions>
+    <h2 class="text-sm font-semibold">Condition when returned</h2>
+    {% set most = (Q.conditions|map(attribute='units')|max) if Q.conditions else 1 %}
+    <div class="mt-3 space-y-2 text-sm">{% for c in Q.conditions %}
+      <div><div class="flex justify-between text-xs"><span>{{ c.label }}</span><span class="tabular-nums">{{ c.units|num }}</span></div>
+        <div class="h-2 rounded bg-slate-100 mt-0.5"><div class="h-2 rounded {{ 'bg-emerald-500' if c.label == 'Sellable' else 'bg-slate-400' if c.label.startswith('Not reported') else 'bg-red-500' }}" style="width: {{ (c.units / most * 100)|round(1) }}%"></div></div></div>
+    {% else %}<p class="text-slate-500 text-sm">No returns in the period.</p>{% endfor %}</div>
+  </section>
+
+  <section class="rounded-xl bg-white border border-slate-200 p-4 min-w-0" data-quality-months>
+    <h2 class="text-sm font-semibold flex items-center gap-1">By month{% call info("About the months", "left") %}The last 12 months, whatever the period above: return rate (all reasons) and the product-related rate.{% endcall %}</h2>
+    {% set top = (Q.months|map(attribute='rate')|reject('none')|max) or 1 %}
+    <table class="w-full text-xs tabular-nums mt-2"><tbody>{% for m in Q.months %}
+      <tr title="{{ m.returned }} returned of {{ m.sold }} sold">
+        <td class="py-0.5 pr-2 whitespace-nowrap text-slate-600">{{ m.month.strftime('%b %Y') }}</td>
+        <td class="w-full"><div class="relative h-2.5 rounded bg-slate-100 overflow-hidden">{% if m.rate %}<div class="absolute inset-y-0 left-0 bg-sky-400" style="width: {{ (m.rate / top * 100)|round(1) }}%"></div>{% endif %}{% if m.quality_rate %}<div class="absolute inset-y-0 left-0 bg-red-500" style="width: {{ (m.quality_rate / top * 100)|round(1) }}%"></div>{% endif %}</div></td>
+        <td class="py-0.5 pl-2 text-right whitespace-nowrap">{{ pct(m.rate) }}</td></tr>{% endfor %}</tbody></table>
+    <p class="text-[11px] text-slate-500 mt-2"><span class="inline-block w-2 h-2 bg-sky-400 rounded-sm"></span> All returns <span class="inline-block w-2 h-2 bg-red-500 rounded-sm ml-2"></span> Product-related</p>
+  </section>
+</div>
+
+<section class="rounded-xl bg-white border border-slate-200 p-4 mb-4 min-w-0" data-quality-skus>
+  <h2 class="text-sm font-semibold">By product <span class="font-normal text-slate-500">(products to check first)</span></h2>
+  <div class="overflow-x-auto mt-2"><table class="w-full text-sm">
+    <thead class="text-xs text-slate-500 text-left"><tr><th class="py-1 pr-3">SKU</th><th class="py-1 pr-3">Product</th><th class="py-1 pr-3 text-right">Sold</th><th class="py-1 pr-3 text-right">Returned</th><th class="py-1 pr-3 text-right">Rate</th><th class="py-1 pr-3 text-right">Before</th><th class="py-1 pr-3 text-right">Product-related</th><th class="py-1 pr-3 text-right">Damaged / defective</th><th class="py-1 pr-3">Top reason</th><th class="py-1">Check</th></tr></thead>
+    <tbody class="divide-y divide-slate-100 tabular-nums">{% for x in Q.by_sku %}
+      <tr data-quality-sku="{{ x.seller_sku }}">
+        <td class="py-1.5 pr-3 font-mono text-xs whitespace-nowrap">{% if x.sku %}<a href="/skus/{{ x.sku.id }}" class="underline decoration-slate-300">{{ x.seller_sku }}</a>{% else %}{{ x.seller_sku }}{% endif %}</td>
+        <td class="py-1.5 pr-3 text-xs text-slate-600 max-w-xs truncate">{{ x.name }}</td>
+        <td class="py-1.5 pr-3 text-right">{{ x.sold|num }}</td><td class="py-1.5 pr-3 text-right">{{ x.returned|num }}</td>
+        <td class="py-1.5 pr-3 text-right font-medium {{ 'text-red-700' if x.rate is not none and x.rate >= high_rate }}">{{ pct(x.rate) }}</td>
+        <td class="py-1.5 pr-3 text-right text-slate-500">{{ pct(x.prev_rate) }}</td>
+        <td class="py-1.5 pr-3 text-right">{{ x.quality or '–' }}{% if x.quality_rate %} <span class="text-xs text-slate-500">({{ x.quality_rate }}%)</span>{% endif %}</td>
+        <td class="py-1.5 pr-3 text-right">{{ x.bad or '–' }}</td>
+        <td class="py-1.5 pr-3 text-xs">{{ x.reason }}</td>
+        <td class="py-1.5 text-xs">{% for f in x.flags %}<span class="block text-red-700" data-quality-flag>{{ f }}</span>{% endfor %}</td>
+      </tr>{% else %}<tr><td colspan="10" class="py-2 text-slate-500">No returns in the period.</td></tr>{% endfor %}</tbody></table></div>
+</section>
+
+<section class="rounded-xl bg-white border border-slate-200 p-4 min-w-0" data-quality-comments>
+  <h2 class="text-sm font-semibold flex items-center gap-1">What customers said <span class="font-normal text-slate-500">({{ Q.comment_count }}{{ ', the first ' ~ Q.comments|length ~ ' shown' if Q.comment_count > Q.comments|length }})</span>{% call info("About the comments", "right") %}The customers' own words with their returns, product-related ones first, by SKU. No buyer details are kept.{% endcall %}</h2>
+  <ul class="mt-2 divide-y divide-slate-100 text-sm">{% for r in Q.comments %}
+    <li class="py-1.5 flex flex-wrap gap-x-3"><span class="font-mono text-xs w-40 shrink-0 truncate pt-0.5">{{ r.seller_sku }}</span>
+      <span class="text-xs text-slate-500 w-24 shrink-0 pt-0.5 tabular-nums">{{ r.return_date|ukdate }}</span>
+      <span class="text-xs w-44 shrink-0 pt-0.5 {{ 'text-red-700' if quality_group(r.reason) == 'quality' else 'text-slate-600' }}">{{ return_reason(r.reason) }}</span>
+      <span class="min-w-0 flex-1">“{{ r.comment }}”</span></li>
+  {% else %}<li class="py-1.5 text-slate-500">No comments in the period.</li>{% endfor %}</ul>
+</section>

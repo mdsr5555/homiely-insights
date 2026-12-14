@@ -158,28 +158,39 @@ def test_overview_health_and_action_needed(logged_in, as_manager, db):
     for client in (logged_in, as_manager):  # every role sees the Overview
         html = client.get("/").text
         health = html.split('aria-label="Stock health"')[1].split("</section>")[0]
-        assert [int(n) for n in re.findall(r'text-3xl font-semibold tabular-nums mt-1">(\d+)<', health)] == [1, 0, 1]
+        assert [int(n) for n in re.findall(r'<strong class="text-base">(\d+)<', health)] == [1, 0, 1]
 
-        action = html.split("Action needed")[1].split("Sales trend")[0]
+        action = html.split('id="action-stock"')[1].split('id="action-amazon"')[0]
         assert f'href="/skus/{red.id}"' in action and f'href="/skus/{orange.id}"' not in action
         assert ">7</strong> days left" in action
         assert "runs out" not in action and "order by" not in action  # dates are on the SKU page
         assert "Suggested order: <strong class=\"tabular-nums\">143</strong> units" in action  # 150 - 7
 
 
-def test_overview_sales_trend_movers_and_best_sellers(logged_in, db):
+def test_overview_sales_pulse_movers_and_best_sellers(logged_in, db):
     orange, red = _overview_seed(db)
-    html = logged_in.get("/", params={"metric": "units"}).text  # the chart opens on £; units here
-    assert 'id="sales-trend"' in html and "Chart.js" in html
-    values = json.loads(re.search(r"data: (\[[\d, ]*\])", html).group(1))
-    assert len(values) == 30  # 30 days by default, one point a day
-    assert values[-1] == 0 and values[-2] == 4  # today none yet; yesterday 3 + 1
+    html = logged_in.get("/").text
+    assert "chart.umd" not in html and 'id="sales-trend"' not in html  # no big chart any more
+    uk = html.split('data-pulse-card="amazon_uk"')[1].split("data-pulse-card")[0]
+    assert "116 units" in uk and "<polyline" in uk  # 29 days of 3 + 1 (the test sales have no £ value)
+    every = html.split('data-pulse-card="all"')[1].split("</section>")[0]
+    assert "116 units" in every and "▼ 3%" in every  # against 120 in the 30 days before
+    assert 'data-pulse-card="amazon_fr"' in html and 'data-pulse-card="ebay"' in html
+    # Each of the 8 tiles says what it counts (its own ⓘ).
+    for key, words in (("amazon_uk", "Amazon UK (amazon.co.uk) only"), ("amazon_fr", "Amazon France (amazon.fr) only"),
+                       ("ebay", "eBay UK: the value"), ("all", "Units sold on every channel")):
+        card = html.split(f'data-pulse-card="{key}"')[1].split("data-pulse-card")[0].split("</section>")[0]
+        assert "data-info-button" in card and words in card, key
+    for key in ("stock", "shipments", "listings", "compliance"):
+        card = html.split(f'data-health-card="{key}"')[1].split("data-health-card")[0].split("</section>")[0]
+        assert "data-info-button" in card, key
+    assert "Order now: 10 days or fewer; Order soon: up to 60 days" in html
 
     best = html.split("Best sellers")[1]
     assert best.index("BPB-2P-O") < best.index("BPB-2P-R")  # 87 vs 29 units
     assert ">87</span>" in best
 
-    movers = html.split("Amazon UK top movers")[1].split("eBay top movers")[0]
+    movers = html.split('data-movers="amazon"')[1].split('data-movers="amazon_fr"')[0]
     assert "Falling" in movers  # 87 vs 90, and 29 vs 30
     assert "-3%" in movers
 
@@ -501,130 +512,16 @@ def test_logo_settings_need_login(client, db):
     assert response.status_code == 303 and response.headers["location"] == "/login"
 
 
-# ---------------------------------------------------------------- sales trend controls
-
-
-def _trend(client, **params):
-    html = client.get("/overview/trend", params=params).text
-    values = json.loads(re.search(r"data: (\[[\d., ]*\])", html).group(1))
-    return html, values
-
-
-def test_trend_defaults_and_controls(logged_in, db):
-    orange, red = _overview_seed(db)
-    html = logged_in.get("/").text
-    trend = html.split('<section id="trend"')[1].split("</section>")[0]
-    for control in ['name="metric"', 'name="period"', 'name="product"', 'hx-get="/overview/trend"']:
-        assert control in trend
-    assert '<option value="sales" selected>' in trend  # Sales (£) by default
-    assert '<option value="30" selected>' in trend
-    assert '<option value="all" selected>All products</option>' in trend
-    # Products: every SKU on the Stock tab, by SKU.
-    assert trend.index(f'<option value="{orange.id}"') < trend.index(f'<option value="{red.id}"')
-    # Units sold: total next to the title, 30 days = 29 full days of 3 + 1 (today has none yet).
-    html = logged_in.get("/", params={"metric": "units"}).text
-    assert ">116 units</span>" in html.split('<section id="trend"')[1].split("</section>")[0]
-
-
-def test_trend_partial_period_product_and_weekly_points(logged_in, db):
-    orange, red = _overview_seed(db)
-    html, values = _trend(logged_in, period=7, metric="units")
-    assert "<html" not in html and len(values) == 7 and ">24 units<" in html  # 6 days x 4
-
-    html, values = _trend(logged_in, period=90, product=red.id, metric="units")
-    assert len(values) == 90 and sum(values) == 60 and ">60 units<" in html  # red only
-    assert "last 3 months, BPB-2P-R." in html  # the chosen SKU is named in the caption
-
-    html, values = _trend(logged_in, period=365, metric="units")
-    assert len(values) == 53  # weekly points: 52 full weeks + 1 short one
-    assert sum(values) == 300 + 60 and "per week" in html
-
-    html, values = _trend(logged_in, period=180, metric="units")
-    assert len(values) == 26 and "per week" in html  # 25 full weeks + 1 short one
-
-
-def test_trend_sales_in_pounds_with_vat_note(logged_in, db):
-    orange, red = _overview_seed(db)
-    today = local_today()
-    for n, revenue in [(1, "19.99"), (2, "1000.01")]:
-        row = db.scalar(select(DailySales).where(DailySales.sku_id == orange.id, DailySales.date == today - timedelta(days=n)))
-        row.revenue = Decimal(revenue)
-    db.commit()
-    html, values = _trend(logged_in, metric="sales", period=7)
-    assert ">£1,020</span>" in html  # £1,020.00, shown without pence
-    assert "including VAT" in html
-    assert values[-2] == 19.99 and values[-3] == 1000.01
-
-
-def test_trend_ignores_unknown_choices(logged_in, db):
-    _overview_seed(db)
-    html, values = _trend(logged_in, metric="profit", period=45, product="999999")
-    assert len(values) == 30 and '<option value="all" selected>' in html
-    assert '<option value="sales" selected>' in html  # back to the default
-
-
-def test_trend_without_javascript(logged_in, db):
-    orange, _ = _overview_seed(db)
-    html = logged_in.get("/", params={"period": 7, "product": orange.id}).text
-    assert '<option value="7" selected>' in html and f'<option value="{orange.id}" selected>' in html
-
-
-def test_units_sold_table_shows_other_channels_in_grey(logged_in, db):
-    orange, *_ = seed(db)
-    tick(db, orange)
-    add_sales(db, orange, per_day=2, days=10)
-    db.add(DailySales(sku_id=orange.id, channel="tiktok", marketplace="UK", date=local_today(),
-                      units=5, orders=5, revenue=0, currency="GBP"))
-    db.commit()
-    html = logged_in.get("/stock?view=unmapped").text
-    table = html.split("Units sold per sales channel")[1].split("</table>")[0]
-    assert re.search(r'text-slate-400" data-units-row="ebay">\s*<th scope="row" class="[^"]*font-normal">eBay', table)
-    tiktok = table.split(">TikTok Shop</th>")[1].split("</tr>")[0]
-    assert 'colspan="5"' in tiktok and 'Not configured yet' in tiktok
-    assert db.scalar(select(DailySales.units).where(DailySales.channel=='tiktok'))==5
-
-
-
-def test_trend_bar_for_daily_line_for_weekly(logged_in, db):
-    _overview_seed(db)
-    html, _ = _trend(logged_in, period=90)
-    assert "const weekly = false;" in html and 'weekly ? "line" : "bar"' in html
-    html, _ = _trend(logged_in, period=180)
-    assert "const weekly = true;" in html and "tension: 0," in html
-    # Fixed-height box (plain CSS) and the old chart destroyed before drawing a new one.
-    assert 'class="chart-box"' in html and "homielyTrendChart.destroy()" in html
-    assert "beginAtZero: true, min: 0" in html and "autoSkip: true" in html
-
-
-def test_trend_product_picker_has_pictures_titles_and_search(logged_in, db):
-    orange, red = _overview_seed(db)
-    orange.image_url = "https://m.media-amazon.com/images/I/orange._SL500_.jpg"
-    db.commit()
-    html, _ = _trend(logged_in, product=orange.id)
-    picker = html.split("data-picker>")[1].split("<noscript>")[0]
-    assert 'role="listbox"' in picker and "data-picker-search" in picker and 'aria-haspopup="listbox"' in picker
-    opts = re.findall(r'<li role="option" data-value="(\w+)"', picker)
-    assert opts == ["all", str(orange.id), str(red.id)]  # All products first, then by SKU
-    assert "Grow Bags Red 2 Pack" in picker  # the title as a sub-line
-    assert 'src="https://m.media-amazon.com/images/I/orange._SL500_.jpg"' in picker
-    assert 'aria-selected="true"' in picker.split(f'data-value="{orange.id}"')[1].split("</li>")[0]
-    # The chosen SKU shows on the closed picker button.
-    current = picker.split("data-picker-current")[1].split("</button>")[0]
-    assert "BPB-2P-O" in current and "orange._SL500_.jpg" in current
-    # The shared script (app/static/picker.js) runs it.
-    assert "homielyPicker.initAll" in html
-    assert logged_in.get("/static/picker.js").status_code == 200
-
-
 def test_overview_lists_have_thumbnails(logged_in, db):
     orange, red = _overview_seed(db)
     red.image_url = "https://m.media-amazon.com/images/I/red.jpg"
     db.commit()
     html = logged_in.get("/").text
-    for section, end in [("Action needed", "Sales trend"), ("Amazon UK top movers", "eBay top movers"), ("Best sellers", "</main>")]:
+    for section, end, size in [('id="action-stock"', 'id="action-amazon"', "w-8 h-8"), ('data-movers="amazon"', 'data-movers="amazon_fr"', "w-6 h-6"),
+                               ("data-best-sellers", "</main>", "w-8 h-8")]:
         part = html.split(section)[1].split(end)[0]
-        assert 'w-8 h-8' in part, section
-    assert 'src="https://m.media-amazon.com/images/I/red.jpg"' in html.split("Action needed")[1].split("Sales trend")[0]
+        assert size in part, section
+    assert 'src="https://m.media-amazon.com/images/I/red.jpg"' in html.split('id="action-stock"')[1].split('id="action-amazon"')[0]
 
 
 def test_seven_tabs_fold_into_the_menu_on_phones_and_tablets(logged_in, db):
@@ -634,3 +531,21 @@ def test_seven_tabs_fold_into_the_menu_on_phones_and_tablets(logged_in, db):
     nav = html.split('aria-label="Main"')[1].split(">")[0]
     assert "lg:flex" in nav and "min-[420px]:flex" not in nav
     assert 'class="relative lg:hidden' in html
+
+
+def test_overview_follows_the_master_products_show_in_stock(db):
+    from app.models import ProductVariant
+    from app.services.skus import listed_skus
+    orange, *_ = seed(db)
+    shown = [s.id for s in listed_skus(db, only_ticked=True)]
+    hidden_product = ProductVariant(master_sku="HIDE-ME", name="Hidden", identifier_reason="Missing", show_in_stock=False)
+    db.add(hidden_product)
+    db.flush()
+    orange.show_in_overview = True
+    orange.master_variant_id = hidden_product.id  # the product is unticked: not shown, whatever the SKU's own tick
+    db.commit()
+    assert orange.id not in [s.id for s in listed_skus(db, only_ticked=True)]
+    hidden_product.show_in_stock = True
+    db.commit()
+    assert orange.id in [s.id for s in listed_skus(db, only_ticked=True)]
+    assert set(shown) - {orange.id} <= {s.id for s in listed_skus(db, only_ticked=True)}

@@ -1,0 +1,12 @@
+{% extends "email/_layout.html" %}
+{% block title %}Expenses {{ period }}{% endblock %}
+{% block body %}
+<p style="margin:0 0 12px 0;">Hi {{ name }},</p>
+<p style="margin:0 0 12px 0;">Attached are {{ company }}'s expenses for {{ period }}:</p>
+<ul style="margin:0 0 12px 18px;padding:0;">
+  {% for title, count, total in tables %}<li>{{ title }}: {{ count }}{% if total %} ({{ total }}){% endif %}</li>{% endfor %}
+</ul>
+{% if files %}<p style="margin:0 0 12px 0;">With {{ files }} receipt(s) and invoice(s).</p>{% endif %}
+{% if note %}<p style="margin:0 0 12px 0;white-space:pre-line;">{{ note }}</p>{% endif %}
+<p style="margin:0;font-size:13px;color:#475569;">Amounts are in the currency they were paid in.</p>
+{% endblock %}

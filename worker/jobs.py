@@ -27,7 +27,8 @@ from app.models import (
     Sku,
     SyncRun,
 )
-from app.services import amazon, amazon_inbound, returns
+from app.services import (amazon, amazon_inbound, inventory_health, listing_health, lost_damaged, ranking, returns, sales_traffic,
+                          search_brand)
 from app.services.shipments import destination_marketplace
 
 log = logging.getLogger(__name__)
@@ -317,6 +318,10 @@ def _sync_listings() -> int:
 
 
 SALES_SYNC_DAYS = 3  # orders change after the fact (cancellations), so re-read 3 days
+# The first sales sync of each day re-reads 29 days instead: an order cancelled later than 3 days
+# after it was placed then drops out too, so the totals match Seller Central's Sales dashboard.
+# (29, as the range runs to tomorrow and the orders report allows 30 days at most.)
+SALES_RECHECK_DAYS = 29
 BACKFILL_YEARS = 5  # how far back backfill_sales tries by default
 BACKFILL_MAX_YEARS = 5
 EMPTY_CHUNKS_TO_STOP = 6  # six 30-day chunks in a row with no orders: history has run out
@@ -424,9 +429,17 @@ def _local_end(day: date) -> datetime:
     return min(_local_start(day), datetime.now(UTC) - timedelta(minutes=5))
 
 
+def _synced_sales_today(today: date) -> bool:
+    """Whether a sales sync has already succeeded since the start of the local day."""
+    with session_scope() as session:
+        return session.scalar(select(func.count()).select_from(SyncRun).where(
+            SyncRun.job == "sync_sales", SyncRun.status == "success", SyncRun.started_at >= _local_start(today).astimezone(UTC))) > 0
+
+
 def _sync_sales() -> int:
     today = _local_today()
-    first_day = today - timedelta(days=SALES_SYNC_DAYS)
+    days = SALES_SYNC_DAYS if _synced_sales_today(today) else SALES_RECHECK_DAYS
+    first_day = today - timedelta(days=days)
     # Each marketplace on its own (UK and France): one failing doesn't lose the other.
     total, failures = 0, []
     for m in get_settings().sales_marketplace_list:
@@ -630,6 +643,222 @@ def backfill_returns(months: int = RETURNS_BACKFILL_MONTHS) -> bool:
     return _run_job("backfill_returns", lambda: _backfill_returns(months))
 
 
+def _sync_inventory_health() -> int:
+    """Amazon's Manage Inventory Health and stranded inventory reports, for each stock marketplace
+    (Reports → Amazon → Inventory Health). Each marketplace is saved on its own."""
+    total, failures = 0, []
+    for marketplace in get_settings().stock_marketplace_list:
+        try:
+            planning = inventory_health.parse_planning(
+                amazon.fetch_report(marketplace, inventory_health.PLANNING_REPORT), marketplace)
+            stranded = inventory_health.parse_stranded(
+                amazon.fetch_report(marketplace, inventory_health.STRANDED_REPORT, empty_if_cancelled=True))
+            with session_scope() as session:
+                total += inventory_health.store(session, marketplace, planning, stranded, _local_today(), datetime.now(UTC))
+            log.info("sync_inventory_health %s: %s SKUs, %s stranded", marketplace, len(planning), len(stranded))
+        except amazon.AmazonConfigError:
+            raise
+        except Exception as exc:
+            log.exception("sync_inventory_health %s failed", marketplace)
+            failures.append(f"{marketplace}: {type(exc).__name__}: {exc}")
+    if failures:
+        raise RuntimeError(f"{total} rows saved, but: " + " | ".join(failures))
+    return total
+
+
+def _sync_search_brand() -> int:
+    """Brand Analytics' Search Query Performance and Search Catalog Performance reports, a week at a
+    time, for each stock marketplace (Reports → Amazon → Search & Brand): at most
+    search_brand.WEEKS_PER_RUN missing weeks per account, newest first."""
+    total, failures = 0, []
+    today = _local_today()
+    for marketplace in get_settings().stock_marketplace_list:
+        try:
+            with session_scope() as session:
+                asins = search_brand.brand_asins(session, marketplace, today)
+                weeks = search_brand.weeks_to_load(session, marketplace, today)
+            for start, reports in weeks:
+                end = start + timedelta(days=6)
+                if "catalog" in reports:
+                    text = amazon.fetch_report(marketplace, search_brand.CATALOG_REPORT, start, end, empty_if_cancelled=True,
+                                               options={"reportPeriod": "WEEK"})
+                    with session_scope() as session:
+                        total += search_brand.store_week(session, marketplace, "catalog", start, search_brand.parse_catalog(text),
+                                                         datetime.now(UTC), today)
+                if "queries" in reports and asins:
+                    rows = []
+                    for batch in search_brand.asin_batches(asins):
+                        text = amazon.fetch_report(marketplace, search_brand.QUERIES_REPORT, start, end, empty_if_cancelled=True,
+                                                   options={"reportPeriod": "WEEK", "asin": batch})
+                        rows += search_brand.parse_queries(text)
+                    with session_scope() as session:
+                        total += search_brand.store_week(session, marketplace, "queries", start, rows, datetime.now(UTC), today)
+                log.info("sync_search_brand %s: week of %s read", marketplace, start)
+        except amazon.AmazonConfigError:
+            raise
+        except Exception as exc:
+            log.exception("sync_search_brand %s failed", marketplace)
+            failures.append(f"{marketplace}: {search_brand.refused_message(exc) or f'{type(exc).__name__}: {exc}'}")
+    if failures:
+        raise RuntimeError(f"{total} rows saved, but: " + " | ".join(failures))
+    return total
+
+
+def sync_search_brand() -> bool:
+    return _run_job("sync_search_brand", _sync_search_brand)
+
+
+def _sync_rankings() -> int:
+    """Each product's Best Sellers Rank (Catalog Items API, salesRanks), for UK and France
+    (Reports → Amazon → Ranking). Each marketplace is saved on its own; a second run the same day
+    replaces that day's."""
+    total, failures = 0, []
+    today = _local_today()
+    for marketplace in get_settings().sales_marketplace_list:
+        try:
+            with session_scope() as session:
+                asins = ranking.asins_to_rank(session, marketplace, today)
+            if not asins:
+                continue
+            items = amazon.fetch_catalog_items(asins, marketplace, included="salesRanks")
+            rows = ranking.parse_ranks(items, amazon.MARKETPLACES[marketplace].marketplace_id)
+            with session_scope() as session:
+                total += ranking.store(session, marketplace, rows, today, datetime.now(UTC))
+            log.info("sync_rankings %s: %s ASINs, %s ranks", marketplace, len(asins), len(rows))
+        except amazon.AmazonConfigError:
+            raise
+        except Exception as exc:
+            log.exception("sync_rankings %s failed", marketplace)
+            failures.append(f"{marketplace}: {type(exc).__name__}: {exc}")
+    if failures:
+        raise RuntimeError(f"{total} rows saved, but: " + " | ".join(failures))
+    return total
+
+
+def sync_rankings() -> bool:
+    return _run_job("sync_rankings", _sync_rankings)
+
+
+def _sync_sales_traffic() -> int:
+    """Amazon's Sales and Traffic report for UK and France (Reports → Amazon → Sales & Traffic): the
+    day totals for the last TOTAL_DAYS days in one report, then by child ASIN one day a report: the
+    last few days again and some older missing ones (sales_traffic.asin_days_to_load).
+
+    Amazon allows only a few reports in a burst, then about one a minute (shared with the other
+    syncs): when it says the quota is used up, the run keeps what it saved and stops; the next
+    run carries on from there. Only a run that saved nothing at all fails."""
+    from sp_api.base.exceptions import SellingApiRequestThrottledException
+    total, failures, quota = 0, [], False
+    yesterday = _local_today() - timedelta(days=1)
+    options = {"dateGranularity": "DAY", "asinGranularity": "CHILD"}
+    for marketplace in get_settings().sales_marketplace_list:
+        if quota:
+            break
+        try:
+            text_ = amazon.fetch_report(marketplace, sales_traffic.REPORT, yesterday - timedelta(days=sales_traffic.TOTAL_DAYS - 1),
+                                        yesterday, empty_if_cancelled=True, options=options)
+            days, _ = sales_traffic.parse(text_)
+            with session_scope() as session:
+                total += sales_traffic.store_days(session, marketplace, days, datetime.now(UTC))
+                wanted = sales_traffic.asin_days_to_load(session, marketplace, yesterday)
+            loaded = 0
+            for day in wanted:
+                text_ = amazon.fetch_report(marketplace, sales_traffic.REPORT, day, day, empty_if_cancelled=True, options=options)
+                _, asins = sales_traffic.parse(text_)
+                with session_scope() as session:
+                    total += sales_traffic.store_asins(session, marketplace, day, asins, datetime.now(UTC))
+                loaded += 1
+            log.info("sync_sales_traffic %s: %s days, %s days by ASIN", marketplace, len(days), loaded)
+        except amazon.AmazonConfigError:
+            raise
+        except SellingApiRequestThrottledException:
+            log.warning("sync_sales_traffic %s: Amazon's report quota is used up for now; the next run carries on", marketplace)
+            quota = True
+        except Exception as exc:
+            log.exception("sync_sales_traffic %s failed", marketplace)
+            failures.append(f"{marketplace}: {type(exc).__name__}: {exc}")
+    if failures or (quota and not total):
+        raise RuntimeError(f"{total} rows saved, but: " + (" | ".join(failures) or
+                           "Amazon's report quota is used up for now (about one report a minute); try again in a while."))
+    return total
+
+
+def sync_sales_traffic() -> bool:
+    return _run_job("sync_sales_traffic", _sync_sales_traffic)
+
+
+def _sync_listing_health() -> int:
+    """Each listing's state from the Listings Items API, for UK and France (Reports → Amazon →
+    Listing Health). Needs the seller ID: AMAZON_SELLER_ID, else the Amazon Ads connection's."""
+    from app.services import amazon_ads
+    total, failures = 0, []
+    today = _local_today()
+    for marketplace in get_settings().sales_marketplace_list:
+        try:
+            with session_scope() as session:
+                skus = listing_health.skus_to_check(session, marketplace, today)
+                seller = amazon_ads.seller_id(session, marketplace) if skus else None
+            if not skus:
+                continue
+            if not seller:
+                raise RuntimeError("No Amazon seller ID: connect Amazon Ads (Connected accounts) or set AMAZON_SELLER_ID on the server.")
+            items = amazon.fetch_listing_items(seller, skus, marketplace)
+            mp_id = amazon.MARKETPLACES[marketplace].marketplace_id
+            rows = [listing_health.parse_item(sku, payload, mp_id) for sku, payload in items.items()]
+            with session_scope() as session:
+                total += listing_health.store(session, marketplace, rows, today, datetime.now(UTC))
+            log.info("sync_listing_health %s: %s listings", marketplace, len(rows))
+        except amazon.AmazonConfigError:
+            raise
+        except Exception as exc:
+            log.exception("sync_listing_health %s failed", marketplace)
+            failures.append(f"{marketplace}: {type(exc).__name__}: {exc}")
+    if failures:
+        raise RuntimeError(f"{total} rows saved, but: " + " | ".join(failures))
+    return total
+
+
+def sync_listing_health() -> bool:
+    return _run_job("sync_listing_health", _sync_listing_health)
+
+
+def sync_inventory_health() -> bool:
+    return _run_job("sync_inventory_health", _sync_inventory_health)
+
+
+def _sync_lost_damaged() -> int:
+    """Amazon's inventory ledger adjustments and reimbursements, for each stock marketplace (Reports →
+    Amazon → Lost & Damaged): 18 months the first time, then the last 60 days. Each marketplace is
+    saved on its own."""
+    total, failures = 0, []
+    for marketplace in get_settings().stock_marketplace_list:
+        try:
+            with session_scope() as session:
+                first, last = lost_damaged.window(session, marketplace, _local_today())
+            start = datetime.combine(first, datetime.min.time(), UTC)
+            end = min(datetime.combine(last, datetime.max.time(), UTC), datetime.now(UTC) - timedelta(minutes=5))
+            ledger = lost_damaged.parse_ledger(
+                amazon.fetch_report(marketplace, lost_damaged.LEDGER_REPORT, start, end, empty_if_cancelled=True), marketplace)
+            paid = lost_damaged.parse_reimbursements(
+                amazon.fetch_report(marketplace, lost_damaged.REIMBURSEMENTS_REPORT, start, end, empty_if_cancelled=True),
+                marketplace)
+            with session_scope() as session:
+                total += lost_damaged.store(session, marketplace, first, last, ledger, paid)
+            log.info("sync_lost_damaged %s: %s adjustments, %s reimbursements", marketplace, len(ledger), len(paid))
+        except amazon.AmazonConfigError:
+            raise
+        except Exception as exc:
+            log.exception("sync_lost_damaged %s failed", marketplace)
+            failures.append(f"{marketplace}: {type(exc).__name__}: {exc}")
+    if failures:
+        raise RuntimeError(f"{total} rows saved, but: " + " | ".join(failures))
+    return total
+
+
+def sync_lost_damaged() -> bool:
+    return _run_job("sync_lost_damaged", _sync_lost_damaged)
+
+
 def sync_inventory() -> bool:
     return _run_job("sync_inventory", _sync_inventory)
 
@@ -820,6 +1049,12 @@ JOBS: dict[str, Callable[[], bool]] = {
     "sync_fba_shipments": sync_fba_shipments,  # also runs after every sync_inventory
     "sync_amazon_shipments": sync_amazon_shipments,  # twice a day and at start-up: Shipments → Amazon shipments
     "sync_returns": sync_returns,  # daily: the last 45 days of returns (UK and FR)
+    "sync_inventory_health": sync_inventory_health,  # daily 06:10: Reports → Amazon → Inventory Health
+    "sync_lost_damaged": sync_lost_damaged,  # daily 06:40: Reports → Amazon → Lost & Damaged
+    "sync_search_brand": sync_search_brand,  # daily 05:30: Reports → Amazon → Search & Brand (a few weeks a run)
+    "sync_rankings": sync_rankings,  # daily 06:50: Reports → Amazon → Ranking (Best Sellers Rank)
+    "sync_sales_traffic": sync_sales_traffic,  # daily 05:50: Reports → Amazon → Sales & Traffic
+    "sync_listing_health": sync_listing_health,  # daily 06:20: Reports → Amazon → Listing Health
     "backfill_returns": backfill_returns,  # by hand: the last 12 months of returns (about an hour)
     "shipment_notifications": shipment_notifications,  # daily and at start-up, every environment: the bell's shipment reminders
     "support_purge": support_purge,  # daily and at start-up, every environment: Support's buyer data kept 90 days at most

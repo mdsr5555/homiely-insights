@@ -17,7 +17,7 @@ same, 1 otherwise. Needs only Python (no app, no database): run it anywhere.
 """
 import sys
 
-# Changed by the releases' migrations (v0.9.0: 0077-0086; v0.9.2: 0087-0089; v0.9.3: 0090-0091): why each one differs.
+# Changed by the releases' migrations (v0.9.0: 0077-0086; v0.9.2: 0087-0089; v0.9.3: 0090-0091; v0.9.4: 0092-0099): why each one differs.
 RELEASE = {
     "public.alembic_version": "the database version",
     "public.notifications": "0078: new columns (message, link, key) for the shipment reminders",
@@ -42,6 +42,32 @@ RELEASE = {
     "support.support_oauth_clients": "0091: new (the Claude connector's registered apps; empty at the upgrade)",
     "support.support_oauth_codes": "0091: new (the Claude connector's sign-ins waiting for approval; empty at the upgrade)",
     "support.support_oauth_tokens": "0091: new (the Claude connector's token hashes; empty at the upgrade)",
+    "public.amazon_inventory_health": "0092: new (Amazon's inventory health report, by day; filled by its daily sync)",
+    "public.amazon_stranded": "0092: new (Amazon's stranded inventory report; filled by its daily sync)",
+    "public.amazon_search_queries": "0093: new (Brand Analytics search query performance, by week; filled by its daily sync)",
+    "public.amazon_search_catalog": "0093: new (Brand Analytics search catalog performance, by week; filled by its daily sync)",
+    "public.amazon_search_loads": "0093: new (which search report weeks were read)",
+    "public.amazon_ads_search_terms": "0093: new (Amazon Ads search terms, by day; filled by the Amazon Ads sync)",
+    "public.amazon_ranks": "0094: new (each product's Best Sellers Rank, by day; filled by its daily sync)",
+    "public.amazon_traffic_days": "0095: new (Amazon's sales and traffic day totals; filled by its daily sync)",
+    "public.amazon_traffic": "0095: new (Amazon's sales and traffic by child ASIN, by day; filled by its daily sync)",
+    "public.amazon_listing_health": "0095: new (each listing's state from the Listings Items API, by day; filled by its daily sync)",
+    "public.amazon_listing_suggestions": "0096: new (Listing Health's Suggest with Claude)",
+    "public.departments": "0097: new as expense_departments (4 to start); 0098: renamed (HR Management → Departments)",
+    "public.accountants": "0098: new (HR Management → Accountants); empty at the upgrade",
+    "public.expense_oauth_clients": "0099: new (the Expenses connector's registered apps); empty at the upgrade",
+    "public.expense_oauth_codes": "0099: new (the Expenses connector's sign-ins waiting for approval); empty at the upgrade",
+    "public.expense_oauth_tokens": "0099: new (the Expenses connector's token hashes); empty at the upgrade",
+    "public.amazon_ledger_adjustments": "0101: new (Amazon's inventory ledger adjustments: lost, found, damaged; filled by its daily sync)",
+    "public.amazon_reimbursements": "0101: new (Amazon's reimbursements; filled by its daily sync)",
+    "public.expense_cards": "0097: new (Expenses credit cards, last 4 digits only; empty at the upgrade)",
+    "public.expense_subscriptions": "0097: new (Expenses subscriptions and memberships; empty at the upgrade)",
+    "public.expense_purchases": "0097: new (Expenses purchases; empty at the upgrade)",
+    "public.expense_contractors": "0097: new (Expenses contractors; empty at the upgrade)",
+    "public.expense_contractor_payments": "0097: new (contractors' payments; empty at the upgrade)",
+    "public.expense_loans": "0097: new (Expenses loans; empty at the upgrade)",
+    "public.expense_loan_repayments": "0097: new (loans' repayments; empty at the upgrade)",
+    "public.expense_log": "0097: new (who changed what in Expenses; empty at the upgrade)",
 }
 # Written by the syncs and by people using the app: their counts only.
 IN_USE = {

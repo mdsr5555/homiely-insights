@@ -60,12 +60,12 @@
       <a href="/support/ebay?tab={{ ib.tab }}&show={{ key }}{{ keep }}" class="rounded-full px-2 py-0.5 ring-1 {{ 'bg-emerald-600 text-white ring-emerald-600' if ib.show == key else 'ring-slate-200 text-slate-600 hover:bg-slate-50' }}" data-inbox-filter="{{ key }}">{{ label }} <span class="tabular-nums opacity-80">{{ ib.by_status[key] }}</span></a>
       {% endfor %}
     </nav>
-    <ul class="overflow-y-auto flex-1 divide-y divide-slate-100">
+    <ul class="overflow-y-auto flex-1 divide-y divide-slate-100" data-inbox-scroll="{{ ib.tab }}">
       {% for row in ib.rows %}
       {% set g = ib.group_of(row) %}
       {# Two short lines each: who or what, and the date; then where it stands and what it's about. #}
       {% set chat = row.source in ('message', 'notice') %}
-      <li data-search="{{ ib.search_text(row) }}"{{ ' hidden' if ib.hits is not none and row.id not in ib.hits }}><a href="/support/ebay?{{ q }}&t={{ row.id }}" class="block px-3 py-2 text-sm {{ 'lg:bg-emerald-50/70' if t and row.id == t.id else '' }} hover:bg-slate-50 {{ 'opacity-70' if g == 'done' }}" data-thread="{{ row.source_ref }}">
+      <li data-search="{{ ib.search_text(row) }}"{{ ' hidden' if ib.hits is not none and row.id not in ib.hits }}><a href="/support/ebay?{{ q }}&t={{ row.id }}" class="block px-3 py-2 text-sm {{ 'lg:bg-emerald-50/70' if t and row.id == t.id else '' }} hover:bg-slate-50 {{ 'opacity-70' if g == 'done' }}" data-thread="{{ row.source_ref }}"{{ ' data-current' if t and row.id == t.id }}>
         <span class="flex items-center gap-2">
           {% if chat and row.unread %}<span class="w-2 h-2 rounded-full bg-emerald-600 shrink-0" aria-label="Unread on eBay"></span>{% endif %}
           <span class="font-medium text-slate-900 truncate">{% if row.source == 'message' %}{{ row.buyer or 'Buyer' }}{% elif row.source == 'notice' %}{{ row.title or 'eBay' }}{% else %}{{ row.title or row.sku or row.source_ref }}{% endif %}</span>
@@ -163,7 +163,12 @@
     </ol>
     {% if t.source != 'notice' %}
     {% set can_send = sendable and can(me, 'support.send') %}
+    {# A reply already sent for this suggestion: no draft left to send; a new one comes when the buyer answers. #}
+    {% set sent_now = (t.sends|selectattr('outcome', 'equalto', 'sent')|selectattr('proposal_id', 'equalto', p.id)|sort(attribute='id')|list|last) if p else none %}
     <footer class="border-t border-slate-200 p-3" data-composer>
+    {% if sent_now %}
+    <p class="text-sm text-slate-600" data-reply-sent>Reply sent {{ sent_now.at|localtime }} ({{ send_modes[sent_now.mode] }}). A new suggestion comes when the buyer answers.</p>
+    {% else %}
     <form method="post" action="/support/ebay/threads/{{ t.id }}/send" data-send-form
       onsubmit="const b = this.querySelector('[data-send]'); if (b.dataset.sending) return false; b.dataset.sending = 1; b.textContent = 'Sending…'; return true;">
       <label class="sr-only" for="reply">Reply</label>
@@ -188,6 +193,7 @@
         {% else %}<span class="text-xs text-slate-500">{{ "Paste it on the case in eBay: apps can't reply on an escalated case." if t.source == 'case' else ('Paste it in eBay Messages.' if t.source == 'message' else 'Paste it on the inquiry in eBay.') }}{% if sendable and not can(me, 'support.send') %} Only the owner can send from here.{% endif %}</span>{% endif %}
       </div>
     </form>
+    {% endif %}
     </footer>
     {% endif %}
     {% else %}
@@ -233,7 +239,7 @@
         <dt class="text-slate-500">Courier</dt><dd class="font-medium" data-courier>{{ carriers.get(t.carrier, 'Not recognised') if t.carrier else 'Not recognised' }}</dd>
         <dt class="text-slate-500">Tracking no.</dt><dd class="font-mono text-xs break-all">{% if tu %}<a href="{{ tu }}" target="_blank" rel="noopener" class="text-emerald-800 underline">{{ t.tracking_number }}</a>{% else %}{{ t.tracking_number }}{% endif %}</dd>
         <dt class="text-slate-500">Sent on</dt><dd>{{ t.shipped_on|ukdate if t.shipped_on else '–' }}</dd>
-        <dt class="text-slate-500">Tracking status</dt><dd data-tracking-status="{{ t.tracking_status or '' }}">{% if t.tracking_status %}<span class="font-medium {{ 'text-emerald-700' if tracking_delivered(t.tracking_status) }}">{{ tracking_label(t.tracking_status) }}</span>{% if t.tracking_status_at %} <span class="text-[11px] text-slate-400">· eBay, {{ t.tracking_status_at|localtime }}</span>{% endif %}{% else %}<span class="text-slate-500">{{ 'Not available (eBay gives it on inquiries and cases only)' if t.source == 'message' else ('Not given by eBay' if t.tracking_status_at else 'Read at the next check') }}</span>{% endif %}</dd>
+        <dt class="text-slate-500">Tracking status</dt><dd data-tracking-status="{{ t.tracking_status or '' }}">{% if t.tracking_status %}<span class="font-medium {{ 'text-emerald-700' if tracking_delivered(t.tracking_status) }}">{{ tracking_label(t.tracking_status) }}</span>{% else %}<span class="text-slate-500">{{ 'Not available (eBay gives it on inquiries and cases only)' if t.source == 'message' else ('Not given by eBay' if t.tracking_status_at else 'Read at the next check') }}</span>{% endif %}</dd>
         <dt class="text-slate-500">Order</dt><dd class="font-mono text-xs">{% set ou = order_url(t.order_ref) if t.order_ref else None %}{% if ou %}<a href="{{ ou }}" target="_blank" rel="noopener" class="text-emerald-800 underline">{{ t.order_ref }}</a>{% else %}{{ t.order_ref or '–' }}{% endif %}</dd>
         {% if t.item_ref %}<dt class="text-slate-500">Listing</dt><dd class="font-mono text-xs"><a href="https://www.ebay.co.uk/itm/{{ t.item_ref }}" target="_blank" rel="noopener" class="text-emerald-800 underline" data-listing>{{ t.item_ref }}</a></dd>{% endif %}
         <dt class="text-slate-500">Payment status</dt><dd data-order-status>{{ (ib.order_status or 'Not known')|replace('_', ' ')|capitalize }}</dd>
@@ -299,6 +305,27 @@
     </details>
   </aside>
 </div>
+{# Opening a conversation reloads the page: the list goes back to where it was scrolled (remembered
+   for this tab when a conversation is clicked), else the open conversation is scrolled into view. #}
+<script>
+(() => {
+  const list = document.querySelector('[data-inbox-scroll]');
+  if (!list) return;
+  const key = 'inbox-scroll:' + list.dataset.inboxScroll;
+  const saved = sessionStorage.getItem(key);
+  sessionStorage.removeItem(key);
+  const current = list.querySelector('[data-current]');
+  if (saved !== null && current) {
+    list.scrollTop = Number(saved) || 0;
+  } else if (current) {
+    const box = list.getBoundingClientRect(), row = current.getBoundingClientRect();
+    if (row.top < box.top || row.bottom > box.bottom) list.scrollTop += row.top - box.top - box.height / 3;
+  }
+  list.addEventListener('click', e => {
+    if (e.target.closest('a[data-thread]')) sessionStorage.setItem(key, String(list.scrollTop));
+  });
+})();
+</script>
 {# The search filters the list as you type: in the page, no reload (the rows carry what's searched). #}
 <script>
 (() => {

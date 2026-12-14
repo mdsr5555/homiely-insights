@@ -38,7 +38,8 @@ os.environ["ASANA_ENABLED"] = ""
 # Never the server's own keys and switches (the tests also run inside dev's containers, whose .env
 # has real ones): each test that needs one sets it.
 for _name in ("EBAY_DELETION_TOKEN", "ANTHROPIC_API_KEY", "AMAZON_ADS_CLIENT_ID", "AMAZON_ADS_CLIENT_SECRET",
-              "AMAZON_ADS_TOKEN_KEY", "APP_DOMAIN"):
+              "AMAZON_ADS_TOKEN_KEY", "APP_DOMAIN", "EXPENSES_SMTP_HOST", "EXPENSES_SMTP_PORT", "EXPENSES_SMTP_USER",
+              "EXPENSES_SMTP_PASSWORD", "EXPENSES_SMTP_FROM"):
     os.environ.pop(_name, None)
 os.environ["SUPPORT_ALLOW_WRITES"] = "false"
 os.environ["SUPPORT_EBAY_SCHEDULED"] = "false"
@@ -91,12 +92,18 @@ def shard(items, part: int, parts: int) -> list:
     return mine
 
 
+PER_PART = 200  # CI: about this many tests a part at most
+
+
 def pytest_collection_modifyitems(config, items):
     # CI runs the suite in parts on separate machines: TEST_SHARD=2/4 runs the second quarter.
     wanted = os.environ.get("TEST_SHARD", "")
     if not wanted:
         return
     part, parts = (int(n) for n in wanted.split("/"))
+    if part == 1 and len(items) > PER_PART * parts:  # once per run, on GitHub's summary
+        print(f"\n::warning::{len(items)} tests in {parts} parts is over {PER_PART} a part: "
+              f"add a part in .github/workflows/ci.yml (matrix.part and TEST_SHARD)")
     keep = set(map(id, shard(items, part, parts)))
     config.hook.pytest_deselected(items=[i for i in items if id(i) not in keep])
     items[:] = [i for i in items if id(i) in keep]
@@ -193,5 +200,9 @@ def mailbox(monkeypatch):
     sent = []
     monkeypatch.setattr(get_settings(), "smtp_host", "smtp.example.com")
     monkeypatch.setattr(get_settings(), "smtp_from", "Homiely <no-reply@example.com>")
-    monkeypatch.setattr(email, "send", sent.append)
+    def fake_send(message, sender="main"):
+        message.test_sender = sender  # which mailbox it would go through
+        sent.append(message)
+
+    monkeypatch.setattr(email, "send", fake_send)
     return sent

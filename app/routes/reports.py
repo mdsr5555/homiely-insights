@@ -1,5 +1,5 @@
-"""Reports (main menu): Amazon reports (Profit & Loss now; seven more coming), eBay and TikTok
-Shop reports (coming soon), and Product costs. Super admins and admins only."""
+"""Reports (main menu): Amazon reports (nine tabs), eBay and TikTok Shop reports, and Product
+costs. Each Amazon report tab has its own permission (Access Management → Roles & permissions)."""
 import csv
 import io
 from dataclasses import replace
@@ -12,16 +12,21 @@ from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth import require
+from app.auth import current_user, require
 from app.config import get_settings
 from app.db import get_db
 from app.amazon_finance_models import AmazonSettlement
 from app.models import CompanyProfile, ProductVariant, StorageCost, User
 from app.services import dates, pnl, product_costs
+from app.services.accounts import amazon_report_tabs, reports_start
+from app.services.permissions import AMAZON_REPORT_PERMISSIONS
 from app.services.sales import local_today
 from app.templating import flash, templates
 
-router = APIRouter(prefix="/reports", dependencies=[Depends(require("reports.pl.view"))])
+# Each page checks its own permission: every Amazon report tab has one (permissions.AMAZON_REPORT_PERMISSIONS),
+# Profit & Loss's pages and Product costs reports.pl.view, eBay reports reports.ebay.view.
+router = APIRouter(prefix="/reports")
+PL = [Depends(require("reports.pl.view"))]
 
 AMAZON_TABS = {
     "profit-loss": ("Profit & Loss", "Revenue, Amazon fees, refunds, ads, product costs and net profit, by SKU."),
@@ -30,6 +35,7 @@ AMAZON_TABS = {
     "lost-damaged": ("Lost & Damaged", "Units Amazon lost or damaged, and whether you were reimbursed."),
     "advertising": ("Advertising", "Spend, sales, ACoS and ROAS by campaign and SKU."),
     "search-brand": ("Search & Brand", "Search terms, impressions and click share from Brand Analytics."),
+    "ranking": ("Ranking", "Each product's Amazon Best Sellers Rank, its history and why it moved."),
     "returns-quality": ("Returns & Quality", "Return rates, reasons and customer feedback by SKU."),
     "listing-health": ("Listing Health", "Suppressed or inactive listings, missing details and policy issues."),
 }
@@ -41,13 +47,21 @@ EXPORT_COLUMNS = [("label", "SKU"), ("name", "Product"), ("units", "Units"), ("r
 
 
 @router.get("")
-def reports_home():
-    return RedirectResponse("/reports/amazon/profit-loss", status_code=303)
+def reports_home(user: User = Depends(current_user)):
+    """The first report this user may see."""
+    start = reports_start(user)
+    if start is None:
+        raise HTTPException(status_code=403, detail="Not allowed")
+    return RedirectResponse(start, status_code=303)
 
 
 @router.get("/amazon")
-def amazon_home():
-    return RedirectResponse("/reports/amazon/profit-loss", status_code=303)
+def amazon_home(user: User = Depends(current_user)):
+    """The first Amazon report tab this user may see."""
+    tabs = amazon_report_tabs(user)
+    if not tabs:
+        raise HTTPException(status_code=403, detail="Not allowed")
+    return RedirectResponse(f"/reports/amazon/{tabs[0]}", status_code=303)
 
 
 def read_filters(request: Request) -> tuple[pnl.Filters, dict, list[str]]:
@@ -122,7 +136,8 @@ COLUMN_INFO = {
     "net": "Net profit, excluding VAT: revenue + fees + refunds + ads − COGS (fees, refunds and ads are negative). VAT isn't "
            "profit or cost: what buyers pay is paid over, what Amazon and suppliers charge is reclaimed.",
     "margin": "Net profit ÷ revenue.",
-    "tacos": "TACoS: this SKU's ad spend ÷ its revenue (all its sales, organic ones too). Lower is better.",
+    "tacos": "TACoS: this SKU's ad spend ÷ its sales ordered in the period (every order placed, ads and organic, as Seller "
+             "Central's Sales dashboard counts them). Lower is better.",
     "roi": "Return on investment: net profit ÷ (COGS + ad spend). \"–\" only when there's no cost at all.",
     "per_unit": "Net profit ÷ units sold.",
 }
@@ -134,8 +149,9 @@ KPI_INFO = {
     "Ad spend": "Excluding VAT. Every ad cost of the account: Sponsored Products, Sponsored Brands and Sponsored Display. "
                 "Amazon Ads invoices UK ads at 20% VAT on top (so the invoice is 1.2 × this), which you reclaim; Amazon "
                 "France ads are reverse-charged. The Breakdown → Advertising shows each.",
-    "TACoS %": "Total advertising cost of sale: ad spend ÷ revenue, both excluding VAT (all sales, organic ones too). Lower "
-               "is better. ACoS on the Advertising tab counts only the sales Amazon gives to the ads, measured as Seller "
+    "TACoS %": "Total advertising cost of sale: ad spend ÷ total sales, both excluding VAT. Total sales are every order "
+               "placed in the period, ads and organic, the same as Seller Central's Sales dashboard (\"Ordered product "
+               "sales\"), dated like the ad sales; Revenue is what Amazon has posted so far, which lags. Lower is better. ACoS on the Advertising tab counts only the sales Amazon gives to the ads, measured as Seller "
                "Central does (ad sales including VAT).",
     "COGS": COLUMN_INFO["cogs"],
     "Net profit": "Excluding VAT: revenue + fees + refunds + ads − COGS, account-level costs included. VAT isn't profit or "
@@ -193,13 +209,25 @@ def cost_prices(db: Session, variant_ids: set[int], marketplace: str) -> dict[in
     return found
 
 
-@router.get("/amazon/{tab}")
-def amazon_tab(tab: str, request: Request, db: Session = Depends(get_db)):
-    if tab not in AMAZON_TABS:
-        raise HTTPException(status_code=404)
+def amazon_tab(tab: str, request: Request, db: Session):
+    """One Amazon report tab (its route, with its permission, is added below the functions)."""
     context = {"tabs": AMAZON_TABS, "tab": tab}
     if tab == "advertising":
         return advertising(request, db, context)
+    if tab == "inventory-health":
+        return inventory_health_tab(request, db, context)
+    if tab == "search-brand":
+        return search_brand_tab(request, db, context)
+    if tab == "ranking":
+        return ranking_tab(request, db, context)
+    if tab == "sales-traffic":
+        return sales_traffic_tab(request, db, context)
+    if tab == "listing-health":
+        return listing_health_tab(request, db, context)
+    if tab == "lost-damaged":
+        return lost_damaged_tab(request, db, context)
+    if tab == "returns-quality":
+        return returns_quality_tab(request, db, context)
     if tab != "profit-loss":
         return templates.TemplateResponse(request, "reports_amazon.html", context)
     filters, values, errors = read_filters(request)
@@ -261,31 +289,214 @@ def advertising(request: Request, db: Session, context: dict):
     from app.services import amazon_ads
     filters, values, errors = read_filters(request)
     summary = amazon_ads.summary(db, filters.marketplace, filters.start, filters.end) if amazon_ads.connected(db) else None
-    # TACoS: ad spend ÷ every sale (organic too) from Profit & Loss, both excluding VAT, so it matches
-    # Profit & Loss's TACoS: the account's sales for the total, each ad type and campaign; the SKU's own
-    # sales for a SKU (rows by Amazon SKU).
-    revenue = tacos = None
+    # TACoS: ad spend ÷ total sales, both excluding VAT: every order placed in the period, ads and
+    # organic (the orders report, as Seller Central's Sales dashboard), so it matches Profit & Loss's
+    # TACoS. The account's sales for the total, each ad type and campaign; a SKU's own for a SKU.
+    revenue = revenue_incl = tacos = total_orders = None
     if summary:
-        report = pnl.cached(db, replace(filters, skus=(), compare=False, group="sku"), detail=False)["excl"]
-        revenue = report.total.revenue
-        by_sku = {r.label: r.revenue for r in report.rows}
+        from app.models import Sku
+        placed = pnl.ordered(db, filters, "excl")
+        revenue = pnl._cents(sum((sales for sales, _ in placed.values()), Decimal(0)))
+        revenue_incl = pnl._cents(sum((sales for sales, _ in pnl.ordered(db, filters, "incl").values()), Decimal(0)))
+        total_orders = sum(orders for _, orders in placed.values())
+        names = dict(db.execute(select(Sku.id, Sku.seller_sku)).all())
+        by_sku: dict[str, tuple[Decimal, int]] = {}
+        for sku_id, (sales, orders) in placed.items():
+            was = by_sku.get(names.get(sku_id), (Decimal(0), 0))
+            by_sku[names.get(sku_id)] = (was[0] + sales, was[1] + orders)
         for m in (summary.total, *summary.by_product, *summary.by_campaign):
-            m.revenue = revenue
+            m.revenue, m.total_orders = revenue, total_orders
         for m in summary.by_sku:
-            m.revenue = by_sku.get(m.label, Decimal(0))
+            sales, orders = by_sku.get(m.label, (Decimal(0), 0))
+            m.revenue, m.total_orders = pnl._cents(sales), orders
         tacos = summary.total.tacos
     context.update({
         "ads_configured": amazon_ads.configured(), "ads_connection": amazon_ads.connection(db), "ads_connected": amazon_ads.connected(db),
         "ads_profiles": amazon_ads.profiles(db), "ads": summary, "ads_names": amazon_ads.AD_PRODUCT_NAMES,
         "ads_pending": amazon_ads.pending_reports(db) if amazon_ads.connected(db) else [],
-        "ads_revenue": revenue, "ads_tacos": tacos,
+        "ads_revenue": revenue, "ads_tacos": tacos, "ads_total_orders": total_orders,
+        "ads_revenue_incl": revenue_incl,
         "v": values, "errors": errors, "periods": pnl.PERIODS, "accounts": pnl.ACCOUNTS, "currency_symbol": pnl.SYMBOLS.get(
             summary.currency if summary else filters.currency, "£"),
     })
     return templates.TemplateResponse(request, "reports_amazon.html", context)
 
 
-@router.get("/amazon/profit-loss/charts.json")
+def inventory_health_tab(request: Request, db: Session, context: dict):
+    """Amazon reports → Inventory Health: the stock at Amazon, what it costs and what to do about it
+    (app/services/inventory_health.py), for one account (UK or FR), from the latest daily report."""
+    from app.services import inventory_health
+    marketplace = request.query_params.get("marketplace")
+    marketplace = marketplace if marketplace in pnl.ACCOUNTS else "UK"
+    context.update({"health": inventory_health.page_data(db, marketplace, local_today()), "accounts": pnl.ACCOUNTS,
+                    "v": {"marketplace": marketplace}, "health_currency": pnl.SYMBOLS.get(pnl.ACCOUNT_CURRENCY.get(marketplace, "GBP"), "£"),
+                    "storage_categories": inventory_health.STORAGE_CATEGORIES})
+    return templates.TemplateResponse(request, "reports_amazon.html", context)
+
+
+def sales_traffic_tab(request: Request, db: Session, context: dict):
+    """Amazon reports → Sales & Traffic: sessions, conversion and Buy Box from Amazon's Sales and
+    Traffic report (app/services/sales_traffic.py), for one account and 7, 30 or 90 days."""
+    from app.services import sales_traffic
+    q = request.query_params
+    marketplace = q.get("marketplace") if q.get("marketplace") in pnl.ACCOUNTS else "UK"
+    days = int(q.get("days")) if q.get("days") in ("7", "30", "90") else 30
+    data = sales_traffic.page_data(db, marketplace, days)
+    context.update({"traffic": data, "accounts": pnl.ACCOUNTS, "traffic_periods": sales_traffic.PERIODS,
+                    "v": {"marketplace": marketplace, "days": days},
+                    "traffic_chart": sales_traffic.chart_svg(data.get("chart") or []),
+                    "change_pct": sales_traffic.change, "change_pts": sales_traffic.points,
+                    "traffic_symbol": pnl.SYMBOLS.get(data.get("currency") or pnl.ACCOUNT_CURRENCY.get(marketplace, "GBP"), "£")})
+    return templates.TemplateResponse(request, "reports_amazon.html", context)
+
+
+def _lost_damaged_filters(request: Request) -> tuple[str, int]:
+    q = request.query_params
+    marketplace = q.get("marketplace") if q.get("marketplace") in pnl.ACCOUNTS else "UK"
+    from app.services import lost_damaged
+    days = int(q.get("days")) if (q.get("days") or "").isdigit() and int(q.get("days")) in lost_damaged.PERIODS else 90
+    return marketplace, days
+
+
+def lost_damaged_tab(request: Request, db: Session, context: dict):
+    """Amazon reports → Lost & Damaged: units Amazon lost or damaged, what it paid back and what it
+    still owes (app/services/lost_damaged.py), for one account and period."""
+    from app.services import lost_damaged
+    marketplace, days = _lost_damaged_filters(request)
+    context.update({"loss": lost_damaged.page_data(db, marketplace, local_today(), days), "accounts": pnl.ACCOUNTS,
+                    "loss_periods": lost_damaged.PERIODS, "v": {"marketplace": marketplace, "days": days},
+                    "loss_symbol": pnl.SYMBOLS.get(pnl.ACCOUNT_CURRENCY.get(marketplace, "GBP"), "£"),
+                    "loss_reason": lost_damaged.reason_label, "loss_kind": lost_damaged.reason_kind,
+                    "loss_kinds": lost_damaged.KIND_NAMES, "paid_reason": lost_damaged.reimbursement_label,
+                    "claim_days": lost_damaged.CLAIM_DAYS, "auto_days": lost_damaged.AUTO_DAYS})
+    return templates.TemplateResponse(request, "reports_amazon.html", context)
+
+
+def _csv_response(head: list[str], rows: list[list], name: str) -> Response:
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(head)
+    writer.writerows(rows)
+    return Response(out.getvalue().encode("utf-8-sig"), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.get("/amazon/lost-damaged/export.csv", dependencies=[Depends(require("reports.lost_damaged.view"))])
+def lost_damaged_export(request: Request, kind: str = "skus", db: Session = Depends(get_db)):
+    from app.services import lost_damaged
+    marketplace, days = _lost_damaged_filters(request)
+    data = lost_damaged.page_data(db, marketplace, local_today(), days)
+    kind = kind if kind in ("skus", "claims", "reimbursements") else "skus"
+    if data.get("empty"):
+        head, rows = lost_damaged.csv_rows({"by_sku": [], "all_claims": [], "all_reimbursements": [], "names": {}}, kind)
+    else:
+        head, rows = lost_damaged.csv_rows(data, kind)
+    names = {"skus": "by SKU", "claims": "owed", "reimbursements": "reimbursements"}
+    return _csv_response(head, rows, f"Lost and damaged {marketplace} {names[kind]} {local_today().isoformat()}.csv")
+
+
+def _returns_quality_filters(request: Request) -> tuple[str, list[str], int]:
+    from app.services import returns, returns_quality
+    q = request.query_params
+    marketplaces = get_settings().returns_marketplace_list
+    market = q.get("market") or ""
+    chosen = returns.chosen_markets(market, marketplaces)
+    market = returns.ALL_MARKETS if market == returns.ALL_MARKETS and len(marketplaces) > 1 else chosen[0] if chosen else "UK"
+    days = int(q.get("days")) if (q.get("days") or "").isdigit() and int(q.get("days")) in returns_quality.PERIODS else 90
+    return market, chosen, days
+
+
+def returns_quality_tab(request: Request, db: Session, context: dict):
+    """Amazon reports → Returns & Quality: return rates by product against sales and the period
+    before, and whether the returns point at the product (app/services/returns_quality.py)."""
+    from app.services import returns, returns_quality
+    market, chosen, days = _returns_quality_filters(request)
+    markets = {m: returns.MARKET_NAMES.get(m, m) for m in get_settings().returns_marketplace_list}
+    if len(markets) > 1:
+        markets[returns.ALL_MARKETS] = "Amazon " + " + ".join(n.removeprefix("Amazon ") for n in markets.values())
+    context.update({"quality": returns_quality.page_data(db, local_today(), chosen, days), "quality_markets": markets,
+                    "quality_periods": returns_quality.PERIODS, "quality_groups": returns_quality.GROUPS,
+                    "quality_group": returns_quality.reason_group, "return_reason": returns.reason_label,
+                    "return_condition": returns.disposition_label, "high_rate": returns_quality.HIGH_RATE,
+                    "quality_rate": returns_quality.QUALITY_RATE, "v": {"market": market, "days": days},
+                    "returns_synced_at": returns.synced_at(db)})
+    return templates.TemplateResponse(request, "reports_amazon.html", context)
+
+
+@router.get("/amazon/returns-quality/export.csv", dependencies=[Depends(require("reports.returns_quality.view"))])
+def returns_quality_export(request: Request, db: Session = Depends(get_db)):
+    from app.services import returns_quality
+    market, chosen, days = _returns_quality_filters(request)
+    head, rows = returns_quality.csv_rows(returns_quality.page_data(db, local_today(), chosen, days))
+    return _csv_response(head, rows, f"Returns and quality {market} {local_today().isoformat()}.csv")
+
+
+@router.post("/amazon/listing-health/suggest")
+def listing_health_suggest(request: Request, marketplace: str = Form(...), sku: str = Form(...), db: Session = Depends(get_db),
+                           user: User = Depends(require("reports.listing_health.view"))):
+    """Listing Health → Suggest with Claude, for one listing: the suggestion (or why not) as the
+    piece of the page that shows it."""
+    from app.services import listing_ai
+    if marketplace not in pnl.ACCOUNTS:
+        raise HTTPException(status_code=404)
+    try:
+        row = listing_ai.suggest(db, marketplace, sku.strip()[:200], user.name or user.email, local_today())
+        db.commit()
+        context = {"row": row, "s": listing_ai.parsed(row), "error": None}
+    except listing_ai.Unavailable as exc:
+        db.rollback()
+        context = {"row": None, "s": None, "error": str(exc)}
+    return templates.TemplateResponse(request, "_listing_suggestion.html", context)
+
+
+def listing_health_tab(request: Request, db: Session, context: dict):
+    """Amazon reports → Listing Health: is each listing buyable, Amazon's issues, content and how it
+    sells (app/services/listing_health.py), for one account."""
+    from app.services import listing_ai, listing_health
+    marketplace = request.query_params.get("marketplace")
+    marketplace = marketplace if marketplace in pnl.ACCOUNTS else "UK"
+    data = listing_health.page_data(db, marketplace, local_today())
+    suggestions = listing_ai.latest(db, marketplace, [x.row.seller_sku for x in data.get("listings") or []])
+    context.update({"lh": data, "accounts": pnl.ACCOUNTS,
+                    "lh_suggestions": {sku: (row, listing_ai.parsed(row)) for sku, row in suggestions.items()},
+                    "lh_ai": {"ready": listing_ai.configured(), "spent": listing_ai.spent_this_month(db), "cap": listing_ai.budget()},
+                    "v": {"marketplace": marketplace}, "lh_good": listing_health.GOOD_SCORE, "lh_days": listing_health.SALES_DAYS,
+                    "lh_symbol": pnl.SYMBOLS.get(pnl.ACCOUNT_CURRENCY.get(marketplace, "GBP"), "£")})
+    return templates.TemplateResponse(request, "reports_amazon.html", context)
+
+
+def ranking_tab(request: Request, db: Session, context: dict):
+    """Amazon reports → Ranking: each product's Best Sellers Rank, its history and hints on why it
+    moved (app/services/ranking.py), for one account (UK or FR)."""
+    from app.services import ranking
+    marketplace = request.query_params.get("marketplace")
+    marketplace = marketplace if marketplace in pnl.ACCOUNTS else "UK"
+    symbol = pnl.SYMBOLS.get(pnl.ACCOUNT_CURRENCY.get(marketplace, "GBP"), "£")
+    context.update({"ranks": ranking.page_data(db, marketplace, local_today(), symbol), "accounts": pnl.ACCOUNTS,
+                    "v": {"marketplace": marketplace}, "rank_history": ranking.HISTORY, "rank_top": ranking.TOP,
+                    "rank_hint_days": ranking.HINT_DAYS})
+    return templates.TemplateResponse(request, "reports_amazon.html", context)
+
+
+def search_brand_tab(request: Request, db: Session, context: dict):
+    """Amazon reports → Search & Brand: Homiely's share of each step of Amazon search (Brand
+    Analytics), what shoppers typed that showed the ads, and what to do (app/services/search_brand.py)."""
+    from app.services import search_brand
+    q = request.query_params
+    marketplace = q.get("marketplace") if q.get("marketplace") in pnl.ACCOUNTS else "UK"
+    weeks = int(q.get("weeks")) if q.get("weeks") in ("1", "4", "13") else 4
+    asin = (q.get("asin") or "").strip().upper()[:20] or None
+    find = (q.get("q") or "").strip()[:100]
+    data = search_brand.page_data(db, marketplace, weeks, asin, find)
+    context.update({"search": data, "accounts": pnl.ACCOUNTS, "search_periods": search_brand.PERIODS,
+                    "v": {"marketplace": marketplace, "weeks": weeks, "asin": asin or "", "q": find},
+                    "search_symbol": pnl.SYMBOLS.get(data.get("currency") or pnl.ACCOUNT_CURRENCY.get(marketplace, "GBP"), "£"),
+                    "thresholds": {"low": search_brand.LOW_IMPRESSION_SHARE, "leak": int(search_brand.LEAK_RATIO * 100),
+                                   "strong": search_brand.STRONG_PURCHASE_SHARE}})
+    return templates.TemplateResponse(request, "reports_amazon.html", context)
+
+
+@router.get("/amazon/profit-loss/charts.json", dependencies=PL)
 def pnl_charts(request: Request, db: Session = Depends(get_db)):
     """The charts, both VAT modes, loaded after the page (from the same cached reports)."""
     from fastapi.responses import JSONResponse
@@ -294,7 +505,7 @@ def pnl_charts(request: Request, db: Session = Depends(get_db)):
     return JSONResponse({m: chart_data(both[m]) for m in ("incl", "excl")} | {"symbol": filters.symbol})
 
 
-@router.post("/amazon/profit-loss/cost")
+@router.post("/amazon/profit-loss/cost", dependencies=PL)
 def pnl_cost(request: Request, variant_id: int = Form(...), start: str = Form(""), vat: str = Form("incl"), entry: str = Form(""),
              value: str = Form(""), db: Session = Depends(get_db), user: User = Depends(require("product_costs.edit"))):
     """The cost pop-up: a product's cost from the report's first day (Reports → Product costs),
@@ -336,7 +547,7 @@ def storage_months(db: Session, start: date, end: date) -> list[tuple[date, Stor
     return [(m, saved.get(m)) for m in months]
 
 
-@router.post("/storage-costs")
+@router.post("/storage-costs", dependencies=PL)
 async def save_storage_costs(request: Request, db: Session = Depends(get_db), user: User = Depends(require("storage_costs.edit"))):
     """Storage costs entered by hand, one GBP amount per month (blank or 0 removes it)."""
     form = await request.form()
@@ -377,7 +588,7 @@ async def save_storage_costs(request: Request, db: Session = Depends(get_db), us
     return RedirectResponse(back if back.startswith("/reports/") else "/reports/amazon/profit-loss", status_code=303)
 
 
-@router.get("/amazon/profit-loss/sku/{key}")
+@router.get("/amazon/profit-loss/sku/{key}", dependencies=PL)
 def sku_detail(key: str, request: Request, db: Session = Depends(get_db)):
     filters, values, errors = read_filters(request)
     report = pnl.build(db, filters)
@@ -412,7 +623,7 @@ def export_rows(report: pnl.Report) -> list[list]:
     return rows
 
 
-@router.get("/amazon/profit-loss/export.{kind}")
+@router.get("/amazon/profit-loss/export.{kind}", dependencies=PL)
 def export(kind: str, request: Request, db: Session = Depends(get_db)):
     if kind not in ("csv", "xlsx"):
         raise HTTPException(status_code=404)
@@ -459,7 +670,7 @@ def export(kind: str, request: Request, db: Session = Depends(get_db)):
 # ---------------------------------------------------------------- product costs
 
 
-@router.get("/product-costs")
+@router.get("/product-costs", dependencies=PL)
 def costs_page(request: Request, q: str = "", db: Session = Depends(get_db)):
     variants = list(db.scalars(select(ProductVariant).where(ProductVariant.status != "archived").order_by(ProductVariant.master_sku)))
     if q:
@@ -475,7 +686,7 @@ def costs_page(request: Request, q: str = "", db: Session = Depends(get_db)):
     })
 
 
-@router.post("/product-costs")
+@router.post("/product-costs", dependencies=PL)
 def save_cost(request: Request, variant_id: int = Form(...), unit_cost: str = Form(""), effective_from: str = Form(""),
               notes: str = Form(""), db: Session = Depends(get_db), user: User = Depends(require("product_costs.edit"))):
     variant = db.get(ProductVariant, variant_id)
@@ -493,7 +704,7 @@ def save_cost(request: Request, variant_id: int = Form(...), unit_cost: str = Fo
     return RedirectResponse(f"/reports/product-costs#cost-{variant.id}", status_code=303)
 
 
-@router.post("/product-costs/bulk")
+@router.post("/product-costs/bulk", dependencies=PL)
 async def bulk_costs(request: Request, db: Session = Depends(get_db), user: User = Depends(require("product_costs.edit"))):
     """One effective date for every cost typed in the table (blank boxes are left alone)."""
     form = await request.form()
@@ -521,13 +732,13 @@ async def bulk_costs(request: Request, db: Session = Depends(get_db), user: User
     return RedirectResponse("/reports/product-costs", status_code=303)
 
 
-@router.get("/product-costs/export.csv")
+@router.get("/product-costs/export.csv", dependencies=PL)
 def export_costs(db: Session = Depends(get_db)):
     return Response(product_costs.export_csv(db), media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="Product costs {date.today().isoformat()}.csv"'})
 
 
-@router.post("/product-costs/import")
+@router.post("/product-costs/import", dependencies=PL)
 def import_costs(request: Request, document: UploadFile = File(...), db: Session = Depends(get_db),
                  user: User = Depends(require("product_costs.edit"))):
     try:
@@ -913,8 +1124,21 @@ async def ebay_read_ads(request: Request, db: Session = Depends(get_db), user: U
 
 
 # Last: "/{channel}" would otherwise catch /reports/product-costs.
-@router.get("/{channel}")
+@router.get("/{channel}", dependencies=PL)
 def channel_reports(channel: str, request: Request):
     if channel not in CHANNELS:
         raise HTTPException(status_code=404)
     return templates.TemplateResponse(request, "reports_coming_soon.html", {"title": CHANNELS[channel], "channel": channel})
+
+
+def _amazon_tab_page(tab: str):
+    def page(request: Request, db: Session = Depends(get_db)):
+        return amazon_tab(tab, request, db)
+    page.__name__ = f"amazon_{tab.replace('-', '_')}"
+    return page
+
+
+# One route per Amazon report tab, each needing its own permission (Access Management → Roles & permissions).
+for _tab, _permission in AMAZON_REPORT_PERMISSIONS.items():
+    router.add_api_route(f"/amazon/{_tab}", _amazon_tab_page(_tab), methods=["GET"], dependencies=[Depends(require(_permission))])
+assert set(AMAZON_REPORT_PERMISSIONS) == set(AMAZON_TABS)

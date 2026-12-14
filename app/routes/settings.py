@@ -32,6 +32,10 @@ def settings_page(request: Request, db: Session = Depends(get_db), user: User = 
         from app.support.connector.routes import connector_context
 
         extra |= connector_context(db)
+    if can(user, "expenses.connector"):  # Expenses connector: its approvals, with Revoke (app/expenses/connector)
+        from app.expenses.connector.routes import connector_context as expense_connector_context
+
+        extra |= expense_connector_context(db)
     return templates.TemplateResponse(
         request,
         "settings.html",

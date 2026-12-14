@@ -1,0 +1,67 @@
+{% extends "expenses/_layout.html" %}
+{% from "_dates.html" import date_input %}
+{% block title %}{{ kind.title }} · Expenses · Homiely Insights{% endblock %}
+{% set field = "mt-1 w-full rounded-lg border border-slate-300 px-3 h-10 text-base sm:text-sm bg-white" %}
+{% block expenses %}
+<form method="get" class="flex flex-wrap items-end gap-2 mb-4" data-expense-filters>
+  <label class="block"><span class="text-xs text-slate-600">Search</span>
+    <input name="q" value="{{ q }}" maxlength="100" class="{{ field }} w-56"></label>
+  {% if kind.has_department %}
+  <label class="block"><span class="text-xs text-slate-600">Department</span>
+    <select name="department" class="{{ field }}">
+      <option value="">All</option>
+      {% for d in departments %}<option value="{{ d.id }}" {{ 'selected' if department == d.id }}>{{ d.name }}</option>{% endfor %}
+    </select></label>
+  {% endif %}
+  {% if kind.key == 'purchases' %}
+  <label class="block w-40"><span class="text-xs text-slate-600">From</span>{{ date_input('date_from', date_from, field) }}</label>
+  <label class="block w-40"><span class="text-xs text-slate-600">To</span>{{ date_input('date_to', date_to, field) }}</label>
+  {% endif %}
+  <label class="block"><span class="text-xs text-slate-600">Show</span>
+    <select name="show" class="{{ field }}">
+      <option value="active">Current</option>
+      <option value="archived" {{ 'selected' if show == 'archived' }}>Archived</option>
+    </select></label>
+  <button class="rounded-lg border border-slate-300 bg-white px-4 h-10 text-sm hover:bg-slate-50">Show</button>
+  {% if can_edit %}
+  <a href="/expenses/{{ kind.key }}/new" class="ml-auto rounded-lg bg-emerald-600 text-white font-medium px-4 h-10 inline-flex items-center text-sm hover:bg-emerald-700" data-expense-new>Add {{ kind.one }}</a>
+  {% endif %}
+</form>
+{% if error %}<p class="mb-3 rounded-lg bg-red-50 border border-red-200 text-red-800 px-3 py-2 text-sm" role="alert">{{ error }}</p>{% endif %}
+
+{% set cols = kind.fields | selectattr('listed') | list %}
+<div class="rounded-xl bg-white border border-slate-200 overflow-x-auto">
+  <table class="w-full text-sm" data-expense-table>
+    <thead class="bg-slate-50 text-left text-xs text-slate-500">
+      <tr>
+        {% for f in cols %}<th class="px-3 py-2 font-medium whitespace-nowrap {{ 'text-right' if f.type == 'money' }}">{{ f.label }}</th>{% endfor %}
+        {% for label, _ in kind.columns %}<th class="px-3 py-2 font-medium whitespace-nowrap">{{ label }}</th>{% endfor %}
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-slate-100">
+      {% for item in items %}
+      <tr class="hover:bg-slate-50" data-expense-row="{{ item.id }}">
+        {% for f in cols %}
+        <td class="px-3 py-2 {{ 'text-right tabular-nums whitespace-nowrap' if f.type == 'money' }} {{ 'whitespace-nowrap' if f.type == 'date' }}">
+          {% if loop.first %}<a href="/expenses/{{ kind.key }}/{{ item.id }}" class="font-medium text-emerald-700 hover:underline">{{ field_text(kind, f, item) or '—' }}</a>
+          {% else %}{{ field_text(kind, f, item) }}{% endif %}
+        </td>
+        {% endfor %}
+        {% for label, value in kind.columns %}
+        {% set text = value(item, today) %}
+        <td class="px-3 py-2 whitespace-nowrap tabular-nums {{ 'text-amber-700 font-medium' if 'in ' in text and 'days' in text }}">{{ text }}</td>
+        {% endfor %}
+      </tr>
+      {% else %}
+      <tr><td colspan="{{ cols|length + kind.columns|length }}" class="px-3 py-6 text-center text-slate-500">Nothing here yet.</td></tr>
+      {% endfor %}
+    </tbody>
+    {% if totals_text(totals) %}
+    <tfoot class="border-t border-slate-200 bg-slate-50">
+      <tr><td colspan="{{ cols|length + kind.columns|length }}" class="px-3 py-2 text-sm" data-expense-total>
+        {{ items|length }} purchase{{ '' if items|length == 1 else 's' }}: <span class="font-medium tabular-nums">{{ totals_text(totals) }}</span></td></tr>
+    </tfoot>
+    {% endif %}
+  </table>
+</div>
+{% endblock %}

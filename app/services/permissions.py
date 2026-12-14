@@ -70,7 +70,16 @@ CATALOGUE: tuple[Permission, ...] = (
     _p("shipments.freight_paid_any_date", "Shipments", "S",
        "Set a freight paid date before the shipment was created (any past date, e.g. shipments entered late); logged as an override"),
     _p("returns.view", "Returns", "AS", "See Returns", changes=False),
-    _p("reports.pl.view", "Reports", "AS", "See Reports: Amazon Profit & Loss and Product costs, and export them", changes=False),
+    _p("reports.pl.view", "Reports", "AS", "See Reports → Amazon reports → Profit & Loss and Product costs, and export them",
+       changes=False),
+    _p("reports.sales_traffic.view", "Reports", "AS", "See Reports → Amazon reports → Sales & Traffic", changes=False),
+    _p("reports.inventory_health.view", "Reports", "MAS", "See Reports → Amazon reports → Inventory Health", changes=False),
+    _p("reports.lost_damaged.view", "Reports", "AS", "See Reports → Amazon reports → Lost & Damaged", changes=False),
+    _p("reports.advertising.view", "Reports", "AS", "See Reports → Amazon reports → Advertising", changes=False),
+    _p("reports.search_brand.view", "Reports", "AS", "See Reports → Amazon reports → Search & Brand", changes=False),
+    _p("reports.ranking.view", "Reports", "AS", "See Reports → Amazon reports → Ranking (Best Sellers Rank)", changes=False),
+    _p("reports.returns_quality.view", "Reports", "AS", "See Reports → Amazon reports → Returns & Quality", changes=False),
+    _p("reports.listing_health.view", "Reports", "AS", "See Reports → Amazon reports → Listing Health", changes=False),
     _p("reports.ebay.view", "Reports", "AS", "See Reports: eBay reports (the monthly report and its settings), and export them", changes=False),
     _p("reports.ebay.settings", "Reports", "S", "Change eBay report settings: postage rates and the eBay fee %"),
     _p("reports.ebay.costs", "Reports", "S", "eBay monthly report: choose or type product costs, change postage (and copy "
@@ -100,12 +109,30 @@ CATALOGUE: tuple[Permission, ...] = (
     _p("payroll.manage", "HR", "HS", "Create pay runs, edit payslips, adjustments, payslip PDFs and emails, exports"),
     _p("payroll.approve", "HR", "HS", "Approve and lock pay runs and adjustments"),
     _p("hr.delete", "HR", "S", "Permanently delete a leaver after the payroll retention period"),
+    _p("hr.departments.edit", "HR", "S", "HR Management → Departments: add, rename and switch off departments"),
+    _p("hr.accountants.view", "HR", "S", "HR Management → Accountants: see the accountants", changes=False),
+    _p("hr.accountants.edit", "HR", "S", "HR Management → Accountants: add, edit, archive and restore accountants"),
     _p("support.view", "Support", "MAS", "See Support: each channel's customer support and Carrier claims", changes=False),
     _p("support.claims", "Support", "MAS", "Add and edit carrier claims, change their status and add notes"),
     _p("support.review", "Support", "MAS", "Review the assistant's suggestions (mark done or reject) and check eBay now"),
     _p("support.send", "Support", "S", "Approve and send the assistant's replies to buyers on eBay (Level 1 case types)"),
     _p("support.autonomy", "Support", "S", "Set each case type's autonomy level (Settings → Support autonomy)"),
-    _p("support.connector", "Support", "S", "Allow Claude's Carrier claims connector, and revoke it (Settings → Claude connector)"),
+    _p("support.connector", "Support", "S", "Allow Claude's Carrier claims connector, and revoke it (Settings → Claude connectors → Carrier claims)"),
+    _p("expenses.view", "Expenses", "S", "See Reports → Expenses and its Overview (each tab needs its own permission too)",
+       changes=False),
+    _p("expenses.subscriptions.view", "Expenses", "S", "Expenses → Subscriptions & memberships: see them", changes=False),
+    _p("expenses.subscriptions.edit", "Expenses", "S", "Expenses → Subscriptions & memberships: add, edit, archive and restore"),
+    _p("expenses.purchases.view", "Expenses", "S", "Expenses → Purchases (and their receipts): see them", changes=False),
+    _p("expenses.purchases.edit", "Expenses", "S", "Expenses → Purchases (and their receipts): add, edit, archive and restore"),
+    _p("expenses.contractors.view", "Expenses", "S", "Expenses → Contractors (and their payments and invoices): see them", changes=False),
+    _p("expenses.contractors.edit", "Expenses", "S", "Expenses → Contractors (and their payments and invoices): add, edit, archive and restore"),
+    _p("expenses.loans.view", "Expenses", "S", "Expenses → Loans (repayments and internal notes): see them", changes=False),
+    _p("expenses.loans.edit", "Expenses", "S", "Expenses → Loans (repayments and internal notes): add, edit, archive and restore"),
+    _p("expenses.cards.view", "Expenses", "S", "Expenses → Credit cards (last 4 digits only): see them", changes=False),
+    _p("expenses.cards.edit", "Expenses", "S", "Expenses → Credit cards (last 4 digits only): add, edit, archive and restore"),
+    _p("expenses.export", "Expenses", "S", "Expenses → Export: download expenses as CSV or PDF (only the tabs they may see)"),
+    _p("expenses.connector", "Expenses", "S", "Allow Claude's Expenses connector, and revoke it (Settings → Claude connectors → Expenses)"),
+    _p("expenses.email", "Expenses", "S", "Expenses → Export: email expenses to an accountant (internal notes are never sent)"),
     _p("access.view", "Users & access", "RHMAS", "See Access Management → Roles & permissions", changes=False),
     _p("access.edit_roles", "Users & access", "S", "Change which permissions each role has (Roles & permissions), and reset them"),
     _p("users.manage", "Users & access", "AS", "Invite, rename, change the role of, disable and delete users (not super admins)"),
@@ -117,8 +144,15 @@ CATALOGUE: tuple[Permission, ...] = (
 )
 
 AREAS = ("Overview", "Stock", "Products", "Orders", "Shipments", "Returns", "Reports", "Suppliers & Tags",
-         "Templates", "HR", "Support", "Users & access", "Settings & backups")
+         "Templates", "HR", "Support", "Expenses", "Users & access", "Settings & backups")
 PERMISSIONS: dict[str, Permission] = {p.name: p for p in CATALOGUE}
+# Each Amazon report tab (Reports → Amazon reports) and the permission that opens it, in tab order.
+AMAZON_REPORT_PERMISSIONS = {
+    "profit-loss": "reports.pl.view", "sales-traffic": "reports.sales_traffic.view",
+    "inventory-health": "reports.inventory_health.view", "lost-damaged": "reports.lost_damaged.view",
+    "advertising": "reports.advertising.view", "search-brand": "reports.search_brand.view", "ranking": "reports.ranking.view",
+    "returns-quality": "reports.returns_quality.view", "listing-health": "reports.listing_health.view",
+}
 assert len(PERMISSIONS) == len(CATALOGUE) and all(p.area in AREAS for p in CATALOGUE)
 
 
@@ -197,8 +231,8 @@ ROLE_SUMMARY = {
     "read_only": "Sees Overview, Stock, Orders, Shipments and Suppliers. Can't change anything.",
     "hr": "HR Management only: employees, documents, payroll and approval, letters, revealing sensitive values.",
     "inventory_manager": "Runs orders and shipments (not price changes after submission, cancelling or deleting), "
-                         "adds and edits suppliers and tags.",
-    "admin": "Everything an inventory manager does, plus Returns, Master products, Reports (read-only, can save reports), "
+                         "adds and edits suppliers and tags, and sees the Amazon Inventory Health report.",
+    "admin": "Everything an inventory manager does, plus Returns, Master products, every report (read-only, can save reports), "
              "price changes and cancelling, "
              "HR Management read-only (masked), Templates (view) and managing users other than super admins.",
     "super_admin": "Everything, including Settings, backups, deleting, and managing super admins.",

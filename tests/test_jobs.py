@@ -1,10 +1,10 @@
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
 from sqlalchemy import select
 
-from app.models import DailySales, InventorySnapshot, Product, Sku
+from app.models import DailySales, InventorySnapshot, Product, Sku, SyncRun
 from app.services import amazon
 from app.services.skus import listed_skus
 from worker import jobs
@@ -155,6 +155,8 @@ def test_sync_sales_replaces_the_last_three_days(db, monkeypatch):
     monkeypatch.setattr(amazon, "fetch_report", fetch_report)
     monkeypatch.setattr(amazon, "parse_orders", lambda text, marketplace, tz: sales)
 
+    # A sales sync already succeeded today, so this one re-reads only 3 days.
+    db.add(SyncRun(job="sync_sales", started_at=datetime(2026, 10, 5, 0, 0, tzinfo=UTC), status="success"))
     sku = Sku(seller_sku="BPB-2P-O")
     db.add(sku)
     db.flush()
@@ -185,6 +187,27 @@ def test_sync_sales_replaces_the_last_three_days(db, monkeypatch):
     }
     assert (by_day[("BPB-2P-O", date(2026, 10, 3))].units, by_day[("BPB-2P-O", date(2026, 10, 3))].orders) == (2, 2)
     assert by_day[("NEW-SKU", date(2026, 10, 4))].currency == "GBP"  # filled in when blank
+
+
+def test_the_first_sales_sync_of_the_day_rereads_29_days(db, monkeypatch):
+    """So an order cancelled more than 3 days after it was placed drops out too (as on Seller
+    Central's Sales dashboard); the later syncs that day re-read 3 days."""
+    today = date(2026, 10, 5)
+    monkeypatch.setattr(jobs, "_local_today", lambda: today)
+    ranges = []
+    monkeypatch.setattr(jobs, "_sync_sales_range", lambda m, a, b: ranges.append((a, b)) or 1)
+    # Yesterday's sync and today's failed one don't count.
+    db.add_all([SyncRun(job="sync_sales", started_at=datetime(2026, 10, 4, 21, 0, tzinfo=UTC), status="success"),
+                SyncRun(job="sync_sales", started_at=datetime(2026, 10, 5, 3, 0, tzinfo=UTC), status="failed")])
+    db.commit()
+    jobs._sync_sales()
+    assert ranges == [(today - timedelta(days=29), today + timedelta(days=1))]
+    assert (ranges[0][1] - ranges[0][0]).days <= 30  # within the orders report's limit
+    db.add(SyncRun(job="sync_sales", started_at=datetime(2026, 10, 5, 6, 0, tzinfo=UTC), status="success"))
+    db.commit()
+    ranges.clear()
+    jobs._sync_sales()
+    assert ranges == [(today - timedelta(days=3), today + timedelta(days=1))]
 
 
 def test_backfill_goes_back_newest_first_in_30_day_chunks_with_pauses(db, monkeypatch):

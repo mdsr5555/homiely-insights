@@ -1,0 +1,195 @@
+{# Amazon reports → Listing Health (included by reports_amazon.html): is each listing buyable, Amazon's
+   issues, content completeness and how it sells (app/services/listing_health.py). #}
+{% from "_macros.html" import info %}
+{% set h = lh %}{% set k = h.kpis %}
+{% set input = "block w-full min-w-0 h-10 rounded-lg border border-slate-300 bg-white px-3 text-base sm:text-sm" %}
+{% macro pct(value) -%}{%- if value is none -%}–{%- else -%}{{ value }}%{%- endif -%}{%- endmacro %}
+{% macro state_badge(item) -%}
+{%- set s = item.state -%}
+<span class="inline-block text-[11px] font-medium rounded px-1.5 py-0.5 whitespace-nowrap {{ {'not_buyable': 'bg-red-100 text-red-800', 'errors': 'bg-red-50 text-red-700', 'warnings': 'bg-amber-50 text-amber-800', 'ok': 'bg-emerald-50 text-emerald-800'}[s] }}">{{ {'not_buyable': ('Not on Amazon' if not item.row.found else "Can't be bought"), 'errors': 'Errors', 'warnings': 'Warnings', 'ok': 'Healthy'}[s] }}</span>
+{%- endmacro %}
+{% macro score_badge(score) -%}
+{%- if score is none -%}–{%- else -%}<span class="inline-flex items-center gap-1.5"><span class="w-12 h-1.5 rounded bg-slate-200 overflow-hidden inline-block"><span class="block h-full {{ 'bg-emerald-500' if score >= lh_good else 'bg-amber-500' if score >= 50 else 'bg-red-500' }}" style="width: {{ score }}%"></span></span><span class="{{ 'text-red-700' if score < 50 else 'text-amber-700' if score < lh_good else '' }}">{{ score }}</span></span>{%- endif -%}
+{%- endmacro %}
+
+<form method="get" class="rounded-xl bg-white border border-slate-200 p-3 flex flex-wrap items-end gap-x-3 gap-y-2 mb-2 text-sm" data-lh-filters>
+  <label class="block w-[calc(50%-0.25rem)] sm:w-44"><span class="block text-xs font-medium text-slate-600 mb-1">Account</span>
+    <select name="marketplace" class="{{ input }}" onchange="this.form.submit()">{% for value, text in accounts.items() %}<option value="{{ value }}" {{ 'selected' if value == v.marketplace }}>{{ text }}</option>{% endfor %}</select></label>
+  <p class="text-xs text-slate-500 sm:ml-auto" data-lh-read>
+    {% if h.latest %}Listings as of {{ h.latest|ukdate }}{% endif %}{% if h.run %} · last read {{ (h.run.finished_at or h.run.started_at)|localtime }}{% if h.run.status == 'failed' %} · <span class="text-red-700" data-lh-error>{{ h.run.error|truncate(220) }}</span>{% endif %}{% endif %} · read daily at 06:20.
+    {% if can(me, 'settings.manage') %}<a href="/accounts/amazon" class="underline text-emerald-800">Sync now in Connected accounts</a>{% endif %}</p>
+</form>
+
+{% if not h.latest %}
+<section class="rounded-xl bg-white border border-slate-200 p-6 text-sm text-slate-600" data-lh-empty>
+  <p class="font-medium text-slate-800">No listings checked yet for {{ accounts[v.marketplace] }}.</p>
+  <p class="mt-1">Each active Amazon listing (and anything sold in the last 90 days) is read from Amazon's Listings API daily at 06:20, or press Sync now for "Amazon listing health" in Connected accounts → Amazon. It needs the seller ID, taken from the Amazon Ads connection.</p>
+</section>
+{% else %}
+<p class="text-xs text-slate-500 mb-3">{{ accounts[v.marketplace] }} · Amazon's own status and messages for each listing, a content score from what the listing has, and its selling figures over the last {{ lh_days }} days{% if not h.traffic %} · <span class="text-amber-700" data-lh-no-traffic>sessions, conversion and Buy Box appear once Sales &amp; Traffic has been read</span>{% endif %}</p>
+
+<section class="grid grid-cols-2 sm:grid-cols-4 2xl:grid-cols-[repeat(8,minmax(0,1fr))] gap-1.5 sm:gap-2 mb-4" data-lh-kpis>
+  {% for text, value, help, tone, filter in [
+      ('Listings checked', k.listings|num, 'SKUs read from Amazon: every active Amazon listing here, and anything sold here in the last 90 days.', '', 'all'),
+      ('Buyable', k.buyable|num ~ (' (' ~ (k.buyable * 100 // k.listings) ~ '%)' if k.listings else ''), 'Listings Amazon marks BUYABLE: customers can add them to the basket now.', 'text-emerald-700' if k.buyable == k.listings else '', 'all'),
+      ("Can't be bought", k.not_buyable|num, 'Listings that are not buyable (suppressed, out of stock with no offer, or missing on Amazon). Every day like this is lost sales.', 'text-red-700' if k.not_buyable else '', 'not_buyable'),
+      ('With errors', k.errors|num, 'Listings where Amazon reports at least one error: these usually stop the listing showing or selling.', 'text-red-700' if k.errors else '', 'errors'),
+      ('With warnings', k.warnings|num, 'Listings where Amazon reports warnings: they still sell, but Amazon wants something fixed (often missing attributes that help search filters).', 'text-amber-700' if k.warnings else '', 'warnings'),
+      ('Buy Box lost', k.buy_box_lost|num, 'Listings with the Buy Box on under 90% of page views (20+ views) in the last ' ~ lh_days ~ ' days: another seller, or Amazon, takes the sale.', 'text-red-700' if k.buy_box_lost else '', 'buybox'),
+      ('Content score', (k.score ~ '/100') if k.score is not none else '–', 'The average content score: title 40-200 characters Amazon accepts (25), 5 bullet points (25), 7+ images (25), description 200+ characters (10), search terms 100-249 bytes (15). ' ~ lh_good ~ '+ is good.', 'text-emerald-700' if k.score and k.score >= lh_good else 'text-amber-700' if k.score else '', 'all'),
+      ('Content gaps', k.content_gaps|num, 'Listings scoring under ' ~ lh_good ~ ': missing bullet points, images, description or search terms. Better content lifts conversion and search.', 'text-amber-700' if k.content_gaps else '', 'content')] %}
+  <div class="rounded-xl bg-white border border-slate-200 px-2 sm:px-3 py-2 min-w-0" data-lh-kpi="{{ text }}">
+    <p class="flex items-center justify-between gap-1 text-xs text-slate-500 whitespace-nowrap">{{ text }}{% call info("About " ~ text, "right" if loop.index % 2 == 0 else "left") %}{{ help }}{% endcall %}</p>
+    <p class="text-base sm:text-lg font-semibold tabular-nums leading-tight mt-0.5 truncate {{ tone }}">{% if filter != 'all' and value != '0' %}<button type="button" class="hover:underline" title="Show these listings" data-lh-pick="{{ filter }}">{{ value }}</button>{% else %}{{ value }}{% endif %}</p>
+  </div>
+  {% endfor %}
+</section>
+{% if k.newly_unbuyable %}<p class="rounded-lg bg-red-50 border border-red-200 text-red-800 text-sm px-3 py-2 mb-4" data-lh-newly>{{ k.newly_unbuyable }} listing{{ 's' if k.newly_unbuyable > 1 }} could be bought a week ago but can't now.</p>{% endif %}
+
+<section class="rounded-xl bg-white border border-slate-200 mb-4" data-lh-fixes>
+  <h2 class="px-4 pt-3 pb-2 text-sm font-semibold flex items-center gap-1">Fix first <span class="text-slate-500 font-normal">({{ h.fixes|length }})</span>{% call info("About fix first", "left") %}What to improve, most urgent first: listings that can't be bought, Amazon errors, Buy Box lost, low conversion (under half the account's {{ pct(h.account_conversion) }} on 30+ sessions), warnings, then content gaps. Within each, the best sellers first. Each says why (Amazon's message, the stock at Amazon, the offer) and what to do; Seller Central ↗ opens the SKU in Manage All Inventory.{% endcall %}</h2>
+  {% if h.fixes %}
+  <div class="hidden sm:grid grid-cols-[9rem_16rem_minmax(0,1fr)_minmax(0,1fr)_5rem] gap-x-3 px-4 pb-1 text-[11px] font-medium text-slate-500 border-b border-slate-100"><span>Problem</span><span>Listing</span><span>Why</span><span>What to do</span><span class="text-right">Sold ({{ lh_days }} d)</span></div>
+  <ul class="divide-y divide-slate-100 max-h-[24rem] overflow-y-auto text-sm">
+    {% for prio, label, item, why, todo in h.fixes %}
+    <li class="px-4 py-2 grid sm:grid-cols-[9rem_16rem_minmax(0,1fr)_minmax(0,1fr)_5rem] gap-x-3 gap-y-0.5 items-start" data-fix="{{ prio }}">
+      <span><span class="text-xs font-medium rounded px-1.5 py-0.5 {{ 'bg-red-100 text-red-800' if prio <= 2 else 'bg-amber-50 text-amber-800' }}">{{ label }}</span></span>
+      <span class="min-w-0"><span class="font-mono text-xs">{% if item.sku_id %}<a href="/skus/{{ item.sku_id }}" class="underline decoration-slate-300">{{ item.row.seller_sku }}</a>{% else %}{{ item.row.seller_sku }}{% endif %}</span>
+        <span class="block text-xs text-slate-500 truncate" title="{{ item.name }}">{{ item.name }}</span></span>
+      <span class="text-xs text-slate-700"><span class="sm:hidden font-medium">Why: </span>{{ why }}</span>
+      <span class="text-xs text-emerald-900" data-fix-todo><span class="font-medium">Do:</span> {{ todo }}
+        <a href="{{ h.seller_central }}/myinventory/inventory?searchField=all&amp;searchTerm={{ item.row.seller_sku|urlencode }}" target="_blank" rel="noopener" class="whitespace-nowrap underline text-emerald-800">Seller Central ↗</a></span>
+      <span class="text-xs text-slate-500 sm:text-right tabular-nums">{{ item.units_sold|num }} sold</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="px-4 pb-3 text-xs text-slate-500">Nothing to fix: every listing is buyable, error-free and complete.</p>{% endif %}
+</section>
+
+<section data-lh-table>
+  <div class="flex flex-wrap items-center gap-2 mb-2">
+    <h2 class="text-sm font-semibold flex items-center gap-1">Every listing{% call info("About the listings", "left") %}Each SKU with Amazon's status, its content score and its selling figures over {{ lh_days }} days (sessions, conversion and Buy Box are the ASIN's, shared by its SKUs; units are the SKU's own). ▸ shows Amazon's messages and the content checks.{% endcall %}</h2>
+    <div class="flex flex-wrap gap-1 text-xs" data-lh-chips>
+      {% for key, text in [('all', 'All'), ('problems', 'Problems'), ('not_buyable', "Can't be bought"), ('errors', 'Errors'), ('warnings', 'Warnings'), ('buybox', 'Buy Box lost'), ('content', 'Content gaps')] %}
+      <button type="button" class="rounded-full border px-2.5 py-1 {{ 'bg-emerald-600 text-white border-emerald-600' if key == 'all' else 'bg-white border-slate-300 hover:border-emerald-400' }}" data-lh-chip="{{ key }}">{{ text }}</button>{% endfor %}
+    </div>
+    <input type="search" placeholder="Search SKU, ASIN or title…" aria-label="Search listings" data-lh-search class="ml-auto w-full sm:w-64 rounded-lg border border-slate-300 px-3 h-10 text-base sm:text-sm">
+  </div>
+  <div class="rounded-xl bg-white border border-slate-200 overflow-auto max-h-[80dvh]">
+    <table class="w-full text-sm tabular-nums min-w-[90rem]" data-lh-rows>
+      <thead class="text-xs text-slate-600"><tr class="[&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-slate-50 [&>th]:border-b [&>th]:border-slate-200 [&>th]:px-2 [&>th]:py-2 [&>th]:font-medium [&>th]:text-right [&>th]:whitespace-nowrap">
+        <th class="!text-left min-w-[20rem]">Listing</th><th class="!text-left">Status</th><th class="!text-left min-w-[16rem]">Amazon says</th><th class="!text-left min-w-[18rem]">What to do</th><th class="!text-left">Content</th><th>Images</th><th>Bullets</th><th>Price</th><th>Sessions</th><th>Conversion</th><th>Buy Box</th><th>Units sold</th></tr></thead>
+      {% for item in h.listings %}{% set r = item.row %}
+      {% set tags = [item.state] + (['problems'] if item.state != 'ok' or (item.score is not none and item.score < lh_good) or (item.buy_box is not none and item.buy_box < 90 and item.page_views >= 20) else []) + (['buybox'] if item.buy_box is not none and item.buy_box < 90 and item.page_views >= 20 else []) + (['content'] if item.score is not none and item.score < lh_good else []) + (['errors'] if r.errors and r.found and item.state != 'errors' else []) + (['warnings'] if r.warnings and item.state != 'warnings' else []) %}
+      <tbody class="border-b border-slate-100" data-lh-listing data-tags="{{ tags|join(' ') }}" data-search="{{ r.seller_sku|lower }} {{ (r.asin or '')|lower }} {{ item.name|lower }} {{ item.family|lower }}">
+        <tr class="[&>td]:px-2 [&>td]:py-1.5 [&>td]:text-right [&>td]:align-top">
+          <td class="!text-left"><span class="flex items-start gap-2">
+            <button type="button" class="mt-0.5 w-5 text-slate-500 hover:text-emerald-800 shrink-0" aria-expanded="false" aria-label="Show the details" data-lh-toggle>▸</button>
+            {% if item.image %}<img src="{{ item.image }}" alt="" class="w-8 h-8 rounded object-cover shrink-0" loading="lazy">{% endif %}
+            <span class="min-w-0"><span class="block font-mono text-xs">{% if item.sku_id %}<a href="/skus/{{ item.sku_id }}" class="underline decoration-slate-300">{{ r.seller_sku }}</a>{% else %}{{ r.seller_sku }}{% endif %}{% if r.asin %} · <a href="https://www.amazon.{{ 'fr' if v.marketplace == 'FR' else 'co.uk' }}/dp/{{ r.asin }}" target="_blank" rel="noopener" class="text-slate-500 underline decoration-slate-300">{{ r.asin }}</a>{% endif %}</span>
+              <span class="block text-xs text-slate-500 truncate max-w-[22rem]" title="{{ item.name }}">{{ item.name }}</span></span></span></td>
+          <td class="!text-left">{{ state_badge(item) }}{% if item.was_buyable and not item.buyable %}<span class="block text-[11px] text-red-700">new this week</span>{% endif %}</td>
+          <td class="!text-left text-xs" data-lh-says>{% if item.issues %}{% set x = item.issues[0] %}<span class="font-medium {{ 'text-red-700' if x.severity == 'ERROR' else 'text-amber-700' if x.severity == 'WARNING' else 'text-slate-600' }}">{{ {'ERROR': 'Error', 'WARNING': 'Warning'}.get(x.severity, 'Note') }}:</span> <span class="line-clamp-3" title="{{ x.message }}">{{ x.message }}</span>
+            {% if item.issues|length > 1 %}<span class="block text-slate-500">+ {{ item.issues|length - 1 }} more ({% if r.errors %}{{ r.errors }} error{{ 's' if r.errors > 1 }}{% endif %}{% if r.errors and r.warnings %}, {% endif %}{% if r.warnings %}{{ r.warnings }} warning{{ 's' if r.warnings > 1 }}{% endif %} in all): ▸</span>{% endif %}
+            {% else %}<span class="text-slate-400">Nothing</span>{% endif %}</td>
+          <td class="!text-left text-xs" data-lh-todo>{% if item.advice %}{% set a = item.advice[0] %}<span class="font-medium">{{ a[1] }}:</span> <span class="line-clamp-3" title="{{ a[3] }}">{{ a[3] }}</span>{% if item.advice|length > 1 %}<span class="block text-slate-500">+ {{ item.advice|length - 1 }} more: ▸</span>{% endif %}
+            {% else %}<span class="text-emerald-700">Nothing: healthy</span>{% endif %}{% if r.seller_sku in lh_suggestions %}<span class="block text-emerald-800">✦ Claude's suggestion: ▸</span>{% endif %}</td>
+          <td class="!text-left">{{ score_badge(item.score) }}</td>
+          <td class="{{ 'text-amber-700' if r.found and r.images < 7 }}">{{ r.images if r.found else '–' }}</td>
+          <td class="{{ 'text-amber-700' if r.found and r.bullets < 5 }}">{{ r.bullets if r.found else '–' }}</td>
+          <td>{% if r.price is not none %}{{ lh_symbol }}{{ '{:,.2f}'.format(r.price) }}{% else %}–{% endif %}</td>
+          <td>{{ item.sessions|num if item.sessions else '–' }}</td>
+          <td class="{{ 'text-red-700' if h.account_conversion and item.conversion is not none and item.sessions >= 30 and item.conversion < h.account_conversion / 2 }}">{{ pct(item.conversion) }}</td>
+          <td class="{{ 'text-red-700 font-medium' if item.buy_box is not none and item.buy_box < 90 and item.page_views >= 20 }}">{{ pct(item.buy_box) }}</td>
+          <td>{{ item.units_sold|num }}</td>
+        </tr>
+        <tr hidden data-lh-detail><td colspan="12" class="px-4 pb-3 pt-1 bg-slate-50/60">
+          {% if item.advice %}<div class="text-xs mb-3"><p class="font-medium text-slate-700 mb-1">What to do</p><ol class="space-y-1 list-decimal ml-4">{% for prio, label, why, todo in item.advice %}
+            <li><span class="font-medium">{{ label }}</span>: {{ why }} <span class="text-emerald-900"><span class="font-medium">Do:</span> {{ todo }}</span></li>{% endfor %}</ol>
+            <a href="{{ h.seller_central }}/myinventory/inventory?searchField=all&amp;searchTerm={{ r.seller_sku|urlencode }}" target="_blank" rel="noopener" class="inline-block mt-1 underline text-emerald-800">Open {{ r.seller_sku }} in Seller Central ↗</a></div>{% endif %}
+          {% if r.found %}<div class="text-xs mb-3" data-lh-ai>
+            <div class="flex flex-wrap items-center gap-2 mb-1"><p class="font-medium text-slate-700">Suggest with Claude</p>
+              {% if lh_ai.ready %}<button type="button" class="rounded-lg border border-emerald-600 text-emerald-800 hover:bg-emerald-50 px-3 h-8" data-lh-suggest data-sku="{{ r.seller_sku }}">{{ 'Suggest again' if r.seller_sku in lh_suggestions else 'Suggest with Claude' }}</button>
+                <span class="text-slate-500">A better title, bullet points, search terms and what to fix, from the listing as it is on Amazon now (about half a minute; this month ${{ '%.2f'|format(lh_ai.spent) }} of ${{ '%.2f'|format(lh_ai.cap) }} used)</span>
+              {% else %}<span class="text-slate-500">Off: no Anthropic API key on this server.</span>{% endif %}</div>
+            <div data-lh-suggestion>{% if r.seller_sku in lh_suggestions %}{% set row, s = lh_suggestions[r.seller_sku] %}{% set error = none %}{% include "_listing_suggestion.html" %}{% endif %}</div>
+          </div>{% endif %}
+          <div class="grid gap-4 lg:grid-cols-2 text-xs">
+            <div><p class="font-medium text-slate-700 mb-1">Amazon's messages</p>
+              {% if item.issues %}<ul class="space-y-1">{% for x in item.issues %}
+                <li><span class="font-medium {{ 'text-red-700' if x.severity == 'ERROR' else 'text-amber-700' if x.severity == 'WARNING' else 'text-slate-600' }}">{{ x.severity|capitalize or 'Note' }}</span>{% if x.code %} <span class="font-mono text-slate-500">{{ x.code }}</span>{% endif %}: {{ x.message }}{% if x.attributes %} <span class="text-slate-500">({{ x.attributes|join(', ') }})</span>{% endif %}</li>{% endfor %}</ul>
+              {% else %}<p class="text-slate-500">None.</p>{% endif %}</div>
+            {% if r.found %}<div><p class="font-medium text-slate-700 mb-1">Content checks ({{ item.score }}/100)</p>
+              <ul class="space-y-0.5">{% for what, ok, detail, points in item.checks %}
+                <li><span class="{{ 'text-emerald-700' if ok else 'text-red-700' }}">{{ '✓' if ok else '✗' }}</span> {{ what }}: {{ detail }} <span class="text-slate-400">· {{ points }} pts</span></li>{% endfor %}</ul>
+              {% if r.title %}<p class="mt-2 text-slate-500"><span class="font-medium text-slate-700">Title on Amazon:</span> {{ r.title }}</p>{% endif %}
+              <p class="mt-1 text-slate-500">Status: {{ r.status or 'none' }}{% if item.family %} · family: {{ item.family }}{% endif %}</p></div>{% endif %}
+          </div></td></tr>
+      </tbody>
+      {% endfor %}
+    </table>
+  </div>
+  <p class="text-xs text-slate-500 mt-1" data-lh-shown></p>
+</section>
+<script>
+(() => {
+  const table = document.querySelector('[data-lh-rows]');
+  if (!table) return;
+  const rows = [...table.querySelectorAll('[data-lh-listing]')];
+  const search = document.querySelector('[data-lh-search]');
+  const chips = [...document.querySelectorAll('[data-lh-chip]')];
+  const shown = document.querySelector('[data-lh-shown]');
+  let chip = 'all';
+  const apply = () => {
+    const words = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    let n = 0;
+    rows.forEach(r => {
+      const ok = (chip === 'all' || r.dataset.tags.split(' ').includes(chip)) && words.every(w => r.dataset.search.includes(w));
+      r.hidden = !ok; if (ok) n++;
+    });
+    shown.textContent = `${n} of ${rows.length} listings`;
+    chips.forEach(c => {
+      const on = c.dataset.lhChip === chip;
+      c.classList.toggle('bg-emerald-600', on); c.classList.toggle('text-white', on); c.classList.toggle('border-emerald-600', on);
+      c.classList.toggle('bg-white', !on); c.classList.toggle('border-slate-300', !on);
+    });
+  };
+  const pick = key => { chip = key; apply(); };
+  chips.forEach(c => c.addEventListener('click', () => pick(c.dataset.lhChip)));
+  document.querySelectorAll('[data-lh-pick]').forEach(b => b.addEventListener('click', () => {
+    pick(b.dataset.lhPick); document.querySelector('[data-lh-table]').scrollIntoView({behavior: 'smooth', block: 'start'});
+  }));
+  search.addEventListener('input', apply);
+  table.addEventListener('click', async e => {
+    const copy = e.target.closest('[data-copy]');
+    if (copy) {
+      await navigator.clipboard.writeText(copy.dataset.copy);
+      copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy'; }, 1500);
+      return;
+    }
+    const ask = e.target.closest('[data-lh-suggest]');
+    if (ask) {
+      const box = ask.closest('[data-lh-ai]').querySelector('[data-lh-suggestion]');
+      ask.disabled = true; ask.textContent = 'Asking Claude…';
+      box.innerHTML = '<p class="text-slate-500">Reading the listing from Amazon and asking Claude: about half a minute.</p>';
+      try {
+        const body = new URLSearchParams({marketplace: {{ v.marketplace|tojson }}, sku: ask.dataset.sku});
+        const response = await fetch('/reports/amazon/listing-health/suggest', {method: 'POST', body});
+        box.innerHTML = response.ok ? await response.text() : '<p class="text-red-700">Something went wrong (' + response.status + '); try again.</p>';
+      } catch (error) {
+        box.innerHTML = '<p class="text-red-700">The connection dropped; try again.</p>';
+      }
+      ask.disabled = false; ask.textContent = 'Suggest again';
+      return;
+    }
+    const button = e.target.closest('[data-lh-toggle]');
+    if (!button) return;
+    const yes = button.getAttribute('aria-expanded') !== 'true';
+    button.closest('[data-lh-listing]').querySelector('[data-lh-detail]').hidden = !yes;
+    button.setAttribute('aria-expanded', String(yes));
+    button.textContent = yes ? '▾' : '▸';
+  });
+  apply();
+})();
+</script>
+{% endif %}

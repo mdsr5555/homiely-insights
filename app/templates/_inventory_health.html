@@ -1,0 +1,120 @@
+{# Amazon reports → Inventory Health (included by reports_amazon.html): the stock at Amazon, what it
+   costs and what to do about it (app/services/inventory_health.py). #}
+{% from "_macros.html" import info %}
+{% macro money(value, symbol='£') -%}{%- if value is none -%}–{%- else -%}{{ '−' if value < 0 }}{{ symbol }}{{ '{:,.0f}'.format(value|abs) if value|abs >= 1000 else '{:,.2f}'.format(value|abs) }}{%- endif -%}{%- endmacro %}
+{% macro amz(value) -%}{{ money(value, health_currency) }}{%- endmacro %}
+{% set h = health %}{% set k = h.kpis %}
+{% set input = "block w-full min-w-0 h-10 rounded-lg border border-slate-300 bg-white px-3 text-base sm:text-sm" %}
+
+<form method="get" class="rounded-xl bg-white border border-slate-200 p-3 flex flex-wrap items-end gap-x-3 gap-y-2 mb-2 text-sm" data-health-filters>
+  <label class="block w-[calc(50%-0.25rem)] sm:w-44"><span class="block text-xs font-medium text-slate-600 mb-1">Account</span>
+    <select name="marketplace" class="{{ input }}" onchange="this.form.submit()">{% for value, text in accounts.items() %}<option value="{{ value }}" {{ 'selected' if value == v.marketplace }}>{{ text }}</option>{% endfor %}</select></label>
+  <p class="text-xs text-slate-500 sm:ml-auto" data-health-read>
+    {% if h.day %}Amazon's inventory health report of {{ h.day|ukdate }}{% if h.synced_at %} · read {{ h.synced_at|localtime }}{% endif %} · updated daily at 06:10.{% endif %}
+    {% if can(me, 'settings.manage') %}<a href="/accounts/amazon" class="underline text-emerald-800">Sync now in Connected accounts</a>{% endif %}</p>
+</form>
+
+{% if not h.day %}
+<section class="rounded-xl bg-white border border-slate-200 p-6 text-sm text-slate-600" data-health-empty>
+  <p class="font-medium text-slate-800">Not read from Amazon yet for {{ accounts[v.marketplace] }}.</p>
+  <p class="mt-1">The page fills in after the daily sync (06:10), or press Sync now for "Amazon inventory health" in Connected accounts → Amazon.</p>
+</section>
+{% else %}
+<p class="text-xs text-slate-500 mb-3">{{ accounts[v.marketplace] }} · stock value at landed cost, excluding VAT, in £; Amazon's own estimates (storage, surcharge) in {{ health_currency }}.{% if h.missing_cost %} <span class="text-amber-800" data-health-missing-cost>{{ h.missing_cost }} SKU{{ '' if h.missing_cost == 1 else 's' }} with stock but no product cost: left out of the £ values.</span>{% endif %}</p>
+
+<section class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 2xl:grid-cols-[repeat(12,minmax(0,1fr))] gap-1.5 sm:gap-2 mb-4" data-health-kpis>
+  {% for text, value, help, tone in [
+      ('Stock value', money(k.value), 'Units at Amazon and on their way in, × each product\'s landed cost (excluding VAT). Money tied up at Amazon.', ''),
+      ('Units at Amazon', k.on_hand|num, 'Available + reserved (being picked, moved between warehouses or held for orders). Inbound: ' ~ (k.inbound|num) ~ ' more on their way in.', ''),
+      ('Sell-through', '–' if k.sell_through is none else '{:,.2f}'.format(k.sell_through), 'Units shipped in the last 90 days ÷ units at Amazon now. Higher is healthier; under about 1 means stock turns slower than every 90 days. Amazon also gives each SKU\'s own (in the table).', ''),
+      ('Weeks of cover', '–' if k.weeks_cover is none else k.weeks_cover, 'Units at Amazon ÷ a week\'s sales (the last 30 days\' pace). Too low: the low-inventory-level fee and running out; too high: storage fees and ageing.', ''),
+      ('Ageing 91–180 days', k.ageing_units|num, money(k.ageing_value) ~ ' at cost. Reaches the aged-inventory surcharge (from 181 days) within 90 days. ' ~ (k.ageing_at_risk|num) ~ ' of them won\'t sell in time at the last 90 days\' pace.', 'amber' if k.ageing_at_risk else ''),
+      ('Aged 181+ days', k.aged_units|num, money(k.aged_value) ~ ' at cost. Charged the aged-inventory surcharge every month on top of storage.', 'red' if k.aged_units else ''),
+      ('Surcharge (next)', amz(k.ais), 'Amazon\'s estimate of the next aged-inventory surcharge for this account.', 'red' if k.ais else ''),
+      ('Storage next month', amz(k.storage_next), 'Amazon\'s estimate of next month\'s storage fee for the stock there now.', ''),
+      ('Low stock', k.low_skus|num, 'SKUs under about 4 weeks of supply at Amazon (or flagged low by Amazon): risk of the low-inventory-level fee and of running out. ' ~ (k.low_fee_skus|num) ~ ' charged the fee this week.', 'amber' if k.low_skus else ''),
+      ('Excess units', k.excess|num, 'Units Amazon counts as more than you\'ll sell soon (its estimate). Don\'t send more of these; keep them in the storage unit.', ''),
+      ('Stranded', k.stranded_units|num, (k.stranded_skus|num) ~ ' SKUs whose stock can\'t sell because the listing has a problem.', 'red' if k.stranded_units else ''),
+      ('Unfulfillable', k.unfulfillable|num, 'Damaged or defective units at Amazon that can\'t be sold: remove or dispose of them.', 'amber' if k.unfulfillable else '')] %}
+  <div class="rounded-xl bg-white border px-2 sm:px-3 py-2 min-w-0 {{ 'border-red-200' if tone == 'red' else 'border-amber-200' if tone == 'amber' else 'border-slate-200' }}" data-health-kpi="{{ text }}">
+    <p class="flex items-center justify-between gap-1 text-xs text-slate-500 whitespace-nowrap">{{ text }}{% call info("About " ~ text, "right" if loop.index % 2 == 0 else "left") %}{{ help }}{% endcall %}</p>
+    <p class="text-base sm:text-lg font-semibold tabular-nums leading-tight mt-0.5 truncate {{ 'text-red-700' if tone == 'red' else 'text-amber-800' if tone == 'amber' }}">{{ value }}</p>
+  </div>
+  {% endfor %}
+</section>
+
+<div class="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] mb-4">
+  <section class="rounded-xl bg-white border border-slate-200 p-4 min-w-0" data-health-actions>
+    <h2 class="text-sm font-semibold flex items-center gap-1">What to do now{% call info("About what to do now", "right") %}Each SKU that needs something, most urgent first: stock already charged the aged-inventory surcharge, low stock at Amazon (send from the storage unit when it has some), stock ageing towards 181 days, stranded and unfulfillable stock, then excess. Within each, the most money at stake first.{% endcall %}</h2>
+    {% if not h.actions %}<p class="text-sm text-emerald-700 mt-2">Nothing needs doing: no aged, low, stranded, unfulfillable or excess stock.</p>{% endif %}
+    {% for kind in ('aged', 'low', 'ageing', 'stranded', 'unfulfillable', 'excess') %}{% set group = h.actions|selectattr('kind', 'equalto', kind)|list %}{% if group %}
+    <details class="mt-2 rounded-lg border border-slate-200" {{ 'open' if loop.first or kind in ('aged', 'low') }} data-health-action="{{ kind }}">
+      <summary class="cursor-pointer px-3 py-2 text-sm font-medium flex items-center gap-2">
+        <span class="inline-block w-2 h-2 rounded-full {{ 'bg-red-600' if kind in ('aged', 'stranded') else 'bg-amber-500' if kind in ('low', 'ageing', 'unfulfillable') else 'bg-slate-400' }}"></span>
+        {{ h.action_names[kind] }} <span class="text-slate-500 font-normal">({{ group|length }})</span></summary>
+      <ul class="divide-y divide-slate-100 text-sm">
+        {% for a in group %}<li class="px-3 py-2 flex gap-3 items-start">
+          <span class="font-mono text-xs shrink-0 w-40 truncate pt-0.5" title="{{ a.item.h.seller_sku }}">{% if a.item.sku %}<a href="/skus/{{ a.item.sku.id }}" class="underline decoration-slate-300">{{ a.item.h.seller_sku }}</a>{% else %}{{ a.item.h.seller_sku }}{% endif %}</span>
+          <span class="min-w-0"><span class="block text-xs text-slate-500 truncate">{{ a.item.name }}</span>{{ a.text }}</span></li>{% endfor %}
+      </ul>
+    </details>{% endif %}{% endfor %}
+  </section>
+
+  <div class="grid gap-4 content-start min-w-0">
+    <section class="rounded-xl bg-white border border-slate-200 p-4" data-health-ages>
+      <h2 class="text-sm font-semibold flex items-center gap-1">Stock by age{% call info("About stock by age", "left") %}Units at Amazon by how long they've been there, and their value at cost. From 181 days Amazon adds the aged-inventory surcharge to storage each month.{% endcall %}</h2>
+      {% set most = (h.ages|map(attribute=1)|max) or 1 %}
+      <div class="mt-3 space-y-2 text-sm">{% for label, units, value in h.ages %}
+        <div><div class="flex justify-between text-xs"><span>{{ label }}</span><span class="tabular-nums">{{ units|num }} · {{ money(value) }}</span></div>
+          <div class="h-2.5 rounded bg-slate-100 mt-0.5"><div class="h-2.5 rounded {{ 'bg-emerald-500' if loop.index == 1 else 'bg-amber-400' if loop.index == 2 else 'bg-red-500' }}" style="width: {{ (units / most * 100)|round(1) }}%"></div></div></div>{% endfor %}
+      </div>
+    </section>
+    <section class="rounded-xl bg-white border border-slate-200 p-4" data-health-fees>
+      <h2 class="text-sm font-semibold flex items-center gap-1">Storage charged by month{% call info("About storage charged", "left") %}What Amazon charged this account for storage, the aged-inventory surcharge and the low-inventory-level fee, by the month it was posted, in £ excluding VAT (from Profit &amp; Loss's money).{% endcall %}</h2>
+      {% set top = (h.storage_fees|map(attribute='total')|max) or 1 %}
+      <table class="w-full text-xs tabular-nums mt-2"><tbody>{% for m in h.storage_fees %}
+        <tr title="{% for c, name in storage_categories.items() %}{{ name }}: £{{ '{:,.2f}'.format(m[c]) }}{{ '\n' if not loop.last }}{% endfor %}">
+          <td class="py-0.5 pr-2 whitespace-nowrap text-slate-600">{{ m.month.strftime('%b %Y') }}</td>
+          <td class="w-full"><div class="flex h-2.5 rounded bg-slate-100 overflow-hidden">{% for c in storage_categories %}{% if m[c] > 0 %}<div class="{{ 'bg-sky-500' if c == 'storage_fee' else 'bg-red-500' if c == 'aged_inventory_fee' else 'bg-amber-400' }}" style="width: {{ (m[c] / top * 100)|round(1) }}%"></div>{% endif %}{% endfor %}</div></td>
+          <td class="py-0.5 pl-2 text-right whitespace-nowrap">£{{ '{:,.2f}'.format(m.total) }}</td></tr>{% endfor %}</tbody></table>
+      <p class="text-[11px] text-slate-500 mt-2"><span class="inline-block w-2 h-2 bg-sky-500 rounded-sm"></span> Storage <span class="inline-block w-2 h-2 bg-red-500 rounded-sm ml-2"></span> Aged surcharge <span class="inline-block w-2 h-2 bg-amber-400 rounded-sm ml-2"></span> Low-inventory fee</p>
+    </section>
+  </div>
+</div>
+
+<section class="mb-4" data-health-table>
+  <div class="flex flex-wrap items-center gap-2 mb-2">
+    <h2 class="text-sm font-semibold">By Amazon SKU</h2>
+    <input type="search" placeholder="Search SKU or name…" aria-label="Search SKUs" data-health-search class="ml-auto w-full sm:w-64 rounded-lg border border-slate-300 px-3 h-10 text-base sm:text-sm">
+  </div>
+  <div class="rounded-xl bg-white border border-slate-200 overflow-auto max-h-[75dvh]">
+    <table class="w-full text-sm tabular-nums min-w-[100rem]">
+      <thead class="text-xs text-slate-600"><tr class="[&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-slate-50 [&>th]:border-b [&>th]:border-slate-200 [&>th]:px-2 [&>th]:py-2 [&>th]:font-medium [&>th]:text-right [&>th]:whitespace-nowrap">
+        <th class="!text-left left-0 !z-20 min-w-[15rem]">SKU</th><th>Value</th><th>Available</th><th>Inbound</th><th>Reserved</th><th>Storage unit</th>
+        <th>0–90 d</th><th>91–180 d</th><th>181+ d</th><th>Sold 30 d</th><th>Sold 90 d</th><th>Sell-through</th><th>Cover at Amazon</th><th>Cover + storage</th>
+        <th>Storage next month</th><th>Surcharge</th><th>Excess</th><th>Unfulfillable</th><th class="!text-left">Amazon recommends</th><th class="!text-left">Needs</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for i in h.rows %}{% set r = i.h %}
+        <tr data-health-row data-search="{{ (r.seller_sku ~ ' ' ~ i.name ~ ' ' ~ i.group)|lower }}" class="[&>td]:px-2 [&>td]:py-2 [&>td]:text-right [&>td]:whitespace-nowrap {{ 'bg-red-50/50' if 'aged' in i.flags or 'stranded' in i.flags }}">
+          <td class="!text-left sticky left-0 bg-white min-w-[15rem] max-w-[18rem]"><span class="flex items-center gap-2">{% if i.image %}<img src="{{ i.image }}" alt="" class="w-8 h-8 rounded object-cover shrink-0" loading="lazy">{% endif %}
+            <span class="min-w-0"><span class="block font-mono text-xs truncate">{% if i.sku %}<a href="/skus/{{ i.sku.id }}" class="underline decoration-slate-300">{{ r.seller_sku }}</a>{% else %}{{ r.seller_sku }}{% endif %}</span><span class="block text-xs text-slate-500 truncate">{{ i.name }}</span></span></span></td>
+          <td>{{ money(i.value(i.on_hand + r.inbound)) }}</td><td>{{ r.available|num }}</td><td>{{ r.inbound|num }}</td><td>{{ r.reserved|num }}</td><td>{{ i.storage|num if v.marketplace == 'UK' else '–' }}</td>
+          <td>{{ r.age_0_90|num }}</td><td class="{{ 'text-amber-800 font-medium' if i.ageing_at_risk }}">{{ r.age_91_180|num }}</td><td class="{{ 'text-red-700 font-medium' if i.aged }}">{{ i.aged|num }}</td>
+          <td>{{ r.units_t30|num }}</td><td>{{ r.units_t90|num }}</td><td>{{ '–' if r.sell_through is none else '{:,.2f}'.format(r.sell_through) }}</td>
+          <td class="{{ 'text-amber-800 font-medium' if i.low_supply }}">{{ '–' if i.cover_days is none else (i.cover_days|string ~ ' d') }}</td><td>{{ '–' if i.cover_with_storage is none else (i.cover_with_storage|string ~ ' d') }}</td>
+          <td>{{ amz(r.storage_cost_next_month) }}</td><td class="{{ 'text-red-700' if r.ais_estimated }}">{{ amz(r.ais_estimated) if r.ais_estimated else '–' }}</td><td>{{ r.excess|num }}</td><td>{{ r.unfulfillable|num }}</td>
+          <td class="!text-left text-xs max-w-[14rem] truncate" title="{{ r.recommended_action or '' }}">{{ r.recommended_action or '–' }}</td>
+          <td class="!text-left text-xs">{% for f in i.flags %}<span class="inline-block rounded px-1.5 py-0.5 mr-1 {{ 'bg-red-100 text-red-800' if f in ('aged', 'stranded') else 'bg-amber-100 text-amber-900' if f in ('low', 'ageing', 'unfulfillable') else 'bg-slate-100 text-slate-700' }}">{{ h.action_names[f] }}</span>{% else %}<span class="text-emerald-700">Healthy</span>{% endfor %}</td>
+        </tr>
+        {% else %}<tr><td colspan="20" class="px-3 py-4 text-slate-500">No stock at Amazon in the latest report.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+<script>
+document.querySelector('[data-health-search]').addEventListener('input', e => {
+  const term = e.target.value.trim().toLowerCase();
+  document.querySelectorAll('[data-health-row]').forEach(tr => { tr.hidden = term && !tr.dataset.search.includes(term); });
+});
+</script>
+{% endif %}

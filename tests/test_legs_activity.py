@@ -59,7 +59,9 @@ MATRIX = {
     "orders.status_backward": {S}, "orders.status_override": {S}, "orders.delete": {S},
     "shipments.create": {S, A, M}, "shipments.edit": {S, A, M}, "shipments.receive": {S, A, M},
     "shipments.remove_attachments": {S, A}, "shipments.cancel": {S, A}, "shipments.delete": {S},
-    "returns.view": {S, A}, "reports.pl.view": {S, A}, "reports.ebay.view": {S, A}, "reports.ebay.settings": {S}, "reports.ebay.costs": {S}, "product_costs.edit": {S}, "storage_costs.edit": {S},
+    "returns.view": {S, A}, "reports.pl.view": {S, A}, "reports.sales_traffic.view": {S, A}, "reports.inventory_health.view": {S, A, M},
+    "reports.lost_damaged.view": {S, A}, "reports.advertising.view": {S, A}, "reports.search_brand.view": {S, A}, "reports.ranking.view": {S, A},
+    "reports.returns_quality.view": {S, A}, "reports.listing_health.view": {S, A}, "reports.ebay.view": {S, A}, "reports.ebay.settings": {S}, "reports.ebay.costs": {S}, "product_costs.edit": {S}, "storage_costs.edit": {S},
     "shipments.status_backward": {S},
     "suppliers.edit": {S, A, M}, "suppliers.deactivate": {S, A}, "suppliers.delete": {S},
     "tags.view": {S, A, M}, "tags.edit": {S, A, M}, "tags.delete": {S},
@@ -70,6 +72,8 @@ MATRIX = {
     "support.view": {S, A, M}, "support.claims": {S, A, M}, "support.review": {S, A, M},
     "support.send": {S}, "support.autonomy": {S},  # the owner: sending replies, and the levels
     "support.connector": {S},  # allowing Claude's Carrier claims connector
+    "expenses.view": {S}, "expenses.subscriptions.view": {S}, "expenses.subscriptions.edit": {S}, "expenses.purchases.view": {S}, "expenses.purchases.edit": {S}, "expenses.contractors.view": {S}, "expenses.contractors.edit": {S}, "expenses.loans.view": {S}, "expenses.loans.edit": {S}, "expenses.cards.view": {S}, "expenses.cards.edit": {S}, "expenses.export": {S}, "expenses.email": {S}, "expenses.connector": {S},  # Expenses: the owner only
+    "hr.departments.edit": {S}, "hr.accountants.view": {S}, "hr.accountants.edit": {S},
     "access.view": {S, A, M, H, R}, "users.manage": {S, A}, "users.manage_super_admins": {S},
     "users.reset_passwords": {S},
     "settings.manage": {S}, "company.edit": {S}, "backups.view": {S},

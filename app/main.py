@@ -13,6 +13,10 @@ from starlette.middleware.sessions import SessionMiddleware
 from app import auth
 from app.config import get_settings
 from app.db import get_engine
+from app.expenses import routes as expense_routes
+from app.expenses.connector import routes as expense_connector_routes
+from app.expenses.connector import server as expense_connector
+from app.hr import directory as hr_directory
 from app.hr import routes as hr_routes
 from app.support import public_routes as support_public_routes
 from app.support import routes as support_routes
@@ -53,7 +57,7 @@ if len(_session_secret) < 32:
 
 @contextlib.asynccontextmanager
 async def lifespan(_app):
-    async with connector.running():  # the Claude connector's MCP server (/mcp)
+    async with connector.running(), expense_connector.running():  # the Claude connectors' MCP servers
         yield
 
 
@@ -76,6 +80,8 @@ app.add_middleware(
 )
 # The Claude connector: /mcp and its OAuth paths go to its MCP server (app/support/connector).
 app.add_middleware(connector.Middleware)
+# The Expenses connector: /connectors/expenses/… to its own MCP server (app/expenses/connector).
+app.add_middleware(expense_connector.Middleware)
 
 
 @app.exception_handler(StarletteHTTPException)
@@ -105,6 +111,9 @@ app.include_router(reports.router)
 app.include_router(amazon_ads.router)  # Amazon Ads connection (Connected accounts → Amazon)
 app.include_router(connected.router)  # Connected accounts (account menu)
 app.include_router(hr_routes.router)  # HR Management (app/hr), its own module
+app.include_router(hr_directory.router)  # HR Management → Departments and Accountants
+app.include_router(expense_connector_routes.router)  # the Expenses connector's approval and Revoke
+app.include_router(expense_routes.router)  # Reports → Expenses (app/expenses), its own module
 app.include_router(connector_routes.router)  # the Claude connector's approval and Revoke
 app.include_router(support_routes.router)  # Support (app/support), its own module
 app.include_router(support_public_routes.router)  # eBay's account deletion notifications (no login)

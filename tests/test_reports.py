@@ -414,15 +414,23 @@ def test_navigation_order_and_reports_menu(logged_in, as_manager):
     assert order == sorted(order)
     for link in ("/reports/amazon/profit-loss", "/reports/ebay", "/reports/tiktok"):
         assert f'href="{link}"' in nav
-    assert "Reports" not in as_manager.get("/stock").text.split('aria-label="Main"')[1].split("</nav>")[0]
+    # Inventory managers: Reports with Amazon reports opening on Inventory Health, their one report.
+    manager_nav = as_manager.get("/stock").text.split('aria-label="Main"')[1].split("</nav>")[0]
+    assert 'href="/reports/amazon/inventory-health"' in manager_nav
+    assert 'href="/reports/ebay"' not in manager_nav and 'href="/reports/tiktok"' not in manager_nav
 
 
-def test_tabs_each_have_a_url_and_coming_soon(logged_in):
-    for slug in ("sales-traffic", "inventory-health", "lost-damaged", "search-brand", "returns-quality", "listing-health"):
-        page = logged_in.get(f"/reports/amazon/{slug}")
-        assert page.status_code == 200 and "data-coming-soon" in page.text and 'aria-current=page' in page.text
+def test_tabs_each_have_a_url_and_are_built(logged_in):
+    for slug, marker in (("sales-traffic", "data-traffic-filters"), ("listing-health", "data-lh-filters"),
+                         ("lost-damaged", "data-loss-filters"), ("returns-quality", "data-quality-filters")):  # their own tests
+        page = logged_in.get(f"/reports/amazon/{slug}").text
+        assert marker in page and "data-coming-soon" not in page
     advertising = logged_in.get("/reports/amazon/advertising").text  # built: the Amazon Ads connection (tests/test_amazon_ads.py)
     assert "data-ads-connection" in advertising and "data-coming-soon" not in advertising
+    health = logged_in.get("/reports/amazon/inventory-health").text  # built (tests/test_inventory_health.py)
+    assert "data-health-filters" in health and "data-coming-soon" not in health
+    search = logged_in.get("/reports/amazon/search-brand").text  # built (tests/test_search_brand.py)
+    assert "data-search-filters" in search and "data-coming-soon" not in search
     assert logged_in.get("/reports/amazon/nope").status_code == 404
     assert "Coming soon" in logged_in.get("/reports/ebay/overview").text and "Coming soon" in logged_in.get("/reports/tiktok").text
     assert logged_in.get("/reports/ebay", follow_redirects=False).headers["location"] == "/reports/ebay/monthly"
@@ -781,3 +789,23 @@ def test_payouts_panel_any_settlement_or_the_current_period(logged_in, db, shop)
     assert "data-no-money-lines" in now  # nothing posted since 29/09 here: said so, not just 0.00
     start, _, currency = pnl.current_period(db, "UK")
     assert start == datetime(2026, 9, 29, tzinfo=UTC) and currency == "GBP"
+
+
+def test_tacos_is_against_every_order_placed_once_the_orders_report_has_the_period(db, shop):
+    """TACoS: ad spend ÷ the sales ordered in the period (Seller Central's Sales dashboard), not the
+    revenue Amazon has posted so far, which lags; posted revenue only without the orders report."""
+    before = pnl.build(db, filters(vat="excl"))
+    assert not before.total.ordered_known and before.total.tacos == -before.total.ads / before.total.revenue * 100
+    for sku, revenue, orders in ((shop["a"], "120.00", 10), (shop["c"], "48.00", 4), (shop["loose"], "36.00", 3)):
+        db.add(DailySales(sku_id=sku.id, channel="amazon", marketplace="UK", date=date(2026, 9, 12), units=orders,
+                          orders=orders, revenue=D(revenue), currency="GBP"))
+    db.commit()
+    for vat, total in (("excl", D("170.00")), ("incl", D("204.00"))):
+        report = pnl.build(db, filters(vat=vat))
+        rows = {r.key: r for r in report.rows}
+        assert report.total.ordered_sales == total and report.total.ordered_orders == 17
+        assert report.total.tacos == -report.total.ads / total * 100
+        assert rows[f"m{shop['oval'].id}"].ordered_sales == (D("100.00") if vat == "excl" else D("120.00"))
+    # Only the chosen rows' orders when SKUs are picked.
+    chosen = pnl.build(db, filters(vat="excl", skus=(f"m{shop['round'].id}",)))
+    assert chosen.total.ordered_sales == D("40.00") and chosen.total.ordered_orders == 4

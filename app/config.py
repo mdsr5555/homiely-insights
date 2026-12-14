@@ -82,6 +82,13 @@ class Settings(BaseSettings):
     smtp_user: str = ""
     smtp_password: SecretStr = SecretStr("")
     smtp_from: str = ""
+    # Expenses → Export emails to accountants only: a second mailbox to send from (e.g. the
+    # company's Gmail, with a Google app password). Blank: those go from SMTP_FROM like the rest.
+    expenses_smtp_host: str = ""
+    expenses_smtp_port: int = 465
+    expenses_smtp_user: str = ""
+    expenses_smtp_password: SecretStr = SecretStr("")
+    expenses_smtp_from: str = ""
     # Used to build links in emails, e.g. https://insights.homiely.com
     app_base_url: str = ""
     # Outside production every email goes to this one address (the subject names who it was
@@ -114,6 +121,10 @@ class Settings(BaseSettings):
     support_ai_model: str = "claude-opus-5-5"
     support_ai_effort: str = "medium"
     support_ai_monthly_budget_usd: float = 20.0
+    # Listing Health's "Suggest with Claude" (app/services/listing_ai.py): same key, its own model
+    # and hard monthly spend cap in US dollars (checked in code before every call).
+    listing_ai_model: str = "claude-opus-5-5"
+    listing_ai_monthly_budget_usd: float = 10.0
     # Support → eBay on a schedule (production): off until switched on; then every 30 minutes, day
     # and night. support_check_hours (a cron hour field: every 2 hours from 08:00 to 20:00) is for
     # the carriers' claim emails.
@@ -132,6 +143,9 @@ class Settings(BaseSettings):
     amazon_ads_client_id: SecretStr = SecretStr("")
     amazon_ads_client_secret: SecretStr = SecretStr("")
     amazon_ads_token_key: SecretStr = SecretStr("")
+    # Amazon's seller ID (merchant token, e.g. A1B2C3D4E5F6G7), for the Listings Items API (Listing
+    # Health). Optional: without it, it's read from the Amazon Ads connection.
+    amazon_seller_id: str = ""
     # Manual syncs (the Sync buttons): each kind at most once in this many minutes, so a mistake
     # can't flood eBay or Amazon (dev shares production's keysets and quotas).
     manual_sync_min_minutes: int = 10
@@ -258,6 +272,18 @@ class Settings(BaseSettings):
     @classmethod
     def _blank_port_is_default(cls, value: object) -> object:
         return 587 if value in ("", None) else value
+
+    @field_validator("expenses_smtp_port", mode="before")
+    @classmethod
+    def _blank_expenses_port_is_465(cls, value: object) -> object:
+        return 465 if value in ("", None) else value
+
+    @property
+    def expenses_smtp_configured(self) -> bool:
+        """The accountants' own sender is set up (and, outside production, mail is redirected)."""
+        smtp = bool(self.expenses_smtp_host.strip() and self.expenses_smtp_from.strip()
+                    and self.expenses_smtp_user.strip() and self.expenses_smtp_password.get_secret_value())
+        return smtp and (self.is_prod or bool(self.mail_redirect_to.strip()))
 
     @property
     def smtp_configured(self) -> bool:

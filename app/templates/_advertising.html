@@ -35,15 +35,17 @@
 <p class="rounded-xl bg-white border border-slate-200 p-4 text-sm text-slate-600" data-ads-empty>No profile is chosen for {{ accounts[v.marketplace] }}: choose one above.</p>
 {% else %}{% set t = ads.total %}
 <p class="text-xs text-slate-500 mb-3">{{ accounts[v.marketplace] }} · {{ v.start }} to {{ v.end }} · {{ ads.currency }} · sales and orders within 7 days of a click (Sponsored Products), as Amazon attributes them</p>
-<section class="grid grid-cols-3 sm:grid-cols-6 2xl:grid-cols-11 gap-1.5 sm:gap-2 mb-4" data-ads-kpis>
+<section class="grid grid-cols-3 sm:grid-cols-7 2xl:grid-cols-[repeat(13,minmax(0,1fr))] gap-1.5 sm:gap-2 mb-4" data-ads-kpis>
   {% for text, value, help in [
       ('Spend', gbp(t.cost), 'Excluding VAT. What the ads cost, as Amazon reports it (Amazon invoices the VAT on ads separately, reclaimed in the VAT return).'),
       ('Ad sales', gbp(t.sales), 'Including VAT. Sales Amazon attributes to the ads, at the price the customer paid, the same as Seller Central.'),
+      ('Total sales', gbp(ads_revenue_incl), 'Including VAT, like Ad sales. Every order placed in the period, ads and organic: Seller Central\'s Sales dashboard ("Ordered product sales"), from the orders report. Excluding VAT: ' ~ gbp(ads_revenue) ~ ' (what TACoS uses).'),
       ('ACoS', pct(t.acos), 'Advertising cost of sales: spend (excluding VAT) ÷ ad sales (including VAT), worked out the same way as Seller Central. Lower is better.'),
-      ('TACoS', pct(ads_tacos), 'Total advertising cost of sale: spend (excluding VAT) ÷ all sales of the period (' ~ (gbp(ads_revenue) if ads_revenue is not none else 'none yet') ~ ', organic ones too, excluding VAT like the spend, from Profit & Loss). Lower is better.'),
+      ('TACoS', pct(ads_tacos), 'Total advertising cost of sale: spend ÷ total sales (' ~ gbp(ads_revenue) ~ '), both excluding VAT. Total sales are every order placed in the period, ads and organic, as Seller Central\'s Sales dashboard; the same as Profit & Loss\'s TACoS. Lower is better.'),
       ('ROAS', '–' if t.roas is none else '{:,.2f}'.format(t.roas), 'Return on ad spend: ad sales (including VAT) ÷ spend (excluding VAT), the same as Seller Central. Higher is better.'),
-      ('Orders', t.orders|num, 'Orders attributed to the ads (no VAT: a count).'),
-      ('Units', t.units|num, 'Units in those orders.'),
+      ('Ad orders', t.orders|num, 'Orders Amazon attributes to the ads (no VAT: a count).'),
+      ('Total orders', ads_total_orders|num, 'Every order placed in the period, ads and organic (order items, as Seller Central\'s Sales dashboard counts them).'),
+      ('Ad units', t.units|num, 'Units in the ad orders.'),
       ('Impressions', t.impressions|num, 'Times the ads were shown.'),
       ('Clicks', t.clicks|num, 'Clicks on the ads.'),
       ('CTR', pct(t.ctr), 'Click-through rate: clicks ÷ impressions (no VAT).'),
@@ -59,26 +61,26 @@
 <section class="mb-4 min-w-0" data-ads-table="{{ key }}">
   <h2 class="text-sm font-semibold mb-2">{{ title }}</h2>
   <div class="rounded-xl bg-white border border-slate-200 overflow-auto max-h-[70dvh]">
-    <table class="w-full table-fixed text-sm tabular-nums min-w-[64rem]">
+    <table class="w-full table-fixed text-sm tabular-nums min-w-[70rem]">
       {# The same column widths in every table, so the columns line up from one table to the next. #}
-      <colgroup><col class="w-[16rem]">{% for _ in range(12) %}<col>{% endfor %}</colgroup>
+      <colgroup><col class="w-[16rem]">{% for _ in range(13) %}<col>{% endfor %}</colgroup>
       <thead class="text-xs text-slate-600"><tr class="[&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-slate-50 [&>th]:border-b [&>th]:border-slate-200 [&>th]:px-3 [&>th]:py-2 [&>th]:font-medium [&>th]:text-right">
-        <th class="!text-left left-0 !z-20">{{ first }}</th><th>Spend</th><th>Ad sales</th><th>ACoS</th><th><span class="inline-flex items-center gap-1">{% call info("About TACoS", "left") %}{{ tacos_help }}{% endcall %}TACoS</span></th><th>ROAS</th><th>Orders</th><th>Units</th><th>Impressions</th><th>Clicks</th><th>CTR</th><th>CPC</th><th>Conversion</th></tr></thead>
+        <th class="!text-left left-0 !z-20">{{ first }}</th><th>Spend</th><th>Ad sales</th><th>ACoS</th><th><span class="inline-flex items-center gap-1">{% call info("About TACoS", "left") %}{{ tacos_help }}{% endcall %}TACoS</span></th><th>ROAS</th><th>Ad orders</th><th>Total orders</th><th>Ad units</th><th>Impressions</th><th>Clicks</th><th>CTR</th><th>CPC</th><th>Conversion</th></tr></thead>
       <tbody class="divide-y divide-slate-100">
         {% for m in items %}
         <tr class="[&>td]:px-3 [&>td]:py-2 [&>td]:text-right [&>td]:whitespace-nowrap">
           <td class="!text-left sticky left-0 bg-white font-mono text-xs truncate" title="{{ m.label }}">{{ m.label }}</td>
           <td>{{ gbp(m.cost) }}</td><td>{{ gbp(m.sales) }}</td><td>{{ pct(m.acos) }}</td><td data-tacos>{{ pct(m.tacos) }}</td><td>{{ '–' if m.roas is none else '{:,.2f}'.format(m.roas) }}</td>
-          <td>{{ m.orders|num }}</td><td>{{ m.units|num }}</td><td>{{ m.impressions|num }}</td><td>{{ m.clicks|num }}</td><td>{{ pct(m.ctr) }}</td><td>{{ gbp(m.cpc) }}</td><td>{{ pct(m.conversion) }}</td>
+          <td>{{ m.orders|num }}</td><td data-total-orders>{{ m.total_orders|num }}</td><td>{{ m.units|num }}</td><td>{{ m.impressions|num }}</td><td>{{ m.clicks|num }}</td><td>{{ pct(m.ctr) }}</td><td>{{ gbp(m.cpc) }}</td><td>{{ pct(m.conversion) }}</td>
         </tr>
-        {% else %}<tr><td colspan="13" class="px-3 py-4 text-slate-500">Nothing in this period.</td></tr>{% endfor %}
+        {% else %}<tr><td colspan="14" class="px-3 py-4 text-slate-500">Nothing in this period.</td></tr>{% endfor %}
       </tbody>
     </table>
   </div>
 </section>
 {% endmacro %}
-{{ metrics_table("By ad type", ads.by_product, "Ad type", "product", "This ad type's spend ÷ all sales of the account in the period (" ~ gbp(ads_revenue) ~ ", organic ones too, " ~ "excluding VAT like the spend, from Profit & Loss). The ad types add up to the total TACoS.") }}
-{{ metrics_table("Sponsored Products by SKU", ads.by_sku, "SKU", "sku", "This SKU's ad spend ÷ all of its own sales in the period (organic ones too, " ~ "excluding VAT like the spend, from Profit & Loss, by Amazon SKU). – when it had no sales.") }}
-{% if ads.by_campaign %}{{ metrics_table("Sponsored Brands and Display by campaign", ads.by_campaign, "Campaign", "campaign", "This campaign's spend ÷ all sales of the account in the period (" ~ gbp(ads_revenue) ~ ", " ~ "excluding VAT like the spend, from Profit & Loss): these ads promote the brand, not one SKU.") }}{% endif %}
+{{ metrics_table("By ad type", ads.by_product, "Ad type", "product", "This ad type's spend ÷ the account's total sales in the period (" ~ gbp(ads_revenue) ~ ": every order placed, ads and organic), both excluding VAT. The ad types add up to the total TACoS. Total orders: the account's.") }}
+{{ metrics_table("Sponsored Products by SKU", ads.by_sku, "SKU", "sku", "This SKU's ad spend ÷ its own total sales in the period (every order placed, ads and organic), both excluding VAT. – when it had no sales. Total orders: the SKU's own.") }}
+{% if ads.by_campaign %}{{ metrics_table("Sponsored Brands and Display by campaign", ads.by_campaign, "Campaign", "campaign", "This campaign's spend ÷ the account's total sales in the period (" ~ gbp(ads_revenue) ~ ", every order placed), both excluding VAT: these ads promote the brand, not one SKU. Total orders: the account's.") }}{% endif %}
 {% endif %}
 {% endif %}

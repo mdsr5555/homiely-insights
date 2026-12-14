@@ -1,0 +1,116 @@
+{% extends "expenses/_layout.html" %}
+{% from "_dates.html" import date_input %}
+{% block title %}{{ kind.name(item) }} · Expenses · Homiely Insights{% endblock %}
+{% set field = "mt-1 w-full rounded-lg border border-slate-300 px-3 h-10 text-base sm:text-sm bg-white" %}
+{% block expenses %}
+<div class="flex flex-wrap items-center gap-2 mb-4">
+  <a href="/expenses/{{ kind.key }}" class="text-sm text-emerald-700 hover:underline">← {{ kind.title }}</a>
+  <h2 class="text-lg font-semibold w-full sm:w-auto sm:ml-2" data-expense-name>{{ kind.name(item) }}</h2>
+  {% if item.archived %}<span class="rounded-full bg-slate-200 text-slate-700 text-xs px-2 py-0.5" data-archived>Archived</span>{% endif %}
+  {% if can_edit %}
+  <div class="sm:ml-auto flex gap-2">
+    <a href="/expenses/{{ kind.key }}/{{ item.id }}/edit" class="rounded-lg border border-slate-300 bg-white px-4 h-10 inline-flex items-center text-sm hover:bg-slate-50">Edit</a>
+    <form method="post" action="/expenses/{{ kind.key }}/{{ item.id }}/archive">
+      <input type="hidden" name="archived" value="{{ '0' if item.archived else '1' }}">
+      <button class="rounded-lg border border-slate-300 bg-white px-4 h-10 text-sm hover:bg-slate-50" data-archive>{{ 'Restore' if item.archived else 'Archive' }}</button>
+    </form>
+  </div>
+  {% endif %}
+</div>
+
+<div class="grid gap-4 lg:grid-cols-3">
+  <dl class="rounded-xl bg-white border border-slate-200 p-4 grid gap-x-4 gap-y-2 sm:grid-cols-2 text-sm lg:col-span-2 content-start" data-expense-details>
+    {% for f in kind.fields %}
+    {% set text = field_text(kind, f, item) %}
+    <div class="{{ 'sm:col-span-2' if f.wide }}">
+      <dt class="text-xs text-slate-500">{{ f.label }}</dt>
+      <dd class="{{ 'whitespace-pre-line' if f.type == 'textarea' }} {{ 'tabular-nums' if f.type == 'money' }}">{{ text or '—' }}</dd>
+    </div>
+    {% endfor %}
+    {% for label, value in kind.columns %}
+    <div><dt class="text-xs text-slate-500">{{ label }}</dt><dd class="tabular-nums">{{ value(item, today) or '—' }}</dd></div>
+    {% endfor %}
+    {% if kind.key == 'purchases' %}
+    <div class="sm:col-span-2"><dt class="text-xs text-slate-500">Receipt</dt>
+      <dd>{% if item.stored_name %}<a href="/expenses/purchases/{{ item.id }}/receipt" target="_blank" rel="noopener" class="text-emerald-700 hover:underline" data-receipt>{{ item.file_name }}</a>{% else %}None yet{% if can_edit %}: add it with Edit{% endif %}{% endif %}</dd></div>
+    {% endif %}
+  </dl>
+
+  <section class="rounded-xl bg-white border border-slate-200 p-4 text-sm content-start" data-history>
+    <h3 class="font-semibold mb-2">History</h3>
+    <ul class="space-y-1.5">
+      {% for h in history %}
+      <li><span class="text-slate-500 tabular-nums">{{ h.at|shortdate }}</span> · {{ h.who }} · {{ h.action }}{% if h.detail %}<span class="block text-xs text-slate-500">{{ h.detail }}</span>{% endif %}</li>
+      {% else %}<li class="text-slate-500">Nothing yet.</li>{% endfor %}
+    </ul>
+  </section>
+</div>
+
+{% if kind.key == 'contractors' %}
+<section class="mt-4 rounded-xl bg-white border border-slate-200 p-4" data-payments>
+  <h3 class="font-semibold">Payments</h3>
+  <div class="overflow-x-auto mt-2">
+  <table class="w-full text-sm">
+    <thead class="text-left text-xs text-slate-500"><tr><th class="py-1 pr-3">Date</th><th class="py-1 pr-3 text-right">Amount</th><th class="py-1 pr-3">Reference</th><th class="py-1 pr-3">Invoice</th><th class="py-1 pr-3">Notes</th><th></th></tr></thead>
+    <tbody class="divide-y divide-slate-100">
+      {% for p in item.payments %}
+      <tr data-payment="{{ p.id }}">
+        <td class="py-1.5 pr-3 tabular-nums whitespace-nowrap">{{ fmt(p.date) }}</td>
+        <td class="py-1.5 pr-3 tabular-nums text-right whitespace-nowrap">{{ money(p.amount, p.currency) }}</td>
+        <td class="py-1.5 pr-3">{{ p.reference or '' }}</td>
+        <td class="py-1.5 pr-3">{% if p.stored_name %}<a href="/expenses/contractors/{{ item.id }}/payments/{{ p.id }}/file" target="_blank" rel="noopener" class="text-emerald-700 hover:underline">{{ p.file_name }}</a>{% endif %}</td>
+        <td class="py-1.5 pr-3 text-slate-600">{{ p.notes or '' }}</td>
+        <td class="py-1.5 text-right">{% if can_edit %}
+          <form method="post" action="/expenses/contractors/{{ item.id }}/payments/{{ p.id }}/remove" onsubmit="return confirm('Remove this payment? It stays in the history.')">
+            <button class="text-xs text-red-700 hover:underline">Remove</button></form>{% endif %}</td>
+      </tr>
+      {% else %}<tr><td colspan="6" class="py-3 text-slate-500">No payments yet.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% if can_edit %}
+  <form method="post" enctype="multipart/form-data" action="/expenses/contractors/{{ item.id }}/payments" class="mt-3 grid gap-2 sm:grid-cols-6 items-end" data-add-payment>
+    <input type="hidden" name="form_token" value="{{ form_token() }}">
+    <label class="block"><span class="text-xs text-slate-600">Date</span>{{ date_input('date', request.query_params.get('date') or fmt(today), field, required=true) }}</label>
+    <label class="block"><span class="text-xs text-slate-600">Amount</span><input name="amount" value="{{ request.query_params.get('amount', '') }}" required inputmode="decimal" class="{{ field }} tabular-nums"></label>
+    <label class="block"><span class="text-xs text-slate-600">Currency</span>
+      <select name="currency" class="{{ field }}">{% for c in currencies %}<option {{ 'selected' if c == item.currency }}>{{ c }}</option>{% endfor %}</select></label>
+    <label class="block"><span class="text-xs text-slate-600">Reference</span><input name="reference" value="{{ request.query_params.get('reference', '') }}" maxlength="100" class="{{ field }}"></label>
+    <label class="block"><span class="text-xs text-slate-600">Invoice (PDF, JPG, PNG)</span><input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png" class="mt-1 block text-xs w-full"></label>
+    <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-10 text-sm hover:bg-emerald-700">Add payment</button>
+    <label class="block sm:col-span-6"><span class="text-xs text-slate-600">Notes <span class="text-slate-400">(optional)</span></span><input name="notes" maxlength="2000" class="{{ field }}"></label>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if kind.key == 'loans' %}
+<section class="mt-4 rounded-xl bg-white border border-slate-200 p-4" data-repayments>
+  <h3 class="font-semibold">Repayments <span class="text-sm font-normal text-slate-500">· {{ money(item.repaid, item.currency) }} repaid, {{ money(item.outstanding, item.currency) }} outstanding</span></h3>
+  <table class="w-full text-sm mt-2">
+    <thead class="text-left text-xs text-slate-500"><tr><th class="py-1 pr-3">Date</th><th class="py-1 pr-3 text-right">Amount</th><th class="py-1 pr-3">Notes</th><th></th></tr></thead>
+    <tbody class="divide-y divide-slate-100">
+      {% for r in item.repayments %}
+      <tr data-repayment="{{ r.id }}">
+        <td class="py-1.5 pr-3 tabular-nums">{{ fmt(r.date) }}</td>
+        <td class="py-1.5 pr-3 tabular-nums text-right">{{ money(r.amount, item.currency) }}</td>
+        <td class="py-1.5 pr-3 text-slate-600">{{ r.notes or '' }}</td>
+        <td class="py-1.5 text-right">{% if can_edit %}
+          <form method="post" action="/expenses/loans/{{ item.id }}/repayments/{{ r.id }}/remove" onsubmit="return confirm('Remove this repayment? It stays in the history.')">
+            <button class="text-xs text-red-700 hover:underline">Remove</button></form>{% endif %}</td>
+      </tr>
+      {% else %}<tr><td colspan="4" class="py-3 text-slate-500">No repayments yet.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  {% if can_edit and item.outstanding %}
+  <form method="post" action="/expenses/loans/{{ item.id }}/repayments" class="mt-3 grid gap-2 sm:grid-cols-4 items-end" data-add-repayment>
+    <input type="hidden" name="form_token" value="{{ form_token() }}">
+    <label class="block"><span class="text-xs text-slate-600">Date</span>{{ date_input('date', fmt(today), field, required=true) }}</label>
+    <label class="block"><span class="text-xs text-slate-600">Amount ({{ item.currency }})</span><input name="amount" required inputmode="decimal" class="{{ field }} tabular-nums"></label>
+    <label class="block"><span class="text-xs text-slate-600">Notes <span class="text-slate-400">(optional)</span></span><input name="notes" maxlength="2000" class="{{ field }}"></label>
+    <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-10 text-sm hover:bg-emerald-700">Add repayment</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

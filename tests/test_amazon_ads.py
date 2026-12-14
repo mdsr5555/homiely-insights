@@ -57,12 +57,13 @@ class FakeAmazon:
                              {"profileId": 222, "countryCode": "FR", "currencyCode": "EUR", "accountInfo": {"name": "Homiely FR", "type": "seller"}},
                              {"profileId": 333, "countryCode": "DE", "currencyCode": "EUR", "accountInfo": {"type": "seller"}}])
         if method == "POST" and path == "/reporting/reports":
-            kind = {"spAdvertisedProduct": "SP", "sbCampaigns": "SB", "sdCampaigns": "SD"}[kwargs["json"]["configuration"]["reportTypeId"]]
+            kind = {"spAdvertisedProduct": "SP", "sbCampaigns": "SB", "sdCampaigns": "SD",
+                    "spSearchTerm": "ST"}[kwargs["json"]["configuration"]["reportTypeId"]]
             body = kwargs["json"]
             days = (date.fromisoformat(body["endDate"]) - date.fromisoformat(body["startDate"])).days + 1
             if days > 31:  # what Amazon says
                 return Response({"code": "400", "detail": f"startDate to endDate range ({days} days) must not exceed maximum range (31 days)"}, 400)
-            if kind not in self.reports:
+            if kind not in self.reports and kind != "ST":  # search terms: none unless a test gives some
                 return Response({"code": "UNAUTHORIZED"}, 403)
             return Response({"reportId": kind})
         if path.startswith("/reporting/reports/"):
@@ -70,7 +71,7 @@ class FakeAmazon:
         raise AssertionError(path)
 
     def get(self, url, timeout=None):
-        return Response(content=gzip.compress(json.dumps(self.reports[url.rsplit("/", 1)[1]]).encode()))
+        return Response(content=gzip.compress(json.dumps(self.reports.get(url.rsplit("/", 1)[1], [])).encode()))
 
 
 def connect(db, monkeypatch, fake):
@@ -175,8 +176,13 @@ def test_reports_sync_and_the_advertising_tab(logged_in, db, ads_keys, monkeypat
 
 
 def test_advertising_says_what_includes_vat_and_has_tacos_in_every_table(logged_in, db, ads_keys, monkeypatch, shop):  # noqa: F811
+    from app.models import DailySales
     connect(db, monkeypatch, FakeAmazon({"SP": SP, "SB": SB}))
     amazon_ads.sync(db, date(2026, 10, 1), sleep=lambda s: None)
+    # Every order placed (ads and organic), from the orders report: £168 including VAT, £140 excluding.
+    for sku, revenue, orders in ((shop["a"], "120.00", 10), (shop["c"], "48.00", 4)):
+        db.add(DailySales(sku_id=sku.id, channel="amazon", marketplace="UK", date=date(2026, 9, 10), units=orders,
+                          orders=orders, revenue=D(revenue), currency="GBP"))
     db.commit()
     page = logged_in.get("/reports/amazon/advertising?period=custom&start=01/09/2026&end=30/09/2026").text
     # No VAT switch: the figures as Amazon reports them (Seller Central), each card's ⓘ saying which way.
@@ -185,12 +191,20 @@ def test_advertising_says_what_includes_vat_and_has_tacos_in_every_table(logged_
     kpis = page.split("data-ads-kpis")[1].split("data-ads-table")[0]
     assert "Excluding VAT. What the ads cost" in kpis and "Including VAT. Sales Amazon attributes" in kpis
     assert "Excluding VAT. Cost per click" in kpis
-    assert "excluding VAT like the spend" in kpis  # TACoS on sales excluding VAT, the same as Profit & Loss
+    # TACoS: spend ÷ total sales excluding VAT (£19.75 ÷ £140), the orders placed as Seller Central counts them.
+    tile = lambda name: kpis.split(f'data-ads-kpi="{name}"')[1].split("</div>")[0]  # noqa: E731
+    assert "14.1%</p>" in tile("TACoS") and "£140.00" in tile("TACoS")
+    assert "£168.00</p>" in tile("Total sales") and "Excluding VAT: £140.00" in tile("Total sales")
+    assert ">11</p>" in tile("Ad orders") and ">14</p>" in tile("Total orders") and ">11</p>" in tile("Ad units")
+    assert 'data-ads-kpi="Orders"' not in kpis and 'data-ads-kpi="Units"' not in kpis
     # TACoS in every table: an ad type or campaign over the account's sales, a SKU over its own.
     tables = page.split('data-ads-table="product"')[1]
-    assert "About TACoS" in tables
+    assert "About TACoS" in tables and "<th>Ad orders</th><th>Total orders</th><th>Ad units</th>" in tables
     cells = re.findall(r"data-tacos>([^<]*)<", tables)
     assert len(cells) == 5 and cells[0] != "–"
+    sku_table = page.split('data-ads-table="sku"')[1].split("</table>")[0]
+    oval = sku_table.split("AMZ-OVAL</td>")[1].split("</tr>")[0]  # £12.50 ÷ its own £100
+    assert "12.5%" in oval and "data-total-orders>10<" in oval
 
 
 def test_profit_and_loss_says_when_amazon_ads_doesnt_reach_back_to_the_period(logged_in, db, ads_keys, monkeypatch, shop):  # noqa: F811
@@ -330,7 +344,7 @@ def test_a_profile_without_sponsored_brands_is_asked_once_and_not_a_problem(db, 
     result = amazon_ads.sync(db, date(2026, 10, 1), sleep=lambda s: None)
     assert result.problems == [] and reports_asked(db, "SB") == [] and reports_asked(db, "SD") == []
     uk_posts = [a for a in fake.asked if a[:2] == ("POST", "/reporting/reports") and a[2] == "111"]
-    assert len(uk_posts) == 3 + 2 + 2  # SP 3 parts; SB and SD: the old part refused, then the next, then stopped
+    assert len(uk_posts) == 3 + 2 + 2 + 3  # SP 3 parts; SB and SD: the old part refused, then the next, then stopped; search terms 3
 
 
 def test_dev_loads_5_weeks_the_first_time(monkeypatch):
@@ -389,18 +403,18 @@ def test_a_slow_report_is_collected_later_never_asked_for_twice(db, ads_keys, mo
     first = amazon_ads.sync(db, date(2026, 10, 1), sleep=lambda s: None, wait_rounds=0)
     db.commit()
     asked = sum(1 for a in fake.asked if a[0] == "POST")
-    assert first.problems == [] and first.rows == 0 and first.pending == 6  # UK and FR: 3 parts of 90 days each
+    assert first.problems == [] and first.rows == 0 and first.pending == 12  # UK and FR: 3 parts of 90 days each, SP and its search terms
     assert amazon_ads.profile_for(db, "UK").synced_from is None  # not loaded yet: P&L keeps its estimate
     # The collect job (no asking): Amazon still making them (twice), then ready.
     for _ in range(2):
-        assert amazon_ads.sync(db, date(2026, 10, 1), asking=False, wait_rounds=0).pending == 6
+        assert amazon_ads.sync(db, date(2026, 10, 1), asking=False, wait_rounds=0).pending == 12
     done = amazon_ads.sync(db, date(2026, 10, 1), asking=False, wait_rounds=0)
     db.commit()
     assert done.pending == 0 and done.rows == 4 and sum(1 for a in fake.asked if a[0] == "POST") == asked
     assert amazon_ads.profile_for(db, "UK").synced_from == date(2026, 7, 3)
     # Asked again soon after: no report is asked for again (made in the last 12 hours).
     amazon_ads.sync(db, date(2026, 10, 1), wait_rounds=0)
-    assert db.scalar(select(func.count()).select_from(AmazonAdsReport)) == 6
+    assert db.scalar(select(func.count()).select_from(AmazonAdsReport)) == 12
     # One Amazon never makes: failed after 6 hours, and said so.
     db.add(AmazonAdsReport(profile_id=amazon_ads.profile_for(db, "UK").id, ad_product="SP", start=date(2026, 9, 1),
                            end=date(2026, 9, 30), report_id="never", batch="b", status="pending",
@@ -485,3 +499,13 @@ def test_production_never_refills_beyond_its_first_sync(db, ads_keys, monkeypatc
     db.commit()
     assert (date(2026, 9, 18), date(2026, 10, 1)) in reports_asked(db, "SP")  # just the last 14 days
     assert len(reports_asked(db, "SP")) == 3 + 1  # the first sync's 3 parts, then one 14-day report: no refill
+
+
+def test_lost_damaged_and_search_brand_use_the_whole_screen_width(logged_in):
+    for tab in ("lost-damaged", "search-brand"):
+        assert "max-w-none" in logged_in.get(f"/reports/amazon/{tab}").text
+    assert "max-w-none" in logged_in.get("/reports/amazon/returns-quality").text
+
+
+def test_inventory_health_uses_the_whole_screen_width(logged_in):
+    assert "max-w-none" in logged_in.get("/reports/amazon/inventory-health").text

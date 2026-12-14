@@ -1,0 +1,75 @@
+{% extends "expenses/_layout.html" %}
+{% block title %}Expenses · Homiely Insights{% endblock %}
+{% set card = "rounded-xl bg-white border border-slate-200 p-4" %}
+{% block expenses %}
+{% if not (seen.subscriptions or seen.purchases or seen.contractors or seen.loans or seen.cards) %}
+<p class="text-sm text-slate-600">You may open Expenses but none of its tabs. A super admin can give your role a tab in Access Management → Roles &amp; permissions.</p>
+{% endif %}
+<div class="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
+  {% if seen.cards and data.promotions %}
+  <section class="{{ card }} border-amber-300 bg-amber-50 lg:col-span-2 xl:col-span-3" data-promotions>
+    <h2 class="font-semibold text-amber-900">Card promotions ending</h2>
+    <ul class="mt-2 text-sm space-y-1">
+      {% for c, state in data.promotions %}
+      <li><a href="/expenses/cards/{{ c.id }}" class="font-medium text-amber-900 hover:underline">{{ c.label }}</a>
+        {{ c.promotion or 'Promotion' }}{% if c.promotion_rate is not none %} ({{ '%g'|format(c.promotion_rate) }}%){% endif %}
+        {% if state == 'ending' %}ends {{ fmt(c.promotion_end) }}, in {{ (c.promotion_end - today).days }} days{% else %}ended {{ fmt(c.promotion_end) }}{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if seen.subscriptions %}
+  <section class="{{ card }}" data-monthly>
+    <h2 class="font-semibold">Subscriptions a month</h2>
+    <p class="text-xs text-slate-500">Running subscriptions and memberships, yearly and quarterly ones as a monthly share.</p>
+    <table class="w-full text-sm mt-2">
+      {% for name, totals in data.monthly.items() %}
+      <tr><td class="py-1">{{ name }}</td><td class="py-1 text-right tabular-nums">{{ totals_text(totals) }}</td></tr>
+      {% else %}<tr><td class="py-2 text-slate-500">None yet.</td></tr>{% endfor %}
+      {% if data.monthly_total %}
+      <tr class="border-t border-slate-200 font-medium"><td class="py-1">All</td><td class="py-1 text-right tabular-nums" data-monthly-total>{{ totals_text(data.monthly_total) }}</td></tr>
+      {% endif %}
+    </table>
+  </section>
+  <section class="{{ card }}" data-renewals>
+    <h2 class="font-semibold">Renewing in the next 30 days</h2>
+    <ul class="mt-2 text-sm space-y-1">
+      {% for day, s in data.renewals %}
+      <li class="flex justify-between gap-2"><span><span class="tabular-nums text-slate-500">{{ fmt(day) }}</span> <a href="/expenses/subscriptions/{{ s.id }}" class="text-emerald-700 hover:underline">{{ s.name }}</a></span>
+        <span class="tabular-nums">{{ money(s.amount, s.currency) }}</span></li>
+      {% else %}<li class="text-slate-500">Nothing renews in the next 30 days.</li>{% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if seen.purchases or seen.contractors %}
+  <section class="{{ card }}" data-months>
+    <h2 class="font-semibold">By month</h2>
+    <table class="w-full text-sm mt-2">
+      <thead class="text-left text-xs text-slate-500"><tr><th class="py-1">Month</th>
+        {% if seen.purchases %}<th class="py-1 text-right">Purchases</th>{% endif %}
+        {% if seen.contractors %}<th class="py-1 text-right">Contractors</th>{% endif %}</tr></thead>
+      {% for month, purchases, contractors in data.months %}
+      <tr><td class="py-1 whitespace-nowrap">{{ month.strftime('%b %Y') }}</td>
+        {% if seen.purchases %}<td class="py-1 text-right tabular-nums">{{ totals_text(purchases) or '—' }}</td>{% endif %}
+        {% if seen.contractors %}<td class="py-1 text-right tabular-nums">{{ totals_text(contractors) or '—' }}</td>{% endif %}</tr>
+      {% endfor %}
+    </table>
+  </section>
+  {% endif %}
+
+  {% if seen.loans %}
+  <section class="{{ card }}" data-loans>
+    <h2 class="font-semibold">Loans outstanding</h2>
+    <p class="text-lg font-semibold tabular-nums mt-1" data-loans-total>{{ totals_text(data.loans_outstanding) or 'None' }}</p>
+    <ul class="mt-2 text-sm space-y-1">
+      {% for loan in data.open_loans %}
+      <li class="flex justify-between gap-2"><a href="/expenses/loans/{{ loan.id }}" class="text-emerald-700 hover:underline">{{ loan.lender }}</a>
+        <span class="tabular-nums">{{ money(loan.outstanding, loan.currency) }}{% if loan.due_date %} <span class="text-xs {{ 'text-red-700' if loan.due_date < today else 'text-slate-500' }}">by {{ fmt(loan.due_date) }}</span>{% endif %}</span></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

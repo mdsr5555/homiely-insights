@@ -1,0 +1,144 @@
+{% extends "expenses/_layout.html" %}
+{% from "_dates.html" import date_input %}
+{% block title %}Export · Expenses · Homiely Insights{% endblock %}
+{% set field = "mt-1 w-full rounded-lg border border-slate-300 px-3 h-10 text-base sm:text-sm bg-white" %}
+{% block expenses %}
+<form method="post" action="/expenses/export/download" class="grid gap-4 lg:grid-cols-3" data-export-form>
+  <div class="lg:col-span-2 space-y-3">
+    {% if error %}<p class="rounded-lg bg-red-50 border border-red-200 text-red-800 px-3 py-2 text-sm" role="alert" data-error>{{ error }}</p>{% endif %}
+    {% set chosen = namespace(key='custom') %}
+    {% for label, start, end in ranges %}{% if start == state.date_from and end == state.date_to %}{% set chosen.key = start %}{% endif %}{% endfor %}
+    <div class="flex flex-wrap gap-3 items-stretch">
+    <section class="rounded-xl bg-white border border-slate-200 p-4 flex flex-wrap gap-3 items-end" data-period-box>
+      <label class="block w-64"><span class="text-sm text-slate-600">Period</span>
+        <select class="{{ field }}" data-period aria-label="Period">
+          {% for label, start, end in ranges %}<option value="{{ start }}|{{ end }}" {{ 'selected' if chosen.key == start }}>{{ label }}</option>{% endfor %}
+          <option value="custom" {{ 'selected' if chosen.key == 'custom' }}>Custom dates…</option>
+        </select></label>
+      <div class="flex gap-3 {{ '' if chosen.key == 'custom' else 'hidden' }}" data-custom-dates>
+        <label class="block w-44"><span class="text-sm text-slate-600">From</span>{{ date_input('date_from', state.date_from, field, required=true) }}</label>
+        <label class="block w-44"><span class="text-sm text-slate-600">To</span>{{ date_input('date_to', state.date_to, field, required=true) }}</label>
+      </div>
+    </section>
+    <fieldset class="rounded-xl bg-white border border-slate-200 p-4 text-sm flex flex-col justify-center gap-2" data-column-choice>
+      <legend class="sr-only">Columns</legend>
+      <span class="text-slate-600">Columns</span>
+      <label class="flex items-center gap-2"><input type="radio" name="columns_preset" value="default" data-columns="minimal" {{ 'checked' if state.get('preset', 'default') == 'default' }}> Default columns</label>
+      <label class="flex items-center gap-2"><input type="radio" name="columns_preset" value="all" data-columns="all" {{ 'checked' if state.get('preset') == 'all' }}> Every column</label>
+    </fieldset>
+    </div>
+    <p class="text-xs text-slate-500" data-count-note>The number by each table is how many rows these dates give it; each table says which rows the dates choose.</p>
+    {% for d in datasets %}
+    {% set picked = state.columns.get(d.key, []) %}
+    <fieldset class="rounded-xl bg-white border border-slate-200 p-4" data-export-table="{{ d.key }}">
+      <legend class="sr-only">{{ d.title }}</legend>
+      <label class="flex items-center gap-2 font-semibold">
+        <input type="checkbox" name="table" value="{{ d.key }}" {{ 'checked' if d.key in state.tables }} class="h-4 w-4"> {{ d.title }}
+        <span class="rounded-full px-2 text-xs font-medium {{ 'bg-emerald-50 text-emerald-800' if counts.get(d.key) else 'bg-slate-100 text-slate-500' }}" data-count="{{ d.key }}">{{ counts.get(d.key, '') }}</span>
+        <span class="text-xs font-normal text-slate-500">· {{ d.dated }}</span></label>
+      <div class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+        {% for c in d.columns %}
+        <label class="inline-flex items-center gap-1.5 {{ 'text-amber-800' if c.private }}">
+          <input type="checkbox" name="col_{{ d.key }}" value="{{ c.key }}" {{ 'checked' if c.key in picked }} {{ 'data-minimal' if c.key in minimal[d.key] }} {{ 'data-private' if c.private }} class="h-3.5 w-3.5">
+          {{ c.label }}{% if c.private %} <span class="text-[11px]" data-private>(never emailed)</span>{% endif %}</label>
+        {% endfor %}
+      </div>
+    </fieldset>
+    {% else %}
+    <p class="text-sm text-slate-600">You may not see any Expenses tab, so there is nothing to export.</p>
+    {% endfor %}
+  </div>
+
+  <div class="space-y-3 content-start">
+    <section class="rounded-xl bg-white border border-slate-200 p-4 text-sm">
+      <h2 class="font-semibold">Format</h2>
+      {% for key, label in formats.items() %}
+      <label class="flex items-center gap-2 mt-2"><input type="radio" name="format" value="{{ key }}" {{ 'checked' if state.format == key }}> {{ label }}</label>
+      {% endfor %}
+      <label class="flex items-center gap-2 mt-3"><input type="checkbox" name="receipts" value="1" {{ 'checked' if state.receipts }}> Include receipts and invoices</label>
+      <input type="hidden" name="download_token" value="" data-download-token>
+      <button class="mt-4 w-full rounded-lg bg-emerald-600 text-white font-medium px-4 h-10 text-sm hover:bg-emerald-700" data-download>Download</button>
+    </section>
+    {% if can_email %}
+    <section class="rounded-xl bg-white border border-slate-200 p-4 text-sm" data-email-box>
+      <h2 class="font-semibold">Email to an accountant</h2>
+      {% if accountants %}
+      {% if senders %}
+      <label class="block mt-2"><span class="text-slate-600">Send from</span>
+        <select name="sender" class="{{ field }}" data-sender>
+          {% for key, address in senders %}<option value="{{ key }}" {{ 'selected' if state.get('sender') == key }}>{{ address }}</option>{% endfor %}
+        </select></label>
+      {% endif %}
+      <label class="block mt-2"><span class="text-slate-600">Accountant</span>
+        <select name="accountant_id" class="{{ field }}" data-accountant>
+          {% for a in accountants %}<option value="{{ a.id }}" {{ 'selected' if state.get('accountant_id') == a.id|string }} {{ 'disabled' if not a.email }}>{{ a.label }}{{ ' · ' ~ a.email if a.email else ' (no email)' }}</option>{% endfor %}
+        </select></label>
+      <label class="block mt-2"><span class="text-slate-600">Message <span class="text-slate-400">(optional)</span></span>
+        <textarea name="note" rows="3" maxlength="2000" class="{{ field }} h-auto py-2">{{ state.get('note', '') }}</textarea></label>
+      <p class="text-xs text-slate-500 mt-2">Internal notes are never sent. Up to 20 MB with the files.{% if not environment().is_prod %} This copy sends only to the test address.{% endif %}</p>
+      <button formaction="/expenses/export/email" class="mt-3 w-full rounded-lg border border-emerald-600 text-emerald-800 font-medium px-4 h-10 text-sm hover:bg-emerald-50"
+              onclick="return confirm('Email these expenses to the accountant?')" data-email>Send email</button>
+      {% else %}
+      <p class="mt-2 text-slate-600">No accountants yet: add them in HR Management → Accountants.</p>
+      {% endif %}
+    </section>
+    {% endif %}
+    <section class="rounded-xl bg-white border border-slate-200 p-4 text-sm" data-export-history>
+      <h2 class="font-semibold">Recent exports</h2>
+      <ul class="mt-2 space-y-1.5">
+        {% for h in history %}
+        <li><span class="text-slate-500 tabular-nums">{{ h.at|shortdate }}</span> · {{ h.who }} · {{ h.action }}<span class="block text-xs text-slate-500">{{ h.detail }}</span></li>
+        {% else %}<li class="text-slate-500">None yet.</li>{% endfor %}
+      </ul>
+    </section>
+  </div>
+</form>
+<script>
+(() => {
+  const form = document.querySelector("[data-export-form]");
+  const from = form.querySelector('input[name="date_from"]'), to = form.querySelector('input[name="date_to"]');
+  const note = form.querySelector("[data-count-note]"), noteText = note.textContent;
+  async function refresh() {
+    const r = await fetch(`/expenses/export/counts?date_from=${encodeURIComponent(from.value)}&date_to=${encodeURIComponent(to.value)}`);
+    const data = await r.json();
+    note.textContent = data.error || noteText;
+    note.classList.toggle("text-red-700", !!data.error);
+    form.querySelectorAll("[data-count]").forEach(el => {
+      const n = data.counts ? data.counts[el.dataset.count] : undefined;
+      el.textContent = n === undefined ? "" : n;
+      el.className = "rounded-full px-2 text-xs font-medium " + (n ? "bg-emerald-50 text-emerald-800" : "bg-slate-100 text-slate-500");
+    });
+  }
+  [from, to].forEach(input => input.addEventListener("change", refresh));
+  // Period: a quarter fills the dates; "Custom dates…" shows them.
+  const period = form.querySelector("[data-period]"), custom = form.querySelector("[data-custom-dates]");
+  period.addEventListener("change", () => {
+    custom.classList.toggle("hidden", period.value !== "custom");
+    if (period.value !== "custom") { [from.value, to.value] = period.value.split("|"); refresh(); }
+  });
+  // Columns: Default (the minimal ones) or Every column (internal notes stay unticked).
+  form.querySelectorAll("[data-columns]").forEach(b => b.addEventListener("change", () => {
+    const all = b.dataset.columns === "all";
+    form.querySelectorAll('input[name^="col_"]').forEach(box => {
+      box.checked = all ? !box.hasAttribute("data-private") : box.hasAttribute("data-minimal");
+    });
+  }));
+  // A download doesn't leave the page: when the file arrives (the server sets a cookie with this
+  // download's token), the form is usable again.
+  form.addEventListener("submit", (e) => {
+    if (!e.submitter || !e.submitter.hasAttribute("data-download")) return;
+    const token = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    form.querySelector("[data-download-token]").value = token;
+    const started = Date.now();
+    const timer = setInterval(() => {
+      if (document.cookie.includes("expenses_download=" + token) || Date.now() - started > 120000) {
+        clearInterval(timer);
+        delete form.dataset.sending;
+        form.querySelectorAll("[data-spinner]").forEach(s => s.remove());
+        form.querySelectorAll("button:disabled").forEach(b => { b.disabled = false; });
+      }
+    }, 500);
+  });
+})();
+</script>
+{% endblock %}

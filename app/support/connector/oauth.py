@@ -103,7 +103,7 @@ def deny(db: Session, request_id: str) -> str | None:
     return construct_redirect_uri(found[1]["redirect_uri"], error="access_denied", state=found[1].get("state"))
 
 
-# ---------------------------------------------------------------- approvals (Settings → Claude connector)
+# ---------------------------------------------------------------- approvals (Settings → Claude connectors → Carrier claims)
 
 
 def grants(db: Session) -> list[dict]:

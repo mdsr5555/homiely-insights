@@ -3,12 +3,12 @@
 {% from "_macros.html" import thumb, info %}
 {% from "_dates.html" import date_input %}
 {% block title %}Amazon reports · {{ tabs[tab][0] }} · Homiely Insights{% endblock %}
-{# Profit & Loss and Advertising are wide worksheets: they use the whole screen width. #}
-{% block main_width %}{{ 'max-w-none' if tab in ('profit-loss', 'advertising') else 'max-w-5xl' }}{% endblock %}
+{# Profit & Loss, Advertising, Inventory Health, Lost & Damaged and Search & Brand are wide worksheets: they use the whole screen width. #}
+{% block main_width %}{{ 'max-w-none' if tab in ('profit-loss', 'advertising', 'inventory-health', 'lost-damaged', 'search-brand', 'ranking', 'sales-traffic', 'listing-health', 'returns-quality') else 'max-w-5xl' }}{% endblock %}
 {% block content %}
 <div class="flex items-center justify-between gap-2 mb-4">
   <h1 class="text-2xl font-semibold">Amazon reports</h1>
-  {% call info("About Amazon reports") %}<span class="block max-h-[60vh] overflow-y-auto text-xs space-y-1">Money and performance from Amazon. Reports open to super admins and admins.{% if tab == 'profit-loss' %}<span class="block mt-2" data-how>How this is calculated: from the money Amazon posts (Finances API) for this account only, by the day it was posted, in the account's own currency (Amazon UK in £, Amazon France in €; anything posted in another currency is converted at the ECB rate of that day, and so are product costs, which are kept in GBP).
+  {% call info("About Amazon reports") %}<span class="block max-h-[60vh] overflow-y-auto text-xs space-y-1">Money and performance from Amazon. Each report opens to the roles given it in Access Management → Roles & permissions.{% if tab == 'profit-loss' %}<span class="block mt-2" data-how>How this is calculated: from the money Amazon posts (Finances API) for this account only, by the day it was posted, in the account's own currency (Amazon UK in £, Amazon France in €; anything posted in another currency is converted at the ECB rate of that day, and so are product costs, which are kept in GBP).
   Revenue = product price + shipping + gift wrap − promotions. Amazon fees include reimbursements as income. Refunds are money returned to customers.
   COGS = units sold × the product cost valid on the sale's day (Products → Product cost: the landed cost of stock that had arrived by then; else Missing product costs; a cost set on Reports → Product costs always wins).
   Returned units aren't resold, so a return never reduces COGS; only the refund shows.
@@ -21,7 +21,7 @@
   The comparison is always the same number of days, immediately before the period.</span>{% endif %}{% if tab == 'advertising' %}<span class="block mt-2" data-ads-how>Which figures include VAT (each card's ⓘ says too), the same as Seller Central:
   <span class="block">• Excluding VAT: spend and CPC. Amazon reports ad spend without VAT and invoices the VAT on it separately (reclaimed in the VAT return).</span>
   <span class="block">• Including VAT: ad sales (the price the customer paid), as Seller Central reports them.</span>
-  <span class="block">• TACoS: spend ÷ all sales, both excluding VAT, the same as Profit &amp; Loss.</span>
+  <span class="block">• TACoS: spend ÷ total sales (every order placed in the period, ads and organic, as Seller Central's Sales dashboard), both excluding VAT, the same as Profit &amp; Loss.</span>
   <span class="block">• ACoS (spend ÷ ad sales) and ROAS (ad sales ÷ spend) mix the two, exactly as Seller Central works them out, so they match it for the same dates.</span>
   <span class="block">• Orders, units, impressions, clicks, CTR and conversion are counts: no VAT.</span></span>{% endif %}</span>{% endcall %}
 </div>
@@ -29,6 +29,20 @@
 
 {% if tab == 'advertising' %}
 {% include "_advertising.html" %}
+{% elif tab == 'inventory-health' %}
+{% include "_inventory_health.html" %}
+{% elif tab == 'search-brand' %}
+{% include "_search_brand.html" %}
+{% elif tab == 'ranking' %}
+{% include "_ranking.html" %}
+{% elif tab == 'sales-traffic' %}
+{% include "_sales_traffic.html" %}
+{% elif tab == 'listing-health' %}
+{% include "_listing_health.html" %}
+{% elif tab == 'lost-damaged' %}
+{% include "_lost_damaged.html" %}
+{% elif tab == 'returns-quality' %}
+{% include "_returns_quality.html" %}
 {% elif tab != 'profit-loss' %}
 <section class="rounded-xl bg-white border border-slate-200 p-6 text-center" data-coming-soon>
   <p class="text-xs font-semibold uppercase tracking-wide text-emerald-700">Coming soon</p>
@@ -164,7 +178,10 @@
   {% set acct = (both.incl.rows|selectattr('key', 'equalto', 'unallocated')|first) %}{% set acct_e = excl_rows.get('unallocated') %}
   <div hidden data-account-sum data-revenue-i="{{ acct.revenue if acct else 0 }}" data-revenue-e="{{ acct_e.revenue if acct_e else 0 }}"
        data-net-i="{{ acct.net if acct else 0 }}" data-net-e="{{ acct_e.net if acct_e else 0 }}" data-ads-i="{{ acct.ads if acct else 0 }}" data-ads-e="{{ acct_e.ads if acct_e else 0 }}"
-       data-invested-i="{{ acct.invested if acct else 0 }}" data-invested-e="{{ acct_e.invested if acct_e else 0 }}"></div>
+       data-invested-i="{{ acct.invested if acct else 0 }}" data-invested-e="{{ acct_e.invested if acct_e else 0 }}"
+       {# orders placed for SKUs without a row of their own, so the summary's TACoS equals the tile's #}
+       data-ordered-i="{{ both.incl.total.ordered_sales - (both.incl.rows|rejectattr('key', 'equalto', 'unallocated')|sum(attribute='ordered_sales')) }}"
+       data-ordered-e="{{ both.excl.total.ordered_sales - (both.excl.rows|rejectattr('key', 'equalto', 'unallocated')|sum(attribute='ordered_sales')) }}"></div>
   <div class="grid grid-cols-3 sm:grid-cols-7 gap-2 text-xs" data-summary>
     {% for key, text in [('rows', 'Products'), ('units', 'Units'), ('revenue', 'Revenue'), ('net', 'Net profit'), ('margin', 'Margin'), ('roi', 'ROI'), ('tacos', 'TACoS')] %}
     <div class="rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 min-w-0"><span class="block text-slate-500">{{ text }}</span><span class="block font-semibold tabular-nums truncate" data-sum="{{ key }}">–</span></div>
@@ -186,7 +203,8 @@
         <tr data-row data-search="{{ (r.label ~ ' ' ~ r.name ~ ' ' ~ r.group)|lower }}" class="{{ 'bg-red-50/60' if r.missing_cost }}"
             data-label="{{ r.label|lower }}" data-group="{{ (r.group or '~')|lower }}" data-units="{{ r.units }}"
             data-revenue-i="{{ r.revenue }}" data-revenue-e="{{ e.revenue }}" data-net-i="{{ r.net }}" data-net-e="{{ e.net }}"
-            data-invested-i="{{ r.invested }}" data-invested-e="{{ e.invested }}" data-ads-i="{{ r.ads }}" data-ads-e="{{ e.ads }}">
+            data-invested-i="{{ r.invested }}" data-invested-e="{{ e.invested }}" data-ads-i="{{ r.ads }}" data-ads-e="{{ e.ads }}"
+            data-ordered-i="{{ r.ordered_sales }}" data-ordered-e="{{ e.ordered_sales }}">
           <td class="px-3 py-2 min-w-[15rem] sticky left-0 z-[5] {{ 'bg-red-50' if r.missing_cost else 'bg-white' }}">
             <div class="flex items-center gap-2 min-w-0">
               {{ thumb(r.image, "w-8 h-8") }}
@@ -470,7 +488,8 @@
     put('net', money(net));
     put('margin', revenue ? percent(net / revenue * 100) : '–');
     put('roi', invested ? percent(net / invested * 100) : '–');
-    put('tacos', revenue > 0 ? percent(-ads / revenue * 100) : '–');
+    const base = {{ 'true' if both.incl.total.ordered_known else 'false' }} ? sum('ordered') + extra('ordered') : revenue;  // as the tile: orders placed
+    put('tacos', base > 0 ? percent(-ads / base * 100) : '–');
     document.querySelector('[data-sum-note]').textContent = term ? 'Matching products only (account-level costs left out).'
       : extra('net') ? `Net profit: products ${money(productNet)}, account-level costs ${money(extra('net'))}.` : '';
   }
