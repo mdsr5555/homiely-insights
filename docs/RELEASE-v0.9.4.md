@@ -271,7 +271,8 @@ Expected:
 - the checklist (ORDERS, SHIPMENTS, PRODUCT COST, each with a link). Landed costs now show in
   the order's own currency (£ for orders paid in pounds);
 - `No eBay buyer details stored.`;
-- 6 lines `Part N of 6: passed`, then **`RESULT: all 6 parts passed (0 failed).`**
+- 8 lines `Part N of 8: passed`, then **`RESULT: all 8 parts passed (0 failed).`** (The rehearsal on
+  14 December still ran 6 parts: part 6 ran out of memory and its files were run in two halves.)
 
 Leave tmux with `exit`. **STOP if** a test fails or buyer details are found.
 
