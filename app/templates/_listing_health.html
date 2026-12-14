@@ -93,7 +93,7 @@
             {% if item.issues|length > 1 %}<span class="block text-slate-500">+ {{ item.issues|length - 1 }} more ({% if r.errors %}{{ r.errors }} error{{ 's' if r.errors > 1 }}{% endif %}{% if r.errors and r.warnings %}, {% endif %}{% if r.warnings %}{{ r.warnings }} warning{{ 's' if r.warnings > 1 }}{% endif %} in all): ▸</span>{% endif %}
             {% else %}<span class="text-slate-400">Nothing</span>{% endif %}</td>
           <td class="!text-left text-xs" data-lh-todo>{% if item.advice %}{% set a = item.advice[0] %}<span class="font-medium">{{ a[1] }}:</span> <span class="line-clamp-3" title="{{ a[3] }}">{{ a[3] }}</span>{% if item.advice|length > 1 %}<span class="block text-slate-500">+ {{ item.advice|length - 1 }} more: ▸</span>{% endif %}
-            {% else %}<span class="text-emerald-700">Nothing: healthy</span>{% endif %}</td>
+            {% else %}<span class="text-emerald-700">Nothing: healthy</span>{% endif %}{% if r.seller_sku in lh_suggestions %}<span class="block text-emerald-800">✦ Claude's suggestion: ▸</span>{% endif %}</td>
           <td class="!text-left">{{ score_badge(item.score) }}</td>
           <td class="{{ 'text-amber-700' if r.found and r.images < 7 }}">{{ r.images if r.found else '–' }}</td>
           <td class="{{ 'text-amber-700' if r.found and r.bullets < 5 }}">{{ r.bullets if r.found else '–' }}</td>
@@ -107,6 +107,13 @@
           {% if item.advice %}<div class="text-xs mb-3"><p class="font-medium text-slate-700 mb-1">What to do</p><ol class="space-y-1 list-decimal ml-4">{% for prio, label, why, todo in item.advice %}
             <li><span class="font-medium">{{ label }}</span>: {{ why }} <span class="text-emerald-900"><span class="font-medium">Do:</span> {{ todo }}</span></li>{% endfor %}</ol>
             <a href="{{ h.seller_central }}/myinventory/inventory?searchField=all&amp;searchTerm={{ r.seller_sku|urlencode }}" target="_blank" rel="noopener" class="inline-block mt-1 underline text-emerald-800">Open {{ r.seller_sku }} in Seller Central ↗</a></div>{% endif %}
+          {% if r.found %}<div class="text-xs mb-3" data-lh-ai>
+            <div class="flex flex-wrap items-center gap-2 mb-1"><p class="font-medium text-slate-700">Suggest with Claude</p>
+              {% if lh_ai.ready %}<button type="button" class="rounded-lg border border-emerald-600 text-emerald-800 hover:bg-emerald-50 px-3 h-8" data-lh-suggest data-sku="{{ r.seller_sku }}">{{ 'Suggest again' if r.seller_sku in lh_suggestions else 'Suggest with Claude' }}</button>
+                <span class="text-slate-500">A better title, bullet points, search terms and what to fix, from the listing as it is on Amazon now (about half a minute; this month ${{ '%.2f'|format(lh_ai.spent) }} of ${{ '%.2f'|format(lh_ai.cap) }} used)</span>
+              {% else %}<span class="text-slate-500">Off: no Anthropic API key on this server.</span>{% endif %}</div>
+            <div data-lh-suggestion>{% if r.seller_sku in lh_suggestions %}{% set row, s = lh_suggestions[r.seller_sku] %}{% set error = none %}{% include "_listing_suggestion.html" %}{% endif %}</div>
+          </div>{% endif %}
           <div class="grid gap-4 lg:grid-cols-2 text-xs">
             <div><p class="font-medium text-slate-700 mb-1">Amazon's messages</p>
               {% if item.issues %}<ul class="space-y-1">{% for x in item.issues %}
@@ -153,7 +160,28 @@
     pick(b.dataset.lhPick); document.querySelector('[data-lh-table]').scrollIntoView({behavior: 'smooth', block: 'start'});
   }));
   search.addEventListener('input', apply);
-  table.addEventListener('click', e => {
+  table.addEventListener('click', async e => {
+    const copy = e.target.closest('[data-copy]');
+    if (copy) {
+      await navigator.clipboard.writeText(copy.dataset.copy);
+      copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy'; }, 1500);
+      return;
+    }
+    const ask = e.target.closest('[data-lh-suggest]');
+    if (ask) {
+      const box = ask.closest('[data-lh-ai]').querySelector('[data-lh-suggestion]');
+      ask.disabled = true; ask.textContent = 'Asking Claude…';
+      box.innerHTML = '<p class="text-slate-500">Reading the listing from Amazon and asking Claude: about half a minute.</p>';
+      try {
+        const body = new URLSearchParams({marketplace: {{ v.marketplace|tojson }}, sku: ask.dataset.sku});
+        const response = await fetch('/reports/amazon/listing-health/suggest', {method: 'POST', body});
+        box.innerHTML = response.ok ? await response.text() : '<p class="text-red-700">Something went wrong (' + response.status + '); try again.</p>';
+      } catch (error) {
+        box.innerHTML = '<p class="text-red-700">The connection dropped; try again.</p>';
+      }
+      ask.disabled = false; ask.textContent = 'Suggest again';
+      return;
+    }
     const button = e.target.closest('[data-lh-toggle]');
     if (!button) return;
     const yes = button.getAttribute('aria-expanded') !== 'true';

@@ -114,6 +114,10 @@ class Settings(BaseSettings):
     support_ai_model: str = "claude-opus-5-5"
     support_ai_effort: str = "medium"
     support_ai_monthly_budget_usd: float = 20.0
+    # Listing Health's "Suggest with Claude" (app/services/listing_ai.py): same key, its own model
+    # and hard monthly spend cap in US dollars (checked in code before every call).
+    listing_ai_model: str = "claude-opus-5-5"
+    listing_ai_monthly_budget_usd: float = 10.0
     # Support → eBay on a schedule (production): off until switched on; then every 30 minutes, day
     # and night. support_check_hours (a cron hour field: every 2 hours from 08:00 to 20:00) is for
     # the carriers' claim emails.

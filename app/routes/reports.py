@@ -346,13 +346,35 @@ def sales_traffic_tab(request: Request, db: Session, context: dict):
     return templates.TemplateResponse(request, "reports_amazon.html", context)
 
 
+@router.post("/amazon/listing-health/suggest")
+def listing_health_suggest(request: Request, marketplace: str = Form(...), sku: str = Form(...), db: Session = Depends(get_db),
+                           user: User = Depends(require("reports.listing_health.view"))):
+    """Listing Health → Suggest with Claude, for one listing: the suggestion (or why not) as the
+    piece of the page that shows it."""
+    from app.services import listing_ai
+    if marketplace not in pnl.ACCOUNTS:
+        raise HTTPException(status_code=404)
+    try:
+        row = listing_ai.suggest(db, marketplace, sku.strip()[:200], user.name or user.email, local_today())
+        db.commit()
+        context = {"row": row, "s": listing_ai.parsed(row), "error": None}
+    except listing_ai.Unavailable as exc:
+        db.rollback()
+        context = {"row": None, "s": None, "error": str(exc)}
+    return templates.TemplateResponse(request, "_listing_suggestion.html", context)
+
+
 def listing_health_tab(request: Request, db: Session, context: dict):
     """Amazon reports → Listing Health: is each listing buyable, Amazon's issues, content and how it
     sells (app/services/listing_health.py), for one account."""
-    from app.services import listing_health
+    from app.services import listing_ai, listing_health
     marketplace = request.query_params.get("marketplace")
     marketplace = marketplace if marketplace in pnl.ACCOUNTS else "UK"
-    context.update({"lh": listing_health.page_data(db, marketplace, local_today()), "accounts": pnl.ACCOUNTS,
+    data = listing_health.page_data(db, marketplace, local_today())
+    suggestions = listing_ai.latest(db, marketplace, [x.row.seller_sku for x in data.get("listings") or []])
+    context.update({"lh": data, "accounts": pnl.ACCOUNTS,
+                    "lh_suggestions": {sku: (row, listing_ai.parsed(row)) for sku, row in suggestions.items()},
+                    "lh_ai": {"ready": listing_ai.configured(), "spent": listing_ai.spent_this_month(db), "cap": listing_ai.budget()},
                     "v": {"marketplace": marketplace}, "lh_good": listing_health.GOOD_SCORE, "lh_days": listing_health.SALES_DAYS,
                     "lh_symbol": pnl.SYMBOLS.get(pnl.ACCOUNT_CURRENCY.get(marketplace, "GBP"), "£")})
     return templates.TemplateResponse(request, "reports_amazon.html", context)

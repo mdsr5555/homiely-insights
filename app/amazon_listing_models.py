@@ -10,6 +10,9 @@ app/services/listing_health.py).
   (kept KEEP_DAYS): Amazon's status (buyable, discoverable), its issues (errors, warnings) and the
   content Amazon has (title, bullet points, description, images, search terms), and the price.
 
+- amazon_listing_suggestions: each "Suggest with Claude" on Listing Health (who asked, the model,
+  tokens and cost for the monthly cap, and the suggestion as JSON).
+
 No buyer data: traffic and listing figures only.
 """
 import datetime as dt
@@ -77,3 +80,20 @@ class AmazonListingHealth(Base):
     warnings: Mapped[int] = mapped_column(Integer, default=0)
     issues: Mapped[str] = mapped_column(Text, default="[]")  # JSON: [{code, message, severity, categories, attributes}]
     read_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AmazonListingSuggestion(Base):
+    __tablename__ = "amazon_listing_suggestions"
+    __table_args__ = (Index("ix_amazon_listing_suggestions_sku", "marketplace", "seller_sku"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
+    marketplace: Mapped[str] = mapped_column(String(2))
+    seller_sku: Mapped[str] = mapped_column(String(200))
+    asked_by: Mapped[str | None] = mapped_column(String(200))
+    model: Mapped[str] = mapped_column(String(60))
+    ok: Mapped[bool] = mapped_column(Boolean, default=False)
+    error: Mapped[str | None] = mapped_column(String(300))
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[Decimal] = mapped_column(Numeric(10, 5), default=0)
+    result: Mapped[str | None] = mapped_column(Text)  # JSON: the suggestion

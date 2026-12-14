@@ -17,7 +17,7 @@ same, 1 otherwise. Needs only Python (no app, no database): run it anywhere.
 """
 import sys
 
-# Changed by the releases' migrations (v0.9.0: 0077-0086; v0.9.2: 0087-0089; v0.9.3: 0090-0091; v0.9.4: 0092-0095): why each one differs.
+# Changed by the releases' migrations (v0.9.0: 0077-0086; v0.9.2: 0087-0089; v0.9.3: 0090-0091; v0.9.4: 0092-0096): why each one differs.
 RELEASE = {
     "public.alembic_version": "the database version",
     "public.notifications": "0078: new columns (message, link, key) for the shipment reminders",
@@ -52,6 +52,7 @@ RELEASE = {
     "public.amazon_traffic_days": "0095: new (Amazon's sales and traffic day totals; filled by its daily sync)",
     "public.amazon_traffic": "0095: new (Amazon's sales and traffic by child ASIN, by day; filled by its daily sync)",
     "public.amazon_listing_health": "0095: new (each listing's state from the Listings Items API, by day; filled by its daily sync)",
+    "public.amazon_listing_suggestions": "0096: new (Listing Health's Suggest with Claude)",
 }
 # Written by the syncs and by people using the app: their counts only.
 IN_USE = {

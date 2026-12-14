@@ -1,0 +1,27 @@
+{# Listing Health → one listing's "Suggest with Claude" result (app/services/listing_ai.py): shown in
+   the listing's details, and returned by POST /reports/amazon/listing-health/suggest. #}
+{% macro copy(text) -%}<button type="button" class="ml-1 text-[11px] underline text-emerald-800" data-copy="{{ text }}">Copy</button>{%- endmacro %}
+<div data-suggestion>
+{% if error %}
+  <p class="rounded-lg bg-amber-50 border border-amber-200 text-amber-900 px-3 py-2" data-suggestion-error>{{ error }}</p>
+{% elif s %}
+  <div class="rounded-lg border border-emerald-200 bg-white p-3 space-y-3">
+    <p class="text-[11px] text-slate-500">Suggested by Claude on {{ row.at|localtime }}{% if row.asked_by %} for {{ row.asked_by }}{% endif %}. Nothing has been changed on Amazon: copy what you like into Seller Central (Edit listing). Check every fact before using it.</p>
+    <p class="font-medium text-slate-800">{{ s.summary }}</p>
+    {% if s.title %}<div><p class="font-medium text-slate-700">Title <span class="font-normal text-slate-500">({{ s.title_length }} characters, limit {{ s.title_limit }}{% if s.title_over %}: <span class="text-red-700">too long, shorten it</span>{% endif %})</span>{{ copy(s.title) }}</p>
+      <p class="mt-0.5 bg-emerald-50 rounded px-2 py-1">{{ s.title }}</p>
+      {% if s.current.title %}<p class="mt-0.5 text-slate-500"><span class="font-medium">Now:</span> {{ s.current.title }}</p>{% endif %}
+      {% if s.title_why %}<p class="mt-0.5 text-slate-500">{{ s.title_why }}</p>{% endif %}</div>{% endif %}
+    {% if s.bullets %}<div><p class="font-medium text-slate-700">Bullet points{{ copy(s.bullets|join('\n')) }}</p>
+      <ol class="mt-0.5 list-decimal ml-4 space-y-0.5 bg-emerald-50 rounded px-2 py-1">{% for b in s.bullets %}<li>{{ b }}</li>{% endfor %}</ol></div>{% endif %}
+    {% if s.search_terms %}<div><p class="font-medium text-slate-700">Search terms <span class="font-normal text-slate-500">({{ s.search_terms_bytes }} of 249 bytes; now {{ s.current.search_terms_bytes }})</span>{{ copy(s.search_terms) }}</p>
+      <p class="mt-0.5 bg-emerald-50 rounded px-2 py-1 font-mono">{{ s.search_terms }}</p></div>{% endif %}
+    {% if s.description %}<details><summary class="font-medium text-slate-700 cursor-pointer">Description</summary>
+      <p class="mt-0.5 bg-emerald-50 rounded px-2 py-1 whitespace-pre-line">{{ s.description }}</p>{{ copy(s.description) }}</details>{% endif %}
+    {% if s.amazon_fixes %}<div><p class="font-medium text-slate-700">Amazon's messages</p><ul class="mt-0.5 space-y-0.5">{% for f in s.amazon_fixes %}<li><span class="font-medium">{{ f.problem }}:</span> {{ f.step }}</li>{% endfor %}</ul></div>{% endif %}
+    {% if s.image_ideas %}<div><p class="font-medium text-slate-700">Images to add</p><ul class="mt-0.5 list-disc ml-4">{% for i in s.image_ideas %}<li>{{ i }}</li>{% endfor %}</ul></div>{% endif %}
+    {% if s.other %}<div><p class="font-medium text-slate-700">Also</p><ul class="mt-0.5 list-disc ml-4">{% for i in s.other %}<li>{{ i }}</li>{% endfor %}</ul></div>{% endif %}
+    {% if s.missing_facts %}<div><p class="font-medium text-amber-800">Facts to add yourself (not given on the listing, so not written in)</p><ul class="mt-0.5 list-disc ml-4">{% for i in s.missing_facts %}<li>{{ i }}</li>{% endfor %}</ul></div>{% endif %}
+  </div>
+{% endif %}
+</div>

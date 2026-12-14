@@ -10,7 +10,12 @@
   Amazon (buyable or not, errors, warnings and Amazon's messages), a content score (title, bullet
   points, images, description, search terms), "Fix first" in order of urgency, and every listing
   with its selling figures, filters and the details. New daily syncs at 05:50 and 06:20, with Sync
-  now on Connected accounts. Migration 0095.
+  now on Connected accounts. Migration 0095. Each problem says **why** (Amazon's message, the
+  stock at Amazon, the offer) and **what to do**, with a link to the SKU in Seller Central; every
+  listing shows Amazon's message and the step instead of "1 err". **Suggest with Claude** on a
+  listing: a better title, bullet points, search terms, description and fixes from the listing as
+  it is on Amazon now (copy into Seller Central; nothing is changed on Amazon), with its own $10 a
+  month cap (LISTING_AI_MONTHLY_BUDGET_USD). Migration 0096.
 
 - **Support → eBay: after Approve and send, the suggested reply box goes.** The reply sent is in the
   conversation (green), and the box says when it went; a new suggestion comes when the buyer

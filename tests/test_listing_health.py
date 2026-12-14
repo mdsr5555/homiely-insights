@@ -166,3 +166,91 @@ def test_the_page_and_its_permission(logged_in, as_manager, db):
     assert "data-fix-todo" in page and "Do:</span>" in page and "searchTerm=AMZ-ROUND" in page and "data-lh-says" in page
     assert 'data-lh-chip="content"' in page and "Content checks (46/100)" in page and "£12.99" in page
     assert as_manager.get("/reports/amazon/listing-health").status_code == 403
+
+
+# ---------------------------------------------------------------- Suggest with Claude
+
+
+class FakeUsage:
+    input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens = 3000, 2000, 0, 0
+
+
+class FakeClient:
+    def __init__(self, suggestion):
+        self.asked = []
+        outer = self
+
+        class Messages:
+            def parse(self, **kwargs):
+                outer.asked.append(kwargs)
+                return type("R", (), {"parsed_output": suggestion, "stop_reason": "end_turn", "usage": FakeUsage()})()
+        self.messages = Messages()
+
+
+def suggestion(**changes):
+    from app.services.listing_ai import ListingSuggestion
+    values = dict(summary="Shorten the title, add images.", title="Homiely Oval Banneton 25cm", title_why="Shorter.",
+                  bullets=["EVEN RISE: a", "EASY: b", "SIZE: c", "CARE: d", "IN THE BOX: e"],
+                  search_terms="proofing basket " * 30, description=None, image_ideas=["In use"],
+                  amazon_fixes=[], other=["Check the price"], missing_facts=["Exact diameter"])
+    values.update(changes)
+    return ListingSuggestion(**values)
+
+
+def test_a_suggestion_reads_the_listing_asks_claude_and_keeps_its_cost(db):
+    from app.amazon_listing_models import AmazonListingSuggestion
+    from app.services import listing_ai
+    checked(db)
+    client = FakeClient(suggestion())
+    raw = payload(asin="B0ROUND001", issues=[{"code": "1", "severity": "ERROR", "message": "Provide an Item Name that is 75 characters or less",
+                                              "attributeNames": ["item_name"]}])
+    row = listing_ai.suggest(db, "UK", "AMZ-ROUND", "Owner", TODAY, client=client, fetch=lambda: raw)
+    sent = json.loads(client.asked[0]["messages"][0]["content"].split("\n\n", 1)[1])
+    assert sent["title_limit"] == 75 and sent["language"] == "British English" and len(sent["bullet_points"]) == 5
+    assert sent["amazon_messages"][0]["severity"] == "ERROR" and "images" in sent and "buyer" not in json.dumps(sent).lower()
+    assert client.asked[0]["output_format"] is listing_ai.ListingSuggestion and client.asked[0]["model"] == "claude-opus-5-5"
+    s = listing_ai.parsed(row)
+    assert row.ok and row.cost_usd == D("0.052") and s["title_limit"] == 75 and not s["title_over"]
+    assert s["search_terms_bytes"] <= 249 and "," not in s["search_terms"]  # cut to Amazon's limit, at a word
+    assert listing_ai.latest(db, "UK", ["AMZ-ROUND"])["AMZ-ROUND"].id == row.id
+    assert listing_ai.spent_this_month(db) == D("0.052")
+    assert db.scalar(select(func.count()).select_from(AmazonListingSuggestion)) == 1
+
+
+def test_no_suggestion_without_a_key_over_the_budget_or_for_a_missing_listing(db, monkeypatch):
+    from app.services import listing_ai
+    checked(db)
+    for setup, words in ((lambda: monkeypatch.setattr(listing_ai, "configured", lambda: False), "No Anthropic API key"),
+                         (lambda: (monkeypatch.setattr(listing_ai, "configured", lambda: True),
+                                   monkeypatch.setattr(listing_ai, "budget", lambda: D("0.01"))), "budget")):
+        setup()
+        try:
+            listing_ai.suggest(db, "UK", "AMZ-OVAL", "Owner", TODAY, fetch=lambda: payload())
+            raise AssertionError("should refuse")
+        except listing_ai.Unavailable as exc:
+            assert words in str(exc)
+    monkeypatch.setattr(listing_ai, "budget", lambda: D(10))
+    try:
+        listing_ai.suggest(db, "UK", "NOPE", "Owner", TODAY, client=FakeClient(suggestion()), fetch=lambda: payload())
+        raise AssertionError("should refuse")
+    except listing_ai.Unavailable as exc:
+        assert "isn't in the latest" in str(exc)
+
+
+def test_the_suggest_button_and_the_saved_suggestion(logged_in, as_manager, db, monkeypatch):
+    from app.services import listing_ai
+    checked(db)
+    page = logged_in.get("/reports/amazon/listing-health").text
+    assert "Off: no Anthropic API key" in page and "data-lh-suggest " not in page
+    monkeypatch.setattr(listing_ai, "configured", lambda: True)
+    monkeypatch.setattr(listing_ai, "_client", lambda: FakeClient(suggestion()))
+    from app.services import amazon, amazon_ads
+    monkeypatch.setattr(amazon_ads, "seller_id", lambda db, marketplace: "A2SELLER")
+    monkeypatch.setattr(amazon, "fetch_listing_items", lambda seller, skus, marketplace: {s: payload() for s in skus})
+    answer = logged_in.post("/reports/amazon/listing-health/suggest", data={"marketplace": "UK", "sku": "AMZ-OVAL"}).text
+    assert "Homiely Oval Banneton 25cm" in answer and "EVEN RISE: a" in answer and "Exact diameter" in answer and "data-copy" in answer
+    page = logged_in.get("/reports/amazon/listing-health").text
+    assert "data-lh-suggest " in page and "Suggest again" in page and "Claude's suggestion" in page and "Homiely Oval Banneton 25cm" in page
+    refused = logged_in.post("/reports/amazon/listing-health/suggest", data={"marketplace": "UK", "sku": "NOPE"}).text
+    assert "data-suggestion-error" in refused
+    assert as_manager.post("/reports/amazon/listing-health/suggest", data={"marketplace": "UK", "sku": "AMZ-OVAL"}).status_code == 403

@@ -835,8 +835,7 @@ can be tagged later the same way.
 (the last says "Coming soon"; eBay reports: below). Amazon reports has nine tabs, each with its own address
 and its own permission (Access Management → Roles & permissions): Profit & Loss, Sales & Traffic, Inventory Health,
 Lost & Damaged, Advertising, Search & Brand, Ranking, Returns & Quality and Listing Health. All but
-**Returns & Quality** are built; it says what it will show. Every built tab except Lost & Damaged's
-narrow parts uses the whole screen width.
+**Returns & Quality** are built; it says what it will show. Every tab uses the whole screen width.
 Someone sees only the reports their role is given (admins: all; inventory managers: Inventory Health).
 
 **Profit & Loss** works from the money Amazon actually posts (the Finances API), by the day it
@@ -1192,6 +1191,17 @@ day's check is kept 60 days.
   Traffic), **Amazon says** (its first message, in full on hover) and **What to do** (the most
   urgent step); filter chips and search; ▸ shows every step, all Amazon's messages and each
   content check.
+- **Suggest with Claude** (in a listing's ▸): reads the listing from Amazon as it is now (title,
+  bullet points, description, search terms, attributes, Amazon's messages) with its content checks
+  and 30-day figures, and Claude suggests a better title (within Amazon's limit, e.g. 75 characters
+  when Amazon asks), 5 bullet points, search terms (cut to 249 bytes), a description, images to add,
+  what to do about each Amazon message and other steps for sales, plus facts the listing should
+  state that Claude wasn't given (it doesn't invent them). Each has a Copy button. **Nothing is
+  changed on Amazon.** The latest suggestion stays with the listing (✦ in What to do). It uses the
+  server's ANTHROPIC_API_KEY (the same as Support's) and has its own hard monthly cap in code,
+  `LISTING_AI_MONTHLY_BUDGET_USD` (10 dollars; the page shows how much is used), model
+  `LISTING_AI_MODEL` (claude-opus-5-5); a suggestion costs about 3-6 cents. No key: the button
+  says it's off.
 
 ### Returns (admins and super admins)
 
