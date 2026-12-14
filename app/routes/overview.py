@@ -118,6 +118,7 @@ def overview(
             "fba_count": len(fba),
             "statuses": statuses,
             "counts": counts,
+            "order_now_days": get_settings().order_now_days, "order_soon_days": get_settings().order_soon_days,
             "action": action,
             "rises": rises,
             "drops": drops,

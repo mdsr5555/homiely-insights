@@ -82,6 +82,7 @@
     const button = e.target.closest && e.target.closest("[data-info-button]");
     if (!button) return;
     const tip = button.closest("[data-info]");
+    if (button.closest("a")) e.preventDefault();  // an ⓘ on a card that is a link opens the tip, not the link
     if (!tip.dataset.registered) {
       tip.dataset.registered = "1";
       window.homielyMenus.register({ el: tip, isOpen: () => tip.hasAttribute("data-open"), close: () => infoClose(tip) });

@@ -20,11 +20,17 @@
 {% else %}
 
 {# ---------------- Sales pulse: each channel, last 30 days against the 30 before ---------------- #}
+{% set pulse_info = {
+    'amazon_uk': "Amazon UK (amazon.co.uk) only: ordered product sales from Amazon's orders report, including VAT, in £, by the day the order was placed (UK time), synced every 3 hours. Below: units ordered. Last " ~ pulse_days ~ " days to today against the " ~ pulse_days ~ " days before; the line is each day's sales.",
+    'amazon_fr': "Amazon France (amazon.fr) only: ordered product sales from Amazon's orders report, including VAT, in €, by the day the order was placed (UK time), synced every 3 hours. Below: units ordered. Last " ~ pulse_days ~ " days to today against the " ~ pulse_days ~ " days before; the line is each day's sales.",
+    'ebay': "eBay UK: the value of the items ordered after discounts, without cancelled or refunded items, in £, by the day the order was placed. Postage and eBay's fees are not taken off. Below: units sold. Last " ~ pulse_days ~ " days to today against the " ~ pulse_days ~ " days before; the line is each day's sales.",
+    'all': "Units sold on every channel together: Amazon UK, Amazon France and eBay UK, in the last " ~ pulse_days ~ " days to today against the " ~ pulse_days ~ " days before. Units, not money, because the channels sell in different currencies. The line is each day's units.",
+} %}
 <section aria-label="Sales" class="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3 mb-3" data-pulse>
   {% for p in pulse %}
   <div class="min-w-0 rounded-xl bg-white border border-slate-200 px-3 py-2.5" data-pulse-card="{{ p.key }}">
     <div class="flex items-center justify-between gap-2 text-xs text-slate-500"><span class="truncate">{{ p.label }}</span>
-      {% if loop.first %}{% call info("About the sales figures", "right") %}{{ pulse_days }} days to today against the {{ pulse_days }} days before. Amazon: ordered product sales as synced (including VAT); eBay: UK order value after discounts, without cancelled or refunded items; All channels: units. The line is each day's figure.{% endcall %}{% endif %}</div>
+      {% call info("About " ~ p.label, "left" if loop.index0 % 2 == 0 else "right") %}{{ pulse_info.get(p.key, '') }}{% endcall %}</div>
     {% if p.note %}<p class="text-sm text-slate-500 mt-1">{{ p.note }}</p>
     {% else %}
     <div class="flex items-end justify-between gap-2 mt-0.5">
@@ -43,27 +49,27 @@
 {% set failing = checks|rejectattr('ok')|list %}{% set known = checks|selectattr('failing', 'ne', none)|list %}
 <section aria-label="Stock health" class="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3 mb-5" data-health>
   <a href="#action-stock" class="min-w-0 rounded-xl bg-white border border-slate-200 px-3 py-2.5 hover:border-emerald-400" data-health-card="stock">
-    <p class="text-xs text-slate-500">Stock <span class="rounded bg-slate-100 px-1 text-[10px] font-medium text-slate-600">FBA</span></p>
+    <p class="flex items-center justify-between gap-2 text-xs text-slate-500"><span>Stock <span class="rounded bg-slate-100 px-1 text-[10px] font-medium text-slate-600">FBA</span></span>{% call info("About stock", "left") %}The SKUs on the Stock tab sold through Amazon FBA (not FBM), by days of stock left at the pace of sales, as on the Stock tab. Order now: {{ order_now_days }} days or fewer; Order soon: up to {{ order_soon_days }} days; Healthy: more. Click for the list.{% endcall %}</p>
     <p class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm tabular-nums">
       {% for colour, label, dot in [('red', 'Order now', 'bg-red-500'), ('orange', 'Order soon', 'bg-orange-400'), ('green', 'Healthy', 'bg-emerald-500')] %}
       <span class="inline-flex items-center gap-1" title="{{ label }}" data-stock-count="{{ colour }}"><span class="w-2 h-2 rounded-full {{ dot }}"></span><strong class="text-base">{{ counts[colour] }}</strong> <span class="text-[11px] text-slate-500">{{ label }}</span></span>{% endfor %}</p>
   </a>
   <a href="#action-amazon" class="min-w-0 rounded-xl bg-white border border-slate-200 px-3 py-2.5 hover:border-emerald-400" data-health-card="shipments">
-    <p class="text-xs text-slate-500">Amazon shipments</p>
+    <p class="flex items-center justify-between gap-2 text-xs text-slate-500"><span>Amazon shipments</span>{% call info("About Amazon shipments", "right") %}Amazon UK and France inbound shipments with a problem: not marked as shipped in Seller Central, no tracking numbers, past their ETA with nothing received, receiving stalled, or units received not matching units shipped. Click for the list.{% endcall %}</p>
     <p class="mt-0.5 text-lg font-semibold tabular-nums {{ 'text-red-700' if amazon_rows else 'text-emerald-700' }}">{% if amazon_rows %}{{ amazon_rows|length }} need attention{% else %}All fine ✓{% endif %}</p>
   </a>
   {% if listing_kpis is not none %}
   <a href="/reports/amazon/listing-health" class="min-w-0 rounded-xl bg-white border border-slate-200 px-3 py-2.5 hover:border-emerald-400" data-health-card="listings">
-    <p class="text-xs text-slate-500">Amazon UK listings</p>
+    <p class="flex items-center justify-between gap-2 text-xs text-slate-500"><span>Amazon UK listings</span>{% call info("About Amazon UK listings", "left") %}Amazon UK's active listings from today's listing health check (daily 06:20): the share customers can buy now, and how many can't be bought or have errors Amazon reports. Click for Reports → Amazon → Listing Health.{% endcall %}</p>
     {% set k = listing_kpis %}{% set problems = k.not_buyable + k.errors %}
     <p class="mt-0.5 text-lg font-semibold tabular-nums">{{ (k.buyable * 100 // k.listings) if k.listings else 0 }}% <span class="text-xs font-normal text-slate-500">buyable</span></p>
     <p class="text-[11px] {{ 'text-red-700' if problems else 'text-slate-500' }}">{% if problems %}{{ k.not_buyable }} can't be bought · {{ k.errors }} with errors{% else %}No listing problems{% endif %}</p>
   </a>
   {% else %}
-  <div class="min-w-0 rounded-xl bg-white border border-slate-200 px-3 py-2.5" data-health-card="listings"><p class="text-xs text-slate-500">Amazon UK listings</p><p class="mt-0.5 text-sm text-slate-500">Not checked yet</p></div>
+  <div class="min-w-0 rounded-xl bg-white border border-slate-200 px-3 py-2.5" data-health-card="listings"><p class="flex items-center justify-between gap-2 text-xs text-slate-500"><span>Amazon UK listings</span>{% call info("About Amazon UK listings", "left") %}Amazon UK's active listings from the daily listing health check (06:20): the share customers can buy now, and how many can't be bought or have errors Amazon reports. Not checked yet: it fills in after that sync.{% endcall %}</p><p class="mt-0.5 text-sm text-slate-500">Not checked yet</p></div>
   {% endif %}
   <a href="#compliance" class="min-w-0 rounded-xl bg-white border border-slate-200 px-3 py-2.5 hover:border-emerald-400" data-health-card="compliance">
-    <p class="text-xs text-slate-500">Compliance</p>
+    <p class="flex items-center justify-between gap-2 text-xs text-slate-500"><span>Compliance</span>{% call info("About compliance checks", "right") %}Things that should be filled in or working: payments and tracking on orders and shipments, product costs, barcodes, listings, syncs and company details. How many of the checks your role can act on pass; click to see what fails and fix it.{% endcall %}</p>
     <p class="mt-0.5 text-lg font-semibold tabular-nums {{ 'text-emerald-700' if not failing else 'text-amber-700' }}">{{ known|selectattr('ok')|list|length }} of {{ checks|length }} <span class="text-xs font-normal text-slate-500">checks OK</span></p>
     {% if checks %}<span class="mt-1 block h-1.5 rounded-full bg-slate-100 overflow-hidden"><span class="block h-full {{ 'bg-emerald-500' if not failing else 'bg-amber-500' }}" style="width: {{ (100 * (known|selectattr('ok')|list|length) / checks|length)|round|int }}%"></span></span>{% endif %}
   </a>

@@ -33,6 +33,10 @@
   when returned, the last 12 months, products to check (high rate, product complaints, rising) and
   the customers' comments; Export CSV. From the returns and sales already synced.
 - **CI runs the tests in 8 parts** (was 6), about 200 each; past that the run warns to add one.
+- **Overview: every tile has its own ⓘ** saying what it counts, for which channel, period and basis
+  (Amazon UK, Amazon France, eBay UK, All channels, Stock, Amazon shipments, Amazon UK listings and
+  Compliance). Expenses → Export's button says **Send email**. The release checklist shows landed
+  costs in the order's own currency (£ for GBP orders; it printed $ for all).
 
 - **Overview redesigned as a compact dashboard.** At the top, sales for Amazon UK, Amazon France,
   eBay and all channels (30 days, ▲ / ▼ against the 30 before, a small daily line); then one row

@@ -176,6 +176,15 @@ def test_overview_sales_pulse_movers_and_best_sellers(logged_in, db):
     every = html.split('data-pulse-card="all"')[1].split("</section>")[0]
     assert "116 units" in every and "▼ 3%" in every  # against 120 in the 30 days before
     assert 'data-pulse-card="amazon_fr"' in html and 'data-pulse-card="ebay"' in html
+    # Each of the 8 tiles says what it counts (its own ⓘ).
+    for key, words in (("amazon_uk", "Amazon UK (amazon.co.uk) only"), ("amazon_fr", "Amazon France (amazon.fr) only"),
+                       ("ebay", "eBay UK: the value"), ("all", "Units sold on every channel")):
+        card = html.split(f'data-pulse-card="{key}"')[1].split("data-pulse-card")[0].split("</section>")[0]
+        assert "data-info-button" in card and words in card, key
+    for key in ("stock", "shipments", "listings", "compliance"):
+        card = html.split(f'data-health-card="{key}"')[1].split("data-health-card")[0].split("</section>")[0]
+        assert "data-info-button" in card, key
+    assert "Order now: 10 days or fewer; Order soon: up to 60 days" in html
 
     best = html.split("Best sellers")[1]
     assert best.index("BPB-2P-O") < best.index("BPB-2P-R")  # 87 vs 29 units

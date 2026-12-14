@@ -307,6 +307,7 @@ def test_accountant_emails_go_from_the_company_gmail_by_default(db, books, mailb
     assert select.index("books@example.com") < select.index("no-reply@example.com")  # Gmail first
     box = html.split("data-email-box", 1)[1]
     assert box.index("data-sender") < box.index("data-accountant")  # Send from, then Accountant
+    assert "data-email>Send email</button>" in box
     accountant = db.query(Accountant).one()
     books.post("/expenses/export/email", data=_form(accountant_id=str(accountant.id)))
     books.post("/expenses/export/email", data=_form(accountant_id=str(accountant.id), sender="main"))
