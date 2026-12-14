@@ -2106,3 +2106,4 @@ from app import amazon_health_models  # noqa: E402,F401
 from app import amazon_search_models  # noqa: E402,F401
 from app import amazon_rank_models  # noqa: E402,F401
 from app import amazon_listing_models  # noqa: E402,F401
+from app.expenses import models as expense_models  # noqa: E402,F401

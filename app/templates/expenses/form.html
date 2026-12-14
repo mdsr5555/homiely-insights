@@ -1,0 +1,49 @@
+{% extends "expenses/_layout.html" %}
+{% from "_dates.html" import date_input %}
+{% block title %}{{ ('Edit ' ~ kind.one) if item else ('New ' ~ kind.one) }} · Expenses · Homiely Insights{% endblock %}
+{% set field = "mt-1 w-full rounded-lg border border-slate-300 px-3 text-base sm:text-sm bg-white" %}
+{% block expenses %}
+<form method="post" enctype="multipart/form-data" action="{{ '/expenses/' ~ kind.key ~ '/' ~ item.id ~ '/edit' if item else '/expenses/' ~ kind.key ~ '/new' }}"
+      class="rounded-xl bg-white border border-slate-200 p-4 sm:p-5 max-w-4xl" data-expense-form>
+  <input type="hidden" name="form_token" value="{{ form_token() }}">
+  <h2 class="text-lg font-semibold">{{ ('Edit ' ~ kind.name(item)) if item else ('New ' ~ kind.one) }}</h2>
+  {% if kind.key == 'cards' %}<p class="text-sm text-slate-500 mt-1">Only the last 4 digits: never the full card number, the CVV or bank details.</p>{% endif %}
+  {% if error %}<p class="mt-3 rounded-lg bg-red-50 border border-red-200 text-red-800 px-3 py-2 text-sm" role="alert" data-error>{{ error }}</p>{% endif %}
+  <div class="mt-4 grid gap-3 sm:grid-cols-3">
+    {% for f in kind.fields %}
+    {% set value = form.get(f.name, '') %}
+    <label class="block {{ 'sm:col-span-3' if f.wide }}">
+      <span class="text-sm text-slate-600">{{ f.label }}{% if not f.required %} <span class="text-slate-400">(optional)</span>{% endif %}</span>
+      {% if f.type == 'textarea' %}
+      <textarea name="{{ f.name }}" rows="3" maxlength="{{ f.maxlength }}" class="{{ field }} py-2">{{ value }}</textarea>
+      {% elif f.type == 'date' %}
+      {{ date_input(f.name, value, field ~ ' h-10', required=f.required) }}
+      {% elif f.type in ('choice', 'currency', 'department', 'card') %}
+      <select name="{{ f.name }}" class="{{ field }} h-10" {{ 'required' if f.required }}>
+        {% if not f.required %}<option value="">—</option>{% endif %}
+        {% if f.type == 'currency' %}{% for c in currencies %}<option value="{{ c }}" {{ 'selected' if value == c }}>{{ c }}</option>{% endfor %}
+        {% elif f.type == 'department' %}{% for d in departments %}<option value="{{ d.id }}" {{ 'selected' if value == d.id|string }}>{{ d.name }}{{ '' if d.active else ' (switched off)' }}</option>{% endfor %}
+        {% elif f.type == 'card' %}{% for c in cards %}<option value="{{ c.id }}" {{ 'selected' if value == c.id|string }}>{{ c.label }}</option>{% endfor %}
+        {% else %}{% for k, label in f.choices.items() %}<option value="{{ k }}" {{ 'selected' if value == k }}>{{ label }}</option>{% endfor %}{% endif %}
+      </select>
+      {% elif f.type == 'last4' %}
+      <input name="{{ f.name }}" value="{{ value }}" required inputmode="numeric" pattern="\d{4}" maxlength="4" autocomplete="off" class="{{ field }} h-10 font-mono w-28">
+      {% else %}
+      <input name="{{ f.name }}" value="{{ value }}" maxlength="{{ f.maxlength }}" {{ 'required' if f.required }}
+             {% if f.type in ('money', 'number') %}inputmode="decimal"{% elif f.type == 'email' %}type="email"{% endif %}
+             class="{{ field }} h-10 {{ 'tabular-nums' if f.type in ('money', 'number') }}">
+      {% endif %}
+      {% if f.hint %}<span class="block text-xs text-slate-500 mt-1">{{ f.hint }}</span>{% endif %}
+    </label>
+    {% endfor %}
+    {% if kind.key == 'purchases' %}
+    <label class="block sm:col-span-3"><span class="text-sm text-slate-600">Receipt <span class="text-slate-400">(PDF, JPG or PNG, up to 10 MB{{ '; replaces ' ~ item.file_name if item and item.file_name }})</span></span>
+      <input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png" class="mt-1 block text-sm"></label>
+    {% endif %}
+  </div>
+  <div class="mt-5 flex flex-wrap gap-2">
+    <button class="rounded-lg bg-emerald-600 text-white font-medium px-4 h-10 text-sm hover:bg-emerald-700">{{ 'Save' if item else 'Add ' ~ kind.one }}</button>
+    <a href="{{ '/expenses/' ~ kind.key ~ '/' ~ item.id if item else '/expenses/' ~ kind.key }}" class="rounded-lg border border-slate-300 bg-white px-4 h-10 inline-flex items-center text-sm hover:bg-slate-50">Cancel</a>
+  </div>
+</form>
+{% endblock %}

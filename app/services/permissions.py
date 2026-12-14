@@ -115,6 +115,19 @@ CATALOGUE: tuple[Permission, ...] = (
     _p("support.send", "Support", "S", "Approve and send the assistant's replies to buyers on eBay (Level 1 case types)"),
     _p("support.autonomy", "Support", "S", "Set each case type's autonomy level (Settings → Support autonomy)"),
     _p("support.connector", "Support", "S", "Allow Claude's Carrier claims connector, and revoke it (Settings → Claude connector)"),
+    _p("expenses.view", "Expenses", "S", "See Reports → Expenses and its Overview (each tab needs its own permission too)",
+       changes=False),
+    _p("expenses.subscriptions.view", "Expenses", "S", "Expenses → Subscriptions & memberships: see them", changes=False),
+    _p("expenses.subscriptions.edit", "Expenses", "S", "Expenses → Subscriptions & memberships: add, edit, archive and restore"),
+    _p("expenses.purchases.view", "Expenses", "S", "Expenses → Purchases (and their receipts): see them", changes=False),
+    _p("expenses.purchases.edit", "Expenses", "S", "Expenses → Purchases (and their receipts): add, edit, archive and restore"),
+    _p("expenses.contractors.view", "Expenses", "S", "Expenses → Contractors (and their payments and invoices): see them", changes=False),
+    _p("expenses.contractors.edit", "Expenses", "S", "Expenses → Contractors (and their payments and invoices): add, edit, archive and restore"),
+    _p("expenses.loans.view", "Expenses", "S", "Expenses → Loans (repayments and internal notes): see them", changes=False),
+    _p("expenses.loans.edit", "Expenses", "S", "Expenses → Loans (repayments and internal notes): add, edit, archive and restore"),
+    _p("expenses.cards.view", "Expenses", "S", "Expenses → Credit cards (last 4 digits only): see them", changes=False),
+    _p("expenses.cards.edit", "Expenses", "S", "Expenses → Credit cards (last 4 digits only): add, edit, archive and restore"),
+    _p("expenses.departments.edit", "Expenses", "S", "Expenses: add, rename and switch off departments"),
     _p("access.view", "Users & access", "RHMAS", "See Access Management → Roles & permissions", changes=False),
     _p("access.edit_roles", "Users & access", "S", "Change which permissions each role has (Roles & permissions), and reset them"),
     _p("users.manage", "Users & access", "AS", "Invite, rename, change the role of, disable and delete users (not super admins)"),
@@ -126,7 +139,7 @@ CATALOGUE: tuple[Permission, ...] = (
 )
 
 AREAS = ("Overview", "Stock", "Products", "Orders", "Shipments", "Returns", "Reports", "Suppliers & Tags",
-         "Templates", "HR", "Support", "Users & access", "Settings & backups")
+         "Templates", "HR", "Support", "Expenses", "Users & access", "Settings & backups")
 PERMISSIONS: dict[str, Permission] = {p.name: p for p in CATALOGUE}
 # Each Amazon report tab (Reports → Amazon reports) and the permission that opens it, in tab order.
 AMAZON_REPORT_PERMISSIONS = {

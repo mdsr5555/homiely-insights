@@ -1528,6 +1528,39 @@ Drive. If the passphrase file is missing, HR is left out and you're emailed.
 backup's HR part by hand:
 `openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass file:.hr-backup-passphrase -in hr.dump.enc | docker compose exec -T db pg_restore --list | head`
 
+### Expenses (Reports → Expenses; super admins only)
+
+The business's running costs, for the owner and the accountant. Its own module (app/expenses,
+tables `expense_*`, migration 0097), opened from the Reports menu. Every tab has its own view and
+edit permission (Access Management → Roles & permissions → Expenses), all super admin only to
+start; a role given `expenses.view` and one tab's view sees only that tab.
+
+- **Overview**: subscriptions a month by department (yearly and quarterly ones as a monthly share),
+  what renews in the next 30 days, purchases and contractor payments by month (last 6 months),
+  loans outstanding, and a warning when a credit card's promotion ends within 60 days.
+- **Subscriptions & memberships**: name, provider, what it's for, department, amount and currency,
+  monthly / quarterly / yearly, started, renews on (the next renewal is worked out from any renewal
+  date), cancelled on, the card it's paid with.
+- **Purchases**: from Amazon, eBay or elsewhere: date, seller, what was bought, amount (including
+  VAT) and the VAT, department, card, order number, and the receipt (PDF, JPG or PNG, up to 10 MB).
+  Filter by dates; the total shows under the table.
+- **Contractors**: people who work for us but aren't employees (Pakistan, India, England…): their
+  work, department, rate, and each payment with its invoice. A payment can be removed; it stays in
+  the history.
+- **Loans**: money lent to the company by a person or a company: amount, received on, repay by,
+  terms, the repayments (outstanding is worked out) and **internal notes**, never sent to the
+  accountant.
+- **Credit cards**: issuer, **the last 4 digits only**, business or personal card, holder, limit,
+  promotion (e.g. 0%) with its rate and dates.
+- **Departments** (needs `expenses.departments.edit`): Advertising, Sourcing & product hunting,
+  Graphic design, General & operations to start; add, rename, switch off.
+
+Amounts stay in the currency they were paid in (GBP, EUR, USD, PKR, INR, CNY); totals are per
+currency, never converted. Nothing is deleted: archive and restore instead. Every addition, change,
+archive and removal is in the item's History (table `expense_log`). The app refuses a full card
+number or an IBAN typed anywhere in Expenses; never type CVVs or bank details. Receipts and invoices
+are kept in the uploads folder (`expenses/`), backed up with the rest.
+
 ### Support (main menu; inventory managers, admins and super admins)
 
 Customer support for every sales channel, and the claims we make with carriers. Its own module

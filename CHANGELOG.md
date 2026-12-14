@@ -2,6 +2,13 @@
 
 ## Unreleased (v0.9.4)
 
+- **Reports → Expenses (new, super admins only).** Tabs for Overview, Subscriptions & memberships,
+  Purchases (with receipts), Contractors (with payments and invoices), Loans (repayments,
+  outstanding, internal notes), Credit cards (last 4 digits only, business or personal, limit,
+  promotion with a warning 60 days before it ends) and Departments. Each tab has its own view and
+  edit permissions; nothing is deleted (archive and restore); every change is logged. Migration 0097.
+  Export for the accountant and the Claude connector come next.
+
 - **Overview redesigned as a compact dashboard.** At the top, sales for Amazon UK, Amazon France,
   eBay and all channels (30 days, ▲ / ▼ against the 30 before, a small daily line); then one row
   for stock (FBA: order now / soon / healthy), Amazon shipments, Amazon UK listings and
