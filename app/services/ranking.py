@@ -126,6 +126,8 @@ class Product:
     units_7d: int = 0
     hints: list = field(default_factory=list)
     best: int | None = None  # the best rank recorded in that category
+    family_key: str = ""  # its product family: the catalogue's master product, else Amazon's parent listing
+    family_name: str = ""
 
     @property
     def rank(self) -> int | None:
@@ -159,6 +161,41 @@ class Product:
         low, high = min(ranks), max(ranks)
         spread = max(high - low, 1)
         return " ".join(f"{(d - first).days / days * 100:.1f},{2 + (r - low) / spread * 20:.1f}" for d, r in self.trend)
+
+
+def _order(p) -> tuple:
+    return (p.rank is None, p.rank or 0, p.asin)
+
+
+class Family:
+    """A product family on the page: its variations (each its own ASIN), shown as one row with the
+    best-ranked variation's rank and history (variations usually share the family's rank), the units
+    of all of them, and the variations underneath (collapsed)."""
+
+    def __init__(self, name: str, members: list[Product]):
+        self.members = sorted(members, key=_order)
+        self.lead = self.members[0]
+        self.name = name or self.lead.title or self.lead.sku or self.lead.asin
+
+    def __getattr__(self, attr):  # rank, sub, main, others, history, change, moved, trend, best, image, hints...
+        return getattr(self.lead, attr)
+
+    @property
+    def units_7d(self) -> int:
+        return sum(m.units_7d for m in self.members)
+
+    @property
+    def search_text(self) -> str:
+        return " ".join([self.name] + [f"{m.sku or ''} {m.asin} {m.title}" for m in self.members]).lower()
+
+
+def group(products) -> list[Family]:
+    """Products by family (the catalogue's master product, else Amazon's parent listing), best rank first."""
+    by_key: dict[str, list[Product]] = defaultdict(list)
+    for p in products:
+        by_key[p.family_key or p.asin].append(p)
+    families = [Family(next((m.family_name for m in members if m.family_name), ""), members) for members in by_key.values()]
+    return sorted(families, key=lambda f: _order(f.lead))
 
 
 def _percent(new, old) -> int | None:
@@ -293,10 +330,17 @@ def page_data(db: Session, marketplace: str, today: date, symbol: str = "£") ->
         lead = max(skus, key=lambda s: (s.listing_status == "active", s.fulfillment_channel != "FBM"), default=None)
         if lead is not None:
             p.sku, p.sku_id, p.title, p.image = lead.seller_sku, lead.id, lead.title or "", lead.display_image
+            family = lead.master_product.family if lead.master_product else None
+            if family is not None:
+                p.family_key, p.family_name = f"family:{family.id}", family.name
+            elif lead.parent_asin:
+                p.family_key = f"parent:{lead.parent_asin}"
+        p.family_key = p.family_key or f"asin:{asin}"
         p.units_7d = units.get(asin, 0)
     _hints(db, marketplace, today, products, skus_by_asin, symbol)
 
-    rows = sorted(products.values(), key=lambda p: (p.rank is None, p.rank or 0, p.asin))
+    families = group(products.values())
+    rows = families
     ranked = [p for p in rows if p.rank is not None]
     movers = [p for p in ranked if p.change("10D") is not None]
 
@@ -304,7 +348,7 @@ def page_data(db: Session, marketplace: str, today: date, symbol: str = "£") ->
         then = p.history["10D"]
         return (Decimal(then) - p.rank) / then
 
-    return {"products": rows, "run": run, "latest": latest,
+    return {"families": families, "products": sorted(products.values(), key=_order), "run": run, "latest": latest,
             "kpis": {"ranked": len(ranked), "top": {n: sum(1 for p in ranked if p.rank <= n) for n in TOP},
                      "up": sum(1 for p in rows if p.moved == "up"), "down": sum(1 for p in rows if p.moved == "down"),
                      "climber": max(movers, key=ratio, default=None) if any(ratio(p) > 0 for p in movers) else None,

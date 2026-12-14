@@ -1132,13 +1132,17 @@ the week ends.
 06:50 (Sync now: "Amazon rankings (Best Sellers Rank)" in Connected accounts → Amazon). Every active
 listing and anything sold in the last 90 days is read.
 
+- **One row per product family** (the catalogue's master product, e.g. Bread proofing baskets; else
+  Amazon's parent listing), showing its best-ranked variation, with units for all variations
+  together. ▸ (or Open all) shows each variation's own rank; variations usually share the family's.
 - The big number is the product's best **sub-category** rank (e.g. **#12** in Bread Proofing Baskets);
   under it, smaller, any other sub-category and the **main category** rank (e.g. #1,234 in Home &
   Kitchen). Category names link to Amazon's best-sellers list.
 - **History**: the rank 10 and 20 days, 1, 3 and 6 months and a year ago, in the same sub-category
   (the nearest earlier day read, if that day wasn't), with ▲ / ▼ places since. Amazon gives only
   today's rank, so these columns fill in as days pass from the first read. **Best**: the best rank
-  since reading began; a 30-day trend line.
+  since reading began; a **30-day trend**: a small line of the rank over the last 30 days, higher up
+  is better (green climbing, red falling).
 - **Cards**: products ranked, in the top 10 and top 100 of their sub-category, climbing and falling
   (20% and 5+ places against 10 days ago), the biggest climber and faller.
 - **Why it moved**: the last 10 days against the 10 before, from the app's own figures: out of stock

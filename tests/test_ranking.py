@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 
 from app.amazon_ads_models import AmazonAdsDaily, AmazonAdsProfile
 from app.amazon_rank_models import AmazonRank
-from app.models import DailySales, InventorySnapshot, MarketplaceListing, Sku
+from app.models import DailySales, InventorySnapshot, MarketplaceListing, MasterProduct, ProductVariant, Sku
 from app.services import amazon, ranking
 from worker import jobs
 
@@ -104,6 +104,7 @@ def test_the_history_the_cards_and_the_hints(db):
 
     data = ranking.page_data(db, "UK", TODAY)
     p = {x.asin: x for x in data["products"]}
+    assert [f.name for f in data["families"]] == ["Oval banneton", "Round banneton"]  # not in a family: each its own
     oval_p, round_p = p["B0OVAL0001"], p["B0ROUND001"]
     assert [x.asin for x in data["products"]] == ["B0OVAL0001", "B0ROUND001"]  # best rank first
     assert oval_p.rank == 12 and oval_p.main.rank == 1234 and oval_p.sub.category == "Bread Proofing Baskets"
@@ -142,3 +143,29 @@ def test_the_sync_is_on_the_schedule_and_has_a_button():
     from worker import manual_jobs
     assert "sync_rankings" in jobs.JOBS and "sync_rankings" in manual_jobs._jobs()
     assert manual_sync.JOBS["sync_rankings"] == "Amazon rankings (Best Sellers Rank)" and "sync_rankings" in connected.SELLER_JOBS
+
+
+def test_variations_of_one_product_are_one_family(logged_in, db):
+    oval, round_ = shop(db)
+    family = MasterProduct(name="Bread proofing baskets")
+    db.add(family)
+    db.flush()
+    for sku, code in ((oval, "BPB-OVAL"), (round_, "BPB-ROUND")):
+        variant = ProductVariant(master_sku=code, name=code, family_id=family.id)
+        db.add(variant)
+        db.flush()
+        sku.master_variant_id = variant.id
+    db.add(DailySales(sku_id=round_.id, channel="amazon", marketplace="UK", date=TODAY - timedelta(days=1), units=5, orders=5,
+                      revenue=D("50"), currency="GBP"))
+    ranks(db, "B0OVAL0001", {0: 9, 10: 12}, main=900)
+    ranks(db, "B0ROUND001", {0: 11, 10: 12})
+    db.commit()
+    data = ranking.page_data(db, "UK", TODAY)
+    [f] = data["families"]
+    assert f.name == "Bread proofing baskets" and [m.asin for m in f.members] == ["B0OVAL0001", "B0ROUND001"]
+    assert f.rank == 9 and f.history["10D"] == 12 and f.units_7d == 2 + 5  # the best variation's rank, everyone's units
+    assert data["kpis"]["ranked"] == 1 and data["kpis"]["top"][10] == 1
+    page = logged_in.get("/reports/amazon/ranking").text
+    assert page.count("data-rank-family data-search") == 1 and "Bread proofing baskets" in page and "2 variations" in page
+    assert page.count("hidden data-rank-variation") == 2 and "data-rank-toggle" in page  # collapsed (hidden) until opened
+    assert "About the 30-day trend" in page

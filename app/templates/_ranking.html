@@ -28,13 +28,13 @@
 
 <section class="grid grid-cols-2 sm:grid-cols-4 2xl:grid-cols-[repeat(7,minmax(0,1fr))] gap-1.5 sm:gap-2 mb-4" data-rank-kpis>
   {% for text, value, help, tone in [
-      ('Products ranked', k.ranked|num, 'Products Amazon gave a Best Sellers Rank at the last read: every active listing and anything sold in the last 90 days.', ''),
-      ('Top ' ~ rank_top[0], k.top[rank_top[0]]|num, 'Products in the top ' ~ rank_top[0] ~ ' of their best sub-category.', 'text-emerald-700' if k.top[rank_top[0]] else ''),
-      ('Top ' ~ rank_top[1], k.top[rank_top[1]]|num, 'Products in the top ' ~ rank_top[1] ~ ' of their best sub-category.', ''),
-      ('Climbing', k.up|num, 'Products 20% (and 5+ places) better than 10 days ago.', 'text-emerald-700' if k.up else ''),
-      ('Falling', k.down|num, 'Products 20% (and 5+ places) worse than 10 days ago.', 'text-red-700' if k.down else ''),
-      ('Biggest climber', (k.climber.sku or k.climber.asin) if k.climber else '–', ('#' ~ (k.climber.history['10D']|num) ~ ' → #' ~ (k.climber.rank|num) ~ ' in ' ~ k.climber.sub.category ~ ' over 10 days.') if k.climber else 'Needs a rank from 10 days ago.', 'text-emerald-700' if k.climber else ''),
-      ('Biggest faller', (k.faller.sku or k.faller.asin) if k.faller else '–', ('#' ~ (k.faller.history['10D']|num) ~ ' → #' ~ (k.faller.rank|num) ~ ' in ' ~ k.faller.sub.category ~ ' over 10 days.') if k.faller else 'Needs a rank from 10 days ago.', 'text-red-700' if k.faller else '')] %}
+      ('Products ranked', k.ranked|num, 'Product families Amazon gave a Best Sellers Rank at the last read (a family\'s variations count once; every active listing and anything sold in the last 90 days is read).', ''),
+      ('Top ' ~ rank_top[0], k.top[rank_top[0]]|num, 'Product families in the top ' ~ rank_top[0] ~ ' of their best sub-category.', 'text-emerald-700' if k.top[rank_top[0]] else ''),
+      ('Top ' ~ rank_top[1], k.top[rank_top[1]]|num, 'Product families in the top ' ~ rank_top[1] ~ ' of their best sub-category.', ''),
+      ('Climbing', k.up|num, 'Product families 20% (and 5+ places) better than 10 days ago.', 'text-emerald-700' if k.up else ''),
+      ('Falling', k.down|num, 'Product families 20% (and 5+ places) worse than 10 days ago.', 'text-red-700' if k.down else ''),
+      ('Biggest climber', k.climber.name if k.climber else '–', ('#' ~ (k.climber.history['10D']|num) ~ ' → #' ~ (k.climber.rank|num) ~ ' in ' ~ k.climber.sub.category ~ ' over 10 days.') if k.climber else 'Needs a rank from 10 days ago.', 'text-emerald-700' if k.climber else ''),
+      ('Biggest faller', k.faller.name if k.faller else '–', ('#' ~ (k.faller.history['10D']|num) ~ ' → #' ~ (k.faller.rank|num) ~ ' in ' ~ k.faller.sub.category ~ ' over 10 days.') if k.faller else 'Needs a rank from 10 days ago.', 'text-red-700' if k.faller else '')] %}
   <div class="rounded-xl bg-white border border-slate-200 px-2 sm:px-3 py-2 min-w-0" data-rank-kpi="{{ text }}">
     <p class="flex items-center justify-between gap-1 text-xs text-slate-500 whitespace-nowrap">{{ text }}{% call info("About " ~ text, "right" if loop.index % 2 == 0 else "left") %}{{ help }}{% endcall %}</p>
     <p class="text-base sm:text-lg font-semibold tabular-nums leading-tight mt-0.5 truncate {{ tone }}">{{ value }}</p>
@@ -42,10 +42,35 @@
   {% endfor %}
 </section>
 
+{# The cells from the rank to the hints, for a family row and for each variation (compact). #}
+{% macro rank_cells(p, compact=false) -%}
+          <td class="!text-left" data-rank-now>{% if p.sub %}
+            <span class="{{ 'text-base' if compact else 'text-2xl' }} font-semibold text-emerald-800 leading-none">#{{ p.sub.rank|num }}</span>
+            <span class="{{ 'inline ml-1' if compact else 'block mt-1' }} text-xs text-slate-500">in {{ category(p.sub) }}</span>
+            {% if not compact %}{% for o in p.others %}<span class="block text-[11px] text-slate-500">#{{ o.rank|num }} in {{ category(o) }}</span>{% endfor %}
+            {% if p.main and p.main is not sameas p.sub %}<span class="block text-[11px] text-slate-500">#{{ p.main.rank|num }} in {{ category(p.main) }}</span>{% endif %}{% endif %}
+          {% else %}–{% endif %}</td>
+          {% for label, _ in rank_history %}<td>{% if p.history.get(label) %}#{{ p.history[label]|num }}{{ places(p.change(label)) }}{% else %}<span class="text-slate-300">–</span>{% endif %}</td>{% endfor %}
+          <td>{{ ('#' ~ (p.best|num)) if p.best else '–' }}</td>
+          <td class="!text-center">{% if p.trend_points %}<svg viewBox="0 0 100 24" class="w-24 {{ 'h-4' if compact else 'h-6' }} inline-block" preserveAspectRatio="none" aria-label="Rank over the last 30 days"><polyline points="{{ p.trend_points }}" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" class="{{ 'text-emerald-600' if p.moved == 'up' else 'text-red-600' if p.moved == 'down' else 'text-slate-400' }}"/></svg>{% else %}<span class="text-slate-300 text-xs">building</span>{% endif %}</td>
+          <td>{{ p.units_7d|num }}</td>
+          <td class="!text-left text-xs" data-rank-hints>
+            {% if p.moved %}<span class="block font-medium {{ 'text-emerald-700' if p.moved == 'up' else 'text-red-700' }}">{{ 'Climbing' if p.moved == 'up' else 'Falling' }} since 10 days ago</span>{% endif %}
+            {% for h in p.hints %}<span class="block {{ 'text-red-700' if h.tone == 'bad' else 'text-emerald-700' if h.tone == 'good' else 'text-slate-600' }}">{{ h.text }}</span>{% endfor %}
+            {% if not p.moved and not p.hints %}<span class="text-slate-400">–</span>{% endif %}</td>
+{%- endmacro %}
+{% macro product_cell(p, compact=false) -%}
+          <td class="!text-left"><span class="flex items-start gap-2">{% if p.image %}<img src="{{ p.image }}" alt="" class="{{ 'w-7 h-7' if compact else 'w-10 h-10' }} rounded object-cover shrink-0" loading="lazy">{% endif %}
+            <span class="min-w-0"><span class="block font-mono text-xs">{% if p.sku_id %}<a href="/skus/{{ p.sku_id }}" class="underline decoration-slate-300">{{ p.sku }}</a>{% else %}{{ p.asin }}{% endif %}
+              <a href="https://www.amazon.{{ 'fr' if v.marketplace == 'FR' else 'co.uk' }}/dp/{{ p.asin }}" target="_blank" rel="noopener" class="ml-1 text-slate-400 hover:text-emerald-800" title="Open on Amazon">{{ p.asin }} ↗</a></span>
+              <span class="block text-xs text-slate-500 truncate max-w-[20rem]" title="{{ p.title }}">{{ p.title }}</span></span></span></td>
+{%- endmacro %}
+
 <section class="mb-4" data-rank-table>
   <div class="flex flex-wrap items-center gap-2 mb-2">
-    <h2 class="text-sm font-semibold flex items-center gap-1">Products{% call info("About the ranking table", "left") %}Each product's Best Sellers Rank at the last read, and what it was 10 and 20 days, 1, 3 and 6 months and a year before (the same sub-category; the nearest earlier day read if that one wasn't). Best: its best rank since reading began. Why it moved: the last {{ rank_hint_days }} days against the {{ rank_hint_days }} before, from the app's own figures: stock at Amazon, Sponsored Products spend, average price and units sold. Category names link to Amazon's best-sellers list.{% endcall %}</h2>
-    <span class="text-xs text-slate-500">{{ r.products|length|num }}</span>
+    <h2 class="text-sm font-semibold flex items-center gap-1">Products{% call info("About the ranking table", "left") %}One row per product family (a catalogue product, else an Amazon parent listing), showing its best-ranked variation; ▸ opens each variation's own rank (variations usually share the family's). Each rank at the last read, and what it was 10 and 20 days, 1, 3 and 6 months and a year before (the same sub-category; the nearest earlier day read if that one wasn't). Best: its best rank since reading began. Units: the family's, all variations together. Why it moved: the last {{ rank_hint_days }} days against the {{ rank_hint_days }} before, from the app's own figures: stock at Amazon, Sponsored Products spend, average price and units sold. Category names link to Amazon's best-sellers list.{% endcall %}</h2>
+    <span class="text-xs text-slate-500">{{ r.families|length|num }} families · {{ r.products|length|num }} listings</span>
+    <button type="button" class="text-xs text-emerald-800 underline" data-rank-expand-all>Open all</button>
     <div class="ml-auto flex gap-2 w-full sm:w-auto">
       <input type="search" placeholder="Search products…" aria-label="Search products" data-rank-search class="w-full sm:w-64 rounded-lg border border-slate-300 px-3 h-10 text-base sm:text-sm">
       <select aria-label="Sort" data-rank-sort class="rounded-lg border border-slate-300 px-2 h-10 text-sm bg-white">
@@ -53,53 +78,67 @@
     </div>
   </div>
   <div class="rounded-xl bg-white border border-slate-200 overflow-auto max-h-[80dvh]">
-    <table class="w-full text-sm tabular-nums min-w-[86rem]">
+    <table class="w-full text-sm tabular-nums min-w-[84rem]" data-rank-rows>
       <thead class="text-xs text-slate-600"><tr class="[&>th]:sticky [&>th]:top-0 [&>th]:z-10 [&>th]:bg-slate-50 [&>th]:border-b [&>th]:border-slate-200 [&>th]:px-2 [&>th]:py-2 [&>th]:font-medium [&>th]:text-right [&>th]:whitespace-nowrap">
-        <th class="!text-left min-w-[18rem]">Product</th><th class="!text-left min-w-[15rem]">Rank (last read)</th>
-        {% for label, _ in rank_history %}<th>{{ label }} ago</th>{% endfor %}<th>Best</th><th class="!text-center">30 days</th><th>Units (7 days)</th><th class="!text-left min-w-[16rem]">Why it moved</th></tr></thead>
-      <tbody class="divide-y divide-slate-100" data-rank-rows>
-        {% for p in r.products %}
-        <tr data-rank-row data-search="{{ (p.sku or '')|lower }} {{ p.asin|lower }} {{ p.title|lower }}" data-rank="{{ p.rank or 999999999 }}"
-            data-change="{{ ((p.history['10D'] - p.rank) / p.history['10D']) if p.history.get('10D') and p.rank else 0 }}" data-units="{{ p.units_7d }}"
-            class="[&>td]:px-2 [&>td]:py-2 [&>td]:text-right [&>td]:align-top">
-          <td class="!text-left"><span class="flex items-start gap-2">{% if p.image %}<img src="{{ p.image }}" alt="" class="w-10 h-10 rounded object-cover shrink-0" loading="lazy">{% endif %}
-            <span class="min-w-0"><span class="block font-mono text-xs">{% if p.sku_id %}<a href="/skus/{{ p.sku_id }}" class="underline decoration-slate-300">{{ p.sku }}</a>{% else %}{{ p.asin }}{% endif %}
-              <a href="https://www.amazon.{{ 'fr' if v.marketplace == 'FR' else 'co.uk' }}/dp/{{ p.asin }}" target="_blank" rel="noopener" class="ml-1 text-slate-400 hover:text-emerald-800" title="Open on Amazon">{{ p.asin }} ↗</a></span>
-              <span class="block text-xs text-slate-500 truncate max-w-[20rem]" title="{{ p.title }}">{{ p.title }}</span></span></span></td>
-          <td class="!text-left" data-rank-now>{% if p.sub %}
-            <span class="block text-2xl font-semibold text-emerald-800 leading-none">#{{ p.sub.rank|num }}</span>
-            <span class="block text-xs text-slate-500 mt-1">in {{ category(p.sub) }}</span>
-            {% for o in p.others %}<span class="block text-[11px] text-slate-500">#{{ o.rank|num }} in {{ category(o) }}</span>{% endfor %}
-            {% if p.main and p.main is not sameas p.sub %}<span class="block text-[11px] text-slate-500">#{{ p.main.rank|num }} in {{ category(p.main) }}</span>{% endif %}
-          {% else %}–{% endif %}</td>
-          {% for label, _ in rank_history %}<td>{% if p.history.get(label) %}#{{ p.history[label]|num }}{{ places(p.change(label)) }}{% else %}<span class="text-slate-300">–</span>{% endif %}</td>{% endfor %}
-          <td>{{ ('#' ~ (p.best|num)) if p.best else '–' }}</td>
-          <td class="!text-center">{% if p.trend_points %}<svg viewBox="0 0 100 24" class="w-24 h-6 inline-block" preserveAspectRatio="none" aria-label="Rank over the last 30 days"><polyline points="{{ p.trend_points }}" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" class="{{ 'text-emerald-600' if p.moved == 'up' else 'text-red-600' if p.moved == 'down' else 'text-slate-400' }}"/></svg>{% else %}<span class="text-slate-300 text-xs">building</span>{% endif %}</td>
-          <td>{{ p.units_7d|num }}</td>
-          <td class="!text-left text-xs" data-rank-hints>
-            {% if p.moved %}<span class="block font-medium {{ 'text-emerald-700' if p.moved == 'up' else 'text-red-700' }}">{{ 'Climbing' if p.moved == 'up' else 'Falling' }} since 10 days ago</span>{% endif %}
-            {% for h in p.hints %}<span class="block {{ 'text-red-700' if h.tone == 'bad' else 'text-emerald-700' if h.tone == 'good' else 'text-slate-600' }}">{{ h.text }}</span>{% endfor %}
-            {% if not p.moved and not p.hints %}<span class="text-slate-400">–</span>{% endif %}</td>
+        <th class="!text-left min-w-[18rem]">Product</th><th class="!text-left min-w-[14rem]">Rank (last read)</th>
+        {% for label, _ in rank_history %}<th>{{ label }} ago</th>{% endfor %}<th>Best</th>
+        <th class="!text-center"><span class="inline-flex items-center gap-0.5">30-day trend{% call info("About the 30-day trend", "right") %}A small line of the rank over the last 30 days, one point per day read: higher up is a better rank (nearer #1). Green: climbing against 10 days ago; red: falling; grey: about the same. "building" until there are two days read.{% endcall %}</span></th>
+        <th>Units (7 days)</th><th class="!text-left min-w-[15rem]">Why it moved</th></tr></thead>
+      {% for f in r.families %}
+      {% set many = f.members|length > 1 %}
+      <tbody class="border-b border-slate-100" data-rank-family data-search="{{ f.search_text }}" data-rank="{{ f.rank or 999999999 }}"
+             data-change="{{ ((f.history['10D'] - f.rank) / f.history['10D']) if f.history.get('10D') and f.rank else 0 }}" data-units="{{ f.units_7d }}">
+        <tr class="[&>td]:px-2 [&>td]:py-2 [&>td]:text-right [&>td]:align-top" data-rank-row>
+          {% if many %}
+          <td class="!text-left"><span class="flex items-start gap-2">
+            <button type="button" class="mt-2 w-5 text-slate-500 hover:text-emerald-800 shrink-0" aria-expanded="false" aria-label="Show the {{ f.members|length }} variations" data-rank-toggle>▸</button>
+            {% if f.image %}<img src="{{ f.image }}" alt="" class="w-10 h-10 rounded object-cover shrink-0" loading="lazy">{% endif %}
+            <span class="min-w-0"><span class="block font-medium text-slate-900 truncate max-w-[18rem]" title="{{ f.name }}">{{ f.name }}</span>
+              <span class="block text-xs text-slate-500">{{ f.members|length }} variations</span></span></span></td>
+          {% else %}{{ product_cell(f.lead) }}{% endif %}
+          {{ rank_cells(f) }}
         </tr>
-        {% endfor %}
+        {% if many %}{% for m in f.members %}
+        <tr class="bg-slate-50/60 text-xs [&>td]:px-2 [&>td]:py-1 [&>td]:text-right [&>td]:align-top" hidden data-rank-variation>
+          {{ product_cell(m, true) }}
+          {{ rank_cells(m, true) }}
+        </tr>{% endfor %}{% endif %}
       </tbody>
+      {% endfor %}
     </table>
   </div>
 </section>
 <script>
 (() => {
-  const body = document.querySelector('[data-rank-rows]');
+  const table = document.querySelector('[data-rank-rows]');
   const search = document.querySelector('[data-rank-search]');
   const sort = document.querySelector('[data-rank-sort]');
-  if (!body) return;
-  const rows = [...body.querySelectorAll('[data-rank-row]')];
+  if (!table) return;
+  const families = [...table.querySelectorAll('[data-rank-family]')];
+  const open = (family, yes) => {
+    const button = family.querySelector('[data-rank-toggle]');
+    if (!button) return;
+    family.querySelectorAll('[data-rank-variation]').forEach(tr => { tr.hidden = !yes; });
+    button.setAttribute('aria-expanded', String(yes));
+    button.textContent = yes ? '▾' : '▸';
+  };
+  table.addEventListener('click', e => {
+    const button = e.target.closest('[data-rank-toggle]');
+    if (button) open(button.closest('[data-rank-family]'), button.getAttribute('aria-expanded') !== 'true');
+  });
+  const all = document.querySelector('[data-rank-expand-all]');
+  all.addEventListener('click', () => {
+    const yes = all.textContent === 'Open all';
+    families.forEach(f => open(f, yes));
+    all.textContent = yes ? 'Close all' : 'Open all';
+  });
   search.addEventListener('input', () => {
     const words = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    rows.forEach(tr => { tr.hidden = !words.every(w => tr.dataset.search.includes(w)); });
+    families.forEach(f => { f.hidden = !words.every(w => f.dataset.search.includes(w)); });
   });
   const by = {rank: (a, b) => a.dataset.rank - b.dataset.rank, up: (a, b) => b.dataset.change - a.dataset.change,
               down: (a, b) => a.dataset.change - b.dataset.change, units: (a, b) => b.dataset.units - a.dataset.units};
-  sort.addEventListener('change', () => { rows.slice().sort(by[sort.value]).forEach(tr => body.appendChild(tr)); });
+  sort.addEventListener('change', () => { families.slice().sort(by[sort.value]).forEach(f => table.appendChild(f)); });
 })();
 </script>
 {% endif %}
