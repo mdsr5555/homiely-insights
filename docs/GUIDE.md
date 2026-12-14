@@ -226,6 +226,7 @@ The worker runs these jobs by itself:
 | **sync_listing_health** | Every day at 06:20 | Each listing's status, Amazon's issues and its content from the Listings Items API, for **UK and France**: every active Amazon listing and anything sold in the last 90 days (Reports → Amazon → Listing Health). Needs the seller ID (from the Amazon Ads connection, or AMAZON_SELLER_ID). Kept 60 days. |
 | **sync_rankings** | Every day at 06:50 | Each product's Best Sellers Rank (Catalog Items API) for **UK and France**: every active Amazon listing and anything sold in the last 90 days, 20 ASINs a request (Reports → Amazon → Ranking). Amazon gives only today's rank, so each day's is kept, for good. A second run the same day replaces that day's. |
 | **sync_inventory_health** | Every day at 06:10 | Amazon's Manage Inventory Health report and its stranded inventory report, for each stock marketplace (Reports → Amazon → Inventory Health). Each day's report is kept 90 days. |
+| **sync_lost_damaged** | Every day at 06:40 | Amazon's inventory ledger adjustments and reimbursements, for each stock marketplace (Reports → Amazon → Lost & Damaged): 18 months the first time, then the last 60 days. |
 | **sync_returns** | Every day at 06:30 | Customer returns (FBA and FBM) for **UK and France** from the last 45 days, whatever marketplaces are switched on (`RETURNS_MARKETPLACES`). |
 | **backfill_returns** | Only when you run it by hand, normally once | The last 12 months of returns (about an hour: Amazon allows about one report a minute). |
 | **sync_finances** | Every day at 07:00 | Amazon's financial events (sales, fees, refunds, reimbursements, ads) for the last 7 days, for Profit & Loss. |
@@ -839,8 +840,8 @@ can be tagged later the same way.
 **Reports** is a dropdown: **Amazon reports**, **eBay reports** and **TikTok Shop reports**
 (the last says "Coming soon"; eBay reports: below). Amazon reports has nine tabs, each with its own address
 and its own permission (Access Management → Roles & permissions): Profit & Loss, Sales & Traffic, Inventory Health,
-Lost & Damaged, Advertising, Search & Brand, Ranking, Returns & Quality and Listing Health. All but
-**Returns & Quality** are built; it says what it will show. Every tab uses the whole screen width.
+Lost & Damaged, Advertising, Search & Brand, Ranking, Returns & Quality and Listing Health. Every
+tab uses the whole screen width.
 Someone sees only the reports their role is given (admins: all; inventory managers: Inventory Health).
 
 **Profit & Loss** works from the money Amazon actually posts (the Finances API), by the day it
@@ -1208,6 +1209,40 @@ day's check is kept 60 days.
   `LISTING_AI_MODEL` (claude-opus-5-5); a suggestion costs about 3-6 cents. No key: the button
   says it's off.
 
+**Lost & Damaged** shows units Amazon lost or damaged in its warehouses, what it paid back, and
+what it still owes, for one account (Amazon UK or France) and a period (30 days to 18 months).
+It reads two Amazon reports every day at 06:40 (`sync_lost_damaged`; the first run reads the 18
+months Amazon keeps, later runs the last 60 days): the **inventory ledger's adjustments**
+(GET_LEDGER_DETAIL_VIEW_DATA, with Amazon's reason codes: M misplaced, 5 unrecoverable, F found,
+E/Q damaged at Amazon, 6 damaged on the way in; H customer damaged, K defective, U supplier
+damaged and 7 expired aren't Amazon's fault) and the **reimbursements report**
+(GET_FBA_REIMBURSEMENTS_DATA). No buyer data.
+- **Cards**: lost by Amazon, found again, damaged by Amazon, reimbursed units and money, **still
+  owed**, **claim now** and not Amazon's fault.
+- **Owed by Amazon**: per SKU, oldest first, units found again cancel losses and units Amazon
+  reimbursed for warehouse loss or damage pay them off; what's left is listed with its date,
+  fulfilment centre, reference and the date to claim by (60 days after the loss). **Claim now**:
+  over 30 days old (Amazon usually reimburses by itself before that), so open a case in Seller
+  Central; **Waiting**: Amazon may still pay; **Too late**: the window has closed.
+- **What happened** (units by reason), **Reimbursed, by reason**, **By SKU** and every
+  **reimbursement** (case, units, money or replacement units). Each table downloads as CSV.
+
+**Returns & Quality** judges each product by its returns (the Returns page lists them all), from
+the synced returns and sales; nothing new is read from Amazon. Marketplace (UK, France or both)
+and period (30 days to a year), compared with the same number of days before.
+- **Cards**: return rate (▲/▼ against the period before), units returned, **product-related**
+  share, came back sellable (FBA), damaged or defective, and products to check.
+- **Why they came back**: each reason sorted by who it points at: **the product** (defective, not
+  as described, poor quality, missing parts), **the customer** (no longer needed, ordered by
+  mistake…) or **the delivery** (damaged in transit, late, never arrived). FBM reasons are the
+  customer's words, matched by keywords.
+- **Condition when returned**, and the last **12 months** (return rate and product-related rate).
+- **By product**, products to check first: sold, returned, rate and the period before's,
+  product-related returns, damaged or defective units, top reason and why to check it: a return
+  rate of 10% or more (3+ returns), product complaints of 5% or more (2+ returns), or a rate that
+  doubled. Export CSV.
+- **What customers said**: their comments, product-related first, by SKU.
+
 ### Returns (admins and super admins)
 
 Returns has two tabs: **Amazon returns** and **eBay returns** (coming soon).
@@ -1555,9 +1590,9 @@ start; a role given `expenses.view` and one tab's view sees only that tab.
 - **Export** (needs `expenses.export`): any of the tabs at once (all ticked to start), for chosen
   period: a quarter of the last 3 years (this quarter to today and the 11 before it, the last whole
   quarter to start; a new quarter appears and the oldest goes by itself) or custom dates for anything
-  older; a number by each table says how many rows the dates give it. Only a few columns are ticked
-  to start (Tick the minimal columns / Tick every column), the rest per table (remembered for next
-  time), as CSV (a file per table; several come in a zip) or one PDF, with the receipts and
+  older; a number by each table says how many rows the dates give it. Columns: **Default
+  columns** (a few per table; the page always opens on these) or **Every column** (internal notes
+  stay unticked), and any box can be changed for that export, as CSV (a file per table; several come in a zip) or one PDF, with the receipts and
   invoices if wanted. The tables: Subscriptions (running at any time in the dates), Purchases
   (bought in the dates), Contractor payments (paid in the dates), Loans (still owed, or repaid
   since the start), Loan repayments (in the dates) and Credit cards. **Email to an accountant**
@@ -2207,6 +2242,7 @@ running app isn't touched. GitHub also runs them on every push (section 8).
 | Recent sales (29 days on the first run of the day, else 3) | `docker compose exec worker python -m worker.jobs sync_sales` |
 | Returns (UK and FR, last 45 days) | `docker compose exec worker python -m worker.jobs sync_returns` |
 | Inventory health (Amazon's report, today) | `docker compose exec worker python -m worker.jobs sync_inventory_health` |
+| Lost & damaged (ledger adjustments and reimbursements) | `docker compose exec worker python -m worker.jobs sync_lost_damaged` |
 | Search (Brand Analytics, up to 4 missing weeks) | `docker compose exec worker python -m worker.jobs sync_search_brand` |
 | Rankings (Best Sellers Rank, today's) | `docker compose exec worker python -m worker.jobs sync_rankings` |
 | Sales & traffic (day totals and some days by product) | `docker compose exec worker python -m worker.jobs sync_sales_traffic` |

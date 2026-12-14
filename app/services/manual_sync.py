@@ -21,6 +21,7 @@ from app.models import ManualSync, SyncRun, User
 
 AMAZON_JOBS = {"sync_inventory": "Amazon inventory", "sync_sales": "Amazon sales", "sync_listings": "Amazon listings",
                "sync_returns": "Amazon returns", "sync_inventory_health": "Amazon inventory health",
+               "sync_lost_damaged": "Amazon lost & damaged (reimbursements)",
                "sync_search_brand": "Amazon search (Brand Analytics)", "sync_rankings": "Amazon rankings (Best Sellers Rank)", "sync_sales_traffic": "Amazon sales & traffic", "sync_listing_health": "Amazon listing health", "sync_finances": "Amazon finances",
                "sync_settlements": "Amazon settlements (payouts)", "sync_amazon_shipments": "Amazon shipments (FBA inbound)",
                "sync_amazon_ads": "Amazon Ads reports"}

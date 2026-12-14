@@ -8,7 +8,8 @@
     {% if error %}<p class="rounded-lg bg-red-50 border border-red-200 text-red-800 px-3 py-2 text-sm" role="alert" data-error>{{ error }}</p>{% endif %}
     {% set chosen = namespace(key='custom') %}
     {% for label, start, end in ranges %}{% if start == state.date_from and end == state.date_to %}{% set chosen.key = start %}{% endif %}{% endfor %}
-    <section class="rounded-xl bg-white border border-slate-200 p-4 flex flex-wrap gap-3 items-end">
+    <div class="flex flex-wrap gap-3 items-stretch">
+    <section class="rounded-xl bg-white border border-slate-200 p-4 flex flex-wrap gap-3 items-end" data-period-box>
       <label class="block w-64"><span class="text-sm text-slate-600">Period</span>
         <select class="{{ field }}" data-period aria-label="Period">
           {% for label, start, end in ranges %}<option value="{{ start }}|{{ end }}" {{ 'selected' if chosen.key == start }}>{{ label }}</option>{% endfor %}
@@ -18,12 +19,15 @@
         <label class="block w-44"><span class="text-sm text-slate-600">From</span>{{ date_input('date_from', state.date_from, field, required=true) }}</label>
         <label class="block w-44"><span class="text-sm text-slate-600">To</span>{{ date_input('date_to', state.date_to, field, required=true) }}</label>
       </div>
-      <p class="text-xs text-slate-500 basis-full" data-count-note>The number by each table is how many rows these dates give it; each table says which rows the dates choose.</p>
     </section>
-    <div class="flex flex-wrap gap-2 text-xs">
-      <button type="button" data-columns="minimal" class="rounded-full border border-slate-300 bg-white px-3 py-1 hover:bg-slate-50">Tick the minimal columns</button>
-      <button type="button" data-columns="all" class="rounded-full border border-slate-300 bg-white px-3 py-1 hover:bg-slate-50">Tick every column</button>
+    <fieldset class="rounded-xl bg-white border border-slate-200 p-4 text-sm flex flex-col justify-center gap-2" data-column-choice>
+      <legend class="sr-only">Columns</legend>
+      <span class="text-slate-600">Columns</span>
+      <label class="flex items-center gap-2"><input type="radio" name="columns_preset" value="default" data-columns="minimal" {{ 'checked' if state.get('preset', 'default') == 'default' }}> Default columns</label>
+      <label class="flex items-center gap-2"><input type="radio" name="columns_preset" value="all" data-columns="all" {{ 'checked' if state.get('preset') == 'all' }}> Every column</label>
+    </fieldset>
     </div>
+    <p class="text-xs text-slate-500" data-count-note>The number by each table is how many rows these dates give it; each table says which rows the dates choose.</p>
     {% for d in datasets %}
     {% set picked = state.columns.get(d.key, []) %}
     <fieldset class="rounded-xl bg-white border border-slate-200 p-4" data-export-table="{{ d.key }}">
@@ -52,7 +56,6 @@
       <label class="flex items-center gap-2 mt-2"><input type="radio" name="format" value="{{ key }}" {{ 'checked' if state.format == key }}> {{ label }}</label>
       {% endfor %}
       <label class="flex items-center gap-2 mt-3"><input type="checkbox" name="receipts" value="1" {{ 'checked' if state.receipts }}> Include receipts and invoices</label>
-      <p class="text-xs text-slate-500 mt-2">The columns you tick are remembered for next time.</p>
       <input type="hidden" name="download_token" value="" data-download-token>
       <button class="mt-4 w-full rounded-lg bg-emerald-600 text-white font-medium px-4 h-10 text-sm hover:bg-emerald-700" data-download>Download</button>
     </section>
@@ -60,16 +63,16 @@
     <section class="rounded-xl bg-white border border-slate-200 p-4 text-sm" data-email-box>
       <h2 class="font-semibold">Email to an accountant</h2>
       {% if accountants %}
-      <label class="block mt-2"><span class="text-slate-600">Accountant</span>
-        <select name="accountant_id" class="{{ field }}">
-          {% for a in accountants %}<option value="{{ a.id }}" {{ 'selected' if state.get('accountant_id') == a.id|string }} {{ 'disabled' if not a.email }}>{{ a.label }}{{ ' · ' ~ a.email if a.email else ' (no email)' }}</option>{% endfor %}
-        </select></label>
       {% if senders %}
       <label class="block mt-2"><span class="text-slate-600">Send from</span>
         <select name="sender" class="{{ field }}" data-sender>
           {% for key, address in senders %}<option value="{{ key }}" {{ 'selected' if state.get('sender') == key }}>{{ address }}</option>{% endfor %}
         </select></label>
       {% endif %}
+      <label class="block mt-2"><span class="text-slate-600">Accountant</span>
+        <select name="accountant_id" class="{{ field }}" data-accountant>
+          {% for a in accountants %}<option value="{{ a.id }}" {{ 'selected' if state.get('accountant_id') == a.id|string }} {{ 'disabled' if not a.email }}>{{ a.label }}{{ ' · ' ~ a.email if a.email else ' (no email)' }}</option>{% endfor %}
+        </select></label>
       <label class="block mt-2"><span class="text-slate-600">Message <span class="text-slate-400">(optional)</span></span>
         <textarea name="note" rows="3" maxlength="2000" class="{{ field }} h-auto py-2">{{ state.get('note', '') }}</textarea></label>
       <p class="text-xs text-slate-500 mt-2">Internal notes are never sent. Up to 20 MB with the files.{% if not environment().is_prod %} This copy sends only to the test address.{% endif %}</p>
@@ -113,7 +116,8 @@
     custom.classList.toggle("hidden", period.value !== "custom");
     if (period.value !== "custom") { [from.value, to.value] = period.value.split("|"); refresh(); }
   });
-  form.querySelectorAll("[data-columns]").forEach(b => b.addEventListener("click", () => {
+  // Columns: Default (the minimal ones) or Every column (internal notes stay unticked).
+  form.querySelectorAll("[data-columns]").forEach(b => b.addEventListener("change", () => {
     const all = b.dataset.columns === "all";
     form.querySelectorAll('input[name^="col_"]').forEach(box => {
       box.checked = all ? !box.hasAttribute("data-private") : box.hasAttribute("data-minimal");

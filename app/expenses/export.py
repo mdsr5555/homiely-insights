@@ -7,7 +7,6 @@ Amounts are plain numbers with their currency in its own column. Every export is
 import csv
 import datetime as dt
 import io
-import json
 import re
 import zipfile
 from collections import defaultdict
@@ -20,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.expenses import service
-from app.expenses.models import (ExpenseCard, ExpenseContractorPayment, ExpenseExportColumns, ExpenseLoan,
+from app.expenses.models import (ExpenseCard, ExpenseContractorPayment, ExpenseLoan,
                                  ExpenseLoanRepayment, ExpensePurchase, ExpenseSubscription)
 from app.expenses.service import KINDS, ExpenseError, Field, totals_text
 from app.services import dates
@@ -176,28 +175,6 @@ MINIMAL = {
     "loan_repayments": ["date", "lender", "amount", "currency"],
     "cards": ["lender", "last4", "kind"],
 }
-
-
-def remembered(db: Session) -> dict[str, list[str]]:
-    """The columns last chosen for each table, else its defaults."""
-    saved = {row.dataset: row.columns for row in db.scalars(select(ExpenseExportColumns))}
-    out = {}
-    for d in DATASETS.values():
-        try:
-            keys = [k for k in json.loads(saved[d.key]) if d.column(k)] if d.key in saved else None
-        except ValueError:
-            keys = None
-        out[d.key] = keys if keys is not None else list(MINIMAL[d.key])
-    return out
-
-
-def remember(db: Session, chosen: dict[str, list[str]]) -> None:
-    for key, columns in chosen.items():
-        row = db.get(ExpenseExportColumns, key)
-        if row is None:
-            db.add(ExpenseExportColumns(dataset=key, columns=json.dumps(columns)))
-        else:
-            row.columns = json.dumps(columns)
 
 
 # ---------------------------------------------------------------- building the files

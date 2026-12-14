@@ -64,7 +64,8 @@ def _export_page(request, db, user, form: dict | None = None, error: str | None 
     seen = lambda k: can(user, f"expenses.{k}.view")  # noqa: E731
     datasets = export.allowed(seen)
     state = form or {"date_from": dates.fmt(start), "date_to": dates.fmt(end), "tables": [d.key for d in datasets],
-                     "columns": export.remembered(db), "format": "pdf", "receipts": True}
+                     "columns": {k: list(v) for k, v in export.MINIMAL.items()}, "preset": "default",
+                     "format": "pdf", "receipts": True}
     accountants = list(db.scalars(select(Accountant).where(Accountant.archived.is_(False)).order_by(Accountant.name)))
     try:
         counts = export.counts(db, dates.parse(state["date_from"], "start date", required=True),
@@ -107,6 +108,7 @@ async def _export_form(request: Request) -> dict:
             "format": str(data.get("format") or "pdf") if data.get("format") in export.FORMATS else "pdf",
             "receipts": data.get("receipts") == "1", "accountant_id": str(data.get("accountant_id") or ""),
             "sender": str(data.get("sender") or ""),
+            "preset": "all" if data.get("columns_preset") == "all" else "default",
             "note": str(data.get("note") or "")[:2000]}
 
 
@@ -117,9 +119,7 @@ def _build(db: Session, user, state: dict, for_email: bool):
     except dates.DateError as exc:
         raise ExpenseError(str(exc)) from exc
     chosen = {k: state["columns"][k] for k in state["tables"]}
-    built = export.build(db, start, end, chosen, lambda k: can(user, f"expenses.{k}.view"), state["receipts"], for_email)
-    export.remember(db, chosen)
-    return built
+    return export.build(db, start, end, chosen, lambda k: can(user, f"expenses.{k}.view"), state["receipts"], for_email)
 
 
 def _company_number(db: Session) -> str:

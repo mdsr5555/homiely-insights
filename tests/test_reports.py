@@ -420,11 +420,9 @@ def test_navigation_order_and_reports_menu(logged_in, as_manager):
     assert 'href="/reports/ebay"' not in manager_nav and 'href="/reports/tiktok"' not in manager_nav
 
 
-def test_tabs_each_have_a_url_and_coming_soon(logged_in):
-    for slug in ("lost-damaged", "returns-quality"):
-        page = logged_in.get(f"/reports/amazon/{slug}")
-        assert page.status_code == 200 and "data-coming-soon" in page.text and 'aria-current=page' in page.text
-    for slug, marker in (("sales-traffic", "data-traffic-filters"), ("listing-health", "data-lh-filters")):  # built (their own tests)
+def test_tabs_each_have_a_url_and_are_built(logged_in):
+    for slug, marker in (("sales-traffic", "data-traffic-filters"), ("listing-health", "data-lh-filters"),
+                         ("lost-damaged", "data-loss-filters"), ("returns-quality", "data-quality-filters")):  # their own tests
         page = logged_in.get(f"/reports/amazon/{slug}").text
         assert marker in page and "data-coming-soon" not in page
     advertising = logged_in.get("/reports/amazon/advertising").text  # built: the Amazon Ads connection (tests/test_amazon_ads.py)

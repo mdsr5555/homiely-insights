@@ -27,7 +27,8 @@ from app.models import (
     Sku,
     SyncRun,
 )
-from app.services import amazon, amazon_inbound, inventory_health, listing_health, ranking, returns, sales_traffic, search_brand
+from app.services import (amazon, amazon_inbound, inventory_health, listing_health, lost_damaged, ranking, returns, sales_traffic,
+                          search_brand)
 from app.services.shipments import destination_marketplace
 
 log = logging.getLogger(__name__)
@@ -825,6 +826,39 @@ def sync_inventory_health() -> bool:
     return _run_job("sync_inventory_health", _sync_inventory_health)
 
 
+def _sync_lost_damaged() -> int:
+    """Amazon's inventory ledger adjustments and reimbursements, for each stock marketplace (Reports →
+    Amazon → Lost & Damaged): 18 months the first time, then the last 60 days. Each marketplace is
+    saved on its own."""
+    total, failures = 0, []
+    for marketplace in get_settings().stock_marketplace_list:
+        try:
+            with session_scope() as session:
+                first, last = lost_damaged.window(session, marketplace, _local_today())
+            start = datetime.combine(first, datetime.min.time(), UTC)
+            end = min(datetime.combine(last, datetime.max.time(), UTC), datetime.now(UTC) - timedelta(minutes=5))
+            ledger = lost_damaged.parse_ledger(
+                amazon.fetch_report(marketplace, lost_damaged.LEDGER_REPORT, start, end, empty_if_cancelled=True), marketplace)
+            paid = lost_damaged.parse_reimbursements(
+                amazon.fetch_report(marketplace, lost_damaged.REIMBURSEMENTS_REPORT, start, end, empty_if_cancelled=True),
+                marketplace)
+            with session_scope() as session:
+                total += lost_damaged.store(session, marketplace, first, last, ledger, paid)
+            log.info("sync_lost_damaged %s: %s adjustments, %s reimbursements", marketplace, len(ledger), len(paid))
+        except amazon.AmazonConfigError:
+            raise
+        except Exception as exc:
+            log.exception("sync_lost_damaged %s failed", marketplace)
+            failures.append(f"{marketplace}: {type(exc).__name__}: {exc}")
+    if failures:
+        raise RuntimeError(f"{total} rows saved, but: " + " | ".join(failures))
+    return total
+
+
+def sync_lost_damaged() -> bool:
+    return _run_job("sync_lost_damaged", _sync_lost_damaged)
+
+
 def sync_inventory() -> bool:
     return _run_job("sync_inventory", _sync_inventory)
 
@@ -1016,6 +1050,7 @@ JOBS: dict[str, Callable[[], bool]] = {
     "sync_amazon_shipments": sync_amazon_shipments,  # twice a day and at start-up: Shipments → Amazon shipments
     "sync_returns": sync_returns,  # daily: the last 45 days of returns (UK and FR)
     "sync_inventory_health": sync_inventory_health,  # daily 06:10: Reports → Amazon → Inventory Health
+    "sync_lost_damaged": sync_lost_damaged,  # daily 06:40: Reports → Amazon → Lost & Damaged
     "sync_search_brand": sync_search_brand,  # daily 05:30: Reports → Amazon → Search & Brand (a few weeks a run)
     "sync_rankings": sync_rankings,  # daily 06:50: Reports → Amazon → Ranking (Best Sellers Rank)
     "sync_sales_traffic": sync_sales_traffic,  # daily 05:50: Reports → Amazon → Sales & Traffic

@@ -67,7 +67,7 @@ def _remove_expenses(session, settings) -> int:
 
     count = 0
     for model in (m.ExpenseContractorPayment, m.ExpenseLoanRepayment, m.ExpenseSubscription, m.ExpensePurchase,
-                  m.ExpenseContractor, m.ExpenseLoan, m.ExpenseCard, m.ExpenseLog, m.ExpenseExportColumns,
+                  m.ExpenseContractor, m.ExpenseLoan, m.ExpenseCard, m.ExpenseLog,
                   m.ExpenseOAuthToken, m.ExpenseOAuthCode, m.ExpenseOAuthClient):  # and production's Claude approvals
         count += session.query(model).delete()
     shutil.rmtree(Path(settings.upload_dir) / "expenses", ignore_errors=True)

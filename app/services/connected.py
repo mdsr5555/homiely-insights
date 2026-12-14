@@ -24,6 +24,7 @@ AMAZON_SCHEDULE = {
     "sync_listings": "Daily 05:00",
     "sync_returns": "Daily 06:30",
     "sync_inventory_health": "Daily 06:10",
+    "sync_lost_damaged": "Daily 06:40",
     "sync_search_brand": "Daily 05:30 (a few weeks a run)",
     "sync_rankings": "Daily 06:50",
     "sync_sales_traffic": "Daily 05:50 (a few days by product a run)",
@@ -36,7 +37,7 @@ AMAZON_SCHEDULE = {
 }
 # Seller Central (SP-API) jobs, in the order shown. Fee estimates has no button (it follows the
 # listings and is cheap to wait for).
-SELLER_JOBS = ["sync_inventory", "sync_sales", "sync_listings", "sync_returns", "sync_inventory_health", "sync_search_brand", "sync_rankings", "sync_sales_traffic", "sync_listing_health", "sync_finances", "sync_settlements",
+SELLER_JOBS = ["sync_inventory", "sync_sales", "sync_listings", "sync_returns", "sync_inventory_health", "sync_lost_damaged", "sync_search_brand", "sync_rankings", "sync_sales_traffic", "sync_listing_health", "sync_finances", "sync_settlements",
                "sync_amazon_shipments", "sync_fee_estimates"]
 LABELS = {**manual_sync.JOBS, "sync_fee_estimates": "Amazon fee estimates", "collect_amazon_ads": "Amazon Ads reports collected",
           "sync_usd_rates": "Exchange rates (USD → GBP)",

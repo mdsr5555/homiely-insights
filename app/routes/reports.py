@@ -1,4 +1,4 @@
-"""Reports (main menu): Amazon reports (eight tabs), eBay and TikTok Shop reports, and Product
+"""Reports (main menu): Amazon reports (nine tabs), eBay and TikTok Shop reports, and Product
 costs. Each Amazon report tab has its own permission (Access Management → Roles & permissions)."""
 import csv
 import io
@@ -224,6 +224,10 @@ def amazon_tab(tab: str, request: Request, db: Session):
         return sales_traffic_tab(request, db, context)
     if tab == "listing-health":
         return listing_health_tab(request, db, context)
+    if tab == "lost-damaged":
+        return lost_damaged_tab(request, db, context)
+    if tab == "returns-quality":
+        return returns_quality_tab(request, db, context)
     if tab != "profit-loss":
         return templates.TemplateResponse(request, "reports_amazon.html", context)
     filters, values, errors = read_filters(request)
@@ -344,6 +348,87 @@ def sales_traffic_tab(request: Request, db: Session, context: dict):
                     "change_pct": sales_traffic.change, "change_pts": sales_traffic.points,
                     "traffic_symbol": pnl.SYMBOLS.get(data.get("currency") or pnl.ACCOUNT_CURRENCY.get(marketplace, "GBP"), "£")})
     return templates.TemplateResponse(request, "reports_amazon.html", context)
+
+
+def _lost_damaged_filters(request: Request) -> tuple[str, int]:
+    q = request.query_params
+    marketplace = q.get("marketplace") if q.get("marketplace") in pnl.ACCOUNTS else "UK"
+    from app.services import lost_damaged
+    days = int(q.get("days")) if (q.get("days") or "").isdigit() and int(q.get("days")) in lost_damaged.PERIODS else 90
+    return marketplace, days
+
+
+def lost_damaged_tab(request: Request, db: Session, context: dict):
+    """Amazon reports → Lost & Damaged: units Amazon lost or damaged, what it paid back and what it
+    still owes (app/services/lost_damaged.py), for one account and period."""
+    from app.services import lost_damaged
+    marketplace, days = _lost_damaged_filters(request)
+    context.update({"loss": lost_damaged.page_data(db, marketplace, local_today(), days), "accounts": pnl.ACCOUNTS,
+                    "loss_periods": lost_damaged.PERIODS, "v": {"marketplace": marketplace, "days": days},
+                    "loss_symbol": pnl.SYMBOLS.get(pnl.ACCOUNT_CURRENCY.get(marketplace, "GBP"), "£"),
+                    "loss_reason": lost_damaged.reason_label, "loss_kind": lost_damaged.reason_kind,
+                    "loss_kinds": lost_damaged.KIND_NAMES, "paid_reason": lost_damaged.reimbursement_label,
+                    "claim_days": lost_damaged.CLAIM_DAYS, "auto_days": lost_damaged.AUTO_DAYS})
+    return templates.TemplateResponse(request, "reports_amazon.html", context)
+
+
+def _csv_response(head: list[str], rows: list[list], name: str) -> Response:
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(head)
+    writer.writerows(rows)
+    return Response(out.getvalue().encode("utf-8-sig"), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.get("/amazon/lost-damaged/export.csv", dependencies=[Depends(require("reports.lost_damaged.view"))])
+def lost_damaged_export(request: Request, kind: str = "skus", db: Session = Depends(get_db)):
+    from app.services import lost_damaged
+    marketplace, days = _lost_damaged_filters(request)
+    data = lost_damaged.page_data(db, marketplace, local_today(), days)
+    kind = kind if kind in ("skus", "claims", "reimbursements") else "skus"
+    if data.get("empty"):
+        head, rows = lost_damaged.csv_rows({"by_sku": [], "all_claims": [], "all_reimbursements": [], "names": {}}, kind)
+    else:
+        head, rows = lost_damaged.csv_rows(data, kind)
+    names = {"skus": "by SKU", "claims": "owed", "reimbursements": "reimbursements"}
+    return _csv_response(head, rows, f"Lost and damaged {marketplace} {names[kind]} {local_today().isoformat()}.csv")
+
+
+def _returns_quality_filters(request: Request) -> tuple[str, list[str], int]:
+    from app.services import returns, returns_quality
+    q = request.query_params
+    marketplaces = get_settings().returns_marketplace_list
+    market = q.get("market") or ""
+    chosen = returns.chosen_markets(market, marketplaces)
+    market = returns.ALL_MARKETS if market == returns.ALL_MARKETS and len(marketplaces) > 1 else chosen[0] if chosen else "UK"
+    days = int(q.get("days")) if (q.get("days") or "").isdigit() and int(q.get("days")) in returns_quality.PERIODS else 90
+    return market, chosen, days
+
+
+def returns_quality_tab(request: Request, db: Session, context: dict):
+    """Amazon reports → Returns & Quality: return rates by product against sales and the period
+    before, and whether the returns point at the product (app/services/returns_quality.py)."""
+    from app.services import returns, returns_quality
+    market, chosen, days = _returns_quality_filters(request)
+    markets = {m: returns.MARKET_NAMES.get(m, m) for m in get_settings().returns_marketplace_list}
+    if len(markets) > 1:
+        markets[returns.ALL_MARKETS] = "Amazon " + " + ".join(n.removeprefix("Amazon ") for n in markets.values())
+    context.update({"quality": returns_quality.page_data(db, local_today(), chosen, days), "quality_markets": markets,
+                    "quality_periods": returns_quality.PERIODS, "quality_groups": returns_quality.GROUPS,
+                    "quality_group": returns_quality.reason_group, "return_reason": returns.reason_label,
+                    "return_condition": returns.disposition_label, "high_rate": returns_quality.HIGH_RATE,
+                    "quality_rate": returns_quality.QUALITY_RATE, "v": {"market": market, "days": days},
+                    "returns_synced_at": returns.synced_at(db)})
+    return templates.TemplateResponse(request, "reports_amazon.html", context)
+
+
+@router.get("/amazon/returns-quality/export.csv", dependencies=[Depends(require("reports.returns_quality.view"))])
+def returns_quality_export(request: Request, db: Session = Depends(get_db)):
+    from app.services import returns_quality
+    market, chosen, days = _returns_quality_filters(request)
+    head, rows = returns_quality.csv_rows(returns_quality.page_data(db, local_today(), chosen, days))
+    return _csv_response(head, rows, f"Returns and quality {market} {local_today().isoformat()}.csv")
 
 
 @router.post("/amazon/listing-health/suggest")

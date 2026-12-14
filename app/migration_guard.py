@@ -17,8 +17,10 @@ import re
 from types import ModuleType
 
 # Applied in production before the guard: reviewed then. 0042 drops only ebay_deletion_notices,
-# added by 0041 days earlier, never released and never used (reviewed 11 October 2026).
-REVIEWED = frozenset({"0010", "0013", "0014", "0015", "0042"})
+# added by 0041 days earlier, never released and never used (reviewed 11 October 2026). 0100 drops
+# only expense_export_columns, added by 0098 in the same unreleased v0.9.4 and no longer used
+# (Expenses → Export stopped remembering columns; reviewed 14 December 2026).
+REVIEWED = frozenset({"0010", "0013", "0014", "0015", "0042", "0100"})
 
 _SQL_DROP = re.compile(r"\bDROP\s+(TABLE|COLUMN)\b", re.IGNORECASE)
 _OPS = {"drop_table", "drop_column"}

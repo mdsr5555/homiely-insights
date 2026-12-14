@@ -19,6 +19,20 @@
   Claude, the address with a Copy button, and the approvals with Revoke. **Export emails to
   accountants can go from the company's Gmail** (EXPENSES_SMTP_* with a Google app password; the
   default under "Send from" when set); every other email still goes from the usual address.
+  Export's period box is smaller, with **Default columns / Every column** beside it; the page
+  always opens on the default columns (no longer remembered; migration 0100 drops their table);
+  in the Email box, Send from comes before Accountant.
+
+- **Reports → Amazon → Lost & Damaged (new).** Units Amazon lost or damaged in its warehouses,
+  found again, reimbursed, and **still owed**, with the date to claim by (60 days) and which to
+  claim now; by reason, by SKU and every reimbursement, each as CSV. A new daily sync
+  (`sync_lost_damaged`, 06:40, with a Sync now button) reads Amazon's inventory ledger
+  adjustments and reimbursements report (18 months the first time). Migration 0101.
+- **Reports → Amazon → Returns & Quality (new).** Return rate by product against sales and the
+  period before, whether returns point at the product, the customer or the delivery, condition
+  when returned, the last 12 months, products to check (high rate, product complaints, rising) and
+  the customers' comments; Export CSV. From the returns and sales already synced.
+- **CI runs the tests in 8 parts** (was 6), about 200 each; past that the run warns to add one.
 
 - **Overview redesigned as a compact dashboard.** At the top, sales for Amazon UK, Amazon France,
   eBay and all channels (30 days, ▲ / ▼ against the 30 before, a small daily line); then one row

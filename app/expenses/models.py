@@ -156,14 +156,6 @@ class ExpenseLoanRepayment(Base):
     loan: Mapped[ExpenseLoan] = relationship(back_populates="repayments")
 
 
-class ExpenseExportColumns(Base):
-    """The columns last chosen for each export table (Expenses → Export remembers them)."""
-    __tablename__ = "expense_export_columns"
-    dataset: Mapped[str] = mapped_column(String(40), primary_key=True)
-    columns: Mapped[str] = mapped_column(Text)  # JSON list of column keys
-    updated_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now, server_default=func.now())
-
-
 class ExpenseLog(Base):
     """Who added, changed, archived or removed what in Expenses."""
     __tablename__ = "expense_log"

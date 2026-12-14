@@ -91,12 +91,18 @@ def shard(items, part: int, parts: int) -> list:
     return mine
 
 
+PER_PART = 200  # CI: about this many tests a part at most
+
+
 def pytest_collection_modifyitems(config, items):
     # CI runs the suite in parts on separate machines: TEST_SHARD=2/4 runs the second quarter.
     wanted = os.environ.get("TEST_SHARD", "")
     if not wanted:
         return
     part, parts = (int(n) for n in wanted.split("/"))
+    if part == 1 and len(items) > PER_PART * parts:  # once per run, on GitHub's summary
+        print(f"\n::warning::{len(items)} tests in {parts} parts is over {PER_PART} a part: "
+              f"add a part in .github/workflows/ci.yml (matrix.part and TEST_SHARD)")
     keep = set(map(id, shard(items, part, parts)))
     config.hook.pytest_deselected(items=[i for i in items if id(i) not in keep])
     items[:] = [i for i in items if id(i) in keep]

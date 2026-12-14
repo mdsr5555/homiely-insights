@@ -63,6 +63,8 @@ def add_jobs(scheduler, settings: Settings, now: datetime) -> list[str]:
     scheduler.add_job(jobs.sync_returns, "cron", hour=6, minute=30, id="sync_returns")
     # Amazon's inventory health and stranded reports (Inventory Health): Amazon updates them daily.
     scheduler.add_job(jobs.sync_inventory_health, "cron", hour=6, minute=10, id="sync_inventory_health")
+    # Units Amazon lost or damaged, and its reimbursements (Lost & Damaged).
+    scheduler.add_job(jobs.sync_lost_damaged, "cron", hour=6, minute=40, id="sync_lost_damaged")
     # Brand Analytics' search reports (Search & Brand): a few missing weeks each morning.
     scheduler.add_job(jobs.sync_search_brand, "cron", hour=5, minute=30, id="sync_search_brand")
     # Each product's Best Sellers Rank (Ranking): Amazon gives only today's, so read every day.
@@ -81,7 +83,7 @@ def add_jobs(scheduler, settings: Settings, now: datetime) -> list[str]:
                       next_run_time=now)
     # Amazon Ads (SP, SB, SD daily reports): does nothing until Amazon Ads is connected.
     scheduler.add_job(jobs.sync_amazon_ads, "cron", hour=ADS_HOUR, minute=20, id="sync_amazon_ads")
-    return ["sync_listings", "sync_inventory", "sync_sales", "sync_returns", "sync_inventory_health", "sync_search_brand",
+    return ["sync_listings", "sync_inventory", "sync_sales", "sync_returns", "sync_inventory_health", "sync_lost_damaged", "sync_search_brand",
             "sync_rankings", "sync_sales_traffic", "sync_listing_health", "sync_finances", "sync_settlements", "sync_fee_estimates", "sync_amazon_shipments", "sync_amazon_ads"]
 
 

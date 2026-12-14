@@ -1,0 +1,119 @@
+{# Amazon reports → Lost & Damaged (included by reports_amazon.html): units Amazon lost or damaged,
+   what it paid back and what it still owes (app/services/lost_damaged.py). #}
+{% from "_macros.html" import info %}
+{% macro money(value) -%}{%- if value is none -%}–{%- else -%}{{ '−' if value < 0 }}{{ loss_symbol }}{{ '{:,.2f}'.format(value|abs) }}{%- endif -%}{%- endmacro %}
+{% set L = loss %}
+{% set input = "block w-full min-w-0 h-10 rounded-lg border border-slate-300 bg-white px-3 text-base sm:text-sm" %}
+{% set query = "marketplace=" ~ v.marketplace ~ "&days=" ~ v.days %}
+
+<form method="get" class="rounded-xl bg-white border border-slate-200 p-3 flex flex-wrap items-end gap-x-3 gap-y-2 mb-2 text-sm" data-loss-filters>
+  <label class="block w-[calc(50%-0.25rem)] sm:w-44"><span class="block text-xs font-medium text-slate-600 mb-1">Account</span>
+    <select name="marketplace" class="{{ input }}" onchange="this.form.submit()">{% for value, text in accounts.items() %}<option value="{{ value }}" {{ 'selected' if value == v.marketplace }}>{{ text }}</option>{% endfor %}</select></label>
+  <label class="block w-[calc(50%-0.25rem)] sm:w-40"><span class="block text-xs font-medium text-slate-600 mb-1">Period</span>
+    <select name="days" class="{{ input }}" onchange="this.form.submit()">{% for value, text in loss_periods.items() %}<option value="{{ value }}" {{ 'selected' if value == v.days }}>Last {{ text }}</option>{% endfor %}</select></label>
+  <p class="text-xs text-slate-500 sm:ml-auto" data-loss-read>
+    {% if L.synced_at %}Read from Amazon {{ L.synced_at|localtime }} · updated daily at 06:40.{% endif %}
+    {% if can(me, 'settings.manage') %}<a href="/accounts/amazon" class="underline text-emerald-800">Sync now in Connected accounts</a>{% endif %}</p>
+</form>
+
+{% if L.empty %}
+<section class="rounded-xl bg-white border border-slate-200 p-6 text-sm text-slate-600" data-loss-empty>
+  <p class="font-medium text-slate-800">Not read from Amazon yet for {{ accounts[v.marketplace] }}.</p>
+  <p class="mt-1">The page fills in after the daily sync (06:40; the first one reads the last 18 months), or press Sync now for "Amazon lost &amp; damaged (reimbursements)" in Connected accounts → Amazon.</p>
+</section>
+{% else %}
+{% set k = L.kpis %}
+<p class="text-xs text-slate-500 mb-3">{{ accounts[v.marketplace] }} · {{ L.first|ukdate }} to today · from Amazon's inventory ledger (adjustments) and its reimbursements report. Amazon reimburses most warehouse losses by itself within about {{ auto_days }} days; after that, open a case in Seller Central within {{ claim_days }} days of the loss.</p>
+
+<section class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5 sm:gap-2 mb-4" data-loss-kpis>
+  {% for text, value, help, tone in [
+      ('Lost by Amazon', k.lost|num, 'Units Amazon misplaced or couldn\'t recover in its warehouses (ledger codes M and 5).', 'amber' if k.lost else ''),
+      ('Found again', k.found|num, 'Lost units Amazon found later (code F): they cancel losses, oldest first.', ''),
+      ('Damaged by Amazon', k.damaged|num, 'Units damaged in Amazon\'s warehouses or on the way in (codes E, Q and 6). Amazon owes these.', 'amber' if k.damaged else ''),
+      ('Reimbursed units', k.reimbursed_units|num, 'Units Amazon paid back (money or replacement units) for warehouse loss or damage, approved in the period.', ''),
+      ('Reimbursed', money(k.reimbursed_amount), 'Every reimbursement approved in the period, whatever the reason (warehouse, inbound, customer returns…), less reversals.', ''),
+      ('Still owed', k.owed_units|num, 'Units lost or damaged by Amazon that aren\'t found or reimbursed yet, within the ' ~ claim_days ~ '-day claim window. About ' ~ money(k.owed_value) ~ ' at the SKUs\' last reimbursement per unit.', 'red' if k.claim_now else 'amber' if k.owed_units else ''),
+      ('Claim now', k.claim_now|num, 'Owed units over ' ~ auto_days ~ ' days old: Amazon hasn\'t paid by itself, so open a case before the deadline.', 'red' if k.claim_now else ''),
+      ('Not Amazon\'s fault', k.not_amazon|num, 'Units damaged by customers, defective, damaged by the supplier or expired (codes H, K, U, 7): Amazon doesn\'t owe these.', '')] %}
+  <div class="rounded-xl bg-white border px-2 sm:px-3 py-2 min-w-0 {{ 'border-red-200' if tone == 'red' else 'border-amber-200' if tone == 'amber' else 'border-slate-200' }}" data-loss-kpi="{{ text }}">
+    <p class="flex items-center justify-between gap-1 text-xs text-slate-500 whitespace-nowrap">{{ text }}{% call info("About " ~ text, "right" if loop.index % 2 == 0 else "left") %}{{ help }}{% endcall %}</p>
+    <p class="text-base sm:text-lg font-semibold tabular-nums leading-tight mt-0.5 truncate {{ 'text-red-700' if tone == 'red' else 'text-amber-800' if tone == 'amber' }}">{{ value }}</p>
+  </div>
+  {% endfor %}
+</section>
+
+<div class="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] mb-4">
+  <section class="rounded-xl bg-white border border-slate-200 p-4 min-w-0" data-loss-claims>
+    <div class="flex items-center justify-between gap-2">
+      <h2 class="text-sm font-semibold flex items-center gap-1">Owed by Amazon{% call info("About what Amazon owes", "right") %}Each loss or damage Amazon hasn't reimbursed (after units found again and reimbursements, oldest first). Claim now: over {{ auto_days }} days old, so Amazon won't pay by itself; open a case in Seller Central (Help → Get support → Fulfilment by Amazon → Investigate lost or damaged inventory) with the date, fulfilment centre and reference. Waiting: Amazon may still reimburse by itself. Too late: the {{ claim_days }}-day window has closed.{% endcall %}</h2>
+      <a href="/reports/amazon/lost-damaged/export.csv?{{ query }}&kind=claims" class="text-xs underline text-emerald-800" data-loss-export="claims">CSV</a>
+    </div>
+    {% if not L.claims %}<p class="text-sm text-emerald-700 mt-2">Nothing owed: every loss and damage in Amazon's ledger is found again or reimbursed.</p>{% else %}
+    <div class="overflow-x-auto mt-2"><table class="w-full text-sm">
+      <thead class="text-xs text-slate-500 text-left"><tr><th class="py-1 pr-3">Status</th><th class="py-1 pr-3">Date</th><th class="py-1 pr-3">SKU</th><th class="py-1 pr-3">Reason</th><th class="py-1 pr-3 text-right">Units</th><th class="py-1 pr-3">Centre · reference</th><th class="py-1 text-right">Claim by</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">{% for c in L.claims %}
+        <tr data-loss-claim="{{ c.status }}">
+          <td class="py-1.5 pr-3 whitespace-nowrap"><span class="rounded-full px-2 py-0.5 text-xs font-medium {{ 'bg-red-50 text-red-800' if c.status == 'claim' else 'bg-amber-50 text-amber-800' if c.status == 'waiting' else 'bg-slate-100 text-slate-600' }}">{{ 'Claim now' if c.status == 'claim' else 'Waiting' if c.status == 'waiting' else 'Too late' }}</span></td>
+          <td class="py-1.5 pr-3 whitespace-nowrap tabular-nums">{{ c.line.date|ukdate }}</td>
+          <td class="py-1.5 pr-3 font-mono text-xs">{% if c.line.sku_id %}<a href="/skus/{{ c.line.sku_id }}" class="underline decoration-slate-300">{{ c.line.seller_sku }}</a>{% else %}{{ c.line.seller_sku }}{% endif %}</td>
+          <td class="py-1.5 pr-3">{{ loss_reason(c.line.reason) }}</td>
+          <td class="py-1.5 pr-3 text-right tabular-nums">{{ c.units }}</td>
+          <td class="py-1.5 pr-3 text-xs text-slate-600">{{ c.line.fulfillment_center or '–' }}{% if c.line.reference_id %} · {{ c.line.reference_id }}{% endif %}</td>
+          <td class="py-1.5 text-right whitespace-nowrap tabular-nums {{ 'text-red-700 font-medium' if c.status == 'claim' and c.days_left <= 14 }}">{{ c.deadline|ukdate }}{% if c.status != 'late' %} <span class="text-xs text-slate-500">({{ c.days_left }} d)</span>{% endif %}</td>
+        </tr>{% endfor %}</tbody></table></div>
+    {% endif %}
+  </section>
+
+  <div class="grid gap-4 content-start min-w-0">
+    <section class="rounded-xl bg-white border border-slate-200 p-4" data-loss-reasons>
+      <h2 class="text-sm font-semibold flex items-center gap-1">What happened{% call info("About what happened", "left") %}Units by Amazon's adjustment reason in the period. Lost and damaged by Amazon are owed back; found units cancel losses; the rest isn't Amazon's fault or just moves stock.{% endcall %}</h2>
+      {% set most = (L.reasons|map(attribute='units')|max) if L.reasons else 1 %}
+      <div class="mt-3 space-y-2 text-sm">{% for r in L.reasons %}
+        <div><div class="flex justify-between text-xs"><span>{{ r.label }} <span class="text-slate-400">· {{ loss_kinds[r.kind] }}</span></span><span class="tabular-nums">{{ r.units|num }}</span></div>
+          <div class="h-2 rounded bg-slate-100 mt-0.5"><div class="h-2 rounded {{ 'bg-red-500' if r.kind in ('lost', 'damaged') else 'bg-emerald-500' if r.kind == 'found' else 'bg-slate-400' }}" style="width: {{ (r.units / most * 100)|round(1) }}%"></div></div></div>
+      {% else %}<p class="text-slate-500">No adjustments in the period.</p>{% endfor %}</div>
+    </section>
+    <section class="rounded-xl bg-white border border-slate-200 p-4" data-loss-paid-reasons>
+      <h2 class="text-sm font-semibold">Reimbursed, by reason</h2>
+      <table class="w-full text-xs tabular-nums mt-2"><tbody>{% for r in L.paid_reasons %}
+        <tr><td class="py-0.5 pr-2">{{ r.label }}</td><td class="py-0.5 pr-2 text-right">{{ r.units|num }} units</td><td class="py-0.5 text-right">{{ money(r.amount) }}</td></tr>
+      {% else %}<tr><td class="text-slate-500">No reimbursements in the period.</td></tr>{% endfor %}</tbody></table>
+    </section>
+  </div>
+</div>
+
+<section class="rounded-xl bg-white border border-slate-200 p-4 mb-4 min-w-0" data-loss-skus>
+  <div class="flex items-center justify-between gap-2">
+    <h2 class="text-sm font-semibold">By SKU</h2>
+    <a href="/reports/amazon/lost-damaged/export.csv?{{ query }}&kind=skus" class="text-xs underline text-emerald-800" data-loss-export="skus">CSV</a>
+  </div>
+  <div class="overflow-x-auto mt-2"><table class="w-full text-sm">
+    <thead class="text-xs text-slate-500 text-left"><tr><th class="py-1 pr-3">SKU</th><th class="py-1 pr-3">Product</th><th class="py-1 pr-3 text-right">Lost</th><th class="py-1 pr-3 text-right">Found</th><th class="py-1 pr-3 text-right">Damaged</th><th class="py-1 pr-3 text-right">Not Amazon's</th><th class="py-1 pr-3 text-right">Reimbursed</th><th class="py-1 pr-3 text-right">Amount</th><th class="py-1 text-right">Owed</th></tr></thead>
+    <tbody class="divide-y divide-slate-100 tabular-nums">{% for r in L.by_sku %}
+      <tr data-loss-sku="{{ r.seller_sku }}">
+        <td class="py-1.5 pr-3 font-mono text-xs whitespace-nowrap">{% if r.sku %}<a href="/skus/{{ r.sku.id }}" class="underline decoration-slate-300">{{ r.seller_sku }}</a>{% else %}{{ r.seller_sku }}{% endif %}</td>
+        <td class="py-1.5 pr-3 text-xs text-slate-600 max-w-xs truncate">{{ r.name }}</td>
+        <td class="py-1.5 pr-3 text-right">{{ r.lost or '–' }}</td><td class="py-1.5 pr-3 text-right">{{ r.found or '–' }}</td>
+        <td class="py-1.5 pr-3 text-right">{{ r.damaged or '–' }}</td><td class="py-1.5 pr-3 text-right">{{ r.not_amazon or '–' }}</td>
+        <td class="py-1.5 pr-3 text-right">{{ r.reimbursed_units or '–' }}</td><td class="py-1.5 pr-3 text-right">{{ money(r.reimbursed_amount) if r.reimbursed_amount else '–' }}</td>
+        <td class="py-1.5 text-right font-medium {{ 'text-red-700' if r.owed }}">{{ r.owed or '–' }}</td>
+      </tr>{% else %}<tr><td colspan="9" class="py-2 text-slate-500">Nothing lost, damaged or reimbursed in the period.</td></tr>{% endfor %}</tbody></table></div>
+</section>
+
+<section class="rounded-xl bg-white border border-slate-200 p-4 min-w-0" data-loss-reimbursements>
+  <div class="flex items-center justify-between gap-2">
+    <h2 class="text-sm font-semibold">Reimbursements <span class="font-normal text-slate-500">({{ L.reimbursement_count }}{{ ', the latest ' ~ L.reimbursements|length ~ ' shown' if L.reimbursement_count > L.reimbursements|length }})</span></h2>
+    <a href="/reports/amazon/lost-damaged/export.csv?{{ query }}&kind=reimbursements" class="text-xs underline text-emerald-800" data-loss-export="reimbursements">CSV</a>
+  </div>
+  <div class="overflow-x-auto mt-2"><table class="w-full text-sm">
+    <thead class="text-xs text-slate-500 text-left"><tr><th class="py-1 pr-3">Approved</th><th class="py-1 pr-3">SKU</th><th class="py-1 pr-3">Reason</th><th class="py-1 pr-3">Case</th><th class="py-1 pr-3 text-right">Units</th><th class="py-1 text-right">Amount</th></tr></thead>
+    <tbody class="divide-y divide-slate-100 tabular-nums">{% for r in L.reimbursements %}
+      <tr><td class="py-1.5 pr-3 whitespace-nowrap">{{ r.approval_date|ukdate }}</td>
+        <td class="py-1.5 pr-3 font-mono text-xs">{{ r.seller_sku }}</td>
+        <td class="py-1.5 pr-3">{{ paid_reason(r.reason) }}</td>
+        <td class="py-1.5 pr-3 text-xs text-slate-600">{{ r.case_id or '–' }}</td>
+        <td class="py-1.5 pr-3 text-right">{{ r.quantity_cash + r.quantity_inventory }}{% if r.quantity_inventory %} <span class="text-xs text-slate-500">({{ r.quantity_inventory }} replaced)</span>{% endif %}</td>
+        <td class="py-1.5 text-right">{{ money(r.amount) }}</td></tr>
+    {% else %}<tr><td colspan="6" class="py-2 text-slate-500">No reimbursements in the period.</td></tr>{% endfor %}</tbody></table></div>
+</section>
+{% endif %}

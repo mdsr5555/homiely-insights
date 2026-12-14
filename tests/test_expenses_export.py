@@ -12,7 +12,7 @@ from html import unescape
 import pytest
 
 from app.config import get_settings
-from app.expenses.models import (ExpenseContractor, ExpenseContractorPayment, ExpenseExportColumns, ExpenseLoan,
+from app.expenses.models import (ExpenseContractor, ExpenseContractorPayment, ExpenseLoan,
                                  ExpenseLoanRepayment, ExpenseLog, ExpensePurchase, ExpenseSubscription)
 from app.org_models import Accountant, Department
 
@@ -105,16 +105,17 @@ def test_download_every_table_as_csv_in_a_zip_with_receipts(db, books):
     assert log.action == "exported" and "01/11/2026 to 30/11/2026" in log.detail and "1 receipt" in log.detail
 
 
-def test_one_table_downloads_as_one_csv_and_columns_are_remembered(db, books):
+def test_one_table_downloads_as_one_csv_and_the_page_still_opens_on_the_default_columns(db, books):
     response = books.post("/expenses/export/download", data={
         "date_from": "01/11/2026", "date_to": "30/11/2026", "format": "csv", "table": "contractor_payments",
         "col_contractor_payments": ["contractor", "amount", "currency"]})
     assert response.headers["content-type"].startswith("text/csv")
     assert _csv(response.content) == [["Contractor", "Amount", "Currency"], ["Ali", "150.00", "USD"]]
-    assert db.get(ExpenseExportColumns, "contractor_payments").columns == '["contractor", "amount", "currency"]'
     html = books.get("/expenses/export").text
     payments = html.split('data-export-table="contractor_payments"', 1)[1].split("</fieldset>", 1)[0]
-    assert 'value="amount" checked' in payments and 'value="date" checked' not in payments
+    assert re.findall(r'name="col_contractor_payments" value="(\w+)" checked', payments) == [
+        "date", "contractor", "amount", "currency"]
+    assert 'value="default" data-columns="minimal" checked' in html  # the Default columns radio
 
 
 def test_export_mistakes_are_explained(books):
@@ -257,7 +258,7 @@ def test_the_export_tab_starts_with_the_last_quarter_and_minimal_columns(books):
     purchases = html.split('data-export-table="purchases"', 1)[1].split("</fieldset>", 1)[0]
     ticked = re.findall(r'name="col_purchases" value="(\w+)" checked', purchases)
     assert ticked == ["date", "description", "amount", "vat", "currency"]
-    assert "Tick the minimal columns" in html and "Tick every column" in html
+    assert "Default columns" in html and "Every column" in html
 
 
 def test_the_pdf_and_email_are_for_the_legal_company(db, books, monkeypatch, mailbox):
@@ -304,6 +305,8 @@ def test_accountant_emails_go_from_the_company_gmail_by_default(db, books, mailb
     html = books.get("/expenses/export").text
     select = html.split("data-sender", 1)[1].split("</select>", 1)[0]
     assert select.index("books@example.com") < select.index("no-reply@example.com")  # Gmail first
+    box = html.split("data-email-box", 1)[1]
+    assert box.index("data-sender") < box.index("data-accountant")  # Send from, then Accountant
     accountant = db.query(Accountant).one()
     books.post("/expenses/export/email", data=_form(accountant_id=str(accountant.id)))
     books.post("/expenses/export/email", data=_form(accountant_id=str(accountant.id), sender="main"))
