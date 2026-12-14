@@ -117,6 +117,7 @@ def test_the_history_the_cards_and_the_hints(db):
     assert "Ad spend down 75% (£40.00 → £10.00)" in texts
     assert "Average price up 10% (£10.00 → £11.00)" in texts
     assert "Units sold down 60% (10 → 4)" in texts
+    assert {h.tone for h in round_p.hints} == {"bad"}  # it's falling: each could be why
     k = data["kpis"]
     assert k["ranked"] == 2 and k["top"] == {10: 0, 100: 2} and (k["up"], k["down"]) == (1, 1)
     assert k["climber"].asin == "B0OVAL0001" and k["faller"].asin == "B0ROUND001"
@@ -169,3 +170,13 @@ def test_variations_of_one_product_are_one_family(logged_in, db):
     assert page.count("data-rank-family data-search") == 1 and "Bread proofing baskets" in page and "2 variations" in page
     assert page.count("hidden data-rank-variation") == 2 and "data-rank-toggle" in page  # collapsed (hidden) until opened
     assert "About the 30-day trend" in page
+
+
+def test_a_change_is_coloured_only_when_it_could_explain_a_move():
+    """Less ad spend isn't bad in itself: red only while the rank falls, green only while it climbs."""
+    still = ranking.Product("B0STILL001", None, None, history={"10D": 10})
+    still.sub = AmazonRank(rank=10)
+    falling = ranking.Product("B0FALL0001", None, None, history={"10D": 10})
+    falling.sub = AmazonRank(rank=30)
+    assert (ranking._tone(still, "bad"), ranking._tone(still, "good")) == ("info", "info")
+    assert (ranking._tone(falling, "bad"), ranking._tone(falling, "good")) == ("bad", "info")

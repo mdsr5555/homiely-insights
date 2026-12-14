@@ -250,7 +250,7 @@ def _hints(db: Session, marketplace: str, today: date, products: dict[str, Produ
             change = _percent(s["recent"], s["before"])
             if change is not None and abs(change) >= AD_CHANGE:
                 p.hints.append(Hint(f"Ad spend {'up' if change > 0 else 'down'} {abs(change)}% "
-                                    f"({symbol}{s['before'].quantize(CENTS)} → {symbol}{s['recent'].quantize(CENTS)})", "good" if change > 0 else "bad"))
+                                    f"({symbol}{s['before'].quantize(CENTS)} → {symbol}{s['recent'].quantize(CENTS)})", _tone(p, "good" if change > 0 else "bad")))
         w = sold.get(asin)
         if w:
             (units_now, money_now), (units_then, money_then) = w["recent"], w["before"]
@@ -259,12 +259,21 @@ def _hints(db: Session, marketplace: str, today: date, products: dict[str, Produ
                 change = _percent(price_now, price_then)
                 if change is not None and abs(change) >= PRICE_CHANGE:
                     p.hints.append(Hint(f"Average price {'up' if change > 0 else 'down'} {abs(change)}% "
-                                        f"({symbol}{price_then.quantize(CENTS)} → {symbol}{price_now.quantize(CENTS)})", "bad" if change > 0 else "good"))
+                                        f"({symbol}{price_then.quantize(CENTS)} → {symbol}{price_now.quantize(CENTS)})", _tone(p, "bad" if change > 0 else "good")))
             if units_then >= SALES_MIN:
                 change = _percent(units_now, units_then)
                 if change is not None and abs(change) >= SALES_CHANGE:
                     p.hints.append(Hint(f"Units sold {'up' if change > 0 else 'down'} {abs(change)}% ({units_then} → {units_now})",
-                                        "good" if change > 0 else "bad"))
+                                        _tone(p, "good" if change > 0 else "bad")))
+
+
+def _tone(p: Product, effect: str) -> str:
+    """A change's colour: red ("bad") only when the rank is falling and the change could explain it
+    (ad spend down, price up, units down), green when it's climbing and the change could explain
+    that; otherwise just information (less ad spend isn't bad in itself). Out of stock is always red."""
+    if (effect == "bad" and p.moved == "down") or (effect == "good" and p.moved == "up"):
+        return effect
+    return "info"
 
 
 def _rank_on(by_day: dict[date, int], target: date, days: int) -> int | None:

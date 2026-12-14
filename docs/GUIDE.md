@@ -1147,7 +1147,9 @@ listing and anything sold in the last 90 days is read.
   (20% and 5+ places against 10 days ago), the biggest climber and faller.
 - **Why it moved**: the last 10 days against the 10 before, from the app's own figures: out of stock
   (or ran out) at Amazon, Sponsored Products spend up or down 30%+, average price up or down 5%+,
-  units sold up or down 25%+.
+  units sold up or down 25%+. These are grey (information: less ad spend isn't bad in itself),
+  red only while the rank is falling and the change could be why (ad spend down, price up, units
+  down), green only while it's climbing and the change could be why. Out of stock is always red.
 
 The rank moves through the day with sales; the daily reading is a snapshot. Amazon doesn't give
 organic search position (where a product appears for a keyword) through its APIs.
