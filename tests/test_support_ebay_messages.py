@@ -198,6 +198,8 @@ def test_the_inbox_shows_messages_like_a_chat_and_notices_without_a_reply_box(db
     notice = thread(db, "EBAY-e1")
     shown = client.get(f"/support/ebay?tab=notices&t={notice.id}").text
     assert "Your invoice is ready" in shown and "data-composer" not in shown
+    # The open one is marked, so the list can go back to where it was scrolled (or show it).
+    assert 'data-inbox-scroll="notices"' in shown and 'data-thread="EBAY-e1" data-current' in shown
     # eBay's HTML email in a sandboxed frame (no scripts), escaped into srcdoc, links to a new tab.
     frame = shown[shown.index("<iframe"):shown.index("</iframe>")]
     assert 'sandbox="allow-popups allow-popups-to-escape-sandbox"' in frame and "allow-scripts" not in frame
