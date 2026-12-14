@@ -14,8 +14,11 @@
   Migration 0098. **Claude connector for Expenses** ("Homiely Expenses", separate from Carrier
   claims, at /connectors/expenses/mcp): a super admin allows it; it lists, reads, adds and corrects
   expenses, records contractor payments and loan repayments, and gives monthly totals, within the
-  approver's permissions; no delete, archive, export or email; Revoke in Settings → Expenses
-  connector. Migration 0099.
+  approver's permissions; no delete, archive, export or email. Migration 0099. **Settings → Claude
+  connectors** shows both connectors (Carrier claims and Expenses) side by side: the name to use in
+  Claude, the address with a Copy button, and the approvals with Revoke. **Export emails to
+  accountants can go from the company's Gmail** (EXPENSES_SMTP_* with a Google app password; the
+  default under "Send from" when set); every other email still goes from the usual address.
 
 - **Overview redesigned as a compact dashboard.** At the top, sales for Amazon UK, Amazon France,
   eBay and all channels (30 days, ▲ / ▼ against the 30 before, a small daily line); then one row

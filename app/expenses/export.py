@@ -18,6 +18,7 @@ from typing import Callable
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.expenses import service
 from app.expenses.models import (ExpenseCard, ExpenseContractorPayment, ExpenseExportColumns, ExpenseLoan,
                                  ExpenseLoanRepayment, ExpensePurchase, ExpenseSubscription)
@@ -323,10 +324,27 @@ def summary(export: Export, kind: str) -> str:
     return f"{export.period}, {kind.upper()}: {tables}{files}"
 
 
-def email(db: Session, export: Export, kind: str, accountant, note: str, user, company: str, number: str = "") -> str:
+def senders() -> list[tuple[str, str]]:
+    """Who accountant emails can come from: the accountants' own mailbox first (the default), then the
+    app's usual one. Both are set in the server's settings file only."""
+    s = get_settings()
+    out = []
+    if s.expenses_smtp_configured:
+        out.append(("expenses", s.expenses_smtp_from))
+    if s.smtp_configured:
+        out.append(("main", s.smtp_from))
+    return out
+
+
+def email(db: Session, export: Export, kind: str, accountant, note: str, user, company: str, number: str = "",
+          sender: str = "") -> str:
     """Send the export to the accountant (dev and staging redirect as usual). Returns the address."""
     from app.services import email as mail
 
+    choices = dict(senders())
+    if not choices:
+        raise ExpenseError("Email isn't set up on this server.")
+    sender = sender if sender in choices else next(iter(choices))
     if not accountant.email:
         raise ExpenseError(f"{accountant.name} has no email address (HR Management → Accountants).")
     parts = documents(export, kind, company, number) + [(name.rpartition("/")[2], data) for name, data in export.files]
@@ -339,8 +357,9 @@ def email(db: Session, export: Export, kind: str, accountant, note: str, user, c
     for name, data in parts:
         main, sub = _mime(name)
         message.add_attachment(data, maintype=main, subtype=sub, filename=name)
-    mail.send(message)
-    service.log(db, user, "emailed", "export", None, f"To {accountant.label} <{accountant.email}>: {summary(export, kind)}")
+    mail.send(message, sender)
+    service.log(db, user, "emailed", "export", None,
+                f"To {accountant.label} <{accountant.email}> from {choices[sender]}: {summary(export, kind)}")
     return accountant.email
 
 

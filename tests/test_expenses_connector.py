@@ -157,6 +157,15 @@ def test_refresh_and_revoke(db, web):
     assert rpc(web, new, "tools/list", raw=True).status_code == 401
 
 
+def test_settings_shows_both_connectors_together(db, web):
+    log_in(db, web)
+    html = web.get("/settings").text
+    section = html.split("data-claude-connectors", 1)[1]
+    assert "Claude connectors" in html
+    assert "Homiely Carrier claims" in section and "Homiely Expenses" in section
+    assert RESOURCE in section and section.count("data-copy=") >= 2
+
+
 # ---------------------------------------------------------------- the tools
 
 
@@ -243,7 +252,9 @@ def test_a_role_given_the_connector_but_not_loans(db, web):
         assert error and "may not edit Purchases" in text
         _, options = call(web, token, "expense_options")
         assert list(options["kinds"]) == ["purchases"]
-    finally:
+    finally:  # the permissions matrix test reads these from the database
+        db.query(RolePermission).delete()
+        db.commit()
         permissions.invalidate()
 
 

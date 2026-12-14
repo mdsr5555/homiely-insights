@@ -1,5 +1,5 @@
 """The Expenses connector's pages in the app: a super admin approves (or denies) Claude's sign-in,
-and Settings → Expenses connector shows the approvals in use with Revoke."""
+and Settings → Claude connectors → Expenses shows the approvals in use with Revoke."""
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session

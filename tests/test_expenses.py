@@ -69,7 +69,9 @@ def test_a_role_given_one_tab_sees_only_that_tab(db, owner):
         assert admin.get("/expenses/purchases").status_code == 200
         assert "data-expense-new" not in admin.get("/expenses/purchases").text  # no edit permission
         assert admin.get("/expenses/purchases/new").status_code == 403
-    finally:
+    finally:  # the permissions matrix test reads these from the database
+        db.query(RolePermission).delete()
+        db.commit()
         permissions.invalidate()
 
 

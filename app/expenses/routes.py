@@ -75,7 +75,7 @@ def _export_page(request, db, user, form: dict | None = None, error: str | None 
                  counts=counts, minimal=export.MINIMAL,
                  ranges=[(label, dates.fmt(a), dates.fmt(b)) for label, a, b in export.quarters(today)],
                  formats=export.FORMATS, accountants=accountants, error=error, history=export.history(db),
-                 can_email=can(user, "expenses.email"))
+                 can_email=can(user, "expenses.email"), senders=export.senders())
 
 
 @router.get("/export")
@@ -106,6 +106,7 @@ async def _export_form(request: Request) -> dict:
             "columns": {k: [str(c) for c in data.getlist(f"col_{k}")] for k in export.DATASETS},
             "format": str(data.get("format") or "pdf") if data.get("format") in export.FORMATS else "pdf",
             "receipts": data.get("receipts") == "1", "accountant_id": str(data.get("accountant_id") or ""),
+            "sender": str(data.get("sender") or ""),
             "note": str(data.get("note") or "")[:2000]}
 
 
@@ -178,7 +179,7 @@ async def export_email(request: Request, db: Session = Depends(get_db), user: Us
     try:
         built = _build(db, user, state, for_email=True)
         address = export.email(db, built, state["format"], accountant, state["note"], user, _company(db),
-                               _company_number(db))
+                               _company_number(db), state["sender"])
     except (ExpenseError, EmailError) as exc:
         db.rollback()
         return _export_page(request, db, user, state, str(exc), 400)

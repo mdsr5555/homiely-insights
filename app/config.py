@@ -82,6 +82,13 @@ class Settings(BaseSettings):
     smtp_user: str = ""
     smtp_password: SecretStr = SecretStr("")
     smtp_from: str = ""
+    # Expenses → Export emails to accountants only: a second mailbox to send from (e.g. the
+    # company's Gmail, with a Google app password). Blank: those go from SMTP_FROM like the rest.
+    expenses_smtp_host: str = ""
+    expenses_smtp_port: int = 465
+    expenses_smtp_user: str = ""
+    expenses_smtp_password: SecretStr = SecretStr("")
+    expenses_smtp_from: str = ""
     # Used to build links in emails, e.g. https://insights.homiely.com
     app_base_url: str = ""
     # Outside production every email goes to this one address (the subject names who it was
@@ -265,6 +272,18 @@ class Settings(BaseSettings):
     @classmethod
     def _blank_port_is_default(cls, value: object) -> object:
         return 587 if value in ("", None) else value
+
+    @field_validator("expenses_smtp_port", mode="before")
+    @classmethod
+    def _blank_expenses_port_is_465(cls, value: object) -> object:
+        return 465 if value in ("", None) else value
+
+    @property
+    def expenses_smtp_configured(self) -> bool:
+        """The accountants' own sender is set up (and, outside production, mail is redirected)."""
+        smtp = bool(self.expenses_smtp_host.strip() and self.expenses_smtp_from.strip()
+                    and self.expenses_smtp_user.strip() and self.expenses_smtp_password.get_secret_value())
+        return smtp and (self.is_prod or bool(self.mail_redirect_to.strip()))
 
     @property
     def smtp_configured(self) -> bool:

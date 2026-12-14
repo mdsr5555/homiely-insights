@@ -286,3 +286,70 @@ def test_the_pdf_and_email_are_for_the_legal_company(db, books, monkeypatch, mai
     accountant = db.query(Accountant).one()
     books.post("/expenses/export/email", data=_form(format="pdf", table="cards", accountant_id=str(accountant.id)))
     assert mailbox[0]["Subject"].startswith("Shopping Centre Limited: expenses")
+
+
+@pytest.fixture
+def gmail(monkeypatch):
+    """The accountants' own sender (the company's Gmail) is set up."""
+    from pydantic import SecretStr
+
+    s = get_settings()
+    monkeypatch.setattr(s, "expenses_smtp_host", "smtp.gmail.com")
+    monkeypatch.setattr(s, "expenses_smtp_user", "books@example.com")
+    monkeypatch.setattr(s, "expenses_smtp_password", SecretStr("app-password"))
+    monkeypatch.setattr(s, "expenses_smtp_from", "Shopping Centre Limited <books@example.com>")
+
+
+def test_accountant_emails_go_from_the_company_gmail_by_default(db, books, mailbox, gmail):
+    html = books.get("/expenses/export").text
+    select = html.split("data-sender", 1)[1].split("</select>", 1)[0]
+    assert select.index("books@example.com") < select.index("no-reply@example.com")  # Gmail first
+    accountant = db.query(Accountant).one()
+    books.post("/expenses/export/email", data=_form(accountant_id=str(accountant.id)))
+    books.post("/expenses/export/email", data=_form(accountant_id=str(accountant.id), sender="main"))
+    assert [m.test_sender for m in mailbox] == ["expenses", "main"]
+    details = [row.detail for row in db.query(ExpenseLog).filter_by(action="emailed").order_by(ExpenseLog.id)]
+    assert "from Shopping Centre Limited <books@example.com>" in details[0]
+    assert "from Homiely <no-reply@example.com>" in details[1]
+
+
+def test_without_the_gmail_settings_they_go_from_the_usual_address(db, books, mailbox):
+    html = books.get("/expenses/export").text
+    assert "books@example.com" not in html
+    accountant = db.query(Accountant).one()
+    books.post("/expenses/export/email", data=_form(accountant_id=str(accountant.id), sender="expenses"))
+    assert [m.test_sender for m in mailbox] == ["main"]
+
+
+def test_the_gmail_sender_logs_in_to_gmail_and_sends_from_it(monkeypatch, gmail):
+    from email.message import EmailMessage
+
+    from app.services import email
+
+    seen = {}
+
+    class FakeSMTP:
+        def __init__(self, host, port, **kwargs):
+            seen["server"] = (host, port)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def login(self, user, password):
+            seen["login"] = (user, password)
+
+        def send_message(self, msg):
+            seen["from"] = msg["From"]
+
+    monkeypatch.setattr(email.smtplib, "SMTP_SSL", FakeSMTP)
+    message = EmailMessage()
+    message["From"] = "Homiely <no-reply@example.com>"
+    message["To"] = "sam@sums.example.com"
+    message["Subject"] = "Expenses"
+    message.set_content("Hello")
+    email.send(message, "expenses")
+    assert seen == {"server": ("smtp.gmail.com", 465), "login": ("books@example.com", "app-password"),
+                    "from": "Shopping Centre Limited <books@example.com>"}

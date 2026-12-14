@@ -1565,7 +1565,9 @@ start; a role given `expenses.view` and one tab's view sees only that tab.
   attachments, up to 20 MB; **internal notes (Loans) and repayment notes are never emailed**, even
   if ticked. Dev and staging send only to MAIL_REDIRECT_TO. Every download and email is logged
   (Recent exports). The PDF, its name and the email are for the company's legal name and number
-  (Settings → Company profile), e.g. Shopping Centre Limited, not the trading name.
+  (Settings → Company profile), e.g. Shopping Centre Limited, not the trading name. **Send from**:
+  the company's Gmail (`EXPENSES_SMTP_*`, the default when set) or the app's usual address
+  (`SMTP_FROM`); the log says which. Other app emails always use `SMTP_FROM`.
 
 **Claude connector for Expenses** ("Homiely Expenses", `expenses.connector`, super admins): a
 separate connector from Carrier claims, so either module can be removed alone. Address
@@ -1574,7 +1576,7 @@ separate connector from Carrier claims, so either module can be removed alone. A
 `/.well-known/oauth-authorization-server/connectors/expenses` and
 `/.well-known/oauth-protected-resource/connectors/expenses/mcp`. Add it in Claude: Settings →
 Connectors → Add custom connector, with that address; a super admin allows it on the page that
-opens (`/expenses/connector/approve`), and **Settings → Expenses connector** lists approvals with
+opens (`/expenses/connector/approve`), and **Settings → Claude connectors → Expenses** lists approvals with
 Revoke. Tools: `expense_options`, `list_expenses`, `get_expense`, `add_expense`, `update_expense`
 (only the fields given change), `add_contractor_payment`, `add_loan_repayment`, `monthly_totals`.
 No delete, archive, export or email; no receipts or invoices. It can do only what the approving
@@ -1758,7 +1760,7 @@ update carrier claims in a chat, never delete them, through an MCP server in the
   Inspector); access tokens last an hour, refresh tokens 30 days and are replaced at each use; only
   their hashes are stored. Limits: 60 tool calls a minute per connection, 20 sign-in requests a
   minute per address, HTTPS only.
-- **Revoke**: **Settings → Claude connector** lists each approval (who allowed it, when) with
+- **Revoke**: **Settings → Claude connectors → Carrier claims** lists each approval (who allowed it, when) with
   **Revoke**, which stops it at once. It also stops if the super admin who allowed it is disabled.
 - **Dev**: dev's browser password doesn't cover `/mcp`, `/token`, `/register`, `/revoke` and the
   `/.well-known` addresses (Claude's servers can't type it; the connector's tokens protect them):
@@ -2630,6 +2632,7 @@ folder.
 | `SMTP_USER` | The full mailbox address the app logs in as, e.g. `contact@homiely.com`. |
 | `SMTP_PASSWORD` | That mailbox's password (not your Hostinger account password). |
 | `SMTP_FROM` | What people see in "From", e.g. `Homiely <contact@homiely.com>`. The address must match `SMTP_USER`. |
+| `EXPENSES_SMTP_HOST`, `EXPENSES_SMTP_PORT`, `EXPENSES_SMTP_USER`, `EXPENSES_SMTP_PASSWORD`, `EXPENSES_SMTP_FROM` | Optional: a second mailbox for Expenses → Export emails to accountants only, e.g. the company's Gmail: `smtp.gmail.com`, `465`, the Gmail address, a Google **app password** (Google account → Security → 2-Step Verification → App passwords; not the Gmail password), and `Shopping Centre Limited <that address>`. Set: it's the default under **Send from**. Blank: accountants' emails go from `SMTP_FROM`. |
 | `APP_BASE_URL` | The full address used in email links: `https://insights.homiely.com`. |
 | `ORDER_NOW_DAYS` | Optional, default `10`. Products with this many days of stock left or fewer are **Order now** (red). |
 | `ORDER_SOON_DAYS` | Optional, default `60`. Products with more than `ORDER_NOW_DAYS` and up to this many days left are **Order soon** (orange); over it, **Healthy** (green). |

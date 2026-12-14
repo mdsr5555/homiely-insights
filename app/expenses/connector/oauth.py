@@ -6,7 +6,7 @@ step that matters, a logged-in super admin approving the connection (/expenses/c
 Only hashes of request ids, codes and tokens are stored. Access tokens last an hour, refresh
 tokens 30 days and are replaced at each use. Apps may register only with Claude's own callback
 address (and, outside production, a localhost one for the MCP Inspector). A token stops working
-as soon as its approval is revoked in Settings → Expenses connector, or the super admin who approved it is disabled or
+as soon as its approval is revoked in Settings → Claude connectors → Expenses, or the super admin who approved it is disabled or
 loses the permission.
 """
 import hashlib
@@ -111,7 +111,7 @@ def deny(db: Session, request_id: str) -> str | None:
     return construct_redirect_uri(found[1]["redirect_uri"], error="access_denied", state=found[1].get("state"))
 
 
-# ---------------------------------------------------------------- approvals (Settings → Expenses connector)
+# ---------------------------------------------------------------- approvals (Settings → Claude connectors → Expenses)
 
 
 def grants(db: Session) -> list[dict]:

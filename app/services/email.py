@@ -91,25 +91,35 @@ def redirect_if_needed(msg: EmailMessage) -> EmailMessage:
     return msg
 
 
-def send(msg: EmailMessage) -> None:
-    """Send one message. Raises EmailError if it couldn't be sent."""
+def send(msg: EmailMessage, sender: str = "main") -> None:
+    """Send one message. Raises EmailError if it couldn't be sent. sender "expenses": through the
+    accountants' own mailbox (EXPENSES_SMTP_*), From that address; anything else: the usual one."""
     s = get_settings()
-    if not s.smtp_configured:
-        raise EmailError("Email isn't set up (SMTP_HOST and SMTP_FROM in .env).")
+    if sender == "expenses":
+        if not s.expenses_smtp_configured:
+            raise EmailError("The accountants' sender isn't set up (EXPENSES_SMTP_* in .env).")
+        host, port, user = s.expenses_smtp_host, s.expenses_smtp_port, s.expenses_smtp_user
+        password = s.expenses_smtp_password.get_secret_value()
+        del msg["From"]
+        msg["From"] = s.expenses_smtp_from
+    else:
+        if not s.smtp_configured:
+            raise EmailError("Email isn't set up (SMTP_HOST and SMTP_FROM in .env).")
+        host, port, user, password = s.smtp_host, s.smtp_port, s.smtp_user, s.smtp_password.get_secret_value()
     msg = redirect_if_needed(msg)
     context = ssl.create_default_context()
     try:
-        if s.smtp_port == 465:
-            smtp = smtplib.SMTP_SSL(s.smtp_host, s.smtp_port, timeout=TIMEOUT_SECONDS, context=context)
+        if port == 465:
+            smtp = smtplib.SMTP_SSL(host, port, timeout=TIMEOUT_SECONDS, context=context)
         else:
-            smtp = smtplib.SMTP(s.smtp_host, s.smtp_port, timeout=TIMEOUT_SECONDS)
+            smtp = smtplib.SMTP(host, port, timeout=TIMEOUT_SECONDS)
             smtp.ehlo()
             if smtp.has_extn("starttls"):
                 smtp.starttls(context=context)
                 smtp.ehlo()
         with smtp:
-            if s.smtp_user:
-                smtp.login(s.smtp_user, s.smtp_password.get_secret_value())
+            if user:
+                smtp.login(user, password)
             smtp.send_message(msg)
     except (smtplib.SMTPException, OSError) as exc:
         log.warning("Could not send email %r: %s", msg["Subject"], type(exc).__name__)

@@ -12,7 +12,7 @@
     <li>list and read subscriptions, purchases, contractors, loans (with their internal notes) and credit cards (last 4 digits only), and monthly totals;</li>
     <li>add them and correct their details, and record contractor payments and loan repayments.</li>
   </ul>
-  <p class="text-sm text-slate-600 mb-5">It can't delete or archive anything, export, email, or see anything else in Homiely Insights. Its changes show in each item's History as "Claude connector". You can revoke it any time in Settings → Expenses connector.</p>
+  <p class="text-sm text-slate-600 mb-5">It can't delete or archive anything, export, email, or see anything else in Homiely Insights. Its changes show in each item's History as "Claude connector". You can revoke it any time in Settings → Claude connectors → Expenses.</p>
   <form method="post" action="/expenses/connector/approve" class="flex gap-3">
     <input type="hidden" name="request_id" value="{{ request_id }}">
     <button name="action" value="approve" class="rounded-lg bg-emerald-600 text-white font-medium px-5 py-2 hover:bg-emerald-700" data-connector-allow>Allow</button>

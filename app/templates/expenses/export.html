@@ -64,6 +64,12 @@
         <select name="accountant_id" class="{{ field }}">
           {% for a in accountants %}<option value="{{ a.id }}" {{ 'selected' if state.get('accountant_id') == a.id|string }} {{ 'disabled' if not a.email }}>{{ a.label }}{{ ' · ' ~ a.email if a.email else ' (no email)' }}</option>{% endfor %}
         </select></label>
+      {% if senders %}
+      <label class="block mt-2"><span class="text-slate-600">Send from</span>
+        <select name="sender" class="{{ field }}" data-sender>
+          {% for key, address in senders %}<option value="{{ key }}" {{ 'selected' if state.get('sender') == key }}>{{ address }}</option>{% endfor %}
+        </select></label>
+      {% endif %}
       <label class="block mt-2"><span class="text-slate-600">Message <span class="text-slate-400">(optional)</span></span>
         <textarea name="note" rows="3" maxlength="2000" class="{{ field }} h-auto py-2">{{ state.get('note', '') }}</textarea></label>
       <p class="text-xs text-slate-500 mt-2">Internal notes are never sent. Up to 20 MB with the files.{% if not environment().is_prod %} This copy sends only to the test address.{% endif %}</p>

@@ -193,5 +193,9 @@ def mailbox(monkeypatch):
     sent = []
     monkeypatch.setattr(get_settings(), "smtp_host", "smtp.example.com")
     monkeypatch.setattr(get_settings(), "smtp_from", "Homiely <no-reply@example.com>")
-    monkeypatch.setattr(email, "send", sent.append)
+    def fake_send(message, sender="main"):
+        message.test_sender = sender  # which mailbox it would go through
+        sent.append(message)
+
+    monkeypatch.setattr(email, "send", fake_send)
     return sent
