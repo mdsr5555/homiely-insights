@@ -1179,13 +1179,19 @@ day's check is kept 60 days.
   the average content score and content gaps; the red figures open the matching listings below.
   A red line says when a listing that could be bought a week ago can't now.
 - **Fix first**: can't be bought (or not on Amazon), Amazon errors, Buy Box lost, low conversion,
-  warnings, then content gaps; within each, the best sellers first.
-- **Content score** (0–100): title of 80–200 characters (25), 5 bullet points (25), 7+ images
+  warnings, then content gaps; within each, the best sellers first. Each says **why** and **what to
+  do**: Amazon's own message with the step for it (title, image, price, compliance, approval…);
+  for a listing that can't be bought without an error, out of stock at Amazon (and what's on the
+  way), no price, or an inactive FBM offer; for content gaps, exactly what's missing (e.g. "Add 3
+  images"). Seller Central ↗ opens the SKU in Manage All Inventory.
+- **Content score** (0–100): title of 40–200 characters with no objection from Amazon (25), 5 bullet points (25), 7+ images
   (25), a description of 200+ characters (10), backend search terms of 100–249 bytes (15; Amazon
   ignores more than 249). 70+ is good.
 - **Every listing**: status, errors and warnings, score, images, bullet points, price, and its
   sessions, conversion, Buy Box and units over 30 days (traffic is the ASIN's, from Sales &
-  Traffic); filter chips and search; ▸ shows Amazon's messages and each content check.
+  Traffic), **Amazon says** (its first message, in full on hover) and **What to do** (the most
+  urgent step); filter chips and search; ▸ shows every step, all Amazon's messages and each
+  content check.
 
 ### Returns (admins and super admins)
 

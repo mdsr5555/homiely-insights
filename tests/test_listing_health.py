@@ -122,10 +122,38 @@ def test_the_checks_the_cards_and_fix_first(db):
     k = data["kpis"]
     assert (k["listings"], k["buyable"], k["not_buyable"], k["errors"], k["buy_box_lost"], k["content_gaps"], k["newly_unbuyable"]) == (
         3, 2, 1, 1, 1, 1, 1)
-    labels = [(prio, label, item.row.seller_sku) for prio, label, item, _ in data["fixes"]]
-    assert labels[0] == (0, "Can't be bought", "AMZ-ROUND") and data["fixes"][0][3] == "Image doesn't meet the requirements"
+    labels = [(prio, label, item.row.seller_sku) for prio, label, item, _, _ in data["fixes"]]
+    assert labels[0] == (0, "Can't be bought", "AMZ-ROUND")
+    why, todo = data["fixes"][0][3:]
+    assert why.startswith("Amazon's error: Image doesn't meet the requirements") and "white background" in todo
+    lid_steps = dict(listing_health.content_steps(lid))
+    assert lid_steps["Images"].startswith("Add 4 images (has 3") and lid_steps["Bullet points"].startswith("Add 3 bullet points")
+    assert "Search terms" in lid_steps and "Description" in lid_steps
     assert (2, "Buy Box lost", "AMZ-OVAL") in labels and (3, "Low conversion", "AMZ-LID") in labels
     assert (5, "Content 46/100", "AMZ-LID") in labels
+
+
+def test_why_a_listing_cant_be_bought():
+    def listing(stock=None, inbound=0, fba=True, price="12.99", issues=(), status=("DISCOVERABLE",)):
+        raw = payload(status=status, issues=list(issues))
+        if price is None:
+            raw["offers"] = []
+        row = AmazonListingHealth(**listing_health.parse_item("X", raw, UK))
+        item = listing_health.Listing(row, fba=fba, stock=stock, inbound=inbound)
+        item.issues = json.loads(row.issues)
+        return listing_health.advice(item, None)[0]
+    assert listing(stock=0, inbound=40)[2:] == ("Out of stock at Amazon (0 available; 40 on the way).",
+                                                "It comes back by itself when the 40 inbound are received.")
+    assert "Send stock" in listing(stock=0)[3]
+    assert listing(stock=5, price=None)[2] == "The offer has no price, so it can't be bought."
+    assert "quantity" in listing(fba=False)[3].lower()
+    assert "Manage All Inventory" in listing(stock=5)[3]
+    long_title = listing(issues=[{"code": "1", "severity": "ERROR", "message": "Provide an Item Name that is 75 characters or less",
+                                  "attributeNames": ["item_name"]}])
+    assert "Item name" in long_title[3] and "120 characters now" in long_title[3]
+    assert listing(status=("BUYABLE", "DISCOVERABLE"), issues=[{"code": "2", "severity": "WARNING", "message": "Add colour",
+                                                                  "attributeNames": ["color"]}])[1:] == (
+        "1 warning", "Add colour", "Fill in or correct color in Edit listing (the field Amazon names).")
 
 
 def test_the_page_and_its_permission(logged_in, as_manager, db):
@@ -135,5 +163,6 @@ def test_the_page_and_its_permission(logged_in, as_manager, db):
     page = logged_in.get("/reports/amazon/listing-health").text
     assert 'data-lh-kpi="Can&#39;t be bought"' in page and "Fix first" in page and "Image doesn&#39;t meet the requirements" in page
     assert page.count("data-lh-listing ") == 3 and "data-lh-newly" in page and "new this week" in page
+    assert "data-fix-todo" in page and "Do:</span>" in page and "searchTerm=AMZ-ROUND" in page and "data-lh-says" in page
     assert 'data-lh-chip="content"' in page and "Content checks (46/100)" in page and "£12.99" in page
     assert as_manager.get("/reports/amazon/listing-health").status_code == 403
