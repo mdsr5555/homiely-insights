@@ -65,6 +65,7 @@
 
 {% if support_levels is defined %}{% include "support/_autonomy.html" %}{% endif %}
 {% if connector_grants is defined %}{% include "support/_connector.html" %}{% endif %}
+{% if expense_connector_grants is defined %}{% include "expenses/_connector.html" %}{% endif %}
 
 {# Users moved to Access Management (account menu); old links to #users go there. #}
 <script>if (location.hash === "#users") location.replace("/access/users");</script>

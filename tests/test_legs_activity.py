@@ -72,7 +72,7 @@ MATRIX = {
     "support.view": {S, A, M}, "support.claims": {S, A, M}, "support.review": {S, A, M},
     "support.send": {S}, "support.autonomy": {S},  # the owner: sending replies, and the levels
     "support.connector": {S},  # allowing Claude's Carrier claims connector
-    "expenses.view": {S}, "expenses.subscriptions.view": {S}, "expenses.subscriptions.edit": {S}, "expenses.purchases.view": {S}, "expenses.purchases.edit": {S}, "expenses.contractors.view": {S}, "expenses.contractors.edit": {S}, "expenses.loans.view": {S}, "expenses.loans.edit": {S}, "expenses.cards.view": {S}, "expenses.cards.edit": {S}, "expenses.export": {S}, "expenses.email": {S},  # Expenses: the owner only
+    "expenses.view": {S}, "expenses.subscriptions.view": {S}, "expenses.subscriptions.edit": {S}, "expenses.purchases.view": {S}, "expenses.purchases.edit": {S}, "expenses.contractors.view": {S}, "expenses.contractors.edit": {S}, "expenses.loans.view": {S}, "expenses.loans.edit": {S}, "expenses.cards.view": {S}, "expenses.cards.edit": {S}, "expenses.export": {S}, "expenses.email": {S}, "expenses.connector": {S},  # Expenses: the owner only
     "hr.departments.edit": {S}, "hr.accountants.view": {S}, "hr.accountants.edit": {S},
     "access.view": {S, A, M, H, R}, "users.manage": {S, A}, "users.manage_super_admins": {S},
     "users.reset_passwords": {S},

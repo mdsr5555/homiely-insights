@@ -3,10 +3,11 @@
 # file Caddy refuses to start rather than open dev to everyone.
 {$DEV_DOMAIN} {
 	import common
-	# The Claude connector's machine-to-machine paths: Claude's servers can't type the browser
-	# password. They're protected by the connector's own OAuth tokens. (/authorize and the
-	# approval page stay behind the password: they open in your own browser.)
-	@connector path /mcp /token /register /revoke /.well-known/oauth-authorization-server /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/mcp
+	# The Claude connectors' machine-to-machine paths: Claude's servers can't type the browser
+	# password. They're protected by the connectors' own OAuth tokens. (authorize and the
+	# approval pages stay behind the password: they open in your own browser.) First Carrier
+	# claims (/mcp), then Expenses (/connectors/expenses/…).
+	@connector path /mcp /token /register /revoke /.well-known/oauth-authorization-server /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/mcp /connectors/expenses/mcp /connectors/expenses/token /connectors/expenses/register /connectors/expenses/revoke /.well-known/oauth-authorization-server/connectors/expenses /.well-known/oauth-protected-resource/connectors/expenses/mcp
 	handle @connector {
 		reverse_proxy homiely-dev-web:8000
 	}

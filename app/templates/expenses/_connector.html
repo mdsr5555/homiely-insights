@@ -1,0 +1,19 @@
+{# Settings → Expenses connector (included by settings.html for expenses.connector): the approvals
+   in use, each with Revoke. #}
+<section id="expenses-connector" class="mb-10 scroll-mt-20" data-expenses-connector>
+  <div class="flex items-center gap-1 mb-1"><h2 class="text-lg font-semibold">Expenses connector</h2>{% call info("About the Expenses connector", align="left") %}Lets Claude (claude.ai) list, read, add and correct Expenses (subscriptions, purchases, contractors and their payments, loans and their repayments, credit cards) and see monthly totals; never delete, archive, export or email. A separate connector from Carrier claims. Add it in Claude: Settings → Connectors → Add custom connector, with the address below. Claude then opens a page here where a super admin allows it; it can do only what that person may. Its changes show in each item's History as "Claude connector".{% endcall %}</div>
+  <p class="text-sm text-slate-600 mb-3">Connector address: <code class="rounded bg-slate-100 px-1.5 py-0.5" data-expense-connector-url>{{ expense_connector_url }}</code></p>
+  {% if expense_connector_grants %}
+  <ul class="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white mb-3">
+    {% for g in expense_connector_grants %}
+    <li class="flex flex-wrap items-center justify-between gap-3 p-3 text-sm" data-expense-connector-grant>
+      <span><strong>{{ g.app }}</strong>, allowed by {{ g.approved_by }} on {{ g.approved_at|localtime if g.approved_at else '' }}{% if g.renewed_at %}; last renewed {{ g.renewed_at|localtime }}{% endif %}</span>
+      <form method="post" action="/expenses/connector/revoke"><input type="hidden" name="grant_id" value="{{ g.grant_id }}">
+        <button class="rounded-lg border border-red-300 text-red-700 px-3 py-1.5 hover:bg-red-50" data-expense-connector-revoke>Revoke</button></form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="text-sm text-slate-500" data-expense-connector-none>Not connected.</p>
+  {% endif %}
+</section>

@@ -37,7 +37,7 @@ def owner(db):
 
 def test_every_expenses_permission_is_super_admin_only():
     names = [n for n in PERMISSIONS if n.startswith("expenses.")]
-    assert len(names) == 13
+    assert len(names) == 14
     for name in names:
         assert PERMISSIONS[name].roles == {"super_admin"}, name
         assert PERMISSIONS[name].area == "Expenses"

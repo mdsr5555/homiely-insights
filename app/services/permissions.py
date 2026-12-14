@@ -131,6 +131,7 @@ CATALOGUE: tuple[Permission, ...] = (
     _p("expenses.cards.view", "Expenses", "S", "Expenses → Credit cards (last 4 digits only): see them", changes=False),
     _p("expenses.cards.edit", "Expenses", "S", "Expenses → Credit cards (last 4 digits only): add, edit, archive and restore"),
     _p("expenses.export", "Expenses", "S", "Expenses → Export: download expenses as CSV or PDF (only the tabs they may see)"),
+    _p("expenses.connector", "Expenses", "S", "Allow Claude's Expenses connector, and revoke it (Settings → Expenses connector)"),
     _p("expenses.email", "Expenses", "S", "Expenses → Export: email expenses to an accountant (internal notes are never sent)"),
     _p("access.view", "Users & access", "RHMAS", "See Access Management → Roles & permissions", changes=False),
     _p("access.edit_roles", "Users & access", "S", "Change which permissions each role has (Roles & permissions), and reset them"),

@@ -6,7 +6,7 @@ from decimal import Decimal
 from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.models import Base
+from app.models import Base, User
 from app.org_models import Department
 
 CURRENCIES = ("GBP", "EUR", "USD", "PKR", "INR", "CNY")
@@ -175,3 +175,45 @@ class ExpenseLog(Base):
     kind: Mapped[str] = mapped_column(String(20))
     item_id: Mapped[int | None] = mapped_column(Integer)
     detail: Mapped[str | None] = mapped_column(Text)
+
+
+# ---------------------------------------------------------------- the Expenses connector for Claude
+# Its own sign-in (OAuth), apart from Support's Carrier claims connector, so either module can be
+# removed alone. Only hashes of codes and tokens are kept.
+
+
+class ExpenseOAuthClient(Base):
+    """An app that registered itself to connect (Claude's connector), by its redirect address."""
+    __tablename__ = "expense_oauth_clients"
+    client_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    client_name: Mapped[str | None] = mapped_column(String(200))
+    info: Mapped[str] = mapped_column(Text)  # what it registered (JSON)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_now, server_default=func.now())
+
+
+class ExpenseOAuthCode(Base):
+    """A sign-in waiting for a super admin ("request"), or an approved one's one-time code ("code")."""
+    __tablename__ = "expense_oauth_codes"
+    code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10))
+    client_id: Mapped[str] = mapped_column(ForeignKey("expense_oauth_clients.client_id", ondelete="CASCADE"))
+    data: Mapped[str] = mapped_column(Text)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    expires_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ExpenseOAuthToken(Base):
+    """An access (an hour) or refresh token (30 days, replaced at each use) of one approval."""
+    __tablename__ = "expense_oauth_tokens"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10))
+    grant_id: Mapped[str] = mapped_column(String(40), index=True)
+    client_id: Mapped[str] = mapped_column(ForeignKey("expense_oauth_clients.client_id", ondelete="CASCADE"))
+    scopes: Mapped[str] = mapped_column(String(200))
+    resource: Mapped[str | None] = mapped_column(String(300))
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))  # who approved
+    approved_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_now, server_default=func.now())
+    client: Mapped[ExpenseOAuthClient] = relationship()
+    user: Mapped[User | None] = relationship(foreign_keys=[user_id])

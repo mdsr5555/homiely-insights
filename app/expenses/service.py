@@ -383,7 +383,9 @@ def show(kind: Kind, f: Field, item) -> str:
 
 
 def log(db: Session, user, action: str, kind: str, item_id: int | None, detail: str | None = None) -> None:
-    db.add(ExpenseLog(user_id=getattr(user, "id", None), who=(getattr(user, "email", None) or "Claude")[:320],
+    email = getattr(user, "email", None) or ""
+    who = (user.name or "Claude connector") if email.endswith(".invalid") else (email or "Claude connector")
+    db.add(ExpenseLog(user_id=getattr(user, "id", None), who=who[:320],
                       action=action, kind=kind, item_id=item_id, detail=(detail or None)))
 
 

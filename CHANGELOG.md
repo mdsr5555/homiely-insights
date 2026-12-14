@@ -11,7 +11,11 @@
   and invoices; download, or **email to an accountant** (internal notes are never emailed); logged.
   **HR Management → Departments** (moved from Expenses; employees' Department picks from the same
   list) and **HR Management → Accountants**. Dev copies of production leave Expenses out.
-  Migration 0098. The Claude connector comes next.
+  Migration 0098. **Claude connector for Expenses** ("Homiely Expenses", separate from Carrier
+  claims, at /connectors/expenses/mcp): a super admin allows it; it lists, reads, adds and corrects
+  expenses, records contractor payments and loan repayments, and gives monthly totals, within the
+  approver's permissions; no delete, archive, export or email; Revoke in Settings → Expenses
+  connector. Migration 0099.
 
 - **Overview redesigned as a compact dashboard.** At the top, sales for Amazon UK, Amazon France,
   eBay and all channels (30 days, ▲ / ▼ against the 30 before, a small daily line); then one row

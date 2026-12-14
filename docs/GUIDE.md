@@ -1563,6 +1563,24 @@ start; a role given `expenses.view` and one tab's view sees only that tab.
   if ticked. Dev and staging send only to MAIL_REDIRECT_TO. Every download and email is logged
   (Recent exports).
 
+**Claude connector for Expenses** ("Homiely Expenses", `expenses.connector`, super admins): a
+separate connector from Carrier claims, so either module can be removed alone. Address
+`https://<site>/connectors/expenses/mcp`, with its own sign-in under `/connectors/expenses`
+(authorize, token, register, revoke) and its metadata at
+`/.well-known/oauth-authorization-server/connectors/expenses` and
+`/.well-known/oauth-protected-resource/connectors/expenses/mcp`. Add it in Claude: Settings →
+Connectors → Add custom connector, with that address; a super admin allows it on the page that
+opens (`/expenses/connector/approve`), and **Settings → Expenses connector** lists approvals with
+Revoke. Tools: `expense_options`, `list_expenses`, `get_expense`, `add_expense`, `update_expense`
+(only the fields given change), `add_contractor_payment`, `add_loan_repayment`, `monthly_totals`.
+No delete, archive, export or email; no receipts or invoices. It can do only what the approving
+super admin may (each tab's view and edit permission), and stops if they're disabled or lose
+`expenses.connector`. Changes show in History as "Claude connector". Same limits as the Carrier
+claims connector (60 calls a minute per connection). Tables `expense_oauth_*` (migration 0099),
+token hashes only; dev copies drop production's approvals. Dev: `deploy/edge/sites/dev.caddy` lets
+Claude past dev's browser password for these paths too (copy it to `/opt/homiely-edge/sites/` and
+reload Caddy).
+
 Departments are in **HR Management → Departments** (`hr.departments.edit`; Advertising, Sourcing &
 product hunting, Graphic design, General & operations to start; add, rename, switch off): the same
 list for Expenses and for employees' Department. Accountants are in **HR Management →

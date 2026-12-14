@@ -17,7 +17,7 @@ same, 1 otherwise. Needs only Python (no app, no database): run it anywhere.
 """
 import sys
 
-# Changed by the releases' migrations (v0.9.0: 0077-0086; v0.9.2: 0087-0089; v0.9.3: 0090-0091; v0.9.4: 0092-0098): why each one differs.
+# Changed by the releases' migrations (v0.9.0: 0077-0086; v0.9.2: 0087-0089; v0.9.3: 0090-0091; v0.9.4: 0092-0099): why each one differs.
 RELEASE = {
     "public.alembic_version": "the database version",
     "public.notifications": "0078: new columns (message, link, key) for the shipment reminders",
@@ -56,6 +56,9 @@ RELEASE = {
     "public.departments": "0097: new as expense_departments (4 to start); 0098: renamed (HR Management → Departments)",
     "public.accountants": "0098: new (HR Management → Accountants); empty at the upgrade",
     "public.expense_export_columns": "0098: new (the columns Expenses → Export remembers); empty at the upgrade",
+    "public.expense_oauth_clients": "0099: new (the Expenses connector's registered apps); empty at the upgrade",
+    "public.expense_oauth_codes": "0099: new (the Expenses connector's sign-ins waiting for approval); empty at the upgrade",
+    "public.expense_oauth_tokens": "0099: new (the Expenses connector's token hashes); empty at the upgrade",
     "public.expense_cards": "0097: new (Expenses credit cards, last 4 digits only; empty at the upgrade)",
     "public.expense_subscriptions": "0097: new (Expenses subscriptions and memberships; empty at the upgrade)",
     "public.expense_purchases": "0097: new (Expenses purchases; empty at the upgrade)",
