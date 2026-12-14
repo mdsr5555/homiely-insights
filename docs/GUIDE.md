@@ -222,7 +222,7 @@ The worker runs these jobs by itself:
 | **sync_sales** | Every 3 hours (00:00, 03:00 … 21:00) | Orders from the last 3 days for **UK and France** (each under its own marketplace), totalled into units sold per SKU per day. It re-reads 3 days because orders change after the fact (for example, cancellations). The first sync of each day re-reads the last 29 days instead, so an order cancelled later on drops out too and the totals match Seller Central's Sales dashboard. |
 | **backfill_sales** | Only when you run it by hand, normally once | The last 365 days of orders, so the sales figures and forecasts have a full year of history. |
 | **sync_search_brand** | Every day at 05:30 | Brand Analytics' Search Query Performance and Search Catalog Performance reports, a week (Sunday to Saturday) at a time, for each stock marketplace (Reports → Amazon → Search & Brand). At most 4 missing weeks per account a run, newest first, until the last 13 weeks are in; a recent week that comes back empty is asked again. Needs the app's Brand Analytics role. |
-| **sync_sales_traffic** | Every day at 05:50 | Amazon's Sales and Traffic report (Business Reports' figures) for **UK and France**: the day totals for 120 days, then by child ASIN the last 2 days and up to 8 older missing days, one report a day (Reports → Amazon → Sales & Traffic). |
+| **sync_sales_traffic** | Every day at 05:50 | Amazon's Sales and Traffic report (Business Reports' figures) for **UK and France**: the day totals for 120 days, then by child ASIN the last 2 days and up to 6 older missing days, one report a day (Reports → Amazon → Sales & Traffic). When Amazon's report quota (a few at once, then about one a minute) runs out, it keeps what it saved and the next run carries on. |
 | **sync_listing_health** | Every day at 06:20 | Each listing's status, Amazon's issues and its content from the Listings Items API, for **UK and France**: every active Amazon listing and anything sold in the last 90 days (Reports → Amazon → Listing Health). Needs the seller ID (from the Amazon Ads connection, or AMAZON_SELLER_ID). Kept 60 days. |
 | **sync_rankings** | Every day at 06:50 | Each product's Best Sellers Rank (Catalog Items API) for **UK and France**: every active Amazon listing and anything sold in the last 90 days, 20 ASINs a request (Reports → Amazon → Ranking). Amazon gives only today's rank, so each day's is kept, for good. A second run the same day replaces that day's. |
 | **sync_inventory_health** | Every day at 06:10 | Amazon's Manage Inventory Health report and its stranded inventory report, for each stock marketplace (Reports → Amazon → Inventory Health). Each day's report is kept 90 days. |
@@ -1160,7 +1160,7 @@ organic search position (where a product appears for a keyword) through its APIs
 Business Reports), for one account and the last 7, 30 or 90 days, against the same number of days
 before (▲ / ▼). It's read every day at 05:50 (Sync now: "Amazon sales & traffic"): the account's
 day totals for 120 days at once, and the figures by product one day a report (the last 2 days again
-each run, as Amazon restates them, and 8 older days, so 120 days by product fill in over about two
+each run, as Amazon restates them, and 6 older days, so 120 days by product fill in over about three
 weeks; the page says while they're still coming).
 
 - **Cards**: sessions, page views, units ordered, sales (including VAT), conversion (units ÷

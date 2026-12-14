@@ -60,6 +60,30 @@ def test_the_sync_reads_the_totals_then_days_by_asin(db, monkeypatch):
     assert YESTERDAY - timedelta(days=2) not in by_asin and len(by_asin) == first - 1
 
 
+def test_when_amazons_report_quota_runs_out_the_run_keeps_what_it_saved(db, monkeypatch):
+    from sp_api.base.exceptions import SellingApiRequestThrottledException
+    monkeypatch.setattr(jobs, "_local_today", lambda: TODAY)
+    asked = []
+
+    def fetch(marketplace, kind, start, end, empty_if_cancelled=False, options=None):
+        asked.append(start)
+        if len(asked) > 3:
+            raise SellingApiRequestThrottledException([{"code": "QuotaExceeded"}])
+        if start != end:
+            return report([(YESTERDAY, 100, 10)])
+        return report([], [("B0OVAL0001", 40, 4, 100.0)])
+    monkeypatch.setattr(amazon, "fetch_report", fetch)
+    assert jobs._sync_sales_traffic() == 1 + 2  # the totals and two days by ASIN: no failure
+    assert len(asked) == 4  # stopped at the first refusal
+    asked.clear()
+    monkeypatch.setattr(amazon, "fetch_report", lambda *a, **k: (_ for _ in ()).throw(SellingApiRequestThrottledException([])))
+    try:
+        jobs._sync_sales_traffic()
+        raise AssertionError("nothing saved: should fail")
+    except RuntimeError as exc:
+        assert "quota" in str(exc)
+
+
 def add(db, day, sessions, units, asins=()):
     db.add(AmazonTrafficDay(marketplace="UK", date=day, sessions=sessions, page_views=sessions, units=units, order_items=units,
                             sales=D(units * 10), currency="GBP", buy_box_pct=D(99), asins_loaded=bool(asins), read_at=datetime.now(UTC)))

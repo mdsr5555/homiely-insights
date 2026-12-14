@@ -33,7 +33,7 @@ REPORT = "GET_SALES_AND_TRAFFIC_REPORT"
 TOTAL_DAYS = 120  # the day totals: one report a run
 ASIN_DAYS_BACK = 120  # by ASIN: one report a day, back this far
 REFRESH_DAYS = 2  # re-read by ASIN every run (Amazon restates recent days)
-ASIN_DAYS_PER_RUN = 8  # and at most this many older missing days a run
+ASIN_DAYS_PER_RUN = 6  # and at most this many older missing days a run
 PERIODS = {7: "Last 7 days", 30: "Last 30 days", 90: "Last 90 days"}
 # Needs attention: thresholds.
 BUY_BOX_LOW = Decimal(90)  # Buy Box % under this...

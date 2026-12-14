@@ -23,7 +23,7 @@
 {% if not t.latest %}
 <section class="rounded-xl bg-white border border-slate-200 p-6 text-sm text-slate-600" data-traffic-empty>
   <p class="font-medium text-slate-800">No sales and traffic figures yet for {{ accounts[v.marketplace] }}.</p>
-  <p class="mt-1">They come from Amazon's Sales and Traffic report (the Business Reports' figures), read daily at 05:50; or press Sync now for "Amazon sales &amp; traffic" in Connected accounts → Amazon. The account's day totals come in one go; the figures by product a few days a run (the last 120 days fill in over about two weeks).</p>
+  <p class="mt-1">They come from Amazon's Sales and Traffic report (the Business Reports' figures), read daily at 05:50; or press Sync now for "Amazon sales &amp; traffic" in Connected accounts → Amazon. The account's day totals come in one go; the figures by product a few days a run (the last 120 days fill in over about three weeks, sooner with Sync now).</p>
 </section>
 {% else %}{% set n = t.total %}{% set b = t.total_before %}
 <p class="text-xs text-slate-500 mb-3">{{ accounts[v.marketplace] }} · {{ t.start|ukdate }} to {{ t.latest|ukdate }} ({{ t.days }} days){% if b %} · arrows: against the {{ t.days }} days before{% endif %} · Amazon's Sales and Traffic report (Business Reports), sales including VAT

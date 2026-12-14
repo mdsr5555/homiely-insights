@@ -741,11 +741,18 @@ def sync_rankings() -> bool:
 def _sync_sales_traffic() -> int:
     """Amazon's Sales and Traffic report for UK and France (Reports → Amazon → Sales & Traffic): the
     day totals for the last TOTAL_DAYS days in one report, then by child ASIN one day a report: the
-    last few days again and some older missing ones (sales_traffic.asin_days_to_load)."""
-    total, failures = 0, []
+    last few days again and some older missing ones (sales_traffic.asin_days_to_load).
+
+    Amazon allows only a few reports in a burst, then about one a minute (shared with the other
+    syncs): when it says the quota is used up, the run keeps what it saved and stops; the next
+    run carries on from there. Only a run that saved nothing at all fails."""
+    from sp_api.base.exceptions import SellingApiRequestThrottledException
+    total, failures, quota = 0, [], False
     yesterday = _local_today() - timedelta(days=1)
     options = {"dateGranularity": "DAY", "asinGranularity": "CHILD"}
     for marketplace in get_settings().sales_marketplace_list:
+        if quota:
+            break
         try:
             text_ = amazon.fetch_report(marketplace, sales_traffic.REPORT, yesterday - timedelta(days=sales_traffic.TOTAL_DAYS - 1),
                                         yesterday, empty_if_cancelled=True, options=options)
@@ -753,19 +760,25 @@ def _sync_sales_traffic() -> int:
             with session_scope() as session:
                 total += sales_traffic.store_days(session, marketplace, days, datetime.now(UTC))
                 wanted = sales_traffic.asin_days_to_load(session, marketplace, yesterday)
+            loaded = 0
             for day in wanted:
                 text_ = amazon.fetch_report(marketplace, sales_traffic.REPORT, day, day, empty_if_cancelled=True, options=options)
                 _, asins = sales_traffic.parse(text_)
                 with session_scope() as session:
                     total += sales_traffic.store_asins(session, marketplace, day, asins, datetime.now(UTC))
-            log.info("sync_sales_traffic %s: %s days, %s days by ASIN", marketplace, len(days), len(wanted))
+                loaded += 1
+            log.info("sync_sales_traffic %s: %s days, %s days by ASIN", marketplace, len(days), loaded)
         except amazon.AmazonConfigError:
             raise
+        except SellingApiRequestThrottledException:
+            log.warning("sync_sales_traffic %s: Amazon's report quota is used up for now; the next run carries on", marketplace)
+            quota = True
         except Exception as exc:
             log.exception("sync_sales_traffic %s failed", marketplace)
             failures.append(f"{marketplace}: {type(exc).__name__}: {exc}")
-    if failures:
-        raise RuntimeError(f"{total} rows saved, but: " + " | ".join(failures))
+    if failures or (quota and not total):
+        raise RuntimeError(f"{total} rows saved, but: " + (" | ".join(failures) or
+                           "Amazon's report quota is used up for now (about one report a minute); try again in a while."))
     return total
 
 
