@@ -214,3 +214,19 @@ def test_pdf_page_has_each_table_and_totals(books, monkeypatch):
                   "Credit cards"):
         assert f"<h2>{title} " in html, title
     assert "01/11/2026 to 30/11/2026" in html and "Total: £12.00" in html and "Total: $150.00" in html
+
+
+def test_each_table_shows_how_many_rows_the_dates_give(db, books):
+    """A loan received after the end date isn't in that export: the counts show it before downloading."""
+    db.add(ExpenseLoan(lender="December lender", lender_kind="company", amount=Decimal(100), currency="GBP",
+                       received_date=dt.date(2026, 12, 10)))
+    db.commit()
+    november = books.get("/expenses/export/counts?date_from=01/11/2026&date_to=30/11/2026").json()["counts"]
+    assert november["loans"] == 1 and november["purchases"] == 1 and november["loan_repayments"] == 1
+    december = books.get("/expenses/export/counts?date_from=01/12/2026&date_to=31/12/2026").json()["counts"]
+    assert december["loans"] == 2 and december["purchases"] == 0
+    assert "before the start" in books.get("/expenses/export/counts?date_from=02/12/2026&date_to=01/12/2026").json()["error"]
+    html = books.get("/expenses/export").text
+    for label in ("Last month", "This month", "This year", "Last 12 months"):
+        assert f">{label}</button>" in html
+    assert 'data-count="loans"' in html

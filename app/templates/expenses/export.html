@@ -9,7 +9,12 @@
     <section class="rounded-xl bg-white border border-slate-200 p-4 flex flex-wrap gap-3 items-end">
       <label class="block w-44"><span class="text-sm text-slate-600">From</span>{{ date_input('date_from', state.date_from, field, required=true) }}</label>
       <label class="block w-44"><span class="text-sm text-slate-600">To</span>{{ date_input('date_to', state.date_to, field, required=true) }}</label>
-      <p class="text-xs text-slate-500 basis-full">Last month to start with. Each table below says which rows the dates choose.</p>
+      <div class="flex flex-wrap gap-1.5 basis-full" data-quick-dates>
+        {% for label, start, end in ranges %}
+        <button type="button" data-range-from="{{ start }}" data-range-to="{{ end }}" class="rounded-full border border-slate-300 px-3 py-1 text-xs hover:bg-slate-50">{{ label }}</button>
+        {% endfor %}
+      </div>
+      <p class="text-xs text-slate-500 basis-full" data-count-note>The number by each table is how many rows these dates give it; each table says which rows the dates choose.</p>
     </section>
     {% for d in datasets %}
     {% set picked = state.columns.get(d.key, []) %}
@@ -17,6 +22,7 @@
       <legend class="sr-only">{{ d.title }}</legend>
       <label class="flex items-center gap-2 font-semibold">
         <input type="checkbox" name="table" value="{{ d.key }}" {{ 'checked' if d.key in state.tables }} class="h-4 w-4"> {{ d.title }}
+        <span class="rounded-full px-2 text-xs font-medium {{ 'bg-emerald-50 text-emerald-800' if counts.get(d.key) else 'bg-slate-100 text-slate-500' }}" data-count="{{ d.key }}">{{ counts.get(d.key, '') }}</span>
         <span class="text-xs font-normal text-slate-500">· {{ d.dated }}</span></label>
       <div class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
         {% for c in d.columns %}
@@ -69,4 +75,26 @@
     </section>
   </div>
 </form>
+<script>
+(() => {
+  const form = document.querySelector("[data-export-form]");
+  const from = form.querySelector('input[name="date_from"]'), to = form.querySelector('input[name="date_to"]');
+  const note = form.querySelector("[data-count-note]"), noteText = note.textContent;
+  async function refresh() {
+    const r = await fetch(`/expenses/export/counts?date_from=${encodeURIComponent(from.value)}&date_to=${encodeURIComponent(to.value)}`);
+    const data = await r.json();
+    note.textContent = data.error || noteText;
+    note.classList.toggle("text-red-700", !!data.error);
+    form.querySelectorAll("[data-count]").forEach(el => {
+      const n = data.counts ? data.counts[el.dataset.count] : undefined;
+      el.textContent = n === undefined ? "" : n;
+      el.className = "rounded-full px-2 text-xs font-medium " + (n ? "bg-emerald-50 text-emerald-800" : "bg-slate-100 text-slate-500");
+    });
+  }
+  [from, to].forEach(input => input.addEventListener("change", refresh));
+  form.querySelectorAll("[data-range-from]").forEach(b => b.addEventListener("click", () => {
+    from.value = b.dataset.rangeFrom; to.value = b.dataset.rangeTo; refresh();
+  }));
+})();
+</script>
 {% endblock %}

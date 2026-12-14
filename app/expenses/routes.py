@@ -66,7 +66,13 @@ def _export_page(request, db, user, form: dict | None = None, error: str | None 
     state = form or {"date_from": dates.fmt(start), "date_to": dates.fmt(end), "tables": [d.key for d in datasets],
                      "columns": export.remembered(db), "format": "pdf", "receipts": True}
     accountants = list(db.scalars(select(Accountant).where(Accountant.archived.is_(False)).order_by(Accountant.name)))
+    try:
+        counts = export.counts(db, dates.parse(state["date_from"], "start date", required=True),
+                               dates.parse(state["date_to"], "end date", required=True), seen)
+    except dates.DateError:
+        counts = {}
     return _page(request, user, "export", "export", status_code=status_code, datasets=datasets, state=state,
+                 counts=counts, ranges=[(label, dates.fmt(a), dates.fmt(b)) for label, a, b in export.quick_ranges(today)],
                  formats=export.FORMATS, accountants=accountants, error=error, history=export.history(db),
                  can_email=can(user, "expenses.email"))
 
@@ -74,6 +80,22 @@ def _export_page(request, db, user, form: dict | None = None, error: str | None 
 @router.get("/export")
 def export_page(request: Request, db: Session = Depends(get_db), user: User = Depends(require("expenses.export"))):
     return _export_page(request, db, user)
+
+
+@router.get("/export/counts")
+def export_counts(date_from: str = "", date_to: str = "", db: Session = Depends(get_db),
+                  user: User = Depends(require("expenses.export"))):
+    """Each table's row count for these dates (the Export tab updates them as the dates change)."""
+    from fastapi.responses import JSONResponse
+
+    try:
+        start = dates.parse(date_from, "start date", required=True)
+        end = dates.parse(date_to, "end date", required=True)
+    except dates.DateError as exc:
+        return JSONResponse({"error": str(exc)})
+    if end < start:
+        return JSONResponse({"error": "The end date is before the start date."})
+    return JSONResponse({"counts": export.counts(db, start, end, lambda k: can(user, f"expenses.{k}.view"))})
 
 
 async def _export_form(request: Request) -> dict:

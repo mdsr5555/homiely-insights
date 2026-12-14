@@ -346,6 +346,20 @@ def history(db: Session, limit: int = 15) -> list:
                            .order_by(ExpenseLog.at.desc(), ExpenseLog.id.desc()).limit(limit)))
 
 
+def counts(db: Session, start: dt.date, end: dt.date, can_see: Callable[[str], bool]) -> dict[str, int]:
+    """How many rows each table the user may see would have for these dates (shown by each table)."""
+    return {d.key: len(d.rows(db, start, end)) for d in allowed(can_see)}
+
+
+def quick_ranges(today: dt.date) -> list[tuple[str, dt.date, dt.date]]:
+    """The Export tab's date buttons."""
+    first = today.replace(day=1)
+    last_start, last_end = last_month(today)
+    return [("Last month", last_start, last_end), ("This month", first, today),
+            ("This year", today.replace(month=1, day=1), today),
+            ("Last 12 months", service.add_months(first, -11), today)]
+
+
 def last_month(today: dt.date) -> tuple[dt.date, dt.date]:
     end = today.replace(day=1) - dt.timedelta(days=1)
     return end.replace(day=1), end

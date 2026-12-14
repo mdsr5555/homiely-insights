@@ -1553,7 +1553,8 @@ start; a role given `expenses.view` and one tab's view sees only that tab.
 - **Credit cards**: issuer, **the last 4 digits only**, business or personal card, holder, limit,
   promotion (e.g. 0%) with its rate and dates.
 - **Export** (needs `expenses.export`): any of the tabs at once (all ticked to start), for chosen
-  dates (last month to start), with the columns ticked or unticked per table (remembered for next
+  dates (last month to start; buttons for last month, this month, this year and the last 12 months;
+  a number by each table says how many rows the dates give it), with the columns ticked or unticked per table (remembered for next
   time), as CSV (a file per table; several come in a zip) or one PDF, with the receipts and
   invoices if wanted. The tables: Subscriptions (running at any time in the dates), Purchases
   (bought in the dates), Contractor payments (paid in the dates), Loans (still owed, or repaid
