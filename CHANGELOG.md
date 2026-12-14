@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (v0.9.4)
+## v0.9.4 (14 December 2026)
 
 - **Reports → Expenses (new, super admins only).** Tabs for Overview, Subscriptions & memberships,
   Purchases (with receipts), Contractors (with payments and invoices), Loans (repayments,
