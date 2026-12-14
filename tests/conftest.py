@@ -38,7 +38,8 @@ os.environ["ASANA_ENABLED"] = ""
 # Never the server's own keys and switches (the tests also run inside dev's containers, whose .env
 # has real ones): each test that needs one sets it.
 for _name in ("EBAY_DELETION_TOKEN", "ANTHROPIC_API_KEY", "AMAZON_ADS_CLIENT_ID", "AMAZON_ADS_CLIENT_SECRET",
-              "AMAZON_ADS_TOKEN_KEY", "APP_DOMAIN"):
+              "AMAZON_ADS_TOKEN_KEY", "APP_DOMAIN", "EXPENSES_SMTP_HOST", "EXPENSES_SMTP_PORT", "EXPENSES_SMTP_USER",
+              "EXPENSES_SMTP_PASSWORD", "EXPENSES_SMTP_FROM"):
     os.environ.pop(_name, None)
 os.environ["SUPPORT_ALLOW_WRITES"] = "false"
 os.environ["SUPPORT_EBAY_SCHEDULED"] = "false"
